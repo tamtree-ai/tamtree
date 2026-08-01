@@ -37,7 +37,7 @@ _ON_ERROR_PORT = "error"
 # (not `ai_root` kind) is what stops a single-call `ai_root` step — LLM
 # Chat/Classify/Extract/Embed — from being silently taken as the root by
 # `load_crew`, which matches on kind alone.
-_DEFAULT_CREW_LEAD_TYPES = frozenset({"tamtree.agent"})
+DEFAULT_CREW_LEAD_TYPES = frozenset({"tamtree.agent"})
 _CREW_NO_LEAD = "add an Agent to this crew — a crew runs its lead agent"
 _CREW_SECOND_LEAD = "a crew has one lead — remove or merge this second Agent"
 _CREW_TRIGGER = "crews start from conversations (chat, API), not triggers — remove this step"
@@ -278,7 +278,7 @@ def validate_flow(
     definition: FlowDefinition,
     manifests: Mapping[str, NodeManifest],
     *,
-    crew_lead_types: frozenset[str] = _DEFAULT_CREW_LEAD_TYPES,
+    crew_lead_types: frozenset[str] = DEFAULT_CREW_LEAD_TYPES,
 ) -> None:
     """The §17.10 validation function. Collects every defect, then raises one
     FlowValidationError whose issues each carry node id + reason. A `crew` flow

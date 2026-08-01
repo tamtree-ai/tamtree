@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  agentReferenceLint,
+  agentToolLint,
   blockingLint,
   CREW_LINT_COPY,
+  crewLeadAgentLint,
   crewLint,
+  crewReferenceLint,
   memberCapabilityLint,
   MEMBER_LINT_COPY,
+  pipelineLint,
+  PIPELINE_LINT_COPY,
   type LintNode,
 } from './flow-lint';
 import type { MemberRecord } from './members-projection';
@@ -68,6 +74,271 @@ describe('crewLint (mirror of graph.py _check_crew)', () => {
 
   it('a pipeline gets no crew rules', () => {
     expect(crewLint('pipeline', [AGENT(), ACTION('s'), TRIGGER('t')])).toEqual([]);
+  });
+});
+
+/* The pipeline-side mirror: the run refuses a crew lead at plan time, so a
+   draft that still holds one must say so on the canvas, not at run time. */
+describe('pipelineLint (crew lead in a pipeline)', () => {
+  it('flags a crew lead as an error, anchored to the node', () => {
+    const issues = pipelineLint('pipeline', [ACTION('s'), AGENT('lead')]);
+    expect(issues).toEqual([{ nodeId: 'lead', message: PIPELINE_LINT_COPY.leadInPipeline }]);
+    expect(blockingLint(issues)).toEqual(issues); // error severity: blocks publish
+  });
+
+  it('leaves a pipeline without a lead clean — including other ai_root steps', () => {
+    expect(pipelineLint('pipeline', [TRIGGER('t'), LLM('chat'), ACTION('s')])).toEqual([]);
+  });
+
+  it('flags every lead when a draft somehow holds two', () => {
+    const issues = pipelineLint('pipeline', [AGENT('a'), AGENT('b')]);
+    expect(issues.map((issue) => issue.nodeId)).toEqual(['a', 'b']);
+  });
+
+  it('a node with an unknown manifest is left to the server', () => {
+    expect(pipelineLint('pipeline', [n('mystery', 'tamtree.agent', undefined)])).toEqual([]);
+  });
+
+  it('a crew gets no pipeline rules — crewLint owns those', () => {
+    expect(pipelineLint('crew', [AGENT()])).toEqual([]);
+  });
+});
+
+/* Task 2.3: the Agent step's `agent_id` resolved against the published-agent
+   catalog. Catalog-dependent like the member rule, so it has no `graph.py`
+   twin either — but a warning, not an error (see the doc comment). */
+describe('agentReferenceLint (a pipeline step pointing at an unpublished agent)', () => {
+  const step = (id: string, agentId?: unknown): LintNode => ({
+    id,
+    type: 'tamtree.agent_step',
+    kind: 'ai_root',
+    ...(agentId === undefined ? {} : { params: { agent_id: agentId } }),
+  });
+
+  it('is clean when the agent is published', () => {
+    expect(agentReferenceLint('pipeline', [step('a', 'ag-1')], ['ag-1', 'ag-2'])).toEqual([]);
+  });
+
+  it('warns — never blocks Publish — on an agent the catalog no longer has', () => {
+    const issues = agentReferenceLint('pipeline', [ACTION('s'), step('a', 'gone')], ['ag-1']);
+    expect(issues).toEqual([
+      { nodeId: 'a', message: PIPELINE_LINT_COPY.agentUnpublished, severity: 'warning' },
+    ]);
+    expect(blockingLint(issues)).toEqual([]);
+  });
+
+  it('compares ids case-insensitively, like the resolver', () => {
+    expect(agentReferenceLint('pipeline', [step('a', 'AG-1')], ['ag-1'])).toEqual([]);
+  });
+
+  it('says nothing until the catalog has loaded', () => {
+    // An unfetched catalog and an empty one look identical from an id list;
+    // linting on the first render would flag every step on every page load.
+    expect(agentReferenceLint('pipeline', [step('a', 'ag-1')], null)).toEqual([]);
+    expect(agentReferenceLint('pipeline', [step('a', 'ag-1')], undefined)).toEqual([]);
+    expect(agentReferenceLint('pipeline', [step('a', 'ag-1')], [])).toHaveLength(1);
+  });
+
+  it('leaves an unset agent to the required-param lint', () => {
+    expect(agentReferenceLint('pipeline', [step('a'), step('b', ''), step('c', null)], [])).toEqual(
+      [],
+    );
+  });
+
+  it('a node with an unknown manifest is left to the server', () => {
+    const mystery: LintNode = {
+      id: 'mystery',
+      type: 'x.y',
+      kind: undefined,
+      params: { agent_id: 'gone' },
+    };
+    expect(agentReferenceLint('pipeline', [mystery], [])).toEqual([]);
+  });
+
+  it('a crew gets no pipeline rules — the member lint owns dangling agents there', () => {
+    expect(agentReferenceLint('crew', [step('a', 'gone')], [])).toEqual([]);
+  });
+});
+
+describe('agentToolLint (a pipeline step whose agent needs approval)', () => {
+  const step = (id: string, agentId?: unknown): LintNode => ({
+    id,
+    type: 'tamtree.agent_step',
+    kind: 'ai_root',
+    ...(agentId === undefined ? {} : { params: { agent_id: agentId } }),
+  });
+
+  it('is clean when the agent only carries read-only tools', () => {
+    expect(agentToolLint('pipeline', [step('a', 'ag-read')], ['ag-write'])).toEqual([]);
+  });
+
+  it('warns — never blocks Publish — when the agent carries a side-effecting tool', () => {
+    // Warning even though the run is fatal: `side_effecting` lives on the tool
+    // catalog, so a tool that starts needing approval tomorrow must not
+    // retroactively block a draft that was legal when it was written.
+    const issues = agentToolLint('pipeline', [ACTION('s'), step('a', 'ag-write')], ['ag-write']);
+    expect(issues).toEqual([
+      { nodeId: 'a', message: PIPELINE_LINT_COPY.agentSideEffectingTools, severity: 'warning' },
+    ]);
+    expect(blockingLint(issues)).toEqual([]);
+  });
+
+  it('compares ids case-insensitively, like the resolver', () => {
+    expect(agentToolLint('pipeline', [step('a', 'AG-WRITE')], ['ag-write'])).toHaveLength(1);
+  });
+
+  it('says nothing until the catalog has loaded', () => {
+    expect(agentToolLint('pipeline', [step('a', 'ag-write')], null)).toEqual([]);
+    expect(agentToolLint('pipeline', [step('a', 'ag-write')], undefined)).toEqual([]);
+    // A loaded catalog with nothing flagged is silent for a different reason.
+    expect(agentToolLint('pipeline', [step('a', 'ag-write')], [])).toEqual([]);
+  });
+
+  it('leaves an unset agent alone', () => {
+    expect(agentToolLint('pipeline', [step('a'), step('b', ''), step('c', null)], [])).toEqual([]);
+  });
+
+  it('a node with an unknown manifest is left to the server', () => {
+    const mystery: LintNode = {
+      id: 'mystery',
+      type: 'x.y',
+      kind: undefined,
+      params: { agent_id: 'ag-write' },
+    };
+    expect(agentToolLint('pipeline', [mystery], ['ag-write'])).toEqual([]);
+  });
+
+  it('a crew is out of scope — its tools park on approval rather than refuse', () => {
+    expect(agentToolLint('crew', [step('a', 'ag-write')], ['ag-write'])).toEqual([]);
+  });
+});
+
+describe('crewReferenceLint (a pipeline Crew step and its crew_flow_id)', () => {
+  const crewStep = (id: string, crewFlowId: unknown = undefined): LintNode => ({
+    id,
+    type: 'tamtree.crew',
+    kind: 'action',
+    params: { crew_flow_id: crewFlowId },
+  });
+  const CREWS = [
+    { id: 'crew-live', published: true },
+    { id: 'crew-draft', published: false },
+  ];
+
+  it('is clean when the step points at a published crew', () => {
+    expect(crewReferenceLint('pipeline', [crewStep('a', 'crew-live')], CREWS)).toEqual([]);
+  });
+
+  it('warns on an unset crew', () => {
+    for (const unset of [undefined, '', '   ', null]) {
+      expect(crewReferenceLint('pipeline', [crewStep('a', unset)], CREWS)).toEqual([
+        { nodeId: 'a', message: PIPELINE_LINT_COPY.crewUnset, severity: 'warning' },
+      ]);
+    }
+  });
+
+  it('warns on a crew the workspace no longer has', () => {
+    expect(crewReferenceLint('pipeline', [crewStep('a', 'crew-gone')], CREWS)).toEqual([
+      { nodeId: 'a', message: PIPELINE_LINT_COPY.crewMissing, severity: 'warning' },
+    ]);
+  });
+
+  it('warns on a crew that exists but has never been published', () => {
+    // Distinct copy from "no longer exists": the fix is publish, not re-point.
+    expect(crewReferenceLint('pipeline', [crewStep('a', 'crew-draft')], CREWS)).toEqual([
+      { nodeId: 'a', message: PIPELINE_LINT_COPY.crewUnpublished, severity: 'warning' },
+    ]);
+  });
+
+  it('never blocks Publish — the pipeline may legitimately ship before the crew', () => {
+    const issues = crewReferenceLint(
+      'pipeline',
+      [crewStep('a', 'crew-draft'), crewStep('b', 'crew-gone'), crewStep('c')],
+      CREWS,
+    );
+    expect(issues).toHaveLength(3);
+    expect(blockingLint(issues)).toEqual([]);
+  });
+
+  it('compares ids case-insensitively', () => {
+    expect(crewReferenceLint('pipeline', [crewStep('a', 'CREW-LIVE')], CREWS)).toEqual([]);
+  });
+
+  it('ignores nodes that carry no crew_flow_id at all', () => {
+    expect(crewReferenceLint('pipeline', [ACTION('s'), LLM('chat')], CREWS)).toEqual([]);
+  });
+
+  it('says nothing until the catalog has loaded', () => {
+    expect(crewReferenceLint('pipeline', [crewStep('a', 'crew-gone')], null)).toEqual([]);
+    expect(crewReferenceLint('pipeline', [crewStep('a', 'crew-gone')], undefined)).toEqual([]);
+    expect(crewReferenceLint('pipeline', [crewStep('a', 'crew-gone')], [])).toHaveLength(1);
+  });
+
+  it('a node with an unknown manifest is left to the server', () => {
+    const mystery: LintNode = {
+      id: 'mystery',
+      type: 'x.y',
+      kind: undefined,
+      params: { crew_flow_id: 'crew-gone' },
+    };
+    expect(crewReferenceLint('pipeline', [mystery], CREWS)).toEqual([]);
+  });
+
+  it('a crew flow gets nothing — crewLint already calls a Crew step a dead step', () => {
+    expect(crewReferenceLint('crew', [crewStep('a', 'crew-gone')], CREWS)).toEqual([]);
+  });
+});
+
+describe('crewLeadAgentLint (the lead half of the dangling-agent rule)', () => {
+  const lead = (id: string, agentId?: unknown): LintNode => ({
+    id,
+    type: 'tamtree.agent',
+    kind: 'ai_root',
+    ...(agentId === undefined ? {} : { params: { agent_id: agentId } }),
+  });
+
+  it('is clean when the lead is based on a published agent', () => {
+    expect(crewLeadAgentLint('crew', [lead('l', 'ag-1')], ['ag-1'])).toEqual([]);
+  });
+
+  it('is an ERROR that blocks Publish, matching the member rule', () => {
+    // The runtime makes no distinction: build_crew_config resolves the lead's
+    // agent with the same call and raises the same "not found (or has no
+    // published version)" as a member's. A lint softer than the runtime would
+    // let an author publish a crew that cannot start.
+    const issues = crewLeadAgentLint('crew', [lead('l', 'gone')], ['ag-1']);
+    expect(issues).toEqual([{ nodeId: 'l', message: MEMBER_LINT_COPY.lead }]);
+    expect(blockingLint(issues)).toEqual(issues);
+  });
+
+  it('leaves an inline-configured lead alone', () => {
+    // Unlike the Agent step, a crew lead need not reference a reusable agent —
+    // it may carry its config inline, and that is not an error.
+    expect(crewLeadAgentLint('crew', [lead('l'), lead('m', ''), lead('n', null)], [])).toEqual([]);
+  });
+
+  it('ignores non-lead nodes in the crew', () => {
+    const member = {
+      id: 'x',
+      type: 'tamtree.llm_chat',
+      kind: 'ai_root' as const,
+      params: { agent_id: 'gone' },
+    };
+    expect(crewLeadAgentLint('crew', [member, SUBTILE()], ['ag-1'])).toEqual([]);
+  });
+
+  it('compares ids case-insensitively', () => {
+    expect(crewLeadAgentLint('crew', [lead('l', 'AG-1')], ['ag-1'])).toEqual([]);
+  });
+
+  it('says nothing until the catalog has loaded', () => {
+    expect(crewLeadAgentLint('crew', [lead('l', 'gone')], null)).toEqual([]);
+    expect(crewLeadAgentLint('crew', [lead('l', 'gone')], undefined)).toEqual([]);
+    expect(crewLeadAgentLint('crew', [lead('l', 'gone')], [])).toHaveLength(1);
+  });
+
+  it('a pipeline is out of scope — agentReferenceLint owns it, and warns', () => {
+    expect(crewLeadAgentLint('pipeline', [lead('l', 'gone')], [])).toEqual([]);
   });
 });
 
@@ -173,7 +444,11 @@ describe('memberCapabilityLint (dangling member references)', () => {
   });
 
   it('warns on a dangling policy reference', () => {
-    const issues = memberCapabilityLint('lead', [{ name: 'Writer', policy_ids: ['gone'] }], CATALOGS);
+    const issues = memberCapabilityLint(
+      'lead',
+      [{ name: 'Writer', policy_ids: ['gone'] }],
+      CATALOGS,
+    );
     expect(issues).toEqual([
       { nodeId: 'lead', message: MEMBER_LINT_COPY.policy('Writer'), severity: 'warning' },
     ]);

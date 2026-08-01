@@ -527,7 +527,10 @@ async def check_compute_entitlements(
 
 
 def _pinned_agent_ids(definition: FlowDefinition, registry: PluginRegistry) -> list[str]:
-    """`agent_id`s referenced by Agent root nodes (one per crew flow today)."""
+    """`agent_id`s referenced by `ai_root` nodes — a crew's lead, or a
+    pipeline's Agent step (`tamtree.agent_step`). Keyed on the manifest kind and
+    the param, never the node type, so a new agent-carrying node is pinned and
+    re-checked at publish without touching this."""
     manifests = {name: impl.manifest for name, impl in registry.nodes().items()}
     ids: list[str] = []
     for node in definition.nodes:
@@ -543,11 +546,11 @@ def _pinned_agent_ids(definition: FlowDefinition, registry: PluginRegistry) -> l
 async def _check_agent_attachment(
     conn: AsyncConnection, definition: FlowDefinition, registry: PluginRegistry
 ) -> None:
-    """A crew's Agent root may reference a standalone agent by `agent_id`
-    (P-AGENTS): it must exist in this workspace with a published active
-    version. RLS keeps foreign-workspace ids invisible (surface as 409
-    not-found). Re-checked at publish so an agent deleted after draft-save
-    can't ship."""
+    """An `ai_root` node may reference a standalone agent by `agent_id`
+    (P-AGENTS) — a crew's lead or a pipeline's Agent step: it must exist in this
+    workspace with a published active version. RLS keeps foreign-workspace ids
+    invisible (surface as 409 not-found). Re-checked at publish so an agent
+    deleted after draft-save can't ship."""
     ids = _pinned_agent_ids(definition, registry)
     if not ids:
         return
@@ -1180,15 +1183,34 @@ async def replay_run(
             422, "validation_error", f"step {body.from_step!r} is not in this run's flow"
         )
 
-    _, boundary = partial_run_nodes(definition, manifests, body.from_step)
+    included, boundary = partial_run_nodes(definition, manifests, body.from_step)
+    # Boundary pins keep the cut-set wired; also pin every other completed
+    # ancestor so `$node('…')` in downstream prompts still resolves (WS1
+    # partial runs only execute from_step+downstream, so farther upstream
+    # must arrive as pins, not re-runs).
+    pin_ids = set(boundary)
+    for node in definition.nodes:
+        if node.id in included:
+            continue
+        pin_ids.add(node.id)
     pinned: dict[str, list[Item]] = {}
     missing: list[str] = []
-    for node_id in sorted(boundary):
+    for node_id in sorted(pin_ids):
         doc = await deps.object_store.get_json(step_output_key(deps.workspace_id, run_id, node_id))
-        if not isinstance(doc, dict) or "main" not in doc:
+        if not isinstance(doc, dict):
+            if node_id in boundary:
+                missing.append(node_id)
+            continue
+        # If/Switch record branch ports (`true`/`false`), not always `main`.
+        raw_items = doc.get("main")
+        if not raw_items:
+            raw_items = doc.get("true") or doc.get("false") or []
+        if not raw_items and node_id in boundary:
             missing.append(node_id)
             continue
-        pinned[node_id] = [Item.model_validate(raw) for raw in doc.get("main", [])]
+        if not raw_items:
+            continue
+        pinned[node_id] = [Item.model_validate(raw) for raw in raw_items]
     if missing:
         raise ApiError(
             422,

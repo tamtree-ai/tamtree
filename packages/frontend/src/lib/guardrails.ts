@@ -363,9 +363,14 @@ export interface GuardrailSummary {
 /** Never generates one — GET only ever reads what a prior POST wrote. */
 export const getGuardrailSummary = () => api<GuardrailSummary>('/api/guardrails/summary');
 
-/** The one call that costs a model call. */
-export const generateGuardrailSummary = (days: number) =>
-  api<GuardrailSummary>(`/api/guardrails/summary?days=${days}`, { method: 'POST' });
+/** The one call that costs a model call. `force` skips the cooldown gate —
+ * only pass it once the caller has confirmed they still want to spend
+ * another model call this soon after the last one. */
+export const generateGuardrailSummary = (days: number, force = false) =>
+  api<GuardrailSummary>(
+    `/api/guardrails/summary?days=${days}${force ? '&force=true' : ''}`,
+    { method: 'POST' },
+  );
 
 export type SummaryFreshness = 'match' | 'log_moved' | 'material';
 

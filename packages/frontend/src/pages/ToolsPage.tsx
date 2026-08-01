@@ -10,8 +10,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 
 import { Button } from '../components/ui/button';
-import { Input } from '../components/ui/input';
-import { Label } from '../components/ui/label';
+import {
+  EMPTY_MCP_CONNECT_FORM,
+  McpConnectFields,
+  mcpConnectFormCanConnect,
+} from '../components/create/McpConnectFields';
+import { FilterChipGroup } from '../components/ui/filter-chip';
+import { ListToolbar } from '../components/ui/list-toolbar';
+import { TabCount, Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { useSession } from '../lib/session';
 import { comesFrom, toolSource, type ToolSourceKey } from '../lib/tool-display';
 import {
@@ -21,7 +27,6 @@ import {
   listMcpServers,
   listTools,
   syncMcpServer,
-  type McpAuthType,
   type McpServer,
   type Tool,
 } from '../lib/tools';
@@ -87,38 +92,7 @@ function riskBadge(tool: Tool) {
   );
 }
 
-interface AuthField {
-  name: string;
-  label: string;
-  secret?: boolean;
-  required?: boolean;
-  placeholder?: string;
-}
-
-// Minimal per-auth-type field sets (mirrors the backend credential types).
-const AUTH_FIELDS: Record<Exclude<McpAuthType, 'none'>, AuthField[]> = {
-  api_key: [
-    { name: 'api_key', label: 'API key', secret: true, required: true },
-    { name: 'header_name', label: 'Header name (optional)', placeholder: 'Authorization' },
-  ],
-  bearer: [{ name: 'token', label: 'Token', secret: true, required: true }],
-  oauth2: [
-    { name: 'client_id', label: 'Client ID', required: true },
-    { name: 'client_secret', label: 'Client secret', secret: true, required: true },
-    { name: 'authorize_url', label: 'Authorize URL', required: true, placeholder: 'https://…/authorize' },
-    { name: 'token_url', label: 'Token URL', required: true, placeholder: 'https://…/token' },
-    { name: 'scopes', label: 'Scopes (optional)', placeholder: 'read write' },
-  ],
-};
-
-interface ConnectForm {
-  name: string;
-  url: string;
-  auth_type: McpAuthType;
-  auth: Record<string, string>;
-}
-
-const EMPTY_FORM: ConnectForm = { name: '', url: '', auth_type: 'none', auth: {} };
+const FORM_ID = 'mcp-connect-form';
 
 export function ToolsPage() {
   const queryClient = useQueryClient();
@@ -131,7 +105,7 @@ export function ToolsPage() {
   const servers = useQuery({ queryKey: ['mcp-servers'], queryFn: listMcpServers });
 
   const [connecting, setConnecting] = useState(false);
-  const [form, setForm] = useState(EMPTY_FORM);
+  const [form, setForm] = useState(EMPTY_MCP_CONNECT_FORM);
   const [source, setSource] = useState<SourceFilter>('all');
   const [risk, setRisk] = useState<RiskFilter>('all');
   const [search, setSearch] = useState('');
@@ -158,7 +132,7 @@ export function ToolsPage() {
         window.location.href = server.authorize_url;
         return;
       }
-      setForm(EMPTY_FORM);
+      setForm(EMPTY_MCP_CONNECT_FORM);
       setConnecting(false);
       invalidate();
     },
@@ -213,12 +187,7 @@ export function ToolsPage() {
 
   const serverItems = servers.data?.items ?? [];
   const mcpEndpoint = `${window.location.origin}/v1/mcp`;
-  const authOk =
-    form.auth_type === 'none' ||
-    AUTH_FIELDS[form.auth_type].every(
-      (field) => !field.required || (form.auth[field.name] ?? '').trim() !== '',
-    );
-  const canConnect = form.name.trim() !== '' && form.url.trim() !== '' && authOk;
+  const canConnect = mcpConnectFormCanConnect(form);
 
   const mutationError =
     (sync.isError && 'Couldn’t sync that server — check it’s reachable and try again.') ||
@@ -242,97 +211,37 @@ export function ToolsPage() {
       </div>
 
       {connecting && (
-        <form
-          className="mt-6 rounded border border-hairline bg-surface p-5 shadow-card"
-          onSubmit={(event) => {
-            event.preventDefault();
-            connect.mutate();
-          }}
-        >
+        <div className="mt-6 rounded border border-hairline bg-surface p-5 shadow-card">
           <h2 className="text-sm font-semibold text-ink">Connect an MCP server</h2>
           <p className="mt-1 text-sm text-ink-3">
             Bring in tools from any MCP-compatible service. Secure (https) addresses only — tools
             sync when you connect, and changed tools pause until you approve them.
           </p>
-          <div className="mt-4 grid gap-4 sm:grid-cols-2">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="mcp-name">Name</Label>
-              <Input
-                id="mcp-name"
-                placeholder="e.g. CRM tools"
-                value={form.name}
-                onChange={(event) => setForm({ ...form, name: event.target.value })}
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="mcp-url">Server URL</Label>
-              <Input
-                id="mcp-url"
-                placeholder="https://mcp.example.com/mcp"
-                value={form.url}
-                onChange={(event) => setForm({ ...form, url: event.target.value })}
-              />
-            </div>
-          </div>
-          <div className="mt-4 flex flex-col gap-1.5">
-            <Label htmlFor="mcp-auth">Authentication</Label>
-            <select
-              id="mcp-auth"
-              className="rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
-              value={form.auth_type}
-              onChange={(event) =>
-                setForm({ ...form, auth_type: event.target.value as McpAuthType, auth: {} })
+          <div className="mt-4">
+            <McpConnectFields
+              formId={FORM_ID}
+              form={form}
+              onChange={setForm}
+              onSubmit={() => connect.mutate()}
+              error={
+                connect.isError
+                  ? `Couldn’t connect — ${connect.error instanceof Error ? connect.error.message : 'please try again.'}`
+                  : null
               }
-            >
-              <option value="none">None — public server</option>
-              <option value="api_key">API key</option>
-              <option value="bearer">Bearer token</option>
-              <option value="oauth2">OAuth 2.0 — sign in</option>
-            </select>
+              oauthHint={
+                <>
+                  You&apos;ll be sent to sign in, then brought back. Afterwards, hit <b>Sync</b> on
+                  the server to pull in its tools.
+                </>
+              }
+            />
           </div>
-
-          {form.auth_type !== 'none' && (
-            <div className="mt-4 grid gap-4 sm:grid-cols-2">
-              {AUTH_FIELDS[form.auth_type].map((field) => (
-                <div key={field.name} className="flex flex-col gap-1.5">
-                  <Label htmlFor={`auth-${field.name}`}>{field.label}</Label>
-                  <Input
-                    id={`auth-${field.name}`}
-                    type={field.secret ? 'password' : 'text'}
-                    placeholder={field.placeholder}
-                    autoComplete="off"
-                    value={form.auth[field.name] ?? ''}
-                    onChange={(event) =>
-                      setForm({
-                        ...form,
-                        auth: { ...form.auth, [field.name]: event.target.value },
-                      })
-                    }
-                  />
-                </div>
-              ))}
-            </div>
-          )}
-
-          {form.auth_type === 'oauth2' && (
-            <p className="mt-3 text-[12px] text-ink-3">
-              You&apos;ll be sent to sign in, then brought back. Afterwards, hit{' '}
-              <b>Sync</b> on the server to pull in its tools.
-            </p>
-          )}
-
-          {connect.isError && (
-            <p className="mt-3 text-sm text-critical-ink">
-              Couldn&apos;t connect —{' '}
-              {connect.error instanceof Error ? connect.error.message : 'please try again.'}
-            </p>
-          )}
           <div className="mt-4 flex justify-end">
-            <Button type="submit" disabled={!canConnect || connect.isPending}>
+            <Button type="submit" form={FORM_ID} disabled={!canConnect || connect.isPending}>
               {form.auth_type === 'oauth2' ? 'Save & sign in' : 'Connect & sync'}
             </Button>
           </div>
-        </form>
+        </div>
       )}
 
       {reviewCount > 0 && (
@@ -349,57 +258,37 @@ export function ToolsPage() {
       )}
 
       {/* Search + risk facet */}
-      <div className="mt-6 flex flex-wrap items-center gap-3">
-        <Input
-          className="max-w-xs"
-          placeholder="Search tools…"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-          aria-label="Search tools"
+      <ListToolbar
+        className="mt-6"
+        search={{
+          value: search,
+          onChange: setSearch,
+          placeholder: 'Search tools…',
+          label: 'Search tools',
+        }}
+      >
+        <FilterChipGroup
+          aria-label="Risk level"
+          items={RISK_FILTERS.map((entry) => ({ value: entry.key, label: entry.label }))}
+          value={risk}
+          onChange={setRisk}
         />
-        <div className="flex gap-1">
-          {RISK_FILTERS.map((entry) => {
-            const active = risk === entry.key;
-            return (
-              <button
-                key={entry.key}
-                type="button"
-                onClick={() => setRisk(entry.key)}
-                className={
-                  active
-                    ? 'rounded-full bg-brand-soft px-3 py-1 text-[12px] font-semibold text-brand-ink'
-                    : 'rounded-full px-3 py-1 text-[12px] font-medium text-ink-3 hover:text-ink-2'
-                }
-              >
-                {entry.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      </ListToolbar>
 
       {/* Source tabs */}
-      <div className="mt-3 flex flex-wrap gap-1 border-b border-hairline" role="tablist">
-        {SOURCE_FILTERS.map((entry) => {
-          const active = source === entry.key;
-          return (
-            <button
-              key={entry.key}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setSource(entry.key)}
-              className={
-                active
-                  ? 'border-b-2 border-brand px-3 py-2 text-[13px] font-semibold text-ink'
-                  : 'border-b-2 border-transparent px-3 py-2 text-[13px] font-medium text-ink-3 hover:text-ink-2'
-              }
-            >
-              {entry.label} <span className="text-ink-3">{counts[entry.key]}</span>
-            </button>
-          );
-        })}
-      </div>
+      <Tabs
+        className="mt-3"
+        value={source}
+        onValueChange={(value) => setSource(value as SourceFilter)}
+      >
+        <TabsList aria-label="Tool source" variant="underline">
+          {SOURCE_FILTERS.map((entry) => (
+            <TabsTrigger key={entry.key} value={entry.key}>
+              {entry.label} <TabCount count={counts[entry.key]} active={source === entry.key} />
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
 
       {tools.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
       {tools.isError && (

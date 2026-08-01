@@ -15,6 +15,7 @@ from tamtree_sdk.extensions import SourceDocument
 from tamtree_sdk.http_client import SafeHttpClient
 from tamtree_sdk.items import BinaryRef, Item
 from tamtree_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk
+from tamtree_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
 
 
 class FakeAssetStore:
@@ -257,6 +258,9 @@ class FakeExecutionContext:
         credentials: dict[str, dict[str, str]] | None = None,
         model_profiles: dict[str, dict[str, Any]] | None = None,
         routing_rules: dict[str, list[str]] | None = None,
+        agents: dict[str, dict[str, Any]] | None = None,
+        skills: dict[str, dict[str, Any]] | None = None,
+        tool_runtime: ToolRuntime | None = None,
         egress_block_private: bool = False,
         egress_allowlist: list[str] | None = None,
         retriever: "FakeRetriever | None" = None,
@@ -272,6 +276,10 @@ class FakeExecutionContext:
         self._credentials = credentials or {}
         self._model_profiles = model_profiles or {}
         self._routing_rules = routing_rules or {}  # P6.6: tier -> ordered profile names
+        self._agents = agents or {}  # agent_id -> resolved config (None => unpublished)
+        self._skills = skills or {}  # skill_version_id -> stored version row
+        self._tool_runtime = tool_runtime
+        self.tool_calls: list[tuple[ToolSpec, dict[str, Any]]] = []  # what `run_tool` accepted
         self._binaries: dict[str, bytes] = {}
         self.assets = FakeAssetStore(
             workspace_id=workspace_id, run_id=run_id, binaries=self._binaries
@@ -365,6 +373,40 @@ class FakeExecutionContext:
             if route:
                 return route
         return [await self.model_profile(None)]
+
+    async def resolve_agent(self, agent_id: str) -> dict[str, Any] | None:
+        agent = self._agents.get(agent_id)
+        return dict(agent) if agent is not None else None
+
+    async def skill_versions(self, skill_version_ids: list[str]) -> list[dict[str, Any]]:
+        """Like the real seam: unknown ids simply yield no row, and the order
+        is the store's, not the caller's — so a caller that fails to re-order
+        by its own id list fails here too."""
+        return [dict(self._skills[sid]) for sid in sorted(self._skills) if sid in skill_version_ids]
+
+    async def run_tool(self, tool: ToolSpec, input: dict[str, Any]) -> ToolResult:
+        """§17.6 through a `tool_runtime` handed in at construction. Refuses a
+        side-effecting spec exactly as the engine does — a node that only ever
+        meets this fake still cannot smuggle one past the D2 rule — and records
+        every accepted call in `tool_calls` so a test can assert what the node
+        asked for, not merely what came back."""
+        if tool.side_effecting:
+            raise ValueError(
+                f"tool {tool.id} changes things outside this run and needs approval"
+                " — pipeline agent steps run read-only tools; use a crew for"
+                " approval-gated work"
+            )
+        if self._tool_runtime is None:
+            raise RuntimeError("tool runtime is not configured on this worker")
+        self.tool_calls.append((tool, dict(input)))
+        return await self._tool_runtime.execute(
+            tool,
+            input,
+            workspace_id=self.workspace_id,
+            idempotency_key=None,
+            limits=ToolLimits(),
+            binary_store=self._binary_putter,
+        )
 
 
 class FakeIngestContext:

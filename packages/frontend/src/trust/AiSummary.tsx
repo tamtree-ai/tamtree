@@ -27,10 +27,12 @@ import { useState } from 'react';
 
 import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
+import { Modal } from '../components/ui/modal';
 import { Notice } from '../components/ui/notice';
 import { Skeleton } from '../components/ui/skeleton';
 import { useToast } from '../components/ui/toast';
 import { useAskDrawer } from '../layouts/AppShell';
+import { ApiError } from '../lib/api';
 import { relativeTime } from '../lib/format';
 import {
   actionBreakdown,
@@ -96,6 +98,9 @@ export function AiSummary({ days, windowLabel }: AiSummaryProps) {
   // "Show the counted summary instead" — a manual override, always reset by
   // a fresh generate so a rewrite is never hidden behind a stale click.
   const [showMechanical, setShowMechanical] = useState(false);
+  // The cooldown gate 429s instead of silently blocking — this asks the
+  // user whether the extra model call is worth it rather than just failing.
+  const [confirmCooldown, setConfirmCooldown] = useState(false);
 
   const stats = useQuery({
     queryKey: ['guardrail-stats', days],
@@ -108,12 +113,17 @@ export function AiSummary({ days, windowLabel }: AiSummaryProps) {
   const summary = useQuery({ queryKey: ['guardrail-summary'], queryFn: getGuardrailSummary });
 
   const generate = useMutation({
-    mutationFn: () => generateGuardrailSummary(days),
+    mutationFn: (force: boolean) => generateGuardrailSummary(days, force),
     onSuccess: (data) => {
       queryClient.setQueryData(['guardrail-summary'], data);
       setShowMechanical(false);
+      setConfirmCooldown(false);
     },
     onError: (error) => {
+      if (error instanceof ApiError && error.code === 'rate_limited') {
+        setConfirmCooldown(true);
+        return;
+      }
       toast(error instanceof Error ? error.message : 'Couldn’t write a summary.', 'error');
     },
   });
@@ -195,15 +205,15 @@ export function AiSummary({ days, windowLabel }: AiSummaryProps) {
               className="ml-auto"
               icon={<Wand2 className="h-3.5 w-3.5" aria-hidden />}
               loading={generate.isPending}
-              onClick={() => generate.mutate()}
+              onClick={() => generate.mutate(false)}
             >
               {buttonLabel}
             </Button>
           )}
         </div>
-        <p className="mt-2.5 text-[13.5px] leading-relaxed text-ink-2">
-          {showingAi && generated ? generated.summary : mechanical}
-        </p>
+        <div className="mt-2.5 text-[13.5px] leading-relaxed text-ink-2">
+          {showingAi && generated ? <SummaryText text={generated.summary} /> : <p>{mechanical}</p>}
+        </div>
         <div className="mt-3 flex flex-wrap items-center gap-1.5">
           <button
             type="button"
@@ -236,7 +246,7 @@ export function AiSummary({ days, windowLabel }: AiSummaryProps) {
                     variant="primary"
                     size="sm"
                     loading={generate.isPending}
-                    onClick={() => generate.mutate()}
+                    onClick={() => generate.mutate(false)}
                   >
                     Update it now
                   </Button>
@@ -263,7 +273,74 @@ export function AiSummary({ days, windowLabel }: AiSummaryProps) {
           {freshnessText}
         </div>
       </Card>
+      <Modal
+        isOpen={confirmCooldown}
+        onClose={() => setConfirmCooldown(false)}
+        title="Write another summary?"
+        description="A summary was written moments ago. Writing another this soon costs another model call — do you still want to continue?"
+        maxWidth={420}
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setConfirmCooldown(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              loading={generate.isPending}
+              onClick={() => generate.mutate(true)}
+            >
+              Continue
+            </Button>
+          </>
+        }
+      />
     </section>
+  );
+}
+
+export type SummaryBlock = { type: 'paragraph'; text: string } | { type: 'list'; items: string[] };
+
+const BULLET_RE = /^[-*•]\s+/;
+
+/** Splits the model-written summary (`SUMMARY_SYSTEM_PROMPT`'s FORMAT: an
+ * executive-summary block, a blank line, then `- `-prefixed bullets) into
+ * renderable blocks, so the page can show real line breaks and a bullet
+ * list instead of one flattened `<p>` — a plain string in JSX collapses all
+ * whitespace. A block counts as a list only when *every* line in it is
+ * bulleted, so a paragraph the model didn't format as asked still renders
+ * as prose rather than a single bare list item. Exported for direct unit
+ * testing, same reasoning as `buildMechanicalSummary`. */
+export function parseSummaryBlocks(text: string): SummaryBlock[] {
+  return text
+    .trim()
+    .split(/\n{2,}/)
+    .map((raw) => raw.split('\n').map((line) => line.trim()).filter(Boolean))
+    .filter((lines) => lines.length > 0)
+    .map((lines): SummaryBlock =>
+      lines.every((line) => BULLET_RE.test(line))
+        ? { type: 'list', items: lines.map((line) => line.replace(BULLET_RE, '')) }
+        : { type: 'paragraph', text: lines.join(' ') },
+    );
+}
+
+function SummaryText({ text }: { text: string }) {
+  return (
+    <>
+      {parseSummaryBlocks(text).map((block, i) =>
+        block.type === 'list' ? (
+          <ul key={i} className="mt-2 list-disc space-y-1 pl-4 first:mt-0">
+            {block.items.map((item, j) => (
+              <li key={j}>{item}</li>
+            ))}
+          </ul>
+        ) : (
+          <p key={i} className="mt-2 first:mt-0">
+            {block.text}
+          </p>
+        ),
+      )}
+    </>
   );
 }
 

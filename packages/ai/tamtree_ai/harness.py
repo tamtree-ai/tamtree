@@ -47,8 +47,6 @@ stream -> §17.4 `RunEvent` adapter lands at P4.6.
 """
 
 import base64
-import functools
-import inspect
 import json
 import logging
 import re
@@ -82,7 +80,7 @@ from tamtree_sdk.guardrails import (
 )
 from tamtree_sdk.ids import uuid7
 from tamtree_sdk.items import BinaryRef
-from tamtree_sdk.tools import ToolLimits, ToolRuntime, ToolSpec
+from tamtree_sdk.tools import ToolLimits, ToolRuntime, ToolSpec, accepts_binary_store
 
 from tamtree_ai.embeddings import embed_texts
 from tamtree_ai.events import (
@@ -101,7 +99,7 @@ from tamtree_ai.guardrail_middleware import GuardrailMiddleware
 from tamtree_ai.models import ModelProfile
 from tamtree_ai.prompt import ContextBudgeter, PromptAssemblyInput, assemble_system_prompt
 from tamtree_ai.providers import CascadingChatModel, get_chat_model
-from tamtree_ai.skillmd import parse_skill_markdown
+from tamtree_ai.skillmd import skill_bodies
 from tamtree_ai.tool_runtime import SimulatedToolRuntime
 
 __all__ = [
@@ -728,24 +726,6 @@ class _CrewBinaryPutter:
         )
 
 
-@functools.cache
-def _accepts_binary_store(runtime_type: type) -> bool:
-    """Whether a ToolRuntime type's `execute` takes the P14 `binary_store`
-    kwarg (contracts 1.2.0). A `**kwargs` catch-all counts. Falls back to
-    True when the signature can't be read (C-level/builtin), matching the
-    current contract. Cached per type — the shape never changes at runtime."""
-    execute = getattr(runtime_type, "execute", None)
-    if execute is None:
-        return True
-    try:
-        params = inspect.signature(execute).parameters
-    except (ValueError, TypeError):
-        return True
-    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
-        return True
-    return "binary_store" in params
-
-
 def runtime_tool(
     spec: ToolSpec,
     runtime: ToolRuntime,
@@ -777,7 +757,7 @@ def runtime_tool(
         # load time but not at call time — a third-party ToolRuntime still on
         # the 1.0 signature would TypeError on it. Pass it only when the
         # implementer actually accepts it (its bytes just go uncollected).
-        extra = {"binary_store": binary_store} if _accepts_binary_store(type(runtime)) else {}
+        extra = {"binary_store": binary_store} if accepts_binary_store(type(runtime)) else {}
         result = await runtime.execute(
             spec,
             input,
@@ -878,31 +858,15 @@ class CrewSegmentRunner:
         return await self._resolve_skill_bodies(workspace_id, config.skills)
 
     async def _resolve_skill_bodies(self, workspace_id: str, skills: list[str]) -> list[str]:
-        """Resolve pinned skill versions to slot-④ bodies, attachment order
-        preserved (WS3/D6) — shared by the lead and every member (CW3).
-        Non-clean content never reaches the prompt: the CRUD layer already
-        rejects attaching it (409), so a non-clean row here means the scan
-        flipped after pinning — fail the segment loudly instead of injecting
-        the content."""
+        """Resolve pinned skill versions to slot-④ bodies — shared by the lead
+        and every member (CW3), and with the pipeline Agent step through
+        `skill_bodies`, so a skill composes identically wherever it is
+        attached."""
         if not skills:
             return []
         if self._skills is None:
             raise ValueError("crew has skills attached but no SkillStore is wired")
-        versions = await self._skills.resolve_skills(workspace_id, list(skills))
-        by_id = {str(version["id"]): version for version in versions}
-        bodies: list[str] = []
-        for version_id in skills:
-            version = by_id.get(version_id)
-            if version is None:
-                raise ValueError(f"skill version {version_id!r} not found")
-            if version.get("scan_status") != "clean":
-                name = str(version.get("name") or version_id)
-                status = str(version.get("scan_status"))
-                raise ValueError(
-                    f"skill {name!r} is {status}, not clean — refusing to attach (WS3)"
-                )
-            bodies.append(parse_skill_markdown(str(version["content_md"])).body)
-        return bodies
+        return skill_bodies(list(skills), await self._skills.resolve_skills(workspace_id, skills))
 
     async def _member_prompt(self, workspace_id: str, member: MemberConfig) -> str:
         """A member's system prompt: policies and persona (slots ①②, CW-MC 2.3),

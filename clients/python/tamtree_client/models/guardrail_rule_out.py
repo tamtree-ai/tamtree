@@ -21,6 +21,7 @@ class GuardrailRuleOut:
         passes (list[str]):
         tier (str):
         action (Union[None, Unset, str]):
+        auto_seed (Union[Unset, bool]):  Default: False.
         config (Union[Unset, GuardrailRuleOutConfig]):
         enabled (Union[Unset, bool]):  Default: True.
         fail_closed (Union[Unset, bool]):  Default: False.
@@ -32,6 +33,7 @@ class GuardrailRuleOut:
     passes: list[str]
     tier: str
     action: Union[None, Unset, str] = UNSET
+    auto_seed: Union[Unset, bool] = False
     config: Union[Unset, "GuardrailRuleOutConfig"] = UNSET
     enabled: Union[Unset, bool] = True
     fail_closed: Union[Unset, bool] = False
@@ -51,6 +53,8 @@ class GuardrailRuleOut:
             action = UNSET
         else:
             action = self.action
+
+        auto_seed = self.auto_seed
 
         config: Union[Unset, dict[str, Any]] = UNSET
         if not isinstance(self.config, Unset):
@@ -79,6 +83,8 @@ class GuardrailRuleOut:
         )
         if action is not UNSET:
             field_dict["action"] = action
+        if auto_seed is not UNSET:
+            field_dict["auto_seed"] = auto_seed
         if config is not UNSET:
             field_dict["config"] = config
         if enabled is not UNSET:
@@ -112,6 +118,8 @@ class GuardrailRuleOut:
 
         action = _parse_action(d.pop("action", UNSET))
 
+        auto_seed = d.pop("auto_seed", UNSET)
+
         _config = d.pop("config", UNSET)
         config: Union[Unset, GuardrailRuleOutConfig]
         if isinstance(_config, Unset):
@@ -139,6 +147,7 @@ class GuardrailRuleOut:
             passes=passes,
             tier=tier,
             action=action,
+            auto_seed=auto_seed,
             config=config,
             enabled=enabled,
             fail_closed=fail_closed,

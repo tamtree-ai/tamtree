@@ -20,6 +20,8 @@
 
 import { expect, test, type Page } from '@playwright/test';
 
+import { attachFirstMemberTool, attachToolMatching } from './agent-attachments';
+
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
 
@@ -69,13 +71,12 @@ test('a member node selects, and its tools picker equips the member in one undo 
   await expect(inspector.getByText('Tools', { exact: true })).toBeVisible();
   await expect(inspector.getByText('Skills', { exact: true })).toBeVisible();
 
-  // Equip the first tool from the live workspace catalog (DoD-1).
-  const rows = inspector.locator('label:has(input[type=checkbox])');
-  await expect(rows.first()).toBeVisible();
-  await rows.first().locator('input').check();
+  // Equip the first tool the picker offers (DoD-1). The catalog is server-side
+  // now, so this goes through the same dialog the agent page uses.
+  await attachFirstMemberTool(inspector, page);
   await expect(member.getByText(/1 tool/)).toBeVisible();
 
-  // ONE undo takes the whole toggle back, with the checkbox still focused.
+  // ONE undo takes the whole attach back.
   await page.keyboard.press('ControlOrMeta+z');
   await expect(member.getByText(/1 tool/)).toHaveCount(0);
 
@@ -89,8 +90,12 @@ test('a side-effecting tool is badged as needing approval', async ({ page }) => 
   await page.getByRole('button', { name: 'Add member' }).click();
   await page.locator('.react-flow__node-member').first().click();
 
-  // The dev workspace seeds "Send refund (demo)" as side-effecting (§6.8).
-  await expect(inspectorOf(page).getByText('Needs your approval').first()).toBeVisible();
+  // The dev workspace seeds "Send refund (demo)" as side-effecting (§6.8). The
+  // badge lives on the attached row now — the inspector lists what the member
+  // has, not the whole catalog — so attach it first, then read the badge.
+  const inspector = inspectorOf(page);
+  await attachToolMatching(inspector, page, 'refund');
+  await expect(inspector.getByText('✋ Approval required').first()).toBeVisible();
 });
 
 test('a dangling tool reference warns on the lead but never blocks Publish', async ({ page }) => {

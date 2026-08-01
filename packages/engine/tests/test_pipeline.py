@@ -116,6 +116,27 @@ class CrewNode:
         raise AssertionError("crew nodes run as child workflows, not activities")
 
 
+class CrewLeadNode:
+    """Stands in for the real `tamtree.agent`: an `ai_root` crew lead, which
+    `plan_workflow` must refuse to plan into a pipeline (it only runs through
+    the harness, never as an activity)."""
+
+    manifest: ClassVar[NodeManifest] = _manifest(name="tamtree.agent", kind="ai_root")
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        raise AssertionError("a crew lead is refused at plan time, never dispatched")
+
+
+class AiStepNode:
+    """A single-call `ai_root` step (LLM Chat, Agent step, …) — legal in a
+    pipeline, so the crew-lead refusal must not catch it."""
+
+    manifest: ClassVar[NodeManifest] = _manifest(name="test.ai_step", kind="ai_root")
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        return {"main": ctx.input_items()}
+
+
 class StaticFlowProvider:
     def __init__(self) -> None:
         self.flows: dict[tuple[str, int], FlowDefinition] = {}
@@ -163,6 +184,8 @@ def _runtime(definition: FlowDefinition) -> tuple[RuntimeContext, InMemoryObject
         CaptureNode(),
         WaitNode(),
         CrewNode(),
+        CrewLeadNode(),
+        AiStepNode(),
     ):
         registry.register(GROUP_NODES, impl.manifest.name, impl, plugin="test-plugin")
     provider = StaticFlowProvider()
@@ -417,6 +440,41 @@ async def test_crew_node_without_flow_ref_fails_at_plan(client: Client) -> None:
     # ApplicationError ("... has no crew_flow_id param") under the ActivityError.
     activity_error = excinfo.value.cause
     assert "crew_flow_id" in str(getattr(activity_error, "cause", activity_error))
+
+
+async def test_crew_lead_in_pipeline_is_refused_at_plan_time() -> None:
+    """The reported failure mode (2026-07-29): an Agent (crew lead) dropped into
+    a pipeline used to reach `AgentNode.execute` and raise a generic error the
+    step envelope retried to exhaustion. It now fails once, at plan time, in
+    plain language — before any step executes."""
+    flow = _flow(
+        nodes=[
+            {"id": "lead", "type": "tamtree.agent"},
+            {"id": "capture", "type": "test.capture"},
+        ],
+        connections=[{"from_node": "lead", "to_node": "capture"}],
+        order=["lead", "capture"],
+    )
+    ctx, _ = _runtime(flow)
+    with pytest.raises(ApplicationError) as excinfo:
+        await PipelineActivities(ctx).load_execution_plan(_run_input("run-lead"))
+    assert excinfo.value.non_retryable
+    assert "only runs inside a crew workflow" in str(excinfo.value)
+    assert "Agent step" in str(excinfo.value)
+    assert CaptureNode.received == {}  # nothing executed
+
+
+async def test_single_call_ai_root_step_still_plans_in_a_pipeline() -> None:
+    """The refusal keys on the crew-lead *type*, not on `kind == "ai_root"` —
+    LLM Chat/Classify/Extract/Embed and the Agent step stay legal steps."""
+    flow = _flow(
+        nodes=[{"id": "chat", "type": "test.ai_step"}],
+        connections=[],
+        order=["chat"],
+    )
+    ctx, _ = _runtime(flow)
+    plan = await PipelineActivities(ctx).load_execution_plan(_run_input("run-ai-step"))
+    assert [(node.id, node.role) for node in plan.nodes] == [("chat", "agent")]
 
 
 async def test_emit_output_delivers_via_seam_with_idempotency_key() -> None:

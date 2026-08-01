@@ -8,6 +8,18 @@
             "title": "Allow General Subagents",
             "type": "boolean"
           },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
           "instructions": {
             "default": "You are the lead agent of this crew.",
             "title": "Instructions",
@@ -103,6 +115,152 @@
         "title": "AgentCreate",
         "type": "object"
       },
+      "AgentInsights": {
+        "properties": {
+          "avg_cost_per_run_usd": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Cost Per Run Usd"
+          },
+          "avg_run_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Run Ms"
+          },
+          "avg_tokens_in_per_turn": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Tokens In Per Turn"
+          },
+          "avg_tokens_out_per_turn": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Tokens Out Per Turn"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/AgentModelUsage"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          },
+          "spend_today_usd": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Spend Today Usd",
+            "type": "string"
+          },
+          "total_cost_usd": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Total Cost Usd",
+            "type": "string"
+          },
+          "total_tokens_in": {
+            "title": "Total Tokens In",
+            "type": "integer"
+          },
+          "total_tokens_out": {
+            "title": "Total Tokens Out",
+            "type": "integer"
+          },
+          "used_by": {
+            "items": {
+              "$ref": "#/components/schemas/AgentUsedByFlow"
+            },
+            "title": "Used By",
+            "type": "array"
+          },
+          "window_days": {
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "window_days",
+          "used_by",
+          "runs",
+          "avg_run_ms",
+          "avg_cost_per_run_usd",
+          "avg_tokens_in_per_turn",
+          "avg_tokens_out_per_turn",
+          "total_tokens_in",
+          "total_tokens_out",
+          "total_cost_usd",
+          "spend_today_usd",
+          "models"
+        ],
+        "title": "AgentInsights",
+        "type": "object"
+      },
+      "AgentKnowledgeSummary": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "AgentKnowledgeSummary",
+        "type": "object"
+      },
+      "AgentModelUsage": {
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "model",
+          "calls"
+        ],
+        "title": "AgentModelUsage",
+        "type": "object"
+      },
       "AgentOut": {
         "properties": {
           "allow_general_subagents": {
@@ -114,6 +272,17 @@
             "title": "Created At",
             "type": "string"
           },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -121,6 +290,13 @@
           "instructions": {
             "title": "Instructions",
             "type": "string"
+          },
+          "knowledge": {
+            "items": {
+              "$ref": "#/components/schemas/AgentKnowledgeSummary"
+            },
+            "title": "Knowledge",
+            "type": "array"
           },
           "knowledge_base_ids": {
             "items": {
@@ -206,11 +382,25 @@
             "title": "Skill Version Ids",
             "type": "array"
           },
+          "skills": {
+            "items": {
+              "$ref": "#/components/schemas/AgentSkillSummary"
+            },
+            "title": "Skills",
+            "type": "array"
+          },
           "tool_ids": {
             "items": {
               "type": "string"
             },
             "title": "Tool Ids",
+            "type": "array"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/AgentToolSummary"
+            },
+            "title": "Tools",
             "type": "array"
           },
           "updated_at": {
@@ -226,6 +416,7 @@
         "required": [
           "id",
           "name",
+          "description",
           "version",
           "instructions",
           "model_profile_id",
@@ -261,6 +452,233 @@
         "title": "AgentPage",
         "type": "object"
       },
+      "AgentRollup": {
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/AgentRollupEntry"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/AgentRollupTotals"
+          },
+          "window_days": {
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "window_days",
+          "totals",
+          "agents"
+        ],
+        "title": "AgentRollup",
+        "type": "object"
+      },
+      "AgentRollupEntry": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "referenced_by_flows": {
+            "title": "Referenced By Flows",
+            "type": "integer"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          },
+          "runs_by_day": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Runs By Day",
+            "type": "array"
+          },
+          "spend_usd": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Spend Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "referenced_by_flows",
+          "runs",
+          "runs_by_day",
+          "last_run_at",
+          "spend_usd"
+        ],
+        "title": "AgentRollupEntry",
+        "type": "object"
+      },
+      "AgentRollupTotals": {
+        "properties": {
+          "added_this_month": {
+            "title": "Added This Month",
+            "type": "integer"
+          },
+          "agents_total": {
+            "title": "Agents Total",
+            "type": "integer"
+          },
+          "avg_run_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Run Ms"
+          },
+          "distinct_flows": {
+            "title": "Distinct Flows",
+            "type": "integer"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          },
+          "runs_prev": {
+            "title": "Runs Prev",
+            "type": "integer"
+          },
+          "spend_prev": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Spend Prev",
+            "type": "string"
+          },
+          "spend_usd": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Spend Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agents_total",
+          "added_this_month",
+          "runs",
+          "runs_prev",
+          "avg_run_ms",
+          "spend_usd",
+          "spend_prev",
+          "distinct_flows"
+        ],
+        "title": "AgentRollupTotals",
+        "type": "object"
+      },
+      "AgentSkillSummary": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "scan_status": {
+            "title": "Scan Status",
+            "type": "string"
+          },
+          "skill_id": {
+            "title": "Skill Id",
+            "type": "string"
+          },
+          "skill_version_id": {
+            "title": "Skill Version Id",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "skill_version_id",
+          "skill_id",
+          "name",
+          "version",
+          "scan_status"
+        ],
+        "title": "AgentSkillSummary",
+        "type": "object"
+      },
+      "AgentToolSummary": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "mcp_server_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mcp Server Id"
+          },
+          "mcp_server_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mcp Server Name"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "review_status": {
+            "title": "Review Status",
+            "type": "string"
+          },
+          "side_effecting": {
+            "title": "Side Effecting",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "side_effecting",
+          "review_status",
+          "mcp_server_id",
+          "mcp_server_name",
+          "kind"
+        ],
+        "title": "AgentToolSummary",
+        "type": "object"
+      },
       "AgentUpdate": {
         "properties": {
           "allow_general_subagents": {
@@ -273,6 +691,18 @@
               }
             ],
             "title": "Allow General Subagents"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
           },
           "instructions": {
             "anyOf": [
@@ -411,6 +841,341 @@
           }
         },
         "title": "AgentUpdate",
+        "type": "object"
+      },
+      "AgentUsageFlow": {
+        "properties": {
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "flow_type": {
+            "title": "Flow Type",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "flow_id",
+          "name",
+          "flow_type",
+          "updated_at"
+        ],
+        "title": "AgentUsageFlow",
+        "type": "object"
+      },
+      "AgentUsagePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentUsageFlow"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AgentUsagePage",
+        "type": "object"
+      },
+      "AgentUsedByFlow": {
+        "properties": {
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "flow_id",
+          "name",
+          "runs",
+          "last_run_at"
+        ],
+        "title": "AgentUsedByFlow",
+        "type": "object"
+      },
+      "AgentVersionDetail": {
+        "description": "The task-3.1 history-panel row detail \u2014 same `_VERSION_FIELDS` shape as\n`AgentOut`, resolved for one historical version rather than the active one\n(reuses `_hydrate` via `_Hydratable`, task-1.1's summary builders).",
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "allow_general_subagents": {
+            "title": "Allow General Subagents",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "instructions": {
+            "title": "Instructions",
+            "type": "string"
+          },
+          "knowledge": {
+            "items": {
+              "$ref": "#/components/schemas/AgentKnowledgeSummary"
+            },
+            "title": "Knowledge",
+            "type": "array"
+          },
+          "knowledge_base_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Knowledge Base Ids",
+            "type": "array"
+          },
+          "memory_mode": {
+            "title": "Memory Mode",
+            "type": "string"
+          },
+          "model_profile_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Profile Id"
+          },
+          "model_profile_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Profile Name"
+          },
+          "model_tier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Tier"
+          },
+          "persona_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Persona Id"
+          },
+          "persona_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Persona Name"
+          },
+          "policy_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Policy Ids",
+            "type": "array"
+          },
+          "skill_version_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Skill Version Ids",
+            "type": "array"
+          },
+          "skills": {
+            "items": {
+              "$ref": "#/components/schemas/AgentSkillSummary"
+            },
+            "title": "Skills",
+            "type": "array"
+          },
+          "tool_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tool Ids",
+            "type": "array"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/AgentToolSummary"
+            },
+            "title": "Tools",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "agent_id",
+          "version",
+          "created_at",
+          "instructions",
+          "model_profile_id",
+          "model_profile_name",
+          "persona_id",
+          "persona_name",
+          "policy_ids",
+          "allow_general_subagents",
+          "memory_mode",
+          "model_tier",
+          "skill_version_ids",
+          "tool_ids",
+          "knowledge_base_ids"
+        ],
+        "title": "AgentVersionDetail",
+        "type": "object"
+      },
+      "AgentVersionPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentVersionSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "default": 0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AgentVersionPage",
+        "type": "object"
+      },
+      "AgentVersionSummary": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "instructions_preview": {
+            "title": "Instructions Preview",
+            "type": "string"
+          },
+          "knowledge_count": {
+            "title": "Knowledge Count",
+            "type": "integer"
+          },
+          "memory_mode": {
+            "title": "Memory Mode",
+            "type": "string"
+          },
+          "model_profile_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Profile Name"
+          },
+          "model_tier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Tier"
+          },
+          "persona_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Persona Name"
+          },
+          "skill_count": {
+            "title": "Skill Count",
+            "type": "integer"
+          },
+          "tool_count": {
+            "title": "Tool Count",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "created_at",
+          "instructions_preview",
+          "model_profile_name",
+          "persona_name",
+          "memory_mode",
+          "model_tier",
+          "tool_count",
+          "skill_count",
+          "knowledge_count"
+        ],
+        "title": "AgentVersionSummary",
         "type": "object"
       },
       "ApplyProposal": {
@@ -7337,6 +8102,7 @@
               "code",
               "credential",
               "agent_reference",
+              "crew_reference",
               "notice",
               "collection"
             ],
@@ -10191,6 +10957,11 @@
             },
             "title": "Items",
             "type": "array"
+          },
+          "total": {
+            "default": 0,
+            "title": "Total",
+            "type": "integer"
           }
         },
         "required": [

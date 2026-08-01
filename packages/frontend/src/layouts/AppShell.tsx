@@ -8,6 +8,7 @@
 
 import {
   Activity,
+  ArrowLeft,
   BookOpen,
   Bot,
   Boxes,
@@ -42,7 +43,15 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 
 import { AskDrawer } from '../ask/AskDrawer';
@@ -189,6 +198,13 @@ interface PageHeaderState {
    * Trust) — ties the shell's title back to the nav item it came from. */
   icon?: LucideIcon;
   action?: ReactNode;
+  /** Task 7.9 follow-up: a detail page (e.g. `/agents/:id`) that already has
+   *  its own in-page `<h1>` (the record's name) sets this instead of letting
+   *  the shell title double as one — turns the shell title into a "← back"
+   *  link to this route, styled the same as the plain heading so Agents (the
+   *  list) and Agent Details (a record) read as the same header, and the
+   *  back affordance costs no extra line the way an in-page back link would. */
+  back?: string;
 }
 
 export const PageHeaderContext = createContext<(state: PageHeaderState | null) => void>(() => {});
@@ -198,7 +214,7 @@ export function usePageHeader(state: PageHeaderState) {
   useEffect(() => {
     setPageHeader(state);
     return () => setPageHeader(null);
-  }, [setPageHeader, state.title, state.icon, state.action]);
+  }, [setPageHeader, state.title, state.icon, state.action, state.back]);
 }
 
 /**
@@ -212,6 +228,28 @@ export const AskDrawerContext = createContext<() => void>(() => {});
 
 export function useAskDrawer() {
   return useContext(AskDrawerContext);
+}
+
+/**
+ * Lets a dirty-form detail page (e.g. `/agents/:id`) confirm before its shell
+ * header "← back" link navigates away — the in-page back link this replaced
+ * (task 7.9 follow-up) had the same guard. Backed by a `ref`, not `useState`:
+ * the guard closure is rebuilt every render the page is dirty (it closes over
+ * `dirty`/form state), and a `PageHeaderState`-style state update on every
+ * such render would re-render the whole shell in a loop. A ref write during
+ * effect cleanup/setup causes no re-render, so an unstable guard reference is
+ * harmless here — read only at click time, in `AppShell`'s own handler.
+ */
+export const LeaveGuardContext = createContext<
+  (guard: ((e: React.MouseEvent) => void) | null) => void
+>(() => {});
+
+export function useLeaveGuard(guard: ((e: React.MouseEvent) => void) | null) {
+  const setLeaveGuard = useContext(LeaveGuardContext);
+  useEffect(() => {
+    setLeaveGuard(guard);
+    return () => setLeaveGuard(null);
+  }, [setLeaveGuard, guard]);
 }
 
 function matchesPath(pathname: string, path: string): boolean {
@@ -469,6 +507,10 @@ export function AppShell() {
   const [pageHeader, setPageHeader] = useState<PageHeaderState | null>(null);
   const [askOpen, setAskOpen] = useState(false);
   const openAsk = useCallback(() => setAskOpen(true), []);
+  const leaveGuardRef = useRef<((e: React.MouseEvent) => void) | null>(null);
+  const setLeaveGuard = useCallback((guard: ((e: React.MouseEvent) => void) | null) => {
+    leaveGuardRef.current = guard;
+  }, []);
 
   return (
     <div className="flex h-screen">
@@ -541,7 +583,19 @@ export function AppShell() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-(--header-h) shrink-0 items-center gap-3.5 border-b border-hairline bg-surface px-8">
-          {pageHeader ? (
+          {pageHeader?.back ? (
+            <Link
+              to={pageHeader.back}
+              onClick={(e) => leaveGuardRef.current?.(e)}
+              className="flex items-center gap-2 font-display text-[19px] font-bold text-ink hover:text-brand-ink"
+            >
+              <ArrowLeft className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
+              {pageHeader.icon && (
+                <pageHeader.icon className="h-[18px] w-[18px] shrink-0 text-brand-ink" aria-hidden />
+              )}
+              {pageHeader.title}
+            </Link>
+          ) : pageHeader ? (
             <h1 className="flex items-center gap-2 font-display text-[19px] font-bold text-ink">
               {pageHeader.icon && (
                 <pageHeader.icon className="h-[18px] w-[18px] shrink-0 text-brand-ink" aria-hidden />
@@ -584,7 +638,9 @@ export function AppShell() {
         <main id="main-content" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto outline-none">
           <PageHeaderContext.Provider value={setPageHeader}>
             <AskDrawerContext.Provider value={openAsk}>
-              <Outlet />
+              <LeaveGuardContext.Provider value={setLeaveGuard}>
+                <Outlet />
+              </LeaveGuardContext.Provider>
             </AskDrawerContext.Provider>
           </PageHeaderContext.Provider>
         </main>

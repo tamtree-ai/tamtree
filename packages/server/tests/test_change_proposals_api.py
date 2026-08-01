@@ -241,6 +241,67 @@ async def test_agent_managed_lead_is_captured_but_not_applied(
     assert got.json()["status"] == "open"
 
 
+async def test_agent_step_is_agent_managed_like_the_lead(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    """Task 2.4: trace-to-fix on a pipeline's Agent step. The branch keys on the
+    node's `agent_id`, not its type, so the step gets the crew lead's semantics
+    — the proposal records the agent and apply refuses (the instructions live on
+    the agent, and fixing them there fixes every flow that runs it). Only
+    `instructions` is proposable for the same reason."""
+    client, ws = api
+    agent_id = await _seed_agent(admin_engine, ws)
+    definition = {
+        "flow_type": "pipeline",
+        "nodes": [
+            {"id": "start", "type": "tamtree.manual_trigger", "position": [0.0, 0.0]},
+            {
+                "id": "summarize",
+                "type": "tamtree.agent_step",
+                "position": [1.0, 0.0],
+                "params": {"agent_id": agent_id},
+            },
+        ],
+        "connections": [{"from_node": "start", "to_node": "summarize"}],
+        "nodes_in_order": ["start", "summarize"],
+    }
+    flow_id = await _create_flow(client, definition)
+    run_id = await _seed_run(admin_engine, ws, flow_id)
+
+    created = await client.post(
+        "/api/change-proposals",
+        json={
+            "run_id": run_id,
+            "node_id": "summarize",
+            "proposed_value": "Summarize in three bullets.",
+        },
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["agent_id"] == agent_id
+    assert body["current_value"] == "Help customers politely."
+
+    applied = await client.post(f"/api/change-proposals/{body['id']}/apply", json={}, headers=CSRF)
+    assert applied.status_code == 409
+    assert applied.json()["error"]["code"] == "agent_managed"
+
+    # The step's own `prompt` is not an instruction surface — the agent owns
+    # the text, so the proposal path offers exactly one param.
+    bad = await client.post(
+        "/api/change-proposals",
+        json={
+            "run_id": run_id,
+            "node_id": "summarize",
+            "param": "prompt",
+            "proposed_value": "whatever",
+        },
+        headers=CSRF,
+    )
+    assert bad.status_code == 422
+    assert bad.json()["error"]["code"] == "invalid_param"
+
+
 async def test_pipeline_node_param_fix(
     api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
 ) -> None:

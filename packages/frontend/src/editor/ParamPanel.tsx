@@ -34,6 +34,7 @@ import { importSnippet, listFlowPackages, type PackageSet } from '../lib/package
 import { listCredentialTypes } from '../lib/credentials';
 import type { TriggerHealth } from '../lib/flows';
 import { AgentReferenceControl } from './AgentReferenceControl';
+import { CrewReferenceControl } from './CrewReferenceControl';
 import { CONTROL_CLASS, toText } from './controls';
 // The reusable half of the param renderers lives in `components/fields` so the
 // extension config form (G9) uses these exact controls rather than a second
@@ -99,6 +100,7 @@ const COMMITS_ON_CHANGE = new Set<ParamField['type']>([
   'collection',
   'credential',
   'agent_reference',
+  'crew_reference',
   'notice',
 ]);
 
@@ -181,6 +183,9 @@ function FieldControl(props: FieldControlProps) {
 
     case 'agent_reference':
       return <AgentReferenceControl value={value} onChange={onChange} />;
+
+    case 'crew_reference':
+      return <CrewReferenceControl value={value} onChange={onChange} />;
 
     case 'notice':
       return null; // rendered as a callout by the row, no control

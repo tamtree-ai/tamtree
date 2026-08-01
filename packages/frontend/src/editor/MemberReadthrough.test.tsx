@@ -11,6 +11,7 @@ import type { MemberRecord } from './members-projection';
 const AGENT: Agent = {
   id: 'agent_1',
   name: 'Billing Specialist',
+  description: null,
   version: 2,
   instructions: 'Handle billing.',
   model_profile_id: 'm1',
@@ -24,6 +25,9 @@ const AGENT: Agent = {
   skill_version_ids: ['s1'],
   tool_ids: ['orders'],
   knowledge_base_ids: [],
+  tools: [],
+  skills: [],
+  knowledge: [],
   created_at: '2026-07-20T10:00:00',
   updated_at: '2026-07-20T10:00:00',
 };
@@ -42,13 +46,15 @@ function setup(member: MemberRecord, handlers: Partial<Parameters<typeof MemberR
     vi.fn().mockImplementation((input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith(`/api/agents/${AGENT.id}`)) return json(AGENT);
-      if (url.endsWith('/api/tools')) {
-        return json({
-          items: [
-            { id: 'orders', name: 'orders', side_effecting: false },
-            { id: 'refunds', name: 'refunds', side_effecting: true },
-          ],
-        });
+      if (url.includes('/api/tools')) {
+        // The strip bulk-gets the member's own ids now (`?ids=`), so the stub
+        // answers the way the server does rather than handing back a catalog.
+        const ids = new URL(url, 'http://x').searchParams.getAll('ids');
+        const items = [
+          { id: 'orders', name: 'orders', side_effecting: false },
+          { id: 'refunds', name: 'refunds', side_effecting: true },
+        ].filter((tool) => ids.length === 0 || ids.includes(tool.id));
+        return json({ items, total: items.length });
       }
       if (url.endsWith('/api/personas')) return json({ items: [{ id: 'p1', name: 'Support voice' }] });
       return json({ items: [] });

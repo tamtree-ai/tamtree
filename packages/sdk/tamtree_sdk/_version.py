@@ -102,7 +102,29 @@ from typing import Final
 # *consuming* side: `fetch` now rejects a yielded document with no `content_ref`,
 # which was previously a `get_bytes(None)` further down the pipeline. `^1.x` pins
 # load unchanged.
-# 1.13.0 (knowledge-rag P1.1): additive — retrieval tuning reaches the adapter
+# 1.13.0 (agent-in-pipeline, Phases 3-4): additive — running a reusable agent as
+# a pipeline step. Four surfaces, and the first deserves a caveat rather than the
+# usual "no Protocol gained a member".
+# `ExecutionContext.run_tool(spec, input) -> ToolResult` (§17.6) — the only path
+# a node executes a tool through. This *is* a new Protocol member, but on the
+# consumer side: `ExecutionContext` is the object the platform hands *to* a node,
+# so plugins call it rather than implement it, and both in-tree implementers (the
+# engine's node context and `FakeExecutionContext`) have it. A plugin that
+# hand-rolled its own context double instead of using `FakeExecutionContext`
+# needs the method to satisfy `isinstance`; nothing else changes for `^1.x`.
+# `accepts_binary_store(runtime_type)` moves into `tamtree_sdk.tools` from the
+# crew harness, now that both the harness's tool shim and `run_tool` must ask
+# before passing the 1.2.0 `binary_store` kwarg. Same function, public home.
+# `NodeConfigurationError` (subclasses `ValueError`, so no existing handler
+# changes) — a node declaring itself unrunnable as configured, which the engine
+# surfaces as a **non-retryable** step failure. It exists because `packages/ai`
+# may not import temporalio (§20.2) and so cannot express non-retryability
+# itself; a misconfigured step burning its whole retry budget was the original
+# defect this work was opened to fix.
+# `ParamType` gains `"crew_reference"`, the Crew step's published-crew picker —
+# the same shape of widening as 1.4.0's `ToolSpec.kind += "curated"`, and
+# backward-compatible for the same reason: existing plugins never emit it.
+# 1.14.0 (knowledge-rag P1.1): additive — retrieval tuning reaches the adapter
 # contract. `rrf_fuse` gains `weights`, `hybrid_search` gains `alpha` / `explain`
 # / `metric`, `dense_search` gains `metric`, `ScoredChunk` gains `debug` and
 # `AdapterCapabilities` gains `fixed_metric`. Every one is keyword-only with a
@@ -115,4 +137,9 @@ from typing import Final
 # entirely and stay conformant — `fixed_metric` exists precisely so a store that
 # cannot honour `metric` can say so instead of pretending. Every in-tree adapter
 # was updated with this bump. `^1.x` pins load unchanged.
-CONTRACTS_VERSION: Final = "1.13.0"
+# (Authored as "1.13.0" while agent-in-pipeline was in flight and had claimed the
+# same number; renumbered when the two branches merged. That merge is also where
+# `ExecutionContext` ends up carrying two new consumer-side members from two
+# branches — `knowledge()` from here, `run_tool` from 1.13.0 — so that entry's
+# caveat about a hand-rolled context double now covers both.)
+CONTRACTS_VERSION: Final = "1.14.0"

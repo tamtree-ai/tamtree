@@ -1,0 +1,87 @@
+/**
+ * Create-in-place drawer for a new model profile (task 2.4, D-AI5) — opens
+ * over the agent page's Advanced-settings model Select via its "＋ New model
+ * profile…" item.
+ *
+ * **Query-key gotcha, fixed here:** `useAttachmentCatalogs` (and this agent
+ * page's model Select) reads model profiles under `['models']`; `ModelsPage`
+ * itself invalidates only `['model-profiles']` — a different key for the
+ * same data. Copying `ModelsPage`'s invalidation here would create a profile
+ * that never appears in the Select it was just created for. Both keys are
+ * invalidated below so the auto-select actually has something to select.
+ */
+
+import { useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+
+import { createModelProfile, type ModelProfile } from '../../lib/models';
+import { Button } from '../ui/button';
+import { SlidePanel } from '../ui/slide-panel';
+import {
+  EMPTY_MODEL_PROFILE_FORM,
+  ModelProfileFields,
+  composeModelProfileBody,
+  modelProfileFormCanSave,
+} from './ModelProfileFields';
+
+const FORM_ID = 'new-model-profile-drawer-form';
+
+export function NewModelProfileDrawer({
+  isOpen,
+  onClose,
+  onCreated,
+}: {
+  isOpen: boolean;
+  onClose: () => void;
+  onCreated: (profile: ModelProfile) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [form, setForm] = useState(EMPTY_MODEL_PROFILE_FORM);
+
+  const create = useMutation({
+    mutationFn: () => createModelProfile(composeModelProfileBody(form)),
+    onSuccess: (profile) => {
+      setForm(EMPTY_MODEL_PROFILE_FORM);
+      void queryClient.invalidateQueries({ queryKey: ['models'] });
+      void queryClient.invalidateQueries({ queryKey: ['model-profiles'] });
+      onCreated(profile);
+    },
+  });
+
+  return (
+    <SlidePanel
+      isOpen={isOpen}
+      onClose={onClose}
+      title="New model profile"
+      subtitle="A model your agents and workflows can use."
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            form={FORM_ID}
+            disabled={!modelProfileFormCanSave(form) || create.isPending}
+          >
+            Create
+          </Button>
+        </>
+      }
+    >
+      <ModelProfileFields
+        formId={FORM_ID}
+        form={form}
+        onChange={setForm}
+        onSubmit={() => create.mutate()}
+        error={
+          create.isError
+            ? create.error instanceof Error
+              ? create.error.message
+              : 'Something went wrong.'
+            : null
+        }
+      />
+    </SlidePanel>
+  );
+}

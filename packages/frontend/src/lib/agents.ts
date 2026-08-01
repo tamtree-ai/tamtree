@@ -9,9 +9,42 @@ import { api } from './api';
 import type { MemoryMode } from './memories';
 import type { ModelTier } from './routing';
 
+/**
+ * The resolved attachment summaries (D-AI4) the server sends alongside the id
+ * arrays: enough to render the agent's whole capability surface — names,
+ * sources, and any status that decayed after attach — from one payload, with no
+ * catalog download. Ordered by `attach_order`.
+ */
+export interface AgentToolSummary {
+  id: string;
+  name: string;
+  description: string;
+  side_effecting: boolean;
+  review_status: string;
+  mcp_server_id: string | null;
+  mcp_server_name: string | null;
+  kind: string;
+}
+
+export interface AgentSkillSummary {
+  skill_version_id: string;
+  skill_id: string;
+  name: string;
+  version: number;
+  scan_status: string;
+}
+
+export interface AgentKnowledgeSummary {
+  id: string;
+  name: string;
+}
+
 export interface Agent {
   id: string;
   name: string;
+  /** One plain-language line: what this agent is for. Unversioned identity,
+   *  like `name` -- editing it does not publish a version (D-AI11). */
+  description: string | null;
   version: number;
   instructions: string;
   model_profile_id: string | null;
@@ -25,12 +58,16 @@ export interface Agent {
   skill_version_ids: string[];
   tool_ids: string[];
   knowledge_base_ids: string[];
+  tools: AgentToolSummary[];
+  skills: AgentSkillSummary[];
+  knowledge: AgentKnowledgeSummary[];
   created_at: string;
   updated_at: string;
 }
 
 export interface AgentCreate {
   name: string;
+  description?: string | null;
   instructions?: string;
   model_profile_id?: string | null;
   persona_id?: string | null;
@@ -45,6 +82,7 @@ export interface AgentCreate {
 
 export interface AgentUpdate {
   name?: string;
+  description?: string | null;
   instructions?: string;
   model_profile_id?: string | null;
   persona_id?: string | null;
@@ -68,3 +106,115 @@ export const updateAgent = (id: string, body: AgentUpdate) =>
   api<Agent>(`/api/agents/${id}`, { method: 'PATCH', body });
 
 export const deleteAgent = (id: string) => api<void>(`/api/agents/${id}`, { method: 'DELETE' });
+
+/**
+ * The rail's data (task 5.4/5.7): what the agent cost and who used it, by
+ * per-run attribution against the exact `flow_versions` row each run executed.
+ * `avg_cost_per_run_usd`, `total_cost_usd` and `spend_today_usd` are `Decimal`
+ * on the server, so they arrive as JSON strings — never coerce and re-round
+ * them as floats before display.
+ */
+export interface AgentUsedByFlow {
+  flow_id: string;
+  name: string;
+  runs: number;
+  last_run_at: string | null;
+}
+
+export interface AgentModelUsage {
+  provider: string;
+  model: string;
+  calls: number;
+}
+
+export interface AgentInsights {
+  window_days: number;
+  used_by: AgentUsedByFlow[];
+  runs: number;
+  /** `null` when no completed run in the window — never a fabricated 0 (IA10). */
+  avg_run_ms: number | null;
+  avg_cost_per_run_usd: string | null;
+  /** Per `usage_ledger` row, i.e. per execution segment — not per model call.
+   *  See `05a-phase5-visual-relayout.md` §5.4 before labelling this "per turn". */
+  avg_tokens_in_per_turn: number | null;
+  avg_tokens_out_per_turn: number | null;
+  total_tokens_in: number;
+  total_tokens_out: number;
+  total_cost_usd: string;
+  spend_today_usd: string;
+  models: AgentModelUsage[];
+}
+
+export const getAgentInsights = (id: string, days = 7) =>
+  api<AgentInsights>(`/api/agents/${id}/insights?days=${days}`);
+
+/**
+ * Task 3.1 — the version history feed. `instructions_preview` is already
+ * markdown-stripped server-side; the client never re-parses raw instructions
+ * just to summarize them.
+ */
+export interface AgentVersionSummary {
+  version: number;
+  created_at: string;
+  instructions_preview: string;
+  model_profile_name: string | null;
+  persona_name: string | null;
+  memory_mode: MemoryMode;
+  model_tier: ModelTier | null;
+  tool_count: number;
+  skill_count: number;
+  knowledge_count: number;
+}
+
+export interface AgentVersionPage {
+  items: AgentVersionSummary[];
+  total: number;
+}
+
+/** One historical version, fully resolved — the same `_VERSION_FIELDS` shape
+ *  `Agent` carries, minus the unversioned `id`/`name`/`description` (D-AI11).
+ *  What "Restore this version" reads before building its PATCH body. */
+export interface AgentVersionDetail {
+  agent_id: string;
+  version: number;
+  created_at: string;
+  instructions: string;
+  model_profile_id: string | null;
+  model_profile_name: string | null;
+  persona_id: string | null;
+  persona_name: string | null;
+  policy_ids: string[];
+  allow_general_subagents: boolean;
+  memory_mode: MemoryMode;
+  model_tier: ModelTier | null;
+  skill_version_ids: string[];
+  tool_ids: string[];
+  knowledge_base_ids: string[];
+  tools: AgentToolSummary[];
+  skills: AgentSkillSummary[];
+  knowledge: AgentKnowledgeSummary[];
+}
+
+export const getAgentVersions = (id: string, limit = 20, offset = 0) =>
+  api<AgentVersionPage>(`/api/agents/${id}/versions?limit=${limit}&offset=${offset}`);
+
+export const getAgentVersion = (id: string, version: number) =>
+  api<AgentVersionDetail>(`/api/agents/${id}/versions/${version}`);
+
+/**
+ * Task 3.2 — the active-graph reference scan behind the header subtitle and
+ * the delete-confirm copy. Active flow version only; a flow whose *draft*
+ * references this agent does not count (stated in the endpoint docstring).
+ */
+export interface AgentUsageFlow {
+  flow_id: string;
+  name: string;
+  flow_type: string;
+  updated_at: string;
+}
+
+export interface AgentUsagePage {
+  items: AgentUsageFlow[];
+}
+
+export const getAgentUsage = (id: string) => api<AgentUsagePage>(`/api/agents/${id}/usage`);

@@ -1,6 +1,11 @@
 """D4 (`changes/2026-07-26-trust-experience-uplift`) — the Trust page AI
-summary prompt, ported verbatim from the approved mockup
-(`mockups/trust-redesign.html`, *View the prompt*).
+summary prompt, adapted from the approved mockup
+(`mockups/trust-redesign.html`, *View the prompt*). FORMAT diverges from the
+mockup's two free paragraphs: a live-UX pass found the plain paragraph the
+model wrote collapsed to a single unbroken block on the page, so FORMAT now
+asks for a one-block executive summary and a `- `-prefixed bullet list,
+split by a blank line the frontend's `parseSummaryBlocks` (`AiSummary.tsx`)
+relies on to render them as separate elements.
 
 `SUMMARY_SYSTEM_PROMPT` is the fixed instructions (system turn); the DATA the
 mockup shows inline as part of the same block is dynamic per request, so it
@@ -23,7 +28,7 @@ __all__ = [
     "render_data_block",
 ]
 
-SUMMARY_PROMPT_VERSION = "v1"
+SUMMARY_PROMPT_VERSION = "v2"
 
 # Mirrors `packages/frontend/src/lib/guardrails.ts`'s `DETECTOR_COPY` names.
 # Duplicated, not imported: that module is TypeScript and this stack shares
@@ -59,10 +64,15 @@ Answer three questions, in this order:
   3. What is it actually set up to do?
 
 FORMAT
-  One or two short paragraphs, then 3-5 bullets. Every bullet carries a real
-  number. Lead with whatever needs attention; if nothing does, say so in the
-  first sentence and keep the whole thing to one paragraph plus bullets.
-  No greeting, no sign-off, no headings. British English. Under 180 words.
+  Two blocks, separated by one blank line — the frontend renders them
+  differently, so the blank line matters:
+    1. A 1-2 sentence executive summary: the overall health/status, in
+       plain language a busy owner can read in five seconds. Lead with
+       whatever needs attention; if nothing does, say so in one sentence.
+    2. 3-5 bullets, one per line, each starting with "- ". Every bullet
+       carries a real number.
+  No greeting, no sign-off, no headings, no bold or other markdown emphasis.
+  British English. Under 180 words.
 
 RULES
   - Use the plain-language check names exactly as given in DATA. Never use the

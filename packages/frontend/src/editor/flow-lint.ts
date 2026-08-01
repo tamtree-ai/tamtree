@@ -45,6 +45,18 @@ export const CREW_LINT_COPY = {
   deadStep: 'this step will never run — a crew runs its lead agent, not steps',
 } as const;
 
+/** Plain-language copy for the pipeline-side rules. */
+export const PIPELINE_LINT_COPY = {
+  leadInPipeline: 'a crew lead Agent only runs inside a crew — use Agent step or Crew step here',
+  agentUnpublished: 'this step points at an agent that is no longer published',
+  agentSideEffectingTools:
+    "this agent has tools that need approval — those tools won't run in a pipeline" +
+    ' step; use a Crew for approval-gated work',
+  crewUnset: 'pick a crew for this step — it has nothing to run without one',
+  crewMissing: 'this step points at a crew that no longer exists',
+  crewUnpublished: 'publish this crew before running — the step runs the published version',
+} as const;
+
 /** The node types that count as a crew lead. The editor only ever handles the
  *  real registry, so this is `tamtree.agent` — identical to graph.py's
  *  `crew_lead_types` default (the server injects the same). */
@@ -54,6 +66,9 @@ export interface LintNode {
   id: string;
   type: string;
   kind: NodeManifest['kind'] | undefined;
+  /** The node's params, for the rules that read one (`agentReferenceLint`).
+   *  Optional: the topology rules only look at type and kind. */
+  params?: Record<string, unknown>;
 }
 
 /**
@@ -92,6 +107,166 @@ export function crewLint(
   return issues;
 }
 
+/**
+ * Pipeline topology lint: the mirror image of `crewLint`'s lead rules. A crew
+ * lead Agent placed in a pipeline can never run — the workflow refuses it at
+ * plan time (`_plan_node`) — so a draft that still holds one (placed before the
+ * palette stopped offering it, or arrived by import) shows the problem on the
+ * canvas rather than at run time. Error severity, not warning: this is a
+ * structural impossibility like the crew rules, not a dangling reference the
+ * run can skip. A crew flow returns [] — `crewLint` owns those.
+ */
+export function pipelineLint(
+  flowType: FlowDefinition['flow_type'],
+  nodes: LintNode[],
+  leadTypes: ReadonlySet<string> = CREW_LEAD_TYPES,
+): FlowLintIssue[] {
+  if (flowType !== 'pipeline') return [];
+  return nodes
+    .filter((node) => node.kind === 'ai_root' && leadTypes.has(node.type))
+    .map((node) => ({ nodeId: node.id, message: PIPELINE_LINT_COPY.leadInPipeline }));
+}
+
+/**
+ * A pipeline step whose `agent_id` names an agent the workspace no longer
+ * publishes (deleted, or its published version withdrawn). The Agent step
+ * resolves that id at run time and refuses to run without it, so the author
+ * should see it on the canvas rather than in a failed run.
+ *
+ * **Warning severity**, unlike the member rule above, which is the same
+ * reference in a crew and an error. The difference is what a block would cost:
+ * a crew *is* its agents — one dangling member and the crew has no coherent
+ * thing to run — whereas a pipeline is many steps that happen to include this
+ * one, and blocking Publish would strand every unrelated fix in the draft
+ * behind an agent the author may not own (CP-CC1's repair path). The run still
+ * fails loudly; this is the early warning, not the gate.
+ *
+ * Node-type agnostic within a pipeline — it keys on the `agent_id` param, the
+ * same way the server's `_AGENT_ID_REFS` reference count does, so a future
+ * agent-carrying step is covered without a type list to keep in sync. A crew
+ * returns [] (the lead's own `agent_id` is out of scope here — `AgentReference
+ * Control` shows the picker's own empty state, and members are covered above).
+ * `agentIds === null` means "catalog not loaded" and lints nothing.
+ */
+export function agentReferenceLint(
+  flowType: FlowDefinition['flow_type'],
+  nodes: LintNode[],
+  agentIds: readonly string[] | null | undefined,
+): FlowLintIssue[] {
+  if (flowType !== 'pipeline' || agentIds === null || agentIds === undefined) return [];
+  const published = lowered(agentIds);
+  const issues: FlowLintIssue[] = [];
+  for (const node of nodes) {
+    if (node.kind === undefined) continue; // unknown manifest — server's issue
+    const agentId = node.params?.agent_id;
+    if (typeof agentId !== 'string' || !agentId.trim()) continue; // unset — required-param lint owns it
+    if (!published.has(agentId.toLowerCase())) {
+      issues.push({
+        nodeId: node.id,
+        message: PIPELINE_LINT_COPY.agentUnpublished,
+        severity: 'warning',
+      });
+    }
+  }
+  return issues;
+}
+
+/**
+ * A pipeline step pointing at an agent that carries a side-effecting tool
+ * (Phase 3 task 3.3). Nothing may reach the §6.8 approval gate from a pipeline
+ * step, which has no seam to park on, so the node refuses the whole step at run
+ * time rather than running the agent with a capability quietly missing. Better
+ * to say so on the canvas.
+ *
+ * **Warning severity, deliberately** — even though the run is fatal, which is
+ * the opposite of how `memberCapabilityLint` weighs its own fatal reference.
+ * The reason is drift: `side_effecting` lives on the tool catalog, not on the
+ * flow, so a tool that starts needing approval tomorrow would retroactively
+ * block Publish on a draft that was legal when it was written. The runtime
+ * refusal is authoritative and unavoidable; this is the early warning.
+ *
+ * Keyed on the `agent_id` param rather than the node type, like
+ * `agentReferenceLint` and the server's `_AGENT_ID_REFS` — a future
+ * agent-carrying step is covered with no list to maintain. `agentIds === null`
+ * (catalog not loaded) lints nothing, so a first render never false-flags.
+ */
+export function agentToolLint(
+  flowType: FlowDefinition['flow_type'],
+  nodes: LintNode[],
+  agentsWithSideEffectingTools: readonly string[] | null | undefined,
+): FlowLintIssue[] {
+  if (
+    flowType !== 'pipeline' ||
+    agentsWithSideEffectingTools === null ||
+    agentsWithSideEffectingTools === undefined
+  ) {
+    return [];
+  }
+  const flagged = lowered(agentsWithSideEffectingTools);
+  const issues: FlowLintIssue[] = [];
+  for (const node of nodes) {
+    if (node.kind === undefined) continue; // unknown manifest — server's issue
+    const agentId = node.params?.agent_id;
+    if (typeof agentId !== 'string' || !agentId.trim()) continue;
+    if (flagged.has(agentId.toLowerCase())) {
+      issues.push({
+        nodeId: node.id,
+        message: PIPELINE_LINT_COPY.agentSideEffectingTools,
+        severity: 'warning',
+      });
+    }
+  }
+  return issues;
+}
+
+/** What the crew lint needs to know about one of the workspace's crew flows. */
+export interface CrewCatalogEntry {
+  id: string;
+  /** `published_version > 0` — what `resolve_published` will find at run time. */
+  published: boolean;
+}
+
+/**
+ * A pipeline's Crew step and its `crew_flow_id` (Phase 4 task 4.3). `_plan_node`
+ * refuses all three of these at run time with good copy — unset, unknown, and
+ * known-but-unpublished are separate non-retryable errors there — so this is the
+ * same three answers moved to where the author can act on them.
+ *
+ * All three are **warnings**. The run-time refusal is the authoritative gate,
+ * and blocking Publish would strand every unrelated fix in a draft behind a crew
+ * the author may still be writing (CP-CC1's repair path) — publishing the
+ * pipeline first and the crew second is a perfectly reasonable order to work in.
+ *
+ * Keyed on the `crew_flow_id` param rather than the node type, like the agent
+ * rules above. A crew flow gets [] — a Crew step inside a crew is already a dead
+ * step, which `crewLint` reports, and two chips for one mistake help nobody.
+ * `crews === null` (catalog not loaded) lints nothing.
+ */
+export function crewReferenceLint(
+  flowType: FlowDefinition['flow_type'],
+  nodes: LintNode[],
+  crews: readonly CrewCatalogEntry[] | null | undefined,
+): FlowLintIssue[] {
+  if (flowType !== 'pipeline' || crews === null || crews === undefined) return [];
+  const byId = new Map(crews.map((crew) => [crew.id.toLowerCase(), crew]));
+  const issues: FlowLintIssue[] = [];
+  for (const node of nodes) {
+    if (node.kind === undefined) continue; // unknown manifest — server's issue
+    if (!('crew_flow_id' in (node.params ?? {}))) continue;
+    const warn = (message: string) =>
+      issues.push({ nodeId: node.id, message, severity: 'warning' });
+    const ref = node.params?.crew_flow_id;
+    if (typeof ref !== 'string' || !ref.trim()) {
+      warn(PIPELINE_LINT_COPY.crewUnset);
+      continue;
+    }
+    const crew = byId.get(ref.toLowerCase());
+    if (crew === undefined) warn(PIPELINE_LINT_COPY.crewMissing);
+    else if (!crew.published) warn(PIPELINE_LINT_COPY.crewUnpublished);
+  }
+  return issues;
+}
+
 /** Plain-language copy for the dangling-reference warnings (IM6). */
 export const MEMBER_LINT_COPY = {
   tool: (member: string) => `${member} points at a tool that no longer exists`,
@@ -100,6 +275,8 @@ export const MEMBER_LINT_COPY = {
   policy: (member: string) => `${member} points at a policy that no longer exists`,
   /* Not a warning like its siblings — see `memberCapabilityLint`. */
   agent: (member: string) => `${member} is based on an agent that is no longer published`,
+  /* The lead's own version of the rule above — see `crewLeadAgentLint`. */
+  lead: 'this crew is led by an agent that is no longer published',
 } as const;
 
 /** The workspace catalogs the member lint checks against. `null` means "not
@@ -184,6 +361,46 @@ export function memberCapabilityLint(
     if (persona && dangling(personas, [persona])) warn(MEMBER_LINT_COPY.persona(label));
     if (dangling(policies, memberPolicyIds(member))) warn(MEMBER_LINT_COPY.policy(label));
   });
+  return issues;
+}
+
+/**
+ * A crew **lead** whose `agent_id` names an agent the workspace no longer
+ * publishes. Closes the gap `memberCapabilityLint` left: members were covered
+ * from CW-MC 1.4, the lead never was, so the most central reference in the whole
+ * flow was the one nobody checked.
+ *
+ * **Error severity, matching the member rule**, because the runtime makes no
+ * distinction: `build_crew_config` resolves the lead's agent with the same
+ * `resolve_agent` call and raises the same "not found (or has no published
+ * version)" as `_resolve_member_agents` does for a member. The member rule's own
+ * justification — "the lint's severity mirrors the runtime's; a reference the
+ * engine treats as fatal must not be a heads-up here" — applies unchanged, and
+ * a crew whose lead cannot resolve has nothing at all to run.
+ *
+ * Scoped to crews and to lead node types; a pipeline's `agent_id` references are
+ * `agentReferenceLint`'s (and warn, because a pipeline is many steps that merely
+ * include this one). `agentIds === null` lints nothing.
+ */
+export function crewLeadAgentLint(
+  flowType: FlowDefinition['flow_type'],
+  nodes: LintNode[],
+  agentIds: readonly string[] | null | undefined,
+  leadTypes: ReadonlySet<string> = CREW_LEAD_TYPES,
+): FlowLintIssue[] {
+  if (flowType !== 'crew' || agentIds === null || agentIds === undefined) return [];
+  const published = lowered(agentIds);
+  const issues: FlowLintIssue[] = [];
+  for (const node of nodes) {
+    if (node.kind !== 'ai_root' || !leadTypes.has(node.type)) continue;
+    const agentId = node.params?.agent_id;
+    // Unset is legal on a lead, unlike on the Agent step: a crew may configure
+    // its lead inline instead of referencing a reusable agent.
+    if (typeof agentId !== 'string' || !agentId.trim()) continue;
+    if (!published.has(agentId.toLowerCase())) {
+      issues.push({ nodeId: node.id, message: MEMBER_LINT_COPY.lead });
+    }
+  }
   return issues;
 }
 

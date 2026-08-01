@@ -1,0 +1,196 @@
+import { render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+
+import { MetaBar, StatusDot } from './meta-bar';
+import { PageHeader } from './page-header';
+import { Section } from './section';
+import { StickyActionBar } from './sticky-action-bar';
+
+const router = (ui: React.ReactNode) => render(<MemoryRouter>{ui}</MemoryRouter>);
+
+describe('MetaBar', () => {
+  it('renders each fact and drops falsy ones', () => {
+    render(<MetaBar items={['v3', null, 'Used by 2 workflows', false, '']} />);
+    expect(screen.getByText('v3')).toBeInTheDocument();
+    expect(screen.getByText('Used by 2 workflows')).toBeInTheDocument();
+  });
+
+  it('renders nothing at all when every item is falsy', () => {
+    const { container } = render(<MetaBar items={[null, false, '']} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('hides the separators from assistive tech', () => {
+    render(<MetaBar items={['a', 'b']} />);
+    // The `·` between items is decorative; only the facts are announced.
+    const dots = screen.getAllByText('·', { ignore: false });
+    dots.forEach((dot) => expect(dot).toHaveAttribute('aria-hidden'));
+  });
+});
+
+describe('StatusDot', () => {
+  it('always renders the label, never colour alone (TC-D9)', () => {
+    render(<StatusDot tone="good" label="Active" />);
+    expect(screen.getByText('Active')).toBeInTheDocument();
+  });
+
+  it('carries the halo for the tone it was given', () => {
+    const { container } = render(<StatusDot tone="critical" label="Failing" />);
+    const dot = container.querySelector('[aria-hidden]');
+    expect(dot?.className).toContain('bg-critical');
+    expect(dot?.className).toContain('var(--critical-soft)');
+  });
+});
+
+describe('PageHeader', () => {
+  it('renders title, lede, eyebrow and actions', () => {
+    router(
+      <PageHeader
+        eyebrow={<MetaBar items={['v3']} />}
+        title="Refund Assistant"
+        lede="Reads a refund request and decides."
+        actions={<button type="button">Test</button>}
+      />,
+    );
+    expect(screen.getByRole('heading', { name: 'Refund Assistant', level: 1 })).toBeInTheDocument();
+    expect(screen.getByText('Reads a refund request and decides.')).toBeInTheDocument();
+    expect(screen.getByText('v3')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Test' })).toBeInTheDocument();
+  });
+
+  it('uses the display face at the D7 scale ceiling, not the mock 38px', () => {
+    router(<PageHeader title="Refund Assistant" />);
+    const heading = screen.getByRole('heading', { level: 1 });
+    expect(heading.className).toContain('font-display');
+    expect(heading.className).toContain('text-3xl');
+  });
+
+  it('renders the back link only when asked', () => {
+    const { rerender } = router(<PageHeader title="X" />);
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    rerender(
+      <MemoryRouter>
+        <PageHeader title="X" back={{ to: '/agents', label: 'Agents' }} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('link', { name: /Agents/ })).toHaveAttribute('href', '/agents');
+  });
+});
+
+describe('Section', () => {
+  it('page density puts the heading outside the bordered container', () => {
+    render(
+      <Section title="Tools" count="· 8 selected" description="What this agent may do.">
+        <p>rows</p>
+      </Section>,
+    );
+    const heading = screen.getByRole('heading', { name: /Tools/ });
+    expect(heading.className).toContain('text-xl');
+    expect(screen.getByText('· 8 selected')).toBeInTheDocument();
+    expect(screen.getByText('What this agent may do.')).toBeInTheDocument();
+    // The container holding the children is a sibling of the heading block,
+    // not its ancestor — that is what "heading outside the card" means.
+    expect(heading.parentElement?.contains(screen.getByText('rows'))).toBe(false);
+  });
+
+  it('compact density keeps the small in-card title for the drawer', () => {
+    render(
+      <Section title="Tools" density="compact">
+        <p>rows</p>
+      </Section>,
+    );
+    const heading = screen.getByRole('heading', { name: 'Tools' });
+    expect(heading.className).toContain('text-[14px]');
+    expect(heading.className).not.toContain('text-xl');
+  });
+
+  it('resolves anchorId in BOTH densities — the canvas drawer scrolls to it', () => {
+    const { container, rerender } = render(
+      <Section title="Tools" anchorId="member-tools">
+        <p>rows</p>
+      </Section>,
+    );
+    expect(container.querySelector('#member-tools')).not.toBeNull();
+    rerender(
+      <Section title="Tools" anchorId="member-tools" density="compact">
+        <p>rows</p>
+      </Section>,
+    );
+    expect(container.querySelector('#member-tools')).not.toBeNull();
+  });
+
+  it('names itself to assistive tech via aria-labelledby, in both densities (task 3.4 a11y)', () => {
+    const { container, rerender } = render(
+      <Section title="Tools" anchorId="member-tools">
+        <p>rows</p>
+      </Section>,
+    );
+    const section = container.querySelector('section');
+    const heading = screen.getByRole('heading', { name: 'Tools' });
+    expect(section?.getAttribute('aria-labelledby')).toBe(heading.id);
+    expect(heading.id).toBeTruthy();
+
+    rerender(
+      <Section title="Tools" anchorId="member-tools" density="compact">
+        <p>rows</p>
+      </Section>,
+    );
+    const compactSection = container.querySelector('section');
+    const compactHeading = screen.getByRole('heading', { name: 'Tools' });
+    expect(compactSection?.getAttribute('aria-labelledby')).toBe(compactHeading.id);
+  });
+
+  it('still labels itself with no anchorId at all (useId fallback)', () => {
+    const { container } = render(
+      <Section title="Untitled section">
+        <p>rows</p>
+      </Section>,
+    );
+    const section = container.querySelector('section');
+    const heading = screen.getByRole('heading', { name: 'Untitled section' });
+    expect(section?.getAttribute('aria-labelledby')).toBe(heading.id);
+  });
+
+  it('renders a footnote in both densities', () => {
+    const { rerender } = render(
+      <Section title="Skills" footnote="Pinned to the version you attach.">
+        <p>rows</p>
+      </Section>,
+    );
+    expect(screen.getByText('Pinned to the version you attach.')).toBeInTheDocument();
+    rerender(
+      <Section title="Skills" density="compact" footnote="Pinned to the version you attach.">
+        <p>rows</p>
+      </Section>,
+    );
+    expect(screen.getByText('Pinned to the version you attach.')).toBeInTheDocument();
+  });
+});
+
+describe('StickyActionBar', () => {
+  it('renders nothing when not visible', () => {
+    const { container } = render(<StickyActionBar visible={false} actions={<button>Save</button>} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('offsets by the sidebar token, never a hardcoded width', () => {
+    render(<StickyActionBar left="You have unsaved changes." actions={<button>Save</button>} />);
+    const region = screen.getByRole('region', { name: 'Unsaved changes' });
+    expect(region).toHaveStyle({ left: 'var(--sidebar-w)' });
+    expect(region.className).not.toMatch(/left-\[\d+px\]/);
+  });
+
+  it('names its region and shows both sides', () => {
+    render(
+      <StickyActionBar
+        label="Draft actions"
+        left="2 changes"
+        actions={<button type="button">Save</button>}
+      />,
+    );
+    const region = screen.getByRole('region', { name: 'Draft actions' });
+    expect(within(region).getByText('2 changes')).toBeInTheDocument();
+    expect(within(region).getByRole('button', { name: 'Save' })).toBeInTheDocument();
+  });
+});

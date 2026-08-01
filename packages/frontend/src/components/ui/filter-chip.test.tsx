@@ -1,0 +1,49 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+
+import { FilterChip, FilterChipGroup } from './filter-chip';
+
+describe('FilterChipGroup', () => {
+  const items = [
+    { value: 'all', label: 'Any risk' },
+    { value: 'readonly', label: 'Read-only' },
+    { value: 'approval', label: 'Needs approval' },
+  ] as const;
+
+  it('marks the selected chip active and reports selection on click', () => {
+    const onChange = vi.fn();
+    render(
+      <FilterChipGroup aria-label="Risk" items={[...items]} value="all" onChange={onChange} />,
+    );
+    expect(screen.getByRole('button', { name: 'Any risk' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByRole('button', { name: 'Read-only' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Needs approval' }));
+    expect(onChange).toHaveBeenCalledWith('approval');
+  });
+});
+
+describe('FilterChip', () => {
+  it('opens a menu and reports the chosen option when given options', async () => {
+    const onSelect = vi.fn();
+    render(
+      <FilterChip
+        label="Model"
+        options={[
+          { value: 'gpt-4', label: 'gpt-4' },
+          { value: 'claude', label: 'claude' },
+        ]}
+        onSelect={onSelect}
+      />,
+    );
+    const trigger = screen.getByRole('button', { name: /Model/ });
+    fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
+    fireEvent.click(await screen.findByText('claude'));
+    expect(onSelect).toHaveBeenCalledWith('claude');
+  });
+});

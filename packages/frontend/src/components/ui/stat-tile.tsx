@@ -14,13 +14,40 @@ export interface StatTileProps {
   /** `alert` warns (warning-ink number); `muted` de-emphasises (e.g. a
    * feature that isn't set up yet). Omit for the default ink number. */
   tone?: 'alert' | 'muted';
+  /** A trend indicator next to the label. `direction` is the caller's
+   * semantics, not derived from the sign of a number — e.g. spend going up
+   * is not good news — so `StatTile` takes no opinion on which way is good. */
+  delta?: { label: string; direction: 'up' | 'down' | 'flat' };
 }
 
-export function StatTile({ label, value, detail, tone }: StatTileProps) {
+const DELTA_TONE: Record<'up' | 'down' | 'flat', string> = {
+  up: 'text-good-ink',
+  down: 'text-critical-ink',
+  flat: 'text-ink-3',
+};
+
+const DELTA_WORD: Record<'up' | 'down' | 'flat', string> = {
+  up: 'increase',
+  down: 'decrease',
+  flat: 'no change',
+};
+
+export function StatTile({ label, value, detail, tone, delta }: StatTileProps) {
   return (
     <div className="flex flex-col rounded border border-hairline bg-surface p-4 shadow-card">
-      <div className="flex h-[18px] items-center whitespace-nowrap text-[12px] font-medium text-ink-3">
-        {label}
+      <div className="flex h-[18px] items-center justify-between gap-2">
+        <span className="whitespace-nowrap text-[12px] font-medium text-ink-3">{label}</span>
+        {delta && (
+          <span
+            className={cn(
+              'whitespace-nowrap text-[12px] font-medium tabular-nums',
+              DELTA_TONE[delta.direction],
+            )}
+          >
+            <span className="sr-only">{DELTA_WORD[delta.direction]}: </span>
+            <span>{delta.label}</span>
+          </span>
+        )}
       </div>
       <div
         className={cn(

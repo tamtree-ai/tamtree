@@ -10,13 +10,15 @@ the previous one. Attachment readiness (skills clean, tools approved, refs
 exist in-workspace) is validated through `attach_checks` before any write.
 """
 
+import re
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal
+from decimal import Decimal
+from typing import Literal, Protocol
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -78,6 +80,9 @@ async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]
 
 class AgentCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
+    # D-AI11: identity, not behaviour -- lives on `agents` beside `name`, so it
+    # does not publish a version (see 0057_agent_description).
+    description: str | None = Field(default=None, max_length=500)
     instructions: str = _DEFAULT_INSTRUCTIONS
     model_profile_id: str | None = None
     persona_id: str | None = None
@@ -92,6 +97,7 @@ class AgentCreate(BaseModel):
 
 class AgentUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=500)
     instructions: str | None = None
     model_profile_id: str | None = None
     persona_id: str | None = None
@@ -104,9 +110,34 @@ class AgentUpdate(BaseModel):
     knowledge_base_ids: list[str] | None = None
 
 
+class AgentToolSummary(BaseModel):
+    id: str
+    name: str
+    description: str
+    side_effecting: bool
+    review_status: str
+    mcp_server_id: str | None
+    mcp_server_name: str | None
+    kind: str
+
+
+class AgentSkillSummary(BaseModel):
+    skill_version_id: str
+    skill_id: str
+    name: str
+    version: int
+    scan_status: str
+
+
+class AgentKnowledgeSummary(BaseModel):
+    id: str
+    name: str
+
+
 class AgentOut(BaseModel):
     id: str
     name: str
+    description: str | None
     version: int
     instructions: str
     model_profile_id: str | None
@@ -120,12 +151,127 @@ class AgentOut(BaseModel):
     skill_version_ids: list[str]
     tool_ids: list[str]
     knowledge_base_ids: list[str]
+    # D-AI4 resolved attachment summaries, in `attach_order`: one fetch renders
+    # the agent's whole capability surface, including status that decayed after
+    # attach (a suspended tool, a quarantined skill). Additive — the id arrays
+    # above stay the authoritative reference set.
+    tools: list[AgentToolSummary] = Field(default_factory=list)
+    skills: list[AgentSkillSummary] = Field(default_factory=list)
+    knowledge: list[AgentKnowledgeSummary] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
 
 class AgentPage(BaseModel):
     items: list[AgentOut]
+
+
+class AgentUsedByFlow(BaseModel):
+    flow_id: str
+    name: str
+    runs: int
+    last_run_at: datetime | None
+
+
+class AgentModelUsage(BaseModel):
+    provider: str
+    model: str
+    calls: int
+
+
+class AgentInsights(BaseModel):
+    window_days: int
+    used_by: list[AgentUsedByFlow]
+    runs: int
+    avg_run_ms: float | None  # None when no completed run in the window
+    avg_cost_per_run_usd: Decimal | None  # None when `runs` is 0 (IA10: never a fabricated 0)
+    avg_tokens_in_per_turn: int | None
+    avg_tokens_out_per_turn: int | None
+    total_tokens_in: int
+    total_tokens_out: int
+    total_cost_usd: Decimal
+    spend_today_usd: Decimal
+    models: list[AgentModelUsage]
+
+
+class AgentRollupEntry(BaseModel):
+    agent_id: str
+    referenced_by_flows: int  # D-AI26: ACTIVE-graph scan, runs-independent
+    runs: int  # attributed runs in the window
+    runs_by_day: list[int]  # `days` buckets, UTC, oldest -> newest, zero-filled
+    last_run_at: datetime | None
+    spend_usd: Decimal
+
+
+class AgentRollupTotals(BaseModel):
+    agents_total: int
+    added_this_month: int
+    runs: int
+    runs_prev: int  # the preceding equal-length window, for the delta
+    avg_run_ms: float | None
+    spend_usd: Decimal
+    spend_prev: Decimal
+    distinct_flows: int
+
+
+class AgentRollup(BaseModel):
+    window_days: int
+    totals: AgentRollupTotals
+    agents: list[AgentRollupEntry]
+
+
+class AgentVersionSummary(BaseModel):
+    version: int
+    created_at: datetime
+    instructions_preview: str
+    model_profile_name: str | None
+    persona_name: str | None
+    memory_mode: str
+    model_tier: str | None
+    tool_count: int
+    skill_count: int
+    knowledge_count: int
+
+
+class AgentVersionPage(BaseModel):
+    items: list[AgentVersionSummary]
+    total: int = 0
+
+
+class AgentVersionDetail(BaseModel):
+    """The task-3.1 history-panel row detail — same `_VERSION_FIELDS` shape as
+    `AgentOut`, resolved for one historical version rather than the active one
+    (reuses `_hydrate` via `_Hydratable`, task-1.1's summary builders)."""
+
+    agent_id: str
+    version: int
+    created_at: datetime
+    instructions: str
+    model_profile_id: str | None
+    model_profile_name: str | None
+    persona_id: str | None
+    persona_name: str | None
+    policy_ids: list[str]
+    allow_general_subagents: bool
+    memory_mode: str
+    model_tier: str | None
+    skill_version_ids: list[str]
+    tool_ids: list[str]
+    knowledge_base_ids: list[str]
+    tools: list[AgentToolSummary] = Field(default_factory=list)
+    skills: list[AgentSkillSummary] = Field(default_factory=list)
+    knowledge: list[AgentKnowledgeSummary] = Field(default_factory=list)
+
+
+class AgentUsageFlow(BaseModel):
+    flow_id: str
+    name: str
+    flow_type: str
+    updated_at: datetime
+
+
+class AgentUsagePage(BaseModel):
+    items: list[AgentUsageFlow]
 
 
 @dataclass(frozen=True)
@@ -153,6 +299,7 @@ def _agent_out(row: object) -> AgentOut:
     return AgentOut(
         id=str(row.id),  # type: ignore[attr-defined]
         name=str(row.name),  # type: ignore[attr-defined]
+        description=row.description,  # type: ignore[attr-defined]
         version=int(row.version or 0),  # type: ignore[attr-defined]
         instructions=str(row.instructions or ""),  # type: ignore[attr-defined]
         model_profile_id=str(row.model_profile_id) if row.model_profile_id else None,  # type: ignore[attr-defined]
@@ -172,7 +319,7 @@ def _agent_out(row: object) -> AgentOut:
 
 
 _SELECT = (
-    "SELECT a.id, a.name, a.created_at, a.updated_at,"
+    "SELECT a.id, a.name, a.description, a.created_at, a.updated_at,"
     " COALESCE(v.version, 0) AS version,"
     " COALESCE(v.instructions, '') AS instructions,"
     " v.model_profile_id, mp.name AS model_profile_name,"
@@ -194,11 +341,467 @@ _SELECT = (
 )
 
 
+_TOOL_SUMMARY_SQL = (
+    "SELECT t.id, t.name, t.description, t.kind::text AS kind, t.side_effecting,"
+    " t.review_status::text AS review_status, t.mcp_server_id,"
+    " s.name AS mcp_server_name"
+    " FROM tools t LEFT JOIN mcp_servers s ON s.id = t.mcp_server_id"
+    " WHERE t.id = ANY(CAST(:ids AS uuid[]))"
+)
+_SKILL_SUMMARY_SQL = (
+    "SELECT v.id, v.skill_id, s.name, v.version, v.scan_status::text AS scan_status"
+    " FROM skill_versions v JOIN skills s ON s.id = v.skill_id"
+    " WHERE v.id = ANY(CAST(:ids AS uuid[]))"
+)
+_KNOWLEDGE_SUMMARY_SQL = "SELECT id, name FROM knowledge_bases WHERE id = ANY(CAST(:ids AS uuid[]))"
+
+
+async def _summaries(conn: AsyncConnection, sql: str, ids: set[str]) -> dict[str, object]:
+    """Map id → row for one attachment kind. RLS keeps this workspace-scoped, so
+    a foreign-workspace id simply resolves to nothing (IA5)."""
+    if not ids:
+        return {}
+    rows = (await conn.execute(text(sql), {"ids": sorted(ids)})).all()
+    return {str(row.id): row for row in rows}
+
+
+class _Hydratable(Protocol):
+    """Structural type for `_hydrate`: anything with the three id arrays plus
+    mutable summary slots to fill — satisfied by both `AgentOut` and
+    `AgentVersionDetail` (task 3.1), which is the point (shared hydration for
+    the active agent and any historical version)."""
+
+    tool_ids: list[str]
+    skill_version_ids: list[str]
+    knowledge_base_ids: list[str]
+    tools: list[AgentToolSummary]
+    skills: list[AgentSkillSummary]
+    knowledge: list[AgentKnowledgeSummary]
+
+
+async def _hydrate(conn: AsyncConnection, agents: Sequence[_Hydratable]) -> None:
+    """Fill the D-AI4 summaries on already-projected agents. Three queries for
+    the whole batch (so the list endpoint stays O(1) in agents, not N+1); the
+    per-agent mapping then replays each agent's own `attach_order`. A reference
+    whose row is gone is skipped here but kept in the id array — the UI shows it
+    as "unavailable" rather than silently dropping it.
+    """
+    if not agents:
+        return
+    tools = await _summaries(
+        conn, _TOOL_SUMMARY_SQL, {tid for agent in agents for tid in agent.tool_ids}
+    )
+    skills = await _summaries(
+        conn, _SKILL_SUMMARY_SQL, {sid for agent in agents for sid in agent.skill_version_ids}
+    )
+    knowledge = await _summaries(
+        conn,
+        _KNOWLEDGE_SUMMARY_SQL,
+        {kid for agent in agents for kid in agent.knowledge_base_ids},
+    )
+    for agent in agents:
+        agent.tools = [
+            AgentToolSummary(
+                id=str(row.id),  # type: ignore[attr-defined]
+                name=str(row.name),  # type: ignore[attr-defined]
+                description=str(row.description or ""),  # type: ignore[attr-defined]
+                side_effecting=bool(row.side_effecting),  # type: ignore[attr-defined]
+                review_status=str(row.review_status),  # type: ignore[attr-defined]
+                mcp_server_id=str(row.mcp_server_id) if row.mcp_server_id else None,  # type: ignore[attr-defined]
+                mcp_server_name=row.mcp_server_name,  # type: ignore[attr-defined]
+                kind=str(row.kind),  # type: ignore[attr-defined]
+            )
+            for row in (tools.get(tool_id) for tool_id in agent.tool_ids)
+            if row is not None
+        ]
+        agent.skills = [
+            AgentSkillSummary(
+                skill_version_id=str(row.id),  # type: ignore[attr-defined]
+                skill_id=str(row.skill_id),  # type: ignore[attr-defined]
+                name=str(row.name),  # type: ignore[attr-defined]
+                version=int(row.version),  # type: ignore[attr-defined]
+                scan_status=str(row.scan_status),  # type: ignore[attr-defined]
+            )
+            for row in (skills.get(version_id) for version_id in agent.skill_version_ids)
+            if row is not None
+        ]
+        agent.knowledge = [
+            AgentKnowledgeSummary(id=str(row.id), name=str(row.name))  # type: ignore[attr-defined]
+            for row in (knowledge.get(kb_id) for kb_id in agent.knowledge_base_ids)
+            if row is not None
+        ]
+
+
 async def _load(conn: AsyncConnection, agent_id: str) -> AgentOut:
     row = (await conn.execute(text(f"{_SELECT} WHERE a.id = :id"), {"id": agent_id})).first()
     if row is None:
         raise ApiError(404, "not_found", f"agent {agent_id} not found")
-    return _agent_out(row)
+    agent = _agent_out(row)
+    await _hydrate(conn, [agent])
+    return agent
+
+
+# -- insights (task 5.4) -------------------------------------------------
+#
+# Attribution is per RUN, not per node. `usage_ledger.node_id` is not the
+# flow-graph node id for a crew: the harness (`tamtree_ai/harness.py`) writes
+# one aggregated row per *segment* (up to `segment_max_turns`, default 10,
+# turns) keyed `crew-usage:{segment_seq}`, and members are priced at the
+# lead's rate with no per-member split (`events.py: CrewEventEmitter`) — so a
+# multi-member crew's tokens cannot be carved up by which agent produced
+# them. What *is* knowable is which RUNS executed a graph that referenced
+# this agent at all. So: join each run to the exact `flow_versions` row it
+# ran (`runs.flow_version`, not `flows.active_version_id` — this also makes
+# the count exact for the executed graph, not just "as it reads now"), scan
+# that version's node params for `agent_id` (crew root) or any
+# `members[].agent_id` (crew member) match, and attribute the run's *whole*
+# usage_ledger total to this agent. For a single-member (root-only) crew —
+# the common case — that total is this agent's own spend. For a crew with
+# other members, it also includes their turns; there is no honest way to
+# narrow it further with the data the harness records today.
+#
+# "Per turn" in `avg_tokens_in_per_turn`/`avg_tokens_out_per_turn` means per
+# usage_ledger row, i.e. per execution segment (up to `segment_max_turns`
+# turns), not per single model call — the harness has no finer-grained
+# record. See `05a-phase5-visual-relayout.md` §5.4 for the full note.
+_CANDIDATE_RUNS = (
+    "candidate_runs AS ("
+    "  SELECT r.id AS run_id, r.flow_id, r.created_at, r.started_at, r.completed_at"
+    "  FROM runs r"
+    "  JOIN flow_versions fv ON fv.flow_id = r.flow_id AND fv.version = r.flow_version"
+    "  WHERE r.workspace_id = :ws"
+    "    AND r.created_at >= now() - make_interval(days => :days)"
+    "    AND jsonb_typeof(fv.definition -> 'nodes') = 'array'"
+    "    AND EXISTS ("
+    "      SELECT 1 FROM jsonb_array_elements(fv.definition -> 'nodes') AS node"
+    "      WHERE node -> 'params' ->> 'agent_id' = :agent_id"
+    "         OR ("
+    "           jsonb_typeof(node -> 'params' -> 'members') = 'array'"
+    "           AND EXISTS ("
+    "             SELECT 1 FROM jsonb_array_elements(node -> 'params' -> 'members') AS member"
+    "             WHERE member ->> 'agent_id' = :agent_id"
+    "           )"
+    "         )"
+    "    )"
+    ")"
+)
+
+_INSIGHTS_DURATION_MS = (
+    "avg(extract(epoch from (r.completed_at - r.started_at)) * 1000)"
+    " filter (where r.completed_at is not null and r.started_at is not null)"
+)
+
+_INSIGHTS_RUN_TOTALS = (
+    f"WITH {_CANDIDATE_RUNS}"
+    f" SELECT count(*) AS runs, {_INSIGHTS_DURATION_MS} AS avg_ms FROM candidate_runs r"
+)
+
+_INSIGHTS_USED_BY = (
+    f"WITH {_CANDIDATE_RUNS}"
+    " SELECT cr.flow_id::text AS flow_id, f.name,"
+    " count(*) AS runs, max(cr.created_at) AS last_run_at"
+    " FROM candidate_runs cr JOIN flows f ON f.id = cr.flow_id"
+    " GROUP BY cr.flow_id, f.name"
+    " ORDER BY runs DESC, f.name ASC"
+    " LIMIT 50"
+)
+
+# Bounding `u.created_at` directly (not just via the `candidate_runs` join) is
+# what lets the planner prune `usage_ledger`'s monthly RANGE partitions.
+_INSIGHTS_USAGE_TOTALS = (
+    f"WITH {_CANDIDATE_RUNS}"
+    " SELECT COALESCE(SUM(u.tokens_in), 0) AS total_tokens_in,"
+    " COALESCE(SUM(u.tokens_out), 0) AS total_tokens_out,"
+    " COALESCE(SUM(u.cost_usd), 0) AS total_cost_usd,"
+    " AVG(u.tokens_in) AS avg_tokens_in, AVG(u.tokens_out) AS avg_tokens_out"
+    " FROM usage_ledger u JOIN candidate_runs cr ON cr.run_id = u.run_id"
+    " WHERE u.workspace_id = :ws AND u.created_at >= now() - make_interval(days => :days)"
+)
+
+# Independent of `days` (any days>=1 window already covers all of today), so
+# this reuses `candidate_runs` rather than a second unbounded scan.
+_INSIGHTS_SPEND_TODAY = (
+    f"WITH {_CANDIDATE_RUNS}"
+    " SELECT COALESCE(SUM(u.cost_usd), 0) AS spend_today_usd"
+    " FROM usage_ledger u JOIN candidate_runs cr ON cr.run_id = u.run_id"
+    " WHERE u.workspace_id = :ws AND u.created_at >= date_trunc('day', now())"
+)
+
+_INSIGHTS_MODELS = (
+    f"WITH {_CANDIDATE_RUNS}"
+    " SELECT u.provider, u.model, count(*) AS calls"
+    " FROM usage_ledger u JOIN candidate_runs cr ON cr.run_id = u.run_id"
+    " WHERE u.workspace_id = :ws AND u.created_at >= now() - make_interval(days => :days)"
+    " GROUP BY u.provider, u.model"
+    " ORDER BY calls DESC, u.provider ASC, u.model ASC"
+    " LIMIT 10"
+)
+
+# -- rollup (task 6.5) ----------------------------------------------------
+#
+# Two attributions that look similar but answer different questions, on
+# purpose (D-AI26 — see `06-mock-listing-review.md` §4.5). Do not unify them:
+#
+# - `_REFERENCED_BY_FLOWS` is an ACTIVE-graph scan — "which workflows
+#   reference this agent right now" — joined through `flows.active_version_id`
+#   and runs-independent.
+# - `_CANDIDATE_REFS` is `_CANDIDATE_RUNS` (above) INVERTED: instead of
+#   filtering runs down to the ones referencing one known `agent_id`, it
+#   projects every candidate run's referenced `agent_id`(s) via a LATERAL, so
+#   the whole listing's run attribution is one query set, not N calls to
+#   `/agents/{id}/insights`. `DISTINCT` on (run_id, agent_id) so a run that
+#   references the same agent from two nodes (e.g. root + a reused sub-crew)
+#   counts once, not twice.
+_AGENT_ID_REFS = (
+    "("
+    "  SELECT node -> 'params' ->> 'agent_id' AS agent_id"
+    "  WHERE node -> 'params' ->> 'agent_id' IS NOT NULL"
+    "  UNION ALL"
+    "  SELECT member ->> 'agent_id'"
+    "  FROM jsonb_array_elements(node -> 'params' -> 'members') AS member"
+    "  WHERE jsonb_typeof(node -> 'params' -> 'members') = 'array'"
+    ") AS ref"
+)
+
+_REFERENCED_BY_FLOWS = (
+    "WITH refs AS ("
+    "  SELECT f.id AS flow_id, ref.agent_id"
+    "  FROM flows f"
+    "  JOIN flow_versions fv ON fv.id = f.active_version_id"
+    "  CROSS JOIN LATERAL jsonb_array_elements(fv.definition -> 'nodes') AS node"
+    f"  CROSS JOIN LATERAL {_AGENT_ID_REFS}"
+    "  WHERE f.workspace_id = :ws AND jsonb_typeof(fv.definition -> 'nodes') = 'array'"
+    ")"
+    " SELECT a.id AS agent_id, COALESCE(count(DISTINCT r.flow_id), 0) AS referenced_by_flows"
+    " FROM agents a LEFT JOIN refs r ON r.agent_id = a.id::text"
+    " WHERE a.workspace_id = :ws"
+    " GROUP BY a.id"
+)
+
+_CANDIDATE_REFS = (
+    "candidate_refs AS ("
+    "  SELECT DISTINCT r.id AS run_id, r.created_at, ref.agent_id"
+    "  FROM runs r"
+    "  JOIN flow_versions fv ON fv.flow_id = r.flow_id AND fv.version = r.flow_version"
+    "  CROSS JOIN LATERAL jsonb_array_elements(fv.definition -> 'nodes') AS node"
+    f"  CROSS JOIN LATERAL {_AGENT_ID_REFS}"
+    "  WHERE r.workspace_id = :ws"
+    "    AND r.created_at >= now() - make_interval(days => :days)"
+    "    AND jsonb_typeof(fv.definition -> 'nodes') = 'array'"
+    ")"
+)
+
+# One row per agent (LEFT JOIN from the full `agents` set), zero/`null`
+# by default — an agent with no attributed run still gets a row.
+_ROLLUP_RUN_TOTALS = (
+    f"WITH {_CANDIDATE_REFS},"
+    " run_totals AS ("
+    "   SELECT agent_id, count(*) AS runs, max(created_at) AS last_run_at"
+    "   FROM candidate_refs GROUP BY agent_id"
+    " ), spend_totals AS ("
+    "   SELECT cr.agent_id, COALESCE(SUM(u.cost_usd), 0) AS spend_usd"
+    "   FROM candidate_refs cr JOIN usage_ledger u ON u.run_id = cr.run_id"
+    "   WHERE u.workspace_id = :ws AND u.created_at >= now() - make_interval(days => :days)"
+    "   GROUP BY cr.agent_id"
+    " )"
+    " SELECT a.id AS agent_id, COALESCE(rt.runs, 0) AS runs, rt.last_run_at,"
+    " COALESCE(st.spend_usd, 0) AS spend_usd"
+    " FROM agents a"
+    " LEFT JOIN run_totals rt ON rt.agent_id = a.id::text"
+    " LEFT JOIN spend_totals st ON st.agent_id = a.id::text"
+    " WHERE a.workspace_id = :ws"
+    " ORDER BY a.id"
+)
+
+# Every agent x every day in the window, zero-filled — a shorter array would
+# silently shift the client's sparkline (§ task 6.4/6.5 note).
+_ROLLUP_RUNS_BY_DAY = (
+    f"WITH {_CANDIDATE_REFS},"
+    " day_series AS ("
+    "   SELECT generate_series("
+    "     (now() AT TIME ZONE 'UTC')::date - (:days - 1),"
+    "     (now() AT TIME ZONE 'UTC')::date,"
+    "     interval '1 day'"
+    "   )::date AS day"
+    " ), run_days AS ("
+    "   SELECT agent_id, (created_at AT TIME ZONE 'UTC')::date AS day, count(*) AS runs"
+    "   FROM candidate_refs GROUP BY agent_id, day"
+    " )"
+    " SELECT a.id AS agent_id, d.day, COALESCE(rd.runs, 0) AS runs"
+    " FROM agents a"
+    " CROSS JOIN day_series d"
+    " LEFT JOIN run_days rd ON rd.agent_id = a.id::text AND rd.day = d.day"
+    " WHERE a.workspace_id = :ws"
+    " ORDER BY a.id, d.day"
+)
+
+_ROLLUP_AGENTS_TOTALS = (
+    "SELECT count(*) AS agents_total,"
+    " count(*) filter (where created_at >= date_trunc('month', now())) AS added_this_month"
+    " FROM agents WHERE workspace_id = :ws"
+)
+
+# `:days2` (`2 * days`, bound by the caller) both drives the `runs_prev`
+# window and bounds the outer `WHERE` — the same "bound created_at directly"
+# reasoning as `_INSIGHTS_USAGE_TOTALS` above, so the planner can prune.
+_ROLLUP_RUN_WINDOW_TOTALS = (
+    "SELECT"
+    " count(*) filter (where created_at >= now() - make_interval(days => :days)) AS runs,"
+    " count(*) filter (where created_at >= now() - make_interval(days => :days2)"
+    "   and created_at < now() - make_interval(days => :days)) AS runs_prev,"
+    " count(DISTINCT flow_id) filter (where created_at >= now() - make_interval(days => :days))"
+    "   AS distinct_flows,"
+    " avg(extract(epoch from (completed_at - started_at)) * 1000)"
+    "   filter (where completed_at is not null and started_at is not null"
+    "     and created_at >= now() - make_interval(days => :days)) AS avg_ms"
+    " FROM runs"
+    " WHERE workspace_id = :ws AND created_at >= now() - make_interval(days => :days2)"
+)
+
+_ROLLUP_SPEND_WINDOW_TOTALS = (
+    "SELECT"
+    " COALESCE(SUM(cost_usd) filter (where created_at >= now() - make_interval(days => :days)), 0)"
+    "   AS spend_usd,"
+    " COALESCE(SUM(cost_usd) filter (where created_at >= now() - make_interval(days => :days2)"
+    "   and created_at < now() - make_interval(days => :days)), 0) AS spend_prev"
+    " FROM usage_ledger"
+    " WHERE workspace_id = :ws AND created_at >= now() - make_interval(days => :days2)"
+)
+
+
+# -- versions (task 3.1) --------------------------------------------------
+#
+# `agent_versions` is already the whole history (see the module docstring) --
+# these two endpoints just expose it. The list is a plain-language change
+# feed (client-side diffs adjacent rows for "model changed" style summaries,
+# per the phase-3 spec); the detail endpoint returns the same `_VERSION_FIELDS`
+# shape `AgentOut` does, hydrated through the same `_hydrate`/`_Hydratable`
+# pair, so "Restore" reads a shape it can round-trip straight into an
+# `AgentUpdate` PATCH body (IA3 -- one write path, no second restore endpoint).
+_VERSION_SUMMARY_SELECT = (
+    "SELECT v.version, v.created_at, v.instructions,"
+    " mp.name AS model_profile_name, p.name AS persona_name,"
+    " COALESCE(v.memory_mode, 'long_term') AS memory_mode, v.model_tier,"
+    " (SELECT count(*) FROM agent_tools t WHERE t.agent_version_id = v.id) AS tool_count,"
+    " (SELECT count(*) FROM agent_skills s WHERE s.agent_version_id = v.id) AS skill_count,"
+    " (SELECT count(*) FROM agent_knowledge k WHERE k.agent_version_id = v.id) AS knowledge_count"
+    " FROM agent_versions v"
+    " LEFT JOIN model_profiles mp ON mp.id = v.model_profile_id"
+    " LEFT JOIN personas p ON p.id = v.persona_id"
+    " WHERE v.agent_id = :agent_id"
+)
+
+_VERSION_DETAIL_SELECT = (
+    "SELECT v.id, v.agent_id, v.version, v.created_at, v.instructions,"
+    " v.model_profile_id, mp.name AS model_profile_name,"
+    " v.persona_id, p.name AS persona_name,"
+    " COALESCE(v.policy_ids, '{}') AS policy_ids,"
+    " COALESCE(v.allow_general_subagents, false) AS allow_general_subagents,"
+    " COALESCE(v.memory_mode, 'long_term') AS memory_mode, v.model_tier,"
+    " COALESCE((SELECT array_agg(s.skill_version_id ORDER BY s.attach_order)"
+    "  FROM agent_skills s WHERE s.agent_version_id = v.id), '{}') AS skill_version_ids,"
+    " COALESCE((SELECT array_agg(t.tool_id ORDER BY t.attach_order)"
+    "  FROM agent_tools t WHERE t.agent_version_id = v.id), '{}') AS tool_ids,"
+    " COALESCE((SELECT array_agg(k.knowledge_base_id ORDER BY k.attach_order)"
+    "  FROM agent_knowledge k WHERE k.agent_version_id = v.id), '{}') AS knowledge_base_ids"
+    " FROM agent_versions v"
+    " LEFT JOIN model_profiles mp ON mp.id = v.model_profile_id"
+    " LEFT JOIN personas p ON p.id = v.persona_id"
+    " WHERE v.agent_id = :agent_id AND v.version = :version"
+)
+
+_INSTRUCTIONS_PREVIEW_LEN = 140
+_MD_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_MD_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+", re.MULTILINE)
+_MD_LIST_RE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+", re.MULTILINE)
+_MD_EMPHASIS_RE = re.compile(r"(\*\*|__|\*|_|`)")
+
+
+def _instructions_preview(instructions: str) -> str:
+    """Plain-text preview for the history-panel row list -- strips the markdown
+    markers a WYSIWYG-authored instructions body accumulates (headings, list
+    bullets, emphasis/code delimiters, link brackets) rather than showing raw
+    `# Heading` / `**bold**` syntax in a one-line summary."""
+    plain = _MD_LINK_RE.sub(r"\1", instructions)
+    plain = _MD_HEADING_RE.sub("", plain)
+    plain = _MD_LIST_RE.sub("", plain)
+    plain = _MD_EMPHASIS_RE.sub("", plain)
+    plain = " ".join(plain.split())
+    if len(plain) <= _INSTRUCTIONS_PREVIEW_LEN:
+        return plain
+    return plain[:_INSTRUCTIONS_PREVIEW_LEN].rstrip() + "…"
+
+
+def _version_summary(row: object) -> AgentVersionSummary:
+    return AgentVersionSummary(
+        version=int(row.version),  # type: ignore[attr-defined]
+        created_at=row.created_at,  # type: ignore[attr-defined]
+        instructions_preview=_instructions_preview(str(row.instructions or "")),  # type: ignore[attr-defined]
+        model_profile_name=row.model_profile_name,  # type: ignore[attr-defined]
+        persona_name=row.persona_name,  # type: ignore[attr-defined]
+        memory_mode=str(row.memory_mode or _DEFAULT_MEMORY_MODE),  # type: ignore[attr-defined]
+        model_tier=str(row.model_tier) if row.model_tier else None,  # type: ignore[attr-defined]
+        tool_count=int(row.tool_count),  # type: ignore[attr-defined]
+        skill_count=int(row.skill_count),  # type: ignore[attr-defined]
+        knowledge_count=int(row.knowledge_count),  # type: ignore[attr-defined]
+    )
+
+
+def _version_detail(row: object) -> AgentVersionDetail:
+    return AgentVersionDetail(
+        agent_id=str(row.agent_id),  # type: ignore[attr-defined]
+        version=int(row.version),  # type: ignore[attr-defined]
+        created_at=row.created_at,  # type: ignore[attr-defined]
+        instructions=str(row.instructions or ""),  # type: ignore[attr-defined]
+        model_profile_id=str(row.model_profile_id) if row.model_profile_id else None,  # type: ignore[attr-defined]
+        model_profile_name=row.model_profile_name,  # type: ignore[attr-defined]
+        persona_id=str(row.persona_id) if row.persona_id else None,  # type: ignore[attr-defined]
+        persona_name=row.persona_name,  # type: ignore[attr-defined]
+        policy_ids=_ids(row.policy_ids),  # type: ignore[attr-defined]
+        allow_general_subagents=bool(row.allow_general_subagents),  # type: ignore[attr-defined]
+        memory_mode=str(row.memory_mode or _DEFAULT_MEMORY_MODE),  # type: ignore[attr-defined]
+        model_tier=str(row.model_tier) if row.model_tier else None,  # type: ignore[attr-defined]
+        skill_version_ids=_ids(row.skill_version_ids),  # type: ignore[attr-defined]
+        tool_ids=_ids(row.tool_ids),  # type: ignore[attr-defined]
+        knowledge_base_ids=_ids(row.knowledge_base_ids),  # type: ignore[attr-defined]
+    )
+
+
+# -- usage (task 3.2) -------------------------------------------------------
+#
+# Active-graph scan, same shape as `_REFERENCED_BY_FLOWS` above but scoped to
+# one agent and returning the fields the header subtitle/popover need
+# (`flow_type` to label the link, `updated_at` for "edits apply everywhere
+# after you save" recency). Active version only, drafts excluded -- stated in
+# the endpoint docstring and the frontend copy per the spec.
+_USAGE_FLOWS_SELECT = (
+    "SELECT DISTINCT f.id AS flow_id, f.name, f.flow_type::text AS flow_type, f.updated_at"
+    " FROM flows f"
+    " JOIN flow_versions fv ON fv.id = f.active_version_id"
+    " CROSS JOIN LATERAL jsonb_array_elements(fv.definition -> 'nodes') AS node"
+    f"  CROSS JOIN LATERAL {_AGENT_ID_REFS}"
+    " WHERE f.workspace_id = :ws AND jsonb_typeof(fv.definition -> 'nodes') = 'array'"
+    "   AND ref.agent_id = :agent_id"
+    " ORDER BY f.name"
+)
+
+
+async def _require_agent(conn: AsyncConnection, agent_id: str) -> None:
+    """404 for both "no such agent" and "not this workspace's" -- RLS turns the
+    latter into a no-row, so they are indistinguishable by design (IA5)."""
+    exists = (
+        await conn.execute(text("SELECT 1 FROM agents WHERE id = :id"), {"id": agent_id})
+    ).first()
+    if exists is None:
+        raise ApiError(404, "not_found", f"agent {agent_id} not found")
+
+
+def _insights_avg_ms(value: float | None) -> float | None:
+    return None if value is None else float(value)
+
+
+def _insights_avg_tokens(value: float | None) -> int | None:
+    return None if value is None else round(value)
 
 
 async def _validate_attachments(conn: AsyncConnection, fields: _VersionFields) -> None:
@@ -282,13 +885,188 @@ async def _insert_join(
 async def list_agents(ctx: WorkspaceDep, deps: DepsDep) -> AgentPage:
     async with _tx(deps, ctx.workspace_id) as conn:
         rows = (await conn.execute(text(f"{_SELECT} ORDER BY a.name"))).all()
-    return AgentPage(items=[_agent_out(row) for row in rows])
+        items = [_agent_out(row) for row in rows]
+        await _hydrate(conn, items)
+    return AgentPage(items=items)
+
+
+# Registered ahead of `/{agent_id}` below — Starlette matches routes in
+# registration order, and `/{agent_id}` would otherwise swallow `/rollup` as
+# agent_id="rollup".
+@agents_router.get("/rollup")
+async def get_agents_rollup(
+    ctx: WorkspaceDep, deps: DepsDep, days: int = Query(7, ge=1, le=90)
+) -> AgentRollup:
+    params = {"ws": ctx.workspace_id, "days": days, "days2": days * 2}
+    async with _tx(deps, ctx.workspace_id) as conn:
+        agents_totals = (await conn.execute(text(_ROLLUP_AGENTS_TOTALS), params)).one()
+        run_window = (await conn.execute(text(_ROLLUP_RUN_WINDOW_TOTALS), params)).one()
+        spend_window = (await conn.execute(text(_ROLLUP_SPEND_WINDOW_TOTALS), params)).one()
+        referenced = (await conn.execute(text(_REFERENCED_BY_FLOWS), params)).all()
+        run_totals = (await conn.execute(text(_ROLLUP_RUN_TOTALS), params)).all()
+        day_rows = (await conn.execute(text(_ROLLUP_RUNS_BY_DAY), params)).all()
+
+    referenced_by_id = {str(row.agent_id): int(row.referenced_by_flows) for row in referenced}
+    runs_by_day: dict[str, list[int]] = {}
+    for row in day_rows:
+        runs_by_day.setdefault(str(row.agent_id), []).append(int(row.runs))
+
+    return AgentRollup(
+        window_days=days,
+        totals=AgentRollupTotals(
+            agents_total=int(agents_totals.agents_total),
+            added_this_month=int(agents_totals.added_this_month),
+            runs=int(run_window.runs),
+            runs_prev=int(run_window.runs_prev),
+            avg_run_ms=_insights_avg_ms(run_window.avg_ms),
+            spend_usd=spend_window.spend_usd,
+            spend_prev=spend_window.spend_prev,
+            distinct_flows=int(run_window.distinct_flows),
+        ),
+        agents=[
+            AgentRollupEntry(
+                agent_id=str(row.agent_id),
+                referenced_by_flows=referenced_by_id.get(str(row.agent_id), 0),
+                runs=int(row.runs),
+                runs_by_day=runs_by_day.get(str(row.agent_id), [0] * days),
+                last_run_at=row.last_run_at,
+                spend_usd=row.spend_usd,
+            )
+            for row in run_totals
+        ],
+    )
 
 
 @agents_router.get("/{agent_id}")
 async def get_agent(agent_id: str, ctx: WorkspaceDep, deps: DepsDep) -> AgentOut:
     async with _tx(deps, ctx.workspace_id) as conn:
         return await _load(conn, agent_id)
+
+
+@agents_router.get("/{agent_id}/insights")
+async def get_agent_insights(
+    agent_id: str, ctx: WorkspaceDep, deps: DepsDep, days: int = Query(7, ge=1, le=90)
+) -> AgentInsights:
+    params = {"ws": ctx.workspace_id, "days": days, "agent_id": agent_id}
+    async with _tx(deps, ctx.workspace_id) as conn:
+        exists = (
+            await conn.execute(text("SELECT 1 FROM agents WHERE id = :id"), {"id": agent_id})
+        ).first()
+        if exists is None:
+            raise ApiError(404, "not_found", f"agent {agent_id} not found")
+        run_totals = (await conn.execute(text(_INSIGHTS_RUN_TOTALS), params)).one()
+        used_by = (await conn.execute(text(_INSIGHTS_USED_BY), params)).all()
+        usage_totals = (await conn.execute(text(_INSIGHTS_USAGE_TOTALS), params)).one()
+        spend_today = (await conn.execute(text(_INSIGHTS_SPEND_TODAY), params)).scalar_one()
+        models = (await conn.execute(text(_INSIGHTS_MODELS), params)).all()
+
+    runs = int(run_totals.runs)
+    total_cost_usd: Decimal = usage_totals.total_cost_usd
+    return AgentInsights(
+        window_days=days,
+        used_by=[
+            AgentUsedByFlow(
+                flow_id=row.flow_id,
+                name=row.name,
+                runs=int(row.runs),
+                last_run_at=row.last_run_at,
+            )
+            for row in used_by
+        ],
+        runs=runs,
+        avg_run_ms=_insights_avg_ms(run_totals.avg_ms),
+        avg_cost_per_run_usd=(total_cost_usd / runs) if runs else None,
+        avg_tokens_in_per_turn=_insights_avg_tokens(usage_totals.avg_tokens_in),
+        avg_tokens_out_per_turn=_insights_avg_tokens(usage_totals.avg_tokens_out),
+        total_tokens_in=int(usage_totals.total_tokens_in),
+        total_tokens_out=int(usage_totals.total_tokens_out),
+        total_cost_usd=total_cost_usd,
+        spend_today_usd=spend_today,
+        models=[
+            AgentModelUsage(provider=row.provider, model=row.model, calls=int(row.calls))
+            for row in models
+        ],
+    )
+
+
+_VERSIONS_LIMIT_MAX = 200
+
+
+@agents_router.get("/{agent_id}/versions")
+async def list_agent_versions(
+    agent_id: str,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    limit: int = Query(20, ge=1, le=_VERSIONS_LIMIT_MAX),
+    offset: int = Query(0, ge=0),
+) -> AgentVersionPage:
+    """The agent's version history, newest first -- append-only, an edit never
+    rewrites an old row (§P-AGENTS.2)."""
+    params = {"agent_id": agent_id, "limit": limit, "offset": offset}
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _require_agent(conn, agent_id)
+        total = (
+            await conn.execute(
+                text("SELECT count(*) FROM agent_versions WHERE agent_id = :agent_id"),
+                {"agent_id": agent_id},
+            )
+        ).scalar_one()
+        rows = (
+            await conn.execute(
+                text(
+                    f"{_VERSION_SUMMARY_SELECT} ORDER BY v.version DESC LIMIT :limit OFFSET :offset"
+                ),
+                params,
+            )
+        ).all()
+    return AgentVersionPage(items=[_version_summary(row) for row in rows], total=int(total))
+
+
+@agents_router.get("/{agent_id}/versions/{version}")
+async def get_agent_version(
+    agent_id: str, version: int, ctx: WorkspaceDep, deps: DepsDep
+) -> AgentVersionDetail:
+    """One historical version, fully resolved -- what "Restore this version"
+    reads before building its PATCH body."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _require_agent(conn, agent_id)
+        row = (
+            await conn.execute(
+                text(_VERSION_DETAIL_SELECT), {"agent_id": agent_id, "version": version}
+            )
+        ).first()
+        if row is None:
+            raise ApiError(404, "not_found", f"agent {agent_id} has no version {version}")
+        detail = _version_detail(row)
+        await _hydrate(conn, [detail])
+    return detail
+
+
+@agents_router.get("/{agent_id}/usage")
+async def get_agent_usage(agent_id: str, ctx: WorkspaceDep, deps: DepsDep) -> AgentUsagePage:
+    """Flows whose **active** version references this agent -- drafts are
+    excluded (an unpublished draft is not a live usage, and the header copy
+    says so). "Uses" means the flow's current graph names this agent as a
+    crew root or a crew member's `agent_id`, the same reference shape
+    `_REFERENCED_BY_FLOWS`/rollup scan (§ task 6.5)."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _require_agent(conn, agent_id)
+        rows = (
+            await conn.execute(
+                text(_USAGE_FLOWS_SELECT), {"ws": ctx.workspace_id, "agent_id": agent_id}
+            )
+        ).all()
+    return AgentUsagePage(
+        items=[
+            AgentUsageFlow(
+                flow_id=str(row.flow_id),
+                name=str(row.name),
+                flow_type=str(row.flow_type),
+                updated_at=row.updated_at,
+            )
+            for row in rows
+        ]
+    )
 
 
 @agents_router.post("", status_code=201)
@@ -310,8 +1088,16 @@ async def create_agent(body: AgentCreate, ctx: WorkspaceDep, deps: DepsDep) -> A
         await _validate_attachments(conn, fields)
         try:
             await conn.execute(
-                text("INSERT INTO agents (id, workspace_id, name) VALUES (:id, :ws, :name)"),
-                {"id": agent_id, "ws": ctx.workspace_id, "name": body.name},
+                text(
+                    "INSERT INTO agents (id, workspace_id, name, description)"
+                    " VALUES (:id, :ws, :name, :description)"
+                ),
+                {
+                    "id": agent_id,
+                    "ws": ctx.workspace_id,
+                    "name": body.name,
+                    "description": body.description,
+                },
             )
         except IntegrityError as error:
             raise ApiError(
@@ -346,6 +1132,18 @@ async def update_agent(
                 raise ApiError(
                     409, "conflict", f"an agent named {body.name!r} already exists"
                 ) from error
+
+        # Keyed on `model_fields_set`, not `is not None`: an explicit `null`
+        # clears the description, while omitting the key leaves it alone. The
+        # `name` branch above cannot make that distinction and does not need to
+        # (min_length=1 forbids clearing a name). Deliberately outside the
+        # `_VERSION_FIELDS` check -- editing a description must not publish an
+        # immutable version, because nothing at run time reads it (D-AI11).
+        if "description" in body.model_fields_set:
+            await conn.execute(
+                text("UPDATE agents SET description = :d, updated_at = now() WHERE id = :id"),
+                {"d": body.description, "id": agent_id},
+            )
 
         if _VERSION_FIELDS & body.model_fields_set:
             fields = _merge_version(body, base)

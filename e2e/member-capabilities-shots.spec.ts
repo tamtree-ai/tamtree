@@ -9,6 +9,8 @@
 
 import { expect, test, type Browser, type Page } from '@playwright/test';
 
+import { attachFirstTool, attachmentSection, detachTool } from './agent-attachments';
+
 const DEV = { email: 'dev@tamtree.local', password: 'tamtree dev sandbox' };
 const SHOTS = process.env.SHOT_DIR ?? '/tmp/cw-mc3-shots';
 
@@ -67,13 +69,17 @@ async function shootSequence(page: Page, scheme: 'light' | 'dark') {
   await settle(page, drawer);
   await page.screenshot({ path: `${SHOTS}/2-drawer-open-${scheme}.png` });
 
-  // 3 — an edit in the drawer, still on the flow-editor route behind it.
-  const toolsSection = drawer.locator('div.scroll-mt-20', {
-    has: page.getByRole('heading', { name: 'Tools', exact: true }),
-  });
-  const toolBox = toolsSection.locator('input[type=checkbox]').first();
-  const wasAttached = await toolBox.isChecked();
-  await toolBox.setChecked(!wasAttached);
+  // 3 — an edit in the drawer, still on the flow-editor route behind it. The
+  //     picker gets its own shot: attaching is a dialog since Task 1.5, and
+  //     CP-A1 wants to see it at whatever scale this workspace happens to be.
+  await attachmentSection(drawer, page, 'Tools').getByRole('button', { name: /Add tool/ }).click();
+  const picker = page.getByRole('dialog', { name: 'Add tools' });
+  await expect(picker).toBeVisible();
+  await settle(page, picker);
+  await page.screenshot({ path: `${SHOTS}/3a-tool-picker-${scheme}.png` });
+  await picker.getByRole('button', { name: 'Cancel' }).click();
+
+  const attached = await attachFirstTool(drawer, page);
   await page.screenshot({ path: `${SHOTS}/3-drawer-edited-${scheme}.png` });
 
   // 4 — saved and closed: the tiles have re-read through the shared query key.
@@ -86,11 +92,7 @@ async function shootSequence(page: Page, scheme: 'light' | 'dark') {
   // Leave the shared agent as we found it.
   await tools.click();
   const reopened = page.getByRole('dialog');
-  await reopened
-    .locator('div.scroll-mt-20', { has: page.getByRole('heading', { name: 'Tools', exact: true }) })
-    .locator('input[type=checkbox]')
-    .first()
-    .setChecked(wasAttached);
+  await detachTool(reopened, page, attached);
   await reopened.getByRole('button', { name: 'Save changes' }).click();
   await expect(reopened.getByText('Saved')).toBeVisible();
   await reopened.getByRole('button', { name: 'Close' }).click();

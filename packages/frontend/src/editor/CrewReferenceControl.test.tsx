@@ -1,0 +1,111 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+
+// Radix Select scrolls the highlighted item into view on open; jsdom has no
+// layout, so stub it (standard Radix-in-jsdom shim).
+beforeAll(() => {
+  window.HTMLElement.prototype.scrollIntoView = vi.fn();
+});
+
+import type { StudioFlow } from '../lib/flows';
+import { CrewReferenceControl, isRunnableCrew } from './CrewReferenceControl';
+
+const flow = (overrides: Partial<StudioFlow> & { id: string; name: string }): StudioFlow => ({
+  flow_type: 'crew',
+  definition: null,
+  published_version: 1,
+  is_active: true,
+  publish_status: 'idle',
+  folder_id: null,
+  tags: [],
+  managed_by: null,
+  created_at: '2026-07-29T10:00:00',
+  updated_at: '2026-07-29T10:00:00',
+  ...overrides,
+});
+
+const FLOWS: StudioFlow[] = [
+  flow({ id: 'crew-live', name: 'Support Assistant' }),
+  flow({ id: 'crew-draft', name: 'Refunds', published_version: 0 }),
+  flow({ id: 'pipe-1', name: 'Nightly digest', flow_type: 'pipeline' }),
+];
+
+function setup(options: { value?: unknown; flows?: StudioFlow[] } = {}) {
+  const onChange = vi.fn();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockImplementation(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ items: options.flows ?? FLOWS }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    ),
+  );
+  const result = render(
+    <QueryClientProvider client={client}>
+      <CrewReferenceControl value={options.value ?? ''} onChange={onChange} />
+    </QueryClientProvider>,
+  );
+  return { ...result, onChange };
+}
+
+async function openMenu() {
+  const trigger = await screen.findByRole('combobox', { name: 'Crew' });
+  await waitFor(() => expect(trigger).toBeEnabled());
+  fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+  return trigger;
+}
+
+describe('isRunnableCrew', () => {
+  it('is a published crew — exactly what `resolve_published` will find', () => {
+    expect(isRunnableCrew(FLOWS[0])).toBe(true);
+    expect(isRunnableCrew(FLOWS[1])).toBe(false); // crew, never published
+    expect(isRunnableCrew(FLOWS[2])).toBe(false); // published, but a pipeline
+  });
+});
+
+describe('CrewReferenceControl', () => {
+  it('offers the workspace crews and never the pipelines', async () => {
+    setup();
+    await openMenu();
+    expect(await screen.findByRole('option', { name: 'Support Assistant' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Nightly digest' })).not.toBeInTheDocument();
+  });
+
+  it('lists an unpublished crew disabled, with the reason', async () => {
+    // Hiding it would leave the author wondering where their crew went; this
+    // tells them what to do about it.
+    setup();
+    await openMenu();
+    const draft = await screen.findByRole('option', { name: /Refunds — publish first/ });
+    expect(draft).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('commits the flow id on change — the stored value is unchanged by the picker', async () => {
+    const { onChange } = setup();
+    await openMenu();
+    fireEvent.click(await screen.findByRole('option', { name: 'Support Assistant' }));
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith('crew-live'));
+  });
+
+  it('keeps an id whose crew is gone, and says so', async () => {
+    // Silently clearing would destroy the author's only record of what this
+    // step pointed at; the repair is theirs to make (CP-CC1).
+    setup({ value: 'crew-deleted' });
+    expect(await screen.findByText(/no longer exists \(crew-deleted\)/)).toBeInTheDocument();
+  });
+
+  it('says how to fix an empty picker when no crew is publishable', async () => {
+    setup({ flows: [FLOWS[1], FLOWS[2]] });
+    expect(await screen.findByText('Publish a crew to use it here.')).toBeInTheDocument();
+  });
+
+  it('says nothing about emptiness while the list is still loading', async () => {
+    setup();
+    expect(screen.queryByText('Publish a crew to use it here.')).not.toBeInTheDocument();
+  });
+});

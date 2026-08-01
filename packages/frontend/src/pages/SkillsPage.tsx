@@ -8,10 +8,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { Button } from '../components/ui/button';
+import { CardGrid } from '../components/ui/card-grid';
+import { CountChip } from '../components/ui/count-chip';
+import { EntityCard } from '../components/ui/entity-card';
+import { Identifier } from '../components/ui/identifier';
 import { Label } from '../components/ui/label';
 import { formatTimestamp } from '../lib/format';
 import { createSkill, deleteSkill, listSkills, type Skill } from '../lib/skills';
 import { cn } from '../lib/utils';
+import { scanStatusBadge } from './SkillDetailPage';
 
 const SKILL_SCAFFOLD = `---
 name: my-skill
@@ -21,28 +26,6 @@ description: What this skill teaches the agent.
 Write the instructions for the agent here.`;
 
 const EMPTY_FORM = { contentMd: '' };
-
-function scanStatusBadge(status: Skill['scan_status']) {
-  if (status === 'clean') {
-    return (
-      <span className="rounded-full bg-good-soft px-2 py-0.5 text-[12px] font-semibold text-good-ink">
-        Ready
-      </span>
-    );
-  }
-  if (status === 'quarantined') {
-    return (
-      <span className="rounded-full bg-critical-soft px-2 py-0.5 text-[12px] font-semibold text-critical-ink">
-        Quarantined
-      </span>
-    );
-  }
-  return (
-    <span className="rounded-full bg-neutral-soft px-2 py-0.5 text-[12px] font-semibold text-ink-2">
-      Scanning
-    </span>
-  );
-}
 
 export function SkillsPage() {
   const queryClient = useQueryClient();
@@ -152,49 +135,46 @@ export function SkillsPage() {
       )}
 
       {skills.data && skills.data.items.length > 0 && (
-        <div className="mt-6 overflow-hidden rounded border border-hairline bg-surface shadow-card">
-          <table className="w-full text-left text-[13.5px]">
-            <thead>
-              <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
-                <th className="px-4.5 py-2.5 font-semibold">Name</th>
-                <th className="px-4.5 py-2.5 font-semibold">Status</th>
-                <th className="px-4.5 py-2.5 font-semibold">Version</th>
-                <th className="px-4.5 py-2.5 font-semibold">Updated</th>
-                <th className="px-4.5 py-2.5" />
-              </tr>
-            </thead>
-            <tbody>
-              {skills.data.items.map((skill: Skill) => (
-                <tr key={skill.id} className="border-b border-hairline last:border-b-0">
-                  <td className="px-4.5 py-3 font-medium text-ink">
-                    <div>{skill.name}</div>
-                    {skill.scan_status === 'quarantined' &&
-                      skill.scan_findings.map((finding, index) => (
-                        <p key={index} className="mt-1 text-xs text-critical-ink/80">
-                          Why it&apos;s blocked: {finding.detail}
-                        </p>
-                      ))}
-                  </td>
-                  <td className="px-4.5 py-3">{scanStatusBadge(skill.scan_status)}</td>
-                  <td className="px-4.5 py-3 text-ink-2">v{skill.version}</td>
-                  <td className="px-4.5 py-3 text-ink-2">
-                    {formatTimestamp(skill.updated_at)}
-                  </td>
-                  <td className="px-4.5 py-3 text-right">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={remove.isPending}
-                      onClick={() => remove.mutate(skill.id)}
-                    >
-                      Remove
-                    </Button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <CardGrid className="mt-6">
+          {skills.data.items.map((skill: Skill) => {
+            const blocked =
+              skill.scan_status === 'quarantined' && skill.scan_findings.length > 0
+                ? `Why it's blocked: ${skill.scan_findings.map((finding) => finding.detail).join(' ')}`
+                : (skill.description || undefined);
+            return (
+              <EntityCard
+                key={skill.id}
+                to={`/skills/${skill.id}`}
+                title={skill.name}
+                badge={<Identifier>v{skill.version}</Identifier>}
+                description={blocked}
+                chips={
+                  <>
+                    {scanStatusBadge(skill.scan_status)}
+                    {skill.scan_status === 'quarantined' && skill.scan_findings.length > 0 && (
+                      <CountChip
+                        count={skill.scan_findings.length}
+                        label={skill.scan_findings.length === 1 ? 'finding' : 'findings'}
+                        tone="warning"
+                      />
+                    )}
+                  </>
+                }
+                footer={<span>Updated {formatTimestamp(skill.updated_at)}</span>}
+                actions={
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={remove.isPending}
+                    onClick={() => remove.mutate(skill.id)}
+                  >
+                    Remove
+                  </Button>
+                }
+              />
+            );
+          })}
+        </CardGrid>
       )}
     </div>
   );

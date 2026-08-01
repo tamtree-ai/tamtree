@@ -105,9 +105,23 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # -- agents (P-AGENTS) ----------------------------------------------------
     ("GET", "/api/agents"): _VIEWER,
     ("POST", "/api/agents"): _EDITOR,
+    # one batched query set for the whole listing (task 6.5) — same footing
+    # as the per-agent insights read below
+    ("GET", "/api/agents/rollup"): _VIEWER,
     ("DELETE", "/api/agents/{agent_id}"): _EDITOR,
     ("GET", "/api/agents/{agent_id}"): _VIEWER,
     ("PATCH", "/api/agents/{agent_id}"): _EDITOR,
+    # read-only spend/activity rollup, same footing as /api/insights/summary
+    # and /api/usage/summary (task 5.4; absorbs D-AI9's separate usage endpoint)
+    ("GET", "/api/agents/{agent_id}/insights"): _VIEWER,
+    # version history + restore-source read (task 3.1) — read-only, same
+    # footing as insights; the actual restore write goes through the
+    # existing PATCH above (IA3, one write path)
+    ("GET", "/api/agents/{agent_id}/versions"): _VIEWER,
+    ("GET", "/api/agents/{agent_id}/versions/{version}"): _VIEWER,
+    # active-graph usage scan for the header subtitle/delete-confirm copy
+    # (task 3.2)
+    ("GET", "/api/agents/{agent_id}/usage"): _VIEWER,
     # -- embeddable widgets (P8.4, WS6) — content CRUD, so editor --
     ("GET", "/api/widgets"): _VIEWER,
     ("POST", "/api/widgets"): _EDITOR,

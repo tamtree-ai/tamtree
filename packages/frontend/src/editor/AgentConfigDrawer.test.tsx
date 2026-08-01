@@ -1,15 +1,32 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { AGENT_SECTION_ANCHORS } from '../components/attachments/agent-anchors';
 import type { Agent } from '../lib/agents';
 import { AgentConfigDrawer } from './AgentConfigDrawer';
 import { AgentReadthrough } from './AgentReadthrough';
 
+/** A D-AI4 attachment summary — what the server sends back beside `tool_ids`,
+ *  and where the read-through strip's approval count comes from. */
+function toolSummary(id: string, name: string, sideEffecting: boolean) {
+  return {
+    id,
+    name,
+    description: '',
+    side_effecting: sideEffecting,
+    review_status: 'approved',
+    mcp_server_id: null,
+    mcp_server_name: null,
+    kind: 'native',
+  };
+}
+
 const AGENT: Agent = {
   id: 'agent_1',
   name: 'Support Lead',
+  description: null,
   version: 3,
   instructions: 'Be helpful.',
   model_profile_id: null,
@@ -23,6 +40,9 @@ const AGENT: Agent = {
   skill_version_ids: [],
   tool_ids: ['t1'],
   knowledge_base_ids: [],
+  tools: [toolSummary('t1', 'orders', false)],
+  skills: [],
+  knowledge: [],
   created_at: '',
   updated_at: '',
 };
@@ -43,15 +63,16 @@ function stubApi(agent: () => Agent = () => AGENT) {
     const url = String(input);
     if (init?.method === 'PATCH') return json(agent());
     if (url.endsWith('/api/agents/agent_1')) return json(agent());
-    if (url.endsWith('/api/tools')) {
-      return json({
-        items: [
-          { id: 't1', name: 'orders', side_effecting: false },
-          { id: 't2', name: 'refunds', side_effecting: true },
-        ],
-      });
+    if (url.includes('/api/tools')) {
+      // The picker calls this with `q` / `mcp_server_id` / `limit`, so match on
+      // the path rather than the whole URL.
+      const items = [
+        { id: 't1', name: 'orders', side_effecting: false, mcp_server_id: null },
+        { id: 't2', name: 'refunds', side_effecting: true, mcp_server_id: null },
+      ];
+      return json({ items, total: items.length });
     }
-    return json({ items: [] });
+    return json({ items: [], total: 0 });
   });
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
@@ -71,13 +92,24 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** Instructions are a WYSIWYG since task 2.2. Its raw-markdown toggle is the
+ *  user-facing way to set the stored string exactly, and the only one a
+ *  `fireEvent.change` can drive — a contenteditable has no value setter. Both
+ *  editors answer to the same accessible name, so this finds whichever shows. */
+const instructionsField = () => screen.getByRole('textbox', { name: 'Instructions' });
+
+async function editInstructions(value: string) {
+  fireEvent.click(await screen.findByRole('button', { name: 'Raw markdown' }));
+  fireEvent.change(instructionsField(), { target: { value } });
+}
+
 describe('AgentConfigDrawer', () => {
   it('renders the agent form with an escape hatch to the full editor', async () => {
     stubApi();
     mount(<AgentConfigDrawer agentId="agent_1" facet="tools" onClose={vi.fn()} />);
 
     expect(await screen.findByText('Support Lead')).toBeInTheDocument();
-    expect((await screen.findByLabelText('Instructions')) as HTMLTextAreaElement).toHaveValue(
+    expect(await screen.findByRole('textbox', { name: 'Instructions' })).toHaveTextContent(
       'Be helpful.',
     );
     expect(screen.getByRole('link', { name: 'Open full editor' })).toHaveAttribute(
@@ -94,7 +126,7 @@ describe('AgentConfigDrawer', () => {
       <AgentConfigDrawer agentId="agent_1" facet="guardrails" onClose={vi.fn()} />,
     );
 
-    await screen.findByLabelText('Instructions');
+    await screen.findByRole('textbox', { name: 'Instructions' });
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
     // The scrolled element is the Policies section, not some other card.
     expect(scrollIntoView.mock.instances[0]).toBe(container.ownerDocument.getElementById(
@@ -102,13 +134,43 @@ describe('AgentConfigDrawer', () => {
     ));
   });
 
+  it('resolves every AGENT_SECTION_ANCHORS id in the drawer variant (task 5.8)', async () => {
+    // No `facet` at all — every section renders regardless of which tile was
+    // clicked, so this proves the ids exist in the compact-density DOM, not
+    // just that the one requested facet scrolls correctly (the two tests
+    // below cover scrolling for `guardrails` and `model`).
+    stubApi();
+    const { container } = mount(<AgentConfigDrawer agentId="agent_1" onClose={vi.fn()} />);
+
+    await screen.findByRole('textbox', { name: 'Instructions' });
+    for (const id of Object.values(AGENT_SECTION_ANCHORS)) {
+      expect(container.ownerDocument.getElementById(id)).not.toBeNull();
+    }
+  });
+
+  it('opens the Advanced-settings disclosure before scrolling to a facet inside it', async () => {
+    // Task 5.6 moved `model`/`memory` under a collapsed `<details>`; a closed
+    // `<details>` hides its content from layout, so scrolling to the anchor
+    // is a no-op unless the drawer opens it first (`revealAgentAnchor`).
+    stubApi();
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    const { container } = mount(
+      <AgentConfigDrawer agentId="agent_1" facet="model" onClose={vi.fn()} />,
+    );
+
+    await screen.findByRole('textbox', { name: 'Instructions' });
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    const anchor = container.ownerDocument.getElementById('agent-model');
+    expect(scrollIntoView.mock.instances[0]).toBe(anchor);
+    expect(anchor?.closest('details')).toHaveAttribute('open');
+  });
+
   it('saves the edited form as a PATCH', async () => {
     const fetchMock = stubApi();
     mount(<AgentConfigDrawer agentId="agent_1" facet="tools" onClose={vi.fn()} />);
 
-    fireEvent.change(await screen.findByLabelText('Instructions'), {
-      target: { value: 'Be brief.' },
-    });
+    await editInstructions('Be brief.');
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
     const patch = await vi.waitFor(() => {
@@ -126,7 +188,7 @@ describe('AgentConfigDrawer', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     mount(<AgentConfigDrawer agentId="agent_1" facet="tools" onClose={onClose} />);
 
-    await screen.findByLabelText('Instructions');
+    await screen.findByRole('textbox', { name: 'Instructions' });
     fireEvent.click(screen.getByRole('button', { name: 'Close' })); // the panel's ✕
     expect(confirm).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalled();
@@ -138,9 +200,7 @@ describe('AgentConfigDrawer', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     mount(<AgentConfigDrawer agentId="agent_1" facet="tools" onClose={onClose} />);
 
-    fireEvent.change(await screen.findByLabelText('Instructions'), {
-      target: { value: 'Be brief.' },
-    });
+    await editInstructions('Be brief.');
     fireEvent.click(screen.getByRole('button', { name: 'Close' })); // the panel's ✕
     expect(confirm).toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
@@ -165,9 +225,19 @@ describe('AgentConfigDrawer', () => {
 
     expect(await screen.findByRole('link', { name: /Tools: 1 tool/ })).toBeInTheDocument();
 
-    // Attach the second tool in the drawer; the refetch reflects it.
-    current = { ...AGENT, tool_ids: ['t1', 't2'] };
-    fireEvent.click(await screen.findByRole('checkbox', { name: /refunds/ }));
+    // Attach the second tool through the picker; the refetch reflects it — ids
+    // and summaries together, as the server sends them.
+    current = {
+      ...AGENT,
+      tool_ids: ['t1', 't2'],
+      tools: [...AGENT.tools, toolSummary('t2', 'refunds', true)],
+    };
+    fireEvent.click(screen.getByRole('button', { name: /Add tool/ }));
+    // By name: the drawer itself is a dialog too.
+    const picker = within(screen.getByRole('dialog', { name: 'Add tools' }));
+    fireEvent.change(picker.getByLabelText('Search tools'), { target: { value: 'refunds' } });
+    fireEvent.click(await picker.findByRole('checkbox', { name: /refunds/ }));
+    fireEvent.click(picker.getByRole('button', { name: 'Add 1 tool' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
     expect(

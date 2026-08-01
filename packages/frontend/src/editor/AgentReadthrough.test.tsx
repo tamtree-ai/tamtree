@@ -10,6 +10,7 @@ import { READTHROUGH_EMPTY_MESSAGE } from './agent-readthrough';
 const AGENT: Agent = {
   id: 'agent_1',
   name: 'Support Lead',
+  description: null,
   version: 3,
   instructions: 'Be helpful.',
   model_profile_id: 'm1',
@@ -23,6 +24,32 @@ const AGENT: Agent = {
   skill_version_ids: ['s1', 's2'],
   tool_ids: ['orders', 'refunds'],
   knowledge_base_ids: [],
+  // The D-AI4 summaries the server sends alongside the ids — where the strip's
+  // approval count comes from now, instead of the whole workspace catalog.
+  tools: [
+    {
+      id: 'orders',
+      name: 'orders',
+      description: '',
+      side_effecting: false,
+      review_status: 'approved',
+      mcp_server_id: null,
+      mcp_server_name: null,
+      kind: 'native',
+    },
+    {
+      id: 'refunds',
+      name: 'refunds',
+      description: '',
+      side_effecting: true,
+      review_status: 'approved',
+      mcp_server_id: null,
+      mcp_server_name: null,
+      kind: 'native',
+    },
+  ],
+  skills: [],
+  knowledge: [],
   created_at: '2026-07-19T10:00:00',
   updated_at: '2026-07-19T10:00:00',
 };
@@ -36,29 +63,22 @@ function setup(agentId: string | null, agent: Agent = AGENT) {
         headers: { 'Content-Type': 'application/json' },
       }),
     );
-  vi.stubGlobal(
-    'fetch',
-    vi.fn().mockImplementation((input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.endsWith(`/api/agents/${agent.id}`)) return json(agent);
-      if (url.endsWith('/api/tools')) {
-        return json({
-          items: [
-            { id: 'orders', name: 'orders', side_effecting: false },
-            { id: 'refunds', name: 'refunds', side_effecting: true },
-          ],
-        });
-      }
-      return json({ items: [] });
-    }),
-  );
-  return render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter>
-        <AgentReadthrough agentId={agentId} />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
+  const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith(`/api/agents/${agent.id}`)) return json(agent);
+    return json({ items: [] });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return {
+    ...render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <AgentReadthrough agentId={agentId} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    ),
+    fetchMock,
+  };
 }
 
 describe('AgentReadthrough', () => {
@@ -82,12 +102,15 @@ describe('AgentReadthrough', () => {
     expect(knowledge).toHaveAttribute('href', '/agents/agent_1#agent-knowledge');
   });
 
-  it('surfaces the side-effecting approval count once the tools catalog loads', async () => {
-    setup('agent_1');
+  it('surfaces the side-effecting approval count from the agent’s own summaries', async () => {
+    const { fetchMock } = setup('agent_1');
     await waitFor(() =>
       expect(
         screen.getByRole('link', { name: /Tools: 2 tools · 1 needs approval/ }),
       ).toBeInTheDocument(),
     );
+    // And without asking for the tool catalog at all: the agent payload already
+    // carried `side_effecting` for the two tools it has attached.
+    expect(fetchMock.mock.calls.map(([input]) => String(input))).not.toContain('/api/tools');
   });
 });

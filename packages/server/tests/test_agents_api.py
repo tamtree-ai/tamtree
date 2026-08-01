@@ -105,6 +105,47 @@ async def _seed_tool(
     return tool_id
 
 
+async def _seed_mcp_tool(
+    admin_engine: AsyncEngine,
+    workspace_id: str,
+    *,
+    server_name: str = "GitHub",
+    tool_name: str = "create_pr",
+) -> tuple[str, str]:
+    """An MCP-sourced tool plus its server — the summary must resolve the server
+    name so the picker can group by source without a second fetch."""
+    server_id, tool_id = str(uuid.uuid4()), str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO mcp_servers (id, workspace_id, name, url)"
+                " VALUES (:id, :ws, :name, 'https://mcp.example.com')"
+            ),
+            {"id": server_id, "ws": workspace_id, "name": server_name},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO tools (id, workspace_id, name, description, kind, mcp_server_id,"
+                " mcp_tool_name, side_effecting) VALUES (:id, :ws, :name, 'Open a pull request.',"
+                " CAST('mcp_external' AS tool_kind), :server_id, :name, true)"
+            ),
+            {"id": tool_id, "ws": workspace_id, "name": tool_name, "server_id": server_id},
+        )
+    return server_id, tool_id
+
+
+async def _seed_knowledge_base(
+    admin_engine: AsyncEngine, workspace_id: str, *, name: str = "handbook"
+) -> str:
+    kb_id = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO knowledge_bases (id, workspace_id, name) VALUES (:id, :ws, :name)"),
+            {"id": kb_id, "ws": workspace_id, "name": name},
+        )
+    return kb_id
+
+
 async def _seed_persona(
     admin_engine: AsyncEngine, workspace_id: str, *, name: str = "voice"
 ) -> str:
@@ -346,6 +387,115 @@ async def test_patch_list_replace_and_scalar_clear(
     assert detached.json()["version"] == 2
 
 
+async def test_attachment_summaries_follow_attach_order(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    """D-AI4: the agent payload carries resolved attachment summaries so the UI
+    renders attached rows from one fetch, in the order they were attached."""
+    client, workspace_id = api
+    second = await _seed_tool(admin_engine, workspace_id, name="zzz-last")
+    first = await _seed_tool(admin_engine, workspace_id, name="aaa-first")
+    skill = await _seed_skill(admin_engine, workspace_id)
+    kb = await _seed_knowledge_base(admin_engine, workspace_id)
+
+    created = await client.post(
+        "/api/agents",
+        json={
+            "name": "Summarised",
+            # Deliberately not alphabetical: attach_order must win over name.
+            "tool_ids": [second, first],
+            "skill_version_ids": [skill],
+            "knowledge_base_ids": [kb],
+        },
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert [tool["id"] for tool in body["tools"]] == [second, first]
+    assert [tool["name"] for tool in body["tools"]] == ["zzz-last", "aaa-first"]
+    assert body["tools"][0]["kind"] == "native"
+    assert body["tools"][0]["review_status"] == "approved"
+    assert body["tools"][0]["mcp_server_id"] is None
+    assert body["skills"] == [
+        {
+            "skill_version_id": skill,
+            "skill_id": body["skills"][0]["skill_id"],
+            "name": "refunds",
+            "version": 1,
+            "scan_status": "clean",
+        }
+    ]
+    assert body["knowledge"] == [{"id": kb, "name": "handbook"}]
+
+    # GET and the list endpoint carry the same summaries.
+    got = (await client.get(f"/api/agents/{body['id']}")).json()
+    assert [tool["id"] for tool in got["tools"]] == [second, first]
+    listed = (await client.get("/api/agents")).json()["items"]
+    assert [tool["id"] for tool in listed[0]["tools"]] == [second, first]
+
+
+async def test_summary_reports_status_decay_after_attach(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    """A tool suspended *after* attach stays attached (attach_checks only gate
+    writes) — the summary must surface the decayed status so the UI can warn."""
+    client, workspace_id = api
+    tool = await _seed_tool(admin_engine, workspace_id, name="risky")
+    agent = (
+        await client.post("/api/agents", json={"name": "Decayed", "tool_ids": [tool]}, headers=CSRF)
+    ).json()
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE tools SET review_status = 'suspended' WHERE id = :id"), {"id": tool}
+        )
+
+    got = (await client.get(f"/api/agents/{agent['id']}")).json()
+    assert got["tool_ids"] == [tool]
+    assert got["tools"][0]["review_status"] == "suspended"
+
+
+async def test_deleting_a_tool_detaches_it_from_both_projections(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    """`agent_tools.tool_id` is `ON DELETE CASCADE` (0014_agents), so deleting a
+    tool drops the join row: the id array and the summaries stay in step and no
+    dangling reference can survive. `_hydrate` still skips unresolved ids
+    defensively, but this is why that path has no reachable trigger today."""
+    client, workspace_id = api
+    kept = await _seed_tool(admin_engine, workspace_id, name="kept")
+    doomed = await _seed_tool(admin_engine, workspace_id, name="doomed")
+    agent = (
+        await client.post(
+            "/api/agents", json={"name": "Ghosted", "tool_ids": [kept, doomed]}, headers=CSRF
+        )
+    ).json()
+    assert agent["tool_ids"] == [kept, doomed]
+    async with admin_engine.begin() as conn:
+        await conn.execute(text("DELETE FROM tools WHERE id = :id"), {"id": doomed})
+
+    got = (await client.get(f"/api/agents/{agent['id']}")).json()
+    assert got["tool_ids"] == [kept]
+    assert [tool["id"] for tool in got["tools"]] == [kept]
+
+
+async def test_mcp_tool_summary_carries_its_server(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    """Tools grouped by source need the server name resolved server-side."""
+    client, workspace_id = api
+    server_id, tool_id = await _seed_mcp_tool(admin_engine, workspace_id)
+    agent = (
+        await client.post(
+            "/api/agents", json={"name": "Connected", "tool_ids": [tool_id]}, headers=CSRF
+        )
+    ).json()
+    summary = agent["tools"][0]
+    assert summary["mcp_server_id"] == server_id
+    assert summary["mcp_server_name"] == "GitHub"
+    assert summary["kind"] == "mcp_external"
+    assert summary["description"] == "Open a pull request."
+
+
 async def test_rls_isolates_across_workspaces(ws_app: FastAPI) -> None:
     alice, _ = await _register(ws_app)
     bob, _ = await _register(ws_app)
@@ -356,3 +506,70 @@ async def test_rls_isolates_across_workspaces(ws_app: FastAPI) -> None:
     finally:
         await alice.aclose()
         await bob.aclose()
+
+
+async def test_description_roundtrips_without_publishing_a_version(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """D-AI11: `description` is identity, not behaviour.
+
+    It lives on `agents` beside `name`, so writing it must NOT copy-forward a
+    new `agent_versions` row -- nothing at run time reads it, and a typo fix
+    that bumped the version would spam a history the user can see.
+    """
+    client, _ = api
+    created = await client.post(
+        "/api/agents",
+        json={"name": "Refunds", "description": "Decides refunds per policy."},
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    agent = created.json()
+    assert agent["description"] == "Decides refunds per policy."
+    assert agent["version"] == 1
+
+    # The listing carries it too -- that is half the reason it exists.
+    listed = await client.get("/api/agents")
+    row = next(item for item in listed.json()["items"] if item["id"] == agent["id"])
+    assert row["description"] == "Decides refunds per policy."
+
+    edited = await client.patch(
+        f"/api/agents/{agent['id']}",
+        json={"description": "Decides refunds, cites the rule."},
+        headers=CSRF,
+    )
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["description"] == "Decides refunds, cites the rule."
+    assert edited.json()["version"] == 1, "editing a description must not publish a version"
+
+    # A behaviour field in the same PATCH still does publish one.
+    bumped = await client.patch(
+        f"/api/agents/{agent['id']}",
+        json={"description": "Third wording.", "instructions": "New brief."},
+        headers=CSRF,
+    )
+    assert bumped.status_code == 200, bumped.text
+    assert bumped.json()["version"] == 2
+    assert bumped.json()["description"] == "Third wording."
+
+
+async def test_description_defaults_null_and_can_be_cleared(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """Omitting the key leaves it alone; an explicit null clears it."""
+    client, _ = api
+    agent = (await client.post("/api/agents", json={"name": "Blank"}, headers=CSRF)).json()
+    assert agent["description"] is None
+
+    await client.patch(f"/api/agents/{agent['id']}", json={"description": "Set."}, headers=CSRF)
+    # A PATCH that does not mention description must not wipe it.
+    untouched = await client.patch(
+        f"/api/agents/{agent['id']}", json={"name": "Blank II"}, headers=CSRF
+    )
+    assert untouched.json()["description"] == "Set."
+
+    cleared = await client.patch(
+        f"/api/agents/{agent['id']}", json={"description": None}, headers=CSRF
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["description"] is None

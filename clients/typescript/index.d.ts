@@ -593,6 +593,8 @@ export interface components {
              * @default false
              */
             allow_general_subagents: boolean;
+            /** Description */
+            description?: string | null;
             /**
              * Instructions
              * @default You are the lead agent of this crew.
@@ -621,6 +623,49 @@ export interface components {
             /** Tool Ids */
             tool_ids?: string[];
         };
+        /** AgentInsights */
+        AgentInsights: {
+            /** Avg Cost Per Run Usd */
+            avg_cost_per_run_usd: string | null;
+            /** Avg Run Ms */
+            avg_run_ms: number | null;
+            /** Avg Tokens In Per Turn */
+            avg_tokens_in_per_turn: number | null;
+            /** Avg Tokens Out Per Turn */
+            avg_tokens_out_per_turn: number | null;
+            /** Models */
+            models: components["schemas"]["AgentModelUsage"][];
+            /** Runs */
+            runs: number;
+            /** Spend Today Usd */
+            spend_today_usd: string;
+            /** Total Cost Usd */
+            total_cost_usd: string;
+            /** Total Tokens In */
+            total_tokens_in: number;
+            /** Total Tokens Out */
+            total_tokens_out: number;
+            /** Used By */
+            used_by: components["schemas"]["AgentUsedByFlow"][];
+            /** Window Days */
+            window_days: number;
+        };
+        /** AgentKnowledgeSummary */
+        AgentKnowledgeSummary: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** AgentModelUsage */
+        AgentModelUsage: {
+            /** Calls */
+            calls: number;
+            /** Model */
+            model: string;
+            /** Provider */
+            provider: string;
+        };
         /** AgentOut */
         AgentOut: {
             /** Allow General Subagents */
@@ -630,10 +675,14 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Description */
+            description: string | null;
             /** Id */
             id: string;
             /** Instructions */
             instructions: string;
+            /** Knowledge */
+            knowledge?: components["schemas"]["AgentKnowledgeSummary"][];
             /** Knowledge Base Ids */
             knowledge_base_ids: string[];
             /** Memory Mode */
@@ -654,8 +703,12 @@ export interface components {
             policy_ids: string[];
             /** Skill Version Ids */
             skill_version_ids: string[];
+            /** Skills */
+            skills?: components["schemas"]["AgentSkillSummary"][];
             /** Tool Ids */
             tool_ids: string[];
+            /** Tools */
+            tools?: components["schemas"]["AgentToolSummary"][];
             /**
              * Updated At
              * Format: date-time
@@ -669,10 +722,86 @@ export interface components {
             /** Items */
             items: components["schemas"]["AgentOut"][];
         };
+        /** AgentRollup */
+        AgentRollup: {
+            /** Agents */
+            agents: components["schemas"]["AgentRollupEntry"][];
+            totals: components["schemas"]["AgentRollupTotals"];
+            /** Window Days */
+            window_days: number;
+        };
+        /** AgentRollupEntry */
+        AgentRollupEntry: {
+            /** Agent Id */
+            agent_id: string;
+            /** Last Run At */
+            last_run_at: string | null;
+            /** Referenced By Flows */
+            referenced_by_flows: number;
+            /** Runs */
+            runs: number;
+            /** Runs By Day */
+            runs_by_day: number[];
+            /** Spend Usd */
+            spend_usd: string;
+        };
+        /** AgentRollupTotals */
+        AgentRollupTotals: {
+            /** Added This Month */
+            added_this_month: number;
+            /** Agents Total */
+            agents_total: number;
+            /** Avg Run Ms */
+            avg_run_ms: number | null;
+            /** Distinct Flows */
+            distinct_flows: number;
+            /** Runs */
+            runs: number;
+            /** Runs Prev */
+            runs_prev: number;
+            /** Spend Prev */
+            spend_prev: string;
+            /** Spend Usd */
+            spend_usd: string;
+        };
+        /** AgentSkillSummary */
+        AgentSkillSummary: {
+            /** Name */
+            name: string;
+            /** Scan Status */
+            scan_status: string;
+            /** Skill Id */
+            skill_id: string;
+            /** Skill Version Id */
+            skill_version_id: string;
+            /** Version */
+            version: number;
+        };
+        /** AgentToolSummary */
+        AgentToolSummary: {
+            /** Description */
+            description: string;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Mcp Server Id */
+            mcp_server_id: string | null;
+            /** Mcp Server Name */
+            mcp_server_name: string | null;
+            /** Name */
+            name: string;
+            /** Review Status */
+            review_status: string;
+            /** Side Effecting */
+            side_effecting: boolean;
+        };
         /** AgentUpdate */
         AgentUpdate: {
             /** Allow General Subagents */
             allow_general_subagents?: boolean | null;
+            /** Description */
+            description?: string | null;
             /** Instructions */
             instructions?: string | null;
             /** Knowledge Base Ids */
@@ -693,6 +822,119 @@ export interface components {
             skill_version_ids?: string[] | null;
             /** Tool Ids */
             tool_ids?: string[] | null;
+        };
+        /** AgentUsageFlow */
+        AgentUsageFlow: {
+            /** Flow Id */
+            flow_id: string;
+            /** Flow Type */
+            flow_type: string;
+            /** Name */
+            name: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** AgentUsagePage */
+        AgentUsagePage: {
+            /** Items */
+            items: components["schemas"]["AgentUsageFlow"][];
+        };
+        /** AgentUsedByFlow */
+        AgentUsedByFlow: {
+            /** Flow Id */
+            flow_id: string;
+            /** Last Run At */
+            last_run_at: string | null;
+            /** Name */
+            name: string;
+            /** Runs */
+            runs: number;
+        };
+        /**
+         * AgentVersionDetail
+         * @description The task-3.1 history-panel row detail — same `_VERSION_FIELDS` shape as
+         *     `AgentOut`, resolved for one historical version rather than the active one
+         *     (reuses `_hydrate` via `_Hydratable`, task-1.1's summary builders).
+         */
+        AgentVersionDetail: {
+            /** Agent Id */
+            agent_id: string;
+            /** Allow General Subagents */
+            allow_general_subagents: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Instructions */
+            instructions: string;
+            /** Knowledge */
+            knowledge?: components["schemas"]["AgentKnowledgeSummary"][];
+            /** Knowledge Base Ids */
+            knowledge_base_ids: string[];
+            /** Memory Mode */
+            memory_mode: string;
+            /** Model Profile Id */
+            model_profile_id: string | null;
+            /** Model Profile Name */
+            model_profile_name: string | null;
+            /** Model Tier */
+            model_tier: string | null;
+            /** Persona Id */
+            persona_id: string | null;
+            /** Persona Name */
+            persona_name: string | null;
+            /** Policy Ids */
+            policy_ids: string[];
+            /** Skill Version Ids */
+            skill_version_ids: string[];
+            /** Skills */
+            skills?: components["schemas"]["AgentSkillSummary"][];
+            /** Tool Ids */
+            tool_ids: string[];
+            /** Tools */
+            tools?: components["schemas"]["AgentToolSummary"][];
+            /** Version */
+            version: number;
+        };
+        /** AgentVersionPage */
+        AgentVersionPage: {
+            /** Items */
+            items: components["schemas"]["AgentVersionSummary"][];
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
+        };
+        /** AgentVersionSummary */
+        AgentVersionSummary: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Instructions Preview */
+            instructions_preview: string;
+            /** Knowledge Count */
+            knowledge_count: number;
+            /** Memory Mode */
+            memory_mode: string;
+            /** Model Profile Name */
+            model_profile_name: string | null;
+            /** Model Tier */
+            model_tier: string | null;
+            /** Persona Name */
+            persona_name: string | null;
+            /** Skill Count */
+            skill_count: number;
+            /** Tool Count */
+            tool_count: number;
+            /** Version */
+            version: number;
         };
         /** ApplyProposal */
         ApplyProposal: {
@@ -1049,6 +1291,116 @@ export interface components {
              * @default main
              */
             to_port: string;
+        };
+        /** ConnectorBody */
+        ConnectorBody: {
+            /** Credential Id */
+            credential_id?: string | null;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Endpoint
+             * @default
+             */
+            endpoint: string;
+            /**
+             * Export Content
+             * @default false
+             */
+            export_content: boolean;
+            /** Name */
+            name: string;
+            /** Options */
+            options?: {
+                [key: string]: string;
+            };
+            /** Preset */
+            preset: string;
+        };
+        /**
+         * ConnectorHealthOut
+         * @description What *this* process's queue for one connector last did.
+         *
+         *     Process-local, exactly like the operator's `export_status` — the useful
+         *     question is "is this destination reachable from here", and aggregating
+         *     across replicas would answer a different one badly.
+         */
+        ConnectorHealthOut: {
+            /** Endpoint Host */
+            endpoint_host: string;
+            /** Export Content */
+            export_content: boolean;
+            /** Id */
+            id: string;
+            /** Last Error */
+            last_error: string | null;
+            /** Last Export At */
+            last_export_at: number | null;
+            /** Last Ok */
+            last_ok: boolean | null;
+            /** Name */
+            name: string;
+            /** Preset */
+            preset: string;
+            /** Spans Exported */
+            spans_exported: number;
+        };
+        /** ConnectorOut */
+        ConnectorOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Credential Id */
+            credential_id: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Endpoint Host */
+            endpoint_host: string;
+            /** Export Content */
+            export_content: boolean;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Options */
+            options: {
+                [key: string]: string;
+            };
+            /** Preset */
+            preset: string;
+            /** Preset Display Name */
+            preset_display_name: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * ConnectorPatch
+         * @description Every field optional: the UI's enable/disable toggle should not have to
+         *     resend an endpoint it never showed in full.
+         */
+        ConnectorPatch: {
+            /** Credential Id */
+            credential_id?: string | null;
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Endpoint */
+            endpoint?: string | null;
+            /** Export Content */
+            export_content?: boolean | null;
+            /** Name */
+            name?: string | null;
+            /** Options */
+            options?: {
+                [key: string]: string;
+            } | null;
         };
         /** ConversationCreate */
         ConversationCreate: {
@@ -1918,13 +2270,15 @@ export interface components {
         /**
          * GuardrailBucketOut
          * @description One point on the Trust Centre timeline (TC-D13): a fixed-width slice
-         *     of the window, gap-filled to zero so the line never has holes.
+         *     of the window, gap-filled to zero so the chart never has holes.
          */
         GuardrailBucketOut: {
             /** Blocked */
             blocked: number;
             /** Errored */
             errored: number;
+            /** Redacted */
+            redacted: number;
             /**
              * Start
              * Format: date-time
@@ -1934,6 +2288,64 @@ export interface components {
             stepped_in: number;
             /** To Human */
             to_human: number;
+        };
+        /**
+         * GuardrailDriftAlertOut
+         * @description One firing rate that has moved, as the Trust page reads it.
+         */
+        GuardrailDriftAlertOut: {
+            /** Baseline Rate */
+            baseline_rate: number;
+            /** Detector */
+            detector: string;
+            /** Events */
+            events: number;
+            /**
+             * First Alerted At
+             * Format: date-time
+             */
+            first_alerted_at: string;
+            /** Flow Id */
+            flow_id: string;
+            /** Flow Name */
+            flow_name?: string | null;
+            /** Flow Version */
+            flow_version: number;
+            /** Rate */
+            rate: number;
+            /** Runs */
+            runs: number;
+        };
+        /** GuardrailDriftAlerts */
+        GuardrailDriftAlerts: {
+            /** Items */
+            items?: components["schemas"]["GuardrailDriftAlertOut"][];
+        };
+        /**
+         * GuardrailDriftConfig
+         * @description OB2-T9 thresholds, per workspace (the P7.6 online-config shape).
+         *
+         *     `window_days` is both the comparison window and the baseline window: the
+         *     rate over the last N days against the N days before those. `factor` is how
+         *     much higher the current rate must be, and `min_events` is the floor below
+         *     which a rate is arithmetic rather than a signal.
+         */
+        GuardrailDriftConfig: {
+            /**
+             * Factor
+             * @default 2
+             */
+            factor: number;
+            /**
+             * Min Events
+             * @default 10
+             */
+            min_events: number;
+            /**
+             * Window Days
+             * @default 7
+             */
+            window_days: number;
         };
         /** GuardrailEventOut */
         GuardrailEventOut: {
@@ -1954,6 +2366,10 @@ export interface components {
             detector_error: boolean;
             /** Direction */
             direction: string;
+            /** Flow Id */
+            flow_id?: string | null;
+            /** Flow Version */
+            flow_version?: number | null;
             /** Id */
             id: string;
             /** Run Id */
@@ -1974,6 +2390,11 @@ export interface components {
         GuardrailRuleOut: {
             /** Action */
             action?: string | null;
+            /**
+             * Auto Seed
+             * @default false
+             */
+            auto_seed: boolean;
             /** Config */
             config?: {
                 [key: string]: unknown;
@@ -2011,6 +2432,11 @@ export interface components {
         GuardrailRuleUpsert: {
             /** Action */
             action?: string | null;
+            /**
+             * Auto Seed
+             * @default false
+             */
+            auto_seed: boolean;
             /** Config */
             config?: {
                 [key: string]: unknown;
@@ -2051,10 +2477,37 @@ export interface components {
             by_detector: {
                 [key: string]: number;
             };
+            /** By Detector Errors */
+            by_detector_errors?: {
+                [key: string]: number;
+            };
             /** Days */
             days: number;
             /** Detector Errors */
             detector_errors: number;
+        };
+        /**
+         * GuardrailSummaryOut
+         * @description The Trust page's cached AI summary (D1). All fields are `None` when no
+         *     summary has ever been generated — GET never generates one (that costs a
+         *     model call), so an empty response is a valid, expected state, not an
+         *     error. `fingerprint` is opaque to the client beyond D3's staleness
+         *     comparison; `model_profile` rides alongside it so a reviewer change is a
+         *     plain string comparison rather than a fingerprint decode.
+         */
+        GuardrailSummaryOut: {
+            /** Created At */
+            created_at?: string | null;
+            /** Days */
+            days?: number | null;
+            /** Fingerprint */
+            fingerprint?: {
+                [key: string]: unknown;
+            } | null;
+            /** Model Profile */
+            model_profile?: string | null;
+            /** Summary */
+            summary?: string | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -3023,6 +3476,34 @@ export interface components {
             /** Items */
             items: components["schemas"]["NodeTypeOut"][];
         };
+        /**
+         * ObservabilityConfig
+         * @description The two workspace-level decisions (OB-D5).
+         */
+        ObservabilityConfig: {
+            /**
+             * Capture Prompts
+             * @default false
+             */
+            capture_prompts: boolean;
+            /**
+             * Retention Days
+             * @default 30
+             */
+            retention_days: number;
+        };
+        /** ObservabilityStatus */
+        ObservabilityStatus: {
+            /** Capture */
+            capture: {
+                [key: string]: unknown;
+            };
+            /** Metrics */
+            metrics: {
+                [key: string]: boolean;
+            };
+            traces: components["schemas"]["TraceExportStatus"];
+        };
         /** OnlineEvalConfig */
         OnlineEvalConfig: {
             /**
@@ -3395,6 +3876,33 @@ export interface components {
             /** Items */
             items: components["schemas"]["PolicyVersionOut"][];
         };
+        /**
+         * PresetOut
+         * @description The add-connector form, described by the server so the UI ships no
+         *     vendor knowledge of its own (OB2-D5 all the way to the browser).
+         */
+        PresetOut: {
+            /** Credential Type */
+            credential_type: string;
+            /** Description */
+            description: string;
+            /** Display Name */
+            display_name: string;
+            /** Docs Url */
+            docs_url: string;
+            /** Endpoint Default */
+            endpoint_default: string;
+            /** Endpoint Editable */
+            endpoint_editable: boolean;
+            /** Has Trace Url */
+            has_trace_url: boolean;
+            /** Options */
+            options: {
+                [key: string]: unknown;
+            }[];
+            /** Preset */
+            preset: string;
+        };
         /** PrivacyEraseRequest */
         PrivacyEraseRequest: {
             /** Kb Document Ids */
@@ -3420,6 +3928,8 @@ export interface components {
             thread_erase_dispatched: boolean;
             /** Threads Dispatched */
             threads_dispatched: number;
+            /** Trace Events Deleted */
+            trace_events_deleted: number;
         };
         /** ProbeRequest */
         ProbeRequest: {
@@ -3623,6 +4133,64 @@ export interface components {
             /** Steps */
             steps: components["schemas"]["StepOut"][];
         };
+        /**
+         * RunEventOut
+         * @description One persisted §17.4 trace event (OB-T1). `payload` is the whole stored
+         *     event exactly as it went out on the live stream, so the trace panel renders
+         *     a replayed run and a live one through the same code.
+         */
+        RunEventOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Event */
+            event: string;
+            /** Iteration */
+            iteration: number | null;
+            /** Member */
+            member: string | null;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Seq */
+            seq: number;
+            /** Step Id */
+            step_id: string | null;
+        };
+        /** RunEventPage */
+        RunEventPage: {
+            /** Items */
+            items: components["schemas"]["RunEventOut"][];
+            /** Next After Seq */
+            next_after_seq: number | null;
+        };
+        /**
+         * RunEventPayloadOut
+         * @description OB-T2: the captured prompt and response behind one `llm_call` event —
+         *     the ground truth when you are debugging why an agent said something
+         *     strange. `truncated` marks a body that exceeded the capture size cap.
+         */
+        RunEventPayloadOut: {
+            /** Completion */
+            completion: {
+                [key: string]: unknown;
+            };
+            /** Messages */
+            messages: {
+                [key: string]: unknown;
+            }[];
+            /** Model */
+            model: string;
+            /** Provider */
+            provider: string;
+            /** Seq */
+            seq: number;
+            /** Truncated */
+            truncated: boolean;
+        };
         /** RunOut */
         RunOut: {
             /** Completed At */
@@ -3686,6 +4254,19 @@ export interface components {
             name: string;
             /** Node Id */
             node_id?: string | null;
+        };
+        /**
+         * SeededCaseOut
+         * @description What the feed's "add to eval suite" action gives back: the case, and
+         *     the suite it landed in (lazily created on the first catch).
+         */
+        SeededCaseOut: {
+            /** Case Id */
+            case_id: string;
+            /** Suite Id */
+            suite_id: string;
+            /** Suite Name */
+            suite_name: string;
         };
         /** SessionIn */
         SessionIn: {
@@ -3876,6 +4457,12 @@ export interface components {
          * StudioRunOut
          * @description A run as the executions list sees it: `RunOut` plus the flow's name,
          *     how the run started, and how many steps have been recorded so far.
+         *
+         *     The usage rollup (OB-T5) is the run row's own, written by
+         *     `record_run_status` in the terminal transition — server truth beats summing
+         *     steps on the client, which would drift the moment steps are paginated. It
+         *     reads zero until the run ends, which is why the header falls back to the
+         *     step sum while a run is still going.
          */
         StudioRunOut: {
             /** Completed At */
@@ -3903,8 +4490,18 @@ export interface components {
             status: string;
             /** Step Count */
             step_count: number;
+            /** Tokens In */
+            tokens_in: number;
+            /** Tokens Out */
+            tokens_out: number;
+            /** Total Cost Usd */
+            total_cost_usd: number;
+            /** Trace Id */
+            trace_id: string;
             /** Trigger Type */
             trigger_type: string;
+            /** Trust Status */
+            trust_status: string;
         };
         /** StudioRunPage */
         StudioRunPage: {
@@ -3913,10 +4510,61 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
+        /**
+         * StudioStepOut
+         * @description A step as the run-detail timeline needs it (OB-T5).
+         *
+         *     Extends the `/v1` `StepOut` rather than widening it: the public contract is
+         *     frozen, and everything added here is studio chrome.
+         *
+         *     Two of these fields are derived, because `run_steps` does not store what the
+         *     UI wants:
+         *
+         *     * **`started_at`/`finished_at`** — the table keeps `duration_ms` and no
+         *       timestamps of its own (`record_step` writes the row once, after the step
+         *       is over, so `updated_at` *is* the finish). The start is that finish minus
+         *       the duration, and is `None` when the duration is — a bar whose width was
+         *       never measured must not be drawn.
+         *     * **`model`/`provider`** — `run_steps.model` exists but `record_step` never
+         *       writes it; `usage_ledger` is the row that actually carries both, keyed by
+         *       the same `(run_id, node_id)`.
+         */
+        StudioStepOut: {
+            /** Cost Usd */
+            cost_usd: number;
+            /** Duration Ms */
+            duration_ms: number | null;
+            /** Error */
+            error: {
+                [key: string]: unknown;
+            } | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Model */
+            model: string | null;
+            /** Node Id */
+            node_id: string | null;
+            /** Node Type */
+            node_type: string;
+            /** Output Ref */
+            output_ref: string | null;
+            /** Provider */
+            provider: string | null;
+            /** Started At */
+            started_at: string | null;
+            /** Status */
+            status: string;
+            /** Step Index */
+            step_index: number;
+            /** Tokens In */
+            tokens_in: number;
+            /** Tokens Out */
+            tokens_out: number;
+        };
         /** StudioStepPage */
         StudioStepPage: {
             /** Items */
-            items: components["schemas"]["StepOut"][];
+            items: components["schemas"]["StudioStepOut"][];
         };
         /**
          * StudioTestRunIn
@@ -4004,6 +4652,38 @@ export interface components {
             /** Ok */
             ok: boolean;
         };
+        /**
+         * TestConnectorResult
+         * @description `not_loaded` is not a failure: config reaches each process within a
+         *     refresh interval, so a connector saved seconds ago has simply not arrived
+         *     here yet.
+         */
+        TestConnectorResult: {
+            /** Error */
+            error?: string | null;
+            /** Ok */
+            ok?: boolean | null;
+            /** Reason */
+            reason?: string | null;
+            /** Sent */
+            sent: boolean;
+        };
+        /**
+         * TestTraceResult
+         * @description `sent` is whether a span was pushed at all; `ok` whether the exporter
+         *     accepted it. Nothing configured is `sent=false, reason="not_configured"`
+         *     with HTTP 200 — that is the intended default, not an error (D7).
+         */
+        TestTraceResult: {
+            /** Error */
+            error?: string | null;
+            /** Ok */
+            ok?: boolean | null;
+            /** Reason */
+            reason?: string | null;
+            /** Sent */
+            sent: boolean;
+        };
         /** ToolOut */
         ToolOut: {
             /** Description */
@@ -4040,6 +4720,11 @@ export interface components {
         ToolPage: {
             /** Items */
             items: components["schemas"]["ToolOut"][];
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
         };
         /** ToolPatch */
         ToolPatch: {
@@ -4135,6 +4820,47 @@ export interface components {
             tokens_in: number;
             /** Tokens Out */
             tokens_out: number;
+        };
+        /**
+         * TraceExportStatus
+         * @description What this process's export pipeline is doing. Process-local on purpose —
+         *     the operator's real question is "is *this* process reaching the collector?".
+         */
+        TraceExportStatus: {
+            /** Content Enabled */
+            content_enabled: boolean;
+            /** Endpoint Host */
+            endpoint_host: string;
+            /** Exporter */
+            exporter: string;
+            /** Last Error */
+            last_error: string | null;
+            /** Last Export At */
+            last_export_at: number | null;
+            /** Last Ok */
+            last_ok: boolean | null;
+            /** Spans Exported */
+            spans_exported: number;
+        };
+        /**
+         * TraceLinkOut
+         * @description A vendor's own page for one run's trace.
+         *
+         *     Unlike the connector list, this is **viewer**-readable: it is attached to a
+         *     run the caller can already open, and it carries neither a credential nor
+         *     the OTLP endpoint — only the address of a page in a tool this workspace
+         *     chose. Withholding it would make the feature useless to the people who read
+         *     traces without making anything safer.
+         */
+        TraceLinkOut: {
+            /** Connector Id */
+            connector_id: string;
+            /** Name */
+            name: string;
+            /** Preset */
+            preset: string;
+            /** Url */
+            url: string;
         };
         /**
          * TriggerAttentionOut

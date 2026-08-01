@@ -1,14 +1,50 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { useState, type ReactNode } from 'react';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { ToastProvider } from '../components/ui/toast';
+import { PageHeaderContext } from '../layouts/AppShell';
+import type { AgentRollup, AgentRollupEntry } from '../lib/agent-rollup';
 import type { Agent } from '../lib/agents';
 import { AgentsPage } from './AgentsPage';
+
+// Same harness as TrustPage.test.tsx: AgentsPage hands its title + "New
+// agent" action to the shell header via `usePageHeader`, so a bare mount of
+// the page renders neither — mirror just enough of `AppShell`'s header.
+function HeaderHarness({ children }: { children: ReactNode }) {
+  const [header, setHeader] = useState<{ title: string; action?: ReactNode } | null>(null);
+  return (
+    <PageHeaderContext.Provider value={setHeader}>
+      <header>
+        {header && <h1>{header.title}</h1>}
+        {header?.action}
+      </header>
+      {children}
+    </PageHeaderContext.Provider>
+  );
+}
+
+// Radix Tabs (task 6.1) switches on mousedown, not click.
+function selectTab(name: RegExp) {
+  const tab = screen.getByRole('tab', { name });
+  fireEvent.mouseDown(tab, { button: 0 });
+  fireEvent.click(tab);
+}
+
+// Radix DropdownMenu (FilterChip's dropdown shape, and the card's row-action
+// Menu) opens on pointerdown, not click — and a trailing click on the same
+// trigger toggles it shut again, so fire pointerdown only (filter-chip.test.tsx
+// precedent).
+function openMenu(trigger: HTMLElement) {
+  fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
+}
 
 const agent = (overrides: Partial<Agent>): Agent => ({
   id: '01980000-0000-7000-8000-000000000001',
   name: 'Support Lead',
+  description: null,
   version: 1,
   instructions: 'Help customers.',
   model_profile_id: null,
@@ -22,28 +58,107 @@ const agent = (overrides: Partial<Agent>): Agent => ({
   skill_version_ids: [],
   tool_ids: [],
   knowledge_base_ids: [],
+  tools: [],
+  skills: [],
+  knowledge: [],
   created_at: '2026-07-08T10:00:00',
   updated_at: '2026-07-08T10:00:00',
   ...overrides,
 });
 
-function stubApi(items: Agent[]) {
-  const fetchMock = vi.fn().mockImplementation((_input: RequestInfo | URL, init?: RequestInit) => {
-    if (init?.method === 'POST') {
+function rollupEntry(overrides: Partial<AgentRollupEntry>): AgentRollupEntry {
+  return {
+    agent_id: '01980000-0000-7000-8000-000000000001',
+    referenced_by_flows: 0,
+    runs: 0,
+    runs_by_day: [0, 0, 0, 0, 0, 0, 0],
+    last_run_at: null,
+    spend_usd: '0',
+    ...overrides,
+  };
+}
+
+function rollup(entries: AgentRollupEntry[], windowDays = 7): AgentRollup {
+  const runs = entries.reduce((sum, e) => sum + e.runs, 0);
+  const spend = entries.reduce((sum, e) => sum + Number(e.spend_usd), 0);
+  return {
+    window_days: windowDays,
+    totals: {
+      agents_total: entries.length,
+      added_this_month: 0,
+      runs,
+      runs_prev: 0,
+      avg_run_ms: runs > 0 ? 5_000 : null,
+      spend_usd: spend.toFixed(2),
+      spend_prev: '0',
+      distinct_flows: 0,
+    },
+    agents: entries,
+  };
+}
+
+function stubApi({
+  items,
+  rollup7,
+  rollup30,
+}: {
+  items: Agent[];
+  rollup7?: AgentRollup;
+  rollup30?: AgentRollup;
+}) {
+  const fetchMock = vi
+    .fn()
+    .mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'POST') {
+        return Promise.resolve(
+          new Response(JSON.stringify(agent({ id: 'new', name: 'Returns Helper' })), {
+            status: 201,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      if (init?.method === 'DELETE') {
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      if (url.startsWith('/api/auth/me')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              id: 'u1',
+              email: 'a@example.com',
+              name: 'A',
+              workspace_id: 'ws-1',
+              workspace_name: 'Acme',
+              role: 'admin',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      }
+      if (url.startsWith('/api/agents/rollup?days=30')) {
+        return Promise.resolve(
+          new Response(JSON.stringify(rollup30 ?? rollup([], 30)), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      if (url.startsWith('/api/agents/rollup')) {
+        return Promise.resolve(
+          new Response(JSON.stringify(rollup7 ?? rollup([], 7)), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
       return Promise.resolve(
-        new Response(JSON.stringify(agent({ id: 'new', name: 'Returns Helper' })), {
-          status: 201,
+        new Response(JSON.stringify({ items }), {
+          status: 200,
           headers: { 'Content-Type': 'application/json' },
         }),
       );
-    }
-    return Promise.resolve(
-      new Response(JSON.stringify({ items }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    );
-  });
+    });
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
 }
@@ -52,38 +167,119 @@ function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/agents']}>
-        <AgentsPage />
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={['/agents']}>
+          <HeaderHarness>
+            <AgentsPage />
+          </HeaderHarness>
+        </MemoryRouter>
+      </ToastProvider>
     </QueryClientProvider>,
   );
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  localStorage.clear();
+});
 
 describe('AgentsPage', () => {
-  it('lists agents with model and version', async () => {
-    stubApi([
-      agent({}),
-      agent({ id: '01980000-0000-7000-8000-000000000002', name: 'Billing', version: 3 }),
-    ]);
+  it('lists agents as cards with model and version', async () => {
+    stubApi({
+      items: [
+        agent({}),
+        agent({ id: '01980000-0000-7000-8000-000000000002', name: 'Billing', version: 3 }),
+      ],
+    });
     mount();
 
-    expect(await screen.findByText('Support Lead', { selector: 'td' })).toBeTruthy();
+    expect(await screen.findByText('Support Lead')).toBeTruthy();
     expect(screen.getByText('Billing')).toBeTruthy();
-    expect(screen.getAllByText('Claude Sonnet', { selector: 'td' }).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Claude Sonnet').length).toBeGreaterThan(0);
     expect(screen.getByText('v3')).toBeTruthy();
   });
 
-  it('shows the empty state before any agent exists', async () => {
-    stubApi([]);
+  it('shows the empty state before any agent exists, with a secondary templates link (D-AI20)', async () => {
+    stubApi({ items: [] });
     mount();
     expect(await screen.findByText('No agents yet.')).toBeTruthy();
     expect(screen.getByText('Create your first agent')).toBeTruthy();
+    expect(screen.getByRole('link', { name: /browse agent templates/i })).toHaveAttribute(
+      'href',
+      '/templates',
+    );
   });
 
-  it('creates an agent from the add form', async () => {
-    const fetchMock = stubApi([]);
+  it('shows skeleton cards and a non-zero-looking stat strip while the agent list is still loading', async () => {
+    let resolveAgents!: (response: Response) => void;
+    const pendingAgents = new Promise<Response>((resolve) => {
+      resolveAgents = resolve;
+    });
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('/api/agents/rollup')) {
+        return Promise.resolve(
+          new Response(JSON.stringify(rollup([])), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      return pendingAgents;
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { container } = mount();
+
+    // Still pending: skeleton cards render (never a bare "Loading…" line, never a real
+    // agent name, never a zeroed stat strip — the strip's own skeletons cover that).
+    expect(container.querySelectorAll('.skeleton').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Support Lead')).toBeNull();
+    expect(screen.queryByText('0')).toBeNull();
+
+    resolveAgents(
+      new Response(JSON.stringify({ items: [agent({})] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    expect(await screen.findByText('Support Lead')).toBeTruthy();
+  });
+
+  it('degrades to — in the stat strip when the rollup fetch fails, without blanking the agent list', async () => {
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('/api/agents/rollup')) {
+        return Promise.resolve(new Response(null, { status: 500 }));
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ items: [agent({})] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    mount();
+
+    expect(await screen.findByText('Support Lead')).toBeTruthy();
+    expect(screen.getAllByText('—').length).toBeGreaterThan(0);
+  });
+
+  it('shows "No description yet" for an agent with no description, and omits the sparkline/workflow chip with no runs', async () => {
+    stubApi({
+      items: [agent({ description: null })],
+      rollup7: rollup([rollupEntry({ runs: 0, referenced_by_flows: 0 })]),
+    });
+    mount();
+
+    expect(await screen.findByText('No description yet')).toBeTruthy();
+    expect(screen.getByText('0 runs')).toBeTruthy();
+    expect(screen.queryByRole('img')).toBeNull(); // Sparkline renders role="img"; none when all-zero
+  });
+
+  it('creates an agent from the header action and inline form', async () => {
+    const fetchMock = stubApi({ items: [] });
     mount();
     fireEvent.click(await screen.findByText('New agent'));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Returns Helper' } });
@@ -101,5 +297,312 @@ describe('AgentsPage', () => {
     });
     const body = JSON.parse(String((post[1] as RequestInit).body));
     expect(body).toEqual({ name: 'Returns Helper', instructions: 'Handle returns.' });
+  });
+
+  it('removes an agent only after confirming', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const fetchMock = stubApi({ items: [agent({})] });
+    mount();
+
+    openMenu(await screen.findByRole('button', { name: 'Actions for Support Lead' }));
+    fireEvent.click(await screen.findByText('Remove'));
+
+    expect(confirmSpy).toHaveBeenCalled();
+    await vi.waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([, init]) => (init as RequestInit)?.method === 'DELETE',
+      );
+      expect(call).toBeTruthy();
+    });
+    confirmSpy.mockRestore();
+  });
+
+  it('searches by name and description', async () => {
+    stubApi({
+      items: [
+        agent({ name: 'Support Lead', description: 'Handles tickets' }),
+        agent({ id: '2', name: 'Billing Bot', description: 'Chases invoices' }),
+      ],
+    });
+    mount();
+    await screen.findByText('Support Lead');
+
+    fireEvent.change(screen.getByLabelText('Search agents'), { target: { value: 'invoices' } });
+    expect(screen.queryByText('Support Lead')).toBeNull();
+    expect(screen.getByText('Billing Bot')).toBeTruthy();
+  });
+
+  it('filters by capability facet ("Has tools")', async () => {
+    stubApi({
+      items: [
+        agent({ name: 'Tooled', tool_ids: ['t1'] }),
+        agent({ id: '2', name: 'Bare', tool_ids: [] }),
+      ],
+    });
+    mount();
+    await screen.findByText('Tooled');
+
+    openMenu(screen.getByRole('button', { name: /Capabilities/ }));
+    fireEvent.click(await screen.findByText('Has tools'));
+
+    expect(screen.getByText('Tooled')).toBeTruthy();
+    expect(screen.queryByText('Bare')).toBeNull();
+  });
+
+  it('filters by model', async () => {
+    stubApi({
+      items: [
+        agent({ name: 'Sonnet Agent', model_profile_name: 'Claude Sonnet' }),
+        agent({ id: '2', name: 'Default Agent', model_profile_name: null }),
+      ],
+    });
+    mount();
+    await screen.findByText('Sonnet Agent');
+
+    openMenu(screen.getByRole('button', { name: /^Model/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Workspace default' }));
+
+    expect(screen.getByText('Default Agent')).toBeTruthy();
+    expect(screen.queryByText('Sonnet Agent')).toBeNull();
+  });
+
+  it('shows a distinct empty-filter state with a Clear filters action that restores the list', async () => {
+    stubApi({ items: [agent({ name: 'Support Lead' })] });
+    mount();
+    await screen.findByText('Support Lead');
+
+    fireEvent.change(screen.getByLabelText('Search agents'), { target: { value: 'no-such-agent' } });
+    expect(await screen.findByText('No agents match these filters.')).toBeTruthy();
+    expect(screen.queryByText('No agents yet.')).toBeNull(); // distinct copy, not the empty-workspace state
+
+    fireEvent.click(screen.getByText('Clear filters'));
+    expect(await screen.findByText('Support Lead')).toBeTruthy();
+    expect(screen.getByLabelText('Search agents')).toHaveValue('');
+  });
+
+  it('sorts by name, then by most used', async () => {
+    stubApi({
+      items: [
+        agent({ id: '1', name: 'Zeta' }),
+        agent({ id: '2', name: 'Alpha' }),
+      ],
+      rollup7: rollup([
+        rollupEntry({ agent_id: '1', runs: 9 }), // Zeta
+        rollupEntry({ agent_id: '2', runs: 1 }), // Alpha
+      ]),
+    });
+    mount();
+    await screen.findByText('Zeta');
+
+    const namesInOrder = () =>
+      screen.getAllByRole('link').map((el) => el.textContent).filter(Boolean);
+    expect(namesInOrder()).toEqual(['Alpha', 'Zeta']); // default sort: Name
+
+    openMenu(screen.getByRole('button', { name: /^Sort/ }));
+    fireEvent.click(await screen.findByText('Most used'));
+    expect(namesInOrder()).toEqual(['Zeta', 'Alpha']); // Zeta has 9 runs vs Alpha's 1
+  });
+
+  it('tabs filter by recently-used, recently-updated, and not-used-in-30-days', async () => {
+    stubApi({
+      items: [
+        agent({ id: '1', name: 'Used Recently', updated_at: '2020-01-01T00:00:00' }),
+        agent({ id: '2', name: 'Updated Recently', updated_at: new Date().toISOString() }),
+        agent({ id: '3', name: 'Long Idle', updated_at: '2020-01-01T00:00:00' }),
+      ],
+      rollup7: rollup([
+        rollupEntry({ agent_id: '1', runs: 3, last_run_at: '2026-07-30T00:00:00Z' }),
+        rollupEntry({ agent_id: '2', runs: 0, last_run_at: null }),
+        rollupEntry({ agent_id: '3', runs: 0, last_run_at: null }),
+      ]),
+      rollup30: rollup(
+        [
+          rollupEntry({ agent_id: '1', runs: 3, last_run_at: '2026-07-30T00:00:00Z' }),
+          rollupEntry({ agent_id: '2', runs: 0, last_run_at: null }),
+          rollupEntry({ agent_id: '3', runs: 0, last_run_at: null }),
+        ],
+        30,
+      ),
+    });
+    mount();
+    await screen.findByText('Used Recently');
+
+    selectTab(/Recently used/);
+    expect(screen.getByText('Used Recently')).toBeTruthy();
+    expect(screen.queryByText('Updated Recently')).toBeNull();
+    expect(screen.queryByText('Long Idle')).toBeNull();
+
+    selectTab(/Recently updated/);
+    expect(screen.getByText('Updated Recently')).toBeTruthy();
+    expect(screen.queryByText('Used Recently')).toBeNull();
+
+    selectTab(/Not used in 30 days/);
+    expect(screen.getByText('Updated Recently')).toBeTruthy();
+    expect(screen.getByText('Long Idle')).toBeTruthy();
+    expect(screen.queryByText('Used Recently')).toBeNull();
+  });
+
+  it('shows stat-strip skeletons before the rollup resolves, then the real totals', async () => {
+    stubApi({
+      items: [agent({})],
+      rollup7: rollup([rollupEntry({ runs: 4, spend_usd: '1.50' })]),
+    });
+    mount();
+    await screen.findByText('Support Lead');
+    expect(await screen.findByText('4')).toBeTruthy();
+    expect(screen.getByText('$1.50')).toBeTruthy();
+  });
+
+  it('renders the same agent set under the same filter in both Cards and Table view', async () => {
+    stubApi({
+      items: [
+        agent({ name: 'Support Lead', description: 'Handles tickets' }),
+        agent({ id: '2', name: 'Billing Bot', description: 'Chases invoices' }),
+      ],
+    });
+    mount();
+    await screen.findByText('Support Lead');
+
+    fireEvent.change(screen.getByLabelText('Search agents'), { target: { value: 'invoices' } });
+    expect(screen.getByText('Billing Bot')).toBeTruthy();
+    expect(screen.queryByText('Support Lead')).toBeNull();
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Table' }));
+    expect(await screen.findByRole('columnheader', { name: 'Description' })).toBeTruthy();
+    expect(screen.getByText('Billing Bot')).toBeTruthy();
+    expect(screen.queryByText('Support Lead')).toBeNull();
+  });
+
+  it('table view exposes the actions menu by accessible name, and opening it does not navigate', async () => {
+    stubApi({ items: [agent({})] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/agents']}>
+            <HeaderHarness>
+              <Routes>
+                <Route path="/agents" element={<AgentsPage />} />
+                <Route path="/agents/:id" element={<div>Agent detail page</div>} />
+              </Routes>
+            </HeaderHarness>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    await screen.findByText('Support Lead');
+    fireEvent.click(screen.getByRole('radio', { name: 'Table' }));
+    await screen.findByRole('columnheader', { name: 'Description' });
+
+    openMenu(screen.getByRole('button', { name: 'Actions for Support Lead' }));
+    expect(await screen.findByText('Open')).toBeTruthy();
+    expect(screen.queryByText('Agent detail page')).toBeNull();
+  });
+
+  it('persists the Cards/Table choice across a remount', async () => {
+    stubApi({ items: [agent({})] });
+    const first = mount();
+    await screen.findByText('Support Lead');
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Table' }));
+    expect(await screen.findByRole('columnheader', { name: 'Description' })).toBeTruthy();
+
+    first.unmount();
+    mount();
+    expect(await screen.findByRole('columnheader', { name: 'Description' })).toBeTruthy();
+  });
+
+  it('falls back to Cards when localStorage holds garbage, without crashing', async () => {
+    localStorage.setItem('tamtree.agents.view', 'not-a-real-view');
+    stubApi({ items: [agent({})] });
+    mount();
+
+    expect(await screen.findByText('Support Lead')).toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'Cards' })).toHaveAttribute('aria-checked', 'true');
+  });
+
+  describe('pinning (task 7.4)', () => {
+    it('sorts a pinned agent above everything else, under every sort mode', async () => {
+      stubApi({
+        items: [
+          agent({ id: '1', name: 'Zeta' }),
+          agent({ id: '2', name: 'Alpha' }),
+        ],
+        rollup7: rollup([
+          rollupEntry({ agent_id: '1', runs: 9 }), // Zeta
+          rollupEntry({ agent_id: '2', runs: 1 }), // Alpha
+        ]),
+      });
+      mount();
+      await screen.findByText('Zeta');
+
+      const namesInOrder = () =>
+        screen.getAllByRole('link').map((el) => el.textContent).filter(Boolean);
+      expect(namesInOrder()).toEqual(['Alpha', 'Zeta']); // default sort: Name
+
+      fireEvent.click(screen.getByRole('button', { name: 'Pin Zeta' }));
+      await vi.waitFor(() => expect(namesInOrder()).toEqual(['Zeta', 'Alpha']));
+
+      openMenu(screen.getByRole('button', { name: /^Sort/ }));
+      fireEvent.click(await screen.findByText('Most used'));
+      // Zeta already sorts first on "Most used" (9 runs); pinning must not
+      // itself have been undone by the sort change.
+      expect(namesInOrder()).toEqual(['Zeta', 'Alpha']);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Unpin Zeta' }));
+      await vi.waitFor(() => expect(namesInOrder()).toEqual(['Zeta', 'Alpha'])); // now by runs alone
+    });
+
+    it('hides a pinned agent once a filter excludes it — pinning changes order, never membership', async () => {
+      stubApi({
+        items: [
+          agent({ name: 'Tooled', tool_ids: ['t1'] }),
+          agent({ id: '2', name: 'Bare', tool_ids: [] }),
+        ],
+      });
+      mount();
+      await screen.findByText('Bare');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Pin Bare' }));
+      await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Unpin Bare' })).toBeTruthy());
+
+      openMenu(screen.getByRole('button', { name: /Capabilities/ }));
+      fireEvent.click(await screen.findByText('Has tools'));
+
+      expect(screen.getByText('Tooled')).toBeTruthy();
+      expect(screen.queryByText('Bare')).toBeNull();
+    });
+
+    it('renders the list fine when localStorage throws on read or write', async () => {
+      const getItemSpy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+        throw new Error('unavailable');
+      });
+      const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new Error('unavailable');
+      });
+      stubApi({ items: [agent({})] });
+      mount();
+
+      expect(await screen.findByText('Support Lead')).toBeTruthy();
+      expect(() =>
+        fireEvent.click(screen.getByRole('button', { name: 'Pin Support Lead' })),
+      ).not.toThrow();
+
+      getItemSpy.mockRestore();
+      setItemSpy.mockRestore();
+    });
+
+    it('also exposes Pin/Unpin from the actions menu, shared with the table view', async () => {
+      stubApi({ items: [agent({})] });
+      mount();
+      await screen.findByText('Support Lead');
+
+      openMenu(screen.getByRole('button', { name: 'Actions for Support Lead' }));
+      fireEvent.click(await screen.findByText('Pin'));
+
+      await vi.waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Unpin Support Lead' })).toBeTruthy(),
+      );
+    });
   });
 });

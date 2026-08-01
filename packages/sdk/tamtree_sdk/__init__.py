@@ -6,7 +6,7 @@ in `tamtree-plugin.toml`, §17.8); append-only within a major (§20.3).
 
 from tamtree_sdk._version import CONTRACTS_VERSION
 from tamtree_sdk.assets import AssetInfo, AssetSource, AssetStore
-from tamtree_sdk.context import ExecutionContext, Node
+from tamtree_sdk.context import ExecutionContext, Node, NodeConfigurationError
 from tamtree_sdk.credential_types import CredentialFieldSpec, CredentialTypeSpec
 from tamtree_sdk.declarative_node_spec import (
     NODE_TYPE_PREFIX,
@@ -254,6 +254,7 @@ __all__ = [
     "MemoryStore",
     "ModelSlot",
     "Node",
+    "NodeConfigurationError",
     "NodeInstance",
     "NodeManifest",
     "NodeOutputSpec",

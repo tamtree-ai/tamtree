@@ -132,6 +132,14 @@ function mount(role: string) {
   return fetchMock;
 }
 
+// Radix Tabs (task 6.1) switches on mousedown, not click — a bare
+// fireEvent.click never dispatches mousedown.
+async function selectTab(name: string) {
+  const tab = await screen.findByRole('tab', { name });
+  fireEvent.mouseDown(tab, { button: 0 });
+  fireEvent.click(tab);
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
   egressPolicy = UNRESTRICTED_POLICY;
@@ -158,7 +166,7 @@ describe('SettingsPage', () => {
 
   it('hides admin and owner role options from a non-owner admin', async () => {
     mount('admin');
-    fireEvent.click(await screen.findByRole('tab', { name: 'Members' }));
+    await selectTab('Members');
     const select = (await screen.findByLabelText('Role for the new member')) as HTMLSelectElement;
     const options = [...select.querySelectorAll('option')].map((o) => o.textContent);
     expect(options).toEqual(['Viewer', 'Editor']);
@@ -166,7 +174,7 @@ describe('SettingsPage', () => {
 
   it('offers admin and owner role options to an owner', async () => {
     mount('owner');
-    fireEvent.click(await screen.findByRole('tab', { name: 'Members' }));
+    await selectTab('Members');
     const select = (await screen.findByLabelText('Role for the new member')) as HTMLSelectElement;
     const options = [...select.querySelectorAll('option')].map((o) => o.textContent);
     expect(options).toEqual(['Viewer', 'Editor', 'Admin', 'Owner']);
@@ -174,7 +182,7 @@ describe('SettingsPage', () => {
 
   it('reveals an invite link exactly once after creating an invite', async () => {
     mount('admin');
-    fireEvent.click(await screen.findByRole('tab', { name: 'Members' }));
+    await selectTab('Members');
     fireEvent.change(await screen.findByLabelText('Email'), {
       target: { value: 'new@acme.com' },
     });
@@ -187,7 +195,7 @@ describe('SettingsPage', () => {
 
   it('reveals a new API key once on the keys tab', async () => {
     mount('admin');
-    fireEvent.click(await screen.findByRole('tab', { name: 'API keys' }));
+    await selectTab('API keys');
     fireEvent.change(await screen.findByLabelText('Name'), {
       target: { value: 'Zapier' },
     });
@@ -199,7 +207,7 @@ describe('SettingsPage', () => {
 
   it('sends the chosen scopes when creating a key', async () => {
     const fetchMock = mount('admin');
-    fireEvent.click(await screen.findByRole('tab', { name: 'API keys' }));
+    await selectTab('API keys');
     fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'CI key' } });
     // default scopes are run:flow, read:runs, write:flows — add admin
     fireEvent.click(screen.getByLabelText('Full access'));
@@ -221,14 +229,14 @@ describe('SettingsPage', () => {
 
   it('shows the unrestricted default and no Remove button on the Code security tab', async () => {
     mount('admin');
-    fireEvent.click(await screen.findByRole('tab', { name: 'Code security' }));
+    await selectTab('Code security');
     expect(await screen.findByText(/No bound is set yet/i)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /remove restriction/i })).toBeNull();
   });
 
   it('sends the typed hosts and full-access choice when saving a policy', async () => {
     const fetchMock = mount('admin');
-    fireEvent.click(await screen.findByRole('tab', { name: 'Code security' }));
+    await selectTab('Code security');
 
     fireEvent.click(await screen.findByLabelText(/allow full internet access/i));
     fireEvent.change(screen.getByLabelText('Allowed websites'), {
@@ -254,7 +262,7 @@ describe('SettingsPage', () => {
 
   it('save is disabled until something is edited', async () => {
     mount('admin');
-    fireEvent.click(await screen.findByRole('tab', { name: 'Code security' }));
+    await selectTab('Code security');
     expect(await screen.findByRole('button', { name: 'Save policy' })).toBeDisabled();
   });
 });

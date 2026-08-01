@@ -1,0 +1,88 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { describe, expect, it, vi } from 'vitest';
+
+import { EntityCard } from './entity-card';
+
+function renderCard(props: Partial<Parameters<typeof EntityCard>[0]> = {}) {
+  return render(
+    <MemoryRouter initialEntries={['/list']}>
+      <Routes>
+        <Route
+          path="/list"
+          element={
+            <EntityCard to="/list/item-1" title="Employee handbook" {...props} />
+          }
+        />
+        <Route path="/list/item-1" element={<div>Detail page</div>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+describe('EntityCard', () => {
+  it('makes the title a real Link, not a div onClick', () => {
+    renderCard();
+    const link = screen.getByRole('link', { name: 'Employee handbook' });
+    expect(link).toHaveAttribute('href', '/list/item-1');
+  });
+
+  it('navigates on a click anywhere the overlay covers, via the title Link', () => {
+    renderCard();
+    fireEvent.click(screen.getByRole('link', { name: 'Employee handbook' }));
+    expect(screen.getByText('Detail page')).toBeInTheDocument();
+  });
+
+  it('does not navigate when an action button inside the card is clicked', () => {
+    const onRemove = vi.fn((event: React.MouseEvent) => event.preventDefault());
+    renderCard({
+      actions: (
+        <button type="button" onClick={onRemove}>
+          Remove
+        </button>
+      ),
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    expect(onRemove).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Detail page')).not.toBeInTheDocument();
+  });
+
+  it('reveals actions via focus-within, not display:none', () => {
+    renderCard({
+      actions: (
+        <button type="button" onClick={() => {}}>
+          Remove
+        </button>
+      ),
+    });
+    const actionsWrapper = screen.getByRole('button', { name: 'Remove' }).parentElement;
+    expect(actionsWrapper?.className).not.toContain('hidden');
+    expect(actionsWrapper?.className).toContain('group-focus-within:opacity-100');
+  });
+
+  it('renders `pin` alongside `actions`, independent of the hover-reveal wrapper (task 7.4)', () => {
+    renderCard({
+      pin: <button type="button">Pin</button>,
+      actions: (
+        <button type="button" onClick={() => {}}>
+          Remove
+        </button>
+      ),
+    });
+    const pinButton = screen.getByRole('button', { name: 'Pin' });
+    // Unlike `actions`, `pin` sits outside the opacity-0/group-hover wrapper —
+    // the caller (not EntityCard) controls whether it stays visible.
+    expect(pinButton.parentElement?.className ?? '').not.toContain('opacity-0');
+  });
+
+  it('clamps description to two lines and omits it when absent', () => {
+    const { rerender } = renderCard({ description: 'A long description' });
+    expect(screen.getByText('A long description').className).toContain('line-clamp-2');
+    rerender(
+      <MemoryRouter initialEntries={['/list']}>
+        <EntityCard to="/list/item-1" title="No description" />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByText('A long description')).not.toBeInTheDocument();
+  });
+});

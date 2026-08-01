@@ -13,7 +13,7 @@ import {
   type GuardrailSummaryFingerprint,
 } from '../lib/guardrails';
 import type { Policy } from '../lib/policies';
-import { AiSummary, buildMechanicalSummary } from './AiSummary';
+import { AiSummary, buildMechanicalSummary, parseSummaryBlocks } from './AiSummary';
 
 const STATS: GuardrailStats = {
   days: 7,
@@ -191,6 +191,34 @@ describe('buildMechanicalSummary', () => {
   });
 });
 
+describe('parseSummaryBlocks', () => {
+  it('keeps a plain paragraph as a single paragraph block', () => {
+    expect(parseSummaryBlocks('Two things need your attention.')).toEqual([
+      { type: 'paragraph', text: 'Two things need your attention.' },
+    ]);
+  });
+
+  it('splits an executive summary from a blank-line-separated bullet list', () => {
+    const text = [
+      'Two things need your attention.',
+      '',
+      '- Hide personal data — off since Thursday.',
+      '- 4 checks failed to run.',
+    ].join('\n');
+    expect(parseSummaryBlocks(text)).toEqual([
+      { type: 'paragraph', text: 'Two things need your attention.' },
+      { type: 'list', items: ['Hide personal data — off since Thursday.', '4 checks failed to run.'] },
+    ]);
+  });
+
+  it('only treats a block as a list when every line in it is bulleted', () => {
+    const text = '- First bullet\nNot a bullet, still one block';
+    expect(parseSummaryBlocks(text)).toEqual([
+      { type: 'paragraph', text: '- First bullet Not a bullet, still one block' },
+    ]);
+  });
+});
+
 describe('computeSummaryFreshness', () => {
   const base = {
     fingerprint: FINGERPRINT,
@@ -330,6 +358,24 @@ describe('AiSummary', () => {
     fireEvent.click(screen.getByText('Show the counted summary instead'));
     expect(await screen.findByText(/checks stepped in/)).toBeTruthy();
     expect(screen.queryByText('Two things need your attention.')).toBeNull();
+  });
+
+  it('renders a bulleted AI summary as a list, not one flattened paragraph', async () => {
+    const bulletedSummary = [
+      'Two things need your attention.',
+      '',
+      '- Hide personal data — off since Thursday.',
+      '- 4 checks failed to run.',
+    ].join('\n');
+    stubApi({ summary: { ...GENERATED, summary: bulletedSummary } });
+    mount();
+
+    expect(await screen.findByText('Two things need your attention.')).toBeTruthy();
+    const items = screen.getAllByRole('listitem');
+    expect(items.map((item) => item.textContent)).toEqual([
+      'Hide personal data — off since Thursday.',
+      '4 checks failed to run.',
+    ]);
   });
 
   it('writing a new summary replaces the mechanical prose', async () => {

@@ -127,6 +127,17 @@ MANIFESTS = {
     # A single-call AI step: `ai_root` kind (like LLM Chat/Classify/Extract/
     # Embed) but NOT a crew lead — the state the crew rules must reject as a root.
     "test.llm": _manifest(name="test.llm", kind="ai_root"),
+    # The Agent step (`tamtree.agent_step`): `ai_root` with an `agent_id`, i.e.
+    # a node that looks like the lead in every way the crew rules care about
+    # except its type. Kept distinct from `test.llm` so the "pasted into a crew"
+    # case reads as itself.
+    "test.agent_step": _manifest(
+        name="test.agent_step",
+        display_name="Agent step",
+        category="AI",
+        kind="ai_root",
+        params=[{"name": "agent_id", "label": "Agent", "type": "agent_reference"}],
+    ),
 }
 
 # Which `ai_root` types count as a crew lead here (injected policy, CP-CC1):
@@ -303,6 +314,19 @@ def test_crew_rejects_a_trigger() -> None:
 def test_crew_rejects_a_dead_action_step() -> None:
     issues = _crew_issues(_crew(_crew_node("lead", "test.agent"), _crew_node("s", "test.set")))
     assert any(i.node_id == "s" and "never run" in i.message for i in issues)
+
+
+def test_crew_rejects_an_agent_step_pasted_into_it() -> None:
+    # Task 2.3: the Agent step is `ai_root` + `agent_id`, so it reads like a lead
+    # — but its type is not a lead type, so `_check_crew` already calls it a dead
+    # step. No new rule; this pins that an otherwise-valid crew (lead present)
+    # flags the pasted step and nothing else, so the copy the author sees names
+    # the real problem.
+    issues = _crew_issues(
+        _crew(_crew_node("lead", "test.agent"), _crew_node("step", "test.agent_step"))
+    )
+    assert [i.node_id for i in issues] == ["step"]
+    assert "never run" in issues[0].message
 
 
 def test_crew_allows_ai_sub_cluster_attachments() -> None:

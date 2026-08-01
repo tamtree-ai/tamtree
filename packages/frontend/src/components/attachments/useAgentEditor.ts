@@ -16,7 +16,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 
-import { getAgent, updateAgent } from '../../lib/agents';
+import { getAgent, type AgentUpdate, updateAgent } from '../../lib/agents';
+import type { PickerOption } from './PickerDialog';
+import type { AttachmentItem } from './attachment-items';
 import {
   type AgentFormListKey,
   type AgentFormState,
@@ -32,7 +34,34 @@ export interface AgentEditor {
   set: <K extends keyof AgentFormState>(key: K, value: AgentFormState[K]) => void;
   /** Curried for the pickers: `onToggle={toggle('tool_ids')}`. */
   toggle: (key: AgentFormListKey) => (value: string) => void;
+  /**
+   * Commit a picker's staged options into form state (Task 1.5). Takes whole
+   * options, not ids, so the new row can be named right away — the server
+   * summaries that name the rest only arrive with the next load.
+   */
+  attach: (key: AgentFormListKey, picked: PickerOption[]) => void;
+  /**
+   * Names for attachments this session's pickers introduced, keyed by id. Merged
+   * over the loaded agent's summaries when building rows.
+   */
+  picked: ReadonlyMap<string, AttachmentItem>;
+  /** Throw the edits away and go back to the loaded agent (the Discard button). */
+  discard: () => void;
   save: ReturnType<typeof useMutation<Awaited<ReturnType<typeof updateAgent>>, Error, void>>;
+  /**
+   * Task 3.1 restore — a separate mutation over the *same* `updateAgent`
+   * PATCH `save` uses (IA3, one write path), not a bespoke restore endpoint.
+   * Split from `save` rather than given an optional override parameter: a
+   * `set(...)` call followed synchronously by `save.mutate()` would still
+   * close over the *previous* render's `form` (React batches the state
+   * update), so restoring through `save` would race and PATCH stale data.
+   * `restore.mutate(update)` sidesteps that entirely — no form state is
+   * involved, `useAgentEditor`'s existing effect re-syncs `form` from the
+   * refetched agent once the invalidation lands.
+   */
+  restore: ReturnType<
+    typeof useMutation<Awaited<ReturnType<typeof updateAgent>>, Error, AgentUpdate>
+  >;
   agentQuery: ReturnType<typeof useQuery<Awaited<ReturnType<typeof getAgent>>, Error>>;
   /** The form differs from the loaded agent (drives the drawer's close guard). */
   dirty: boolean;
@@ -47,29 +76,65 @@ export function useAgentEditor(agentId: string, enabled = true): AgentEditor {
   });
 
   const [form, setForm] = useState<AgentFormState | null>(null);
+  const [picked, setPicked] = useState<Map<string, AttachmentItem>>(new Map());
   useEffect(() => {
     if (agentQuery.data) setForm(toForm(agentQuery.data));
   }, [agentQuery.data]);
 
+  const invalidateAgent = () => {
+    void queryClient.invalidateQueries({ queryKey: ['agent', agentId] });
+    void queryClient.invalidateQueries({ queryKey: ['agents'] });
+  };
+
   const save = useMutation({
     mutationFn: () => updateAgent(agentId, form ? toUpdate(form) : {}),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['agent', agentId] });
-      void queryClient.invalidateQueries({ queryKey: ['agents'] });
-    },
+    onSuccess: invalidateAgent,
   });
 
-  const { set, toggle } = useMemo(
+  const restore = useMutation({
+    mutationFn: (update: AgentUpdate) => updateAgent(agentId, update),
+    onSuccess: invalidateAgent,
+  });
+
+  const { set, toggle, attach } = useMemo(
     () => ({
       set: <K extends keyof AgentFormState>(key: K, value: AgentFormState[K]) =>
         setForm((prev) => (prev ? { ...prev, [key]: value } : prev)),
       toggle: (key: AgentFormListKey) => (value: string) =>
         setForm((prev) => (prev ? toggleFormId(prev, key, value) : prev)),
+      attach: (key: AgentFormListKey, options: PickerOption[]) => {
+        setPicked((prev) => {
+          const next = new Map(prev);
+          for (const option of options) {
+            next.set(option.id, {
+              id: option.id,
+              name: option.name,
+              detail: option.detail,
+              badge: option.badge,
+              // Carry the picker's grouping through: dropping it put every
+              // just-picked tool in `AttachmentSection`'s nameless bucket
+              // ("Other") until a reload re-read the agent's saved summaries.
+              groupId: option.groupId,
+              groupLabel: option.groupLabel,
+            });
+          }
+          return next;
+        });
+        setForm((prev) => {
+          if (!prev) return prev;
+          const fresh = options.map((option) => option.id).filter((id) => !prev[key].includes(id));
+          return fresh.length === 0 ? prev : { ...prev, [key]: [...prev[key], ...fresh] };
+        });
+      },
     }),
     [],
   );
 
+  const discard = () => {
+    if (agentQuery.data) setForm(toForm(agentQuery.data));
+  };
+
   const dirty = Boolean(form && agentQuery.data && isAgentFormDirty(form, agentQuery.data));
 
-  return { form, set, toggle, save, agentQuery, dirty };
+  return { form, set, toggle, attach, picked, discard, save, restore, agentQuery, dirty };
 }

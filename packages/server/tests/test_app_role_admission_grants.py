@@ -39,6 +39,10 @@ TABLE_GRANTS = (
     ("webhooks", "DELETE"),
     ("change_proposals", "INSERT"),
     ("code_package_sets", "INSERT"),
+    ("promotion_gates", "SELECT"),
+    ("promotion_gates", "INSERT"),
+    ("promotion_gates", "UPDATE"),
+    ("promotion_gates", "DELETE"),
 )
 
 # (table, column) the request path assigns on UPDATE. Column-scoped on purpose:
@@ -248,6 +252,83 @@ async def test_app_role_publishes_a_flow_and_registers_its_triggers(
         remaining = (
             await session.execute(
                 text("SELECT count(*) FROM flows WHERE id = :id"), {"id": flow_id}
+            )
+        ).scalar_one()
+    assert remaining == 0
+
+
+async def test_app_role_attaches_reads_and_detaches_a_promotion_gate(
+    admin_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    """The `promotion_gates` statements behind the studio gate endpoints and
+    publish's gate lookup — `upsert_gate` (`PUT .../gates/{suite_id}`, an
+    `INSERT ... ON CONFLICT DO UPDATE`), `gate_suites` (publish's join read),
+    and `remove_gate` (`DELETE`). 0027 granted this table to `tamtree_engine`/
+    `tamtree_ai` only; `tamtree_app` — the role the API actually connects as —
+    had no grant at all, so every one of these 500'd (fixed by 0058)."""
+    ws_id = await _seed_workspace(admin_engine)
+    factory = create_session_factory(app_engine)
+    flow_id, suite_id, case_id = (str(uuid.uuid4()) for _ in range(3))
+
+    async with workspace_session(factory, ws_id) as session:
+        await session.execute(
+            text("INSERT INTO flows (id, workspace_id, name) VALUES (:id, :ws, 'gated-flow')"),
+            {"id": flow_id, "ws": ws_id},
+        )
+        await session.execute(
+            text("INSERT INTO eval_suites (id, workspace_id, name) VALUES (:id, :ws, 'suite-a')"),
+            {"id": suite_id, "ws": ws_id},
+        )
+        await session.execute(
+            text("INSERT INTO eval_cases (id, workspace_id, suite_id) VALUES (:id, :ws, :suite)"),
+            {"id": case_id, "ws": ws_id, "suite": suite_id},
+        )
+        # upsert_gate: INSERT ... ON CONFLICT DO UPDATE (needs SELECT to
+        # detect the conflict, not just INSERT/UPDATE — the 0057 precedent).
+        await session.execute(
+            text(
+                "INSERT INTO promotion_gates (workspace_id, flow_id, suite_id, threshold)"
+                " VALUES (:ws, :flow, :suite, 0.8)"
+                " ON CONFLICT (flow_id, suite_id) DO UPDATE SET threshold = EXCLUDED.threshold"
+            ),
+            {"ws": ws_id, "flow": flow_id, "suite": suite_id},
+        )
+        await session.execute(
+            text(
+                "INSERT INTO promotion_gates (workspace_id, flow_id, suite_id, threshold)"
+                " VALUES (:ws, :flow, :suite, 0.95)"
+                " ON CONFLICT (flow_id, suite_id) DO UPDATE SET threshold = EXCLUDED.threshold"
+            ),
+            {"ws": ws_id, "flow": flow_id, "suite": suite_id},
+        )
+
+    async with workspace_session(factory, ws_id) as session:
+        # gate_suites: publish's gate lookup, joined against eval_suites/eval_cases.
+        threshold = (
+            await session.execute(
+                text(
+                    "SELECT g.threshold FROM promotion_gates g"
+                    " JOIN eval_suites s ON s.id = g.suite_id"
+                    " WHERE g.flow_id = :flow"
+                    " AND EXISTS (SELECT 1 FROM eval_cases c WHERE c.suite_id = s.id)"
+                ),
+                {"flow": flow_id},
+            )
+        ).scalar_one()
+    assert float(threshold) == 0.95
+
+    async with workspace_session(factory, ws_id) as session:
+        # remove_gate
+        await session.execute(
+            text("DELETE FROM promotion_gates WHERE flow_id = :flow AND suite_id = :suite"),
+            {"flow": flow_id, "suite": suite_id},
+        )
+
+    async with workspace_session(factory, ws_id) as session:
+        remaining = (
+            await session.execute(
+                text("SELECT count(*) FROM promotion_gates WHERE flow_id = :flow"),
+                {"flow": flow_id},
             )
         ).scalar_one()
     assert remaining == 0

@@ -3,74 +3,285 @@
  * persona, policies, and skill/tool/knowledge attachments. Every save publishes
  * a new agent version; crews referencing this agent pick up the change.
  *
- * Since Task 3.1 this page is a header over the shared `AgentConfigSections` +
- * `useAgentEditor`; the canvas config drawer renders the same pair, so the two
- * surfaces cannot drift.
+ * Task 5.6 re-laid the page onto the shared primitives (C1–C9): a `PageHeader`
+ * hero with a click-to-edit description (D-AI11), a two-column grid of the
+ * config sections and a read-only insights rail (task 5.7), and a plain
+ * `StickyActionBar` `[Discard] [Save]` with **no version chrome** (D-AI10) —
+ * History (phase 3) is now the only surface that says a save publishes an
+ * immutable version.
+ *
+ * Unsaved-work guard unchanged from task 1.5: `beforeunload` covers reload and
+ * tab close, and the back link confirms first — it moved into the shell
+ * header bar (task 7.9 follow-up) but keeps the guard via `useLeaveGuard`,
+ * read by `AppShell`'s click handler at click time so an unstable guard
+ * reference (it closes over `dirty`) can't loop the shell into re-rendering.
+ * In-app navigation *elsewhere* (the sidebar) is still not blocked —
+ * `useBlocker` needs a data router (§7, CP-A1).
  */
 
-import { Link, useParams } from 'react-router';
+import { useQuery } from '@tanstack/react-query';
+import { Bot } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { useParams } from 'react-router';
 
-import { Button } from '../components/ui/button';
+import { AgentInitialTile } from '../components/agents/AgentInitialTile';
 import { AgentConfigSections } from '../components/attachments/AgentConfigSections';
 import { useAgentEditor } from '../components/attachments/useAgentEditor';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
+import { Button } from '../components/ui/button';
+import { MetaBar } from '../components/ui/meta-bar';
+import { PageHeader } from '../components/ui/page-header';
+import { Skeleton } from '../components/ui/skeleton';
+import { StickyActionBar } from '../components/ui/sticky-action-bar';
+import { useToast } from '../components/ui/toast';
+import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
+import { getAgentInsights } from '../lib/agents';
+import { AgentHeaderActions } from './AgentHeaderActions';
+import { AgentInsightsRail } from './AgentInsightsRail';
+import { AgentUsagePopover } from './AgentUsagePopover';
+import { AgentVersionHistoryWidget } from './AgentVersionHistory';
 
-export function AgentDetailPage() {
-  const { id = '' } = useParams<{ id: string }>();
-  const { form, set, toggle, save, agentQuery } = useAgentEditor(id);
-  const catalogs = useAttachmentCatalogs();
+/**
+ * The hero's description, click-to-edit inline (D-AI11) — never a modal. Local
+ * `draft` so keystrokes don't dirty the form until the field commits (blur or
+ * Enter); Escape reverts without touching form state at all.
+ */
+function DescriptionLede({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value);
 
-  if (agentQuery.isLoading || !form || !agentQuery.data) {
-    return <p className="p-8 text-sm text-ink-3">Loading…</p>;
-  }
-  const agent = agentQuery.data;
-  if (agentQuery.isError) {
+  useEffect(() => {
+    if (!editing) setDraft(value);
+  }, [value, editing]);
+
+  const commit = () => {
+    onChange(draft.trim());
+    setEditing(false);
+  };
+
+  if (editing) {
     return (
-      <div className="p-8">
-        <Link to="/agents" className="text-sm text-brand hover:underline">
-          ← Agents
-        </Link>
-        <p className="mt-4 text-sm text-critical-ink">Couldn’t load this agent.</p>
-      </div>
+      <input
+        autoFocus
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            commit();
+          }
+          if (e.key === 'Escape') {
+            setDraft(value);
+            setEditing(false);
+          }
+        }}
+        placeholder="What this agent is for"
+        aria-label="Description"
+        className="w-full max-w-[640px] rounded border border-hairline bg-surface px-2 py-1 text-lg text-ink-2 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+      />
     );
   }
 
   return (
-    <div className="p-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <Link to="/agents" className="text-sm text-brand hover:underline">
-            ← Agents
-          </Link>
-          <h1 className="mt-1 text-xl font-semibold text-ink">{agent.name}</h1>
-          <p className="mt-1 text-sm text-ink-3">
-            Version {agent.version} · edits apply to every crew that references this agent.
-          </p>
+    <button
+      type="button"
+      onClick={() => setEditing(true)}
+      className="-mx-2 -my-1 rounded px-2 py-1 text-left hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+    >
+      {value || <span className="text-ink-3 italic">Add a description…</span>}
+    </button>
+  );
+}
+
+/**
+ * Task 7.5: the page centres its content but caps it — issue 12 was that the
+ * cap (1080px) left a wide monitor mostly empty. Raised to 1280px, shared by
+ * both branches below (skeleton and loaded) so they can't drift apart.
+ */
+const DETAIL_PAGE_WRAPPER = 'mx-auto flex max-w-[1280px] flex-col gap-6';
+
+/**
+ * Task 7.5: the extra width goes to the rail, not the editor column — long
+ * prose lines hurt readability, so the instructions measure shouldn't grow
+ * much past its old effective width. The editor track's max (760px) is a
+ * fixed length, so the grid "maximizes" it first, up to that cap; only once
+ * it's maxed does the leftover free space reach the rail's `1fr` track.
+ * `minmax(0, …)` stays on the editor track, not a bare length — a bare
+ * length still forces min-content sizing from an attachment row's `nowrap`
+ * description and blew this layout to ~7700px at a 1440px viewport once
+ * already (handover §4); `minmax(0, 760px)` keeps that fix while adding the
+ * cap.
+ */
+const DETAIL_GRID_COLUMNS = 'minmax(0, 760px) minmax(320px, 1fr)';
+
+/**
+ * Task 3.4 — a loading placeholder shaped like the real two-column layout
+ * (config sections | rail), not a bare "Loading…" line — the page's
+ * proportions are then stable the moment real content swaps in, instead of
+ * the whole viewport reflowing.
+ */
+function AgentDetailPageSkeleton() {
+  return (
+    <div className="p-8 pb-28">
+      <div className={DETAIL_PAGE_WRAPPER}>
+        <div className="flex flex-col gap-3">
+          <Skeleton className="h-4 w-16" />
+          <Skeleton className="h-8 w-64" />
         </div>
-        <div className="flex items-center gap-3">
-          {save.isError && (
-            <span className="text-sm text-critical-ink">
-              {save.error instanceof Error ? save.error.message : 'Save failed.'}
+        <div className="grid gap-6" style={{ gridTemplateColumns: DETAIL_GRID_COLUMNS }}>
+          <div className="flex flex-col gap-5">
+            <Skeleton className="h-48 rounded" />
+            <Skeleton className="h-32 rounded" />
+            <Skeleton className="h-32 rounded" />
+            <Skeleton className="h-32 rounded" />
+            <Skeleton className="h-40 rounded" />
+          </div>
+          <div className="flex flex-col gap-4">
+            <Skeleton className="h-32 rounded" />
+            <Skeleton className="h-24 rounded" />
+            <Skeleton className="h-32 rounded" />
+            <Skeleton className="h-24 rounded" />
+            <Skeleton className="h-24 rounded" />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function AgentDetailPage() {
+  const { id = '' } = useParams<{ id: string }>();
+  const { toast } = useToast();
+  const { form, set, toggle, attach, picked, discard, save, restore, agentQuery, dirty } =
+    useAgentEditor(id);
+  const catalogs = useAttachmentCatalogs();
+  const insightsQuery = useQuery({
+    queryKey: ['agent', id, 'insights'],
+    queryFn: () => getAgentInsights(id),
+    enabled: Boolean(id),
+  });
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
+  // Task 7.9 follow-up: same icon + style as the Agents list's shell title
+  // (`AgentsPage`'s `usePageHeader`), turned into a "← back" link via `back` —
+  // the record's own name is the in-page hero's `<h1>` below, not this one.
+  usePageHeader({ title: 'Agent Details', icon: Bot, back: '/agents' });
+  useLeaveGuard(
+    dirty
+      ? (event) => {
+          if (!window.confirm('Discard unsaved changes?')) event.preventDefault();
+        }
+      : null,
+  );
+
+  if (agentQuery.isError) {
+    return (
+      <div className="p-8">
+        <p className="text-sm text-critical-ink">Couldn’t load this agent.</p>
+        <Button variant="ghost" className="mt-3" onClick={() => void agentQuery.refetch()}>
+          Retry
+        </Button>
+      </div>
+    );
+  }
+  if (agentQuery.isLoading || !form || !agentQuery.data) {
+    return <AgentDetailPageSkeleton />;
+  }
+  const agent = agentQuery.data;
+
+  return (
+    <div className="p-8 pb-28">
+      <div className={DETAIL_PAGE_WRAPPER}>
+        <PageHeader
+          eyebrow={
+            <MetaBar items={[`v${agent.version}`, <AgentUsagePopover key="usage" agentId={id} />]} />
+          }
+          title={
+            <span className="flex items-center gap-3">
+              <AgentInitialTile agent={agent} />
+              {agent.name}
             </span>
-          )}
-          {save.isSuccess && !save.isPending && (
-            <span className="text-sm text-good-ink">Saved</span>
-          )}
-          <Button disabled={save.isPending || form.name.trim() === ''} onClick={() => save.mutate()}>
-            Save changes
-          </Button>
+          }
+          lede={
+            <DescriptionLede
+              value={form.description}
+              onChange={(value) => set('description', value)}
+            />
+          }
+          actions={<AgentHeaderActions agentId={id} form={form} />}
+        />
+
+        <div className="grid gap-6" style={{ gridTemplateColumns: DETAIL_GRID_COLUMNS }}>
+          <AgentConfigSections
+            form={form}
+            set={set}
+            toggle={toggle}
+            attach={attach}
+            picked={picked}
+            agent={agent}
+            catalogs={catalogs}
+            variant="page"
+          />
+          <div className="sticky top-20 flex flex-col gap-4 self-start">
+            <AgentInsightsRail
+              agent={agent}
+              insights={insightsQuery.data}
+              isLoading={insightsQuery.isLoading}
+              isError={insightsQuery.isError}
+              modelProfiles={catalogs.models.data?.items}
+            />
+            <AgentVersionHistoryWidget
+              agentId={id}
+              currentVersion={agent.version}
+              editor={{ restore }}
+            />
+          </div>
         </div>
       </div>
 
-      <div className="mt-6">
-        <AgentConfigSections
-          form={form}
-          set={set}
-          toggle={toggle}
-          catalogs={catalogs}
-          variant="page"
-        />
-      </div>
+      <StickyActionBar
+        visible={dirty}
+        left={
+          save.isError ? (
+            <span className="text-critical-ink">
+              {save.error instanceof Error ? save.error.message : 'Save failed.'}
+            </span>
+          ) : (
+            <span>You have unsaved changes.</span>
+          )
+        }
+        actions={
+          <>
+            <Button variant="ghost" onClick={discard} disabled={save.isPending}>
+              Discard
+            </Button>
+            <Button
+              disabled={save.isPending || form.name.trim() === ''}
+              onClick={() =>
+                save.mutate(undefined, {
+                  onSuccess: () => toast('Saved.', 'success'),
+                  onError: () => toast('Could not save. Try again.', 'error'),
+                })
+              }
+            >
+              {save.isPending ? 'Saving…' : 'Save'}
+            </Button>
+          </>
+        }
+      />
     </div>
   );
 }

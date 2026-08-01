@@ -11,6 +11,8 @@
 
 import { expect, test, type Browser, type Page } from '@playwright/test';
 
+import { attachFirstMemberTool } from './agent-attachments';
+
 const DEV = { email: 'dev@tamtree.local', password: 'tamtree dev sandbox' };
 const SHOTS = process.env.SHOT_DIR ?? '/tmp/cw-mc4-shots';
 
@@ -68,8 +70,7 @@ async function shootSequence(page: Page, scheme: 'light' | 'dark') {
 
   // 2 — equipped from the picker: the member's own five-facet strip (DoD-4).
   const inspector = inspectorOf(page);
-  const rows = inspector.locator('label:has(input[type=checkbox])');
-  await rows.first().locator('input').check();
+  await attachFirstMemberTool(inspector, page);
   await expect(page.getByRole('button', { name: /^Tools: 1 tool/ })).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/2-member-strip-${scheme}.png` });
 

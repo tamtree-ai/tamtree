@@ -251,6 +251,30 @@ describe('McpServerDetailPage', () => {
     expect(screen.getByRole('button', { name: 'Approve changes' })).toBeTruthy();
   });
 
+  it('the notice\'s Review action isolates and scrolls to the Changed group, for when there are 20+ tools', async () => {
+    const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {});
+    stubApi({
+      serverData: server({ status: 'pending_review', tool_count: 2 }),
+      tools: [
+        tool({ id: 't-read', name: 'read_ticket', side_effecting: false, review_status: 'approved' }),
+        tool({ id: 't-drift', name: 'delete_record', review_status: 'pending_review' }),
+      ],
+    });
+    mount();
+    expect(await screen.findByText('read_ticket')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+
+    // The risk filter switches to "Changed" — the approved, read-only tool
+    // drops out of view and the changed one stays, without the reader
+    // having to find and click the filter chip themselves.
+    await waitFor(() => expect(screen.queryByText('read_ticket')).toBeNull());
+    expect(screen.getByText('delete_record')).toBeTruthy();
+    await waitFor(() => expect(scrollSpy).toHaveBeenCalled());
+
+    scrollSpy.mockRestore();
+  });
+
   it('marks a tool read-only from its expanded row via PATCH', async () => {
     const t = tool({ id: 't-write', name: 'send_email', side_effecting: true });
     const fetchMock = stubApi({ serverData: server({ tool_count: 1 }), tools: [t] });

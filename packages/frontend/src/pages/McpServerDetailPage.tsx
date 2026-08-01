@@ -177,6 +177,11 @@ export function McpServerDetailPage() {
 
   const [selectedTool, setSelectedTool] = useState<Tool | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
+  /* Bumped by the pending-review Notice's "Review" action — the Tools
+   * section owns the scroll (it's the one that knows where the "Changed —
+   * paused" group actually is, and has to clear its own filter/search first
+   * to make sure the group is even in the DOM to scroll to). */
+  const [focusChangedSignal, setFocusChangedSignal] = useState(0);
   const baseline = serverQuery.data?.description ?? '';
   const dirty = draft !== null && draft !== baseline;
   const descriptionValue = draft ?? baseline;
@@ -269,6 +274,17 @@ export function McpServerDetailPage() {
                 ? `${changedCount} tool${changedCount === 1 ? '' : 's'} changed and need your review.`
                 : 'Tools changed and need your review.'
             }
+            actions={
+              changedCount > 0 && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setFocusChangedSignal((signal) => signal + 1)}
+                >
+                  Review
+                </Button>
+              )
+            }
           >
             Agents can’t use them until an admin re-approves the server.
           </Notice>
@@ -352,6 +368,7 @@ export function McpServerDetailPage() {
               onTest={setSelectedTool}
               onToggleReadOnly={(tool, readOnly) => toolRisk.mutate({ tool, readOnly })}
               pendingToolId={toolRisk.isPending ? toolRisk.variables?.tool.id : undefined}
+              focusChangedSignal={focusChangedSignal}
             />
 
             <Disclosure

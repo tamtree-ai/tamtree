@@ -12,7 +12,7 @@
  */
 
 import { ChevronRight, Wrench } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { Button } from '../components/ui/button';
 import { EmptyState } from '../components/ui/empty-state';
@@ -27,6 +27,13 @@ import type { Tool } from '../lib/tools';
 import { cn } from '../lib/utils';
 
 type RiskFilter = 'all' | 'readonly' | 'asks' | 'changed';
+
+/** Scroll target for the pending-review Notice's "Review" action — with
+ *  20+ tools the "Changed — paused" group can be well off-screen (or hidden
+ *  behind an unrelated filter/search), so a bump on `focusChangedSignal`
+ *  both isolates the group (risk filter -> 'changed', search cleared) and
+ *  scrolls straight to it, rather than leaving the reader to hunt. */
+const CHANGED_GROUP_ANCHOR = 'server-tools-changed';
 
 const RISK_FILTERS: { key: RiskFilter; label: (n: number) => string }[] = [
   { key: 'all', label: (n) => `All · ${n}` },
@@ -95,6 +102,7 @@ function ToolRow({
 }
 
 function ToolGroup({
+  id,
   label,
   count,
   description,
@@ -105,6 +113,7 @@ function ToolGroup({
   onToggleReadOnly,
   pendingToolId,
 }: {
+  id?: string;
   label: string;
   count: number;
   description?: string;
@@ -117,7 +126,7 @@ function ToolGroup({
 }) {
   if (tools.length === 0) return null;
   return (
-    <div>
+    <div id={id} className={id ? 'scroll-mt-20' : undefined}>
       <div
         className={cn(
           'flex flex-col gap-1 border-b border-hairline px-4 py-2.5',
@@ -157,6 +166,9 @@ export interface McpServerToolsSectionProps {
   onTest: (tool: Tool) => void;
   onToggleReadOnly: (tool: Tool, readOnly: boolean) => void;
   pendingToolId: string | undefined;
+  /** Bumped by the hero's pending-review Notice ("Review") to isolate and
+   *  scroll to the "Changed — paused" group — see `CHANGED_GROUP_ANCHOR`. */
+  focusChangedSignal?: number;
 }
 
 export function McpServerToolsSection({
@@ -168,9 +180,20 @@ export function McpServerToolsSection({
   onTest,
   onToggleReadOnly,
   pendingToolId,
+  focusChangedSignal,
 }: McpServerToolsSectionProps) {
   const [search, setSearch] = useState('');
   const [risk, setRisk] = useState<RiskFilter>('all');
+
+  useEffect(() => {
+    if (!focusChangedSignal) return;
+    setRisk('changed');
+    setSearch('');
+    const frame = requestAnimationFrame(() => {
+      document.getElementById(CHANGED_GROUP_ANCHOR)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusChangedSignal]);
 
   const changedCount = useMemo(() => tools.filter((t) => toolGroup(t) === 'changed').length, [tools]);
   const asksCount = useMemo(() => tools.filter((t) => toolGroup(t) === 'asks').length, [tools]);
@@ -284,6 +307,7 @@ export function McpServerToolsSection({
               pendingToolId={pendingToolId}
             />
             <ToolGroup
+              id={CHANGED_GROUP_ANCHOR}
               label="Changed — paused"
               count={changedTools.length}
               tone="warning"

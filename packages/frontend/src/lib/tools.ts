@@ -10,6 +10,7 @@ export interface McpServer {
   name: string;
   url: string;
   status: string;
+  description: string;
   last_sync_at: string | null;
   last_error: string | null;
   tool_count: number;
@@ -105,7 +106,20 @@ export const testTool = (id: string, input: Record<string, unknown>, confirmSide
 export const setToolRisk = (id: string, sideEffecting: boolean) =>
   api<Tool>(`/api/tools/${id}`, { method: 'PATCH', body: { side_effecting: sideEffecting } });
 
+export interface McpServerUsageAgent {
+  agent_id: string;
+  name: string;
+}
+
 export const listMcpServers = () => api<{ items: McpServer[] }>('/api/mcp-servers');
+
+export const getMcpServer = (id: string) => api<McpServer>(`/api/mcp-servers/${id}`);
+
+export const updateMcpServerDescription = (id: string, description: string) =>
+  api<McpServer>(`/api/mcp-servers/${id}`, { method: 'PATCH', body: { description } });
+
+export const getMcpServerUsage = (id: string) =>
+  api<{ items: McpServerUsageAgent[] }>(`/api/mcp-servers/${id}/usage`);
 
 export const createMcpServer = (body: McpServerCreate) =>
   api<McpServer>('/api/mcp-servers', { method: 'POST', body });

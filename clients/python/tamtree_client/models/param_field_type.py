@@ -7,6 +7,7 @@ class ParamFieldType(str, Enum):
     CODE = "code"
     COLLECTION = "collection"
     CREDENTIAL = "credential"
+    CREW_REFERENCE = "crew_reference"
     JSON = "json"
     MULTI_OPTIONS = "multi_options"
     NOTICE = "notice"

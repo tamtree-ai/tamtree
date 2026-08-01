@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { agentHue, agentIdentityClasses } from './agent-identity';
+import { hue, identityClasses, monogram } from './identity';
 
 // Deterministic hex generator (mulberry32) — no crypto dependency, just
 // needs to produce 100 distinct uuid7-shaped strings for the distribution
@@ -22,22 +22,22 @@ function uuid7Like(rand: () => number): string {
   return `${group(8)}-${group(4)}-7${group(3)}-8${group(3)}-${group(12)}`;
 }
 
-describe('agentHue', () => {
+describe('hue', () => {
   it('is stable for the same id across repeated calls', () => {
     const id = '019fb68e-03ad-72a1-be45-c85466d5c87a';
-    const first = agentHue(id);
+    const first = hue(id);
     for (let i = 0; i < 10; i++) {
-      expect(agentHue(id)).toBe(first);
+      expect(hue(id)).toBe(first);
     }
   });
 
   it('always returns a bucket in [0, 11]', () => {
     const rand = mulberry32(42);
     for (let i = 0; i < 100; i++) {
-      const hue = agentHue(uuid7Like(rand));
-      expect(hue).toBeGreaterThanOrEqual(0);
-      expect(hue).toBeLessThanOrEqual(11);
-      expect(Number.isInteger(hue)).toBe(true);
+      const bucket = hue(uuid7Like(rand));
+      expect(bucket).toBeGreaterThanOrEqual(0);
+      expect(bucket).toBeLessThanOrEqual(11);
+      expect(Number.isInteger(bucket)).toBe(true);
     }
   });
 
@@ -45,20 +45,50 @@ describe('agentHue', () => {
     const rand = mulberry32(7);
     const seen = new Set<number>();
     for (let i = 0; i < 100; i++) {
-      seen.add(agentHue(uuid7Like(rand)));
+      seen.add(hue(uuid7Like(rand)));
     }
     expect(seen.size).toBeGreaterThanOrEqual(10);
   });
 });
 
-describe('agentIdentityClasses', () => {
-  it('returns the bg/text class pair matching the id’s bucket', () => {
+describe('identityClasses', () => {
+  it('returns the bg/text/border class triple matching the id’s bucket', () => {
     const id = '019fb68e-03ad-72a1-be45-c85466d5c87a';
-    const bucket = agentHue(id);
-    expect(agentIdentityClasses(id)).toEqual({
+    const bucket = hue(id);
+    expect(identityClasses(id)).toEqual({
       bg: `bg-identity-${bucket}-soft`,
       text: `text-identity-${bucket}-ink`,
       border: `border-identity-${bucket}-ink/35`,
     });
+  });
+});
+
+describe('monogram', () => {
+  it('takes the first letter of each of the first two words', () => {
+    expect(monogram('refund agent')).toBe('RA');
+  });
+
+  it('takes the first two graphemes of a single word', () => {
+    expect(monogram('Refundbot')).toBe('RE');
+  });
+
+  it('ignores punctuation as a word boundary only via whitespace splitting', () => {
+    expect(monogram('Ops, Inc.')).toBe('OI');
+  });
+
+  it('does not tear a surrogate-pair emoji in half', () => {
+    expect(monogram('🤖 Support bot')).toBe('🤖S');
+  });
+
+  it('segments multi-byte scripts by grapheme, not UTF-16 code unit', () => {
+    expect(monogram('日本語エージェント')).toBe('日本');
+  });
+
+  it('falls back to the single available grapheme', () => {
+    expect(monogram('🤖')).toBe('🤖');
+  });
+
+  it('returns "?" for a blank label', () => {
+    expect(monogram('   ')).toBe('?');
   });
 });

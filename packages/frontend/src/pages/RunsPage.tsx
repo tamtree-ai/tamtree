@@ -10,10 +10,12 @@
  */
 
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { AlertTriangle } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import { RunStatusBadge, startedByLabel } from '../components/RunStatusBadge';
 import { TrustStatusBadge } from '../components/TrustStatusBadge';
+import { AttentionQueue, type AttentionItem } from '../components/ui/attention-queue';
 import { Button } from '../components/ui/button';
 import { fieldClass } from '../components/ui/input';
 import { relativeTime } from '../editor/trigger-health';
@@ -114,6 +116,19 @@ export function RunsPage() {
   const alerts: TriggerAttention[] = (attention.data?.items ?? []).filter(
     (trigger) => !flowId || trigger.flow_id === flowId,
   );
+  const attentionItems: AttentionItem[] = alerts.map((trigger) => ({
+    id: trigger.trigger_id,
+    tone: 'critical',
+    icon: AlertTriangle,
+    title: trigger.flow_name,
+    meta: (
+      <>
+        {trigger.last_error ?? 'The last check failed.'}
+        {trigger.last_fire_at && ` · last checked ${relativeTime(trigger.last_fire_at)}`}
+      </>
+    ),
+    action: { label: 'Fix', to: `/flows/${trigger.flow_id}/edit` },
+  }));
 
   return (
     <div className="p-8">
@@ -193,41 +208,12 @@ export function RunsPage() {
         </label>
       </div>
 
-      {alerts.length > 0 && (
-        <div className="mt-6 overflow-hidden rounded border border-critical-soft bg-critical-soft/40">
-          <div className="flex items-center gap-2 px-4 py-2.5">
-            <span className="h-2 w-2 shrink-0 rounded-full bg-critical" aria-hidden />
-            <h2 className="text-[13.5px] font-semibold text-critical-ink">
-              {alerts.length === 1
-                ? '1 workflow isn’t triggering'
-                : `${alerts.length} workflows aren’t triggering`}
-            </h2>
-          </div>
-          <ul className="border-t border-critical-soft">
-            {alerts.map((trigger) => (
-              <li
-                key={trigger.trigger_id}
-                className="border-b border-critical-soft/60 last:border-b-0"
-              >
-                <Link
-                  to={`/flows/${trigger.flow_id}/edit`}
-                  className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 px-4 py-2.5 hover:bg-critical-soft/60"
-                >
-                  <span className="font-medium text-ink">{trigger.flow_name}</span>
-                  <span className="text-[13px] text-ink-2">
-                    {trigger.last_error ?? 'The last check failed.'}
-                  </span>
-                  {trigger.last_fire_at && (
-                    <span className="text-[12px] text-ink-3">
-                      · last checked {relativeTime(trigger.last_fire_at)}
-                    </span>
-                  )}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      <AttentionQueue
+        className="mt-6"
+        title="Needs your attention"
+        icon={AlertTriangle}
+        items={attentionItems}
+      />
 
       {runs.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
       {runs.isError && (

@@ -109,6 +109,7 @@ class McpServerOut(BaseModel):
     name: str
     url: str
     status: str
+    description: str = ""
     last_sync_at: datetime | None
     last_error: str | None
     tool_count: int = 0
@@ -125,11 +126,27 @@ class McpServerPage(BaseModel):
     items: list[McpServerOut]
 
 
+class McpServerUsageAgent(BaseModel):
+    agent_id: str
+    name: str
+
+
+class McpServerUsagePage(BaseModel):
+    items: list[McpServerUsageAgent]
+
+
+class McpServerPatch(BaseModel):
+    # The only field this endpoint exists for (task P-TOOLS.1): the detail
+    # page's inline-editable hero lede. `PATCH /tools/{id}` (`side_effecting`)
+    # is the precedent for a single-field patch body.
+    description: str = Field(max_length=500)
+
+
 # One projection for every place that returns an McpServerOut. `auth_type` comes
 # from the linked credential's type ('none' when the server is public).
 _MCP_SERVER_SELECT = (
-    "SELECT s.id, s.name, s.url, s.status::text, s.last_sync_at, s.last_error,"
-    " s.created_at, s.updated_at, s.credential_id, c.type::text AS auth_type,"
+    "SELECT s.id, s.name, s.url, s.status::text, s.description, s.last_sync_at,"
+    " s.last_error, s.created_at, s.updated_at, s.credential_id, c.type::text AS auth_type,"
     " (SELECT count(*) FROM tools t WHERE t.mcp_server_id = s.id) AS tool_count"
     " FROM mcp_servers s LEFT JOIN credentials c ON c.id = s.credential_id"
 )
@@ -141,6 +158,7 @@ def _mcp_server_out(row: Any, *, authorize_url: str | None = None) -> McpServerO
         name=str(row["name"]),
         url=str(row["url"]),
         status=str(row["status"]),
+        description=str(row["description"] or ""),
         last_sync_at=row["last_sync_at"],
         last_error=row["last_error"],
         tool_count=int(row["tool_count"]),
@@ -455,6 +473,228 @@ async def list_mcp_servers(ctx: WorkspaceDep, deps: DepsDep) -> McpServerPage:
     return McpServerPage(items=[_mcp_server_out(row) for row in rows])
 
 
+class McpServerRollupItem(BaseModel):
+    server_id: str
+    tool_count: int
+    needs_review_count: int
+    side_effecting_count: int
+    agents_using: int
+    # P0 spike (`handover.md`, 2026-08-01): GREEN — `run_events.payload->>
+    # 'target'` is the tool's id verbatim for every `act_type='tool'` event,
+    # so this join needs no new table.
+    calls: int
+    calls_by_day: list[int]  # `days` buckets, UTC, oldest -> newest, zero-filled
+    last_call_at: datetime | None
+
+
+class McpServerRollupTotals(BaseModel):
+    servers_total: int
+    servers_healthy: int
+    servers_attention: int  # error | pending_review | never synced | stale 30d+
+    tools_total: int  # MCP-sourced tools only
+    needs_review_total: int
+    calls: int
+
+
+class McpServerRollup(BaseModel):
+    window_days: int
+    totals: McpServerRollupTotals
+    items: list[McpServerRollupItem]
+
+
+_ROLLUP_SERVERS_TOTALS = (
+    "SELECT count(*) AS servers_total,"
+    " count(*) filter (where status = 'healthy') AS servers_healthy,"
+    " count(*) filter (where status != 'healthy' OR last_sync_at IS NULL"
+    "   OR last_sync_at < now() - interval '30 days') AS servers_attention"
+    " FROM mcp_servers WHERE workspace_id = :ws"
+)
+
+_ROLLUP_TOOLS_TOTALS = (
+    "SELECT count(*) AS tools_total,"
+    " count(*) filter (where review_status != 'approved') AS needs_review_total"
+    " FROM tools WHERE workspace_id = :ws AND mcp_server_id IS NOT NULL"
+)
+
+# One row per server (LEFT JOIN from the full `mcp_servers` set), zero by
+# default -- a server with no tools synced yet still gets a row.
+_ROLLUP_TOOL_COUNTS = (
+    "SELECT s.id AS server_id, COALESCE(tc.tool_count, 0) AS tool_count,"
+    " COALESCE(tc.needs_review_count, 0) AS needs_review_count,"
+    " COALESCE(tc.side_effecting_count, 0) AS side_effecting_count"
+    " FROM mcp_servers s"
+    " LEFT JOIN ("
+    "   SELECT mcp_server_id, count(*) AS tool_count,"
+    "   count(*) filter (where review_status != 'approved') AS needs_review_count,"
+    "   count(*) filter (where side_effecting) AS side_effecting_count"
+    "   FROM tools WHERE workspace_id = :ws AND mcp_server_id IS NOT NULL"
+    "   GROUP BY mcp_server_id"
+    " ) tc ON tc.mcp_server_id = s.id"
+    " WHERE s.workspace_id = :ws"
+)
+
+# D-AI26-style ACTIVE-graph scan, mirroring `agents_api.py`'s
+# `_REFERENCED_BY_FLOWS`: distinct agents whose *active* version attaches a
+# tool of this server.
+_ROLLUP_AGENTS_USING = (
+    "SELECT t.mcp_server_id AS server_id, count(DISTINCT a.id) AS agents_using"
+    " FROM agents a"
+    " JOIN agent_tools at ON at.agent_version_id = a.active_version_id"
+    " JOIN tools t ON t.id = at.tool_id"
+    " WHERE a.workspace_id = :ws AND t.mcp_server_id IS NOT NULL"
+    " GROUP BY t.mcp_server_id"
+)
+
+# `act.target` is the tool's id for every `act_type='tool'` event (P0 spike,
+# GREEN) -- but it is whatever string the model asked to call, so an
+# unrecognised/hallucinated call can land a non-uuid target (`nodes.py:
+# _call_tool` emits the `act` event before checking whether the name resolved
+# to a tool). The uuid-shaped filter drops those rows *before* the cast, so
+# one bad call can't 500 the whole rollup.
+_UUID_TARGET = (
+    "payload->>'target' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'"
+)
+_ACTS_CTE = (
+    "acts AS ("
+    "  SELECT (payload->>'target')::uuid AS tool_id, created_at"
+    "  FROM run_events"
+    "  WHERE workspace_id = :ws AND event = 'act' AND payload->>'act_type' = 'tool'"
+    f"    AND {_UUID_TARGET}"
+    "    AND created_at >= now() - make_interval(days => :days)"
+    ")"
+)
+
+_ROLLUP_CALLS_TOTALS = (
+    f"WITH {_ACTS_CTE}"
+    " SELECT t.mcp_server_id AS server_id, count(*) AS calls, max(a.created_at) AS last_call_at"
+    " FROM acts a JOIN tools t ON t.id = a.tool_id"
+    " WHERE t.mcp_server_id IS NOT NULL"
+    " GROUP BY t.mcp_server_id"
+)
+
+# Every server x every day in the window, zero-filled -- a shorter array
+# would silently shift the client's sparkline (mirrors `_ROLLUP_RUNS_BY_DAY`).
+_ROLLUP_CALLS_BY_DAY = (
+    f"WITH {_ACTS_CTE},"
+    " server_acts AS ("
+    "   SELECT t.mcp_server_id, (a.created_at AT TIME ZONE 'UTC')::date AS day, count(*) AS calls"
+    "   FROM acts a JOIN tools t ON t.id = a.tool_id"
+    "   WHERE t.mcp_server_id IS NOT NULL"
+    "   GROUP BY t.mcp_server_id, day"
+    " ), day_series AS ("
+    "   SELECT generate_series("
+    "     (now() AT TIME ZONE 'UTC')::date - (:days - 1),"
+    "     (now() AT TIME ZONE 'UTC')::date,"
+    "     interval '1 day'"
+    "   )::date AS day"
+    " )"
+    " SELECT s.id AS server_id, d.day, COALESCE(sa.calls, 0) AS calls"
+    " FROM mcp_servers s"
+    " CROSS JOIN day_series d"
+    " LEFT JOIN server_acts sa ON sa.mcp_server_id = s.id AND sa.day = d.day"
+    " WHERE s.workspace_id = :ws"
+    " ORDER BY s.id, d.day"
+)
+
+
+# Registered ahead of `/{server_id}` below -- Starlette matches routes in
+# registration order, and `/{server_id}` would otherwise swallow `/rollup` as
+# server_id="rollup" (same trap `agents_api.py:get_agents_rollup` documents).
+@tools_router.get("/mcp-servers/rollup")
+async def get_mcp_servers_rollup(
+    ctx: WorkspaceDep, deps: DepsDep, days: int = Query(7, ge=1, le=90)
+) -> McpServerRollup:
+    params = {"ws": ctx.workspace_id, "days": days}
+    async with _tx(deps, ctx.workspace_id) as conn:
+        servers_totals = (await conn.execute(text(_ROLLUP_SERVERS_TOTALS), params)).one()
+        tools_totals = (await conn.execute(text(_ROLLUP_TOOLS_TOTALS), params)).one()
+        tool_count_rows = (await conn.execute(text(_ROLLUP_TOOL_COUNTS), params)).all()
+        agents_using_rows = (await conn.execute(text(_ROLLUP_AGENTS_USING), params)).all()
+        calls_rows = (await conn.execute(text(_ROLLUP_CALLS_TOTALS), params)).all()
+        day_rows = (await conn.execute(text(_ROLLUP_CALLS_BY_DAY), params)).all()
+
+    agents_using_by_id = {str(row.server_id): int(row.agents_using) for row in agents_using_rows}
+    calls_by_id = {str(row.server_id): (int(row.calls), row.last_call_at) for row in calls_rows}
+    calls_by_day: dict[str, list[int]] = {}
+    for row in day_rows:
+        calls_by_day.setdefault(str(row.server_id), []).append(int(row.calls))
+
+    items = [
+        McpServerRollupItem(
+            server_id=str(row.server_id),
+            tool_count=int(row.tool_count),
+            needs_review_count=int(row.needs_review_count),
+            side_effecting_count=int(row.side_effecting_count),
+            agents_using=agents_using_by_id.get(str(row.server_id), 0),
+            calls=calls_by_id.get(str(row.server_id), (0, None))[0],
+            calls_by_day=calls_by_day.get(str(row.server_id), [0] * days),
+            last_call_at=calls_by_id.get(str(row.server_id), (0, None))[1],
+        )
+        for row in tool_count_rows
+    ]
+    return McpServerRollup(
+        window_days=days,
+        totals=McpServerRollupTotals(
+            servers_total=int(servers_totals.servers_total),
+            servers_healthy=int(servers_totals.servers_healthy),
+            servers_attention=int(servers_totals.servers_attention),
+            tools_total=int(tools_totals.tools_total),
+            needs_review_total=int(tools_totals.needs_review_total),
+            calls=sum(item.calls for item in items),
+        ),
+        items=items,
+    )
+
+
+@tools_router.get("/mcp-servers/{server_id}")
+async def get_mcp_server(server_id: str, ctx: WorkspaceDep, deps: DepsDep) -> McpServerOut:
+    _check_uuid(server_id, "server_id")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = (
+            (
+                await conn.execute(
+                    text(_MCP_SERVER_SELECT + " WHERE s.id = :id AND s.workspace_id = :ws"),
+                    {"id": server_id, "ws": ctx.workspace_id},
+                )
+            )
+            .mappings()
+            .first()
+        )
+    if row is None:
+        raise ApiError(404, "not_found", "MCP server not found")
+    return _mcp_server_out(row)
+
+
+# Distinct agents whose *active* version attaches a tool of this server —
+# same active-graph rule as `agents_api.py:get_agent_usage` (drafts don't
+# count as live usage). The detail-page rail's "Used by" list; the rollup's
+# `agents_using` is the count-only sibling of this same join.
+_SERVER_USAGE_SELECT = (
+    "SELECT DISTINCT a.id AS agent_id, a.name"
+    " FROM agents a"
+    " JOIN agent_tools at ON at.agent_version_id = a.active_version_id"
+    " JOIN tools t ON t.id = at.tool_id"
+    " WHERE a.workspace_id = :ws AND t.mcp_server_id = :server_id"
+    " ORDER BY a.name"
+)
+
+
+@tools_router.get("/mcp-servers/{server_id}/usage")
+async def get_mcp_server_usage(
+    server_id: str, ctx: WorkspaceDep, deps: DepsDep
+) -> McpServerUsagePage:
+    _check_uuid(server_id, "server_id")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        rows = (
+            await conn.execute(
+                text(_SERVER_USAGE_SELECT), {"ws": ctx.workspace_id, "server_id": server_id}
+            )
+        ).all()
+    return McpServerUsagePage(
+        items=[McpServerUsageAgent(agent_id=str(row.agent_id), name=str(row.name)) for row in rows]
+    )
+
+
 @tools_router.post("/mcp-servers", status_code=201)
 async def create_mcp_server(
     body: McpServerCreate, ctx: WorkspaceDep, deps: DepsDep
@@ -636,3 +876,38 @@ async def delete_mcp_server(server_id: str, ctx: WorkspaceDep, deps: DepsDep) ->
         )
         if result.rowcount == 0:
             raise ApiError(404, "not_found", "MCP server not found")
+
+
+@tools_router.patch("/mcp-servers/{server_id}")
+async def update_mcp_server(
+    server_id: str, body: McpServerPatch, ctx: WorkspaceDep, deps: DepsDep
+) -> McpServerOut:
+    """The detail page's inline-editable description. Admin only, same footing
+    as every other MCP-server mutation (SEC-F4)."""
+    _check_uuid(server_id, "server_id")
+    _require_role(ctx, _ADMIN_ROLES)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        result = await conn.execute(
+            text(
+                "UPDATE mcp_servers SET description = :description, updated_at = now()"
+                " WHERE id = :id AND workspace_id = :workspace_id"
+            ),
+            {
+                "description": body.description,
+                "id": server_id,
+                "workspace_id": ctx.workspace_id,
+            },
+        )
+        if result.rowcount == 0:
+            raise ApiError(404, "not_found", "MCP server not found")
+        row = (
+            (
+                await conn.execute(
+                    text(_MCP_SERVER_SELECT + " WHERE s.id = :id"),
+                    {"id": server_id},
+                )
+            )
+            .mappings()
+            .one()
+        )
+    return _mcp_server_out(row)

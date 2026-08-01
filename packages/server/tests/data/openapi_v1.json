@@ -6778,6 +6778,11 @@
             ],
             "title": "Credential Id"
           },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -6855,6 +6860,176 @@
           "items"
         ],
         "title": "McpServerPage",
+        "type": "object"
+      },
+      "McpServerPatch": {
+        "properties": {
+          "description": {
+            "maxLength": 500,
+            "title": "Description",
+            "type": "string"
+          }
+        },
+        "required": [
+          "description"
+        ],
+        "title": "McpServerPatch",
+        "type": "object"
+      },
+      "McpServerRollup": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/McpServerRollupItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/McpServerRollupTotals"
+          },
+          "window_days": {
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "window_days",
+          "totals",
+          "items"
+        ],
+        "title": "McpServerRollup",
+        "type": "object"
+      },
+      "McpServerRollupItem": {
+        "properties": {
+          "agents_using": {
+            "title": "Agents Using",
+            "type": "integer"
+          },
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "calls_by_day": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Calls By Day",
+            "type": "array"
+          },
+          "last_call_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Call At"
+          },
+          "needs_review_count": {
+            "title": "Needs Review Count",
+            "type": "integer"
+          },
+          "server_id": {
+            "title": "Server Id",
+            "type": "string"
+          },
+          "side_effecting_count": {
+            "title": "Side Effecting Count",
+            "type": "integer"
+          },
+          "tool_count": {
+            "title": "Tool Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "server_id",
+          "tool_count",
+          "needs_review_count",
+          "side_effecting_count",
+          "agents_using",
+          "calls",
+          "calls_by_day",
+          "last_call_at"
+        ],
+        "title": "McpServerRollupItem",
+        "type": "object"
+      },
+      "McpServerRollupTotals": {
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "needs_review_total": {
+            "title": "Needs Review Total",
+            "type": "integer"
+          },
+          "servers_attention": {
+            "title": "Servers Attention",
+            "type": "integer"
+          },
+          "servers_healthy": {
+            "title": "Servers Healthy",
+            "type": "integer"
+          },
+          "servers_total": {
+            "title": "Servers Total",
+            "type": "integer"
+          },
+          "tools_total": {
+            "title": "Tools Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "servers_total",
+          "servers_healthy",
+          "servers_attention",
+          "tools_total",
+          "needs_review_total",
+          "calls"
+        ],
+        "title": "McpServerRollupTotals",
+        "type": "object"
+      },
+      "McpServerUsageAgent": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "name"
+        ],
+        "title": "McpServerUsageAgent",
+        "type": "object"
+      },
+      "McpServerUsagePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/McpServerUsageAgent"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "McpServerUsagePage",
         "type": "object"
       },
       "MeCapabilities": {

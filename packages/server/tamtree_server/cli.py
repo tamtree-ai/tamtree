@@ -290,6 +290,9 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         # `ctx.resolve_agent` / `ctx.skill_versions` for the Agent step (§17.3).
         agents=agent_source,
         skills=skill_source,
+        # …and `ctx.run_tool`: the very runtime handed to the crew harness
+        # above, so a tool executes identically whichever end calls it.
+        tool_runtime=tool_runtime,
         knowledge=PostgresKbStore(db_engine),
         ingestor=ServerIngestor(
             engine=db_engine,

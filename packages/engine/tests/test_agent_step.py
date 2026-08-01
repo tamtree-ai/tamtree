@@ -24,8 +24,10 @@ from tamtree_engine.temporal import create_worker
 from tamtree_sdk import ExecutionContext, FlowDefinition, Item, NodeManifest, PluginRegistry
 from tamtree_sdk.events import RunEvent, TokenEvent
 from tamtree_sdk.groups import GROUP_NODES
+from tamtree_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
 from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
+from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 
 PROFILE: dict[str, Any] = {
@@ -151,6 +153,41 @@ class SpySkillSource:
         ]
 
 
+class SpyToolRuntime:
+    """Records exactly how the context called §17.6 — the engine owns the
+    workspace, the idempotency-key policy and the binary store, so those are
+    the interesting assertions, not the result."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    async def execute(
+        self,
+        tool: ToolSpec,
+        input: dict[str, Any],
+        *,
+        workspace_id: str,
+        idempotency_key: str | None,
+        limits: ToolLimits,
+        binary_store: BinaryPutter | None = None,
+    ) -> ToolResult:
+        self.calls.append(
+            {
+                "tool": tool,
+                "input": input,
+                "workspace_id": workspace_id,
+                "idempotency_key": idempotency_key,
+                "limits": limits,
+                "binary_store": binary_store,
+            }
+        )
+        return ToolResult(ok=True, output={"echo": input}, error=None, duration_ms=1)
+
+
+def _read_tool(**overrides: Any) -> ToolSpec:
+    return ToolSpec.model_validate({"id": "tool-1", "kind": "native"} | overrides)
+
+
 class FixedResolver:
     async def resolve_profile(
         self, workspace_id: str, name: str | None = None
@@ -232,6 +269,7 @@ def _runtime(
     *,
     agents: Any = None,
     skills: Any = None,
+    tool_runtime: Any = None,
 ) -> tuple[RuntimeContext, InMemoryObjectStore, SpyEvents]:
     registry = PluginRegistry()
     for impl in (StartNode(), AiEchoNode(), AiAgentReaderNode()):
@@ -247,6 +285,7 @@ def _runtime(
         models=FixedResolver(),
         agents=agents,
         skills=skills,
+        tool_runtime=tool_runtime,
     )
     return ctx, store, events
 
@@ -345,4 +384,87 @@ async def test_agent_seams_fail_loudly_when_the_worker_has_none() -> None:
         await exec_ctx.resolve_agent("agent-1")
     with pytest.raises(RuntimeError, match="skill source is not configured"):
         await exec_ctx.skill_versions(["skill-v1"])
+    with pytest.raises(RuntimeError, match="tool runtime is not configured"):
+        await exec_ctx.run_tool(_read_tool(), {})
+
+
+def _tool_context(tool_runtime: Any) -> Any:
+    from tamtree_engine.activities.pipeline import _NodeExecutionContext
+
+    ctx, _, _ = _runtime(AGENT_FLOW, tool_runtime=tool_runtime)
+    return _NodeExecutionContext(
+        run=RUN,
+        node=AGENT_FLOW.nodes[1],
+        inputs={},
+        node_items={},
+        store=ctx.object_store,  # type: ignore[arg-type]
+        tool_runtime=tool_runtime,
+    )
+
+
+async def test_run_tool_executes_a_read_only_spec_through_the_runtime() -> None:
+    """§17.6 for a pipeline step. The engine keeps the choke point, so it — not
+    the node — decides the workspace, the idempotency key and the binary store:
+    the §17.6 contract requires a key only for side-effecting tools, and those
+    never get here, so None is the correct key rather than an omission. The
+    binary store is the context itself, which is how a read tool returning
+    bytes stores refs instead of inline payloads (§6.2)."""
+    runtime = SpyToolRuntime()
+    exec_ctx = _tool_context(runtime)
+
+    result = await exec_ctx.run_tool(_read_tool(), {"query": "kb lookup"})
+
+    assert result.ok is True
+    assert result.output == {"echo": {"query": "kb lookup"}}
+    (call,) = runtime.calls
+    assert call["workspace_id"] == RUN.workspace_id
+    assert call["idempotency_key"] is None
+    assert call["limits"] == ToolLimits()
+    assert call["binary_store"] is exec_ctx
+
+
+async def test_run_tool_refuses_a_side_effecting_spec() -> None:
+    """D2, second line of defence: the node partitions its agent's tools and
+    refuses first, but the context refuses too, so a node that forgets cannot
+    reach the §6.8 approval gate a pipeline step has no seam to park on.
+    Non-retryable — attaching approval to a pipeline step is a config decision,
+    and no number of retries turns it into a different one."""
+    runtime = SpyToolRuntime()
+    exec_ctx = _tool_context(runtime)
+
+    with pytest.raises(ApplicationError, match="needs approval") as caught:
+        await exec_ctx.run_tool(_read_tool(side_effecting=True), {"amount": 120})
+
+    assert caught.value.non_retryable is True
+    assert "use a crew for approval-gated work" in str(caught.value)
+    assert runtime.calls == []  # refused before the runtime is reached
+
+
+async def test_run_tool_omits_binary_store_for_a_legacy_runtime() -> None:
+    """P14 F2: `binary_store` is additive at load time but not at call time, so
+    a third-party runtime still on the 1.0 signature must not be handed it."""
+
+    class LegacyRuntime:
+        def __init__(self) -> None:
+            self.calls: list[dict[str, Any]] = []
+
+        async def execute(
+            self,
+            tool: ToolSpec,
+            input: dict[str, Any],
+            *,
+            workspace_id: str,
+            idempotency_key: str | None,
+            limits: ToolLimits,
+        ) -> ToolResult:
+            self.calls.append({"tool": tool, "input": input})
+            return ToolResult(ok=True, output={}, error=None, duration_ms=0)
+
+    runtime = LegacyRuntime()
+    exec_ctx = _tool_context(runtime)
+
+    result = await exec_ctx.run_tool(_read_tool(), {"query": "x"})
+
+    assert result.ok is True
+    assert len(runtime.calls) == 1
     assert await exec_ctx.skill_versions([]) == []  # nothing asked, nothing needed

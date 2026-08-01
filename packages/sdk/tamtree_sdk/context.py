@@ -13,6 +13,7 @@ import httpx
 from tamtree_sdk.assets import AssetStore
 from tamtree_sdk.items import BinaryRef, Item
 from tamtree_sdk.manifest import NodeManifest
+from tamtree_sdk.tools import ToolResult, ToolSpec
 
 if TYPE_CHECKING:
     from tamtree_sdk.events import RunEvent
@@ -89,6 +90,16 @@ class ExecutionContext(Protocol):
     # has no published version. Workspace-bound by the engine: a node can never
     # name another tenant's agent. A dict (not a typed model) for the same
     # reason `model_profile` is one — the sdk stays free of the AI layer.
+
+    async def run_tool(self, tool: ToolSpec, input: dict[str, Any]) -> ToolResult: ...
+
+    # §17.6: the only path a node executes a tool through. Deliberately the
+    # runtime's *result*, not the runtime itself — the engine keeps the choke
+    # point, so workspace scoping, this run's binary store (§6.2: a tool that
+    # returns bytes stores refs) and the idempotency-key policy are decided in
+    # one place rather than per node. Read-only tools only: a `side_effecting`
+    # spec is refused here, because a pipeline step has no §6.8 approval seam
+    # to park on. Raises when the worker was booted without a tool runtime.
 
     async def skill_versions(self, skill_version_ids: list[str]) -> list[dict[str, Any]]: ...
 

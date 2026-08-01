@@ -41,6 +41,13 @@ from tamtree_sdk.http_client import (
 )
 from tamtree_sdk.ids import uuid7
 from tamtree_sdk.pricing import step_cost_usd
+from tamtree_sdk.tools import (
+    ToolLimits,
+    ToolResult,
+    ToolRuntime,
+    ToolSpec,
+    accepts_binary_store,
+)
 from temporalio import activity
 from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 
@@ -742,6 +749,9 @@ class PipelineActivities:
             # runs on, bound below to this run's workspace.
             agents=self._ctx.agents,
             skills=self._ctx.skills,
+            # §17.6 `ctx.run_tool`: the Agent step's read-only tool loop runs on
+            # the same runtime the crew harness does.
+            tool_runtime=self._ctx.tool_runtime,
             publish=self._run_publisher(inp.run),
             credential_provider=self._credential_provider(),
             # P14 Phase 1: the workspace Asset Library seam (`ctx.assets`).
@@ -1566,6 +1576,7 @@ class _NodeExecutionContext:
         models: ModelResolver | None = None,
         agents: AgentSource | None = None,
         skills: SkillSource | None = None,
+        tool_runtime: ToolRuntime | None = None,
         publish: Callable[["RunEvent"], Awaitable[None]] | None = None,
         credential_provider: CredentialProvider | None = None,
         assets: AssetStore | None = None,
@@ -1586,6 +1597,7 @@ class _NodeExecutionContext:
         self._models = models
         self._agents = agents
         self._skills = skills
+        self._tool_runtime = tool_runtime
         self._publish = publish
         self._credential_provider = credential_provider
         self._assets = assets
@@ -1743,3 +1755,40 @@ class _NodeExecutionContext:
         if self._skills is None:
             raise RuntimeError("skill source is not configured on this worker")
         return await self._skills.resolve_skills(self.workspace_id, list(skill_version_ids))
+
+    async def run_tool(self, tool: ToolSpec, input: dict[str, Any]) -> ToolResult:
+        """§17.6 tool execution for a node, through the same `ToolRuntime` the
+        crew harness's shim runs on — so a tool behaves identically under a
+        crew and under a pipeline Agent step.
+
+        The engine keeps the choke point rather than handing the node the raw
+        runtime: workspace scoping, this run's binary store (§6.2 — a read tool
+        that returns bytes stores refs, never inline payloads) and the
+        idempotency-key policy are decided once, here.
+
+        D2: a side-effecting tool is refused outright. A pipeline step has no
+        §6.8 parking seam, so approval could never be sought — and the §17.6
+        contract only requires an idempotency key for side-effecting tools,
+        which is why passing None below is correct rather than a shortcut. The
+        node partitions its agent's tools and refuses first; this is the second
+        line of defence, and the one that holds if a node forgets."""
+        if tool.side_effecting:
+            raise ApplicationError(
+                f"tool {tool.id} changes things outside this run and needs approval"
+                " — pipeline agent steps run read-only tools; use a crew for"
+                " approval-gated work",
+                non_retryable=True,
+            )
+        if self._tool_runtime is None:
+            raise RuntimeError("tool runtime is not configured on this worker")
+        # P14 F2: `binary_store` is additive at load time but not at call time —
+        # a third-party runtime still on the 1.0 signature would TypeError on it.
+        extra = {"binary_store": self} if accepts_binary_store(type(self._tool_runtime)) else {}
+        return await self._tool_runtime.execute(
+            tool,
+            input,
+            workspace_id=self.workspace_id,
+            idempotency_key=None,
+            limits=ToolLimits(),
+            **extra,
+        )

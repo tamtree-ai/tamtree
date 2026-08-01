@@ -47,8 +47,6 @@ stream -> §17.4 `RunEvent` adapter lands at P4.6.
 """
 
 import base64
-import functools
-import inspect
 import json
 import logging
 import re
@@ -82,7 +80,7 @@ from tamtree_sdk.guardrails import (
 )
 from tamtree_sdk.ids import uuid7
 from tamtree_sdk.items import BinaryRef
-from tamtree_sdk.tools import ToolLimits, ToolRuntime, ToolSpec
+from tamtree_sdk.tools import ToolLimits, ToolRuntime, ToolSpec, accepts_binary_store
 
 from tamtree_ai.embeddings import embed_texts
 from tamtree_ai.events import (
@@ -728,24 +726,6 @@ class _CrewBinaryPutter:
         )
 
 
-@functools.cache
-def _accepts_binary_store(runtime_type: type) -> bool:
-    """Whether a ToolRuntime type's `execute` takes the P14 `binary_store`
-    kwarg (contracts 1.2.0). A `**kwargs` catch-all counts. Falls back to
-    True when the signature can't be read (C-level/builtin), matching the
-    current contract. Cached per type — the shape never changes at runtime."""
-    execute = getattr(runtime_type, "execute", None)
-    if execute is None:
-        return True
-    try:
-        params = inspect.signature(execute).parameters
-    except (ValueError, TypeError):
-        return True
-    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
-        return True
-    return "binary_store" in params
-
-
 def runtime_tool(
     spec: ToolSpec,
     runtime: ToolRuntime,
@@ -777,7 +757,7 @@ def runtime_tool(
         # load time but not at call time — a third-party ToolRuntime still on
         # the 1.0 signature would TypeError on it. Pass it only when the
         # implementer actually accepts it (its bytes just go uncollected).
-        extra = {"binary_store": binary_store} if _accepts_binary_store(type(runtime)) else {}
+        extra = {"binary_store": binary_store} if accepts_binary_store(type(runtime)) else {}
         result = await runtime.execute(
             spec,
             input,

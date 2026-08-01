@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pydantic import BaseModel
 from tamtree_sdk import PluginRegistry
 from tamtree_sdk.assets import AssetStore
+from tamtree_sdk.tools import ToolRuntime
 
 from tamtree_engine.assets import AssetTxFactory
 from tamtree_engine.stores import (
@@ -87,6 +88,10 @@ class RuntimeContext:
     # loudly at run time (in-memory/dev boots have no DB behind them).
     agents: AgentSource | None = None
     skills: SkillSource | None = None
+    # §17.6 tool execution for a node (`ctx.run_tool`) — the same runtime the
+    # crew harness's tool shim runs on, so a tool behaves identically under a
+    # crew and under a pipeline Agent step. None ⇒ `ctx.run_tool` fails loudly.
+    tool_runtime: ToolRuntime | None = None
     plugins: PluginGate | None = None  # §17.8 per-workspace plugin enablement (P5.7)
     # §17.8/H6 the workspace's declarative nodes. None ⇒ registry-only dispatch,
     # which is what the kernel smoke test and the CLI local runner boot with.

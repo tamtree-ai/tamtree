@@ -53,6 +53,7 @@ nav:
       - Triggers: triggers.md
       - Polling triggers: polling-triggers.md
       - Shaping data between steps: shaping-data.md
+      - Stopping to ask a person: approvals.md
       - Watching your workflows run: observability.md
       - Plugins: plugins.md
       - MCP (client & server): mcp.md

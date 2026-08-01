@@ -11076,6 +11076,11 @@
             "title": "Allow Autonomous",
             "type": "boolean"
           },
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
+          },
           "endpoint": {
             "anyOf": [
               {

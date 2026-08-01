@@ -1609,6 +1609,106 @@ async def test_agent_reference_runs_end_to_end() -> None:
     assert "Answer briefly." in str(model.calls[0][0].content)
 
 
+# -- P2.3 (D-K10): an agent's attached knowledge reaches the model -------------
+
+
+class _ChunkReturningRuntime:
+    """ToolRuntime double returning what `KnowledgeSearchRuntime` returns, so
+    the assembly under test is the harness half rather than retrieval itself
+    (the real runtime is exercised against real chunks in the server's
+    `test_knowledge_search.py`). Records the *spec* as well as the input,
+    because the whole point of the attachment is what it carries."""
+
+    def __init__(self) -> None:
+        self.specs: list[Any] = []
+        self.inputs: list[dict[str, Any]] = []
+
+    async def execute(
+        self,
+        tool: Any,
+        input: dict[str, Any],
+        *,
+        workspace_id: str,
+        idempotency_key: str | None,
+        limits: Any,
+        binary_store: Any = None,
+    ) -> Any:
+        from tamtree_sdk.tools import ToolResult
+
+        self.specs.append(tool)
+        self.inputs.append(dict(input))
+        return ToolResult(
+            ok=True,
+            output={
+                "chunks": [{"id": "c1", "text": "Refunds take 5 business days.", "score": 0.9}],
+                "chunk_ids": ["c1"],
+            },
+            error=None,
+            duration_ms=1,
+        )
+
+
+async def test_an_agents_attached_knowledge_becomes_a_tool_it_can_call() -> None:
+    """End to end through the runner: the synthetic attachment
+    `PostgresAgentResolver` now emits for an agent with knowledge bases
+    materializes as a callable tool, executes through the `ToolRuntime` seam
+    like any other, and its answer reaches the model.
+
+    The `config` allowlist has to survive that trip intact — it is enforced at
+    the far end, so a spec that arrived stripped would be an allowlist that
+    silently did nothing."""
+    knowledge_tool = {
+        "id": "knowledge_search",
+        "kind": "native",
+        "side_effecting": False,
+        "entrypoint": "knowledge.search",
+        "config": {
+            "kb_ids": ["kb-1"],
+            "kbs": [{"id": "kb-1", "name": "Support docs", "description": ""}],
+        },
+    }
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="Let me check.",
+                tool_calls=[
+                    {
+                        "name": "knowledge_search",
+                        "args": {"input": {"kb_id": "kb-1", "query": "refund time"}},
+                        "id": "call-kb",
+                    }
+                ],
+            ),
+            AIMessage(content="Refunds take 5 business days."),
+        ]
+    )
+    runtime = _ChunkReturningRuntime()
+    agents = StaticAgents(
+        {
+            "agent-1": {
+                "instructions": (
+                    "Answer from the knowledge base.\n\n"
+                    "You can search these knowledge bases with the knowledge_search tool:"
+                    " Support docs (kb-1)."
+                ),
+                "tools": [knowledge_tool],
+            }
+        }
+    )
+    runner, _ = _runner(model, crew_flow(agent_id="agent-1"), tool_runtime=runtime, agents=agents)
+
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    assert result["kind"] == "final_answer"
+    assert result["answer"] == "Refunds take 5 business days."
+    assert runtime.inputs == [{"kb_id": "kb-1", "query": "refund time"}]
+    assert runtime.specs[0].config["kb_ids"] == ["kb-1"]
+    # The addendum is what tells the model which bases it may name at all.
+    assert "Support docs (kb-1)" in str(model.calls[0][0].content)
+    # Read-only: attaching knowledge must never arm the §6.8 approval gate.
+    assert runtime.specs[0].side_effecting is False
+
+
 # -- P6.4 per-end-user memory -------------------------------------------------
 
 

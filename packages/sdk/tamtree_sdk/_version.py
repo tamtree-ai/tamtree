@@ -142,4 +142,15 @@ from typing import Final
 # `ExecutionContext` ends up carrying two new consumer-side members from two
 # branches — `knowledge()` from here, `run_tool` from 1.13.0 — so that entry's
 # caveat about a hand-rolled context double now covers both.)
-CONTRACTS_VERSION: Final = "1.14.0"
+# 1.15.0 (knowledge-rag P2.3): additive — `ToolSpec.config: dict[str, Any] = {}`,
+# per-attachment configuration a `ToolRuntime` reads at execute time. It exists
+# because attaching knowledge bases to an agent has to *scope* what the managed
+# `knowledge.search` tool may reach, and the per-call `input` cannot carry that:
+# `input` is the model's own argument, so an allowlist living there is an
+# allowlist the model can edit. `config` is the binding rather than the argument,
+# which is the whole of the distinction.
+# Additive in both directions: a spec that omits it gets `{}`, and a runtime that
+# ignores it behaves exactly as it does today — which is deliberately what an
+# empty allowlist means (a directly attached catalog tool still reaches every
+# knowledge base in its workspace). `^1.x` pins load unchanged.
+CONTRACTS_VERSION: Final = "1.15.0"

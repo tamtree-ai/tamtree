@@ -65,6 +65,14 @@ class KnowledgeSearchRuntime:
         if not kb_id or not query:
             return self._fail("kb_id and query are required", start)
 
+        refusal = _allowlist_refusal(tool, kb_id)
+        if refusal is not None:
+            # Before retrieval, not after filtering results: an out-of-list base
+            # must not be read at all, and a refusal that arrived after the
+            # search would already have cost the embedding call it was meant to
+            # prevent.
+            return self._fail(refusal, start)
+
         try:
             result = await self._retrieval.search(
                 workspace_id,
@@ -98,6 +106,37 @@ class KnowledgeSearchRuntime:
 
     def _fail(self, message: str, start: float) -> ToolResult:
         return ToolResult(ok=False, output=None, error=message, duration_ms=_elapsed_ms(start))
+
+
+def _allowlist_refusal(tool: ToolSpec, kb_id: str) -> str | None:
+    """`None` when this attachment may search `kb_id` (P2.3, D-K10).
+
+    The allowlist arrives in `ToolSpec.config["kb_ids"]`, which the agent
+    resolver fills from the bases attached to the agent. **Absence means no
+    restriction** — a tool attached directly from the catalog has always been
+    able to search any base in its workspace, and P2.3 is not the place to
+    silently take that away. So this narrows the new path and leaves the old one
+    exactly as it was.
+
+    Note what this is *not*: it is not tenant isolation. The service scopes every
+    query by workspace regardless (BC3), so the worst an empty allowlist permits
+    is searching another base the same workspace owns. This is the author's
+    intent — these bases, not those — enforced where the model cannot argue with
+    it."""
+    allowed = tool.config.get("kb_ids")
+    if not isinstance(allowed, list) or not allowed:
+        return None
+    if kb_id in {str(entry) for entry in allowed}:
+        return None
+    # Names, not ids: the model chose an id, so repeating ids back tells it
+    # nothing, while the names are what it can match against the question.
+    names = [
+        str(base.get("name"))
+        for base in tool.config.get("kbs", [])
+        if isinstance(base, dict) and base.get("name")
+    ]
+    known = f" You can search: {', '.join(names)}." if names else ""
+    return f"This agent doesn't have access to that knowledge base.{known}"
 
 
 def _maybe_number(value: object) -> int | None:

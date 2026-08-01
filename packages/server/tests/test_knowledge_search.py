@@ -288,3 +288,77 @@ async def test_metadata_filters_kb_default_and_per_call_override(
     )
     assert override.ok and override.output is not None
     assert len(override.output["chunks"]) == 2
+
+
+# -- P2.3 (D-K10): the per-attachment knowledge-base allowlist -----------------
+
+
+async def test_allowlist_permits_a_listed_base(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    ws, kb = await _seed_and_ingest(admin_engine, engine_role_engine, registry)
+    runtime = _runtime(engine_role_engine, registry)
+    spec = ToolSpec(
+        id="knowledge_search",
+        kind="native",
+        entrypoint=ENTRYPOINT,
+        config={"kb_ids": [kb], "kbs": [{"id": kb, "name": "KB", "description": ""}]},
+    )
+    result = await runtime.execute(
+        spec,
+        {"kb_id": kb, "query": "banana"},
+        workspace_id=ws,
+        idempotency_key=None,
+        limits=_LIMITS,
+    )
+    assert result.ok, result.error
+    assert result.output is not None and result.output["chunks"]
+
+
+async def test_allowlist_refuses_an_unlisted_base_before_retrieving(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """A base outside the attachment is refused by name, not by leaking whether
+    it exists — and refused *before* the search, so the embedding call the
+    refusal exists to prevent never happens."""
+    ws, kb = await _seed_and_ingest(admin_engine, engine_role_engine, registry)
+    runtime = _runtime(engine_role_engine, registry)
+    spec = ToolSpec(
+        id="knowledge_search",
+        kind="native",
+        entrypoint=ENTRYPOINT,
+        config={
+            "kb_ids": [str(uuid.uuid4())],
+            "kbs": [{"id": str(uuid.uuid4()), "name": "Support docs", "description": ""}],
+        },
+    )
+    result = await runtime.execute(
+        spec,
+        {"kb_id": kb, "query": "banana"},
+        workspace_id=ws,
+        idempotency_key=None,
+        limits=_LIMITS,
+    )
+    assert not result.ok
+    assert result.error is not None
+    assert "doesn't have access to that knowledge base" in result.error
+    assert "Support docs" in result.error  # what it *can* search
+
+
+async def test_no_allowlist_keeps_the_pre_p23_behaviour(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """A tool attached straight from the catalog carries no `config`, and has
+    always been able to search any base in its workspace. P2.3 narrows the new
+    path without quietly narrowing that one."""
+    ws, kb = await _seed_and_ingest(admin_engine, engine_role_engine, registry)
+    runtime = _runtime(engine_role_engine, registry)
+    result = await runtime.execute(
+        _SPEC,  # no config at all
+        {"kb_id": kb, "query": "banana"},
+        workspace_id=ws,
+        idempotency_key=None,
+        limits=_LIMITS,
+    )
+    assert result.ok, result.error
+    assert result.output is not None and result.output["chunks"]

@@ -19,6 +19,7 @@ from tamtree_nodes.connectors.launch import (
     SlackPostMessageNode,
     TelegramSendMessageNode,
 )
+from tamtree_nodes.data import AggregateNode, SortNode, SplitOutNode
 from tamtree_nodes.http import HttpRequestNode
 from tamtree_nodes.media import MediaNode
 from tamtree_nodes.triggers import PollTriggerNode
@@ -49,6 +50,9 @@ UtilityNode = (
     | SwitchNode
     | MergeNode
     | FilterNode
+    | AggregateNode
+    | SortNode
+    | SplitOutNode
     | WaitNode
     | CrewNode
     | SubworkflowNode
@@ -85,6 +89,9 @@ UTILITY_NODES: list[Any] = [
     SwitchNode(),
     MergeNode(),
     FilterNode(),
+    AggregateNode(),
+    SortNode(),
+    SplitOutNode(),
     WaitNode(),
     CrewNode(),
     SubworkflowNode(),
@@ -105,6 +112,7 @@ UTILITY_NODES: list[Any] = [
 __all__ = [
     "CONNECTOR_NODES",
     "UTILITY_NODES",
+    "AggregateNode",
     "CodeNode",
     "CrewNode",
     "ErrorTriggerNode",
@@ -121,6 +129,8 @@ __all__ = [
     "SaveAssetNode",
     "ScheduleTriggerNode",
     "SetNode",
+    "SortNode",
+    "SplitOutNode",
     "SubprocessToolRuntime",
     "SubworkflowNode",
     "SubworkflowTriggerNode",

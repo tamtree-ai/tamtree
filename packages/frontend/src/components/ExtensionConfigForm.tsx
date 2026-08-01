@@ -195,7 +195,7 @@ export function ExtensionConfigForm({ extension, value, onChange, readOnlyProbe 
       </div>
 
       {manifest.params
-        .filter((field) => isFieldVisible(field, value.config))
+        .filter((field) => isFieldVisible(field, value.config, manifest.params))
         .map((field) => (
           <div key={field.name} className="flex flex-col gap-1.5">
             <Label>

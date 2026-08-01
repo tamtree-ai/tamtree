@@ -283,8 +283,9 @@ async def delete_credential(
                 409,
                 "conflict",
                 f"{len(names)} MCP server{'' if len(names) == 1 else 's'} "
-                f"use this credential ({', '.join(names)}) and would lose "
-                "access. Rotate the key instead, or delete with force=true.",
+                f"{'uses' if len(names) == 1 else 'use'} this credential "
+                f"({', '.join(names)}) and would lose access. "
+                "Rotate the key instead, or delete with force=true.",
             )
     try:
         await provider.delete(ctx.workspace_id, credential_id)

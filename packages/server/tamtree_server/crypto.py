@@ -101,6 +101,16 @@ def resolve_previous_root_key(settings: Settings) -> bytes | None:
     return sha256(key.encode()).digest()
 
 
+def _wrong_root_key_message(workspace_id: str) -> str:
+    """The workspace has DEKs on record that will not unwrap. Recoverable, and
+    the message says how: `rotate-root` re-wraps them given the old key."""
+    return (
+        f"the encryption key for workspace {workspace_id} cannot be unwrapped with the current"
+        " TAMTREE_ROOT_KEY -- run `tamtree keys rotate-root` with TAMTREE_ROOT_KEY_PREVIOUS set"
+        " to the previous key, or re-enter this workspace's credentials"
+    )
+
+
 def credential_aad(workspace_id: str, credential_id: str) -> bytes:
     """SEC-B1 associated data for a `credentials.data_enc` blob: binds the
     ciphertext to its `{workspace_id}:{credential_id}` row, so a blob lifted into
@@ -145,7 +155,6 @@ class EnvelopeCrypto:
             raise ValueError("previous root key must be 32 bytes (use resolve_previous_root_key)")
         self._root_key = root_key
         self._previous_root_key = previous_root_key
-        self._deks: dict[str, bytes] = {}
 
     @staticmethod
     def _opens(key: bytes, wrapped: bytes) -> bool:
@@ -167,15 +176,24 @@ class EnvelopeCrypto:
                 return _open(self._previous_root_key, wrapped)
             raise
 
-    def invalidate(self, workspace_id: str) -> None:
-        """Drop the cached sealing DEK (after a `rotate-dek` mints a new one)."""
-        self._deks.pop(workspace_id, None)
-
     async def _dek(self, conn: AsyncConnection, workspace_id: str) -> bytes:
-        """Return the newest active DEK for sealing new payloads."""
-        dek = self._deks.get(workspace_id)
-        if dek is not None:
-            return dek
+        """Return the newest active DEK for sealing new payloads, minting the
+        workspace's first one if it has none.
+
+        Deliberately uncached, and the reason is a data-loss bug this had:
+        an in-process ``{workspace_id: dek}`` cache was populated here, at the
+        point of *minting*, before the surrounding transaction committed. Any
+        rollback afterwards -- and the pre-fix `decrypt` reached this branch and
+        then raised, so a single failed read did it -- left the process holding a
+        DEK that exists nowhere else. Every credential it sealed from then on
+        went to disk under a key that vanished at restart, leaving exactly the
+        state this was found in: `credentials` rows with a valid AEAD blob and an
+        empty `workspace_keys` table, permanently unreadable.
+
+        Caching committed state would be safe, but only worth it for a single
+        indexed lookup on a user-driven write path -- and it also went stale
+        across processes, since `rotate-dek` in the CLI could not invalidate the
+        running api's and worker's copies."""
         select = text(
             "SELECT dek_wrapped FROM workspace_keys"
             " WHERE workspace_id = :ws AND active"
@@ -203,24 +221,21 @@ class EnvelopeCrypto:
             # The stored DEK predates the current root key. Note this blocks
             # *sealing* too, so a workspace in this state cannot even save a new
             # credential -- `_dek` only mints a row when none exists, and one
-            # does. `tamtree keys rotate-root` with TAMTREE_ROOT_KEY_PREVIOUS is
-            # the recovery; without the old key the DEK is unrecoverable.
-            raise CredentialDecryptionError(
-                f"the encryption key for workspace {workspace_id} cannot be unwrapped with the"
-                " current TAMTREE_ROOT_KEY -- run `tamtree keys rotate-root` with"
-                " TAMTREE_ROOT_KEY_PREVIOUS set to the previous key, or re-enter this"
-                " workspace's credentials"
-            ) from error
-        self._deks[workspace_id] = dek
+            # does.
+            raise CredentialDecryptionError(_wrong_root_key_message(workspace_id)) from error
         return dek
 
-    async def _stored_deks(self, conn: AsyncConnection, workspace_id: str) -> list[bytes]:
-        """Every stored workspace DEK that unwraps under the key(s) this process
-        holds, newest first — decrypt tries each until one opens.
+    async def _stored_deks(
+        self, conn: AsyncConnection, workspace_id: str
+    ) -> tuple[list[bytes], int]:
+        """The workspace's stored DEKs that unwrap under the key(s) this process
+        holds (newest first — decrypt tries each until one opens), and how many
+        rows there were.
 
-        Empty is meaningful, and is why this is split out of `_all_deks`: it says
-        no key on record can open anything this workspace sealed, which is a
-        different failure from a blob that simply does not match (SEC-B1 AAD)."""
+        The count is what separates the two ways of having no usable key, which
+        have opposite answers: rows that will not unwrap mean the root key
+        changed and a `rotate-root` recovers them, while no rows at all mean the
+        key itself is gone and only re-entering the secret helps."""
         select = text(
             "SELECT dek_wrapped FROM workspace_keys"
             " WHERE workspace_id = :ws"
@@ -233,12 +248,7 @@ class EnvelopeCrypto:
                 deks.append(self._unwrap_dek(bytes(row.dek_wrapped)))
             except (ValueError, InvalidTag):
                 continue
-        return deks
-
-    async def _all_deks(self, conn: AsyncConnection, workspace_id: str) -> list[bytes]:
-        """`_stored_deks`, falling back to `_dek` (which mints one when the
-        workspace has no row at all) so a caller always has something to try."""
-        return await self._stored_deks(conn, workspace_id) or [await self._dek(conn, workspace_id)]
+        return deks, len(rows)
 
     async def encrypt(
         self,
@@ -261,9 +271,13 @@ class EnvelopeCrypto:
         *,
         aad: bytes | None = None,
     ) -> str:
-        stored = await self._stored_deks(conn, workspace_id)
+        # A read never mints a key. It used to fall back to `_dek` when no stored
+        # DEK opened, which could only ever produce a brand-new key that by
+        # definition decrypts nothing -- while leaving an uncommitted row behind
+        # when this then raised. Reading is not a reason to create key material.
+        stored, row_count = await self._stored_deks(conn, workspace_id)
         last_error: Exception | None = None
-        for dek in stored or [await self._dek(conn, workspace_id)]:
+        for dek in stored:
             try:
                 return _open(dek, bytes(blob), aad).decode()
             except (InvalidTag, ValueError) as error:
@@ -276,9 +290,12 @@ class EnvelopeCrypto:
             # `InvalidTag` intact, which is what the SEC-B1 suite asserts on.
             assert last_error is not None  # the loop ran at least once
             raise last_error
-        # No stored key opens anything here: the DEK that sealed this is gone
-        # from `workspace_keys`. Unlike the `_dek` case there is no rotation that
-        # recovers it, so the only honest instruction is to re-enter the secret.
+        if row_count:
+            # Keys on record, none of them openable: the root key moved.
+            raise CredentialDecryptionError(_wrong_root_key_message(workspace_id)) from last_error
+        # Not one key on record. The DEK that sealed this is gone, and unlike a
+        # root-key change no rotation brings it back, so the only honest
+        # instruction is to re-enter the secret.
         raise CredentialDecryptionError(
             "this credential cannot be decrypted: it was encrypted under a key this instance no"
             " longer has. Re-enter the secret to store it under the current key."
@@ -335,7 +352,6 @@ class EnvelopeCrypto:
                         {"dek": _seal(self._root_key, dek), "id": row.id},
                     )
                     rewrapped += 1
-        self._deks.clear()
         return rewrapped
 
     async def rotate_dek(self, engine: AsyncEngine, workspace_id: str) -> int:
@@ -374,7 +390,9 @@ class EnvelopeCrypto:
                 ),
                 {"ws": workspace_id, "dek": _seal(self._root_key, new_dek), "version": version},
             )
-        self.invalidate(workspace_id)
+        # No cache to invalidate: every reader re-reads `workspace_keys`, so the
+        # new active DEK is live for the api and worker the moment this commits,
+        # not just for whichever process ran the rotation.
         return await self._reencrypt_credentials(engine, workspace_id, new_dek)
 
     async def _reencrypt_credentials(

@@ -153,7 +153,7 @@ async def test_a_mismatched_blob_still_raises_invalid_tag(app_engine: AsyncEngin
 
 
 async def test_the_api_answers_409_not_500(
-    api: tuple[httpx.AsyncClient, str], app_engine: AsyncEngine, app_crypto: EnvelopeCrypto
+    api: tuple[httpx.AsyncClient, str], app_engine: AsyncEngine
 ) -> None:
     client, workspace_id = api
     payload: dict[str, Any] = {
@@ -164,8 +164,8 @@ async def test_the_api_answers_409_not_500(
     created = await client.post("/api/credentials", json=payload, headers=CSRF)
     assert created.status_code == 201, created.text
 
-    # Strand it exactly as the ephemeral-key restart did: the row goes, and the
-    # in-process DEK cache goes with it (a restart has neither).
+    # Strand it exactly as the ephemeral-key restart did. Nothing to invalidate:
+    # the DEK is not cached, so the running app sees the loss immediately.
     async with app_engine.begin() as conn:
         # `workspace_keys` is RLS-scoped; without this the delete matches nothing.
         await conn.execute(
@@ -174,7 +174,6 @@ async def test_the_api_answers_409_not_500(
         await conn.execute(
             text("DELETE FROM workspace_keys WHERE workspace_id = :ws"), {"ws": workspace_id}
         )
-    app_crypto.invalidate(workspace_id)
 
     response = await client.post(f"/api/credentials/{created.json()['id']}/test", headers=CSRF)
 

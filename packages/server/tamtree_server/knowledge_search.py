@@ -1,11 +1,22 @@
-"""P6.2 managed `knowledge.search` tool (§17.6 ToolRuntime path).
+"""P6.2 knowledge retrieval — one search, two callers.
 
-A native tool agents call as `knowledge.search(kb_id, query, k, mode, threshold,
-filters)`: it reads the KB's embedding profile + retriever config (mode, default
-top-k, score floor, metadata filters), embeds the query (dense/hybrid), and
-searches through the workspace's `VectorStoreAdapter`. Retrieved chunk ids
-travel back in the result so the step record can capture them for the P7.1
-groundedness guardrail.
+`PgRetriever` is the search itself: it reads the KB's embedding profile +
+retriever config (mode, default top-k, score floor, metadata filters), embeds
+the query (dense/hybrid), searches through the workspace's `VectorStoreAdapter`
+and returns ranked chunks as plain dicts.
+
+Two things call it, and they must never diverge:
+
+- `KnowledgeSearchRuntime`, the managed `knowledge.search` native tool an agent
+  calls (§17.6 ToolRuntime path). It adds argument coercion and folds failures
+  into a `ToolResult` rather than raising, because a tool error is something an
+  agent reads and retries.
+- The engine's `ctx.knowledge_search` (§17.3), through the `Retriever` seam, for
+  pipeline nodes — `tamtree.retrieve`. It wants the exception.
+
+Retrieved chunk ids travel back in the tool result so the step record can
+capture them for the P7.1 groundedness guardrail; the node emits its own
+`chunk_ids` for the same reason.
 
 Retriever config (P6.7) is a KB default that each call may override:
 
@@ -13,8 +24,10 @@ Retriever config (P6.7) is a KB default that each call may override:
 - `mode` — `hybrid | dense | keyword`; falls back to the KB's `retriever_mode`.
 - `filters` — metadata equality map; **merged over** the KB's default filters
   (per-call keys win) and passed to the adapter's candidate query.
-- `threshold` — a minimum score; falls back to the KB's `retriever_min_score`.
-  Applied as a post-filter on the returned score (mode-dependent scale).
+- `min_score` — a minimum score; falls back to the KB's `retriever_min_score`.
+  Applied as a post-filter on the returned score (mode-dependent scale). The
+  tool spells this argument `threshold`, which is the name agents already call
+  it by; the seam spells it `min_score`, after the column.
 """
 
 import time
@@ -27,19 +40,24 @@ from tamtree_sdk import PluginRegistry
 from tamtree_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
 from tamtree_sdk.vectorstore import ScoredChunk, VectorStoreAdapter
 
-from tamtree_server.vectorstores import UnknownVectorStoreError, resolve_adapter
+from tamtree_server.vectorstores import resolve_adapter
 
-__all__ = ["KnowledgeSearchRuntime"]
+__all__ = ["KnowledgeBaseNotFoundError", "KnowledgeSearchRuntime", "PgRetriever"]
 
 ENTRYPOINT = "knowledge.search"
 _MIN_K = 1
 _MAX_K = 50
 
 
-class KnowledgeSearchRuntime:
-    """`ToolRuntime` for the managed knowledge.search native tool."""
+class KnowledgeBaseNotFoundError(LookupError):
+    """No such knowledge base in this workspace. A `LookupError` because that
+    is what it is — the caller decides whether it is a tool error an agent
+    retries or a step failure an author fixes."""
 
-    name = ENTRYPOINT
+
+class PgRetriever:
+    """P6.2 `Retriever` (`tamtree_engine.stores`): the read side of a knowledge
+    base, workspace-scoped by RLS on every query."""
 
     def __init__(
         self, *, engine: AsyncEngine, registry: PluginRegistry, models: ModelResolver
@@ -48,28 +66,20 @@ class KnowledgeSearchRuntime:
         self._registry = registry
         self._models = models
 
-    def _adapter(self, vector_store: str) -> VectorStoreAdapter:
-        """Resolve the KB's configured vector store (§17.5). An unregistered
-        store is surfaced by the caller as a tool-level failure, not a crash."""
-        return resolve_adapter(self._registry, vector_store)
-
-    async def execute(
+    async def search(
         self,
-        tool: ToolSpec,
-        input: dict[str, Any],
-        *,
         workspace_id: str,
-        idempotency_key: str | None,
-        limits: ToolLimits,
-        binary_store: BinaryPutter | None = None,
-    ) -> ToolResult:
-        start = time.monotonic()
-        kb_id = str(input.get("kb_id") or input.get("kb") or "")
-        query = str(input.get("query") or "")
-        if not kb_id or not query:
-            return self._fail("kb_id and query are required", start)
-        requested_mode = str(input.get("mode") or "")
-
+        kb_id: str,
+        query: str,
+        *,
+        k: int | None = None,
+        mode: str | None = None,
+        min_score: float | None = None,
+        filters: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Ranked chunks for one query. Every override is optional: None means
+        "use the knowledge base's own setting", except `filters`, which merges
+        over the KB's rather than replacing them."""
         async with self._engine.begin() as conn:
             await conn.execute(
                 text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
@@ -85,50 +95,44 @@ class KnowledgeSearchRuntime:
                 )
             ).first()
         if row is None:
-            return self._fail(f"knowledge base {kb_id!r} not found", start)
-        mode = requested_mode or str(row.retriever_mode)
+            raise KnowledgeBaseNotFoundError(f"knowledge base {kb_id!r} not found")
+
+        effective_mode = mode or str(row.retriever_mode)
         # Per-call k falls back to the KB default, then clamps to [1, 50].
-        k = _as_k(input.get("k"), row.retriever_top_k)
+        effective_k = _as_k(k, row.retriever_top_k)
         # Per-call filters merge over the KB defaults (call keys win).
-        filters = {**_as_filters(row.retriever_filters), **_as_filters(input.get("filters"))}
-        threshold = _as_threshold(input.get("threshold"), row.retriever_min_score)
+        effective_filters = {**_as_filters(row.retriever_filters), **_as_filters(filters)}
+        threshold = _as_threshold(min_score, row.retriever_min_score)
 
-        try:
-            adapter = self._adapter(str(row.vector_store))
-        except UnknownVectorStoreError as error:
-            return self._fail(str(error), start)
-        try:
-            scored = await self._search(
-                adapter,
-                workspace_id,
-                kb_id,
-                query,
-                k,
-                mode,
-                str(row.embed_profile or ""),
-                filters or None,
-            )
-        except Exception as error:  # surface as a tool error, not a crash
-            return self._fail(str(error), start)
-
+        adapter = self._adapter(str(row.vector_store))
+        scored = await self._search(
+            adapter,
+            workspace_id,
+            kb_id,
+            query,
+            effective_k,
+            effective_mode,
+            str(row.embed_profile or ""),
+            effective_filters or None,
+        )
         if threshold is not None:
             scored = [s for s in scored if s.score >= threshold]
-
-        chunks = [
+        return [
             {
                 "id": s.chunk.id,
                 "text": s.chunk.text,
                 "score": s.score,
                 "document_id": s.chunk.document_id,
                 "ord": s.chunk.ord,
+                "metadata": dict(s.chunk.metadata),
             }
             for s in scored
         ]
-        output: dict[str, Any] = {
-            "chunks": chunks,
-            "chunk_ids": [c["id"] for c in chunks],  # per-step capture (P7.1 groundedness)
-        }
-        return ToolResult(ok=True, output=output, error=None, duration_ms=_elapsed_ms(start))
+
+    def _adapter(self, vector_store: str) -> VectorStoreAdapter:
+        """Resolve the KB's configured vector store (§17.5). An unregistered
+        store is surfaced by the caller as a tool-level failure, not a crash."""
+        return resolve_adapter(self._registry, vector_store)
 
     async def _search(
         self,
@@ -157,6 +161,59 @@ class KnowledgeSearchRuntime:
         batch = await embed_texts(profile, [query])
         return batch.vectors[0]
 
+
+class KnowledgeSearchRuntime:
+    """`ToolRuntime` for the managed knowledge.search native tool."""
+
+    name = ENTRYPOINT
+
+    def __init__(
+        self, *, engine: AsyncEngine, registry: PluginRegistry, models: ModelResolver
+    ) -> None:
+        self._retriever = PgRetriever(engine=engine, registry=registry, models=models)
+
+    async def execute(
+        self,
+        tool: ToolSpec,
+        input: dict[str, Any],
+        *,
+        workspace_id: str,
+        idempotency_key: str | None,
+        limits: ToolLimits,
+        binary_store: BinaryPutter | None = None,
+    ) -> ToolResult:
+        start = time.monotonic()
+        kb_id = str(input.get("kb_id") or input.get("kb") or "")
+        query = str(input.get("query") or "")
+        if not kb_id or not query:
+            return self._fail("kb_id and query are required", start)
+
+        try:
+            chunks = await self._retriever.search(
+                workspace_id,
+                kb_id,
+                query,
+                # The tool's arguments arrive from a model, so they are coerced
+                # rather than trusted: a non-numeric `k` falls back to the KB
+                # default instead of failing the search.
+                k=_as_optional_k(input.get("k")),
+                mode=str(input.get("mode") or "") or None,
+                min_score=_as_optional_float(input.get("threshold")),
+                filters=_as_filters(input.get("filters")) or None,
+            )
+        except Exception as error:
+            # Every failure is a tool error an agent reads and retries, never a
+            # crash: a missing KB (`KnowledgeBaseNotFoundError`), an
+            # unregistered vector store (`UnknownVectorStoreError`), a dead
+            # embedding profile, or the adapter itself.
+            return self._fail(str(error), start)
+
+        output: dict[str, Any] = {
+            "chunks": chunks,
+            "chunk_ids": [c["id"] for c in chunks],  # per-step capture (P7.1 groundedness)
+        }
+        return ToolResult(ok=True, output=output, error=None, duration_ms=_elapsed_ms(start))
+
     def _fail(self, message: str, start: float) -> ToolResult:
         return ToolResult(ok=False, output=None, error=message, duration_ms=_elapsed_ms(start))
 
@@ -174,6 +231,18 @@ def _as_k(call_value: object, kb_default: object) -> int:
     return _MIN_K
 
 
+def _as_optional_k(value: object) -> int | None:
+    """A tool-supplied `k` as an int, or None to mean "the KB's default". The
+    clamp still happens in `_as_k`; this only decides whether an override was
+    given at all."""
+    if isinstance(value, (int, float, str)) and not isinstance(value, bool):
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
 def _as_filters(value: object) -> dict[str, Any]:
     """A metadata-filter map, defensively coerced. A non-dict (or a jsonb column
     that arrived as a str) yields an empty filter rather than a crash — the tool
@@ -183,8 +252,14 @@ def _as_filters(value: object) -> dict[str, Any]:
     return {}
 
 
+def _as_optional_float(value: object) -> float | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    return None
+
+
 def _as_threshold(call_value: object, kb_value: object) -> float | None:
-    """The effective score floor: the per-call `threshold` if given, else the
+    """The effective score floor: the per-call `min_score` if given, else the
     KB's `retriever_min_score`, else None (no floor). A non-numeric value is
     ignored rather than failing the search."""
     for candidate in (call_value, kb_value):

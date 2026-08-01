@@ -15,7 +15,12 @@ from tamtree_sdk import PluginRegistry
 from tamtree_sdk.tools import ToolLimits, ToolSpec
 from tamtree_sdk.vectorstore import Chunk
 from tamtree_server.knowledge_ingest import PostgresKbStore, ServerIngestor
-from tamtree_server.knowledge_search import ENTRYPOINT, KnowledgeSearchRuntime
+from tamtree_server.knowledge_search import (
+    ENTRYPOINT,
+    KnowledgeBaseNotFoundError,
+    KnowledgeSearchRuntime,
+    PgRetriever,
+)
 from tamtree_server.pgvector_adapter import PgVectorAdapter
 from tamtree_server.pgvector_adapter import configure as configure_pgvector
 
@@ -288,3 +293,65 @@ async def test_metadata_filters_kb_default_and_per_call_override(
     )
     assert override.ok and override.output is not None
     assert len(override.output["chunks"]) == 2
+
+
+async def test_the_node_seam_and_the_agent_tool_return_identical_chunks(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """Phase 3 DoD. `ctx.knowledge_search` (a pipeline node) and the managed
+    `knowledge.search` tool (an agent) are the same search — literally the same
+    `PgRetriever.search` call — so a `Retrieve` node and an agent holding the
+    tool can never see one knowledge base differently. Pinned because the two
+    used to be one implementation and one copy of it, which is exactly how
+    retrieval quietly diverges.
+
+    The `Retrieve` node depends on `id` being here: it emits `chunk_ids`, which
+    is what the async groundedness judge harvests from a step's output.
+    """
+    ws, kb = await _seed_and_ingest(admin_engine, engine_role_engine, registry)
+    retriever = PgRetriever(engine=engine_role_engine, registry=registry, models=FakeModels())
+    runtime = _runtime(engine_role_engine, registry)
+
+    from_node = await retriever.search(ws, kb, "banana", k=3)
+    tool = await runtime.execute(
+        _SPEC,
+        {"kb_id": kb, "query": "banana", "k": 3},
+        workspace_id=ws,
+        idempotency_key=None,
+        limits=_LIMITS,
+    )
+
+    assert tool.ok, tool.error
+    assert tool.output is not None
+    assert from_node, "the seeded KB must retrieve the banana chunk"
+    assert from_node == tool.output["chunks"]
+    assert set(from_node[0]) == {"id", "text", "score", "document_id", "ord", "metadata"}
+    assert tool.output["chunk_ids"] == [chunk["id"] for chunk in from_node]
+
+
+async def test_the_node_seam_raises_for_a_kb_that_does_not_resolve(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """The two callers differ in exactly one place, deliberately: the tool folds
+    a failure into a `ToolResult` an agent reads and retries, while the seam
+    raises so the step fails and the author sees it."""
+    ws, _ = await _seed_and_ingest(admin_engine, engine_role_engine, registry)
+    retriever = PgRetriever(engine=engine_role_engine, registry=registry, models=FakeModels())
+
+    with pytest.raises(KnowledgeBaseNotFoundError, match="not found"):
+        await retriever.search(ws, str(uuid.uuid4()), "banana")
+
+
+async def test_per_call_overrides_fall_back_to_the_kb_settings(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """None means "use the knowledge base's setting" on the seam, which is what
+    lets `Retrieve` expose 0 / "" in the editor as "leave it to the KB"."""
+    ws, kb = await _seed_labeled_kb(admin_engine, engine_role_engine, top_k=2)
+    retriever = PgRetriever(engine=engine_role_engine, registry=registry, models=FakeModels())
+
+    kb_default = await retriever.search(ws, kb, "annual")
+    assert len(kb_default) == 2  # the KB's retriever_top_k, not a seam default
+
+    assert len(await retriever.search(ws, kb, "annual", k=1)) == 1
+    assert await retriever.search(ws, kb, "annual", min_score=999.0) == []

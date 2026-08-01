@@ -206,6 +206,54 @@ describe('ToolsPage', () => {
     expect(await screen.findByText('Connect an MCP server')).toBeTruthy();
   });
 
+  it('transitions from the onboarding empty state to a populated grid after a first connect, without a reload', async () => {
+    // Mutable so the mock server "creates" a real row the next GET picks up —
+    // this is what proves the transition is driven by query invalidation, not
+    // a hardcoded fixture.
+    let servers: McpServer[] = [];
+    const json = (body: unknown, status = 200) =>
+      Promise.resolve(
+        new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }),
+      );
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('/api/auth/me')) {
+        return json({ id: 'u1', email: 'a@b.c', name: 'A', workspace_id: 'w', workspace_name: 'W', role: 'admin' });
+      }
+      if (url.includes('/api/mcp-servers/rollup')) {
+        return json(rollup(servers.map((s) => rollupItem({ server_id: s.id, tool_count: s.tool_count }))));
+      }
+      if (url.endsWith('/api/mcp-servers') && init?.method === 'POST') {
+        servers = [server({ id: 'new', name: 'New server', tool_count: 0 })];
+        return json(servers[0], 201);
+      }
+      if (url.match(/\/api\/mcp-servers\/[^/]+\/sync$/) && init?.method === 'POST') {
+        servers = [{ ...servers[0], tool_count: 2 }];
+        return json({ created: 2, updated: 0, pending_review: 0, total: 2 });
+      }
+      if (url.endsWith('/api/mcp-servers')) return json({ items: servers });
+      if (url.includes('/api/tools')) return json({ items: [] });
+      return json({ items: [] });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    mount();
+    await screen.findByText('No MCP servers yet.');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Connect MCP server' }));
+    await screen.findByText('Connect an MCP server');
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'New server' } });
+    fireEvent.change(screen.getByLabelText('Server URL'), {
+      target: { value: 'https://mcp.example.com/mcp' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Connect & sync' }));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Done' }));
+
+    expect(screen.queryByText('No MCP servers yet.')).toBeNull();
+    expect(await screen.findByText('New server')).toBeTruthy();
+  });
+
   it('shows skeleton cards while the server list is still loading, never a zeroed strip', async () => {
     let resolveServers!: (response: Response) => void;
     const pending = new Promise<Response>((resolve) => {

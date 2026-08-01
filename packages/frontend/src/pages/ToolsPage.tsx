@@ -939,7 +939,7 @@ export function ToolsPage() {
         isOpen={connecting}
         onClose={() => setConnecting(false)}
         onConnected={() => {
-          void queryClient.invalidateQueries({ queryKey: ['mcp-servers-rollup'] });
+          invalidate();
         }}
       />
 

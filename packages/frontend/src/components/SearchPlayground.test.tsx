@@ -30,6 +30,7 @@ const kb = (overrides: Partial<KnowledgeBase> = {}): KnowledgeBase => ({
   embed_dim: 8,
   chunk_target_tokens: 800,
   chunk_overlap_pct: 15,
+  chunk_strategy: 'auto',
   retriever_mode: 'hybrid',
   retriever_top_k: 5,
   retriever_min_score: null,

@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
+from tamtree_nodes.chunking import STRATEGIES
 from tamtree_sdk.ids import uuid7
 from tamtree_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, DISTANCE_METRICS
 
@@ -40,6 +41,9 @@ _log = logging.getLogger(__name__)
 # Built from the SDK's own list so the API surface cannot drift from the
 # contract adapters implement — and so adding a metric is one edit, not three.
 _METRIC_PATTERN = f"^({'|'.join(DISTANCE_METRICS)})$"
+# P3.1 (D-K3). Sourced from the chunker rather than restated, so the DTO,
+# the module and migration 0070's CHECK cannot drift apart.
+_STRATEGY_PATTERN = f"^({'|'.join(STRATEGIES)})$"
 
 
 def _validate_store(deps: V1Deps, name: str) -> None:
@@ -128,6 +132,7 @@ class KbCreate(BaseModel):
     embed_profile: str = ""
     chunk_target_tokens: int = Field(default=800, ge=64, le=4000)
     chunk_overlap_pct: int = Field(default=15, ge=0, le=50)
+    chunk_strategy: str = Field(default="auto", pattern=_STRATEGY_PATTERN)
     retriever_mode: str = Field(default="hybrid", pattern="^(hybrid|dense|keyword)$")
     retriever_top_k: int = Field(default=5, ge=1, le=50)
     retriever_min_score: float | None = Field(default=None, ge=0)
@@ -145,6 +150,7 @@ class KbUpdate(BaseModel):
     embed_profile: str | None = None
     chunk_target_tokens: int | None = Field(default=None, ge=64, le=4000)
     chunk_overlap_pct: int | None = Field(default=None, ge=0, le=50)
+    chunk_strategy: str | None = Field(default=None, pattern=_STRATEGY_PATTERN)
     retriever_mode: str | None = Field(default=None, pattern="^(hybrid|dense|keyword)$")
     retriever_top_k: int | None = Field(default=None, ge=1, le=50)
     retriever_min_score: float | None = Field(default=None, ge=0)
@@ -162,6 +168,7 @@ class KbOut(BaseModel):
     embed_dim: int
     chunk_target_tokens: int
     chunk_overlap_pct: int
+    chunk_strategy: str
     retriever_mode: str
     retriever_top_k: int
     retriever_min_score: float | None
@@ -181,7 +188,7 @@ class KbPage(BaseModel):
 
 _SELECT = (
     "SELECT k.id, k.name, k.description, k.embed_profile, k.embed_dim,"
-    " k.chunk_target_tokens, k.chunk_overlap_pct, k.retriever_mode,"
+    " k.chunk_target_tokens, k.chunk_overlap_pct, k.chunk_strategy, k.retriever_mode,"
     " k.retriever_top_k, k.retriever_min_score, k.retriever_filters,"
     " k.retriever_hybrid_alpha, k.distance_metric, k.vector_store,"
     " k.created_at, k.updated_at,"
@@ -208,6 +215,7 @@ def _kb_out(row: object) -> KbOut:
         embed_dim=int(r.embed_dim),  # type: ignore[attr-defined]
         chunk_target_tokens=int(r.chunk_target_tokens),  # type: ignore[attr-defined]
         chunk_overlap_pct=int(r.chunk_overlap_pct),  # type: ignore[attr-defined]
+        chunk_strategy=str(r.chunk_strategy),  # type: ignore[attr-defined]
         retriever_mode=str(r.retriever_mode),  # type: ignore[attr-defined]
         retriever_top_k=int(r.retriever_top_k),  # type: ignore[attr-defined]
         retriever_min_score=(
@@ -250,11 +258,11 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                 text(
                     "INSERT INTO knowledge_bases"
                     " (id, workspace_id, name, description, embed_profile,"
-                    " chunk_target_tokens, chunk_overlap_pct, retriever_mode,"
+                    " chunk_target_tokens, chunk_overlap_pct, chunk_strategy, retriever_mode,"
                     " retriever_top_k, retriever_min_score, retriever_filters,"
                     " retriever_hybrid_alpha, distance_metric, vector_store)"
                     " VALUES (:id, :workspace_id, :name, :description, :embed_profile,"
-                    " :chunk_target_tokens, :chunk_overlap_pct, :retriever_mode,"
+                    " :chunk_target_tokens, :chunk_overlap_pct, :chunk_strategy, :retriever_mode,"
                     " :retriever_top_k, :retriever_min_score,"
                     " CAST(:retriever_filters AS jsonb),"
                     " :retriever_hybrid_alpha, :distance_metric, :vector_store)"
@@ -267,6 +275,7 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     "embed_profile": body.embed_profile,
                     "chunk_target_tokens": body.chunk_target_tokens,
                     "chunk_overlap_pct": body.chunk_overlap_pct,
+                    "chunk_strategy": body.chunk_strategy,
                     "retriever_mode": body.retriever_mode,
                     "retriever_top_k": body.retriever_top_k,
                     "retriever_min_score": body.retriever_min_score,

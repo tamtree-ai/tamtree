@@ -3,6 +3,7 @@ fetch → parse → chunk → embed → upsert against the real pgvector adapter
 PostgresKbStore runs the document status machine. Uses the deterministic fake
 embedding profile (offline) and the NOBYPASSRLS tamtree_engine role."""
 
+import json
 import uuid
 from typing import Any
 
@@ -24,6 +25,11 @@ _FAKE_PROFILE: dict[str, Any] = {
     "api_key": None,
     "is_default": True,
 }
+
+
+def _as_json(value: Any) -> dict[str, Any]:
+    """A jsonb column arrives as a str (asyncpg) or an already-parsed dict."""
+    return json.loads(value) if isinstance(value, str) else dict(value)
 
 
 class FakeModels:
@@ -178,3 +184,116 @@ async def test_fail_ingest_records_error(
     assert row is not None
     assert row.status == "error"
     assert row.error == "boom"
+
+
+# -- P3.1 (D-K3): the strategy reaches the chunker and its metadata lands ------
+
+
+async def _seed_with(admin: AsyncEngine, *, strategy: str, mime: str) -> tuple[str, str, str]:
+    ws, kb, doc = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    async with admin.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :s, :s)"),
+            {"id": ws, "s": f"ws-{ws[:8]}"},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile,"
+                " chunk_target_tokens, chunk_overlap_pct, chunk_strategy)"
+                " VALUES (:id, :ws, 'KB', 'fake', 800, 15, :strategy)"
+            ),
+            {"id": kb, "ws": ws, "strategy": strategy},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind, source_config)"
+                " VALUES (:id, :ws, :kb, 'upload', CAST(:cfg AS jsonb))"
+            ),
+            {
+                "id": doc,
+                "ws": ws,
+                "kb": kb,
+                "cfg": f'{{"content_ref": "REF", "mime_type": "{mime}"}}',
+            },
+        )
+    return ws, kb, doc
+
+
+_HANDBOOK = b"""# Handbook
+
+The introduction.
+
+## Expenses
+
+Claim within 30 days.
+
+## Travel
+
+Book through the portal.
+"""
+
+
+async def test_heading_chunks_land_with_a_filterable_headings_path(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """The whole point of P3.1: chunk metadata stops being `{}`, so the filter
+    machinery that has existed since 0021 finally has something to filter on."""
+    ws, kb, doc = await _seed_with(admin_engine, strategy="heading", mime="text/markdown")
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", _HANDBOOK)
+
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    assert plan.chunk_strategy == "heading"
+    result = await ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(plan)
+    # One piece per heading-bounded section — three sections, and no preamble.
+    assert result.chunk_count == 3
+
+    async with admin_engine.connect() as conn:
+        rows = (
+            await conn.execute(
+                text("SELECT metadata FROM kb_chunks WHERE kb_id = :kb ORDER BY ord"),
+                {"kb": kb},
+            )
+        ).all()
+    paths = [_as_json(row.metadata)["headings_path"] for row in rows]
+    assert paths == [["Handbook"], ["Handbook", "Expenses"], ["Handbook", "Travel"]]
+
+    # And it is `@>`-filterable, which is the claim that matters — a metadata
+    # column nothing can query is a column nobody should have written.
+    adapter = PgVectorAdapter(engine_role_engine)
+    hits = await adapter.keyword_search(
+        ws, kb, "portal", k=10, filters={"headings_path": ["Handbook", "Travel"]}
+    )
+    assert [hit.chunk.metadata["headings_path"] for hit in hits] == [["Handbook", "Travel"]]
+
+
+async def test_whole_strategy_indexes_the_document_unsplit(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    ws, kb, doc = await _seed_with(admin_engine, strategy="whole", mime="text/markdown")
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", _HANDBOOK)
+
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    result = await ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(plan)
+    assert result.chunk_count == 1
+
+    async with admin_engine.connect() as conn:
+        body = (
+            await conn.execute(text("SELECT text FROM kb_chunks WHERE kb_id = :kb"), {"kb": kb})
+        ).scalar_one()
+    assert "Expenses" in body and "Travel" in body
+
+
+async def test_an_untouched_knowledge_base_defaults_to_auto(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """BC1's half of migration 0070: the column defaults, so a KB created before
+    this existed plans as `auto` rather than as an empty string."""
+    ws, _kb, doc = await _seed(admin_engine)
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    assert plan.chunk_strategy == "auto"

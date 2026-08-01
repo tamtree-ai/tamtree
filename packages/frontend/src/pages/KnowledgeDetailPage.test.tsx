@@ -16,6 +16,7 @@ const kb = (overrides: Partial<KnowledgeBase>): KnowledgeBase => ({
   embed_dim: 8,
   chunk_target_tokens: 800,
   chunk_overlap_pct: 15,
+  chunk_strategy: 'auto',
   retriever_mode: 'hybrid',
   retriever_top_k: 5,
   retriever_min_score: null,
@@ -121,7 +122,7 @@ describe('KnowledgeDetailPage', () => {
       target: { value: '9' },
     });
     fireEvent.change(screen.getByLabelText('Relevance floor'), { target: { value: '0.3' } });
-    fireEvent.click(screen.getByText('Save settings'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save retrieval settings' }));
 
     const patch = await vi.waitFor(() => {
       const call = fetchMock.mock.calls.find(
@@ -152,7 +153,7 @@ describe('KnowledgeDetailPage', () => {
     // ArrowRight is the one interaction jsdom can carry out faithfully, having
     // no layout for a drag to happen in.
     fireEvent.keyDown(slider, { key: 'ArrowRight' });
-    fireEvent.click(screen.getByText('Save settings'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save retrieval settings' }));
 
     const patch = await vi.waitFor(() => {
       const call = fetchMock.mock.calls.find(
@@ -180,6 +181,62 @@ describe('KnowledgeDetailPage', () => {
     mount();
     expect(await screen.findByText('Test a question')).toBeInTheDocument();
     expect(screen.getByText('See exactly what agents would find.')).toBeInTheDocument();
+  });
+
+  it('offers the split strategies in plain language (P3.1)', async () => {
+    stubApi([kb({})], []);
+    mount();
+    expect(await screen.findByLabelText('Splitting')).toBeInTheDocument();
+    expect(screen.getByText('Automatic (recommended)')).toBeInTheDocument();
+    // The hint explains what the choice does, since "auto" alone says nothing
+    // about what it will do to a document.
+    expect(
+      screen.getByText(/Splits by heading where a document has them/),
+    ).toBeInTheDocument();
+  });
+
+  it('warns that splitting changes only apply on re-ingest', async () => {
+    stubApi([kb({ chunk_target_tokens: 800 })], []);
+    mount();
+    const target = await screen.findByLabelText('Words per piece');
+    // Nothing is said until something actually changed — a standing warning on
+    // an untouched card is noise the reader learns to skip.
+    expect(screen.queryByText(/next time documents are re-ingested/)).toBeNull();
+    fireEvent.change(target, { target: { value: '400' } });
+    expect(screen.getByText(/next time documents are re-ingested/)).toBeInTheDocument();
+  });
+
+  it('saves the split settings together', async () => {
+    const fetchMock = stubApi([kb({})], []);
+    mount();
+    fireEvent.change(await screen.findByLabelText('Words per piece'), {
+      target: { value: '400' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save splitting settings' }));
+
+    const patch = await vi.waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([, init]) => (init as RequestInit)?.method === 'PATCH',
+      );
+      if (!call) throw new Error('no PATCH yet');
+      return call;
+    });
+    const body = JSON.parse(String((patch[1] as RequestInit).body)) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      chunk_strategy: 'auto',
+      chunk_target_tokens: 400,
+      chunk_overlap_pct: 15,
+    });
+    // Retrieval settings are a separate card and a separate save — this PATCH
+    // must not quietly restate them.
+    expect(body.retriever_mode).toBeUndefined();
+  });
+
+  it('hides the size controls for the one strategy that does not size (P3.1)', async () => {
+    stubApi([kb({ chunk_strategy: 'whole' })], []);
+    mount();
+    expect(await screen.findByLabelText('Splitting')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Words per piece')).toBeNull();
   });
 
   it('shows a not-found message for a missing knowledge base', async () => {

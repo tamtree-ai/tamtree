@@ -685,6 +685,15 @@ class IngestPlan(BaseModel):
     embed_profile: str
     chunk_target_tokens: int
     chunk_overlap_pct: int
+    #: P3.1 (D-K3): `auto | heading | fixed | whole`. Defaulted rather than
+    #: required so a plan already in flight through Temporal when this shipped
+    #: still deserializes — and `auto` is the column's own default, so the
+    #: fallback here and the schema say the same thing.
+    chunk_strategy: str = "auto"
+    #: P3.3: document-level metadata copied onto every chunk this document
+    #: produces, so a filter can select by document without a join.
+    title: str = ""
+    tags: list[str] = Field(default_factory=list)
     source_kind: str
     source_config: dict[str, Any] = Field(default_factory=dict)
 

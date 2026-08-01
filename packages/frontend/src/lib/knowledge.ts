@@ -17,6 +17,36 @@ export const RETRIEVER_MODE_LABEL: Record<RetrieverMode, string> = {
 };
 
 /**
+ * How a document is split before it is embedded (D-K3). The labels say what the
+ * setting *does* rather than what it is called internally: "fixed" and "whole"
+ * mean nothing to someone who has never chunked a document, and whoever is
+ * choosing here is usually choosing for the first time.
+ */
+export const CHUNK_STRATEGIES = ['auto', 'heading', 'fixed', 'whole'] as const;
+export type ChunkStrategy = (typeof CHUNK_STRATEGIES)[number];
+
+export const CHUNK_STRATEGY_LABEL: Record<ChunkStrategy, string> = {
+  auto: 'Automatic (recommended)',
+  heading: 'By heading',
+  fixed: 'Fixed size',
+  whole: "Don't split (one piece per document)",
+};
+
+export const CHUNK_STRATEGY_HINT: Record<ChunkStrategy, string> = {
+  auto: 'Splits by heading where a document has them, by size where it does not.',
+  heading: 'One piece per section, so a result is a section someone actually wrote.',
+  fixed: 'Even pieces that end at sentence boundaries and overlap a little.',
+  whole: 'For short documents that lose their meaning when cut up. Long ones are refused.',
+};
+
+/** `whole` sizes nothing, so the size controls belong to the other three. */
+export const STRATEGIES_WITH_SIZE: readonly ChunkStrategy[] = ['auto', 'heading', 'fixed'];
+
+export function chunkStrategyLabel(strategy: string): string {
+  return CHUNK_STRATEGY_LABEL[strategy as ChunkStrategy] ?? strategy;
+}
+
+/**
  * How a KB measures "close" between a question and a chunk (D-K2). Cosine is
  * the default and the only metric the built-in store indexes, so it is the
  * recommendation rather than merely the first entry.
@@ -42,6 +72,7 @@ export interface KnowledgeBase {
   embed_dim: number;
   chunk_target_tokens: number;
   chunk_overlap_pct: number;
+  chunk_strategy: string;
   retriever_mode: string;
   retriever_top_k: number;
   retriever_min_score: number | null;
@@ -60,6 +91,7 @@ export interface KnowledgeBaseCreate {
   name: string;
   description?: string;
   embed_profile?: string;
+  chunk_strategy?: string;
   retriever_mode?: string;
   retriever_hybrid_alpha?: number | null;
   distance_metric?: string;
@@ -68,6 +100,10 @@ export interface KnowledgeBaseCreate {
 
 /** Editable retrieval settings (P6.7). Omitted fields are left unchanged. */
 export interface KnowledgeBaseUpdate {
+  /** Splitting settings. Changing any of these applies on the next re-ingest. */
+  chunk_strategy?: string;
+  chunk_target_tokens?: number;
+  chunk_overlap_pct?: number;
   retriever_mode?: string;
   retriever_top_k?: number;
   retriever_min_score?: number | null;

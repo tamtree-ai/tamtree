@@ -82,7 +82,8 @@ class PostgresKbStore:
                 await conn.execute(
                     text(
                         "SELECT d.kb_id, d.source_kind, d.source_config,"
-                        " k.embed_profile, k.chunk_target_tokens, k.chunk_overlap_pct"
+                        " k.embed_profile, k.chunk_target_tokens, k.chunk_overlap_pct,"
+                        " k.chunk_strategy"
                         " FROM kb_documents d JOIN knowledge_bases k ON k.id = d.kb_id"
                         " WHERE d.id = :doc AND d.workspace_id = :ws"
                     ),
@@ -105,6 +106,7 @@ class PostgresKbStore:
             embed_profile=str(row.embed_profile or ""),
             chunk_target_tokens=int(row.chunk_target_tokens),
             chunk_overlap_pct=int(row.chunk_overlap_pct),
+            chunk_strategy=str(row.chunk_strategy or "auto"),
             source_kind=str(row.source_kind),
             source_config=_as_dict(row.source_config),
         )
@@ -410,7 +412,7 @@ class ServerIngestor:
 
     async def ingest(self, plan: IngestPlan) -> IngestResult:
         from tamtree_ai.embeddings import embed_texts
-        from tamtree_nodes.knowledge import chunk_text, parse_document
+        from tamtree_nodes.chunking import ChunkPiece, chunk_document, parse_blocks
 
         # One resolution point, two tiers behind it (D-G5): registry first, then
         # this workspace's declarative rows, returning the same Protocol either
@@ -447,7 +449,7 @@ class ServerIngestor:
             block_private=self._block_private,
         )
 
-        texts: list[str] = []
+        pieces: list[ChunkPiece] = []
         iterator = await source.fetch(plan.source_config, ctx)
         async for doc in iterator:
             # `fetch` must yield *fetched* documents: the pipeline parses and
@@ -463,24 +465,30 @@ class ServerIngestor:
             data = await self._object_store.get_bytes(doc.content_ref)
             if data is None:
                 raise RuntimeError(f"content {doc.content_ref!r} missing from the object store")
-            parsed = parse_document(data, doc.mime_type)
-            texts.extend(
-                chunk_text(
-                    parsed,
+            # P3.1: blocks rather than one flat string, so a piece can carry the
+            # heading it sits under or the page it came from. `parse_document`
+            # is still there and still the thing `chunk_text` was written for —
+            # nothing was replaced, a second path was added beside it.
+            blocks = parse_blocks(data, doc.mime_type)
+            pieces.extend(
+                chunk_document(
+                    blocks,
+                    strategy=plan.chunk_strategy,
                     target_tokens=plan.chunk_target_tokens,
                     overlap_pct=plan.chunk_overlap_pct,
+                    mime_type=doc.mime_type,
                 )
             )
 
         # Reingest is idempotent: replace this document's chunks wholesale.
-        if not texts:
+        if not pieces:
             await adapter.delete(plan.workspace_id, plan.kb_id, document_id=plan.document_id)
             return IngestResult(chunk_count=0, embed_dim=0)
 
         profile = await self._models.resolve_profile(plan.workspace_id, plan.embed_profile or None)
         if profile is None:
             raise RuntimeError(f"embedding profile {plan.embed_profile!r} not found")
-        batch = await embed_texts(profile, texts)
+        batch = await embed_texts(profile, [piece.text for piece in pieces])
 
         await adapter.ensure_collection(plan.workspace_id, plan.kb_id, batch.dim)
         await adapter.delete(plan.workspace_id, plan.kb_id, document_id=plan.document_id)
@@ -489,11 +497,11 @@ class ServerIngestor:
                 id=str(uuid7()),
                 document_id=plan.document_id,
                 ord=ordinal,
-                text=chunk,
+                text=piece.text,
                 embedding=vector,
-                metadata={},
+                metadata=piece.metadata,
             )
-            for ordinal, (chunk, vector) in enumerate(zip(texts, batch.vectors, strict=True))
+            for ordinal, (piece, vector) in enumerate(zip(pieces, batch.vectors, strict=True))
         ]
         await adapter.upsert(plan.workspace_id, plan.kb_id, chunks)
         return IngestResult(chunk_count=len(chunks), embed_dim=batch.dim)

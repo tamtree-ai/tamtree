@@ -34,9 +34,14 @@ import {
   reingestDocument,
   updateKnowledgeBase,
   vectorStoreLabel,
+  CHUNK_STRATEGIES,
+  CHUNK_STRATEGY_HINT,
+  CHUNK_STRATEGY_LABEL,
   DISTANCE_METRICS,
   RETRIEVER_MODES,
   RETRIEVER_MODE_LABEL,
+  STRATEGIES_WITH_SIZE,
+  type ChunkStrategy,
   type KnowledgeBase,
   type RetrieverMode,
 } from '../lib/knowledge';
@@ -177,6 +182,9 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <div>
           <RetrievalSettings kb={kb} onSaved={invalidate} />
+          <div className="mt-5">
+            <SplitSettings kb={kb} onSaved={invalidate} />
+          </div>
 
           <form
             className="mt-5 grid gap-3 rounded border border-hairline-2 bg-canvas p-4"
@@ -279,6 +287,118 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * P3.1 (D-K3) splitting settings — its own card rather than three more rows in
+ * Retrieval settings, because the two answer different questions and, more to
+ * the point, take effect at different times. Everything in Retrieval settings
+ * applies to the very next search; nothing here applies until a document is
+ * re-ingested, and a card that mixed them could not say so once for all of it.
+ */
+function SplitSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void }) {
+  const [strategy, setStrategy] = useState(kb.chunk_strategy as ChunkStrategy);
+  const [target, setTarget] = useState(String(kb.chunk_target_tokens));
+  const [overlap, setOverlap] = useState(String(kb.chunk_overlap_pct));
+
+  const save = useMutation({
+    mutationFn: () =>
+      updateKnowledgeBase(kb.id, {
+        chunk_strategy: strategy,
+        chunk_target_tokens: Number(target),
+        chunk_overlap_pct: Number(overlap),
+      }),
+    onSuccess: onSaved,
+  });
+
+  const sizes = STRATEGIES_WITH_SIZE.includes(strategy);
+  const targetValid =
+    Number.isInteger(Number(target)) && Number(target) >= 64 && Number(target) <= 4000;
+  const overlapValid =
+    Number.isInteger(Number(overlap)) && Number(overlap) >= 0 && Number(overlap) <= 50;
+  const changed =
+    strategy !== kb.chunk_strategy ||
+    Number(target) !== kb.chunk_target_tokens ||
+    Number(overlap) !== kb.chunk_overlap_pct;
+
+  return (
+    <div className="rounded border border-hairline-2 bg-canvas p-4">
+      <h3 className="text-[13px] font-semibold text-ink">How documents are split</h3>
+      <p className="mt-0.5 text-xs text-ink-3">
+        Documents are cut into pieces before they are indexed. Smaller pieces match more
+        precisely; larger ones carry more context.
+      </p>
+      <div className="mt-3 flex flex-col gap-1.5">
+        <Label htmlFor={`split-strategy-${kb.id}`}>Splitting</Label>
+        <Select value={strategy} onValueChange={(value) => setStrategy(value as ChunkStrategy)}>
+          <SelectTrigger id={`split-strategy-${kb.id}`} aria-label="Splitting">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {CHUNK_STRATEGIES.map((value) => (
+              <SelectItem key={value} value={value}>
+                {CHUNK_STRATEGY_LABEL[value]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <p className="text-[11px] text-ink-3">{CHUNK_STRATEGY_HINT[strategy]}</p>
+      </div>
+      {sizes && (
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor={`split-target-${kb.id}`}>Words per piece</Label>
+            <Input
+              id={`split-target-${kb.id}`}
+              type="number"
+              min={64}
+              max={4000}
+              value={target}
+              onChange={(event) => setTarget(event.target.value)}
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor={`split-overlap-${kb.id}`}>Overlap (%)</Label>
+            <Input
+              id={`split-overlap-${kb.id}`}
+              type="number"
+              min={0}
+              max={50}
+              value={overlap}
+              onChange={(event) => setOverlap(event.target.value)}
+            />
+            <p className="text-[11px] text-ink-3">
+              Repeats a little text between neighbouring pieces so an idea split down the middle
+              is still findable from either side.
+            </p>
+          </div>
+        </div>
+      )}
+      <div className="mt-3 flex items-center gap-3">
+        <Button
+          size="sm"
+          // Two cards on this page have a button reading "Save settings", which
+          // is unambiguous by position and completely ambiguous by ear. The
+          // visible label stays short; the accessible one says which.
+          aria-label="Save splitting settings"
+          disabled={!targetValid || !overlapValid || save.isPending}
+          onClick={() => save.mutate()}
+        >
+          Save settings
+        </Button>
+        {save.isError && <span className="text-xs text-critical-ink">Couldn’t save.</span>}
+        {save.isSuccess && !save.isPending && <span className="text-xs text-good-ink">Saved</span>}
+      </div>
+      {changed && kb.chunk_count > 0 && (
+        // Said only when it is actually true — a KB with no chunks yet has
+        // nothing to re-ingest, and warning about it would be noise.
+        <p className="mt-2 text-[11px] text-ink-3">
+          Changes apply the next time documents are re-ingested. Use Re-index to apply them to
+          everything already here.
+        </p>
+      )}
     </div>
   );
 }
@@ -421,6 +541,7 @@ function RetrievalSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => 
       <div className="mt-3 flex items-center gap-3">
         <Button
           size="sm"
+          aria-label="Save retrieval settings"
           disabled={!kValid || !scoreValid || save.isPending}
           onClick={() => save.mutate()}
         >

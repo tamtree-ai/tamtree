@@ -6037,6 +6037,12 @@
             "title": "Chunk Overlap Pct",
             "type": "integer"
           },
+          "chunk_strategy": {
+            "default": "auto",
+            "pattern": "^(auto|heading|fixed|whole)$",
+            "title": "Chunk Strategy",
+            "type": "string"
+          },
           "chunk_target_tokens": {
             "default": 800,
             "maximum": 4000.0,
@@ -6143,6 +6149,10 @@
             "title": "Chunk Overlap Pct",
             "type": "integer"
           },
+          "chunk_strategy": {
+            "title": "Chunk Strategy",
+            "type": "string"
+          },
           "chunk_target_tokens": {
             "title": "Chunk Target Tokens",
             "type": "integer"
@@ -6233,6 +6243,7 @@
           "embed_dim",
           "chunk_target_tokens",
           "chunk_overlap_pct",
+          "chunk_strategy",
           "retriever_mode",
           "retriever_top_k",
           "retriever_min_score",
@@ -6391,6 +6402,18 @@
               }
             ],
             "title": "Chunk Overlap Pct"
+          },
+          "chunk_strategy": {
+            "anyOf": [
+              {
+                "pattern": "^(auto|heading|fixed|whole)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunk Strategy"
           },
           "chunk_target_tokens": {
             "anyOf": [

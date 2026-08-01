@@ -1556,6 +1556,79 @@ async def post_conversation_message(
     return MessageAccepted(run_id=run_id)
 
 
+class RunDecisionIn(BaseModel):
+    """One answer to a run parked on a §6.8 approval gate. `node_id` names the
+    gate being answered — carried so a client that raced a resume is answering
+    something it can still identify, and so the audit row says *what* was
+    approved rather than only that something was."""
+
+    node_id: str
+    decision: Literal["approve", "reject"]
+    message: str = ""
+
+
+@router.post("/runs/{run_id}/human", status_code=202, dependencies=[scope("run:flow")])
+async def post_run_decision(
+    run_id: str, body: RunDecisionIn, deps: DepsDep, context: V1AuthDep
+) -> MessageAccepted:
+    """Answer a pipeline run parked on an approval gate.
+
+    The crew path for this is `POST /v1/conversations/{id}/message` — a
+    pipeline has no conversation to hang a reply off, so the decision is
+    addressed to the run itself. Everything below it is the same mechanism:
+    the same `human_input` signal, the same `HumanMessage` payload, so the
+    cross-run approval inbox (§16, post-v1) has one thing to build on.
+
+    409, never a silent no-op, when the run is not parked: an approval that
+    arrives after someone else answered, or after the gate timed out, must
+    tell the caller so rather than accepting a decision that changed nothing.
+    Two reviewers racing is the expected case, not an edge case.
+    """
+    if deps.temporal is None:
+        raise ApiError(500, "internal", "temporal is unavailable")
+    audit_ctx = _audit_ctx(deps, context)
+    message = HumanMessage(
+        decision=body.decision,
+        content=body.message,
+        # SEC-H1: attribution comes from the authenticated caller, never from
+        # the request body — "approved by" is the point of an approval gate.
+        decided_by=audit_ctx.principal,
+    )
+    async with _tx(deps) as conn:
+        row = (
+            await conn.execute(text("SELECT id, status FROM runs WHERE id = :id"), {"id": run_id})
+        ).first()
+        if row is None:  # RLS already scoped the read to this workspace
+            raise ApiError(404, "not_found", f"run {run_id} not found")
+        if row.status != "awaiting_human":
+            raise ApiError(
+                409, "conflict", f"run {run_id} is not waiting for anyone (status {row.status})"
+            )
+        try:
+            await deps.temporal.get_workflow_handle(f"run-{run_id}").signal(
+                PipelineWorkflow.human_input, message
+            )
+        except RPCError as error:
+            if error.status != RPCStatusCode.NOT_FOUND:
+                raise
+            # The row still says parked but the execution is gone — the same
+            # stale-pointer shape the conversation router handles, and the same
+            # answer: tell the caller instead of pretending it landed.
+            raise ApiError(
+                409, "conflict", f"run {run_id} is no longer waiting for a decision"
+            ) from error
+        await record_audit(
+            conn,
+            audit_ctx,
+            action="run.approval",
+            target_type="run",
+            target_id=run_id,
+            metadata={"node_id": body.node_id, "decision": body.decision},
+        )
+    await _publish_human_message(deps, run_id, message)
+    return MessageAccepted(run_id=run_id)
+
+
 @router.get("/openapi.json", include_in_schema=False)
 async def openapi_v1(request: Request) -> JSONResponse:
     """The §11.1 committed-snapshot schema: `/v1` paths only."""

@@ -42,5 +42,23 @@ published in the same workspace, which the DB-less local runner cannot provide
 by `packages/engine/tests/test_loop.py`. The body runs standalone and has a
 golden like any other example.
 
+## The approval gate
+
+`approval-gate.flow.json` is the shape of "stop and ask a person": a refund is
+assembled, an **Approval** step parks the run, and the two decision ports lead
+to two different endings. The headline and the reviewer's context are ordinary
+expressions over the step's input — unlike a Wait's delay, they resolve, which
+is what makes the question answerable without going and looking the case up.
+
+Downstream, the decision travels on the items as `_approval`
+(`{{ $json['_approval']['decided_by'] }}`), the same underscore convention the
+rest of the platform uses for "what the platform added to your data".
+
+**It is not in the executed corpus.** It parks, and the local runner has nobody
+in it to answer — it is still parsed and schema-validated, and the execution
+paths are covered by `packages/engine/tests/test_approval.py`. Answering a
+parked run is `POST /v1/runs/{run_id}/human` (or the Approve button on the run
+detail).
+
 At P9.4 each example grows into a full template package (§17.9); the flow
 definitions stay in this format.

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tamtree_engine.activities.pipeline import APPROVAL_NODE_TYPES
 from tamtree_engine.local import run_flow_locally
 from tamtree_sdk import FlowDefinition, PluginRegistry
 from temporalio.client import Client
@@ -80,6 +81,13 @@ async def test_example_flow_matches_golden(
     definition = FlowDefinition.model_validate_json(flow_path.read_text())
     if definition.flow_type == "crew":
         pytest.skip("crew flows execute via CrewWorkflow — covered by engine crew tests")
+    if any(node.type in APPROVAL_NODE_TYPES for node in definition.nodes):
+        # Same shape of rule as the one below, about the same runner: this one
+        # has nobody in it. A gate parks until a person answers or its deadline
+        # passes, so an example carrying one is an authoring fixture — its
+        # execution belongs to `packages/engine/tests/test_approval.py`, which
+        # can send the signal.
+        pytest.skip("flow parks on a person — covered by the engine approval suite")
     if _references_another_flow(definition):
         # This runner is deliberately DB-less: it provides exactly the one flow
         # under test, so a published sibling cannot exist for `resolve_published`

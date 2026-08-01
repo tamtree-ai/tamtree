@@ -306,6 +306,16 @@ export const getNodeOutput = (runId: string, nodeId: string) =>
   api<NodeOutput>(`/api/runs/${runId}/nodes/${nodeId}/output`);
 
 /**
+ * Answer a run parked on an approval gate. A 409 means someone else — or the
+ * gate's own deadline — already answered: the caller refetches rather than
+ * retrying, because the decision it was about to send no longer applies.
+ */
+export const postRunDecision = (
+  runId: string,
+  body: { node_id: string; decision: 'approve' | 'reject'; message?: string },
+) => api<{ run_id: string }>(`/api/runs/${runId}/human`, { method: 'POST', body });
+
+/**
  * One persisted §17.4 trace event (OB-T1). Note the shape: this is an
  * *envelope* — the promoted columns the read API filters on, plus the whole
  * stored event under `payload`. A model call's tokens and cost live in there,

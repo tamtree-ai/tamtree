@@ -88,6 +88,7 @@ from tamtree_server.v1 import (
     DepsDep,
     MessageAccepted,
     MessageIn,
+    RunDecisionIn,
     RunOut,
     StepOut,
     V1Deps,
@@ -99,6 +100,7 @@ from tamtree_server.v1 import (
     check_concurrency,
     create_conversation,
     post_conversation_message,
+    post_run_decision,
     validate_definition_for_workspace,
 )
 
@@ -2085,6 +2087,16 @@ async def studio_create_conversation(
     body: ConversationCreate, ctx: WorkspaceDep, deps: DepsDep
 ) -> ConversationOut:
     return await create_conversation(body, _studio_deps(deps, ctx.workspace_id))
+
+
+@studio_flows_router.post("/runs/{run_id}/human", status_code=202)
+async def studio_post_run_decision(
+    run_id: str, body: RunDecisionIn, ctx: WorkspaceDep, deps: DepsDep
+) -> MessageAccepted:
+    """Answer a run parked on an approval gate, from the run detail. The
+    session context rides along so the audit row names the person who
+    approved — the route is HANDLER_OWNED, so the sweep leaves it alone."""
+    return await post_run_decision(run_id, body, _studio_deps(deps, ctx.workspace_id), ctx)
 
 
 @studio_flows_router.post("/conversations/{conversation_id}/message", status_code=202)

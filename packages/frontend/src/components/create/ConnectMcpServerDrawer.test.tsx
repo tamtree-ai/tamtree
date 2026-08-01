@@ -11,6 +11,7 @@ const server = (overrides: Partial<McpServer>): McpServer => ({
   name: 'CRM tools',
   url: 'https://mcp.example.com/mcp',
   status: 'healthy',
+  description: '',
   last_sync_at: null,
   last_error: null,
   tool_count: 0,

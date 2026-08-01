@@ -10,6 +10,7 @@ export interface McpServer {
   name: string;
   url: string;
   status: string;
+  description: string;
   last_sync_at: string | null;
   last_error: string | null;
   tool_count: number;

@@ -539,6 +539,117 @@ class SubworkflowNode:
         raise AssertionError("sub-workflow nodes run as child workflows, not activities")
 
 
+class LoopNode:
+    """Registered as `tamtree.loop` — the reserved type the engine runs as a
+    *repeated* child `PipelineWorkflow` (§WS2 Loop), not as an activity. The
+    loop body is a separate published pipeline carrying a Sub-workflow
+    Trigger, run once per pass; the graph itself stays acyclic, so branch
+    pruning, `nodes_in_order` and every determinism golden are untouched.
+
+    Two modes share the machinery. `for_each` hands the body one batch of this
+    step's input items per pass and concatenates every pass's output;
+    `while` feeds each pass's output back in as the next pass's input and
+    emits only the last one, repeating while the condition holds. `execute()`
+    never runs (the workflow intercepts the "loop" role), but fails loudly if
+    it somehow does."""
+
+    name: ClassVar[str] = "tamtree.loop"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.loop",
+        display_name="Loop",
+        description=(
+            "Runs another flow repeatedly — once per batch of input items, "
+            "or again and again until a condition stops being true."
+        ),
+        outputs=[{"name": "main"}, {"name": "failed"}],
+        params=[
+            {
+                "name": "flow_id",
+                "label": "Loop body",
+                "type": "string",
+                "required": True,
+                "description": (
+                    "The published flow to run each pass; it must start with a "
+                    "Sub-workflow Trigger."
+                ),
+            },
+            {
+                "name": "mode",
+                "label": "Repeat",
+                "type": "options",
+                "default": "for_each",
+                "options": [
+                    {"value": "for_each", "label": "Once per batch of items"},
+                    {"value": "while", "label": "While a condition holds"},
+                ],
+            },
+            {
+                "name": "batch_size",
+                "label": "Items per pass",
+                "type": "number",
+                "default": 1,
+                "display_options": {"show": {"mode": ["for_each"]}},
+                "description": "How many input items each pass of the body receives.",
+            },
+            {
+                "name": "condition",
+                "label": "Repeat while",
+                "type": "string",
+                "default": "",
+                "display_options": {"show": {"mode": ["while"]}},
+                "description": (
+                    "Checked AFTER each pass, so the body always runs at least once; "
+                    "the loop repeats while this is truthy. It reads the pass's output "
+                    "($json is the first output item) and the run's variables ($vars, "
+                    "read-only and unchanging for the whole loop — the signal that stops "
+                    "the loop has to come out of the body). Fields are read by subscript, "
+                    "e.g. {{ $json['draft_ready'] != \"YES\" }}."
+                ),
+            },
+            {
+                "name": "max_iterations",
+                "label": "Maximum passes",
+                "type": "number",
+                "default": 25,
+                "description": "Safety cap on how many times the body runs (1 to 500).",
+            },
+            {
+                "name": "on_max_iterations",
+                "label": "When the cap is reached",
+                "type": "options",
+                "default": "fail",
+                "options": [
+                    {"value": "fail", "label": "Fail the run"},
+                    {"value": "continue", "label": "Carry on with the last output"},
+                ],
+                "display_options": {"show": {"mode": ["while"]}},
+                "description": (
+                    "Fail says the condition never came true and that is a defect; "
+                    'carry on is the deliberate "at most N rounds" pattern.'
+                ),
+            },
+            {
+                "name": "on_item_error",
+                "label": "When a pass fails",
+                "type": "options",
+                "default": "stop",
+                "options": [
+                    {"value": "stop", "label": "Stop the loop"},
+                    {"value": "skip", "label": "Skip that batch and carry on"},
+                ],
+                "display_options": {"show": {"mode": ["for_each"]}},
+                "description": (
+                    "Skip sends one error item to the 'failed' output and moves to the "
+                    "next batch, so one bad item does not lose the other ninety-nine."
+                ),
+            },
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        raise AssertionError("loop nodes run as child workflows, not activities")
+
+
 class ErrorTriggerNode:
     """P9.2 error workflows: the entry node of an error-handler pipeline.
     When a flow that names this pipeline in its settings fails, the engine

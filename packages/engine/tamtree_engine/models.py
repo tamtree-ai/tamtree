@@ -18,6 +18,7 @@ __all__ = [
     "CodePackageResolveFail",
     "CodePackageResolveInput",
     "CodePackageResolveResult",
+    "CollectLoopIterationInput",
     "CollectPipelineCallInput",
     "ComposerTurnFail",
     "ComposerTurnInput",
@@ -32,8 +33,10 @@ __all__ = [
     "EvalPlan",
     "EvalRunInput",
     "EvalRunOutput",
+    "EvaluateLoopConditionInput",
     "FinalizeConversationInput",
     "FinalizeEvalRunInput",
+    "FinalizeLoopOutputInput",
     "FinalizeRunInput",
     "GuardrailDriftInput",
     "GuardrailDriftResult",
@@ -48,6 +51,9 @@ __all__ = [
     "KbIngestComplete",
     "KbIngestFail",
     "KbIngestInput",
+    "LoopCollected",
+    "LoopFailure",
+    "LoopStage",
     "NodeRole",
     "NodeStepInput",
     "OnError",
@@ -75,6 +81,7 @@ __all__ = [
     "SkillScanFail",
     "SkillScanInput",
     "SkillScanResult",
+    "StageLoopIterationInput",
     "StageSubflowInput",
     "StepRecord",
     "StepResult",
@@ -86,7 +93,7 @@ __all__ = [
 
 RunStatus = Literal["succeeded", "failed", "cancelled"]
 OnError = Literal["stop", "continue", "error_output"]
-NodeRole = Literal["standard", "agent", "crew", "subflow", "wait"]
+NodeRole = Literal["standard", "agent", "crew", "subflow", "loop", "wait"]
 SegmentKind = Literal["final_answer", "awaiting_human", "turn_budget", "pipeline_call"]
 
 # P4.10: nesting levels a run may compose (pipeline → crew → pipeline → …).
@@ -465,6 +472,86 @@ class PersistSubflowNodeOutputInput(BaseModel):
     flow_version: int
 
 
+class StageLoopIterationInput(BaseModel):
+    """§WS2 Loop: stage pass `iteration` of a loop node. `for_each` slices the
+    node's own input items into the pass's batch; `while` carries the previous
+    pass's collected output forward as this pass's input. Either way the items
+    are checked against the body trigger's `input_schema` and written as the
+    child's trigger doc under the pass's `{node}:{k}.` prefix."""
+
+    run: RunInput
+    node_id: str
+    flow_id: str
+    flow_version: int
+    iteration: int
+    mode: str
+    batch_size: int
+
+
+class LoopStage(BaseModel):
+    """`stage_loop_iteration` outcome. `error` names a contract violation, so
+    the node fails through its on_error matrix without starting the child;
+    `exhausted` means `for_each` ran out of input items — the loop stops
+    cleanly, which is not a failure."""
+
+    error: str | None = None
+    exhausted: bool = False
+
+
+class CollectLoopIterationInput(BaseModel):
+    """§WS2 Loop: after pass `iteration`'s child completes, persist its result
+    under the pseudo-node id `{node}:{k}` — the same "last node in stored order
+    with a main output" rule sub-workflows use. No StepRecord is written for
+    the loop node here; `finalize_loop_output` writes the one record that
+    stands for the whole loop."""
+
+    run: RunInput
+    node_id: str
+    flow_id: str
+    flow_version: int
+    iteration: int
+
+
+class LoopCollected(BaseModel):
+    """What a collected pass produced, for the workflow's history."""
+
+    items_count: int = 0
+    output_ref: str = ""
+
+
+class EvaluateLoopConditionInput(BaseModel):
+    """§WS2 Loop, D-L4: resolve a `while` loop's condition in an activity —
+    workflow code has no evaluator. The scope is the pass's output (`$json` =
+    its first item) plus the run's variable snapshot (`$vars`), which the
+    workflow passes in because it is the only holder of the live dict."""
+
+    run: RunInput
+    node_id: str
+    iteration: int
+    condition: str
+    variables: dict[str, Any] = Field(default_factory=dict)
+
+
+class LoopFailure(BaseModel):
+    """One `for_each` pass that failed under `on_item_error: skip`."""
+
+    iteration: int
+    error: str
+
+
+class FinalizeLoopOutputInput(BaseModel):
+    """§WS2 Loop: assemble the loop node's own output doc from the passes that
+    ran and record its single step. `for_each` concatenates every pass's items
+    in order; `while` takes the last pass only (the loop is a fold). Each entry
+    in `failures` becomes one item on the `failed` port."""
+
+    run: RunInput
+    node_id: str
+    mode: str
+    iterations: int
+    failures: list[LoopFailure] = Field(default_factory=list)
+
+
 class ErrorRunInput(BaseModel):
     """P9.2 error workflows: create the error-handler run for a failed
     top-level run. The store guards unpublished/non-pipeline handlers and
@@ -627,6 +714,22 @@ class PlanNode(BaseModel):
     subflow_flow_id: str | None = None
     subflow_flow_version: int | None = None
     subflow_task_queue: str | None = None
+    # §WS2 Loop: the body flow, pinned exactly as the sub-workflow group is —
+    # the loop branch starts one child `PipelineWorkflow` per pass from these.
+    # The knobs travel with the plan because the workflow decides how many
+    # passes to run, and it may not read params (they are activity-side).
+    loop_flow_id: str | None = None
+    loop_flow_version: int | None = None
+    loop_task_queue: str | None = None
+    loop_mode: str = "for_each"
+    # The raw `{{ }}` string, resolved per pass in an activity (D-L4): workflow
+    # code cannot evaluate expressions, and a condition that could not read the
+    # pass's output would be useless.
+    loop_condition: str = ""
+    loop_batch_size: int = 1
+    loop_max_iterations: int = 25  # clamped 1..500 by `load_execution_plan`
+    loop_on_max_iterations: str = "fail"
+    loop_on_item_error: str = "stop"
 
 
 class PlanEdge(BaseModel):

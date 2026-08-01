@@ -11,6 +11,7 @@ Execution sequencing runs over *data* edges only (ports of type `main` /
 """
 
 import json
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
@@ -60,6 +61,14 @@ _CREW_DEAD_STEP = "this step will never run — a crew runs its lead agent, not 
 # which has no vocabulary for "the keys of this object are variable names".
 DEFAULT_VARIABLE_WRITER_TYPES = frozenset({"tamtree.set_variable"})
 _VARIABLE_ASSIGNMENTS_PARAM = "assignments"
+
+# §WS2 Loop, same caller-supplied-policy shape as the two sets above. A loop
+# runs its body under a `{node}:{k}.` step prefix (D-L5), and `MAX_NESTING_DEPTH`
+# counts dots in that prefix — so a loop node whose *own* id carried a dot or a
+# colon would forge a nesting level and slip the depth guard. The frontend's
+# generated ids already match this; the rule fences hand-authored JSON.
+DEFAULT_LOOP_TYPES = frozenset({"tamtree.loop"})
+_LOOP_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 # `json` is deliberately absent: it is the escape hatch for a list, an object or
 # anything else that survived JSON parsing, so there is nothing to check.
 _VARIABLE_TYPES: dict[str, tuple[type, ...]] = {
@@ -389,6 +398,49 @@ def _check_variables(
     return issues
 
 
+def _check_loops(definition: FlowDefinition, loop_types: frozenset[str]) -> list[ValidationIssue]:
+    """§WS2 Loop: the three things a loop node must have before it can run.
+
+    Publication of the body flow is *not* checked here — `load_execution_plan`
+    resolves it at run time exactly as Run Sub-workflow does, and duplicating
+    that would make a flow unsaveable while its body is still a draft."""
+    issues: list[ValidationIssue] = []
+    for node in definition.nodes:
+        if node.type not in loop_types:
+            continue
+        if not _LOOP_ID_RE.match(node.id):
+            issues.append(
+                ValidationIssue(
+                    "a loop step's id may use only letters, numbers, '-' and '_'",
+                    node_id=node.id,
+                )
+            )
+        if not str(node.params.get("flow_id") or "").strip():
+            issues.append(
+                ValidationIssue("pick the flow this loop runs each pass", node_id=node.id)
+            )
+        mode = str(node.params.get("mode") or "for_each")
+        if mode == "while":
+            if not str(node.params.get("condition") or "").strip():
+                issues.append(
+                    ValidationIssue(
+                        "a loop that repeats while a condition holds needs that condition",
+                        node_id=node.id,
+                    )
+                )
+        else:
+            raw = node.params.get("batch_size", 1)
+            try:
+                batch_size = int(float(raw)) if raw not in (None, "") else 1
+            except (TypeError, ValueError):
+                batch_size = 0
+            if batch_size < 1:
+                issues.append(
+                    ValidationIssue("a loop must take at least one item per pass", node_id=node.id)
+                )
+    return issues
+
+
 def _check_crew(
     definition: FlowDefinition,
     manifests: Mapping[str, NodeManifest],
@@ -429,6 +481,7 @@ def validate_flow(
     *,
     crew_lead_types: frozenset[str] = DEFAULT_CREW_LEAD_TYPES,
     variable_writer_types: frozenset[str] = DEFAULT_VARIABLE_WRITER_TYPES,
+    loop_types: frozenset[str] = DEFAULT_LOOP_TYPES,
 ) -> None:
     """The §17.10 validation function. Collects every defect, then raises one
     FlowValidationError whose issues each carry node id + reason. A `crew` flow
@@ -436,7 +489,8 @@ def validate_flow(
     is validated exactly as before (`tamtree.agent` as a single-call step and
     `tamtree.crew` as a step both stay legal). Both flow types get the §6.7
     variable rules (`_check_variables`) — a crew declares none today, and an
-    empty list has nothing to say."""
+    empty list has nothing to say — and the §WS2 Loop rules (`_check_loops`),
+    which say nothing about a flow carrying no loop."""
     issues: list[ValidationIssue] = []
 
     seen: set[str] = set()
@@ -487,6 +541,7 @@ def validate_flow(
             issues.extend(error.issues)
 
     issues.extend(_check_variables(definition, variable_writer_types))
+    issues.extend(_check_loops(definition, loop_types))
 
     if definition.flow_type == "crew":
         issues.extend(_check_crew(definition, manifests, crew_lead_types))

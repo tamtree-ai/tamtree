@@ -28,6 +28,7 @@ from tamtree_nodes.utility import (
     ErrorTriggerNode,
     FilterNode,
     IfNode,
+    LoopNode,
     ManualTriggerNode,
     MergeNode,
     NoOpNode,
@@ -56,6 +57,7 @@ UtilityNode = (
     | SplitOutNode
     | WaitNode
     | CrewNode
+    | LoopNode
     | SubworkflowNode
     | SubworkflowTriggerNode
     | ErrorTriggerNode
@@ -96,6 +98,7 @@ UTILITY_NODES: list[Any] = [
     SplitOutNode(),
     WaitNode(),
     CrewNode(),
+    LoopNode(),
     SubworkflowNode(),
     SubworkflowTriggerNode(),
     ErrorTriggerNode(),
@@ -123,6 +126,7 @@ __all__ = [
     "IfNode",
     "ListAssetsNode",
     "LoadAssetNode",
+    "LoopNode",
     "ManualTriggerNode",
     "MediaNode",
     "MergeNode",

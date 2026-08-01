@@ -54,7 +54,7 @@ from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 
 from tamtree_engine.activities.guardrails import StepGuard, build_step_guard
 from tamtree_engine.assets import DbAssetStore
-from tamtree_engine.expressions import ExpressionScope, resolve
+from tamtree_engine.expressions import ExpressionError, ExpressionScope, resolve, resolve_string
 from tamtree_engine.graph import (
     DEFAULT_CREW_LEAD_TYPES,
     ExecutionPlan,
@@ -65,9 +65,14 @@ from tamtree_engine.graph import (
 from tamtree_engine.models import (
     BinaryGcInput,
     BinaryGcResult,
+    CollectLoopIterationInput,
     EmitOutputInput,
     ErrorRunInput,
+    EvaluateLoopConditionInput,
+    FinalizeLoopOutputInput,
     FinalizeRunInput,
+    LoopCollected,
+    LoopStage,
     NodeRole,
     NodeStepInput,
     PartitionMaintenanceInput,
@@ -84,6 +89,7 @@ from tamtree_engine.models import (
     RunInput,
     RunOutput,
     ScheduleFireInput,
+    StageLoopIterationInput,
     StageSubflowInput,
     StepRecord,
     StepResult,
@@ -116,6 +122,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "CREW_NODE_TYPES",
+    "LOOP_NODE_TYPES",
     "SUBFLOW_NODE_TYPES",
     "SUBWORKFLOW_TRIGGER_TYPES",
     "WAIT_NODE_TYPES",
@@ -129,6 +136,14 @@ __all__ = [
 WAIT_NODE_TYPES = frozenset({"tamtree.wait"})
 CREW_NODE_TYPES = frozenset({"tamtree.crew"})
 SUBFLOW_NODE_TYPES = frozenset({"tamtree.subworkflow"})
+# §WS2 Loop: the same child-pipeline machinery, run once per pass. Reserved for
+# the same reason — the workflow, not an activity, decides how many times.
+LOOP_NODE_TYPES = frozenset({"tamtree.loop"})
+# D-L7: a pass costs roughly a dozen history events (stage, child, collect, and
+# in `while` mode a condition), so 500 passes stays comfortably inside
+# Temporal's limits and `PipelineWorkflow` still never needs Continue-As-New.
+MAX_LOOP_ITERATIONS = 500
+MAX_LOOP_BATCH_SIZE = 1000
 # The trigger a callable sub-workflow must carry (P9.2): it receives the
 # parent's staged items and declares the `input_schema` contract.
 SUBWORKFLOW_TRIGGER_TYPES = frozenset({"tamtree.subworkflow_trigger"})
@@ -163,6 +178,8 @@ def _node_role(node: NodeInstance, manifest: NodeManifest) -> NodeRole:
         return "crew"
     if node.type in SUBFLOW_NODE_TYPES:
         return "subflow"
+    if node.type in LOOP_NODE_TYPES:
+        return "loop"
     if manifest.kind == "ai_root":
         return "agent"
     return "standard"
@@ -235,6 +252,59 @@ def _wait_until(node: NodeInstance) -> str:
     if target.tzinfo is None:
         target = target.replace(tzinfo=UTC)  # a naive moment is read as UTC
     return target.astimezone(UTC).isoformat()
+
+
+def _loop_mode(node: NodeInstance) -> str:
+    mode = str(node.params.get("mode") or "for_each")
+    if mode not in {"for_each", "while"}:
+        raise ApplicationError(
+            f"loop node {node.id!r} has an unknown mode {mode!r} (expected 'for_each' or 'while')",
+            non_retryable=True,
+        )
+    if mode == "while" and not str(node.params.get("condition") or "").strip():
+        raise ApplicationError(
+            f"loop node {node.id!r} repeats while a condition holds but has no condition",
+            non_retryable=True,
+        )
+    return mode
+
+
+def _loop_choice(node: NodeInstance, param: str, allowed: tuple[str, ...]) -> str:
+    raw = node.params.get(param)
+    value = allowed[0] if raw is None or raw == "" else str(raw)
+    if value not in allowed:
+        raise ApplicationError(
+            f"loop node {node.id!r} has an unknown {param!r}: {raw!r}"
+            f" (expected one of {', '.join(allowed)})",
+            non_retryable=True,
+        )
+    return value
+
+
+def _loop_int(node: NodeInstance, param: str, default: int, low: int, high: int) -> int:
+    """A loop's numeric knob, read once at plan time and clamped into range
+    (D-L7). Clamping rather than rejecting is deliberate: the bounds exist to
+    keep workflow history finite, and an author who typed 10000 meant "a lot",
+    not "fail my run"."""
+    raw = node.params.get(param, default)
+    if raw is None or raw == "":
+        return default
+    try:
+        value = int(float(raw))
+    except (TypeError, ValueError) as error:
+        raise ApplicationError(
+            f"loop node {node.id!r} has a non-numeric {param!r} param: {raw!r}",
+            non_retryable=True,
+        ) from error
+    return max(low, min(high, value))
+
+
+def _loop_batch_size(node: NodeInstance) -> int:
+    return _loop_int(node, "batch_size", 1, 1, MAX_LOOP_BATCH_SIZE)
+
+
+def _loop_max_iterations(node: NodeInstance) -> int:
+    return _loop_int(node, "max_iterations", 25, 1, MAX_LOOP_ITERATIONS)
 
 
 def _poll_batches(items: list[dict[str, Any]], fire_mode: str) -> list[list[dict[str, Any]]]:
@@ -654,6 +724,7 @@ class PipelineActivities:
             )
         crew_flow_id = crew_flow_version = crew_task_queue = None
         subflow_flow_id = subflow_flow_version = subflow_task_queue = None
+        loop_flow_id = loop_flow_version = loop_task_queue = None
         if role == "crew":
             ref = node.params.get("crew_flow_id")
             if not ref:
@@ -686,6 +757,23 @@ class PipelineActivities:
             subflow_flow_id = str(ref)
             subflow_flow_version = published.version
             subflow_task_queue = published.task_queue
+        if role == "loop":
+            ref = node.params.get("flow_id")
+            if not ref:
+                raise ApplicationError(
+                    f"loop node {node.id!r} has no flow_id param — pick the flow to run each pass",
+                    non_retryable=True,
+                )
+            published = await self._flows().resolve_published(run.workspace_id, str(ref))
+            if published is None:
+                raise ApplicationError(
+                    f"loop node {node.id!r} references flow {ref!r}, which has no"
+                    " published version",
+                    non_retryable=True,
+                )
+            loop_flow_id = str(ref)
+            loop_flow_version = published.version
+            loop_task_queue = published.task_queue
         return PlanNode(
             id=node.id,
             type=node.type,
@@ -702,6 +790,21 @@ class PipelineActivities:
             subflow_flow_id=subflow_flow_id,
             subflow_flow_version=subflow_flow_version,
             subflow_task_queue=subflow_task_queue,
+            loop_flow_id=loop_flow_id,
+            loop_flow_version=loop_flow_version,
+            loop_task_queue=loop_task_queue,
+            loop_mode=_loop_mode(node) if role == "loop" else "for_each",
+            loop_condition=str(node.params.get("condition") or "") if role == "loop" else "",
+            loop_batch_size=_loop_batch_size(node) if role == "loop" else 1,
+            loop_max_iterations=_loop_max_iterations(node) if role == "loop" else 25,
+            loop_on_max_iterations=(
+                _loop_choice(node, "on_max_iterations", ("fail", "continue"))
+                if role == "loop"
+                else "fail"
+            ),
+            loop_on_item_error=(
+                _loop_choice(node, "on_item_error", ("stop", "skip")) if role == "loop" else "stop"
+            ),
         )
 
     @activity.defn
@@ -1396,6 +1499,196 @@ class PipelineActivities:
             output_ref=ref,
             items_count=len(output),
             emitted_ports=["main"] if output else [],
+            budget_exceeded=await self._budget_exceeded(inp.run.workspace_id),
+        )
+
+    def _loop_pass_id(self, node_id: str, iteration: int) -> str:
+        """The pseudo-node id a pass's output is stored under. A colon, never a
+        dot (D-L5): `MAX_NESTING_DEPTH` counts dots in a step prefix, so a
+        500-pass loop must still charge exactly one nesting level."""
+        return f"{node_id}:{iteration}"
+
+    async def _loop_pass_items(self, run: RunInput, node_id: str, iteration: int) -> list[Item]:
+        doc = await self._store().get_json(
+            self._output_key(run, self._loop_pass_id(node_id, iteration))
+        )
+        if not isinstance(doc, dict):
+            return []
+        return [Item.model_validate(raw) for raw in doc.get("main", [])]
+
+    @activity.defn
+    async def stage_loop_iteration(self, inp: StageLoopIterationInput) -> LoopStage:
+        """§WS2 Loop: assemble and stage one pass's input.
+
+        `for_each` slices the loop node's own input items — re-loaded every
+        pass rather than carried through history, which is both cheaper and
+        deterministic, since output docs are immutable once written. An empty
+        slice means the items ran out: `exhausted`, not an error.
+
+        `while` feeds pass k-1's collected output in as pass k's input (the
+        loop-carried value); pass 0 starts from the node's own inputs like
+        `for_each` does.
+
+        Either way the batch is checked against the body trigger's
+        `input_schema` before the child starts, so a contract violation fails
+        the node through its on_error matrix with nothing half-run."""
+        child = await self._flows().load(inp.run.workspace_id, inp.flow_id, inp.flow_version)
+        if child.flow_type != "pipeline":
+            return LoopStage(error=f"flow {inp.flow_id!r} is a crew — a loop body must be a flow")
+        trigger = next(
+            (node for node in child.nodes if node.type in SUBWORKFLOW_TRIGGER_TYPES), None
+        )
+        if trigger is None:
+            return LoopStage(
+                error=(
+                    f"flow {inp.flow_id!r} has no Sub-workflow Trigger, so it cannot"
+                    " run as a loop body"
+                )
+            )
+        if inp.mode == "while" and inp.iteration > 0:
+            items = await self._loop_pass_items(inp.run, inp.node_id, inp.iteration - 1)
+        else:
+            definition = await self._definition(inp.run)
+            manifests = await self._manifests(inp.run.workspace_id)
+            items = (await self._load_inputs(inp.run, definition, manifests, inp.node_id)).get(
+                "main", []
+            )
+            if inp.mode == "for_each":
+                start = inp.iteration * inp.batch_size
+                items = items[start : start + inp.batch_size]
+                if not items:
+                    return LoopStage(exhausted=True)
+        error = _check_input_contract(trigger.params.get("input_schema"), items)
+        if error is not None:
+            return LoopStage(error=error)
+        prefix = f"{inp.run.step_prefix}{self._loop_pass_id(inp.node_id, inp.iteration)}."
+        await self._store().put_json(
+            nested_trigger_input_key(inp.run.workspace_id, inp.run.run_id, prefix),
+            {"main": [item.model_dump(mode="json", by_alias=True) for item in items]},
+        )
+        return LoopStage()
+
+    @activity.defn
+    async def collect_loop_iteration(self, inp: CollectLoopIterationInput) -> LoopCollected:
+        """§WS2 Loop: persist one finished pass under its `{node}:{k}` pseudo
+        id, by the same "last node in stored order with a main output" rule
+        `persist_subflow_node_output` uses. No StepRecord is written here — the
+        loop node gets exactly one, in `finalize_loop_output`, so a 200-pass
+        loop is one step in the run's timeline and not two hundred (the passes'
+        own inner steps are already there, prefixed)."""
+        prefix = f"{inp.run.step_prefix}{self._loop_pass_id(inp.node_id, inp.iteration)}."
+        child = await self._flows().load(inp.run.workspace_id, inp.flow_id, inp.flow_version)
+        output: list[Any] = []
+        for node_id in reversed(child.nodes_in_order):
+            doc = await self._store().get_json(
+                step_output_key(inp.run.workspace_id, inp.run.run_id, prefix + node_id)
+            )
+            if isinstance(doc, dict) and doc.get("main"):
+                output = list(doc["main"])
+                break
+        ref = self._output_key(inp.run, self._loop_pass_id(inp.node_id, inp.iteration))
+        await self._store().put_json(ref, {"main": output})
+        return LoopCollected(items_count=len(output), output_ref=ref)
+
+    @activity.defn
+    async def evaluate_loop_condition(self, inp: EvaluateLoopConditionInput) -> bool:
+        """§WS2 Loop, D-L4: does a `while` loop go round again?
+
+        Resolved here and not in workflow code, which has no evaluator — the
+        Phase 6 D-V3 trap. The scope is deliberately narrow: `$json` is the
+        first item the pass emitted (an empty item when it emitted none) and
+        `$vars` is the run's snapshot, so the only thing that can change
+        between passes is what the body produced. A malformed expression is an
+        authoring error, not a runtime condition, so it fails non-retryably
+        naming the node rather than burning the retry budget."""
+        items = await self._loop_pass_items(inp.run, inp.node_id, inp.iteration)
+        scope = ExpressionScope(
+            item=items[0] if items else Item(),
+            workflow_id=inp.run.flow_id,
+            execution_id=inp.run.run_id,
+            variables=inp.variables,
+        )
+        try:
+            # `resolve_string`, not `evaluate`: the stored param is a `{{ }}`
+            # expression exactly as If and Filter take one, so an author writes
+            # the same thing here as everywhere else on the canvas.
+            return bool(resolve_string(inp.condition, scope))
+        except ExpressionError as error:
+            raise ApplicationError(
+                f"loop node {inp.node_id!r} has a condition that could not be read: {error}",
+                non_retryable=True,
+            ) from error
+
+    @activity.defn
+    async def finalize_loop_output(self, inp: FinalizeLoopOutputInput) -> StepResult:
+        """§WS2 Loop: the passes are done — assemble the loop node's own output
+        doc and record its single step.
+
+        `for_each` concatenates every pass's items in iteration order;
+        `while` takes the last pass only, because the loop is a fold and
+        concatenating would emit the loop-carried value once per round. Zero
+        items on "main" emits nothing, so a loop over an empty list prunes its
+        downstream exactly as an empty node output does anywhere else."""
+        main: list[Any] = []
+        if inp.mode == "while":
+            if inp.iterations > 0:
+                doc = await self._store().get_json(
+                    self._output_key(inp.run, self._loop_pass_id(inp.node_id, inp.iterations - 1))
+                )
+                main = list(doc["main"]) if isinstance(doc, dict) else []
+        else:
+            skipped = {failure.iteration for failure in inp.failures}
+            for iteration in range(inp.iterations):
+                if iteration in skipped:
+                    continue
+                doc = await self._store().get_json(
+                    self._output_key(inp.run, self._loop_pass_id(inp.node_id, iteration))
+                )
+                if isinstance(doc, dict):
+                    main.extend(doc.get("main", []))
+        failed: list[Any] = []
+        for failure in inp.failures:
+            # The batch that failed, read back off the doc that was staged for
+            # it — an author looking at the `failed` port needs to see *which*
+            # items bounced, not only that something did.
+            staged = await self._store().get_json(
+                nested_trigger_input_key(
+                    inp.run.workspace_id,
+                    inp.run.run_id,
+                    f"{inp.run.step_prefix}{self._loop_pass_id(inp.node_id, failure.iteration)}.",
+                )
+            )
+            batch = staged.get("main", []) if isinstance(staged, dict) else []
+            failed.append(
+                {
+                    "json": {
+                        "error": failure.error,
+                        "iteration": failure.iteration,
+                        "items": [raw.get("json") for raw in batch],
+                    },
+                    "binary": None,
+                }
+            )
+        ref = self._output_key(inp.run, inp.node_id)
+        await self._store().put_json(ref, {"main": main, "failed": failed})
+        definition = await self._definition(inp.run)
+        await self._record_step(
+            StepRecord(
+                run_id=inp.run.run_id,
+                workspace_id=inp.run.workspace_id,
+                node_id=self._step_id(inp.run, inp.node_id),
+                node_type="tamtree.loop",
+                step_index=definition.nodes_in_order.index(inp.node_id),
+                status="succeeded",
+                output_ref=ref,
+            )
+        )
+        return StepResult(
+            step_id=inp.node_id,
+            status="succeeded",
+            output_ref=ref,
+            items_count=len(main),
+            emitted_ports=(["main"] if main else []) + (["failed"] if failed else []),
             budget_exceeded=await self._budget_exceeded(inp.run.workspace_id),
         )
 

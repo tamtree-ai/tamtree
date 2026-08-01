@@ -453,6 +453,83 @@ def test_a_flow_declaring_nothing_is_unaffected() -> None:
     validate_flow(_variables_flow([]), VARIABLE_MANIFESTS)
 
 
+# -- §WS2 Loop (Phase 7) ------------------------------------------------------
+
+LOOP_MANIFESTS = {
+    **MANIFESTS,
+    "tamtree.loop": _manifest(
+        name="tamtree.loop",
+        outputs=[{"name": "main"}, {"name": "failed"}],
+        params=[
+            {"name": "flow_id", "label": "Loop body", "type": "string"},
+            {
+                "name": "mode",
+                "label": "Repeat",
+                "type": "options",
+                "default": "for_each",
+                "options": [
+                    {"value": "for_each", "label": "Once per batch"},
+                    {"value": "while", "label": "While a condition holds"},
+                ],
+            },
+            {"name": "condition", "label": "Repeat while", "type": "string", "default": ""},
+            {"name": "batch_size", "label": "Items per pass", "type": "number", "default": 1},
+        ],
+    ),
+}
+
+
+def _loop_flow(node_id: str = "lp", **params: Any) -> FlowDefinition:
+    return FlowDefinition.model_validate(
+        {
+            "flow_type": "pipeline",
+            "nodes": [
+                {"id": "start", "type": "test.trigger", "position": (0.0, 0.0)},
+                {
+                    "id": node_id,
+                    "type": "tamtree.loop",
+                    "position": (200.0, 0.0),
+                    "params": {"flow_id": "flow-body"} | params,
+                },
+            ],
+            "connections": [{"from_node": "start", "to_node": node_id}],
+            "nodes_in_order": ["start", node_id],
+        }
+    )
+
+
+def test_a_for_each_loop_validates() -> None:
+    validate_flow(_loop_flow(), LOOP_MANIFESTS)
+    validate_flow(_loop_flow(mode="while", condition="{{ True }}"), LOOP_MANIFESTS)
+
+
+def test_a_while_loop_needs_a_condition() -> None:
+    with pytest.raises(FlowValidationError, match="needs that condition"):
+        validate_flow(_loop_flow(mode="while"), LOOP_MANIFESTS)
+    with pytest.raises(FlowValidationError, match="needs that condition"):
+        validate_flow(_loop_flow(mode="while", condition="   "), LOOP_MANIFESTS)
+
+
+def test_a_loop_needs_a_body_flow() -> None:
+    with pytest.raises(FlowValidationError, match="pick the flow"):
+        validate_flow(_loop_flow(flow_id=""), LOOP_MANIFESTS)
+
+
+def test_a_batch_of_no_items_is_rejected() -> None:
+    with pytest.raises(FlowValidationError, match="at least one item per pass"):
+        validate_flow(_loop_flow(batch_size=0), LOOP_MANIFESTS)
+    with pytest.raises(FlowValidationError, match="at least one item per pass"):
+        validate_flow(_loop_flow(batch_size="lots"), LOOP_MANIFESTS)
+
+
+def test_a_loop_id_may_not_forge_a_nesting_level() -> None:
+    """D-L5: passes are namespaced `{id}:{k}.` and the depth guard counts dots,
+    so a dot or a colon in the id itself would slip past it."""
+    for node_id in ("my.loop", "my:loop"):
+        with pytest.raises(FlowValidationError, match="only letters, numbers"):
+            validate_flow(_loop_flow(node_id), LOOP_MANIFESTS)
+
+
 class TestCoerceVariable:
     """The write-time type check (§6.7). Coercing, not merely checking:
     values arrive from expressions over JSON, which is careless about which

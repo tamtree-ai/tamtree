@@ -1,0 +1,24 @@
+{
+  "node_outputs": {
+    "revise": {
+      "main": [
+        {
+          "binary": null,
+          "json": {
+            "draft_ready": "NO",
+            "round": 1
+          }
+        }
+      ]
+    },
+    "start": {
+      "main": [
+        {
+          "binary": null,
+          "json": {}
+        }
+      ]
+    }
+  },
+  "status": "succeeded"
+}

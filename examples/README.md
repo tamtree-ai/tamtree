@@ -18,5 +18,29 @@ UPDATE_GOLDENS=1 uv run pytest packages/nodes/tests/test_goldens.py
 gate (`make kernel-smoke`): the API and a worker boot with **zero plugins**
 and the flow must still run through the bare kernel.
 
+## The loop pair
+
+`loop-while.flow.json` is the canonical while-recipe, and `loop-body.flow.json`
+is the flow it runs each pass. Two files because a loop body is a separate
+published flow, not an inline group on the parent's canvas.
+
+The body starts with a **Sub-workflow Trigger** — that is what makes a flow
+callable as a loop body — and each pass hands the next one its output: `round`
+climbs by one and `draft_ready` reads `YES` once it hits 3. The parent's
+condition is checked **after** every pass (do-while), so the body always runs
+at least once, and it reads that output as `$json`, by subscript:
+`{{ $json['draft_ready'] != 'YES' }}`. Dotted access is not a thing this
+evaluator supports, here or anywhere else.
+
+The stop signal travels on the item rather than in a variable on purpose: a
+`Set Variable` inside the body writes the *body's* scope, never the parent's,
+so the loop-carried item is the only state that crosses a pass boundary.
+
+**`loop-while.flow.json` is not in the executed corpus.** It needs its body
+published in the same workspace, which the DB-less local runner cannot provide
+— it is still parsed and schema-validated, and the execution paths are covered
+by `packages/engine/tests/test_loop.py`. The body runs standalone and has a
+golden like any other example.
+
 At P9.4 each example grows into a full template package (§17.9); the flow
 definitions stay in this format.

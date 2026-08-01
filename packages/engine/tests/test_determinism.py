@@ -120,6 +120,43 @@ class WaitNode:
         raise AssertionError("wait nodes never execute as activities")
 
 
+class FanOutNode:
+    """Emits three items, so the loop that consumes them runs three passes."""
+
+    manifest: ClassVar[NodeManifest] = _manifest(name="test.fanout", kind="trigger", inputs=[])
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        return {"main": [Item.model_validate({"json": {"value": n}}) for n in range(3)]}
+
+
+class LoopSubjectNode:
+    """Manifest-only, like `WaitNode`: a loop node is intercepted by the
+    workflow and runs its body as child pipelines, never as an activity."""
+
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.loop",
+        outputs=[{"name": "main"}, {"name": "failed"}],
+        params=[
+            {"name": "flow_id", "label": "Loop body", "type": "string"},
+            {"name": "batch_size", "label": "Items per pass", "type": "number"},
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        raise AssertionError("loop nodes never execute as activities")
+
+
+class SubflowTriggerNode:
+    """The body flow's entry node — the contract a loop body must carry."""
+
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.subworkflow_trigger", kind="trigger", inputs=[]
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        return {"main": ctx.input_items() or [Item()]}
+
+
 def _flow(
     nodes: list[dict[str, Any]], connections: list[dict[str, Any]], order: list[str]
 ) -> FlowDefinition:
@@ -185,19 +222,56 @@ HISTORY_FLOWS: dict[str, FlowDefinition] = {
         ],
         order=["emit", "fail", "after_error"],
     ),
+    # §WS2 Loop: three passes of a body sub-flow, so the history carries the
+    # stage/child/collect/finalize sequence `_run_loop` schedules. The one
+    # workflow path whose event count depends on data, which is exactly why a
+    # deploy must not be allowed to renumber it.
+    "loop-for-each": _flow(
+        nodes=[
+            {"id": "emit", "type": "test.fanout"},
+            {"id": "lp", "type": "tamtree.loop", "params": {"flow_id": "flow-body"}},
+            {"id": "capture", "type": "test.capture"},
+        ],
+        connections=[
+            {"from_node": "emit", "to_node": "lp"},
+            {"from_node": "lp", "to_node": "capture"},
+        ],
+        order=["emit", "lp", "capture"],
+    ),
 }
+
+# The body `loop-for-each` runs each pass. Kept out of `HISTORY_FLOWS` because
+# it is not a subject in its own right — the parent's history is what replays.
+LOOP_BODY = _flow(
+    nodes=[
+        {"id": "t", "type": "tamtree.subworkflow_trigger"},
+        {"id": "w", "type": "test.template", "params": {"text": "pass {{ $json['value'] }}"}},
+    ],
+    connections=[{"from_node": "t", "to_node": "w"}],
+    order=["t", "w"],
+)
 
 
 def _runtime(definition: FlowDefinition) -> tuple[RuntimeContext, InMemoryObjectStore]:
     registry = PluginRegistry()
-    for impl in (EmitNode(), TemplateNode(), FailNode(), FlakyNode(), CaptureNode(), WaitNode()):
+    for impl in (
+        EmitNode(),
+        TemplateNode(),
+        FailNode(),
+        FlakyNode(),
+        CaptureNode(),
+        WaitNode(),
+        FanOutNode(),
+        LoopSubjectNode(),
+        SubflowTriggerNode(),
+    ):
         registry.register(GROUP_NODES, impl.manifest.name, impl, plugin="test-plugin")
     store = InMemoryObjectStore()
     ctx = RuntimeContext(
         registry=registry,
         settings=EngineSettings(),
         object_store=store,
-        flows=InMemoryFlowProvider({("flow-1", 1): definition}),
+        flows=InMemoryFlowProvider({("flow-1", 1): definition, ("flow-body", 1): LOOP_BODY}),
     )
     return ctx, store
 

@@ -54,6 +54,7 @@ import {
   crewLeadAgentLint,
   crewReferenceLint,
   crewLint,
+  loopLint,
   memberCapabilityLint,
   pipelineLint,
   variableLint,
@@ -737,6 +738,13 @@ function FlowCanvasInner({
     [definition.flow_type, lintNodes, flowCatalog.data],
   );
 
+  /* Phase 7 task 7.5: a Loop step whose while-condition reads nothing from the
+     pass (so its length was decided before it started), or whose body is the
+     flow being edited (self-recursion dies at the depth guard on level 3).
+     Warnings both — `validate_flow` owns the unambiguous defects, and a loop
+     pointed at a body still being written is a reasonable half-finished state. */
+  const loopIssues = useMemo(() => loopLint(lintNodes, flowId), [lintNodes, flowId]);
+
   /* The lead's own dangling-agent rule, the counterpart to the member one
      below. Error, not warning: the harness resolves the lead's agent with the
      same call and the same raise as a member's, and a crew whose lead cannot
@@ -789,6 +797,7 @@ function FlowCanvasInner({
       ...crewLeadIssues,
       ...memberIssues,
       ...variableIssues,
+      ...loopIssues,
     ],
     [
       topologyIssues,
@@ -798,6 +807,7 @@ function FlowCanvasInner({
       crewLeadIssues,
       memberIssues,
       variableIssues,
+      loopIssues,
     ],
   );
 

@@ -8,6 +8,8 @@ import {
   crewLeadAgentLint,
   crewLint,
   crewReferenceLint,
+  loopLint,
+  LOOP_LINT_COPY,
   memberCapabilityLint,
   MEMBER_LINT_COPY,
   pipelineLint,
@@ -580,5 +582,55 @@ describe('variableLint (§6.7)', () => {
         [setVar('w', { written: 'YES' })],
       ),
     ).toEqual([]);
+  });
+});
+
+describe('loopLint (§WS2 Loop)', () => {
+  function loop(id: string, params: Record<string, unknown>): LintNode {
+    return { id, type: 'tamtree.loop', kind: 'action', params: { flow_id: 'flow-body', ...params } };
+  }
+
+  it('says nothing about a flow with no loop in it', () => {
+    expect(loopLint([n('a', 'tamtree.set', 'action')], 'flow-1')).toEqual([]);
+  });
+
+  it('accepts a while-condition that reads the pass or the run', () => {
+    expect(
+      loopLint([loop('lp', { mode: 'while', condition: "{{ $json['done'] != 'YES' }}" })], 'flow-1'),
+    ).toEqual([]);
+    expect(
+      loopLint([loop('lp', { mode: 'while', condition: "{{ $vars['rounds'] > 0 }}" })], 'flow-1'),
+    ).toEqual([]);
+  });
+
+  it('warns when a while-condition can never change between passes', () => {
+    const issues = loopLint([loop('lp', { mode: 'while', condition: '{{ 1 == 1 }}' })], 'flow-1');
+    expect(issues).toEqual([
+      { nodeId: 'lp', message: LOOP_LINT_COPY.constantCondition, severity: 'warning' },
+    ]);
+    expect(blockingLint(issues)).toEqual([]);
+  });
+
+  it('leaves an empty condition to the server — one chip per mistake', () => {
+    // `validate_flow` rejects a while with no condition outright, so warning
+    // here too would double-report a defect the author already cannot save.
+    expect(loopLint([loop('lp', { mode: 'while', condition: '  ' })], 'flow-1')).toEqual([]);
+  });
+
+  it('ignores the condition of a for_each loop, which never reads one', () => {
+    expect(loopLint([loop('lp', { mode: 'for_each', condition: '{{ 1 }}' })], 'flow-1')).toEqual([]);
+  });
+
+  it('warns when a loop runs the flow it lives in', () => {
+    const issues = loopLint([loop('lp', { flow_id: 'flow-1' })], 'flow-1');
+    expect(issues).toEqual([
+      { nodeId: 'lp', message: LOOP_LINT_COPY.selfReference, severity: 'warning' },
+    ]);
+    // Case-insensitively, the way every other reference rule compares ids.
+    expect(loopLint([loop('lp', { flow_id: 'FLOW-1' })], 'flow-1')).toHaveLength(1);
+  });
+
+  it('says nothing about self-reference on an unsaved draft', () => {
+    expect(loopLint([loop('lp', { flow_id: 'flow-1' })], null)).toEqual([]);
   });
 });

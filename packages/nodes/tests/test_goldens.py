@@ -59,6 +59,20 @@ def test_crew_example_parses(registry: PluginRegistry) -> None:
     assert definition.nodes[0].type == "tamtree.agent"
 
 
+#: Params that name another flow this one runs — a Loop's body, a Run
+#: Sub-workflow's target, a Crew step's crew. All three resolve through
+#: `resolve_published` at plan time.
+_FLOW_REFERENCE_PARAMS = ("flow_id", "crew_flow_id")
+
+
+def _references_another_flow(definition: FlowDefinition) -> bool:
+    return any(
+        str(node.params.get(param) or "").strip()
+        for node in definition.nodes
+        for param in _FLOW_REFERENCE_PARAMS
+    )
+
+
 @pytest.mark.parametrize("flow_path", FLOW_PATHS, ids=lambda path: str(path.stem))
 async def test_example_flow_matches_golden(
     client: Client, registry: PluginRegistry, flow_path: Path
@@ -66,6 +80,13 @@ async def test_example_flow_matches_golden(
     definition = FlowDefinition.model_validate_json(flow_path.read_text())
     if definition.flow_type == "crew":
         pytest.skip("crew flows execute via CrewWorkflow — covered by engine crew tests")
+    if _references_another_flow(definition):
+        # This runner is deliberately DB-less: it provides exactly the one flow
+        # under test, so a published sibling cannot exist for `resolve_published`
+        # to find. Such an example is an authoring fixture — still parsed and
+        # schema-validated above — and its execution belongs to the engine
+        # suite, which can stand up both flows.
+        pytest.skip("flow references another published flow — covered by the engine suite")
     result = await run_flow_locally(client, definition, registry=registry)
     actual: dict[str, Any] = {
         "status": result.output.status,

@@ -91,23 +91,30 @@ observability that a hand-wired canvas cycle would not have.
 item-based: every node runs once per input item. `Trigger → Split Out → action
 → Aggregate` *is* the for-each; fan-out is the default, not a feature.
 
-**Bounded iteration — the Loop node** *(roadmap)*. A reserved node that runs a
-body sub-flow repeatedly in workflow code — once per batch of items (with
-per-pass error isolation: pass 7 of 100 failing routes one item to a `failed`
-port instead of aborting the step), or while a condition on the pass's output
-stays true, capped by `max_iterations`. Iteration lives in the runtime, where
-durable execution wants it; the canvas stays acyclic.
+**Bounded iteration — the Loop node.** A reserved node that runs a body
+sub-flow repeatedly in workflow code — once per batch of items (with per-pass
+error isolation: pass 7 of 100 failing routes one item to a `failed` port
+instead of aborting the step), or while a condition on the pass's output stays
+true, capped by `max_iterations`. Iteration lives in the runtime, where durable
+execution wants it; the canvas stays acyclic. The body is a separate published
+flow that starts with a Sub-workflow Trigger; `examples/loop-while.flow.json`
+and `examples/loop-body.flow.json` are the pair.
 
-**A full state machine — the trampoline recipe** *(roadmap: Loop + workflow
-variables)*. The classic encoding of any finite state machine is a state value,
-a loop, and a switch:
+**A full state machine — the trampoline recipe** (Loop + workflow variables).
+The classic encoding of any finite state machine is a state value, a loop, and
+a switch:
 
 ```
-Loop (while: {{ $json.state != "done" }})
-  body: Switch on {{ $json.state }}
+Loop (while: {{ $json['state'] != "done" }})
+  body: Switch on {{ $json['state'] }}
         → one branch per state
         → each branch ends with Set Fields writing the next state
 ```
+
+The state travels on the item, not in a variable: a `Set Variable` inside the
+body writes the *body's* own scope, and the parent's `$vars` stay read-only and
+frozen for the whole loop. (Fields are read by subscript — `$json['state']`,
+never `$json.state`, which is true of every expression in Tamtree.)
 
 That is a bounded FSM interpreter built from ordinary primitives — with
 everything the DAG contract guarantees intact: save-time validation, an

@@ -1,0 +1,25 @@
+{
+  "api_version": "tamtree.dev/v1",
+  "flow_type": "pipeline",
+  "nodes": [
+    {
+      "id": "start",
+      "type": "tamtree.subworkflow_trigger",
+      "position": [0.0, 0.0]
+    },
+    {
+      "id": "revise",
+      "type": "tamtree.set",
+      "position": [200.0, 0.0],
+      "params": {
+        "keep_only_set": true,
+        "fields": {
+          "round": "{{ ($json['round'] or 0) + 1 }}",
+          "draft_ready": "{{ 'YES' if ($json['round'] or 0) + 1 >= 3 else 'NO' }}"
+        }
+      }
+    }
+  ],
+  "connections": [{ "from_node": "start", "to_node": "revise" }],
+  "nodes_in_order": ["start", "revise"]
+}

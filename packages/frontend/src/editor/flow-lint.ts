@@ -499,3 +499,65 @@ export function variableLint(
   }
   return issues;
 }
+
+/** The node types that run a body flow repeatedly — the editor's mirror of
+ *  graph.py's `DEFAULT_LOOP_TYPES`. */
+export const LOOP_TYPES: ReadonlySet<string> = new Set(['tamtree.loop']);
+
+/** Plain-language copy for the §WS2 Loop rules. */
+export const LOOP_LINT_COPY = {
+  constantCondition:
+    "this loop's condition reads nothing from the pass — it will either stop after one" +
+    ' pass or run until the maximum',
+  selfReference:
+    'this loop runs the flow it is in — nesting stops at three levels, so it will fail part way',
+} as const;
+
+/**
+ * §WS2 Loop, the two things the engine cannot tell an author in time.
+ *
+ * Both are **warnings**. `validate_flow` already blocks the unambiguous
+ * defects — no body flow, a `while` with no condition, a batch of nothing — and
+ * these two are judgement calls a run would survive: a constant condition still
+ * terminates at the cap, and a self-referencing loop still runs its first two
+ * levels. Blocking Publish on either would strand unrelated fixes in the draft
+ * (CP-CC1's repair path), and a loop pointed at a body the author is still
+ * writing is a perfectly reasonable half-finished state.
+ *
+ * The self-reference rule needs the id of the flow being edited; pass `null`
+ * for an unsaved draft, which references nothing yet.
+ */
+export function loopLint(
+  nodes: LintNode[],
+  currentFlowId: string | null | undefined,
+  loopTypes: ReadonlySet<string> = LOOP_TYPES,
+): FlowLintIssue[] {
+  const issues: FlowLintIssue[] = [];
+  for (const node of nodes) {
+    if (!loopTypes.has(node.type)) continue;
+    const warn = (message: string) =>
+      issues.push({ nodeId: node.id, message, severity: 'warning' });
+    const params = node.params ?? {};
+    if (params.mode === 'while') {
+      const condition = typeof params.condition === 'string' ? params.condition : '';
+      // A condition that mentions neither the pass's output nor the run's
+      // variables cannot change between passes, so the loop's length was
+      // decided before it started. Scanned, not parsed — the same forgiving
+      // approach `variableReads` takes, for the same reason.
+      if (condition.trim() && !/\$json|\$vars/.test(condition)) {
+        warn(LOOP_LINT_COPY.constantCondition);
+      }
+    }
+    const bodyId = params.flow_id;
+    if (
+      currentFlowId &&
+      typeof bodyId === 'string' &&
+      bodyId.toLowerCase() === currentFlowId.toLowerCase()
+    ) {
+      // Self-recursion dies at the depth guard on pass 1 of nesting level 3.
+      // Telling the author now beats telling them at 3am.
+      warn(LOOP_LINT_COPY.selfReference);
+    }
+  }
+  return issues;
+}

@@ -21,6 +21,7 @@ from tamtree_nodes.connectors.launch import (
 )
 from tamtree_nodes.data import AggregateNode, SetVariableNode, SortNode, SplitOutNode
 from tamtree_nodes.http import HttpRequestNode
+from tamtree_nodes.knowledge_node import CheckNode, RetrieveNode
 from tamtree_nodes.media import MediaNode
 from tamtree_nodes.triggers import PollTriggerNode
 from tamtree_nodes.utility import (
@@ -56,6 +57,8 @@ UtilityNode = (
     | SetVariableNode
     | SortNode
     | SplitOutNode
+    | RetrieveNode
+    | CheckNode
     | WaitNode
     | ApprovalNode
     | CrewNode
@@ -98,6 +101,8 @@ UTILITY_NODES: list[Any] = [
     SetVariableNode(),
     SortNode(),
     SplitOutNode(),
+    RetrieveNode(),
+    CheckNode(),
     WaitNode(),
     ApprovalNode(),
     CrewNode(),
@@ -122,6 +127,7 @@ __all__ = [
     "UTILITY_NODES",
     "AggregateNode",
     "ApprovalNode",
+    "CheckNode",
     "CodeNode",
     "CrewNode",
     "ErrorTriggerNode",
@@ -136,6 +142,7 @@ __all__ = [
     "MergeNode",
     "NoOpNode",
     "PollTriggerNode",
+    "RetrieveNode",
     "SaveAssetNode",
     "ScheduleTriggerNode",
     "SetNode",

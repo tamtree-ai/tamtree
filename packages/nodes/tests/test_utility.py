@@ -171,6 +171,8 @@ def test_every_utility_node_declares_a_valid_manifest() -> None:
         "tamtree.save_asset",
         "tamtree.load_asset",
         "tamtree.list_assets",
+        "tamtree.retrieve",
+        "tamtree.check",
     }
     for node in UTILITY_NODES:
         assert node.name == node.manifest.name  # registry registers by this attr

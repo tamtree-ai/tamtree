@@ -11,6 +11,10 @@
 import { Navigate, Route, Routes } from 'react-router';
 
 import { AppShell } from './layouts/AppShell';
+// Side-effect import: fills the `load_options_method` registry the param
+// panel's dynamic dropdowns read. Here rather than in `main.tsx` so a test
+// that mounts `App` gets the same dropdowns the app has.
+import './lib/load-options';
 import { RequireSession } from './lib/session';
 import { AgentDetailPage } from './pages/AgentDetailPage';
 import { AgentsPage } from './pages/AgentsPage';

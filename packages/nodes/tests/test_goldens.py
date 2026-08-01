@@ -74,6 +74,18 @@ def _references_another_flow(definition: FlowDefinition) -> bool:
     )
 
 
+#: Node types that need a worker seam this DB-less runner has none of:
+#: `Search Knowledge` needs `RuntimeContext.retriever` (the server owns the KB
+#: rows, the embedder and the vector store), and `Chat` needs a model profile.
+#: A rule about the runner rather than a list of file names to maintain, like
+#: the flow-reference rule above.
+_NEEDS_A_WORKER_SEAM = frozenset({"tamtree.retrieve", "tamtree.llm_chat"})
+
+
+def _needs_a_worker_seam(definition: FlowDefinition) -> bool:
+    return any(node.type in _NEEDS_A_WORKER_SEAM for node in definition.nodes)
+
+
 @pytest.mark.parametrize("flow_path", FLOW_PATHS, ids=lambda path: str(path.stem))
 async def test_example_flow_matches_golden(
     client: Client, registry: PluginRegistry, flow_path: Path
@@ -95,6 +107,13 @@ async def test_example_flow_matches_golden(
         # schema-validated above — and its execution belongs to the engine
         # suite, which can stand up both flows.
         pytest.skip("flow references another published flow — covered by the engine suite")
+    if _needs_a_worker_seam(definition):
+        # Same shape of rule again. This runner wires an object store, a flow
+        # provider and an in-memory asset store — no retriever, no model
+        # resolver. An example needing either is an authoring fixture (still
+        # parsed and schema-validated above); its execution lives in
+        # `packages/engine/tests/test_rag_check_flow.py`, which can supply both.
+        pytest.skip("flow needs a retriever or a model — covered by the engine suite")
     result = await run_flow_locally(client, definition, registry=registry)
     actual: dict[str, Any] = {
         "status": result.output.status,

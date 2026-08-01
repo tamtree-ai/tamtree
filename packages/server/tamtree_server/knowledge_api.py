@@ -527,6 +527,73 @@ def _retrieval_service(deps: V1Deps) -> KnowledgeRetrievalService:
     )
 
 
+# -- metadata keys (P4.2) ------------------------------------------------------
+
+#: Chunks read to work out a KB's metadata vocabulary. Every chunk of one
+#: document carries the same keys, so a sample answers the question a full scan
+#: would answer at a cost that grows with the corpus — and the endpoint exists to
+#: populate a dropdown, not to audit the data.
+_KEYS_SAMPLE_CHUNKS = 5000
+_KEYS_LIMIT = 200
+#: Values longer than this are prose, not filter values. Offering the first 60
+#: characters of a chunk title as something to match on wastes the row.
+_KEYS_VALUE_MAX_LEN = 60
+_KEYS_SAMPLES_PER_KEY = 10
+
+
+class MetadataKeyOut(BaseModel):
+    name: str
+    #: A few short scalar values seen under this key, to suggest in the value
+    #: box. Empty when every value is long, structured, or there are no chunks
+    #: yet — the key is still worth listing, so this is never a reason to omit it.
+    sample_values: list[str]
+
+
+class MetadataKeysOut(BaseModel):
+    keys: list[MetadataKeyOut]
+
+
+@knowledge_router.get("/{kb_id}/metadata-keys")
+async def list_metadata_keys(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> MetadataKeysOut:
+    """What this KB's chunks can be filtered on (P4.2).
+
+    Read from the chunks themselves rather than from a declared schema, because
+    there is no declared schema: keys arrive from the document's structure
+    (P3.1's `headings_path`, `page`), from the document row (P3.3's `title`,
+    `tags`), and from a field map (P4.1). Anything that writes chunk metadata
+    shows up here without teaching this endpoint about itself.
+
+    Only string/number/boolean values are suggested. A `headings_path` is a JSON
+    array, and an equality filter against it is written as an array, not as the
+    text of one — suggesting `["Handbook","Travel"]` as a value would produce a
+    filter that matches nothing.
+    """
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _kb_exists(conn, kb_id)
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT kv.key AS name,"
+                    " (array_agg(DISTINCT kv.value #>> '{}')"
+                    "   FILTER (WHERE jsonb_typeof(kv.value) IN ('string', 'number', 'boolean')"
+                    f"     AND length(kv.value #>> '{{}}') <= {_KEYS_VALUE_MAX_LEN})"
+                    f" )[1:{_KEYS_SAMPLES_PER_KEY}] AS values"
+                    " FROM (SELECT metadata FROM kb_chunks WHERE kb_id = :kb"
+                    f"       LIMIT {_KEYS_SAMPLE_CHUNKS}) c,"
+                    " LATERAL jsonb_each(c.metadata) AS kv(key, value)"
+                    f" GROUP BY kv.key ORDER BY kv.key LIMIT {_KEYS_LIMIT}"
+                ),
+                {"kb": kb_id},
+            )
+        ).all()
+    return MetadataKeysOut(
+        keys=[
+            MetadataKeyOut(name=str(row.name), sample_values=[str(v) for v in (row.values or [])])
+            for row in rows
+        ]
+    )
+
+
 # -- documents + ingestion -----------------------------------------------------
 
 

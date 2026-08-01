@@ -633,4 +633,44 @@ describe('knowledge search inspector (P2.2)', () => {
     panel([MODE_FIELD, ALPHA_FIELD], { mode: 'hybrid' }, [], { name: 'tamtree.demo' });
     expect(screen.queryByRole('slider')).toBeNull();
   });
+
+  // -- P4.2: the filter builder ------------------------------------------------
+
+  const FILTERS_FIELD: ParamField = {
+    name: 'filters',
+    label: 'Metadata filters',
+    type: 'json',
+    default: null,
+  };
+
+  it('renders filters as the builder rather than as a JSON box', () => {
+    panel([FILTERS_FIELD], { filters: { country: 'LK' } }, [], RAG);
+    expect(screen.getByLabelText('Field')).toHaveTextContent('country');
+    expect((screen.getByLabelText('Value') as HTMLInputElement).value).toBe('LK');
+  });
+
+  it('keeps the JSON editor reachable for an expression', () => {
+    // A filter is often the one thing that should come from upstream data, and
+    // a key/value builder cannot express an expression producing the object.
+    const { onChange } = panel([FILTERS_FIELD], { filters: {} }, [], RAG);
+    fireEvent.click(screen.getByRole('button', { name: 'Use an expression' }));
+    expect(onChange).toHaveBeenCalledWith('filters', '');
+  });
+
+  it('edits an expression as text and offers the way back', () => {
+    const { onChange } = panel(
+      [FILTERS_FIELD],
+      { filters: '{{ steps.lookup.filters }}' },
+      [],
+      RAG,
+    );
+    expect(screen.queryByText('Add filter')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Use the filter builder' }));
+    expect(onChange).toHaveBeenCalledWith('filters', {});
+  });
+
+  it('leaves filters as a JSON box on any other node', () => {
+    panel([FILTERS_FIELD], { filters: { country: 'LK' } }, [], { name: 'tamtree.demo' });
+    expect(screen.queryByText('Add filter')).toBeNull();
+  });
 });

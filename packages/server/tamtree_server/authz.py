@@ -276,6 +276,9 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/knowledge-bases/{kb_id}"): _VIEWER,
     ("PATCH", "/api/knowledge-bases/{kb_id}"): _EDITOR,
     ("GET", "/api/knowledge-bases/{kb_id}/documents"): _VIEWER,
+    # P4.2: what the KB can be filtered on. Viewer, matching search — describing
+    # the shape of what is stored is not more sensitive than searching it.
+    ("GET", "/api/knowledge-bases/{kb_id}/metadata-keys"): _VIEWER,
     ("POST", "/api/knowledge-bases/{kb_id}/documents"): _EDITOR,
     ("DELETE", "/api/knowledge-bases/{kb_id}/documents/{document_id}"): _EDITOR,
     ("PATCH", "/api/knowledge-bases/{kb_id}/documents/{document_id}"): _EDITOR,

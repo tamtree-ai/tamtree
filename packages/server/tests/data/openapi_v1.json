@@ -7568,6 +7568,43 @@
         "title": "MessageIn",
         "type": "object"
       },
+      "MetadataKeyOut": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sample_values": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sample Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "sample_values"
+        ],
+        "title": "MetadataKeyOut",
+        "type": "object"
+      },
+      "MetadataKeysOut": {
+        "properties": {
+          "keys": {
+            "items": {
+              "$ref": "#/components/schemas/MetadataKeyOut"
+            },
+            "title": "Keys",
+            "type": "array"
+          }
+        },
+        "required": [
+          "keys"
+        ],
+        "title": "MetadataKeysOut",
+        "type": "object"
+      },
       "ModelPricingOut": {
         "properties": {
           "id": {

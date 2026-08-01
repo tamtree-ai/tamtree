@@ -923,3 +923,100 @@ async def test_a_field_map_with_nothing_to_search_on_is_refused(api: httpx.Async
     )
     assert resp.status_code == 422, resp.text
     assert "at least one field to search on" in resp.json()["error"]["message"]
+
+
+# -- P4.2: metadata keys -------------------------------------------------------
+
+
+async def _seed_chunk_metadata(
+    admin: AsyncEngine, kb_id: str, metadata: list[dict[str, Any]]
+) -> None:
+    """One chunk per metadata dict, written past RLS — the point is to reach the
+    state a completed ingest leaves behind, not to exercise ingestion."""
+    async with admin.begin() as conn:
+        workspace_id = (
+            await conn.execute(
+                text("SELECT workspace_id FROM knowledge_bases WHERE id = :id"), {"id": kb_id}
+            )
+        ).scalar_one()
+        document_id = str(uuid.uuid4())
+        await conn.execute(
+            text(
+                "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind, status)"
+                " VALUES (:id, :ws, :kb, 'upload', 'ready')"
+            ),
+            {"id": document_id, "ws": workspace_id, "kb": kb_id},
+        )
+        for ord_, entry in enumerate(metadata):
+            await conn.execute(
+                text(
+                    "INSERT INTO kb_chunks"
+                    " (id, workspace_id, kb_id, document_id, ord, text, metadata)"
+                    " VALUES (:id, :ws, :kb, :doc, :ord, 'chunk', CAST(:meta AS jsonb))"
+                ),
+                {
+                    "id": str(uuid.uuid4()),
+                    "ws": workspace_id,
+                    "kb": kb_id,
+                    "doc": document_id,
+                    "ord": ord_,
+                    "meta": json.dumps(entry),
+                },
+            )
+
+
+async def test_metadata_keys_lists_what_can_be_filtered_on(
+    ws_app: FastAPI, admin_engine: AsyncEngine
+) -> None:
+    """Read from the chunks rather than from a declared schema, because there is
+    no declared schema — keys arrive from structure, from the document row and
+    from a P4.1 field map alike."""
+    api = await _register(ws_app)
+    try:
+        kb_id = await _create_kb(api, "Filterable")
+        await _seed_chunk_metadata(
+            admin_engine,
+            kb_id,
+            [
+                {"country": "LK", "page": 1, "public": True, "headings_path": ["A", "B"]},
+                {"country": "AU", "page": 2, "title": "x" * 80},
+            ],
+        )
+        resp = await api.get(f"/api/knowledge-bases/{kb_id}/metadata-keys")
+        assert resp.status_code == 200, resp.text
+        keys = {key["name"]: key["sample_values"] for key in resp.json()["keys"]}
+        assert set(keys) == {"country", "page", "public", "headings_path", "title"}
+        assert sorted(keys["country"]) == ["AU", "LK"]
+        # Numbers and booleans are suggestable; a JSON array is not — an equality
+        # filter against `headings_path` is written as an array, so offering the
+        # text of one would produce a filter that matches nothing.
+        assert sorted(keys["page"]) == ["1", "2"]
+        assert keys["public"] == ["true"]
+        assert keys["headings_path"] == []
+        # A long value is prose, not a filter value. The key still lists.
+        assert keys["title"] == []
+    finally:
+        await api.aclose()
+
+
+async def test_metadata_keys_of_an_empty_kb_is_an_empty_list(api: httpx.AsyncClient) -> None:
+    kb_id = await _create_kb(api, "Nothing yet")
+    resp = await api.get(f"/api/knowledge-bases/{kb_id}/metadata-keys")
+    assert resp.status_code == 200 and resp.json()["keys"] == []
+
+
+async def test_metadata_keys_do_not_leak_across_workspaces(
+    ws_app: FastAPI, admin_engine: AsyncEngine
+) -> None:
+    """BC3: every new query path is RLS-scoped, and the proof is that the other
+    workspace's KB is a 404 rather than an empty answer."""
+    owner = await _register(ws_app)
+    other = await _register(ws_app)
+    try:
+        kb_id = await _create_kb(owner, "Private")
+        await _seed_chunk_metadata(admin_engine, kb_id, [{"country": "LK"}])
+        assert (await owner.get(f"/api/knowledge-bases/{kb_id}/metadata-keys")).status_code == 200
+        assert (await other.get(f"/api/knowledge-bases/{kb_id}/metadata-keys")).status_code == 404
+    finally:
+        await owner.aclose()
+        await other.aclose()

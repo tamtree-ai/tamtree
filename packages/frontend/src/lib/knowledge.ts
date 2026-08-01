@@ -77,6 +77,17 @@ export function distanceMetricLabel(metric: string): string {
   return DISTANCE_METRIC_LABEL[metric as DistanceMetric] ?? metric;
 }
 
+/** What a metadata filter can be compared against — the API's `_FilterScalar`.
+ *  No floats: one store's match value rejects them, and float equality on
+ *  metadata is fragile wherever it is allowed. */
+export type FilterValue = string | number | boolean;
+
+/** One key a KB's chunks carry, with a few short values seen under it (P4.2). */
+export interface MetadataKey {
+  name: string;
+  sample_values: string[];
+}
+
 export interface KnowledgeBase {
   id: string;
   name: string;
@@ -279,6 +290,11 @@ export const searchKnowledgeBase = (kbId: string, body: KnowledgeSearchRequest) 
     method: 'POST',
     body,
   });
+
+/** What this KB's chunks can be filtered on, read from the chunks themselves
+ *  (P4.2) — there is no declared schema for chunk metadata to read instead. */
+export const listMetadataKeys = (kbId: string) =>
+  api<{ keys: MetadataKey[] }>(`/api/knowledge-bases/${kbId}/metadata-keys`);
 
 export const listVectorStores = () =>
   api<{ items: VectorStoreOption[] }>('/api/vector-stores');

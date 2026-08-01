@@ -70,6 +70,8 @@ function stubApi(kbs: KnowledgeBase[], docs: KbDocument[], preview: DocumentPrev
         }),
       );
     if (url.endsWith('/documents/preview')) return json(preview);
+    if (url.endsWith('/metadata-keys'))
+      return json({ keys: [{ name: 'country', sample_values: ['LK', 'AU'] }] });
     if (init?.method === 'POST' && url.endsWith('/documents')) return json(docs[0], 201);
     if (url.includes('/documents')) return json({ items: docs });
     if (init?.method === 'PATCH' && url.includes('/knowledge-bases/')) return json(kbs[0]);
@@ -158,6 +160,9 @@ describe('KnowledgeDetailPage', () => {
       retriever_hybrid_alpha: null,
       retriever_neighbor_radius: 0,
       distance_metric: 'cosine',
+      // P4.2: filters are editable here now, and an untouched card sends the
+      // KB's own, so saving an unrelated setting cannot drop them.
+      retriever_filters: {},
     });
   });
 
@@ -293,9 +298,12 @@ describe('KnowledgeDetailPage', () => {
     const fetchMock = stubApi([kb({})], [doc({ tags: ['hr'] })]);
     mount();
     const tags = await screen.findByLabelText('Tags');
-    expect(tags).toHaveValue('hr');
+    // P4.2: chips, not a comma-string — the existing tag is a chip and the box
+    // beside it is empty, waiting for the next one.
+    expect(tags).toHaveValue('');
+    expect(screen.getByLabelText('Remove hr')).toBeTruthy();
 
-    fireEvent.change(tags, { target: { value: 'hr, billing' } });
+    fireEvent.change(tags, { target: { value: 'billing' } });
     // Nothing sent yet — a three-letter tag would otherwise be three PATCHes.
     expect(
       fetchMock.mock.calls.filter(([, init]) => (init as RequestInit)?.method === 'PATCH'),
@@ -413,6 +421,29 @@ describe('KnowledgeDetailPage', () => {
     });
     expect(screen.queryByLabelText('Search on name')).toBeNull();
     expect(screen.getByText('Choose fields')).toBeTruthy();
+  });
+
+  it('edits the default metadata filters rather than describing them (P4.2)', async () => {
+    // Read-only from P6.7 until P3 gave chunk metadata something to hold; a
+    // summary line describing filters nobody could set was the last thing
+    // between the filter machinery and anyone using it.
+    const fetchMock = stubApi([kb({ retriever_filters: { country: 'LK' } })], []);
+    mount();
+    const value = await screen.findByLabelText('Value');
+    expect((value as HTMLInputElement).value).toBe('LK');
+    fireEvent.change(value, { target: { value: 'AU' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save retrieval settings' }));
+
+    const patch = await vi.waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([u, init]) =>
+          String(u).includes('/knowledge-bases/') && (init as RequestInit)?.method === 'PATCH',
+      );
+      if (!call) throw new Error('no PATCH yet');
+      return call;
+    });
+    const body = JSON.parse(String((patch[1] as RequestInit).body)) as Record<string, unknown>;
+    expect(body.retriever_filters).toEqual({ country: 'AU' });
   });
 
   it('shows a not-found message for a missing knowledge base', async () => {

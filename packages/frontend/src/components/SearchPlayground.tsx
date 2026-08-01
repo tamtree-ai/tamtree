@@ -37,6 +37,7 @@ import {
   type SearchUsedConfig,
 } from '../lib/knowledge';
 import { cn } from '../lib/utils';
+import { FilterBuilder, type FilterMap } from './knowledge/FilterBuilder';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
@@ -141,6 +142,7 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
   // slider shows as the midpoint without claiming the user chose it.
   const [alpha, setAlpha] = useState(kb.retriever_hybrid_alpha ?? 0.5);
   const [radius, setRadius] = useState(kb.retriever_neighbor_radius);
+  const [filters, setFilters] = useState<FilterMap>(kb.retriever_filters ?? {});
   const [explain, setExplain] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
@@ -155,6 +157,10 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
         // would be a setting with nowhere to apply.
         alpha: mode === 'hybrid' ? alpha : null,
         neighbor_radius: radius,
+        // Sent as `undefined` rather than `{}` when empty: an empty object is a
+        // filter that matches everything, which is the same result by luck, but
+        // the `used` echo should say the search ran unfiltered.
+        filters: Object.keys(filters).length > 0 ? filters : undefined,
         explain,
       }),
   });
@@ -285,6 +291,16 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
             <p className="text-[11px] text-ink-3">
               Adds the pieces next to each match. Useful when an answer straddles a boundary.
             </p>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <Label>Only search documents where…</Label>
+            <FilterBuilder
+              value={filters}
+              onChange={setFilters}
+              kbId={kb.id}
+              idPrefix={`pg-${kb.id}`}
+            />
           </div>
 
           <label className="flex items-center gap-2 text-[11.5px] text-ink-2">

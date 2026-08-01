@@ -150,6 +150,33 @@ describe('SearchPlayground', () => {
     expect(searchMock.mock.calls[0][1].alpha).toBeNull();
   });
 
+  it('starts from the KB’s own filters and sends them (P4.2)', async () => {
+    searchMock.mockResolvedValue(result());
+    renderPlayground(kb({ retriever_filters: { country: 'LK' } }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tuning' }));
+    expect(screen.getByLabelText('Field')).toHaveTextContent('country');
+    await runSearch();
+    expect(searchMock.mock.calls[0][1].filters).toEqual({ country: 'LK' });
+  });
+
+  it('sends no filters at all when there are none', async () => {
+    // An empty object filters to everything by luck; saying nothing is what
+    // makes the `used` echo report an unfiltered search honestly.
+    searchMock.mockResolvedValue(result());
+    renderPlayground();
+    await runSearch();
+    expect(searchMock.mock.calls[0][1].filters).toBeUndefined();
+  });
+
+  it('drops a filter the user removed in the tuning row', async () => {
+    searchMock.mockResolvedValue(result());
+    renderPlayground(kb({ retriever_filters: { country: 'LK' } }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tuning' }));
+    fireEvent.click(screen.getByLabelText('Remove filter country'));
+    await runSearch();
+    expect(searchMock.mock.calls[0][1].filters).toBeUndefined();
+  });
+
   it('shows the balance slider for hybrid', () => {
     renderPlayground(kb({ retriever_mode: 'hybrid' }));
     fireEvent.click(screen.getByRole('button', { name: 'Tuning' }));

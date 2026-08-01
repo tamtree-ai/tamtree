@@ -11,6 +11,7 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
 import { SearchPlayground } from '../components/SearchPlayground';
+import { FilterBuilder, type FilterMap } from '../components/knowledge/FilterBuilder';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
@@ -22,6 +23,7 @@ import {
   SelectValue,
 } from '../components/ui/select';
 import { Slider } from '../components/ui/slider';
+import { TagInput } from '../components/ui/tag-input';
 import {
   createDocument,
   deleteDocument,
@@ -521,14 +523,13 @@ function FieldPicker({
 }
 
 /**
- * P3.3 tags cell — a comma-separated text box until the P4.2 tag-input
- * primitive lands, at which point this swaps for it.
+ * P3.3 tags cell, on P4.2's tag-input primitive.
  *
- * Comma-separated rather than a chip editor built here on purpose: P4.2 owns
- * that component and building a second one now would guarantee two of them
- * behaving differently. What this does have to get right is the commit
- * boundary — tags are saved on blur, not per keystroke, so typing a
- * three-letter tag is one PATCH rather than three.
+ * The comma-separated box this replaces worked right up until a tag contained a
+ * comma, and it never showed what the parser had made of what was typed. What
+ * carries over is the commit boundary — tags are saved on blur or on Enter,
+ * never per keystroke, so typing a three-letter tag is one PATCH not three —
+ * and the rule that a list which normalises to the same thing is not an edit.
  */
 function TagsCell({
   tags,
@@ -539,36 +540,18 @@ function TagsCell({
   disabled: boolean;
   onChange: (tags: string[]) => void;
 }) {
-  const [draft, setDraft] = useState(tags.join(', '));
-  // The server normalises (trim, drop blanks, dedupe), so comparing the parsed
-  // draft against what came back is what tells us whether anything changed —
-  // "billing," and "billing" must not count as an edit.
-  const parse = (text: string) => [
-    ...new Set(
-      text
-        .split(',')
-        .map((tag) => tag.trim())
-        .filter(Boolean),
-    ),
-  ];
-
   return (
-    <input
+    <TagInput
       aria-label="Tags"
-      disabled={disabled}
       placeholder="Add tags…"
-      value={draft}
-      onChange={(event) => setDraft(event.target.value)}
-      onBlur={() => {
-        const next = parse(draft);
-        setDraft(next.join(', '));
-        if (next.join('\u0000') !== tags.join('\u0000')) onChange(next);
+      disabled={disabled}
+      value={tags}
+      // The server normalises too (trim, drop blanks, dedupe), so comparing the
+      // committed list against what came back is what tells us whether anything
+      // changed — "billing," and "billing" must not count as an edit.
+      onChange={(next) => {
+        if (next.join("\u0000") !== tags.join("\u0000")) onChange(next);
       }}
-      className={cn(
-        'w-full rounded-[6px] border border-transparent bg-transparent px-1.5 py-1 text-[12px] text-ink-2',
-        'hover:border-hairline-2 focus:border-hairline-2 focus:bg-surface focus:outline-none',
-        'placeholder:text-ink-3 disabled:opacity-50',
-      )}
     />
   );
 }
@@ -688,7 +671,12 @@ function SplitSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void
 /**
  * P6.7 retrieval settings: how this KB searches by default — mode, how many
  * chunks to return, and an optional relevance floor. Agents can still override
- * per call; these are the defaults. Any metadata filters are shown read-only.
+ * per call; these are the defaults.
+ *
+ * P4.2 makes the metadata filters editable here. They were shown read-only from
+ * P6.7 until P3 gave chunk metadata something to hold, at which point a
+ * summary line describing filters nobody could set was the last thing standing
+ * between the filter machinery and anyone using it.
  */
 function RetrievalSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void }) {
   const [mode, setMode] = useState<RetrieverMode>(kb.retriever_mode as RetrieverMode);
@@ -702,6 +690,7 @@ function RetrievalSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => 
   const [alpha, setAlpha] = useState<number | null>(kb.retriever_hybrid_alpha);
   const [radius, setRadius] = useState(kb.retriever_neighbor_radius);
   const [metric, setMetric] = useState(kb.distance_metric);
+  const [filters, setFilters] = useState<FilterMap>(kb.retriever_filters ?? {});
 
   const metricChanged = metric !== kb.distance_metric;
 
@@ -714,13 +703,13 @@ function RetrievalSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => 
         retriever_hybrid_alpha: alpha,
         retriever_neighbor_radius: radius,
         distance_metric: metric,
+        retriever_filters: filters,
       }),
     onSuccess: onSaved,
   });
 
   const kValid = Number.isInteger(Number(topK)) && Number(topK) >= 1 && Number(topK) <= 50;
   const scoreValid = minScore.trim() === '' || Number(minScore) >= 0;
-  const filterKeys = Object.keys(kb.retriever_filters ?? {});
 
   return (
     <div className="rounded border border-hairline-2 bg-canvas p-4">
@@ -837,11 +826,15 @@ function RetrievalSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => 
         )}
       </div>
 
-      {filterKeys.length > 0 && (
-        <p className="mt-2 text-xs text-ink-3">
-          Default filter: {filterKeys.map((key) => `${key}=${kb.retriever_filters[key]}`).join(', ')}
-        </p>
-      )}
+      <div className="mt-3 flex flex-col gap-1.5">
+        <Label>Only search documents where…</Label>
+        <FilterBuilder
+          value={filters}
+          onChange={setFilters}
+          kbId={kb.id}
+          idPrefix={`kb-${kb.id}`}
+        />
+      </div>
       <div className="mt-3 flex items-center gap-3">
         <Button
           size="sm"

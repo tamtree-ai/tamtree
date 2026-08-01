@@ -52,6 +52,7 @@ nav:
       - Authoring nodes & tools: authoring-nodes.md
       - Triggers: triggers.md
       - Polling triggers: polling-triggers.md
+      - Shaping data between steps: shaping-data.md
       - Watching your workflows run: observability.md
       - Plugins: plugins.md
       - MCP (client & server): mcp.md

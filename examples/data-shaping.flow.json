@@ -1,0 +1,67 @@
+{
+  "api_version": "tamtree.dev/v1",
+  "flow_type": "pipeline",
+  "nodes": [
+    {
+      "id": "start",
+      "type": "tamtree.manual_trigger",
+      "position": [0.0, 0.0]
+    },
+    {
+      "id": "orders",
+      "type": "tamtree.set",
+      "position": [200.0, 0.0],
+      "params": {
+        "keep_only_set": true,
+        "fields": {
+          "rows": [
+            {"id": "a1", "region": "emea", "amount": 120},
+            {"id": "a2", "region": "apac", "amount": 40},
+            {"id": "a3", "region": "emea", "amount": 275},
+            {"id": "a4", "region": "apac", "amount": 90},
+            {"id": "a5", "region": "emea", "amount": 60}
+          ]
+        }
+      }
+    },
+    {
+      "id": "split",
+      "type": "tamtree.split_out",
+      "position": [400.0, 0.0],
+      "params": {"field": "rows"}
+    },
+    {
+      "id": "ranked",
+      "type": "tamtree.sort",
+      "position": [600.0, 0.0],
+      "params": {
+        "keys": [
+          {"field": "region", "order": "asc"},
+          {"field": "amount", "order": "desc"}
+        ]
+      }
+    },
+    {
+      "id": "by_region",
+      "type": "tamtree.aggregate",
+      "position": [800.0, 0.0],
+      "params": {
+        "mode": "group_by",
+        "group_field": "region",
+        "output_field": "orders",
+        "fields": {
+          "total": {"field": "amount", "op": "sum"},
+          "largest": {"field": "amount", "op": "max"},
+          "how_many": {"field": "id", "op": "count"}
+        }
+      }
+    }
+  ],
+  "connections": [
+    {"from_node": "start", "to_node": "orders"},
+    {"from_node": "orders", "to_node": "split"},
+    {"from_node": "split", "to_node": "ranked"},
+    {"from_node": "ranked", "to_node": "by_region"}
+  ],
+  "nodes_in_order": ["start", "orders", "split", "ranked", "by_region"]
+}

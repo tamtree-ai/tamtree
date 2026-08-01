@@ -23,7 +23,7 @@ from tamtree_ai.nodes import (
     LlmChatNode,
 )
 from tamtree_ai.prompt import PromptAssemblyInput, assemble_system_prompt, wrap_untrusted
-from tamtree_sdk import Item
+from tamtree_sdk import Item, NodeConfigurationError
 from tamtree_sdk.events import TokenEvent
 from tamtree_sdk.testing import FakeExecutionContext
 
@@ -95,11 +95,16 @@ def test_agent_manifest_matches_crew_config_and_spec() -> None:
     assert [port.name for port in manifest.inputs] == ["main"]
 
 
-async def test_agent_execute_raises_not_implemented() -> None:
+async def test_agent_execute_refuses_non_retryably() -> None:
     """Defense in depth behind the plan-time refusal, and the same plain-language
     copy: the author reads it in the editor lint, the run error, or (never, in
-    practice) here."""
-    with pytest.raises(NotImplementedError, match="only runs inside a crew workflow"):
+    practice) here.
+
+    `NodeConfigurationError`, not a bare exception — this node can never run in
+    a pipeline whatever the attempt count, and the engine maps the type to a
+    non-retryable step failure. It subclasses `ValueError`, which is what lets
+    the type change without breaking any caller."""
+    with pytest.raises(NodeConfigurationError, match="only runs inside a crew workflow"):
         await AgentNode().execute(FakeExecutionContext(params={}))
 
 

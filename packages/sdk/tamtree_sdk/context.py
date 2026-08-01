@@ -110,6 +110,29 @@ class ExecutionContext(Protocol):
     # belongs to the AI layer, not to this seam.
 
 
+class NodeConfigurationError(ValueError):
+    """The node cannot run as configured, and no retry will change that.
+
+    A node raising is normally a *transient* domain event — a flaky API, a
+    timeout — so the engine surfaces it as a retryable step failure and lets the
+    bounded retry budget do its job. That is wrong for a misconfiguration: a
+    crew lead dropped into a pipeline, an agent carrying a tool the step may not
+    run, a required reference left blank. None of those can succeed on attempt
+    two, so retrying only delays a failure the author must fix by editing the
+    flow, and buries the real message under
+    `RETRY_STATE_MAXIMUM_ATTEMPTS_REACHED`.
+
+    **Contract:** a `ToolRuntime`/`Node` implementer raising this gets a
+    **non-retryable** step failure carrying `str(error)` verbatim. It exists
+    because `packages/ai` may not import `temporalio` (§20.2) and so cannot
+    raise a non-retryable `ApplicationError` itself — this is the seam that
+    carries that intent across the layer boundary.
+
+    Subclasses `ValueError` so existing `except ValueError` handlers (and the
+    tests written against them) keep working unchanged.
+    """
+
+
 @runtime_checkable
 class Node(Protocol):
     manifest: ClassVar[NodeManifest]

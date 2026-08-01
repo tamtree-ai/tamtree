@@ -20,7 +20,7 @@ from typing import Any, ClassVar
 
 import jsonschema
 from litellm.router import Router
-from tamtree_sdk import ExecutionContext, Item, NodeManifest
+from tamtree_sdk import ExecutionContext, Item, NodeConfigurationError, NodeManifest
 from tamtree_sdk.events import ActEvent, ObserveEvent, TokenEvent
 from tamtree_sdk.tools import ToolSpec
 
@@ -330,10 +330,10 @@ class AgentNode:
         # Defense in depth: `plan_workflow` already refuses a crew lead planned
         # into a pipeline (non-retryable, same copy), and `CrewWorkflow` runs the
         # lead through the harness rather than dispatching it as an activity — so
-        # this is unreachable in practice. `packages/ai` must not import
-        # `temporalio` (§20.2), hence a plain exception rather than a
-        # non-retryable `ApplicationError`.
-        raise NotImplementedError(
+        # this is unreachable in practice. `NodeConfigurationError` keeps the
+        # backstop non-retryable too, without `packages/ai` importing temporalio
+        # (§20.2) — this node can never run here, whatever the attempt count.
+        raise NodeConfigurationError(
             "this is a crew lead Agent, which only runs inside a crew workflow."
             " In a pipeline, use the Agent step node for a single agent call, or"
             " the Crew step to run a whole crew."
@@ -363,7 +363,10 @@ def _read_only_tools(agent: dict[str, Any]) -> list[ToolSpec]:
     specs = [ToolSpec.model_validate(spec) for spec in agent.get("tools") or []]
     blocked = [spec.id for spec in specs if spec.side_effecting]
     if blocked:
-        raise ValueError(_side_effecting_refusal(blocked))
+        # Non-retryable: attaching an approval-gated tool to an agent a pipeline
+        # step runs is a config decision, and no attempt count turns it into a
+        # different one. `ctx.run_tool` refuses again, also non-retryably.
+        raise NodeConfigurationError(_side_effecting_refusal(blocked))
     return specs
 
 
@@ -496,7 +499,9 @@ class AgentStepNode:
         for item in ctx.input_items() or [Item()]:
             agent_id = str(ctx.param("agent_id", item=item) or "")
             if not agent_id:
-                raise ValueError("'agent_id' must resolve to an agent — pick one in the panel")
+                raise NodeConfigurationError(
+                    "'agent_id' must resolve to an agent — pick one in the panel"
+                )
             if agent_id not in agents:
                 agents[agent_id] = await _load_agent(ctx, agent_id)
             agent, system_prompt = agents[agent_id]
@@ -684,10 +689,12 @@ async def _load_agent(ctx: ExecutionContext, agent_id: str) -> tuple[dict[str, A
 
     A missing or unpublished agent stops the step: the author asked for
     specific behavior, and running the model without it is worse than failing —
-    the same call the crew harness makes."""
+    the same call the crew harness makes. Non-retryable for the same reason
+    `_plan_node` refuses a Crew step whose crew has no published version: the
+    fix is to publish or re-point, never to try again."""
     agent = await ctx.resolve_agent(agent_id)
     if agent is None:
-        raise ValueError(
+        raise NodeConfigurationError(
             f"agent {agent_id!r} not found or has no published version"
             " — publish the agent, or pick another"
         )

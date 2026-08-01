@@ -21,13 +21,20 @@ from tamtree_engine import (
     step_output_key,
 )
 from tamtree_engine.temporal import create_worker
-from tamtree_sdk import ExecutionContext, FlowDefinition, Item, NodeManifest, PluginRegistry
+from tamtree_sdk import (
+    ExecutionContext,
+    FlowDefinition,
+    Item,
+    NodeConfigurationError,
+    NodeManifest,
+    PluginRegistry,
+)
 from tamtree_sdk.events import RunEvent, TokenEvent
 from tamtree_sdk.groups import GROUP_NODES
 from tamtree_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
-from temporalio.client import Client
+from temporalio.client import Client, WorkflowFailureError
 from temporalio.contrib.pydantic import pydantic_data_converter
-from temporalio.exceptions import ApplicationError
+from temporalio.exceptions import ActivityError, ApplicationError
 from temporalio.testing import WorkflowEnvironment
 
 PROFILE: dict[str, Any] = {
@@ -108,6 +115,20 @@ class AiAgentReaderNode:
                 )
             ]
         }
+
+
+class MisconfiguredNode:
+    """A node that declares itself unrunnable as configured. Counts attempts so
+    the test can prove the envelope did not retry it."""
+
+    manifest: ClassVar[NodeManifest] = _manifest(name="test.misconfigured")
+    attempts: ClassVar[int] = 0
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        MisconfiguredNode.attempts += 1
+        raise NodeConfigurationError(
+            "pick a crew for this step — it has nothing to run without one"
+        )
 
 
 class SpyAgentSource:
@@ -253,6 +274,19 @@ AGENT_FLOW = FlowDefinition.model_validate(
 )
 
 
+MISCONFIGURED_FLOW = FlowDefinition.model_validate(
+    {
+        "flow_type": "pipeline",
+        "nodes": [
+            {"id": "start", "type": "test.start", "position": (0.0, 0.0)},
+            {"id": "chat", "type": "test.misconfigured", "position": (1.0, 0.0)},
+        ],
+        "connections": [{"from_node": "start", "to_node": "chat"}],
+        "nodes_in_order": ["start", "chat"],
+    }
+)
+
+
 class StaticFlowProvider:
     def __init__(self, flow: FlowDefinition = AI_FLOW) -> None:
         self._flow = flow
@@ -272,7 +306,7 @@ def _runtime(
     tool_runtime: Any = None,
 ) -> tuple[RuntimeContext, InMemoryObjectStore, SpyEvents]:
     registry = PluginRegistry()
-    for impl in (StartNode(), AiEchoNode(), AiAgentReaderNode()):
+    for impl in (StartNode(), AiEchoNode(), AiAgentReaderNode(), MisconfiguredNode()):
         registry.register(GROUP_NODES, impl.manifest.name, impl, plugin="test-plugin")
     store = InMemoryObjectStore()
     events = SpyEvents()
@@ -438,6 +472,50 @@ async def test_run_tool_refuses_a_side_effecting_spec() -> None:
     assert caught.value.non_retryable is True
     assert "use a crew for approval-gated work" in str(caught.value)
     assert runtime.calls == []  # refused before the runtime is reached
+
+
+async def test_a_misconfigured_node_fails_non_retryably(client: Client) -> None:
+    """The gap Phase 1 and Phase 3 both worked around, now closed. A node
+    raising is normally a transient domain event, so the step envelope surfaces
+    it BENIGN and retryable. `NodeConfigurationError` is the node saying "no
+    attempt count fixes this" — `packages/ai` cannot raise a non-retryable
+    `ApplicationError` itself (§20.2 forbids importing temporalio), so the type
+    is how that intent crosses the layer boundary.
+
+    Asserted through a real workflow, because retryability is a property of the
+    activity failure the workflow sees, not of the exception the node threw: a
+    retryable one would burn the budget and surface as
+    RETRY_STATE_MAXIMUM_ATTEMPTS_REACHED, hiding the message the author needs.
+    """
+    MisconfiguredNode.attempts = 0
+    ctx, _, _ = _runtime(MISCONFIGURED_FLOW)
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        with pytest.raises(WorkflowFailureError) as caught:
+            await client.execute_workflow(
+                PipelineWorkflow.run,
+                RUN,
+                id="wf-run-ai-misconfigured-1",
+                task_queue=TQ_DEFAULT,
+            )
+
+    # The whole point: one attempt, not the retry budget.
+    assert MisconfiguredNode.attempts == 1
+    # And the node's own copy reaches the failure, rather than being buried
+    # under RETRY_STATE_MAXIMUM_ATTEMPTS_REACHED. (WorkflowFailureError wraps
+    # the ActivityError, which wraps the ApplicationError the envelope raised.)
+    activity_error = caught.value.cause
+    assert isinstance(activity_error, ActivityError)
+    application_error = activity_error.cause
+    assert isinstance(application_error, ApplicationError)
+    assert application_error.non_retryable is True
+    assert "pick a crew for this step" in str(application_error)
+    assert application_error.type == "NodeConfigurationError"
+
+
+def test_node_configuration_error_is_a_value_error() -> None:
+    """Subclassing `ValueError` is what let the AI nodes adopt the type without
+    breaking a single `except ValueError` or `pytest.raises(ValueError)`."""
+    assert issubclass(NodeConfigurationError, ValueError)
 
 
 async def test_run_tool_omits_binary_store_for_a_legacy_runtime() -> None:

@@ -22,6 +22,7 @@ from tamtree_sdk import (
     BinaryRef,
     FlowDefinition,
     Item,
+    NodeConfigurationError,
     NodeInstance,
     NodeManifest,
 )
@@ -848,6 +849,14 @@ class PipelineActivities:
                 str(error),
                 type=type(error).__name__,
                 category=ApplicationErrorCategory.BENIGN,
+                # …with one exception: a node that says it is *misconfigured*
+                # can never succeed on attempt two, so retrying only delays the
+                # failure and buries its message under
+                # RETRY_STATE_MAXIMUM_ATTEMPTS_REACHED — the original
+                # crew-lead-in-a-pipeline bug this plan opened with. `packages/ai`
+                # may not import temporalio (§20.2), so `NodeConfigurationError`
+                # is how a node carries that intent across the layer boundary.
+                non_retryable=isinstance(error, NodeConfigurationError),
             ) from error
         finally:
             await exec_ctx.aclose()

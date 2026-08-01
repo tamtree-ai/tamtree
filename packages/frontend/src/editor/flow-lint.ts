@@ -49,6 +49,7 @@ export const CREW_LINT_COPY = {
 export const PIPELINE_LINT_COPY = {
   leadInPipeline:
     'a crew lead Agent only runs inside a crew — use Agent step or Crew step here',
+  agentUnpublished: 'this step points at an agent that is no longer published',
 } as const;
 
 /** The node types that count as a crew lead. The editor only ever handles the
@@ -60,6 +61,9 @@ export interface LintNode {
   id: string;
   type: string;
   kind: NodeManifest['kind'] | undefined;
+  /** The node's params, for the rules that read one (`agentReferenceLint`).
+   *  Optional: the topology rules only look at type and kind. */
+  params?: Record<string, unknown>;
 }
 
 /**
@@ -116,6 +120,50 @@ export function pipelineLint(
   return nodes
     .filter((node) => node.kind === 'ai_root' && leadTypes.has(node.type))
     .map((node) => ({ nodeId: node.id, message: PIPELINE_LINT_COPY.leadInPipeline }));
+}
+
+/**
+ * A pipeline step whose `agent_id` names an agent the workspace no longer
+ * publishes (deleted, or its published version withdrawn). The Agent step
+ * resolves that id at run time and refuses to run without it, so the author
+ * should see it on the canvas rather than in a failed run.
+ *
+ * **Warning severity**, unlike the member rule above, which is the same
+ * reference in a crew and an error. The difference is what a block would cost:
+ * a crew *is* its agents — one dangling member and the crew has no coherent
+ * thing to run — whereas a pipeline is many steps that happen to include this
+ * one, and blocking Publish would strand every unrelated fix in the draft
+ * behind an agent the author may not own (CP-CC1's repair path). The run still
+ * fails loudly; this is the early warning, not the gate.
+ *
+ * Node-type agnostic within a pipeline — it keys on the `agent_id` param, the
+ * same way the server's `_AGENT_ID_REFS` reference count does, so a future
+ * agent-carrying step is covered without a type list to keep in sync. A crew
+ * returns [] (the lead's own `agent_id` is out of scope here — `AgentReference
+ * Control` shows the picker's own empty state, and members are covered above).
+ * `agentIds === null` means "catalog not loaded" and lints nothing.
+ */
+export function agentReferenceLint(
+  flowType: FlowDefinition['flow_type'],
+  nodes: LintNode[],
+  agentIds: readonly string[] | null | undefined,
+): FlowLintIssue[] {
+  if (flowType !== 'pipeline' || agentIds === null || agentIds === undefined) return [];
+  const published = lowered(agentIds);
+  const issues: FlowLintIssue[] = [];
+  for (const node of nodes) {
+    if (node.kind === undefined) continue; // unknown manifest — server's issue
+    const agentId = node.params?.agent_id;
+    if (typeof agentId !== 'string' || !agentId.trim()) continue; // unset — required-param lint owns it
+    if (!published.has(agentId.toLowerCase())) {
+      issues.push({
+        nodeId: node.id,
+        message: PIPELINE_LINT_COPY.agentUnpublished,
+        severity: 'warning',
+      });
+    }
+  }
+  return issues;
 }
 
 /** Plain-language copy for the dangling-reference warnings (IM6). */

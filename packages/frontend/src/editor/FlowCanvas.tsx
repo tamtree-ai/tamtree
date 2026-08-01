@@ -49,6 +49,7 @@ import {
   type MemberCanvasNode,
 } from './convert';
 import {
+  agentReferenceLint,
   crewLint,
   memberCapabilityLint,
   pipelineLint,
@@ -479,19 +480,39 @@ function FlowCanvasInner({
   }, [definition.flow_type, nodes]);
   const { tools: referencedTools, resolved: toolRefsResolved } = useAttachedTools(memberToolRefs);
 
+  const lintNodes = useMemo(
+    () =>
+      nodes.map((node) => ({
+        id: node.id,
+        type: node.data.instance.type,
+        kind: node.data.manifest?.kind,
+        params: node.data.instance.params,
+      })),
+    [nodes],
+  );
+
   const topologyIssues = useMemo(() => {
-    const lintNodes = nodes.map((node) => ({
-      id: node.id,
-      type: node.data.instance.type,
-      kind: node.data.manifest?.kind,
-    }));
     // Each returns [] for the other's flow type, so this is one rule set per
     // flow: crew topology in a crew, the crew-lead-in-a-pipeline rule otherwise.
     return [
       ...crewLint(definition.flow_type, lintNodes),
       ...pipelineLint(definition.flow_type, lintNodes),
     ];
-  }, [definition.flow_type, nodes]);
+  }, [definition.flow_type, lintNodes]);
+
+  /* A pipeline step whose `agent_id` is no longer published (Phase 2 task 2.3).
+     Warning severity — the run fails on it, but blocking Publish would strand
+     the rest of the draft behind an agent the author may not own. Same
+     `['agents']` cache entry as the member lint and the picker, so no fetch. */
+  const agentRefIssues = useMemo(
+    () =>
+      agentReferenceLint(
+        definition.flow_type,
+        lintNodes,
+        agentCatalog.data?.items.map((agent) => agent.id) ?? null,
+      ),
+    [definition.flow_type, lintNodes, agentCatalog.data],
+  );
 
   /* CW-MC 1.4: warning-severity lint for member `tool_ids`/`skills` that name a
      deleted catalog row. Anchored to the lead (members are its params, IC1) and
@@ -523,8 +544,8 @@ function FlowCanvasInner({
   ]);
 
   const lintIssues = useMemo(
-    () => (memberIssues.length === 0 ? topologyIssues : [...topologyIssues, ...memberIssues]),
-    [topologyIssues, memberIssues],
+    () => [...topologyIssues, ...agentRefIssues, ...memberIssues],
+    [topologyIssues, agentRefIssues, memberIssues],
   );
 
   /* First issue wins per node: topology errors are prepended, so a lead with a

@@ -35,6 +35,15 @@ const LLM_CHAT = manifest({
   category: 'AI',
   kind: 'ai_root',
 });
+/* The pipeline-facing agent tile (Phase 2): `ai_root` like the lead, but not a
+   lead type — so the pipeline filter keeps it and crew mode never offers it. */
+const AGENT_STEP = manifest({
+  name: 'tamtree.agent_step',
+  display_name: 'Agent step',
+  description: 'Runs a reusable agent once — one input in, one reply out.',
+  category: 'AI',
+  kind: 'ai_root',
+});
 const CATALOG = [
   manifest({ name: 'tamtree.http_request', display_name: 'HTTP Request', category: 'Apps' }),
   manifest({ name: 'tamtree.if', display_name: 'If', category: 'Logic' }),
@@ -47,6 +56,7 @@ const CATALOG = [
   }),
   AGENT,
   LLM_CHAT,
+  AGENT_STEP,
 ];
 const MANIFESTS = new Map(CATALOG.map((entry) => [entry.name, entry]));
 
@@ -99,6 +109,19 @@ describe('paletteEntries — pipeline parity (IC3)', () => {
     expect(offered).toContain('tamtree.llm_chat');
   });
 
+  it('offers the Agent step — the pipeline-facing way to run a reusable agent', () => {
+    // The replacement for the lead tile this palette stopped offering: same
+    // `agent_reference` picker, one call, no crew. It needs no palette code —
+    // it simply is not a lead type — so this pins the outcome.
+    const ai = paletteEntries('pipeline', MANIFESTS, def({ flow_type: 'pipeline' })).find(
+      (section) => section.title === 'AI',
+    );
+    expect(nodeItems(ai!.items).map((item) => item.manifest.name)).toEqual([
+      'tamtree.agent_step',
+      'tamtree.llm_chat',
+    ]);
+  });
+
   it('threads the search query through, same as the grouping', () => {
     const sections = paletteEntries('pipeline', MANIFESTS, def({ flow_type: 'pipeline' }), 'HTTP');
     expect(sections).toHaveLength(1);
@@ -128,6 +151,17 @@ describe('paletteEntries — crew mode', () => {
     // no pipeline manifests leaked into any crew section
     const allNodeNames = sections.flatMap((s) => nodeItems(s.items).map((i) => i.manifest.name));
     expect(allNodeNames).toEqual(['tamtree.agent']);
+  });
+
+  it('never offers the Agent step — a crew runs its lead, not steps', () => {
+    // `crewSections` builds the lead section from `ai_root` manifests whose name
+    // is a lead type, so the Agent step is excluded by construction and stays
+    // excluded even when searched for by name (server-side, `_check_crew` flags
+    // one pasted into a crew as a dead step).
+    const sections = paletteEntries('crew', MANIFESTS, def());
+    const offered = sections.flatMap((s) => nodeItems(s.items).map((i) => i.manifest.name));
+    expect(offered).not.toContain('tamtree.agent_step');
+    expect(paletteEntries('crew', MANIFESTS, def(), 'Agent step')).toEqual([]);
   });
 
   it('enables the lead when the crew has none, disables it once one exists', () => {

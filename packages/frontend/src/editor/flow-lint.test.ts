@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  agentReferenceLint,
   blockingLint,
   CREW_LINT_COPY,
   crewLint,
@@ -99,6 +100,62 @@ describe('pipelineLint (crew lead in a pipeline)', () => {
 
   it('a crew gets no pipeline rules — crewLint owns those', () => {
     expect(pipelineLint('crew', [AGENT()])).toEqual([]);
+  });
+});
+
+/* Task 2.3: the Agent step's `agent_id` resolved against the published-agent
+   catalog. Catalog-dependent like the member rule, so it has no `graph.py`
+   twin either — but a warning, not an error (see the doc comment). */
+describe('agentReferenceLint (a pipeline step pointing at an unpublished agent)', () => {
+  const step = (id: string, agentId?: unknown): LintNode => ({
+    id,
+    type: 'tamtree.agent_step',
+    kind: 'ai_root',
+    ...(agentId === undefined ? {} : { params: { agent_id: agentId } }),
+  });
+
+  it('is clean when the agent is published', () => {
+    expect(agentReferenceLint('pipeline', [step('a', 'ag-1')], ['ag-1', 'ag-2'])).toEqual([]);
+  });
+
+  it('warns — never blocks Publish — on an agent the catalog no longer has', () => {
+    const issues = agentReferenceLint('pipeline', [ACTION('s'), step('a', 'gone')], ['ag-1']);
+    expect(issues).toEqual([
+      { nodeId: 'a', message: PIPELINE_LINT_COPY.agentUnpublished, severity: 'warning' },
+    ]);
+    expect(blockingLint(issues)).toEqual([]);
+  });
+
+  it('compares ids case-insensitively, like the resolver', () => {
+    expect(agentReferenceLint('pipeline', [step('a', 'AG-1')], ['ag-1'])).toEqual([]);
+  });
+
+  it('says nothing until the catalog has loaded', () => {
+    // An unfetched catalog and an empty one look identical from an id list;
+    // linting on the first render would flag every step on every page load.
+    expect(agentReferenceLint('pipeline', [step('a', 'ag-1')], null)).toEqual([]);
+    expect(agentReferenceLint('pipeline', [step('a', 'ag-1')], undefined)).toEqual([]);
+    expect(agentReferenceLint('pipeline', [step('a', 'ag-1')], [])).toHaveLength(1);
+  });
+
+  it('leaves an unset agent to the required-param lint', () => {
+    expect(agentReferenceLint('pipeline', [step('a'), step('b', ''), step('c', null)], [])).toEqual(
+      [],
+    );
+  });
+
+  it('a node with an unknown manifest is left to the server', () => {
+    const mystery: LintNode = {
+      id: 'mystery',
+      type: 'x.y',
+      kind: undefined,
+      params: { agent_id: 'gone' },
+    };
+    expect(agentReferenceLint('pipeline', [mystery], [])).toEqual([]);
+  });
+
+  it('a crew gets no pipeline rules — the member lint owns dangling agents there', () => {
+    expect(agentReferenceLint('crew', [step('a', 'gone')], [])).toEqual([]);
   });
 });
 

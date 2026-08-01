@@ -5,7 +5,7 @@
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
-.PHONY: help bootstrap infra infra-down dev worker provision-roles gates test lint kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check journey docs docs-build clean
+.PHONY: help bootstrap infra infra-down dev worker worker-runs worker-system kill-workers provision-roles gates test lint kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check journey docs docs-build clean
 
 # A bare `make` lists the targets rather than running the first one — nobody
 # wants `make` to mean `make bootstrap` by accident. Every target's `## text`
@@ -38,8 +38,8 @@ PLUGIN_REQUIREMENTS := deploy/docker/third-party-plugins.txt
 # Target-specific on purpose — they never reach `make test`, whose conftest owns
 # its own testcontainer roles.
 bootstrap dev provision-roles: export TAMTREE_DATABASE_URL_RUNTIME ?= postgresql+asyncpg://tamtree_app:tamtree_app@localhost:5432/tamtree
-bootstrap worker provision-roles: export TAMTREE_ENGINE_DATABASE_URL ?= postgresql+asyncpg://tamtree_engine:tamtree_engine@localhost:5432/tamtree
-bootstrap worker provision-roles: export TAMTREE_THREADS_DATABASE_URL ?= postgresql+asyncpg://tamtree_threads:tamtree_threads@localhost:5432/tamtree
+bootstrap worker worker-runs worker-system provision-roles: export TAMTREE_ENGINE_DATABASE_URL ?= postgresql+asyncpg://tamtree_engine:tamtree_engine@localhost:5432/tamtree
+bootstrap worker worker-runs worker-system provision-roles: export TAMTREE_THREADS_DATABASE_URL ?= postgresql+asyncpg://tamtree_threads:tamtree_threads@localhost:5432/tamtree
 
 bootstrap: ## deps + infra + migrations + runtime roles + dev fixtures
 	uv sync --all-extras
@@ -72,14 +72,34 @@ dev: provision-roles ## run the API (hot reload) and the Vite dev server (proxie
 	pnpm --filter @tamtree/frontend dev & \
 	wait
 
-worker: provision-roles ## restart the Temporal worker (kills any stale worker first — no hot reload)
+# Both workers, because half the product lives on the second one. The runs
+# worker serves flow/crew execution; the `tamtree-system` worker serves the
+# batch side — KB ingest, eval fan-out, skill scans, the scheduled housekeeping
+# ticks, and the §20.3 Composer, whose `ComposerWorkflow` starts on
+# tamtree-system/tq-crew. Running only the first is indistinguishable from a
+# hang: the workflow is created and then waits for a poller that never comes.
+# Mirrors the two worker services the supervisor starts (`_all_services`).
+worker: provision-roles ## restart both Temporal workers — runs + tamtree-system (no hot reload)
+	@$(MAKE) --no-print-directory kill-workers
+	@trap 'kill 0' EXIT; \
+	uv run tamtree worker & \
+	uv run tamtree worker --namespace tamtree-system & \
+	wait
+
+worker-runs: provision-roles ## just the runs-namespace worker (flow + crew execution)
+	@$(MAKE) --no-print-directory kill-workers
+	uv run tamtree worker
+
+worker-system: provision-roles ## just the tamtree-system worker (KB ingest, evals, scans, Composer)
+	uv run tamtree worker --namespace tamtree-system
+
+kill-workers: ## stop any running Temporal workers
 	@pids="$$(pgrep -f '[t]amtree worker' || true)"; \
 	if [ -n "$$pids" ]; then \
 		echo "Killing existing worker(s): $$pids"; \
 		kill $$pids 2>/dev/null || true; \
 		sleep 1; \
 	fi
-	uv run tamtree worker
 
 gates: lint test ## every gate CI runs (lint + test)
 
@@ -122,7 +142,7 @@ plugins-recycle: ## O2/H12: install the declared plugin set into running process
 plugins-requirements-check: ## fail if the committed requirements file disagrees with the declared plugin set (needs a DB)
 	uv run tamtree plugin export-requirements --out $(PLUGIN_REQUIREMENTS) --check
 
-journey: ## P2.8 build → run → inspect (needs infra + `make dev` + `uv run tamtree worker`)
+journey: ## P2.8 build → run → inspect (needs infra + `make dev` + `make worker`)
 	pnpm --filter @tamtree/e2e journey
 
 # mkdocs is not a project dependency — `uv run --with` fetches it per-invocation,

@@ -17,6 +17,7 @@ and hands the workflow coordinates only (refs-not-payloads, §6.2).
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -44,6 +45,14 @@ COMPOSER_INPUT_KEY = "ws/{workspace_id}/composer/{turn_id}/input.json"
 #: reference what exists; past this the catalog stops being worth its tokens.
 _MAX_FLOWS = 50
 _MAX_AGENTS = 50
+
+#: Hard ceiling on one turn, matching `models_api`'s `TestConnectionWorkflow`
+#: precedent. Comfortably above the activity's own 10-minute `start_to_close`
+#: plus the housekeeping activity behind it, so it never truncates a turn that
+#: is genuinely working — it exists for the turn that is *not*: a workflow
+#: started onto a task queue nobody polls sits in `WorkflowTaskScheduled`
+#: forever, and without this it stays there for days.
+_COMPOSER_EXECUTION_TIMEOUT = timedelta(minutes=12)
 
 #: Whole-request cap. The field-level caps bound the message and the transcript,
 #: but `definition` is a whole flow and has no natural limit of its own — a
@@ -250,6 +259,7 @@ async def post_composer_message(
             ComposerTurnInput(turn_id=turn_id, workspace_id=ctx.workspace_id, flow_id=flow_id),
             id=f"composer-{turn_id}",
             task_queue=TQ_CREW,
+            execution_timeout=_COMPOSER_EXECUTION_TIMEOUT,
         )
     except RPCError as error:
         raise ApiError(

@@ -239,6 +239,58 @@ describe('ComposerChatPanel', () => {
     expect(onApplyEdit).not.toHaveBeenCalled();
   });
 
+  it('gives up on a turn that never streams anything, rather than spinning forever', async () => {
+    // The turn nobody polls for: `ComposerWorkflow` starts on
+    // tamtree-system/tq-crew, and with no worker there it sits in
+    // `WorkflowTaskScheduled`. No workflow code runs, so `fail_composer_turn`
+    // never publishes the terminal event that would close the stream — the
+    // panel is the only thing left that can notice.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      stubApi();
+      vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+      const onTurnActive = vi.fn();
+
+      mount({ onTurnActive });
+      await send();
+      expect(await screen.findByRole('button', { name: /Stop/ })).toBeInTheDocument();
+
+      await vi.advanceTimersByTimeAsync(120_000);
+
+      expect(
+        await screen.findByText('The Composer is unavailable right now. Try again in a moment.'),
+      ).toBeInTheDocument();
+      // The freeze lifts and the input comes back — the canvas is usable again.
+      await waitFor(() => expect(onTurnActive).toHaveBeenLastCalledWith(false));
+      expect(await screen.findByPlaceholderText('Describe a change…')).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not give up on a turn that is streaming, however long it runs', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      stubApi();
+      vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+
+      mount();
+      const stream = await send();
+      // One event is proof a worker has it; the model may then think for a
+      // long time on a single edit, which is the activity heartbeat's problem.
+      stream.emit('flow_edit', CHIP);
+
+      await vi.advanceTimersByTimeAsync(300_000);
+
+      expect(await screen.findByRole('button', { name: /Stop/ })).toBeInTheDocument();
+      expect(
+        screen.queryByText('The Composer is unavailable right now. Try again in a moment.'),
+      ).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('offers the Add-a-model CTA and disables the input when there are no profiles', async () => {
     stubApi([]);
     vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);

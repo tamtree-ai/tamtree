@@ -14,7 +14,7 @@ import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -40,6 +40,7 @@ from tamtree_server.events import RedisRunEventStream
 from tamtree_server.flowprovider import PostgresFlowProvider
 from tamtree_server.runstore import PostgresRunStore
 from tamtree_server.v1 import V1Deps
+from temporalio.client import WorkflowExecutionStatus
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 
@@ -518,6 +519,69 @@ async def test_no_worker_is_503_and_leaves_nothing_behind(
 
     parked = [key async for key, _ts in object_store.iter_keys(f"ws/{workspace_id}/composer/")]
     assert parked == []
+
+
+async def test_a_turn_nobody_polls_for_expires_instead_of_running_forever(
+    temporal_env: WorkflowEnvironment,
+    registry: PluginRegistry,
+    engine_role_engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    admin_engine: AsyncEngine,
+    events: RedisRunEventStream,
+    object_store: InMemoryObjectStore,
+) -> None:
+    """A *reachable* Temporal with no worker on the queue is the gap the 503
+    above cannot see: `start_workflow` succeeds, and the turn then sits in
+    `WorkflowTaskScheduled` waiting for a poller that may never come.
+
+    Without an execution timeout it waits there indefinitely — observed in dev
+    as composer turns still RUNNING three days later, because the local
+    `make worker` started only the runs-namespace worker. The bound is what
+    keeps a missing worker from accumulating immortal workflows; the panel's
+    own first-event watchdog is what tells the user, since an expired workflow
+    runs no code and so cannot publish a terminal event itself."""
+    app = _app(
+        temporal_env=temporal_env,
+        registry=registry,
+        db=engine_role_engine,
+        app_engine=app_engine,
+        events=events,
+        object_store=object_store,
+    )
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        register = await client.post(
+            "/api/auth/register",
+            json={
+                "name": "Composer Tester",
+                "email": f"composer-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert register.status_code == 201, register.text
+        workspace_id = await _workspace_id(client)
+        await _seed_profile(admin_engine, workspace_id)
+        flow_id = await _create_flow(client)
+
+        # No `create_worker` here: the turn is accepted and then orphaned.
+        response = await _message(client, flow_id)
+        assert response.status_code == 202, response.text
+        turn_id = response.json()["turn_id"]
+
+    # Orphaned: started, and waiting on a poller that will never come. Two
+    # history events and no third is the shape the dev box was stuck in.
+    handle = temporal_env.client.get_workflow_handle(f"composer-{turn_id}")
+    described = await handle.describe()
+    assert described.status == WorkflowExecutionStatus.RUNNING
+    assert described.history_length == 2
+
+    # The bound that stops it waiting there forever. Enforcement is Temporal's
+    # own contract, and the time-skipping server advances its clock only while
+    # a client waits on a result an expired workflow can never produce; what
+    # this pins is the half we own — that the turn is started with a ceiling.
+    config = described.raw_description.execution_config
+    assert config.workflow_execution_timeout.ToTimedelta() == timedelta(minutes=12)
 
 
 # -- 5. cross-workspace isolation ----------------------------------------------

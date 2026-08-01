@@ -45,6 +45,23 @@ import type { FlowDefinition } from './types';
  *  never trips the server's 422 instead of just forgetting its oldest turns. */
 const MAX_TRANSCRIPT_TURNS = 20;
 
+/** How long a turn may stay silent before the panel stops believing in it.
+ *
+ *  Every *other* way a turn can die already closes the stream itself:
+ *  `fail_composer_turn` is the workflow's backstop for a runner that crashed
+ *  before it could narrate anything, including a worker lost mid-turn. The one
+ *  case it cannot cover is a workflow that was never scheduled at all — no
+ *  worker polling `tamtree-system`/`tq-crew` means no workflow code runs, so
+ *  nothing publishes a terminal event and the panel tails an open connection
+ *  indefinitely.
+ *
+ *  Only the *first* event is guarded. Once a turn is streaming it has a worker
+ *  by definition, and a long silence mid-turn is a model thinking, not a
+ *  failure — that case belongs to the activity's heartbeat timeout. Two
+ *  minutes is well past a slow provider's first token and well inside the
+ *  server's 12-minute execution timeout. */
+const FIRST_EVENT_TIMEOUT_MS = 120_000;
+
 export interface ComposerChatPanelProps {
   flowId: string;
   flowType: 'pipeline' | 'crew';
@@ -175,9 +192,12 @@ export function ComposerChatPanel({
     endTurn();
   }, [endTurn]);
 
+  const sawEventRef = useRef(false);
+
   useRunStream(turnId, {
     streamUrl,
     onEvent: (data) => {
+      sawEventRef.current = true;
       setProgress((current) => {
         // A late frame from a turn the user stopped must not resurrect it.
         if (!current || current.runId !== turnIdRef.current) return current;
@@ -186,6 +206,20 @@ export function ComposerChatPanel({
     },
     onTerminal: endTurn,
   });
+
+  // A turn that never says anything at all is a turn nobody picked up — end it
+  // rather than spinning on "Composer is editing…" forever.
+  useEffect(() => {
+    if (!turnId) return;
+    sawEventRef.current = false;
+    const timer = setTimeout(() => {
+      if (sawEventRef.current) return;
+      setError(composerErrorMessage({ code: 'unavailable' }));
+      setProgress((current) => (current ? { ...current, chatStatus: 'idle' } : current));
+      endTurn();
+    }, FIRST_EVENT_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [turnId, endTurn]);
 
   // One apply per (turn, revision). The reducer records `composerResult`; this
   // is where it reaches the canvas, exactly once, even if the effect re-runs.

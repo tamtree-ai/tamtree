@@ -3184,6 +3184,18 @@ export interface components {
             /** Tools Total */
             tools_total: number;
         };
+        /** McpServerUsageAgent */
+        McpServerUsageAgent: {
+            /** Agent Id */
+            agent_id: string;
+            /** Name */
+            name: string;
+        };
+        /** McpServerUsagePage */
+        McpServerUsagePage: {
+            /** Items */
+            items: components["schemas"]["McpServerUsageAgent"][];
+        };
         /** MeCapabilities */
         MeCapabilities: {
             /** Can Create Workspace */

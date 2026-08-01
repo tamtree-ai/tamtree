@@ -6912,6 +6912,40 @@
         "title": "McpServerRollupTotals",
         "type": "object"
       },
+      "McpServerUsageAgent": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "name"
+        ],
+        "title": "McpServerUsageAgent",
+        "type": "object"
+      },
+      "McpServerUsagePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/McpServerUsageAgent"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "McpServerUsagePage",
+        "type": "object"
+      },
       "MeCapabilities": {
         "properties": {
           "can_create_workspace": {

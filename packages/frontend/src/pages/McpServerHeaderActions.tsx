@@ -1,0 +1,139 @@
+/**
+ * McpServerDetailPage's hero actions (P-TOOLS.4, implementation-plan.md
+ * §3.2): Sync (ghost) + Approve changes (soft, only while pending review) +
+ * an overflow Menu holding the one destructive action, Disconnect —
+ * mirroring `AgentHeaderActions`' usage-aware confirm (`AgentHeaderActions.
+ * tsx`): a used server requires typing its name, and confirm stays disabled
+ * until the usage query settles so a used server can't slip through the
+ * simple-confirm path on a slow connection.
+ */
+
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { MoreHorizontal, RefreshCw, ShieldCheck } from 'lucide-react';
+import { useState } from 'react';
+import { useNavigate } from 'react-router';
+
+import { Button } from '../components/ui/button';
+import { ConfirmDialog } from '../components/ui/confirm-dialog';
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '../components/ui/menu';
+import { useToast } from '../components/ui/toast';
+import {
+  approveMcpServer,
+  deleteMcpServer,
+  syncMcpServer,
+  type McpServer,
+  type McpServerUsageAgent,
+} from '../lib/tools';
+
+export interface McpServerHeaderActionsProps {
+  server: McpServer;
+  usage: McpServerUsageAgent[];
+  usageLoading: boolean;
+}
+
+export function McpServerHeaderActions({ server, usage, usageLoading }: McpServerHeaderActionsProps) {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const [disconnecting, setDisconnecting] = useState(false);
+
+  const invalidate = () => {
+    void queryClient.invalidateQueries({ queryKey: ['mcp-server', server.id] });
+    void queryClient.invalidateQueries({ queryKey: ['mcp-servers-rollup'] });
+    void queryClient.invalidateQueries({ queryKey: ['tools', 'server', server.id] });
+  };
+
+  const sync = useMutation({
+    mutationFn: () => syncMcpServer(server.id),
+    onSuccess: (result) => {
+      toast(
+        `Synced — ${result.created} new · ${result.updated} updated · ${result.pending_review} need review`,
+        'success',
+      );
+      invalidate();
+    },
+    onError: () => toast('Couldn’t sync that server — check it’s reachable and try again.', 'error'),
+  });
+
+  const approve = useMutation({
+    mutationFn: () => approveMcpServer(server.id),
+    onSuccess: () => {
+      toast('Changes approved — those tools are live again.', 'success');
+      invalidate();
+    },
+    onError: () => toast('Couldn’t approve the changes — refresh and try again.', 'error'),
+  });
+
+  const remove = useMutation({
+    mutationFn: () => deleteMcpServer(server.id),
+    onSuccess: () => {
+      toast(`Disconnected “${server.name}”.`, 'success');
+      void navigate('/tools');
+    },
+    onError: () => toast('Couldn’t disconnect that server — refresh and try again.', 'error'),
+  });
+
+  return (
+    <>
+      <Button
+        variant="ghost"
+        onClick={() => sync.mutate()}
+        disabled={sync.isPending}
+        icon={<RefreshCw className="h-4 w-4" aria-hidden />}
+      >
+        {sync.isPending ? 'Syncing…' : 'Sync'}
+      </Button>
+      {server.status === 'pending_review' && (
+        <Button
+          variant="soft"
+          onClick={() => approve.mutate()}
+          disabled={approve.isPending}
+          icon={<ShieldCheck className="h-4 w-4" aria-hidden />}
+        >
+          {approve.isPending ? 'Approving…' : 'Approve changes'}
+        </Button>
+      )}
+      <Menu>
+        <MenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={`More actions for ${server.name}`}
+            className="rounded-[8px] bg-surface p-1.5 text-ink-3 shadow-card hover:bg-hover hover:text-ink"
+          >
+            <MoreHorizontal size={15} aria-hidden />
+          </button>
+        </MenuTrigger>
+        <MenuContent align="end">
+          <MenuItem danger onSelect={() => setDisconnecting(true)}>
+            Disconnect
+          </MenuItem>
+        </MenuContent>
+      </Menu>
+
+      <ConfirmDialog
+        isOpen={disconnecting}
+        onClose={() => setDisconnecting(false)}
+        onConfirm={() => remove.mutate()}
+        title={`Disconnect “${server.name}”?`}
+        description={
+          usage.length > 0
+            ? `${usage.length} agent${usage.length === 1 ? '' : 's'} currently use tools from this server — they'll lose access immediately.`
+            : "This can’t be undone — its tools stop working for every agent that uses them."
+        }
+        confirmLabel="Disconnect"
+        danger
+        isConfirming={remove.isPending || usageLoading}
+        error={remove.isError ? 'Couldn’t disconnect that server — refresh and try again.' : null}
+        requireTypedConfirmation={usage.length > 0 ? server.name : undefined}
+      >
+        {usage.length > 0 && (
+          <ul className="list-disc pl-5 text-[13px] text-ink-2">
+            {usage.map((agent) => (
+              <li key={agent.agent_id}>{agent.name}</li>
+            ))}
+          </ul>
+        )}
+      </ConfirmDialog>
+    </>
+  );
+}

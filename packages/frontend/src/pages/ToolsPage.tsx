@@ -28,14 +28,12 @@ import {
   RefreshCw,
   ShieldAlert,
   Table2,
-  UserCheck,
   Wrench,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { AttentionQueue, type AttentionItem } from '../components/ui/attention-queue';
-import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
 import { CardGrid } from '../components/ui/card-grid';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
@@ -53,7 +51,7 @@ import { Sparkline } from '../components/ui/sparkline';
 import { StatStrip } from '../components/ui/stat-strip';
 import { StatTile } from '../components/ui/stat-tile';
 import { TabCount, Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
-import { Tooltip } from '../components/ui/tooltip';
+import { ToolRiskIndicator } from '../components/ui/tool-risk-indicator';
 import { useToast } from '../components/ui/toast';
 import { ViewToggle } from '../components/ui/view-toggle';
 import { usePageHeader } from '../layouts/AppShell';
@@ -241,22 +239,6 @@ const ATTENTION_ACTION_LABEL: Record<ServerAttentionKind, string> = {
   never_synced: 'Sync',
   stale: 'Sync',
 };
-
-/** implementation-plan.md §1.4 — the "quiet icon, never a pill" treatment for
- *  a side-effecting tool; `side_effecting: false` is the earned, scarce badge. */
-function ToolRiskIndicator({ tool }: { tool: Tool }) {
-  if (!tool.side_effecting) {
-    return <Badge tone="good">Read-only</Badge>;
-  }
-  return (
-    <Tooltip content="Asks a person first — on chat and webhook runs. Editor and API runs aren't gated.">
-      <span tabIndex={0} className="inline-flex items-center gap-1 text-ink-3">
-        <UserCheck size={13} aria-hidden />
-        <span className="sr-only">Asks a person first</span>
-      </span>
-    </Tooltip>
-  );
-}
 
 /** The one action-menu surface for both the card and table views (skill
  *  rule: one shared component, or the two surfaces drift). */

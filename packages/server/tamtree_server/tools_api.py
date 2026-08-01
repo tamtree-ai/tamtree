@@ -126,6 +126,15 @@ class McpServerPage(BaseModel):
     items: list[McpServerOut]
 
 
+class McpServerUsageAgent(BaseModel):
+    agent_id: str
+    name: str
+
+
+class McpServerUsagePage(BaseModel):
+    items: list[McpServerUsageAgent]
+
+
 class McpServerPatch(BaseModel):
     # The only field this endpoint exists for (task P-TOOLS.1): the detail
     # page's inline-editable hero lede. `PATCH /tools/{id}` (`side_effecting`)
@@ -654,6 +663,36 @@ async def get_mcp_server(server_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Mc
     if row is None:
         raise ApiError(404, "not_found", "MCP server not found")
     return _mcp_server_out(row)
+
+
+# Distinct agents whose *active* version attaches a tool of this server —
+# same active-graph rule as `agents_api.py:get_agent_usage` (drafts don't
+# count as live usage). The detail-page rail's "Used by" list; the rollup's
+# `agents_using` is the count-only sibling of this same join.
+_SERVER_USAGE_SELECT = (
+    "SELECT DISTINCT a.id AS agent_id, a.name"
+    " FROM agents a"
+    " JOIN agent_tools at ON at.agent_version_id = a.active_version_id"
+    " JOIN tools t ON t.id = at.tool_id"
+    " WHERE a.workspace_id = :ws AND t.mcp_server_id = :server_id"
+    " ORDER BY a.name"
+)
+
+
+@tools_router.get("/mcp-servers/{server_id}/usage")
+async def get_mcp_server_usage(
+    server_id: str, ctx: WorkspaceDep, deps: DepsDep
+) -> McpServerUsagePage:
+    _check_uuid(server_id, "server_id")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        rows = (
+            await conn.execute(
+                text(_SERVER_USAGE_SELECT), {"ws": ctx.workspace_id, "server_id": server_id}
+            )
+        ).all()
+    return McpServerUsagePage(
+        items=[McpServerUsageAgent(agent_id=str(row.agent_id), name=str(row.name)) for row in rows]
+    )
 
 
 @tools_router.post("/mcp-servers", status_code=201)

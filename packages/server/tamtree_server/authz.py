@@ -285,6 +285,7 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/mcp-servers"): _VIEWER,
     ("GET", "/api/mcp-servers/rollup"): _VIEWER,
     ("GET", "/api/mcp-servers/{server_id}"): _VIEWER,
+    ("GET", "/api/mcp-servers/{server_id}/usage"): _VIEWER,
     ("POST", "/api/mcp-servers"): _ADMIN,
     ("PATCH", "/api/mcp-servers/{server_id}"): _ADMIN,
     ("DELETE", "/api/mcp-servers/{server_id}"): _ADMIN,

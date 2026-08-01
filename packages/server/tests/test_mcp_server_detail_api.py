@@ -301,6 +301,56 @@ async def test_patch_description_forbidden_for_editor(
         await owner.aclose()
 
 
+# -- GET /api/mcp-servers/{id}/usage -------------------------------------------
+
+
+async def test_usage_empty_when_no_agent_attaches_a_tool(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    client, workspace_id = api
+    server_id = await _seed_server(admin_engine, workspace_id)
+    await _seed_tool(admin_engine, workspace_id, server_id)
+
+    resp = await client.get(f"/api/mcp-servers/{server_id}/usage")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["items"] == []
+
+
+async def test_usage_lists_agents_by_active_version(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    client, workspace_id = api
+    server_id = await _seed_server(admin_engine, workspace_id)
+    tool_id = await _seed_tool(admin_engine, workspace_id, server_id)
+    agent_a = await _seed_agent_using(admin_engine, workspace_id, tool_id, name="Agent A")
+    agent_b = await _seed_agent_using(admin_engine, workspace_id, tool_id, name="Agent B")
+
+    resp = await client.get(f"/api/mcp-servers/{server_id}/usage")
+    assert resp.status_code == 200, resp.text
+    items = {i["agent_id"]: i["name"] for i in resp.json()["items"]}
+    assert items == {agent_a: "Agent A", agent_b: "Agent B"}
+
+
+async def test_usage_rls_isolates_across_workspaces(
+    ws_app: FastAPI, admin_engine: AsyncEngine
+) -> None:
+    alice, alice_ws = await _register(ws_app)
+    bob, bob_ws = await _register(ws_app)
+    try:
+        alice_server = await _seed_server(admin_engine, alice_ws)
+        alice_tool = await _seed_tool(admin_engine, alice_ws, alice_server)
+        await _seed_agent_using(admin_engine, alice_ws, alice_tool, name="Alice's agent")
+
+        bob_resp = await bob.get(f"/api/mcp-servers/{alice_server}/usage")
+        assert bob_resp.status_code == 200, bob_resp.text
+        assert bob_resp.json()["items"] == []
+    finally:
+        await alice.aclose()
+        await bob.aclose()
+
+    assert alice_ws != bob_ws
+
+
 # -- GET /api/mcp-servers/rollup ----------------------------------------------
 
 

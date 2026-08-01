@@ -213,6 +213,8 @@ from .mcp_server_patch import McpServerPatch
 from .mcp_server_rollup import McpServerRollup
 from .mcp_server_rollup_item import McpServerRollupItem
 from .mcp_server_rollup_totals import McpServerRollupTotals
+from .mcp_server_usage_agent import McpServerUsageAgent
+from .mcp_server_usage_page import McpServerUsagePage
 from .me_capabilities import MeCapabilities
 from .me_out import MeOut
 from .member_add import MemberAdd
@@ -629,6 +631,8 @@ __all__ = (
     "McpServerRollup",
     "McpServerRollupItem",
     "McpServerRollupTotals",
+    "McpServerUsageAgent",
+    "McpServerUsagePage",
     "MeCapabilities",
     "MemberAdd",
     "MemberAddRole",

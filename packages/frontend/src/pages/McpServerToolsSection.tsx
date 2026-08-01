@@ -1,0 +1,301 @@
+/**
+ * McpServerDetailPage's Tools section (P-TOOLS.4, implementation-plan.md
+ * §3.2 zone 5.3) — the page's main content. Tools group by risk, in a fixed
+ * order (Read-only -> Asks a person -> Changed - paused), and the "Asks a
+ * person" group header carries the feature's only explanation (§1.4 rule 6)
+ * so no row has to repeat it.
+ *
+ * Each row is its own `<details>`/`<summary>` — not the `Disclosure`
+ * primitive, which has no slot for a trailing risk badge in its summary row
+ * — but built the same way `Disclosure` is (native, not `useState`) for the
+ * same reasons: free keyboard operation, a11y state and find-in-page.
+ */
+
+import { ChevronRight, Wrench } from 'lucide-react';
+import { useMemo, useState } from 'react';
+
+import { Button } from '../components/ui/button';
+import { EmptyState } from '../components/ui/empty-state';
+import { FilterChipGroup } from '../components/ui/filter-chip';
+import { ListToolbar } from '../components/ui/list-toolbar';
+import { ParamTable } from '../components/ui/param-table';
+import { Section } from '../components/ui/section';
+import { Skeleton } from '../components/ui/skeleton';
+import { Switch } from '../components/ui/switch';
+import { ToolRiskIndicator } from '../components/ui/tool-risk-indicator';
+import type { Tool } from '../lib/tools';
+import { cn } from '../lib/utils';
+
+type RiskFilter = 'all' | 'readonly' | 'asks' | 'changed';
+
+const RISK_FILTERS: { key: RiskFilter; label: (n: number) => string }[] = [
+  { key: 'all', label: (n) => `All · ${n}` },
+  { key: 'readonly', label: (n) => `Read-only · ${n}` },
+  { key: 'asks', label: (n) => `Asks a person · ${n}` },
+  { key: 'changed', label: (n) => `Changed · ${n}` },
+];
+
+function toolGroup(tool: Tool): 'changed' | 'asks' | 'readonly' {
+  if (tool.review_status !== 'approved') return 'changed';
+  if (tool.side_effecting) return 'asks';
+  return 'readonly';
+}
+
+function matchesSearch(tool: Tool, needle: string): boolean {
+  if (!needle) return true;
+  return `${tool.name} ${tool.description}`.toLowerCase().includes(needle);
+}
+
+function ToolRow({
+  tool,
+  canGovern,
+  onTest,
+  onToggleReadOnly,
+  pending,
+}: {
+  tool: Tool;
+  canGovern: boolean;
+  onTest: (tool: Tool) => void;
+  onToggleReadOnly: (tool: Tool, readOnly: boolean) => void;
+  pending: boolean;
+}) {
+  return (
+    <details className="group border-b border-hairline last:border-0">
+      <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 hover:bg-hover [&::-webkit-details-marker]:hidden">
+        <ChevronRight
+          aria-hidden
+          className="size-4 shrink-0 text-ink-3 transition-transform group-open:rotate-90"
+        />
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-mono text-[13px] text-ink">{tool.name}</div>
+          <div className="truncate text-[12px] text-ink-3">{tool.description || 'No description'}</div>
+        </div>
+        <ToolRiskIndicator tool={tool} />
+      </summary>
+      <div className="border-t border-hairline px-4 py-4">
+        <ParamTable schema={tool.input_schema} />
+        <div className="mt-4 flex items-center justify-between gap-3">
+          <Button variant="ghost" size="sm" onClick={() => onTest(tool)}>
+            Test
+          </Button>
+          {canGovern && (
+            <label className="flex shrink-0 items-center gap-2 text-[12px] text-ink-2">
+              Mark read-only
+              <Switch
+                checked={!tool.side_effecting}
+                disabled={pending}
+                onCheckedChange={(next) => onToggleReadOnly(tool, next)}
+              />
+            </label>
+          )}
+        </div>
+      </div>
+    </details>
+  );
+}
+
+function ToolGroup({
+  label,
+  count,
+  description,
+  tone,
+  tools,
+  canGovern,
+  onTest,
+  onToggleReadOnly,
+  pendingToolId,
+}: {
+  label: string;
+  count: number;
+  description?: string;
+  tone?: 'warning';
+  tools: Tool[];
+  canGovern: boolean;
+  onTest: (tool: Tool) => void;
+  onToggleReadOnly: (tool: Tool, readOnly: boolean) => void;
+  pendingToolId: string | undefined;
+}) {
+  if (tools.length === 0) return null;
+  return (
+    <div>
+      <div
+        className={cn(
+          'flex flex-col gap-1 border-b border-hairline px-4 py-2.5',
+          tone === 'warning' ? 'bg-warning-soft/40' : 'bg-surface-2',
+        )}
+      >
+        <span
+          className={cn(
+            'text-[12px] font-semibold tracking-wide uppercase',
+            tone === 'warning' ? 'text-warning-ink' : 'text-ink-3',
+          )}
+        >
+          {label} · {count}
+        </span>
+        {description && <p className="max-w-[560px] text-[12px] text-ink-2 normal-case">{description}</p>}
+      </div>
+      {tools.map((tool) => (
+        <ToolRow
+          key={tool.id}
+          tool={tool}
+          canGovern={canGovern}
+          onTest={onTest}
+          onToggleReadOnly={onToggleReadOnly}
+          pending={pendingToolId === tool.id}
+        />
+      ))}
+    </div>
+  );
+}
+
+export interface McpServerToolsSectionProps {
+  tools: Tool[];
+  loading: boolean;
+  error: boolean;
+  onRetry: () => void;
+  canGovern: boolean;
+  onTest: (tool: Tool) => void;
+  onToggleReadOnly: (tool: Tool, readOnly: boolean) => void;
+  pendingToolId: string | undefined;
+}
+
+export function McpServerToolsSection({
+  tools,
+  loading,
+  error,
+  onRetry,
+  canGovern,
+  onTest,
+  onToggleReadOnly,
+  pendingToolId,
+}: McpServerToolsSectionProps) {
+  const [search, setSearch] = useState('');
+  const [risk, setRisk] = useState<RiskFilter>('all');
+
+  const changedCount = useMemo(() => tools.filter((t) => toolGroup(t) === 'changed').length, [tools]);
+  const asksCount = useMemo(() => tools.filter((t) => toolGroup(t) === 'asks').length, [tools]);
+  const readonlyCount = tools.length - changedCount - asksCount;
+  const facetCounts: Record<RiskFilter, number> = {
+    all: tools.length,
+    readonly: readonlyCount,
+    asks: asksCount,
+    changed: changedCount,
+  };
+
+  const needle = search.trim().toLowerCase();
+  const visible = useMemo(
+    () =>
+      tools.filter((tool) => {
+        if (!matchesSearch(tool, needle)) return false;
+        if (risk === 'all') return true;
+        return toolGroup(tool) === risk;
+      }),
+    [tools, needle, risk],
+  );
+
+  const readonlyTools = visible.filter((t) => toolGroup(t) === 'readonly');
+  const asksTools = visible.filter((t) => toolGroup(t) === 'asks');
+  const changedTools = visible.filter((t) => toolGroup(t) === 'changed');
+
+  return (
+    <Section
+      density="page"
+      icon={Wrench}
+      title="Tools"
+      count={
+        <>
+          · {tools.length} tool{tools.length === 1 ? '' : 's'}
+          {changedCount > 0 && ` · ${changedCount} need review`}
+        </>
+      }
+      description="Every MCP tool starts here — search or filter by risk to find one."
+      anchorId="server-tools"
+    >
+      <div className="p-5 pb-0">
+        <ListToolbar
+          search={{ value: search, onChange: setSearch, placeholder: 'Search tools…', label: 'Search tools' }}
+        >
+          <FilterChipGroup
+            aria-label="Risk level"
+            items={RISK_FILTERS.map((entry) => ({ value: entry.key, label: entry.label(facetCounts[entry.key]) }))}
+            value={risk}
+            onChange={setRisk}
+          />
+        </ListToolbar>
+      </div>
+
+      <div className="mt-4">
+        {loading ? (
+          <div className="flex flex-col gap-2 p-5 pt-0">
+            <Skeleton className="h-12 rounded" />
+            <Skeleton className="h-12 rounded" />
+            <Skeleton className="h-12 rounded" />
+          </div>
+        ) : error ? (
+          <div className="p-5 pt-0">
+            <p className="text-sm text-critical-ink">Couldn’t load this server’s tools.</p>
+            <Button variant="ghost" className="mt-3" onClick={onRetry}>
+              Retry
+            </Button>
+          </div>
+        ) : tools.length === 0 ? (
+          <EmptyState
+            className="mx-5 mb-5"
+            title="No tools yet."
+            detail="Sync this server to pull in its tools."
+          />
+        ) : visible.length === 0 ? (
+          <EmptyState
+            className="mx-5 mb-5"
+            title="No tools match these filters."
+            detail="Try a different search or risk filter."
+            action={
+              <Button
+                className="mt-4"
+                variant="soft"
+                onClick={() => {
+                  setSearch('');
+                  setRisk('all');
+                }}
+              >
+                Clear filters
+              </Button>
+            }
+          />
+        ) : (
+          <div className="border-t border-hairline">
+            <ToolGroup
+              label="Read-only"
+              count={readonlyTools.length}
+              tools={readonlyTools}
+              canGovern={canGovern}
+              onTest={onTest}
+              onToggleReadOnly={onToggleReadOnly}
+              pendingToolId={pendingToolId}
+            />
+            <ToolGroup
+              label="Asks a person"
+              count={asksTools.length}
+              description="Before running one of these, the agent stops and asks — on chat and webhook runs only. Editor and API runs aren't gated. Every MCP tool starts here; mark one read-only once you've checked what it does."
+              tools={asksTools}
+              canGovern={canGovern}
+              onTest={onTest}
+              onToggleReadOnly={onToggleReadOnly}
+              pendingToolId={pendingToolId}
+            />
+            <ToolGroup
+              label="Changed — paused"
+              count={changedTools.length}
+              tone="warning"
+              tools={changedTools}
+              canGovern={canGovern}
+              onTest={onTest}
+              onToggleReadOnly={onToggleReadOnly}
+              pendingToolId={pendingToolId}
+            />
+          </div>
+        )}
+      </div>
+    </Section>
+  );
+}

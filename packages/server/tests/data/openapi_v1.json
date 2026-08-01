@@ -2888,6 +2888,16 @@
             ],
             "title": "Content Base64"
           },
+          "field_map": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FieldMapIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "filename": {
             "default": "",
             "title": "Filename",
@@ -3080,6 +3090,32 @@
           }
         },
         "title": "DocumentPatch",
+        "type": "object"
+      },
+      "DocumentPreview": {
+        "properties": {
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/FieldPreview"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "format": {
+            "title": "Format",
+            "type": "string"
+          },
+          "record_count_estimate": {
+            "title": "Record Count Estimate",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "format",
+          "fields",
+          "record_count_estimate"
+        ],
+        "title": "DocumentPreview",
         "type": "object"
       },
       "EgressPolicyBody": {
@@ -4031,6 +4067,55 @@
           "items"
         ],
         "title": "FeedbackPage",
+        "type": "object"
+      },
+      "FieldMapIn": {
+        "description": "Which record fields to search on, and which to keep as filters (P4.1).\n\nBoth lists are the user's own picks from the preview endpoint's field list,\nso nothing is validated against a schema here \u2014 the file is the schema, and\na key that has since disappeared from it simply contributes nothing to the\nrecords that lack it.",
+        "properties": {
+          "embed": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Embed",
+            "type": "array"
+          },
+          "metadata": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Metadata",
+            "type": "array"
+          }
+        },
+        "title": "FieldMapIn",
+        "type": "object"
+      },
+      "FieldPreview": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sample_values": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sample Values",
+            "type": "array"
+          },
+          "type_guess": {
+            "title": "Type Guess",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "sample_values",
+          "type_guess"
+        ],
+        "title": "FieldPreview",
         "type": "object"
       },
       "FlowCreate": {

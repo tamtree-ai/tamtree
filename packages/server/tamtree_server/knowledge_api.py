@@ -530,6 +530,19 @@ def _retrieval_service(deps: V1Deps) -> KnowledgeRetrievalService:
 # -- documents + ingestion -----------------------------------------------------
 
 
+class FieldMapIn(BaseModel):
+    """Which record fields to search on, and which to keep as filters (P4.1).
+
+    Both lists are the user's own picks from the preview endpoint's field list,
+    so nothing is validated against a schema here — the file is the schema, and
+    a key that has since disappeared from it simply contributes nothing to the
+    records that lack it.
+    """
+
+    embed: list[str] = Field(default_factory=list, max_length=50)
+    metadata: list[str] = Field(default_factory=list, max_length=50)
+
+
 class DocumentCreate(BaseModel):
     source_kind: Literal["upload", "url"]
     url: str | None = None  # url kind
@@ -542,6 +555,10 @@ class DocumentCreate(BaseModel):
     #: override, and an override is never quietly replaced by extraction.
     title: str = Field(default="", max_length=300)
     tags: list[str] = Field(default_factory=list)
+    #: P4.1: which record fields are searched on and which are filterable, for a
+    #: CSV/JSON(L) document. Absent — the default — indexes the file as prose,
+    #: which is what every document created before P4.1 does.
+    field_map: FieldMapIn | None = None
 
 
 class DocumentPatch(BaseModel):
@@ -640,6 +657,30 @@ async def _kb_exists(conn: AsyncConnection, kb_id: str) -> None:
         raise ApiError(404, "not_found", f"knowledge base {kb_id} not found")
 
 
+def _validated_field_map(body: DocumentCreate) -> dict[str, list[str]] | None:
+    """A create payload's field map, normalized, or `None` when there is none.
+
+    Normalized here rather than at ingest so what is stored is already what the
+    chunker will read — `field_map_from_config` is the same function both sides
+    use, so a map the API accepted cannot be one the ingest then ignores. A map
+    with no usable embed keys is a 422 rather than a silent fallback to prose:
+    the user picked fields on the preview screen, and quietly indexing the raw
+    file instead would look like the picker did nothing.
+    """
+    if body.field_map is None:
+        return None
+    from tamtree_nodes.chunking import field_map_from_config
+
+    parsed = field_map_from_config(body.field_map.model_dump())
+    if parsed is None:
+        raise ApiError(
+            422,
+            "validation_error",
+            "field_map needs at least one field to search on",
+        )
+    return {"embed": list(parsed.embed), "metadata": list(parsed.metadata)}
+
+
 async def _trigger_ingest(deps: V1Deps, workspace_id: str, document_id: str) -> None:
     """Fire `KbIngestWorkflow` on the tamtree-system namespace (best-effort: a
     dev/test boot without the system client leaves the document `pending`)."""
@@ -693,6 +734,10 @@ async def create_document(
         uri = body.filename or content_ref
         mime_type = body.mime_type
 
+    field_map = _validated_field_map(body)
+    if field_map is not None:
+        source_config["field_map"] = field_map
+
     document_id = str(uuid7())
     async with _tx(deps, ctx.workspace_id) as conn:
         await _kb_exists(conn, kb_id)
@@ -723,6 +768,202 @@ async def create_document(
         raise ApiError(500, "internal", "document create failed")
     await _trigger_ingest(deps, ctx.workspace_id, document_id)
     return _document_out(row)
+
+
+# -- structured preview (P4.1) -------------------------------------------------
+
+#: How much of a file is read to describe its fields. Enough to see a hundred
+#: rows of anything realistic, small enough that previewing is cheap on a file
+#: nobody will ultimately index.
+_PREVIEW_BYTES = 64 * 1024
+_PREVIEW_RECORDS = 100
+#: A JSON document cannot be truncated and still parsed — the brackets have to
+#: close — so the byte window above is unusable for it and the whole body is
+#: parsed instead. This is the ceiling on doing that.
+_PREVIEW_MAX_JSON_BYTES = 5 * 1024 * 1024
+_PREVIEW_SAMPLES = 3
+
+
+class FieldPreview(BaseModel):
+    name: str
+    #: Up to three distinct non-empty values, as text — enough to recognise a
+    #: field, never enough to be a data export.
+    sample_values: list[str]
+    #: `string | number | boolean | list | object`, from the first non-null
+    #: value seen. A guess, and named one: ragged files are normal.
+    type_guess: str
+
+
+class DocumentPreview(BaseModel):
+    #: `csv | json | jsonl` — echoed because the client guesses from the file
+    #: name and the server decides from the mime type, and when they disagree
+    #: the server's answer is the one that will run.
+    format: str
+    fields: list[FieldPreview]
+    #: Exact when the whole file was read; scaled from the sampled fraction when
+    #: it was not, which is why it is an estimate rather than a count.
+    record_count_estimate: int
+
+
+@knowledge_router.post("/{kb_id}/documents/preview")
+async def preview_document(
+    kb_id: str, body: DocumentCreate, ctx: WorkspaceDep, deps: DepsDep
+) -> DocumentPreview:
+    """Describe the fields in a structured file, to drive the field picker (P4.1).
+
+    Takes the same payload as document create so the client has nothing to
+    reshape between previewing a file and indexing it — and so a URL that
+    previews is a URL that will fetch, through the same egress policy.
+
+    **Editor**, not viewer, even though it only reads: it exists to serve the
+    add-document flow, which is editor-only, and it makes the server fetch a
+    caller-supplied URL. Handing that to viewers would widen who can aim the
+    server's outbound requests for no one's benefit.
+    """
+    from tamtree_nodes.chunking import record_format
+
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _kb_exists(conn, kb_id)
+
+    if body.source_kind == "url":
+        if not body.url:
+            raise ApiError(422, "validation_error", "url is required for a url document")
+        data, mime_type, name = await _preview_fetch(body.url)
+    else:
+        data = _upload_bytes(body)
+        mime_type, name = body.mime_type, body.filename
+
+    fmt = record_format(mime_type, uri=name or body.url or "")
+    if fmt is None:
+        raise ApiError(
+            422,
+            "validation_error",
+            "This doesn't look like a CSV or JSON file, so there are no fields to choose from.",
+        )
+    return _preview_fields(data, fmt)
+
+
+async def _preview_fetch(url: str) -> tuple[bytes, str, str]:
+    """Fetch a URL for preview through the egress-policed client (SEC).
+
+    The same client and the same policy the `url` knowledge source uses, so a
+    URL the preview accepts is one the ingest can also fetch — the alternative
+    is a picker that works against an address the ingest then refuses.
+    """
+    from tamtree_nodes.knowledge import MAX_DOCUMENT_BYTES
+    from tamtree_sdk.http_client import SafeHttpClient
+
+    from tamtree_server.settings import Settings
+
+    client = SafeHttpClient(
+        block_private=Settings().egress_block_private_effective(),
+        max_response_bytes=MAX_DOCUMENT_BYTES,
+    )
+    try:
+        response = await client.get(url)
+    except Exception as error:  # network, egress policy, HTTP status
+        raise ApiError(422, "validation_error", f"Could not read {url}: {error}") from error
+    finally:
+        await client.aclose()
+    mime = (response.headers.get("content-type") or "").split(";")[0].strip()
+    return response.content, mime, url
+
+
+def _preview_fields(data: bytes, fmt: str) -> DocumentPreview:
+    """Sampled bytes → the field list the picker renders."""
+    from tamtree_nodes.chunking import decode_records
+    from tamtree_nodes.declarative import DeclarativeOperationError
+
+    sample, sampled_fraction = _preview_sample(data, fmt)
+    try:
+        # The same decoder the ingest will use, so a file that previews as ten
+        # fields cannot ingest as something else.
+        records: list[object] = list(decode_records(sample, fmt, where="This file"))
+    except DeclarativeOperationError as error:
+        raise ApiError(422, "validation_error", str(error)) from error
+
+    seen = len(records)
+    sampled: list[dict[str, object]] = []
+    for index, record in enumerate(records[:_PREVIEW_RECORDS]):
+        if not isinstance(record, dict):
+            raise ApiError(
+                422,
+                "validation_error",
+                f"Record {index + 1} is a {type(record).__name__}, not an object with fields — "
+                "field mapping needs records with named fields.",
+            )
+        sampled.append(record)
+
+    fields: dict[str, list[str]] = {}
+    guesses: dict[str, str] = {}
+    for record in sampled:
+        for key, value in record.items():
+            name = str(key)
+            samples = fields.setdefault(name, [])
+            if value is not None and name not in guesses:
+                guesses[name] = _type_guess(value)
+            rendered = _preview_value(value)
+            if rendered and len(samples) < _PREVIEW_SAMPLES and rendered not in samples:
+                samples.append(rendered)
+
+    estimate = seen if sampled_fraction >= 1 else max(seen, round(seen / sampled_fraction))
+    return DocumentPreview(
+        format=fmt,
+        fields=[
+            FieldPreview(name=name, sample_values=samples, type_guess=guesses.get(name, "string"))
+            for name, samples in fields.items()
+        ],
+        record_count_estimate=estimate,
+    )
+
+
+def _preview_sample(data: bytes, fmt: str) -> tuple[bytes, float]:
+    """The bytes to parse, and what fraction of the file they are.
+
+    Line-delimited formats truncate cleanly — cut back to the last newline and
+    the partial final record is simply gone. JSON does not: half an array is not
+    an array, so the whole body is parsed or the request is refused. That
+    asymmetry is the format's, not a limitation worth papering over with a
+    bracket-counting parser.
+    """
+    if fmt == "json":
+        if len(data) > _PREVIEW_MAX_JSON_BYTES:
+            raise ApiError(
+                422,
+                "validation_error",
+                "This JSON file is too large to preview. Split it, or use a"
+                " line-delimited (.jsonl) export.",
+            )
+        return data, 1.0
+    if len(data) <= _PREVIEW_BYTES:
+        return data, 1.0
+    head = data[:_PREVIEW_BYTES]
+    cut = head.rfind(b"\n")
+    # No newline in 64 KB means one enormous line — for CSV that is a header
+    # with no rows, which previews as fields with no samples rather than as an
+    # error. Keeping the head is more useful than refusing.
+    head = head[: cut + 1] if cut > 0 else head
+    return head, len(head) / len(data)
+
+
+def _type_guess(value: object) -> str:
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, int | float):
+        return "number"
+    if isinstance(value, list):
+        return "list"
+    if isinstance(value, dict):
+        return "object"
+    return "string"
+
+
+def _preview_value(value: object) -> str:
+    """One sample value, short. Truncated because a field can hold an entire
+    article body and the picker shows three of these on one line."""
+    from tamtree_nodes.chunking import render_value
+
+    return render_value(value)[:80]
 
 
 @knowledge_router.patch("/{kb_id}/documents/{document_id}")

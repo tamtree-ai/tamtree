@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { KbDocument, KnowledgeBase } from '../lib/knowledge';
+import type { DocumentPreview, KbDocument, KnowledgeBase } from '../lib/knowledge';
 import { KnowledgeDetailPage } from './KnowledgeDetailPage';
 
 const KB_ID = '01980000-0000-7000-8000-000000000001';
@@ -50,7 +50,16 @@ const doc = (overrides: Partial<KbDocument>): KbDocument => ({
   ...overrides,
 });
 
-function stubApi(kbs: KnowledgeBase[], docs: KbDocument[]) {
+const PREVIEW: DocumentPreview = {
+  format: 'csv',
+  record_count_estimate: 120,
+  fields: [
+    { name: 'name', sample_values: ['Kettle', 'Toaster'], type_guess: 'string' },
+    { name: 'price', sample_values: ['19.99'], type_guess: 'number' },
+  ],
+};
+
+function stubApi(kbs: KnowledgeBase[], docs: KbDocument[], preview: DocumentPreview = PREVIEW) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const json = (payload: unknown, status = 200) =>
@@ -60,6 +69,7 @@ function stubApi(kbs: KnowledgeBase[], docs: KbDocument[]) {
           headers: { 'Content-Type': 'application/json' },
         }),
       );
+    if (url.endsWith('/documents/preview')) return json(preview);
     if (init?.method === 'POST' && url.endsWith('/documents')) return json(docs[0], 201);
     if (url.includes('/documents')) return json({ items: docs });
     if (init?.method === 'PATCH' && url.includes('/knowledge-bases/')) return json(kbs[0]);
@@ -314,6 +324,95 @@ describe('KnowledgeDetailPage', () => {
     expect(
       fetchMock.mock.calls.filter(([, init]) => (init as RequestInit)?.method === 'PATCH'),
     ).toHaveLength(0);
+  });
+
+  // -- P4.1: the structured field picker ---------------------------------------
+
+  const nameAsCsv = async () => {
+    fireEvent.change(await screen.findByLabelText('…or paste text'), {
+      target: { value: 'sku,name\nA1,Kettle\n' },
+    });
+    fireEvent.change(screen.getByLabelText('File name (optional)'), {
+      target: { value: 'products.csv' },
+    });
+  };
+
+  it('offers the field picker only for a file that looks like records', async () => {
+    stubApi([kb({})], []);
+    mount();
+    fireEvent.change(await screen.findByLabelText('…or paste text'), {
+      target: { value: 'just prose' },
+    });
+    expect(screen.queryByText('Choose fields')).toBeNull();
+
+    fireEvent.change(screen.getByLabelText('File name (optional)'), {
+      target: { value: 'products.csv' },
+    });
+    expect(screen.getByText('Choose fields')).toBeTruthy();
+  });
+
+  it('previews fields and guesses what each one is for', async () => {
+    stubApi([kb({})], []);
+    mount();
+    await nameAsCsv();
+    fireEvent.click(screen.getByText('Choose fields'));
+
+    // Text is what a question is asked against; a number is what a result is
+    // narrowed by — a first guess, and one click either way.
+    const searchOnName = (await screen.findByLabelText('Search on name')) as HTMLInputElement;
+    const filterByPrice = screen.getByLabelText('Filter by price') as HTMLInputElement;
+    expect(searchOnName.checked).toBe(true);
+    expect((screen.getByLabelText('Search on price') as HTMLInputElement).checked).toBe(false);
+    expect(filterByPrice.checked).toBe(true);
+    expect(screen.getByText(/About 120 records/)).toBeTruthy();
+  });
+
+  it('adds the document with the chosen field map', async () => {
+    const fetchMock = stubApi([kb({})], []);
+    mount();
+    await nameAsCsv();
+    fireEvent.click(screen.getByText('Choose fields'));
+    fireEvent.click(await screen.findByLabelText('Filter by name'));
+    fireEvent.click(screen.getByText('Add document'));
+
+    const post = await vi.waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([u, init]) =>
+          String(u).endsWith('/documents') && (init as RequestInit)?.method === 'POST',
+      );
+      if (!call) throw new Error('no POST yet');
+      return call;
+    });
+    const body = JSON.parse(String((post[1] as RequestInit).body)) as Record<string, unknown>;
+    expect(body.field_map).toEqual({ embed: ['name'], metadata: ['name', 'price'] });
+  });
+
+  it('will not add a mapped file with nothing to search on', async () => {
+    // Falling back to prose here would look like the picker did nothing.
+    stubApi([kb({})], []);
+    mount();
+    await nameAsCsv();
+    fireEvent.click(screen.getByText('Choose fields'));
+    fireEvent.click(await screen.findByLabelText('Search on name'));
+
+    expect(screen.getByText('Choose at least one field to search on.')).toBeTruthy();
+    expect((screen.getByText('Add document') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('drops a preview when the file being added changes', async () => {
+    // Mapping field names from the previous file onto this one would silently
+    // index the wrong columns.
+    stubApi([kb({})], []);
+    mount();
+    await nameAsCsv();
+    fireEvent.click(screen.getByText('Choose fields'));
+    expect(await screen.findByLabelText('Search on name')).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('File name (optional)'), {
+      target: { value: 'other.csv' },
+    });
+    expect(screen.queryByLabelText('Search on name')).toBeNull();
+    expect(screen.getByText('Choose fields')).toBeTruthy();
   });
 
   it('shows a not-found message for a missing knowledge base', async () => {

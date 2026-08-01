@@ -658,3 +658,171 @@ async def test_an_embedding_that_bought_no_tokens_ledgers_nothing(
 
     assert result.chunk_count > 0  # it really did ingest
     assert await _ledger_rows(admin_engine, ws) == []
+
+
+# -- P4.1: structured documents ingest as records ------------------------------
+
+_PRODUCTS = b"""sku,name,body,country
+A1,Kettle,Boils water fast.,LK
+B2,Toaster,Browns bread evenly.,LK
+C3,Blender,Crushes ice well.,AU
+"""
+
+
+async def _seed_mapped(
+    admin: AsyncEngine, *, mime: str, field_map: dict[str, Any] | None
+) -> tuple[str, str, str]:
+    """A KB whose single document is a CSV, optionally with a field map."""
+    ws, kb, doc = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    config: dict[str, Any] = {
+        "content_ref": "REF",
+        "mime_type": mime,
+        "filename": "products.csv",
+    }
+    if field_map is not None:
+        config["field_map"] = field_map
+    async with admin.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :s, :s)"),
+            {"id": ws, "s": f"ws-{ws[:8]}"},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile,"
+                " chunk_target_tokens, chunk_overlap_pct)"
+                " VALUES (:id, :ws, 'KB', 'fake', 800, 15)"
+            ),
+            {"id": kb, "ws": ws},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind, source_config,"
+                " uri, mime_type)"
+                " VALUES (:id, :ws, :kb, 'upload', CAST(:cfg AS jsonb), 'products.csv', :mime)"
+            ),
+            {"id": doc, "ws": ws, "kb": kb, "cfg": json.dumps(config), "mime": mime},
+        )
+    return ws, kb, doc
+
+
+async def test_a_mapped_csv_indexes_as_records_and_filters_by_field(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """P4.1 end to end: the chosen fields are what gets embedded, the rest is
+    what gets filtered on, and `country = AU` returns that row's chunk only."""
+    ws, kb, doc = await _seed_mapped(
+        admin_engine,
+        mime="text/csv",
+        field_map={"embed": ["name", "body"], "metadata": ["country"]},
+    )
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", _PRODUCTS)
+
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    result = await ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(plan)
+    # Two LK rows share a chunk (identical metadata, well under the target); the
+    # AU row cannot join them without making its own `country` unfilterable.
+    assert result.chunk_count == 2
+
+    adapter = PgVectorAdapter(engine_role_engine)
+    hits = await adapter.keyword_search(ws, kb, "ice", k=10, filters={"country": "AU"})
+    assert len(hits) == 1
+    assert hits[0].chunk.metadata["country"] == "AU"
+    assert hits[0].chunk.text == "name: Blender\nbody: Crushes ice well."
+    # The unchosen column is in neither the text nor the metadata: picking
+    # fields is what the picker is for, and everything else is left behind.
+    assert "sku" not in hits[0].chunk.text and "sku" not in hits[0].chunk.metadata
+
+    # P3.3's document-level facts still ride along — the record path adds to
+    # them rather than replacing them.
+    assert hits[0].chunk.metadata["source_kind"] == "upload"
+    assert hits[0].chunk.metadata["title"] == "products.csv"
+
+    lk = await adapter.keyword_search(ws, kb, "kettle", k=10, filters={"country": "LK"})
+    assert len(lk) == 1 and "Toaster" in lk[0].chunk.text  # packed with the other LK row
+    assert doc  # the document row is the one that was planned
+
+
+async def test_a_unique_metadata_field_is_a_packing_veto(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """Filtering only for keys that identify one record — a sku, an id — costs
+    every record its own chunk, because two records with different metadata
+    must not share one. Worth knowing before picking `id` as a filter field: it
+    is not wrong, it is just an embedding call per row.
+    """
+    ws, _kb, doc = await _seed_mapped(
+        admin_engine,
+        mime="text/csv",
+        field_map={"embed": ["name"], "metadata": ["sku", "country"]},
+    )
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", _PRODUCTS)
+
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    result = await ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(plan)
+    assert result.chunk_count == 3
+
+
+async def test_an_unmapped_structured_file_still_indexes_as_prose(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """BC1: a CSV uploaded before P4.1 has no field map, and takes exactly the
+    path it took then — the record route is opt-in, not a reinterpretation of
+    every structured file already in a knowledge base."""
+    ws, kb, doc = await _seed_mapped(admin_engine, mime="text/csv", field_map=None)
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", _PRODUCTS)
+
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    await ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(plan)
+
+    async with admin_engine.connect() as conn:
+        rows = (
+            await conn.execute(
+                text("SELECT text, metadata FROM kb_chunks WHERE kb_id = :kb ORDER BY ord"),
+                {"kb": kb},
+            )
+        ).all()
+    # One prose chunk holding the raw file, with no per-record metadata on it.
+    assert len(rows) == 1
+    assert "sku,name,body,country" in rows[0].text
+    assert "country" not in _as_json(rows[0].metadata)
+    assert doc
+
+
+async def test_a_field_map_on_a_file_that_is_not_records_takes_the_prose_path(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """The record route needs a map *and* a format. Reinterpreting a markdown
+    file because a stale map is on the row would cost a whole re-ingest to
+    notice, so the format is the veto."""
+    ws, kb, doc = await _seed_mapped(
+        admin_engine, mime="text/markdown", field_map={"embed": ["name"]}
+    )
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", _HANDBOOK)
+
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    await ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(plan)
+
+    async with admin_engine.connect() as conn:
+        texts = [
+            row.text
+            for row in (
+                await conn.execute(
+                    text("SELECT text FROM kb_chunks WHERE kb_id = :kb ORDER BY ord"), {"kb": kb}
+                )
+            ).all()
+        ]
+    assert any("Claim within 30 days." in body for body in texts)
+    assert not any(body.startswith("name: ") for body in texts)
+    assert doc

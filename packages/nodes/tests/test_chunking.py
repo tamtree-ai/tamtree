@@ -7,15 +7,23 @@ every deliberate tuning change and prove nothing about any of them.
 """
 
 import io
+import json
 
 import pytest
 from tamtree_nodes.chunking import (
+    MAX_RECORDS,
     Block,
     DocumentTooLargeError,
+    FieldMap,
+    RecordMappingError,
     chunk_document,
+    chunk_records,
     count_tokens,
     extract_title,
+    field_map_from_config,
     parse_blocks,
+    record_format,
+    records_to_pieces,
     resolve_strategy,
 )
 from tamtree_nodes.knowledge import chunk_text
@@ -272,3 +280,150 @@ def test_title_is_empty_rather_than_invented() -> None:
     """Empty means "nothing extracted yet", which a later reingest can still
     fill in — a guess stored now could never be told apart from a real title."""
     assert extract_title([], uri="", filename="") == ""
+
+
+# -- P4.1 records: field mapping ----------------------------------------------
+
+CSV = b"""id,title,body,country
+1,"Refunds, in full","Ask within 30 days.",LK
+2,Shipping,"Two, maybe three days.",LK
+3,Returns,Post it back.,AU
+"""
+
+JSONL = (
+    b'{"id": 1, "title": "Refunds", "country": "LK"}\n'
+    b"\n"
+    b'{"id": 2, "title": "Shipping", "country": "AU"}\n'
+)
+
+SIMPLE_MAP = FieldMap(embed=("title", "body"), metadata=("country",))
+
+
+def test_record_format_reads_the_mime_type_first() -> None:
+    assert record_format("text/csv") == "csv"
+    assert record_format("application/json; charset=utf-8") == "json"
+    assert record_format("application/x-ndjson") == "jsonl"
+    # A specific mime type is a claim and wins over the name's guess.
+    assert record_format("text/html", uri="report.csv") is None
+
+
+def test_record_format_falls_back_to_the_name_for_a_generic_mime() -> None:
+    """An inline upload defaults to `text/plain` and plenty of hosts serve a
+    `.csv` as octet-stream, so the name is the better witness there."""
+    assert record_format("text/plain", uri="products.csv") == "csv"
+    assert record_format("", uri="https://x.test/export.jsonl?page=2") == "jsonl"
+    assert record_format("application/octet-stream", uri="dump.ndjson") == "jsonl"
+    assert record_format("text/plain", uri="handbook.md") is None
+
+
+def test_a_field_map_needs_at_least_one_field_to_search_on() -> None:
+    """Anything else reads as *unmapped*, which falls back to the prose path —
+    the pre-P4.1 behaviour, so a document that ingests today still does (BC1)."""
+    assert field_map_from_config({"embed": ["title"], "metadata": ["country"]}) == FieldMap(
+        embed=("title",), metadata=("country",)
+    )
+    assert field_map_from_config({"metadata": ["country"]}) is None
+    assert field_map_from_config({"embed": []}) is None
+    assert field_map_from_config(None) is None
+    assert field_map_from_config("not json at all") is None
+    # jsonb may hand back a string; a stringified map is still a map.
+    assert field_map_from_config('{"embed": ["title"]}') == FieldMap(embed=("title",))
+
+
+def test_field_map_keys_are_trimmed_and_deduped_in_order() -> None:
+    mapped = field_map_from_config({"embed": [" title ", "title", "", "body"]})
+    assert mapped is not None and mapped.embed == ("title", "body")
+
+
+def test_csv_records_embed_the_chosen_keys_as_labelled_lines() -> None:
+    """`"LK"` on its own retrieves for nothing; `"country: LK"` retrieves for a
+    question about countries — the key is part of what makes the value
+    findable, and the format is shared with the P7.2 API source."""
+    pieces = chunk_records(CSV, response_format="csv", field_map=SIMPLE_MAP, target_tokens=1)
+    assert pieces[0].text == "title: Refunds, in full\nbody: Ask within 30 days."
+    # Quoted commas survive: this is `csv.DictReader`, not a `split(",")`.
+    assert pieces[1].text == "title: Shipping\nbody: Two, maybe three days."
+
+
+def test_unchosen_fields_are_neither_embedded_nor_kept() -> None:
+    pieces = chunk_records(CSV, response_format="csv", field_map=SIMPLE_MAP, target_tokens=1)
+    assert "id" not in pieces[0].text
+    assert pieces[0].metadata == {"country": "LK"}
+
+
+def test_records_pack_together_only_when_their_metadata_is_identical() -> None:
+    """Packing two rows with different `country` values would give the chunk one
+    of them, so a filter on the other would silently miss text it contains."""
+    pieces = chunk_records(CSV, response_format="csv", field_map=SIMPLE_MAP, target_tokens=4000)
+    assert [piece.metadata["country"] for piece in pieces] == ["LK", "AU"]
+    # The two LK rows share a chunk; the AU row is alone despite the huge budget.
+    assert "Refunds" in pieces[0].text and "Shipping" in pieces[0].text
+    assert pieces[1].text == "title: Returns\nbody: Post it back."
+
+
+def test_packing_stops_at_the_token_target() -> None:
+    pieces = chunk_records(CSV, response_format="csv", field_map=SIMPLE_MAP, target_tokens=1)
+    assert len(pieces) == 3  # identical metadata, but no budget to pack with
+
+
+def test_jsonl_skips_blank_lines_and_keeps_scalars_as_themselves() -> None:
+    pieces = chunk_records(
+        JSONL,
+        response_format="jsonl",
+        field_map=FieldMap(embed=("title",), metadata=("id", "country")),
+        target_tokens=1,
+    )
+    assert len(pieces) == 2
+    # An integer stays an integer so `@>` matching compares like with like.
+    assert pieces[0].metadata == {"id": 1, "country": "LK"}
+
+
+def test_json_arrays_and_nested_values_are_stringified_for_metadata() -> None:
+    data = b'[{"title": "A", "tags": ["x", "y"], "meta": {"z": 1}}]'
+    pieces = chunk_records(
+        data,
+        response_format="json",
+        field_map=FieldMap(embed=("title", "tags"), metadata=("tags", "meta")),
+        target_tokens=1,
+    )
+    # A list of scalars reads as a list, not as JSON — that is how a tag list
+    # is written by a human and how it should be embedded.
+    assert pieces[0].text == "title: A\ntags: x, y"
+    assert pieces[0].metadata == {"tags": "x, y", "meta": '{"z":1}'}
+
+
+def test_absent_and_null_fields_are_omitted_rather_than_written_empty() -> None:
+    """A key present-but-empty on every chunk is index weight for a filter that
+    can never match it — the same rule `_piece` follows for block metadata."""
+    data = b'[{"title": "A", "country": null}, {"title": "B"}]'
+    pieces = chunk_records(
+        data,
+        response_format="json",
+        field_map=FieldMap(embed=("title", "body"), metadata=("country",)),
+        target_tokens=1,
+    )
+    assert pieces[0].metadata == {} and pieces[1].metadata == {}
+    assert pieces[0].text == "title: A"  # no `body: ` line for the missing key
+
+
+def test_a_record_with_nothing_to_embed_produces_no_chunk() -> None:
+    """A chunk of pure metadata matches every dense query weakly and no keyword
+    query at all."""
+    data = b'[{"title": "", "country": "LK"}, {"title": "B"}]'
+    pieces = records_to_pieces(
+        json.loads(data), FieldMap(embed=("title",), metadata=("country",)), target_tokens=1
+    )
+    assert [piece.text for piece in pieces] == ["title: B"]
+
+
+def test_a_record_that_is_not_an_object_is_refused_by_position() -> None:
+    with pytest.raises(RecordMappingError, match="Record 2 is a str"):
+        records_to_pieces([{"title": "A"}, "ok"], FieldMap(embed=("title",)))
+
+
+def test_too_many_records_names_the_only_fix() -> None:
+    """`parse_records` has no cap — it was written for paginated responses,
+    bounded by `max_pages` — so an uploaded file is bounded here or nowhere."""
+    data = json.dumps([{"t": str(n)} for n in range(MAX_RECORDS + 1)]).encode()
+    with pytest.raises(RecordMappingError, match="split it into smaller files"):
+        chunk_records(data, response_format="json", field_map=FieldMap(embed=("t",)))

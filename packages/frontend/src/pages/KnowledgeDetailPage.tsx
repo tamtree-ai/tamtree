@@ -31,8 +31,10 @@ import {
   documentStatusLabel,
   listDocuments,
   listKnowledgeBases,
+  previewDocument,
   reindexKnowledgeBase,
   reingestDocument,
+  structuredFormat,
   updateDocument,
   updateKnowledgeBase,
   vectorStoreLabel,
@@ -45,8 +47,12 @@ import {
   RETRIEVER_MODES,
   RETRIEVER_MODE_LABEL,
   STRATEGIES_WITH_SIZE,
+  STRUCTURED_FORMAT_LABEL,
   type ChunkStrategy,
+  type DocumentCreate,
+  type DocumentPreview,
   type KnowledgeBase,
+  type PreviewField,
   type RetrieverMode,
 } from '../lib/knowledge';
 import { cn } from '../lib/utils';
@@ -103,28 +109,11 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
     queryKey: ['kb-documents', kb.id],
     queryFn: () => listDocuments(kb.id),
   });
-  const [docForm, setDocForm] = useState(EMPTY_DOC);
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['kb-documents', kb.id] });
     void queryClient.invalidateQueries({ queryKey: ['knowledge-bases'] });
   };
-
-  const addDoc = useMutation({
-    mutationFn: () =>
-      docForm.url.trim() !== ''
-        ? createDocument(kb.id, { source_kind: 'url', url: docForm.url.trim() })
-        : createDocument(kb.id, {
-            source_kind: 'upload',
-            text: docForm.text,
-            filename: docForm.filename.trim() || 'pasted.txt',
-            mime_type: 'text/plain',
-          }),
-    onSuccess: () => {
-      setDocForm(EMPTY_DOC);
-      invalidate();
-    },
-  });
 
   const reingest = useMutation({
     mutationFn: (docId: string) => reingestDocument(kb.id, docId),
@@ -151,7 +140,6 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
     },
   });
 
-  const canAdd = docForm.url.trim() !== '' || docForm.text.trim() !== '';
   const docs = documents.data?.items ?? [];
 
   return (
@@ -195,47 +183,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
             <SplitSettings kb={kb} onSaved={invalidate} />
           </div>
 
-          <form
-            className="mt-5 grid gap-3 rounded border border-hairline-2 bg-canvas p-4"
-            onSubmit={(event) => {
-              event.preventDefault();
-              addDoc.mutate();
-            }}
-          >
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="doc-url">Add from a link</Label>
-              <Input
-                id="doc-url"
-                placeholder="https://example.com/handbook.md"
-                value={docForm.url}
-                onChange={(event) => setDocForm({ ...docForm, url: event.target.value })}
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="doc-text">…or paste text</Label>
-              <textarea
-                id="doc-text"
-                rows={4}
-                placeholder="Paste content to index…"
-                value={docForm.text}
-                onChange={(event) => setDocForm({ ...docForm, text: event.target.value })}
-                className={cn(
-                  'w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink',
-                  'placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
-                )}
-              />
-            </div>
-            {addDoc.isError && (
-              <p className="text-sm text-critical-ink">
-                {addDoc.error instanceof Error ? addDoc.error.message : 'Something went wrong.'}
-              </p>
-            )}
-            <div className="flex justify-end">
-              <Button type="submit" size="sm" disabled={!canAdd || addDoc.isPending}>
-                Add document
-              </Button>
-            </div>
-          </form>
+          <AddDocumentForm kbId={kb.id} onAdded={invalidate} />
         </div>
 
         <div>
@@ -310,6 +258,264 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Add a document — a link or pasted text, plus the P4.1 field picker for the
+ * ones that are records rather than prose.
+ *
+ * The picker is offered rather than imposed: a CSV *can* be indexed as prose
+ * (that is what happened before P4.1, and still happens if the user just
+ * presses Add), but doing so buries every row in a wall of commas and gives the
+ * filter machinery nothing to filter on. Naming which fields are searched and
+ * which are kept as filters is the whole difference.
+ */
+function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void }) {
+  const [form, setForm] = useState(EMPTY_DOC);
+  const [preview, setPreview] = useState<DocumentPreview | null>(null);
+  const [picks, setPicks] = useState<Record<string, FieldPick>>({});
+
+  const payload = (): DocumentCreate => {
+    const url = form.url.trim();
+    if (url !== '') return { source_kind: 'url', url };
+    return {
+      source_kind: 'upload',
+      text: form.text,
+      filename: form.filename.trim() || 'pasted.txt',
+      // Left as text/plain: the server reads the *name* when the mime type is
+      // this generic, so `products.csv` still routes as records without the
+      // client having to keep its own mime table in step with the server's.
+      mime_type: 'text/plain',
+    };
+  };
+
+  // Any edit to what is being added invalidates a preview taken of something
+  // else — mapping field names from the previous file onto this one would
+  // silently index the wrong columns.
+  const edit = (patch: Partial<typeof EMPTY_DOC>) => {
+    setForm({ ...form, ...patch });
+    setPreview(null);
+    setPicks({});
+  };
+
+  const format = structuredFormat(form.url.trim() || form.filename.trim());
+
+  const loadPreview = useMutation({
+    mutationFn: () => previewDocument(kbId, payload()),
+    onSuccess: (data) => {
+      setPreview(data);
+      setPicks(defaultPicks(data.fields));
+    },
+  });
+
+  const chosen = (kind: keyof FieldPick) =>
+    (preview?.fields ?? []).filter((field) => picks[field.name]?.[kind]).map((f) => f.name);
+  const embedKeys = chosen('embed');
+
+  const addDoc = useMutation({
+    mutationFn: () => {
+      const body = payload();
+      return createDocument(
+        kbId,
+        embedKeys.length > 0
+          ? { ...body, field_map: { embed: embedKeys, metadata: chosen('metadata') } }
+          : body,
+      );
+    },
+    onSuccess: () => {
+      setForm(EMPTY_DOC);
+      setPreview(null);
+      setPicks({});
+      onAdded();
+    },
+  });
+
+  const canAdd = form.url.trim() !== '' || form.text.trim() !== '';
+  // Once the picker is open, adding with nothing to search on would quietly
+  // fall back to prose and look like the picker did nothing.
+  const mappingIncomplete = preview !== null && embedKeys.length === 0;
+
+  return (
+    <form
+      className="mt-5 grid gap-3 rounded border border-hairline-2 bg-canvas p-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        addDoc.mutate();
+      }}
+    >
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="doc-url">Add from a link</Label>
+        <Input
+          id="doc-url"
+          placeholder="https://example.com/handbook.md"
+          value={form.url}
+          onChange={(event) => edit({ url: event.target.value })}
+        />
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="doc-text">…or paste text</Label>
+        <textarea
+          id="doc-text"
+          rows={4}
+          placeholder="Paste content to index…"
+          value={form.text}
+          onChange={(event) => edit({ text: event.target.value })}
+          className={cn(
+            'w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink',
+            'placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
+          )}
+        />
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="doc-filename">File name (optional)</Label>
+        <Input
+          id="doc-filename"
+          placeholder="pasted.txt"
+          value={form.filename}
+          onChange={(event) => edit({ filename: event.target.value })}
+        />
+        <p className="text-[11px] text-ink-3">
+          Ending it <code>.csv</code> or <code>.json</code> lets you choose which fields to search
+          on.
+        </p>
+      </div>
+
+      {format !== null && preview === null && (
+        <div className="rounded border border-hairline-2 bg-surface p-3">
+          <p className="text-xs text-ink-2">
+            This looks like a {STRUCTURED_FORMAT_LABEL[format] ?? format} file. Choose which fields
+            to search on, or add it as-is to index the whole file as text.
+          </p>
+          <div className="mt-2">
+            <Button
+              type="button"
+              variant="soft"
+              size="sm"
+              disabled={!canAdd || loadPreview.isPending}
+              onClick={() => loadPreview.mutate()}
+            >
+              {loadPreview.isPending ? 'Reading…' : 'Choose fields'}
+            </Button>
+          </div>
+          {loadPreview.isError && (
+            <p className="mt-2 text-xs text-critical-ink">
+              {loadPreview.error instanceof Error
+                ? loadPreview.error.message
+                : 'Could not read that file.'}
+            </p>
+          )}
+        </div>
+      )}
+
+      {preview !== null && <FieldPicker preview={preview} picks={picks} onChange={setPicks} />}
+
+      {addDoc.isError && (
+        <p className="text-sm text-critical-ink">
+          {addDoc.error instanceof Error ? addDoc.error.message : 'Something went wrong.'}
+        </p>
+      )}
+      <div className="flex justify-end">
+        <Button type="submit" size="sm" disabled={!canAdd || mappingIncomplete || addDoc.isPending}>
+          Add document
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+interface FieldPick {
+  embed: boolean;
+  metadata: boolean;
+}
+
+/**
+ * A first guess at what each field is for. Text is what a question is asked
+ * against; numbers and flags are what a result is narrowed by. Wrong often
+ * enough to be worth changing, right often enough to beat an empty form —
+ * and every box is one click either way.
+ */
+function defaultPicks(fields: PreviewField[]): Record<string, FieldPick> {
+  const picks: Record<string, FieldPick> = {};
+  for (const field of fields) {
+    const scalar = field.type_guess === 'number' || field.type_guess === 'boolean';
+    picks[field.name] = { embed: field.type_guess === 'string', metadata: scalar };
+  }
+  return picks;
+}
+
+function FieldPicker({
+  preview,
+  picks,
+  onChange,
+}: {
+  preview: DocumentPreview;
+  picks: Record<string, FieldPick>;
+  onChange: (picks: Record<string, FieldPick>) => void;
+}) {
+  const toggle = (name: string, kind: keyof FieldPick) =>
+    onChange({
+      ...picks,
+      [name]: {
+        embed: picks[name]?.embed ?? false,
+        metadata: picks[name]?.metadata ?? false,
+        [kind]: !picks[name]?.[kind],
+      },
+    });
+  const searchable = preview.fields.filter((field) => picks[field.name]?.embed).length;
+
+  return (
+    <div className="rounded border border-hairline-2 bg-surface p-3">
+      <p className="text-[13px] font-semibold text-ink">Fields</p>
+      <p className="mt-0.5 text-[11px] text-ink-3">
+        About {preview.record_count_estimate.toLocaleString()} records. “Search on” fields are what
+        questions are matched against; “Filter by” fields are kept so results can be narrowed.
+      </p>
+      <table className="mt-2 w-full text-left text-[12.5px]">
+        <thead>
+          <tr className="border-b border-hairline text-[11px] uppercase tracking-wide text-ink-3">
+            <th className="py-1.5 pr-3 font-semibold">Field</th>
+            <th className="py-1.5 pr-3 font-semibold">Search on</th>
+            <th className="py-1.5 font-semibold">Filter by</th>
+          </tr>
+        </thead>
+        <tbody>
+          {preview.fields.map((field) => (
+            <tr key={field.name} className="border-b border-hairline last:border-b-0">
+              <td className="max-w-[14rem] py-2 pr-3">
+                <span className="block truncate text-ink">{field.name}</span>
+                {field.sample_values.length > 0 && (
+                  <span className="block truncate text-[11px] text-ink-3">
+                    {field.sample_values.join(' · ')}
+                  </span>
+                )}
+              </td>
+              <td className="py-2 pr-3">
+                <input
+                  type="checkbox"
+                  aria-label={`Search on ${field.name}`}
+                  checked={picks[field.name]?.embed ?? false}
+                  onChange={() => toggle(field.name, 'embed')}
+                />
+              </td>
+              <td className="py-2">
+                <input
+                  type="checkbox"
+                  aria-label={`Filter by ${field.name}`}
+                  checked={picks[field.name]?.metadata ?? false}
+                  onChange={() => toggle(field.name, 'metadata')}
+                />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {searchable === 0 && (
+        <p className="mt-2 text-[11px] text-critical-ink">
+          Choose at least one field to search on.
+        </p>
+      )}
     </div>
   );
 }

@@ -3,6 +3,7 @@ uniqueness, embed-profile change clears embed_dim, and RLS cross-tenant
 isolation (a KB in workspace A is invisible to workspace B)."""
 
 import base64
+import json
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -756,3 +757,169 @@ async def test_changing_the_embedding_profile_also_clears_the_recorded_model(
     assert patched.status_code == 200, patched.text
     assert patched.json()["embed_model"] == ""
     assert patched.json()["embed_dim"] == 0
+
+
+# -- P4.1: structured preview + field mapping ----------------------------------
+
+_CSV = "sku,name,country,price\nA1,Kettle,LK,19.99\nB2,Toaster,AU,29.50\n"
+
+
+async def test_preview_describes_the_fields_of_a_csv(api: httpx.AsyncClient) -> None:
+    kb_id = await _create_kb(api, "Products")
+    resp = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents/preview",
+        json={
+            "source_kind": "upload",
+            "text": _CSV,
+            "filename": "products.csv",
+            "mime_type": "text/csv",
+        },
+        headers=CSRF,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["format"] == "csv"
+    assert [field["name"] for field in body["fields"]] == ["sku", "name", "country", "price"]
+    # The whole file was read, so the count is exact rather than estimated.
+    assert body["record_count_estimate"] == 2
+    country = next(field for field in body["fields"] if field["name"] == "country")
+    assert country["sample_values"] == ["LK", "AU"]
+    # CSV has no types — every cell is text, and saying `number` would be a
+    # guess the file does not support.
+    assert country["type_guess"] == "string"
+
+
+async def test_preview_reads_json_types_and_dedupes_samples(api: httpx.AsyncClient) -> None:
+    kb_id = await _create_kb(api, "Tickets")
+    payload = json.dumps(
+        [
+            {"id": 1, "open": True, "team": "billing", "tags": ["a"]},
+            {"id": 2, "open": False, "team": "billing"},
+        ]
+    )
+    resp = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents/preview",
+        json={
+            "source_kind": "upload",
+            "text": payload,
+            "filename": "tickets.json",
+            "mime_type": "application/json",
+        },
+        headers=CSRF,
+    )
+    assert resp.status_code == 200, resp.text
+    fields = {field["name"]: field for field in resp.json()["fields"]}
+    assert fields["id"]["type_guess"] == "number"
+    assert fields["open"]["type_guess"] == "boolean"
+    assert fields["tags"]["type_guess"] == "list"
+    # The same team twice is one sample: three *distinct* values is what makes a
+    # field recognisable, and three copies of one makes it less so.
+    assert fields["team"]["sample_values"] == ["billing"]
+
+
+async def test_preview_estimates_the_record_count_of_a_truncated_file(
+    api: httpx.AsyncClient,
+) -> None:
+    """Only the first 64 KB are parsed, so the count is scaled from the sampled
+    fraction rather than reported as the sample size — which would tell a user
+    their 5,000-row file has 900 rows."""
+    kb_id = await _create_kb(api, "Big")
+    rows = "".join(f"R{n},somewhat lengthy description number {n},LK\n" for n in range(5000))
+    resp = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents/preview",
+        json={
+            "source_kind": "upload",
+            "text": f"sku,name,country\n{rows}",
+            "filename": "big.csv",
+            "mime_type": "text/csv",
+        },
+        headers=CSRF,
+    )
+    assert resp.status_code == 200, resp.text
+    estimate = resp.json()["record_count_estimate"]
+    assert 4000 < estimate < 6000, estimate
+
+
+async def test_preview_refuses_a_file_with_no_fields_to_pick(api: httpx.AsyncClient) -> None:
+    kb_id = await _create_kb(api, "Prose")
+    resp = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents/preview",
+        json={"source_kind": "upload", "text": "# Handbook", "filename": "handbook.md"},
+        headers=CSRF,
+    )
+    assert resp.status_code == 422, resp.text
+    assert "CSV or JSON" in resp.json()["error"]["message"]
+
+
+async def test_preview_refuses_records_that_are_not_objects(api: httpx.AsyncClient) -> None:
+    kb_id = await _create_kb(api, "Scalars")
+    resp = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents/preview",
+        json={
+            "source_kind": "upload",
+            "text": '["one", "two"]',
+            "filename": "list.json",
+            "mime_type": "application/json",
+        },
+        headers=CSRF,
+    )
+    assert resp.status_code == 422, resp.text
+    assert "not an object with fields" in resp.json()["error"]["message"]
+
+
+async def test_preview_of_a_missing_kb_is_404(api: httpx.AsyncClient) -> None:
+    """Same shape as every sibling route: a KB in another workspace, or none at
+    all, is indistinguishable from here (BC3)."""
+    resp = await api.post(
+        f"/api/knowledge-bases/{uuid.uuid4()}/documents/preview",
+        json={"source_kind": "upload", "text": _CSV, "filename": "p.csv", "mime_type": "text/csv"},
+        headers=CSRF,
+    )
+    assert resp.status_code == 404, resp.text
+
+
+async def test_a_field_map_is_stored_normalized_on_the_document(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    kb_id = await _create_kb(api, "Mapped")
+    created = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents",
+        json={
+            "source_kind": "upload",
+            "text": _CSV,
+            "filename": "products.csv",
+            "mime_type": "text/csv",
+            "field_map": {"embed": [" name ", "name", ""], "metadata": ["country"]},
+        },
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    async with admin_engine.connect() as conn:
+        config = (
+            await conn.execute(
+                text("SELECT source_config FROM kb_documents WHERE id = :id"),
+                {"id": created.json()["id"]},
+            )
+        ).scalar_one()
+    stored = json.loads(config) if isinstance(config, str) else config
+    # Normalized at the edge, by the same function the ingest reads it with, so
+    # a map the API accepted cannot be one the chunker then ignores.
+    assert stored["field_map"] == {"embed": ["name"], "metadata": ["country"]}
+
+
+async def test_a_field_map_with_nothing_to_search_on_is_refused(api: httpx.AsyncClient) -> None:
+    """A silent fallback to prose would look like the picker did nothing."""
+    kb_id = await _create_kb(api, "Unmapped")
+    resp = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents",
+        json={
+            "source_kind": "upload",
+            "text": _CSV,
+            "filename": "products.csv",
+            "mime_type": "text/csv",
+            "field_map": {"embed": [], "metadata": ["country"]},
+        },
+        headers=CSRF,
+    )
+    assert resp.status_code == 422, resp.text
+    assert "at least one field to search on" in resp.json()["error"]["message"]

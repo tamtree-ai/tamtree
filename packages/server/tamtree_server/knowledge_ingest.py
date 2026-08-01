@@ -518,10 +518,14 @@ class ServerIngestor:
     async def ingest(self, plan: IngestPlan) -> IngestResult:
         from tamtree_ai.embeddings import embed_texts
         from tamtree_nodes.chunking import (
+            Block,
             ChunkPiece,
             chunk_document,
+            chunk_records,
             extract_title,
+            field_map_from_config,
             parse_blocks,
+            record_format,
         )
 
         # One resolution point, two tiers behind it (D-G5): registry first, then
@@ -565,6 +569,11 @@ class ServerIngestor:
         # can be read from the content itself.
         doc_metadata: dict[str, Any] = {}
         title = plan.title
+        # P4.1: a field map turns this document from prose into records. Absent
+        # (the default, and every document created before P4.1), everything below
+        # takes the block path exactly as it did — which is what keeps the
+        # structured route additive rather than a change of behaviour.
+        field_map = field_map_from_config(plan.source_config.get("field_map"))
         iterator = await source.fetch(plan.source_config, ctx)
         async for doc in iterator:
             # `fetch` must yield *fetched* documents: the pipeline parses and
@@ -580,11 +589,37 @@ class ServerIngestor:
             data = await self._object_store.get_bytes(doc.content_ref)
             if data is None:
                 raise RuntimeError(f"content {doc.content_ref!r} missing from the object store")
-            # P3.1: blocks rather than one flat string, so a piece can carry the
-            # heading it sits under or the page it came from. `parse_document`
-            # is still there and still the thing `chunk_text` was written for —
-            # nothing was replaced, a second path was added beside it.
-            blocks = parse_blocks(data, doc.mime_type)
+            # P4.1: rows or prose. The record route needs a field map *and* a
+            # format it recognises — a mapped document served as `text/html` is
+            # not silently reinterpreted, it just takes the prose path, because
+            # guessing wrong here costs a whole re-ingest to notice.
+            records_as = record_format(doc.mime_type, uri=plan.uri or doc.uri)
+            if field_map is not None and records_as is not None:
+                # No blocks: a record file has no headings, no pages and no
+                # sentences worth respecting, so there is nothing for
+                # `extract_title` to read and it falls through to the filename.
+                blocks: list[Block] = []
+                piece_batch = chunk_records(
+                    data,
+                    response_format=records_as,
+                    field_map=field_map,
+                    target_tokens=plan.chunk_target_tokens,
+                    where=doc.uri or "document",
+                )
+            else:
+                # P3.1: blocks rather than one flat string, so a piece can carry
+                # the heading it sits under or the page it came from.
+                # `parse_document` is still there and still the thing
+                # `chunk_text` was written for — nothing was replaced, a second
+                # path was added beside it.
+                blocks = parse_blocks(data, doc.mime_type)
+                piece_batch = chunk_document(
+                    blocks,
+                    strategy=plan.chunk_strategy,
+                    target_tokens=plan.chunk_target_tokens,
+                    overlap_pct=plan.chunk_overlap_pct,
+                    mime_type=doc.mime_type,
+                )
             if not doc_metadata:
                 # An author-set title always wins: extraction is a fallback for
                 # a document nobody has named, never a correction of one.
@@ -594,15 +629,7 @@ class ServerIngestor:
                     filename=str(doc.metadata.get("filename") or ""),
                 )
                 doc_metadata = _document_metadata(plan, doc, title)
-            pieces.extend(
-                chunk_document(
-                    blocks,
-                    strategy=plan.chunk_strategy,
-                    target_tokens=plan.chunk_target_tokens,
-                    overlap_pct=plan.chunk_overlap_pct,
-                    mime_type=doc.mime_type,
-                )
-            )
+            pieces.extend(piece_batch)
 
         # Reingest is idempotent: replace this document's chunks wholesale.
         if not pieces:

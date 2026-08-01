@@ -27,22 +27,41 @@ or an OCR step is a core task when someone wants one.
 the degenerate path — `fixed` falls back to `chunk_text` for text with no
 sentence boundaries at all — which is what keeps BC1 provable rather than
 argued: the legacy behaviour is still there, still tested, still reachable.
+
+P4.1 adds a second entry point beside the block one: `chunk_records`, for the
+documents that are *rows* rather than prose. A CSV of products or a JSON array
+of tickets has no headings and no sentences, and putting it through `fixed`
+produces chunks that straddle record boundaries — half of one product and half
+of the next, filterable as neither. The record path instead embeds the fields
+the user chose to search on and keeps the rest as chunk metadata, which is what
+makes `country = LK` a filter rather than a hope.
 """
 
+import json
 import math
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 __all__ = [
+    "MAX_RECORDS",
     "STRATEGIES",
     "Block",
     "ChunkPiece",
     "DocumentTooLargeError",
+    "FieldMap",
+    "RecordMappingError",
     "chunk_document",
+    "chunk_records",
     "count_tokens",
+    "decode_records",
     "extract_title",
+    "field_map_from_config",
     "parse_blocks",
+    "record_format",
+    "records_to_pieces",
+    "render_value",
 ]
 
 #: The per-KB `chunk_strategy` vocabulary, mirrored by the migration's CHECK.
@@ -66,12 +85,47 @@ _MARKDOWN_MIMES = ("text/markdown", "text/x-markdown")
 _HTML_MIMES = ("text/html", "application/xhtml+xml")
 
 
+#: Ceiling on records mapped from one document (P4.1). `parse_records` has no
+#: cap of its own — it was written for paginated API responses, which are bounded
+#: by their own `max_pages` — so a 2 GB CSV would otherwise become one ingest
+#: activity holding every row in memory. The refusal names the fix, which is to
+#: split the file, because there is no setting that makes this one work.
+MAX_RECORDS = 50_000
+
+#: Mime types that carry records rather than prose, in `parse_records`' own
+#: response-format vocabulary. G4's argument 2 is a *format*, not a mime type,
+#: so the mapping between the two is owned here.
+_RECORD_FORMATS = {
+    "text/csv": "csv",
+    "application/csv": "csv",
+    "application/json": "json",
+    "text/json": "json",
+    "application/jsonl": "jsonl",
+    "application/x-ndjson": "jsonl",
+    "application/x-jsonlines": "jsonl",
+}
+_RECORD_EXTENSIONS = {".csv": "csv", ".json": "json", ".jsonl": "jsonl", ".ndjson": "jsonl"}
+#: Mime types that are evidence of nothing. An inline upload defaults to
+#: `text/plain`, plenty of static hosts serve a `.csv` as octet-stream, and both
+#: are cases where the name is the better witness.
+_GENERIC_MIMES = {"", "text/plain", "application/octet-stream", "binary/octet-stream"}
+
+
 class DocumentTooLargeError(ValueError):
     """`whole` was asked for and the document does not fit one embedding call.
 
     Its own type rather than a bare `ValueError` because the ingest turns it into
     the document's `error` text verbatim: the user chose a setting that cannot
     work for this document, and the fix is to choose another one."""
+
+
+class RecordMappingError(ValueError):
+    """A structured document could not be mapped onto records (P4.1).
+
+    Same bargain as `DocumentTooLargeError`: the message becomes the document's
+    `error` verbatim, so it names what is wrong with *this file* — too many rows,
+    or rows that are not objects and so have no fields to pick from.
+    """
 
 
 @dataclass(frozen=True)
@@ -97,6 +151,75 @@ class ChunkPiece:
 
     text: str
     metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class FieldMap:
+    """Which fields of a record are searched on, and which are filtered by (P4.1).
+
+    Two lists rather than one annotated list because the two answers are
+    independent: a price is worth filtering on and worthless to embed, a body is
+    the opposite, and a title is often both. Nothing here forbids a key appearing
+    in both — that is a legitimate choice, not a mistake to reject.
+    """
+
+    embed: tuple[str, ...]
+    metadata: tuple[str, ...] = ()
+
+
+def field_map_from_config(value: Any) -> FieldMap | None:
+    """A `source_config.field_map` as a `FieldMap`, or `None` for "not mapped".
+
+    Tolerant on purpose: the value arrives from a jsonb column, so it may be a
+    string, a half-written object, or a list where a list of strings was meant.
+    Anything that does not yield at least one embed key reads as *unmapped*, and
+    an unmapped structured document falls back to the prose path — which is
+    exactly the pre-P4.1 behaviour, and so cannot break a document that already
+    ingests today (BC1).
+    """
+    if isinstance(value, str) and value:
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return None
+    if not isinstance(value, dict):
+        return None
+
+    def keys(raw: Any) -> tuple[str, ...]:
+        if not isinstance(raw, list):
+            return ()
+        seen: list[str] = []
+        for entry in raw:
+            key = str(entry).strip()
+            if key and key not in seen:
+                seen.append(key)
+        return tuple(seen)
+
+    embed = keys(value.get("embed"))
+    if not embed:
+        return None
+    return FieldMap(embed=embed, metadata=keys(value.get("metadata")))
+
+
+def record_format(mime_type: str, *, uri: str = "") -> str | None:
+    """`csv` | `json` | `jsonl` for a records-bearing document, else `None`.
+
+    The mime type is asked first and the name second, because the name is a
+    guess and the mime type is a claim — but a generic claim (`text/plain` from
+    an inline upload) is worth less than a specific name, so `handbook.csv`
+    still routes as CSV.
+    """
+    mime = mime_type.split(";", 1)[0].strip().lower()
+    known = _RECORD_FORMATS.get(mime)
+    if known is not None:
+        return known
+    if mime not in _GENERIC_MIMES:
+        return None
+    name = uri.split("?", 1)[0].split("#", 1)[0].lower()
+    for suffix, fmt in _RECORD_EXTENSIONS.items():
+        if name.endswith(suffix):
+            return fmt
+    return None
 
 
 def count_tokens(text: str) -> int:
@@ -478,3 +601,166 @@ def _overlap_tail(sentences: list[str], *, target_tokens: int, overlap_pct: int)
     # embedding call and buys no recall.
     last = sentences[-1]
     return [last] if count_tokens(last) <= target_tokens else []
+
+
+# -- records (P4.1) ------------------------------------------------------------
+
+
+def chunk_records(
+    data: bytes,
+    *,
+    response_format: str,
+    field_map: FieldMap,
+    target_tokens: int = 800,
+    where: str = "document",
+) -> list[ChunkPiece]:
+    """Structured bytes → pieces, through the shared record decoder.
+
+    `parse_records` comes from `declarative` rather than being written again
+    here, deliberately: `json`/`jsonl`/`csv` must mean the same thing whether the
+    bytes came from an uploaded file or a declarative API operation, and two
+    decoders that drift is a bug that gets reported as "the same file imports
+    differently depending on where it came from". What this adds is the cap it
+    has no reason to carry — a paginated operation is bounded by `max_pages`, an
+    uploaded file by nothing.
+    """
+    records = decode_records(data, response_format, where=where)
+    if len(records) > MAX_RECORDS:
+        raise RecordMappingError(
+            f"This file has more than {MAX_RECORDS:,} records "
+            f"({len(records):,}) — split it into smaller files to index it."
+        )
+    return records_to_pieces(records, field_map, target_tokens=target_tokens)
+
+
+def decode_records(data: bytes, response_format: str, *, where: str = "document") -> list[Any]:
+    """`parse_records`, plus the one adjustment a *file* needs.
+
+    A `json` body decodes to exactly one value — the document — so an array of
+    records arrives wrapped in a list of one, which is right for an API response
+    (whose records may be nested under a `record_path`) and wrong for a file
+    someone uploaded because it *is* the list. Unwrapping a top-level array here
+    is the whole difference; a `record_path` into a nested one stays D-K9 /
+    P7.2's job.
+    """
+    from tamtree_nodes.declarative import parse_records
+
+    records = parse_records(data, response_format, where=where)
+    if response_format == "json" and len(records) == 1 and isinstance(records[0], list):
+        return list(records[0])
+    return records
+
+
+def records_to_pieces(
+    records: Sequence[Any], field_map: FieldMap, *, target_tokens: int = 800
+) -> list[ChunkPiece]:
+    """Records → embeddable pieces, per the user's field map.
+
+    The embed text is the chosen keys as `"key: value"` lines. That exact format
+    is shared with the P7.2 API source, and it is lines rather than prose because
+    the key is part of what makes the value findable: a bare `"LK"` retrieves for
+    nothing, `"country: LK"` retrieves for a question about countries.
+
+    Small records are packed together up to `target_tokens` — a hundred one-line
+    rows as a hundred embedding calls is a hundred times the cost for worse
+    retrieval — **but only records whose metadata is identical**. Packing two
+    rows with different `country` values would give the resulting chunk one of
+    them, so a filter on the other would silently miss text it contains.
+    Correctness of filtering beats density.
+    """
+    target = max(1, target_tokens)
+    pieces: list[ChunkPiece] = []
+    current: list[str] = []
+    current_metadata: dict[str, Any] = {}
+    current_tokens = 0
+
+    def flush() -> None:
+        nonlocal current, current_tokens
+        if current:
+            # Blank line between records so a packed chunk still reads as
+            # several things rather than one run-on one.
+            pieces.append(ChunkPiece(text="\n\n".join(current), metadata=dict(current_metadata)))
+            current = []
+            current_tokens = 0
+
+    for index, record in enumerate(records):
+        if not isinstance(record, dict):
+            raise RecordMappingError(
+                f"Record {index + 1} is a {type(record).__name__}, not an object with fields — "
+                "field mapping needs records with named fields (a CSV row, a JSON object)."
+            )
+        text = _record_text(record, field_map.embed)
+        if not text:
+            # Every chosen field empty on this row: there is nothing to embed,
+            # and a chunk of pure metadata would match every dense query weakly
+            # and no keyword query at all.
+            continue
+        metadata = _record_metadata(record, field_map.metadata)
+        tokens = count_tokens(text)
+        if current and (metadata != current_metadata or current_tokens + tokens > target):
+            flush()
+        current_metadata = metadata
+        current.append(text)
+        current_tokens += tokens
+    flush()
+    return pieces
+
+
+def _record_text(record: dict[str, Any], keys: Sequence[str]) -> str:
+    """The chosen fields as `"key: value"` lines, skipping the empty ones.
+
+    A missing key is skipped rather than written as `"key: "`: records in one
+    file are often ragged, and a line asserting a field is blank is noise in
+    both the embedding and the chunk a human reads.
+    """
+    lines = []
+    for key in keys:
+        value = render_value(record.get(key))
+        if value:
+            lines.append(f"{key}: {value}")
+    return "\n".join(lines)
+
+
+def _record_metadata(record: dict[str, Any], keys: Sequence[str]) -> dict[str, Any]:
+    """The chosen fields as chunk metadata — scalars kept, everything else
+    stringified.
+
+    Scalars survive as themselves so `@>` matching compares like with like.
+    Floats are kept faithfully even though the filter API accepts only
+    string/integer/boolean (a float equality filter is fragile, and one store's
+    match value rejects them outright): storing `19.99` as `"19.99"` would be a
+    lie about the data to make a filter possible that should not be encouraged.
+
+    Absent and null fields are omitted rather than written as `null`, matching
+    what `_piece` does with empty block metadata and for the same reason — a key
+    present-but-empty on every chunk is index weight for a filter that can never
+    match it.
+    """
+    metadata: dict[str, Any] = {}
+    for key in keys:
+        value = record.get(key)
+        if value is None:
+            continue
+        metadata[key] = (
+            value if isinstance(value, str | int | float | bool) else render_value(value)
+        )
+    return metadata
+
+
+def render_value(value: Any) -> str:
+    """One value as text. Lists of scalars join with commas because that is how
+    a tag list reads; anything else falls back to compact JSON, which at least
+    keeps the structure legible to whoever has to debug the mapping."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int | float):
+        return str(value)
+    if isinstance(value, list) and all(
+        isinstance(entry, str | int | float | bool) for entry in value
+    ):
+        return ", ".join(render_value(entry) for entry in value)
+    return json.dumps(value, separators=(",", ":"), sort_keys=True, default=str)

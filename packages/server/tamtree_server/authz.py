@@ -279,6 +279,9 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("POST", "/api/knowledge-bases/{kb_id}/documents"): _EDITOR,
     ("DELETE", "/api/knowledge-bases/{kb_id}/documents/{document_id}"): _EDITOR,
     ("PATCH", "/api/knowledge-bases/{kb_id}/documents/{document_id}"): _EDITOR,
+    # P4.1: only reads, but it is the add-document flow's first step and it makes
+    # the server fetch a caller-supplied URL — editor, for both reasons.
+    ("POST", "/api/knowledge-bases/{kb_id}/documents/preview"): _EDITOR,
     ("POST", "/api/knowledge-bases/{kb_id}/documents/{document_id}/reingest"): _EDITOR,
     ("POST", "/api/knowledge-bases/{kb_id}/reindex"): _EDITOR,
     # P1.2 playground: POST because a query with filters does not belong in a

@@ -158,6 +158,12 @@ export interface KbDocument {
   updated_at: string;
 }
 
+/** Which record fields are searched on, and which stay as filters (P4.1). */
+export interface FieldMap {
+  embed: string[];
+  metadata: string[];
+}
+
 export interface DocumentCreate {
   source_kind: 'url' | 'upload';
   url?: string;
@@ -166,7 +172,43 @@ export interface DocumentCreate {
   mime_type?: string;
   title?: string;
   tags?: string[];
+  /** Present only for a CSV/JSON file the user mapped; absent indexes the file
+   *  as prose, which is what every document did before P4.1. */
+  field_map?: FieldMap;
 }
+
+/** One field found in a structured file, as the picker shows it (P4.1). */
+export interface PreviewField {
+  name: string;
+  sample_values: string[];
+  type_guess: 'string' | 'number' | 'boolean' | 'list' | 'object';
+}
+
+export interface DocumentPreview {
+  format: string;
+  fields: PreviewField[];
+  record_count_estimate: number;
+}
+
+/**
+ * Whether a file name looks like records, and so whether to offer the field
+ * picker. A guess, deliberately: the server decides for real from the mime type
+ * when it reads the file, and a wrong guess here costs a preview request that
+ * comes back with a clear "this isn't a CSV or JSON file".
+ */
+export function structuredFormat(name: string): 'csv' | 'json' | 'jsonl' | null {
+  const clean = name.split('?')[0].split('#')[0].toLowerCase();
+  if (clean.endsWith('.csv')) return 'csv';
+  if (clean.endsWith('.jsonl') || clean.endsWith('.ndjson')) return 'jsonl';
+  if (clean.endsWith('.json')) return 'json';
+  return null;
+}
+
+export const STRUCTURED_FORMAT_LABEL: Record<string, string> = {
+  csv: 'spreadsheet (CSV)',
+  json: 'JSON',
+  jsonl: 'line-delimited JSON',
+};
 
 /** Editable document fields (P3.3). Neither re-ingests: a title is display
  *  only, and tags reach chunk metadata on the next ingest. */
@@ -255,6 +297,15 @@ export const listDocuments = (kbId: string) =>
 
 export const createDocument = (kbId: string, body: DocumentCreate) =>
   api<KbDocument>(`/api/knowledge-bases/${kbId}/documents`, { method: 'POST', body });
+
+/** Describe the fields in a structured file, before indexing it (P4.1). Takes
+ *  the same payload as `createDocument`, so nothing is reshaped between
+ *  previewing a file and adding it. */
+export const previewDocument = (kbId: string, body: DocumentCreate) =>
+  api<DocumentPreview>(`/api/knowledge-bases/${kbId}/documents/preview`, {
+    method: 'POST',
+    body,
+  });
 
 export const updateDocument = (kbId: string, docId: string, body: DocumentPatch) =>
   api<KbDocument>(`/api/knowledge-bases/${kbId}/documents/${docId}`, {

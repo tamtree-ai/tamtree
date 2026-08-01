@@ -126,6 +126,11 @@ requires judgment rather than a switchable condition, the router *is* an agent:
 use a crew, and give it pipelines as tools. The agent-first answer to "I need a
 smarter graph" is "you need an agent in the graph."
 
+Each of these puts one machine inside the other, which is the subject of its own
+page: [Composition](composition.md) covers the three seams — a crew as a node, a
+pipeline as an agent's tool, one workflow calling another — and how to pick
+between them.
+
 ## Could Tamtree ever ship LangGraph-style graphs?
 
 The architecture keeps the door open without paying for it today: `flow_type`

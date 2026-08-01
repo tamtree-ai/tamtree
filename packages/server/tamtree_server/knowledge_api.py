@@ -180,6 +180,9 @@ class KbOut(BaseModel):
     retriever_neighbor_radius: int
     distance_metric: str
     vector_store: str
+    #: P3.4: the `provider/model` this KB's vectors were produced with;
+    #: `""` until its first successful ingest records one.
+    embed_model: str
     document_count: int
     chunk_count: int
     created_at: datetime
@@ -195,7 +198,7 @@ _SELECT = (
     " k.chunk_target_tokens, k.chunk_overlap_pct, k.chunk_strategy, k.retriever_mode,"
     " k.retriever_top_k, k.retriever_min_score, k.retriever_filters,"
     " k.retriever_hybrid_alpha, k.retriever_neighbor_radius,"
-    " k.distance_metric, k.vector_store,"
+    " k.distance_metric, k.vector_store, k.embed_model,"
     " k.created_at, k.updated_at,"
     " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id) AS document_count,"
     " (SELECT count(*) FROM kb_chunks c WHERE c.kb_id = k.id) AS chunk_count"
@@ -233,6 +236,7 @@ def _kb_out(row: object) -> KbOut:
         retriever_neighbor_radius=int(r.retriever_neighbor_radius),  # type: ignore[attr-defined]
         distance_metric=str(r.distance_metric),  # type: ignore[attr-defined]
         vector_store=str(r.vector_store),  # type: ignore[attr-defined]
+        embed_model=str(r.embed_model or ""),  # type: ignore[attr-defined]
         document_count=int(r.document_count),  # type: ignore[attr-defined]
         chunk_count=int(r.chunk_count),  # type: ignore[attr-defined]
         created_at=r.created_at,  # type: ignore[attr-defined]
@@ -341,6 +345,9 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
             # embed_dim so the next ingest (or a reindex) re-establishes it (P6.1b).
             if "embed_profile" in fields and fields["embed_profile"] != existing.embed_profile:
                 fields["embed_dim"] = 0
+                # P3.4: and the recorded model, or the drift guard would
+                # refuse the very reingest this change exists to invite.
+                fields["embed_model"] = ""
             # Repointing the KB at a different store has the same reindex
             # semantics; also drop the old store's now-orphaned vectors.
             store_changed = (
@@ -348,6 +355,7 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
             )
             if store_changed:
                 fields["embed_dim"] = 0
+                fields["embed_model"] = ""
                 await _best_effort_purge(deps, ctx.workspace_id, kb_id, str(existing.vector_store))
             # retriever_filters is jsonb — serialize + cast; every other column
             # binds directly.
@@ -556,6 +564,11 @@ class DocumentOut(BaseModel):
     status: str
     error: str
     chunk_count: int
+    #: P3.4 / D-H1: the declarative source-spec version this document's last
+    #: ingest resolved. `None` for code-tier and built-in sources, which have
+    #: no spec version to record — surfaced beside `embed_model` so "why did
+    #: this document change?" has one answer shape.
+    source_version: int | None
     created_at: datetime
     updated_at: datetime
 
@@ -573,6 +586,9 @@ def _document_out(row: object) -> DocumentOut:
         uri=str(r.uri or ""),  # type: ignore[attr-defined]
         title=str(r.title or ""),  # type: ignore[attr-defined]
         tags=_as_tags(r.tags),  # type: ignore[attr-defined]
+        source_version=(
+            int(r.source_version) if r.source_version is not None else None  # type: ignore[attr-defined]
+        ),
         mime_type=str(r.mime_type or ""),  # type: ignore[attr-defined]
         status=str(r.status),  # type: ignore[attr-defined]
         error=str(r.error or ""),  # type: ignore[attr-defined]
@@ -584,7 +600,7 @@ def _document_out(row: object) -> DocumentOut:
 
 _DOC_SELECT = (
     "SELECT id, kb_id, source_kind, uri, title, tags, mime_type, status, error,"
-    " chunk_count, created_at, updated_at FROM kb_documents"
+    " chunk_count, source_version, created_at, updated_at FROM kb_documents"
 )
 
 
@@ -786,9 +802,24 @@ async def delete_document(
 
 @knowledge_router.post("/{kb_id}/reindex")
 async def reindex_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> DocumentPage:
-    """Re-ingest every document (e.g. after an embedding-profile change)."""
+    """Re-ingest every document (e.g. after an embedding-profile change).
+
+    Clears the KB's recorded embedding provenance first (P3.4). Re-index is
+    exactly the action the drift guard's message tells a user to take, so it has
+    to be the thing that releases the guard — otherwise the guard would refuse
+    every document of the re-index it asked for. The first document through
+    re-establishes `embed_model`/`embed_dim`, and the rest are then checked
+    against it, so a re-index cannot itself mix two models.
+    """
     async with _tx(deps, ctx.workspace_id) as conn:
         await _kb_exists(conn, kb_id)
+        await conn.execute(
+            text(
+                "UPDATE knowledge_bases SET embed_model = '', embed_dim = 0,"
+                " updated_at = now() WHERE id = :kb"
+            ),
+            {"kb": kb_id},
+        )
         rows = (
             await conn.execute(
                 text(f"{_DOC_SELECT} WHERE kb_id = :kb ORDER BY created_at DESC"), {"kb": kb_id}

@@ -96,6 +96,9 @@ export interface KnowledgeBase {
   retriever_neighbor_radius: number;
   distance_metric: string;
   vector_store: string;
+  /** P3.4: the `provider/model` this KB's vectors were produced with; empty
+   *  until its first successful ingest records one. */
+  embed_model: string;
   document_count: number;
   chunk_count: number;
   created_at: string;
@@ -148,6 +151,9 @@ export interface KbDocument {
   status: string;
   error: string;
   chunk_count: number;
+  /** The declarative source-spec version this document's last ingest
+   *  resolved; `null` for code-tier and built-in sources (D-H1). */
+  source_version: number | null;
   created_at: string;
   updated_at: string;
 }

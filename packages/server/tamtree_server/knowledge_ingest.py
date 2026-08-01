@@ -6,6 +6,7 @@ the nodes/AI stacks (§20.2); this module composes them here in the server.
 
 import json
 import logging
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import text
@@ -27,7 +28,7 @@ from tamtree_server.vectorstores import resolve_adapter
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["PostgresKbStore", "ServerIngestor"]
+__all__ = ["EmbeddingDriftError", "PostgresKbStore", "ServerIngestor"]
 
 _MAX_ERROR_LEN = 500
 _MAX_STAGE_LEN = 200
@@ -81,6 +82,42 @@ def _as_dict(value: Any) -> dict[str, Any]:
         parsed = json.loads(value)
         return parsed if isinstance(parsed, dict) else {}
     return {}
+
+
+class EmbeddingDriftError(RuntimeError):
+    """The KB's vectors were produced by a different model than this ingest
+    would use (P3.4).
+
+    Its own type because the message reaches the document's `error` verbatim and
+    the fix is a specific user action — re-index the knowledge base — rather
+    than anything a retry could achieve.
+    """
+
+
+def _guard_embedding_drift(plan: IngestPlan, profile: dict[str, Any]) -> None:
+    """Refuse an ingest that would mix two embedding spaces in one KB.
+
+    `embed_dim` alone has never been enough. A width change is caught anyway —
+    the adapter's width filter drops the old rows — but that is the *harmless*
+    case, loud and self-correcting. The dangerous one is two models of the same
+    width: their vectors live in unrelated spaces, so retrieval keeps working,
+    keeps returning results, and the results are noise. Nothing surfaces it
+    because nothing errors.
+
+    Silent when the KB has recorded nothing yet (a new KB, or one last ingested
+    before P3.4), so an existing knowledge base is unguarded until its next
+    successful ingest and guarded from then on — without inventing a fact about
+    vectors nobody can re-derive.
+    """
+    if not plan.embed_model:
+        return
+    resolved = f"{profile.get('provider', '')}/{profile.get('model', '')}"
+    if resolved == plan.embed_model:
+        return
+    raise EmbeddingDriftError(
+        f"Embedding model changed (was {plan.embed_model}, now {resolved})."
+        " Re-index this knowledge base to switch models."
+    )
 
 
 def _nameable_uri(plan: IngestPlan) -> str:
@@ -146,7 +183,7 @@ class PostgresKbStore:
                         "SELECT d.kb_id, d.source_kind, d.source_config,"
                         " d.title, d.tags, d.uri,"
                         " k.embed_profile, k.chunk_target_tokens, k.chunk_overlap_pct,"
-                        " k.chunk_strategy"
+                        " k.chunk_strategy, k.embed_model, k.embed_dim"
                         " FROM kb_documents d JOIN knowledge_bases k ON k.id = d.kb_id"
                         " WHERE d.id = :doc AND d.workspace_id = :ws"
                     ),
@@ -173,6 +210,8 @@ class PostgresKbStore:
             title=str(row.title or ""),
             tags=_as_tags(row.tags),
             uri=str(row.uri or ""),
+            embed_model=str(row.embed_model or ""),
+            embed_dim=int(row.embed_dim or 0),
             source_kind=str(row.source_kind),
             source_config=_as_dict(row.source_config),
         )
@@ -573,6 +612,10 @@ class ServerIngestor:
         profile = await self._models.resolve_profile(plan.workspace_id, plan.embed_profile or None)
         if profile is None:
             raise RuntimeError(f"embedding profile {plan.embed_profile!r} not found")
+        # P3.4: resolve, then check, then embed. Checking before the embedding
+        # call is the point — a drifted KB must not pay for vectors it is about
+        # to refuse to store.
+        _guard_embedding_drift(plan, profile)
         batch = await embed_texts(profile, [piece.text for piece in pieces])
 
         await adapter.ensure_collection(plan.workspace_id, plan.kb_id, batch.dim)
@@ -592,9 +635,112 @@ class ServerIngestor:
             for ordinal, (piece, vector) in enumerate(zip(pieces, batch.vectors, strict=True))
         ]
         await adapter.upsert(plan.workspace_id, plan.kb_id, chunks)
+        # Provenance is recorded only once the vectors are actually stored: a
+        # KB that claims a model whose vectors never landed would arm the guard
+        # against the next perfectly good ingest.
+        await self._record_embedding(plan, batch)
+        await self._ledger_embedding(plan, batch)
         if title and title != plan.title:
             await self._record_title(plan, title)
         return IngestResult(chunk_count=len(chunks), embed_dim=batch.dim)
+
+    async def _record_embedding(self, plan: IngestPlan, batch: Any) -> None:
+        """Stamp the KB with what its vectors were produced by (P3.4).
+
+        `embed_dim` was already written by `ensure_collection`; this adds the
+        model, and writes both together so they cannot disagree. Guarded by
+        `embed_model = ''` so it is the *first* successful ingest that
+        establishes the pair — a later one re-stating the same values is a
+        no-op, and a later one stating different values never gets here because
+        `_guard_embedding_drift` refused it.
+
+        Not best-effort, unlike the title and the stage: this is the value the
+        drift guard reads, and a KB whose provenance silently failed to record
+        is a KB the guard cannot protect.
+        """
+        model = f"{batch.provider}/{batch.model}"
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"),
+                {"ws": plan.workspace_id},
+            )
+            await conn.execute(
+                text(
+                    "UPDATE knowledge_bases SET embed_model = :model, embed_dim = :dim,"
+                    " updated_at = now()"
+                    " WHERE id = :kb AND workspace_id = :ws AND embed_model = ''"
+                ),
+                {"model": model, "dim": batch.dim, "kb": plan.kb_id, "ws": plan.workspace_id},
+            )
+
+    async def _ledger_embedding(self, plan: IngestPlan, batch: Any) -> None:
+        """One `usage_ledger` row per document ingest (P3.4).
+
+        Embedding tokens have been computed and discarded since P6.1, which made
+        ingestion the one model-calling path in the product that cost money and
+        reported nothing. `run_id` is NULL — ingestion has no pipeline run, which
+        is what migration 0071 relaxes the column for — and `node_id` is
+        `kb-ingest:{document_id}`, unique per document, which is what makes the
+        writers' `IS NOT DISTINCT FROM` dedupe guard hold across the ingest
+        activity's three retries.
+
+        Best-effort: the chunks are already stored and searchable by the time
+        this runs, so losing a ledger row costs accounting accuracy, while
+        raising here would cost the user a document they can see was indexed.
+        The same bargain `host_services.ledger` already strikes.
+        """
+        if not batch.tokens:
+            return
+        try:
+            cost = await self._embedding_cost(batch)
+            async with self._engine.begin() as conn:
+                await conn.execute(
+                    text("SELECT set_config('app.workspace_id', :ws, true)"),
+                    {"ws": plan.workspace_id},
+                )
+                await conn.execute(
+                    text(
+                        "INSERT INTO usage_ledger (workspace_id, run_id, node_id,"
+                        " provider, model, tokens_in, tokens_out, cost_usd)"
+                        " SELECT :ws, NULL, :node_id, :provider, :model, :tokens, 0, :cost"
+                        " WHERE NOT EXISTS (SELECT 1 FROM usage_ledger"
+                        " WHERE run_id IS NULL AND node_id = :node_id"
+                        " AND workspace_id = :ws)"
+                    ),
+                    {
+                        "ws": plan.workspace_id,
+                        "node_id": f"kb-ingest:{plan.document_id}",
+                        "provider": batch.provider,
+                        "model": batch.model,
+                        # Embedding is input-only: there are no output tokens to
+                        # bill, and writing 0 says that rather than leaving a
+                        # reader to wonder whether they went unrecorded.
+                        "tokens": batch.tokens,
+                        "cost": cost,
+                    },
+                )
+        except Exception:
+            logger.warning(
+                "could not ledger embedding spend for document %s", plan.document_id, exc_info=True
+            )
+
+    async def _embedding_cost(self, batch: Any) -> Decimal:
+        """Priced through the same `step_cost_usd` every other ledger row uses,
+        so ingest spend is comparable with run spend rather than merely present.
+        An unpriced model ledgers zero cost with its token count intact — the
+        tokens are the fact, the price is a lookup that may legitimately be
+        missing for a local or self-hosted embedder."""
+        from tamtree_ai.pricing import step_cost_usd
+
+        rates = await self._models.resolve_pricing(batch.provider, batch.model)
+        if rates is None:
+            return Decimal(0)
+        return step_cost_usd(
+            batch.tokens,
+            0,
+            input_per_1k=rates["input_per_1k"],
+            output_per_1k=rates["output_per_1k"],
+        )
 
     async def _record_title(self, plan: IngestPlan, title: str) -> None:
         """Persist an extracted title onto the document row (P3.3).

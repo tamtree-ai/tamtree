@@ -12,7 +12,11 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import InMemoryObjectStore
 from tamtree_sdk import PluginRegistry
-from tamtree_server.knowledge_ingest import PostgresKbStore, ServerIngestor
+from tamtree_server.knowledge_ingest import (
+    EmbeddingDriftError,
+    PostgresKbStore,
+    ServerIngestor,
+)
 from tamtree_server.pgvector_adapter import PgVectorAdapter
 from tamtree_server.pgvector_adapter import configure as configure_pgvector
 
@@ -420,3 +424,237 @@ async def test_an_object_store_key_never_becomes_a_title(
             await conn.execute(text("SELECT title FROM kb_documents WHERE id = :id"), {"id": doc})
         ).scalar_one()
     assert title == ""
+
+
+# -- P3.4: embedding provenance, the drift guard, and the ingest ledger --------
+
+
+async def _kb_provenance(admin: AsyncEngine, kb: str) -> tuple[str, int]:
+    async with admin.connect() as conn:
+        row = (
+            await conn.execute(
+                text("SELECT embed_model, embed_dim FROM knowledge_bases WHERE id = :id"),
+                {"id": kb},
+            )
+        ).first()
+    assert row is not None
+    return str(row.embed_model), int(row.embed_dim)
+
+
+async def test_the_first_successful_ingest_records_what_produced_the_vectors(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    ws, kb, doc = await _seed(admin_engine)
+    assert await _kb_provenance(admin_engine, kb) == ("", 0)  # nothing recorded yet
+
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", b"some words to embed here")
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    await ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(plan)
+
+    # `provider/model`, not just the width — two models of the same width is the
+    # case `embed_dim` alone has never been able to catch.
+    assert await _kb_provenance(admin_engine, kb) == ("fake/fakemodel", 8)
+
+
+async def test_a_changed_embedding_model_is_refused_before_any_embedding_call(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """The dangerous drift is same-width: the vectors land in an unrelated space,
+    retrieval keeps working, and every result is noise. Nothing errors, so
+    nothing surfaces it — which is why this refuses rather than warns."""
+    ws, kb, doc = await _seed(admin_engine)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE knowledge_bases SET embed_model = 'fake/othermodel' WHERE id = :id"),
+            {"id": kb},
+        )
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", b"some words to embed here")
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+
+    with pytest.raises(EmbeddingDriftError) as caught:
+        await ServerIngestor(
+            engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+        ).ingest(plan)
+    assert "was fake/othermodel, now fake/fakemodel" in str(caught.value)
+    # The message names the action that releases the guard, because nothing a
+    # retry can do will help.
+    assert "Re-index this knowledge base" in str(caught.value)
+
+
+async def test_a_knowledge_base_with_no_recorded_model_is_not_guarded(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """A KB last ingested before P3.4 has recorded nothing, and inventing a
+    value for it would be a claim about vectors nobody can re-derive. Unguarded
+    until its next successful ingest, guarded from then on."""
+    ws, _kb, doc = await _seed(admin_engine)
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", b"some words to embed here")
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    assert plan.embed_model == ""
+    result = await ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(plan)
+    assert result.chunk_count > 0
+
+
+async def _ledger_rows(admin: AsyncEngine, ws: str) -> list[Any]:
+    async with admin.connect() as conn:
+        return list(
+            (
+                await conn.execute(
+                    text(
+                        "SELECT run_id, node_id, provider, model, tokens_in, tokens_out, cost_usd"
+                        " FROM usage_ledger WHERE workspace_id = :ws"
+                    ),
+                    {"ws": ws},
+                )
+            ).all()
+        )
+
+
+class _PricedBatch:
+    """An `EmbeddingBatch`-shaped stand-in that actually bought tokens.
+
+    Needed because the `fake` provider deliberately reports `tokens=0` — an
+    in-process embedding buys nothing from anyone, and a fabricated count would
+    put a cost against a call that never left the worker. So the ledger's SQL
+    (including the NULL-`run_id` dedupe that gated this task) is exercised
+    directly, and the zero-token path is asserted separately below.
+    """
+
+    provider = "openai"
+    model = "text-embedding-3-small"
+    tokens = 1200
+    dim = 8
+
+
+async def test_an_ingest_ledgers_its_embedding_spend(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """Embedding tokens have been computed and thrown away since P6.1, making
+    ingestion the one model-calling path that cost money and reported nothing."""
+    ws, _kb, doc = await _seed(admin_engine)
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    ingestor = ServerIngestor(
+        engine=engine_role_engine,
+        registry=registry,
+        object_store=InMemoryObjectStore(),
+        models=FakeModels(),
+    )
+    await ingestor._ledger_embedding(plan, _PricedBatch())
+
+    rows = await _ledger_rows(admin_engine, ws)
+    assert len(rows) == 1
+    row = rows[0]
+    # NULL run_id is the whole point of migration 0071: ingestion has no run.
+    assert row.run_id is None
+    assert row.node_id == f"kb-ingest:{doc}"
+    assert row.provider == "openai"
+    assert row.tokens_in == 1200
+    # Embedding is input-only; 0 states that rather than leaving a reader to
+    # wonder whether output tokens went unrecorded.
+    assert row.tokens_out == 0
+
+
+async def test_reingesting_a_document_does_not_double_count_its_spend(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """⛔ The finding that gated this task. Both writers deduped with
+    `run_id = :run_id`, which is never true for NULL — so the guard silently
+    stopped working for exactly these rows, and the ingest activity retries
+    three times. A ledger that over-counts is worse than one that under-counts,
+    because the P4.9 kill-switch acts on it."""
+    ws, _kb, doc = await _seed(admin_engine)
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    ingestor = ServerIngestor(
+        engine=engine_role_engine,
+        registry=registry,
+        object_store=InMemoryObjectStore(),
+        models=FakeModels(),
+    )
+
+    for _ in range(3):  # the activity's retry budget
+        await ingestor._ledger_embedding(plan, _PricedBatch())
+
+    rows = await _ledger_rows(admin_engine, ws)
+    assert len(rows) == 1, "three ingests of one document must ledger once"
+
+
+async def test_two_documents_ledger_separately(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """The dedupe key is per document, so it must not collapse a KB's whole
+    corpus into one row — which keying on the NULL run_id alone would have."""
+    ws, kb, first = await _seed(admin_engine)
+    second = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind, source_config)"
+                " VALUES (:id, :ws, :kb, 'upload', CAST(:cfg AS jsonb))"
+            ),
+            {"id": second, "ws": ws, "kb": kb, "cfg": '{"content_ref": "REF2"}'},
+        )
+    ingestor = ServerIngestor(
+        engine=engine_role_engine,
+        registry=registry,
+        object_store=InMemoryObjectStore(),
+        models=FakeModels(),
+    )
+    kb_store = PostgresKbStore(engine_role_engine)
+    await ingestor._ledger_embedding(await kb_store.prepare_ingest(ws, first), _PricedBatch())
+    await ingestor._ledger_embedding(await kb_store.prepare_ingest(ws, second), _PricedBatch())
+
+    rows = await _ledger_rows(admin_engine, ws)
+    assert {row.node_id for row in rows} == {f"kb-ingest:{first}", f"kb-ingest:{second}"}
+
+
+async def test_ingest_spend_counts_against_the_workspace_budget(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """From the ⛔ audit: every budget path sums over the workspace without
+    joining `runs`, so a NULL-run_id row is included — which is correct, and is
+    why the dedupe fix above matters rather than being cosmetic."""
+    ws, _kb, doc = await _seed(admin_engine)
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    await ServerIngestor(
+        engine=engine_role_engine,
+        registry=registry,
+        object_store=InMemoryObjectStore(),
+        models=FakeModels(),
+    )._ledger_embedding(plan, _PricedBatch())
+
+    async with admin_engine.connect() as conn:
+        counted = (
+            await conn.execute(
+                text(
+                    "SELECT COALESCE(SUM(tokens_in), 0) FROM usage_ledger"
+                    " WHERE workspace_id = :ws AND created_at >= date_trunc('month', now())"
+                ),
+                {"ws": ws},
+            )
+        ).scalar_one()
+    assert counted == 1200
+
+
+async def test_an_embedding_that_bought_no_tokens_ledgers_nothing(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """The `fake` provider and the in-process ones (P11.3's fastembed) report
+    zero tokens on purpose: nothing was bought. A zero-token, zero-cost row
+    would be noise in a table the kill-switch reads."""
+    ws, _kb, doc = await _seed(admin_engine)
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", b"some words to embed here")
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    result = await ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(plan)
+
+    assert result.chunk_count > 0  # it really did ingest
+    assert await _ledger_rows(admin_engine, ws) == []

@@ -2979,6 +2979,17 @@
             "title": "Source Kind",
             "type": "string"
           },
+          "source_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Version"
+          },
           "status": {
             "title": "Status",
             "type": "string"
@@ -3015,6 +3026,7 @@
           "status",
           "error",
           "chunk_count",
+          "source_version",
           "created_at",
           "updated_at"
         ],
@@ -6244,6 +6256,10 @@
             "title": "Embed Dim",
             "type": "integer"
           },
+          "embed_model": {
+            "title": "Embed Model",
+            "type": "string"
+          },
           "embed_profile": {
             "title": "Embed Profile",
             "type": "string"
@@ -6322,6 +6338,7 @@
           "retriever_neighbor_radius",
           "distance_metric",
           "vector_store",
+          "embed_model",
           "document_count",
           "chunk_count",
           "created_at",

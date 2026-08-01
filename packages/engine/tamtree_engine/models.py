@@ -698,6 +698,11 @@ class IngestPlan(BaseModel):
     #: upload. Distinct from `SourceDocument.uri`, which for an upload with
     #: no filename is the object-store key and is no use as a display name.
     uri: str = ""
+    #: P3.4 drift guard: what the KB's existing vectors were produced with.
+    #: `""`/0 mean "nothing recorded yet" — an empty KB, or one last ingested
+    #: before provenance was tracked — and the guard stays quiet for those.
+    embed_model: str = ""
+    embed_dim: int = 0
     source_kind: str
     source_config: dict[str, Any] = Field(default_factory=dict)
 

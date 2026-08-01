@@ -700,3 +700,59 @@ async def test_patching_a_missing_document_is_404(api: httpx.AsyncClient) -> Non
         headers=CSRF,
     )
     assert resp.status_code == 404
+
+
+# -- P3.4: provenance surfaced, and re-index releases the drift guard ----------
+
+
+async def test_reindex_clears_the_recorded_embedding_model(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """Re-index is the action the drift guard's own message tells a user to
+    take, so it has to be the thing that releases the guard — otherwise it would
+    refuse every document of the re-index it asked for."""
+    kb_id = await _create_kb(api, "Drift KB")
+    await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents",
+        json={"source_kind": "url", "url": "https://example.com/a.txt"},
+        headers=CSRF,
+    )
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE knowledge_bases SET embed_model = 'openai/old', embed_dim = 8"
+                " WHERE id = :id"
+            ),
+            {"id": kb_id},
+        )
+    assert (await api.get(f"/api/knowledge-bases/{kb_id}")).json()["embed_model"] == "openai/old"
+
+    assert (
+        await api.post(f"/api/knowledge-bases/{kb_id}/reindex", headers=CSRF)
+    ).status_code == 200
+
+    after = (await api.get(f"/api/knowledge-bases/{kb_id}")).json()
+    assert after["embed_model"] == ""
+    assert after["embed_dim"] == 0
+
+
+async def test_changing_the_embedding_profile_also_clears_the_recorded_model(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """Same reason: clearing `embed_dim` without `embed_model` would leave the
+    guard armed against the reingest the change exists to invite."""
+    kb_id = await _create_kb(api, "Reprofile KB")
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE knowledge_bases SET embed_model = 'openai/old', embed_dim = 8"
+                " WHERE id = :id"
+            ),
+            {"id": kb_id},
+        )
+    patched = await api.patch(
+        f"/api/knowledge-bases/{kb_id}", json={"embed_profile": "something-else"}, headers=CSRF
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["embed_model"] == ""
+    assert patched.json()["embed_dim"] == 0

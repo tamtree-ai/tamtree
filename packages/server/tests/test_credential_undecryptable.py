@@ -8,11 +8,19 @@ distinguished "your key is wrong" from "the server is broken", which is how a
 working credential came to be deleted and re-created in search of a fault that
 was never in the credential.
 
-The distinction these lock down: a *missing key* is operational and gets a
-message naming the fix; a *mismatched blob* (SEC-B1's AAD binding rejecting a
-row it does not belong to) stays `InvalidTag`, because that is a tamper signal
-and not something an operator should be invited to "fix" by re-entering a
-secret.
+The one distinction worth drawing is between the two ways to have no usable key,
+because they take opposite actions: DEKs on record that will not unwrap mean the
+root key moved and a `rotate-root` recovers them, while no usable key for a blob
+means it is gone and only re-entering the secret helps.
+
+An earlier draft drew a second distinction -- keeping `InvalidTag` for a
+*mismatched* blob (SEC-B1's AAD binding rejecting a row it does not belong to) on
+the grounds that it is a tamper signal. Driving it against the real app killed
+that: a credential sealed under a lost DEK, in a workspace that has since minted
+a working one, is indistinguishable from a mismatch and landed in that branch --
+so two live credentials still answered 500. Both are "a blob no live key opens",
+and only a caller passing an AAD that is not the row's own produces the mismatch,
+which the API never does.
 """
 
 from __future__ import annotations
@@ -23,7 +31,6 @@ from typing import Any
 
 import httpx
 import pytest
-from cryptography.exceptions import InvalidTag
 from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -135,21 +142,45 @@ async def test_a_changed_root_key_points_at_rotate_root(app_engine: AsyncEngine)
 
 
 @pytest.mark.asyncio
-async def test_a_mismatched_blob_still_raises_invalid_tag(app_engine: AsyncEngine) -> None:
-    # SEC-B1 unchanged: the workspace's key works fine, the blob just is not
-    # this row's. Not an operator problem, so not the operator's error.
+async def test_a_lost_dek_reads_the_same_as_a_mismatch(app_engine: AsyncEngine) -> None:
+    # The case that killed the tamper/operator distinction. The workspace has a
+    # working DEK; this blob was sealed under a different one that is now gone.
+    # From inside `decrypt` that is identical to a SEC-B1 AAD mismatch, so both
+    # must answer the same -- and the answer a user can act on is the right one.
     workspace_id = await _seed_workspace(app_engine)
     crypto = EnvelopeCrypto(ROOT)
-    mine, theirs = str(uuid7()), str(uuid7())
+    credential_id = str(uuid7())
+    aad = credential_aad(workspace_id, credential_id)
     async with app_engine.begin() as conn:
         await conn.execute(
             text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
         )
-        blob = await crypto.encrypt(
+        orphaned = await crypto.encrypt(conn, workspace_id, '{"api_key":"lost"}', aad=aad)
+        await conn.execute(
+            text("DELETE FROM workspace_keys WHERE workspace_id = :ws"), {"ws": workspace_id}
+        )
+
+    fresh = EnvelopeCrypto(ROOT)
+    async with app_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        # The workspace mints a new, working DEK on the next write.
+        mine = str(uuid7())
+        readable = await fresh.encrypt(
             conn, workspace_id, "{}", aad=credential_aad(workspace_id, mine)
         )
-        with pytest.raises(InvalidTag):
-            await crypto.decrypt(conn, workspace_id, blob, aad=credential_aad(workspace_id, theirs))
+        assert await fresh.decrypt(
+            conn, workspace_id, readable, aad=credential_aad(workspace_id, mine)
+        )
+
+        # A live key exists, and neither of these opens under it.
+        with pytest.raises(CredentialDecryptionError, match="Re-enter the secret"):
+            await fresh.decrypt(conn, workspace_id, orphaned, aad=aad)
+        with pytest.raises(CredentialDecryptionError, match="Re-enter the secret"):
+            await fresh.decrypt(
+                conn, workspace_id, readable, aad=credential_aad(workspace_id, str(uuid7()))
+            )
 
 
 async def test_the_api_answers_409_not_500(

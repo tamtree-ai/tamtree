@@ -283,19 +283,22 @@ class EnvelopeCrypto:
             except (InvalidTag, ValueError) as error:
                 last_error = error
                 continue
-        if stored:
-            # The workspace has keys that work, and none of them opened this
-            # blob: it is bound to another row (SEC-B1 AAD) or otherwise not
-            # ours. That is a tamper/caller signal, not an operator one — leave
-            # `InvalidTag` intact, which is what the SEC-B1 suite asserts on.
-            assert last_error is not None  # the loop ran at least once
-            raise last_error
-        if row_count:
-            # Keys on record, none of them openable: the root key moved.
+        if row_count and not stored:
+            # Keys on record, not one of them openable: the root key moved, and
+            # that is recoverable given the old one.
             raise CredentialDecryptionError(_wrong_root_key_message(workspace_id)) from last_error
-        # Not one key on record. The DEK that sealed this is gone, and unlike a
-        # root-key change no rotation brings it back, so the only honest
-        # instruction is to re-enter the secret.
+        # Either the workspace has no key at all, or it has working keys and this
+        # blob opens under none of them — meaning the DEK that sealed *this* row
+        # is gone while the workspace has since minted another. Both are the same
+        # loss and take the same answer.
+        #
+        # SEC-B1's non-transferable blob (right workspace, wrong credential id)
+        # also lands here and is not a data loss. It is not separable from the
+        # outside — both are "a blob that no live key opens" — and only a caller
+        # passing an AAD that is not the row's own produces it, which the API
+        # never does. Reporting the recoverable reading of an ambiguous failure
+        # beats answering a real user a bare 500, which is what the alternative
+        # (re-raising InvalidTag) did to two live credentials.
         raise CredentialDecryptionError(
             "this credential cannot be decrypted: it was encrypted under a key this instance no"
             " longer has. Re-enter the secret to store it under the current key."

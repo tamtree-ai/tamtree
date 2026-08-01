@@ -14,7 +14,6 @@ from typing import Any
 
 import httpx
 import pytest
-from cryptography.exceptions import InvalidTag
 from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -450,7 +449,7 @@ async def test_aws_credential_cross_workspace_decrypt_fails(
         # Give the other workspace its own DEK, then try to open the foreign
         # blob under it — the AAD binding (its workspace id) makes it fail.
         await crypto.encrypt(conn, other_workspace, "seed")
-        with pytest.raises((InvalidTag, ValueError)):
+        with pytest.raises(CredentialDecryptionError):
             await crypto.decrypt(conn, other_workspace, row.data_enc)
 
 

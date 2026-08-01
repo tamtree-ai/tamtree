@@ -58,6 +58,7 @@ from tamtree_engine.expressions import ExpressionScope, resolve
 from tamtree_engine.graph import (
     DEFAULT_CREW_LEAD_TYPES,
     ExecutionPlan,
+    coerce_variable_updates,
     data_edges,
     partial_run_nodes,
 )
@@ -621,6 +622,11 @@ class PipelineActivities:
             precompleted=precompleted,
             error_flow_id=definition.settings.error_flow_id,
             dev_mode=self._ctx.settings.dev_mode,  # DP-C/C7: debugger-friendly timeouts
+            # §6.7 `$vars`: starting values, so the workflow seeds its state
+            # without loading the definition a second time. A variable declared
+            # without a default starts as None, which is what an unwritten
+            # variable reads as anyway.
+            variable_defaults={spec.name: spec.default for spec in definition.variables},
         )
 
     async def _plan_node(
@@ -793,6 +799,8 @@ class PipelineActivities:
             # worker has no DB handle (in-memory/dev boots).
             assets=self._asset_store(ws_store, inp.run),
             egress_block_private=self._ctx.settings.egress_block_private,
+            # §6.7 `$vars`: the snapshot the workflow sent with this dispatch.
+            variables=inp.variables,
         )
         step_index = definition.nodes_in_order.index(inp.node_id)
         started = time.monotonic()
@@ -828,6 +836,14 @@ class PipelineActivities:
             if guard is not None:
                 outputs = await guard.check_outputs(
                     outputs, regenerate=lambda: impl.execute(exec_ctx)
+                )
+            # §6.7 `$vars`: check what the step wrote against the flow's
+            # declarations, inside the failure envelope — a variable written
+            # with the wrong type fails the step like any other node error,
+            # rather than poisoning the run's state for everything downstream.
+            if exec_ctx.variable_updates:
+                exec_ctx.variable_updates = coerce_variable_updates(
+                    definition.variables, exec_ctx.variable_updates
                 )
         except Exception as error:
             duration_ms = int((time.monotonic() - started) * 1000)
@@ -941,6 +957,10 @@ class PipelineActivities:
             cost_usd=float(usage.cost_usd),
             emitted_ports=sorted(port for port, items in outputs.items() if items),
             budget_exceeded=await self._budget_exceeded(inp.run.workspace_id),
+            # §6.7 `$vars`: only a succeeded step reports its writes. Every
+            # failure path returns or raises before here, which is what makes
+            # "a failed node writes nothing" true by construction (D-V4).
+            variable_updates=exec_ctx.variable_updates,
         )
 
     @activity.defn
@@ -1622,6 +1642,7 @@ class _NodeExecutionContext:
         assets: AssetStore | None = None,
         egress_block_private: bool = False,
         egress_allowlist: list[str] | None = None,
+        variables: dict[str, Any] | None = None,
     ) -> None:
         self.run_id = run.run_id
         self.node_id = node.id
@@ -1629,6 +1650,11 @@ class _NodeExecutionContext:
         self.logger = logging.getLogger(f"tamtree.run.{run.run_id}.{node.id}")
         self.events: list[RunEvent] = []
         self.usage: list[dict[str, Any]] = []  # §17.3 report_usage records (P4.9)
+        # §6.7 `$vars` (D-V4): `variable_updates` is the write buffer this step
+        # fills through `set_variable`; `_variables` is the read-only snapshot
+        # expressions resolve against, fixed at dispatch (D-V5).
+        self.variable_updates: dict[str, Any] = {}
+        self._variables = dict(variables or {})
         self._run = run
         self._node = node
         self._inputs = inputs
@@ -1669,6 +1695,7 @@ class _NodeExecutionContext:
             workflow_id=self._run.flow_id,
             execution_id=self._run.run_id,
             params=self._node.params,
+            variables=self._variables,
         )
         return resolve(self._node.params.get(name), scope)
 
@@ -1755,6 +1782,24 @@ class _NodeExecutionContext:
                 "model": model,
             }
         )
+
+    def variables(self) -> dict[str, Any]:
+        """§17.3: this run's workflow variables as of this step's dispatch.
+
+        A copy, and a snapshot: writes made during this step are not in it.
+        Reading your own write back would make a value depend on where in the
+        node it was read, which is the confusion `$vars` exists to remove — a
+        variable changes between steps, never inside one."""
+        return dict(self._variables)
+
+    def set_variable(self, name: str, value: Any) -> None:
+        """§17.3: buffer a workflow-variable write for the rest of the run.
+
+        Sync, like `report_usage`, and for the same reason: `_execute_step`
+        collects the buffer and the workflow applies it only when the step
+        succeeded, so a node that raises half way through never leaves the run
+        holding a partial update (D-V4)."""
+        self.variable_updates[name] = value
 
     async def model_profile(self, name: str | None = None) -> dict[str, Any]:
         if self._models is None:

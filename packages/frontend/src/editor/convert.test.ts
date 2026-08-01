@@ -95,6 +95,22 @@ describe('flowToGraph / graphToFlow round-trip', () => {
     expect(graphToFlow(nodes, edges, original)).toEqual(original);
   });
 
+  it('carries declared variables forward, so a node drag does not delete them', () => {
+    // `graphToFlow` rebuilds the definition from the graph, so anything the
+    // canvas does not own has to be named explicitly or it is gone on the next
+    // edit — and the variables live in the settings dialog, not on the canvas.
+    const original = definition({
+      nodes: [node('trigger_1', 'tamtree.manual_trigger')],
+      connections: [],
+      nodes_in_order: ['trigger_1'],
+      variables: [{ name: 'draft_ready', type: 'string', default: 'NO' }],
+    });
+    const { nodes, edges } = flowToGraph(original, MANIFESTS);
+    expect(graphToFlow(nodes, edges, original).variables).toEqual([
+      { name: 'draft_ready', type: 'string', default: 'NO' },
+    ]);
+  });
+
   it('keeps moved node positions', () => {
     const original = definition({
       nodes: [node('trigger_1', 'tamtree.manual_trigger')],

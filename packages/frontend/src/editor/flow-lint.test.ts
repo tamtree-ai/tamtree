@@ -12,6 +12,8 @@ import {
   MEMBER_LINT_COPY,
   pipelineLint,
   PIPELINE_LINT_COPY,
+  variableLint,
+  VARIABLE_LINT_COPY,
   type LintNode,
 } from './flow-lint';
 import type { MemberRecord } from './members-projection';
@@ -492,5 +494,91 @@ describe('blockingLint', () => {
       CREW_LINT_COPY.noLead,
       'y',
     ]);
+  });
+});
+
+describe('variableLint (§6.7)', () => {
+  const setVar = (id: string, assignments: Record<string, unknown>): LintNode => ({
+    id,
+    type: 'tamtree.set_variable',
+    kind: 'action',
+    params: { assignments },
+  });
+  const reader = (id: string, text: string): LintNode => ({
+    id,
+    type: 'tamtree.set',
+    kind: 'action',
+    params: { fields: { note: text } },
+  });
+
+  it('says nothing about a flow that never asked for variables', () => {
+    expect(variableLint(undefined, [reader('a', 'plain text')])).toEqual([]);
+    expect(variableLint([], [reader('a', 'plain text')])).toEqual([]);
+  });
+
+  it('warns on a read of something undeclared, naming the step', () => {
+    const issues = variableLint(
+      [{ name: 'draft_ready', type: 'string', default: 'NO' }],
+      [reader('note', "{{ $vars['draft_redy'] }}")],
+    );
+    expect(issues).toEqual([
+      {
+        nodeId: 'note',
+        message: VARIABLE_LINT_COPY.unknownRead('draft_redy'),
+        severity: 'warning',
+      },
+    ]);
+  });
+
+  it('is a warning, never a blocker — renaming a variable must stay saveable', () => {
+    const issues = variableLint(
+      [{ name: 'renamed', type: 'string', default: 'x' }],
+      [reader('note', "{{ $vars['old_name'] }}")],
+    );
+    expect(blockingLint(issues)).toEqual([]);
+  });
+
+  it('accepts a declared read, in either quote style, at any depth', () => {
+    const issues = variableLint(
+      [{ name: 'flag', type: 'string', default: 'NO' }],
+      [
+        {
+          id: 'deep',
+          type: 'tamtree.set',
+          kind: 'action',
+          params: { fields: { a: "{{ $vars['flag'] }}", b: ['{{ $vars["flag"] }}'] } },
+        },
+      ],
+    );
+    expect(issues).toEqual([]);
+  });
+
+  it('warns once per step for a name read twice', () => {
+    const issues = variableLint(
+      [],
+      [
+        setVar('w', { flag: 'x' }), // makes the flow variable-aware
+        reader('note', "{{ $vars['ghost'] }} and again {{ $vars['ghost'] }}"),
+      ],
+    );
+    const reads = issues.filter((issue) => issue.nodeId === 'note');
+    expect(reads).toHaveLength(1);
+  });
+
+  it('warns about a declared variable nothing sets and nothing seeds', () => {
+    const issues = variableLint([{ name: 'orphan', type: 'string', default: null }], []);
+    expect(issues).toEqual([
+      { nodeId: null, message: VARIABLE_LINT_COPY.neverWritten('orphan'), severity: 'warning' },
+    ]);
+  });
+
+  it('says nothing when the variable has a starting value, or something writes it', () => {
+    expect(variableLint([{ name: 'seeded', type: 'string', default: 'NO' }], [])).toEqual([]);
+    expect(
+      variableLint(
+        [{ name: 'written', type: 'string', default: null }],
+        [setVar('w', { written: 'YES' })],
+      ),
+    ).toEqual([]);
   });
 });

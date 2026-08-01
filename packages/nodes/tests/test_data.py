@@ -8,7 +8,7 @@ cares about a default leaves the param out rather than restating it.
 from typing import Any
 
 import pytest
-from tamtree_nodes import AggregateNode, SortNode, SplitOutNode
+from tamtree_nodes import AggregateNode, SetVariableNode, SortNode, SplitOutNode
 from tamtree_nodes.testing import NodeTestContext
 from tamtree_sdk import Item
 
@@ -400,3 +400,57 @@ async def test_split_out_then_aggregate_round_trips_the_array() -> None:
         NodeTestContext(inputs={"main": split["main"]}, params={"output_field": "rows"})
     )
     assert _jsons(rejoined["main"]) == [{"rows": original}]
+
+
+# -- Set Variable --------------------------------------------------------------
+
+
+async def test_set_variable_buffers_every_assignment() -> None:
+    ctx = NodeTestContext(
+        inputs={"main": _items({"approved": "YES"})},
+        params={"assignments": {"draft_ready": "YES", "retries": 3}},
+    )
+    outputs = await SetVariableNode().execute(ctx)
+    assert ctx.variable_updates == {"draft_ready": "YES", "retries": 3}
+    # A state write, not a transform: items pass through untouched.
+    assert _jsons(outputs["main"]) == [{"approved": "YES"}]
+
+
+async def test_set_variable_resolves_against_the_last_input_item() -> None:
+    # A variable is one value per run but a node receives N items. The first is
+    # arbitrary; the last is the one an author means after a sort or a filter.
+    seen: list[Item | None] = []
+
+    def record(item: Item | None) -> dict[str, Any]:
+        seen.append(item)
+        return {"winner": item.json_["id"] if item else None}
+
+    ctx = NodeTestContext(
+        inputs={"main": _items({"id": "first"}, {"id": "middle"}, {"id": "last"})},
+        params={"assignments": record},
+    )
+    await SetVariableNode().execute(ctx)
+    assert ctx.variable_updates == {"winner": "last"}
+    assert [item.json_["id"] for item in seen if item] == ["last"]
+
+
+async def test_set_variable_runs_with_no_input_items() -> None:
+    # Initialising state at the top of a flow: there is nothing to resolve
+    # against yet, and that is not an error.
+    ctx = NodeTestContext(inputs={"main": []}, params={"assignments": {"stage": "start"}})
+    outputs = await SetVariableNode().execute(ctx)
+    assert ctx.variable_updates == {"stage": "start"}
+    assert outputs == {"main": []}
+
+
+async def test_set_variable_rejects_a_non_object_assignment() -> None:
+    ctx = NodeTestContext(inputs={"main": _items({})}, params={"assignments": ["nope"]})
+    with pytest.raises(ValueError, match="'assignments' must resolve to an object"):
+        await SetVariableNode().execute(ctx)
+
+
+async def test_set_variable_writes_nothing_when_told_nothing() -> None:
+    ctx = NodeTestContext(inputs={"main": _items({"a": 1})}, params={})
+    outputs = await SetVariableNode().execute(ctx)
+    assert ctx.variable_updates == {}
+    assert _jsons(outputs["main"]) == [{"a": 1}]

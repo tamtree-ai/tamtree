@@ -16,7 +16,7 @@ import {
   memberToolIds,
 } from './member-capabilities';
 import type { MemberRecord } from './members-projection';
-import type { FlowDefinition, NodeManifest } from './types';
+import type { FlowDefinition, NodeManifest, VariableSpec } from './types';
 
 export interface FlowLintIssue {
   /** The node the issue anchors to, or null for a flow-level issue. */
@@ -420,4 +420,82 @@ export function crewLintDefinition(
     })),
     leadTypes,
   );
+}
+
+/** The node types that write variables — the editor's mirror of graph.py's
+ *  `DEFAULT_VARIABLE_WRITER_TYPES`. */
+export const VARIABLE_WRITER_TYPES: ReadonlySet<string> = new Set(['tamtree.set_variable']);
+
+/** Plain-language copy for the §6.7 workflow-variable rules. */
+export const VARIABLE_LINT_COPY = {
+  unknownRead: (name: string) =>
+    `this reads $vars['${name}'], which this flow does not declare — it will be empty at run time`,
+  neverWritten: (name: string) =>
+    `nothing sets '${name}' and it has no starting value — it will be empty for the whole run`,
+} as const;
+
+/** Every `$vars['name']` / `$vars["name"]` a value mentions, at any depth.
+ *  Deliberately a scan, not a parse: the editor is chipping a hint, and a
+ *  regex that misses an exotic spelling under-warns rather than lying. */
+export function variableReads(value: unknown): string[] {
+  if (typeof value === 'string') {
+    return [...value.matchAll(/\$vars\[\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]\s*\]/g)].map(
+      (match) => match[1],
+    );
+  }
+  if (Array.isArray(value)) return value.flatMap(variableReads);
+  if (value && typeof value === 'object') return Object.values(value).flatMap(variableReads);
+  return [];
+}
+
+/**
+ * §6.7 variables, both directions — and both are **warnings**, deliberately.
+ *
+ * The engine already refuses an undeclared *write* at save (D-V7), because a
+ * write that lands nowhere is unambiguously a mistake. A *read* has a defined
+ * runtime meaning (missing resolves to nothing, §6.7) and blocking on it would
+ * make a flow unsaveable mid-edit — halfway through renaming a variable, every
+ * step that mentions it would be an error. So the read side warns and the run
+ * still works, which is the CP-CC1 repair-path principle again.
+ */
+export function variableLint(
+  declared: readonly VariableSpec[] | undefined,
+  nodes: LintNode[],
+  writerTypes: ReadonlySet<string> = VARIABLE_WRITER_TYPES,
+): FlowLintIssue[] {
+  const specs = declared ?? [];
+  if (specs.length === 0 && nodes.every((node) => !writerTypes.has(node.type))) {
+    return []; // a flow that never asked for variables hears nothing about them
+  }
+  const names = new Set(specs.map((spec) => spec.name));
+  const issues: FlowLintIssue[] = [];
+
+  const written = new Set<string>();
+  for (const node of nodes) {
+    for (const name of new Set(variableReads(node.params))) {
+      if (!names.has(name)) {
+        issues.push({
+          nodeId: node.id,
+          message: VARIABLE_LINT_COPY.unknownRead(name),
+          severity: 'warning',
+        });
+      }
+    }
+    if (!writerTypes.has(node.type)) continue;
+    const assignments = node.params?.assignments;
+    if (assignments && typeof assignments === 'object' && !Array.isArray(assignments)) {
+      for (const name of Object.keys(assignments)) written.add(name);
+    }
+  }
+
+  for (const spec of specs) {
+    if (!written.has(spec.name) && (spec.default === null || spec.default === undefined)) {
+      issues.push({
+        nodeId: null,
+        message: VARIABLE_LINT_COPY.neverWritten(spec.name),
+        severity: 'warning',
+      });
+    }
+  }
+  return issues;
 }

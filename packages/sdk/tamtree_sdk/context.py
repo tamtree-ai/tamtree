@@ -65,6 +65,20 @@ class ExecutionContext(Protocol):
     # `usage_ledger` row — usage must reach the ledger even when the event
     # stream is disabled, so it never rides `emit_event`.
 
+    def variables(self) -> dict[str, Any]: ...
+
+    def set_variable(self, name: str, value: Any) -> None: ...
+
+    # §6.7 workflow variables: the run's declared, run-scoped state, which
+    # expressions read as `$vars`. `variables()` is the snapshot fixed when this
+    # step was *dispatched* — a retried attempt sees exactly what the first one
+    # saw, which is what makes `{{ $vars.n + 1 }}` idempotent under
+    # at-least-once execution. `set_variable` buffers a write the way
+    # `report_usage` buffers a cost: the engine collects it and the workflow
+    # applies it only when the step succeeded, so a node that raises half way
+    # through leaves no partial state behind. The write is visible to the next
+    # node, never to this one.
+
     async def model_profile(self, name: str | None = None) -> dict[str, Any]: ...
 
     # One `model_profiles` row as a plain dict (id/name/provider/model/params/

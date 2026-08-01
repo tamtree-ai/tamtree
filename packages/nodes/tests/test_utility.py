@@ -145,6 +145,7 @@ def test_every_utility_node_declares_a_valid_manifest() -> None:
         "tamtree.split_out",
         "tamtree.aggregate",
         "tamtree.sort",
+        "tamtree.set_variable",
         "tamtree.wait",
         "tamtree.crew",
         "tamtree.subworkflow",

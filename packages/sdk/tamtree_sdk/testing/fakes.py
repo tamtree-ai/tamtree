@@ -172,6 +172,7 @@ class FakeExecutionContext:
         tool_runtime: ToolRuntime | None = None,
         egress_block_private: bool = False,
         egress_allowlist: list[str] | None = None,
+        variables: dict[str, Any] | None = None,
     ) -> None:
         self.run_id = run_id
         self.node_id = node_id
@@ -179,6 +180,9 @@ class FakeExecutionContext:
         self.logger = logging.getLogger("tamtree.testing")
         self.events: list[RunEvent] = []
         self.usage: list[dict[str, Any]] = []
+        # §6.7 `$vars`: the dispatch snapshot, and the buffer a node writes into.
+        self.variable_updates: dict[str, Any] = {}
+        self._variables = dict(variables or {})
         self._inputs = inputs if inputs is not None else {"main": []}
         self._params = params or {}
         self._credentials = credentials or {}
@@ -243,6 +247,16 @@ class FakeExecutionContext:
                 "model": model,
             }
         )
+
+    def variables(self) -> dict[str, Any]:
+        """§17.3: the run's variables as of dispatch — a copy, and without this
+        step's own writes, exactly as the engine hands them over (§6.7)."""
+        return dict(self._variables)
+
+    def set_variable(self, name: str, value: Any) -> None:
+        """§17.3: buffer a write. `variable_updates` is what the engine lifts
+        onto a succeeded step, so a test can assert against it directly."""
+        self.variable_updates[name] = value
 
     async def model_profile(self, name: str | None = None) -> dict[str, Any]:
         if name is not None:

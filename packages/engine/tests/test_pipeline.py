@@ -119,6 +119,48 @@ class WaitNode:
         raise AssertionError("wait nodes never execute as activities")
 
 
+class VarWriteNode:
+    """Writes one workflow variable (§6.7) from an expression-resolved param —
+    stands in for `tamtree.set_variable`, which lives in the nodes package the
+    kernel may not import (§20.2 rule 4)."""
+
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="test.var_write",
+        params=[
+            {"name": "name", "label": "Name", "type": "string"},
+            {"name": "value", "label": "Value", "type": "string"},
+        ],
+    )
+    attempts: ClassVar[int] = 0
+    fail_first: ClassVar[bool] = False
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        VarWriteNode.attempts += 1
+        ctx.set_variable(str(ctx.param("name")), ctx.param("value"))
+        if VarWriteNode.fail_first and VarWriteNode.attempts == 1:
+            # The write is already buffered — this is what proves a failed
+            # attempt reports nothing, rather than reporting and being undone.
+            raise RuntimeError("first attempt fails")
+        return {"main": ctx.input_items()}
+
+
+class VarReadNode:
+    """Records the variables it was dispatched with, and what an expression
+    over them resolves to."""
+
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="test.var_read",
+        params=[{"name": "text", "label": "Text", "type": "string"}],
+    )
+    seen: ClassVar[dict[str, dict[str, Any]]] = {}
+    resolved: ClassVar[dict[str, Any]] = {}
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        VarReadNode.seen[ctx.node_id] = ctx.variables()
+        VarReadNode.resolved[ctx.node_id] = ctx.param("text")
+        return {"main": ctx.input_items()}
+
+
 class CrewNode:
     """Manifest-only until P4.9 (crew-as-node child workflow)."""
 
@@ -174,7 +216,10 @@ class SpyDeliverer:
 
 
 def _flow(
-    nodes: list[dict[str, Any]], connections: list[dict[str, Any]], order: list[str]
+    nodes: list[dict[str, Any]],
+    connections: list[dict[str, Any]],
+    order: list[str],
+    variables: list[dict[str, Any]] | None = None,
 ) -> FlowDefinition:
     return FlowDefinition.model_validate(
         {
@@ -182,6 +227,7 @@ def _flow(
             "nodes": [{"position": (0.0, 0.0)} | node for node in nodes],
             "connections": connections,
             "nodes_in_order": order,
+            **({"variables": variables} if variables else {}),
         }
     )
 
@@ -194,6 +240,8 @@ def _runtime(definition: FlowDefinition) -> tuple[RuntimeContext, InMemoryObject
         BigNode(),
         FailNode(),
         CaptureNode(),
+        VarWriteNode(),
+        VarReadNode(),
         WaitNode(),
         CrewNode(),
         CrewLeadNode(),
@@ -229,6 +277,10 @@ def client(env: WorkflowEnvironment) -> Client:
 def _reset_test_nodes() -> None:
     FailNode.attempts = 0
     CaptureNode.received = {}
+    VarWriteNode.attempts = 0
+    VarWriteNode.fail_first = False
+    VarReadNode.seen = {}
+    VarReadNode.resolved = {}
 
 
 def _run_input(run_id: str) -> RunInput:
@@ -778,3 +830,236 @@ async def test_partial_run_requires_pinned_boundary(client: Client) -> None:
     assert isinstance(cause, ActivityError)
     assert "pinned" in str(cause.cause).lower()
     assert CaptureNode.received == {}
+
+
+# -- §6.7 workflow variables (Phase 6) ----------------------------------------
+
+
+def _vars_flow(
+    nodes: list[dict[str, Any]],
+    connections: list[dict[str, Any]],
+    order: list[str],
+    variables: list[dict[str, Any]],
+) -> FlowDefinition:
+    return _flow(nodes=nodes, connections=connections, order=order, variables=variables)
+
+
+async def test_variables_seed_from_defaults_and_a_write_reaches_the_next_node(
+    client: Client,
+) -> None:
+    flow = _vars_flow(
+        nodes=[
+            {"id": "emit", "type": "test.emit", "params": {"value": "go"}},
+            {"id": "before", "type": "test.var_read", "params": {"text": '{{ $vars["flag"] }}'}},
+            {
+                "id": "write",
+                "type": "test.var_write",
+                "params": {"name": "flag", "value": "YES"},
+            },
+            {"id": "after", "type": "test.var_read", "params": {"text": '{{ $vars["flag"] }}'}},
+        ],
+        connections=[
+            {"from_node": "emit", "to_node": "before"},
+            {"from_node": "before", "to_node": "write"},
+            {"from_node": "write", "to_node": "after"},
+        ],
+        order=["emit", "before", "write", "after"],
+        variables=[{"name": "flag", "type": "string", "default": "NO"}],
+    )
+    ctx, _ = _runtime(flow)
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        result = await client.execute_workflow(
+            PipelineWorkflow.run,
+            _run_input("run-vars"),
+            id="wf-run-vars",
+            task_queue=TQ_DEFAULT,
+        )
+    assert result.status == "succeeded"
+    # Seeded from the declaration, and the write is visible only downstream.
+    assert VarReadNode.seen["before"] == {"flag": "NO"}
+    assert VarReadNode.resolved["before"] == "NO"
+    assert VarReadNode.seen["after"] == {"flag": "YES"}
+    assert VarReadNode.resolved["after"] == "YES"
+
+
+async def test_a_failed_step_writes_no_variables(client: Client) -> None:
+    flow = _vars_flow(
+        nodes=[
+            {"id": "emit", "type": "test.emit", "params": {"value": "go"}},
+            {
+                "id": "write",
+                "type": "test.var_write",
+                "params": {"name": "flag", "value": "YES"},
+                "settings": {"on_error": "continue"},
+            },
+            {"id": "after", "type": "test.var_read", "params": {"text": '{{ $vars["flag"] }}'}},
+        ],
+        connections=[
+            {"from_node": "emit", "to_node": "write"},
+            {"from_node": "write", "to_node": "after"},
+        ],
+        order=["emit", "write", "after"],
+        variables=[{"name": "flag", "type": "string", "default": "NO"}],
+    )
+    VarWriteNode.fail_first = True  # no retries configured, so it just fails
+    ctx, _ = _runtime(flow)
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        result = await client.execute_workflow(
+            PipelineWorkflow.run,
+            _run_input("run-vars-fail"),
+            id="wf-run-vars-fail",
+            task_queue=TQ_DEFAULT,
+        )
+    assert result.status == "succeeded"  # on_error=continue routes past it
+    # The node buffered its write before raising; nothing was applied.
+    assert VarReadNode.seen["after"] == {"flag": "NO"}
+
+
+async def test_a_retried_step_writes_the_same_value_the_first_attempt_computed(
+    client: Client,
+) -> None:
+    """D-V5: the snapshot rides the activity *input*, fixed at dispatch, so
+    `{{ $vars["n"] + 1 }}` is 1 on every attempt — at-least-once execution
+    cannot double-count."""
+    flow = _vars_flow(
+        nodes=[
+            {"id": "emit", "type": "test.emit", "params": {"value": "go"}},
+            {
+                "id": "bump",
+                "type": "test.var_write",
+                "params": {"name": "n", "value": '{{ $vars["n"] + 1 }}'},
+                "settings": {"retry_on_fail": True, "max_retries": 3},
+            },
+            {"id": "after", "type": "test.var_read", "params": {"text": '{{ $vars["n"] }}'}},
+        ],
+        connections=[
+            {"from_node": "emit", "to_node": "bump"},
+            {"from_node": "bump", "to_node": "after"},
+        ],
+        order=["emit", "bump", "after"],
+        variables=[{"name": "n", "type": "number", "default": 0}],
+    )
+    VarWriteNode.fail_first = True
+    ctx, _ = _runtime(flow)
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        result = await client.execute_workflow(
+            PipelineWorkflow.run,
+            _run_input("run-vars-retry"),
+            id="wf-run-vars-retry",
+            task_queue=TQ_DEFAULT,
+        )
+    assert result.status == "succeeded"
+    assert VarWriteNode.attempts == 2  # it really did run twice
+    assert VarReadNode.seen["after"] == {"n": 1}  # and counted once
+
+
+async def test_a_pruned_branch_never_applies_its_write(client: Client) -> None:
+    flow = _vars_flow(
+        nodes=[
+            {"id": "emit", "type": "test.emit", "params": {"value": "go"}},
+            # Filter every item out, so everything downstream prunes.
+            {"id": "gate", "type": "test.fail", "settings": {"on_error": "error_output"}},
+            {
+                "id": "write",
+                "type": "test.var_write",
+                "params": {"name": "flag", "value": "YES"},
+            },
+            {"id": "after", "type": "test.var_read", "params": {"text": '{{ $vars["flag"] }}'}},
+        ],
+        connections=[
+            {"from_node": "emit", "to_node": "gate"},
+            {"from_node": "gate", "from_port": "main", "to_node": "write"},
+            {"from_node": "gate", "from_port": "error", "to_node": "after"},
+        ],
+        order=["emit", "gate", "write", "after"],
+        variables=[{"name": "flag", "type": "string", "default": "NO"}],
+    )
+    ctx, _ = _runtime(flow)
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        result = await client.execute_workflow(
+            PipelineWorkflow.run,
+            _run_input("run-vars-pruned"),
+            id="wf-run-vars-pruned",
+            task_queue=TQ_DEFAULT,
+        )
+    assert result.status == "succeeded"
+    assert VarWriteNode.attempts == 0  # the writer was pruned, not merely ignored
+    assert VarReadNode.seen["after"] == {"flag": "NO"}
+
+
+async def test_a_write_of_the_wrong_declared_type_fails_the_step(client: Client) -> None:
+    flow = _vars_flow(
+        nodes=[
+            {"id": "emit", "type": "test.emit", "params": {"value": "go"}},
+            {
+                "id": "write",
+                "type": "test.var_write",
+                "params": {"name": "retries", "value": "not a number"},
+            },
+        ],
+        connections=[{"from_node": "emit", "to_node": "write"}],
+        order=["emit", "write"],
+        variables=[{"name": "retries", "type": "number", "default": 0}],
+    )
+    ctx, _ = _runtime(flow)
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        with pytest.raises(WorkflowFailureError) as exc:
+            await client.execute_workflow(
+                PipelineWorkflow.run,
+                _run_input("run-vars-badtype"),
+                id="wf-run-vars-badtype",
+                task_queue=TQ_DEFAULT,
+            )
+    app_error = _find_application_error(exc.value)
+    assert app_error is not None
+    assert "declared as number" in str(app_error)
+
+
+async def test_a_number_variable_takes_a_numeric_string(client: Client) -> None:
+    """JSON is careless about which side of the string boundary a number sits
+    on, so an API answering `"42"` must not fail the run."""
+    flow = _vars_flow(
+        nodes=[
+            {"id": "emit", "type": "test.emit", "params": {"value": "go"}},
+            {"id": "write", "type": "test.var_write", "params": {"name": "n", "value": "42"}},
+            {"id": "after", "type": "test.var_read", "params": {"text": '{{ $vars["n"] }}'}},
+        ],
+        connections=[
+            {"from_node": "emit", "to_node": "write"},
+            {"from_node": "write", "to_node": "after"},
+        ],
+        order=["emit", "write", "after"],
+        variables=[{"name": "n", "type": "number", "default": 0}],
+    )
+    ctx, _ = _runtime(flow)
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        await client.execute_workflow(
+            PipelineWorkflow.run,
+            _run_input("run-vars-coerce"),
+            id="wf-run-vars-coerce",
+            task_queue=TQ_DEFAULT,
+        )
+    assert VarReadNode.seen["after"] == {"n": 42}
+
+
+async def test_a_flow_declaring_no_variables_dispatches_an_empty_scope(client: Client) -> None:
+    """The whole feature is invisible to a flow that never asked for it."""
+    flow = _flow(
+        nodes=[
+            {"id": "emit", "type": "test.emit", "params": {"value": "go"}},
+            {"id": "read", "type": "test.var_read", "params": {"text": '{{ $vars["nope"] }}'}},
+        ],
+        connections=[{"from_node": "emit", "to_node": "read"}],
+        order=["emit", "read"],
+    )
+    ctx, _ = _runtime(flow)
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        result = await client.execute_workflow(
+            PipelineWorkflow.run,
+            _run_input("run-vars-none"),
+            id="wf-run-vars-none",
+            task_queue=TQ_DEFAULT,
+        )
+    assert result.status == "succeeded"
+    assert VarReadNode.seen["read"] == {}
+    assert VarReadNode.resolved["read"] is None

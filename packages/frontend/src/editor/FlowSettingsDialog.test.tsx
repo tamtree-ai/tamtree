@@ -68,7 +68,7 @@ describe('FlowSettingsDialog', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
-      expect(props.onSave).toHaveBeenCalledWith({ error_flow_id: 'flow-err' }),
+      expect(props.onSave).toHaveBeenCalledWith({ error_flow_id: 'flow-err' }, []),
     );
   });
 
@@ -77,7 +77,7 @@ describe('FlowSettingsDialog', () => {
     await screen.findByRole('option', { name: 'Error handler' });
     fireEvent.change(screen.getByLabelText('If this flow fails'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(props.onSave).toHaveBeenCalledWith({ error_flow_id: null }));
+    await waitFor(() => expect(props.onSave).toHaveBeenCalledWith({ error_flow_id: null }, []));
   });
 
   it('has no Type section without the conversion prop', () => {
@@ -135,5 +135,70 @@ describe('FlowSettingsDialog', () => {
     expect(button).toBeDisabled();
     fireEvent.click(button);
     expect(onCompose).not.toHaveBeenCalled();
+  });
+});
+
+describe('variables section (§6.7)', () => {
+  it('shows an empty state and adds a row', () => {
+    setup();
+    expect(screen.getByText('This flow has no variables yet.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Add variable' }));
+    expect(screen.getByLabelText('Variable 1 name')).toBeInTheDocument();
+    expect(screen.getByLabelText('Variable 1 type')).toHaveValue('string');
+  });
+
+  it('round-trips declarations through save', async () => {
+    const props = setup({
+      variables: [{ name: 'draft_ready', type: 'string', default: 'NO' }],
+    });
+    expect(screen.getByLabelText('Variable 1 name')).toHaveValue('draft_ready');
+    expect(screen.getByLabelText('Variable 1 starting value')).toHaveValue('NO');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(props.onSave).toHaveBeenCalledWith({ error_flow_id: null }, [
+        { name: 'draft_ready', type: 'string', default: 'NO' },
+      ]),
+    );
+  });
+
+  it('parses a starting value into its declared type', async () => {
+    const props = setup({ variables: [{ name: 'retries', type: 'number', default: null }] });
+    fireEvent.change(screen.getByLabelText('Variable 1 starting value'), {
+      target: { value: '3' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    // Stored as a number, not "3" — otherwise the engine's type check refuses
+    // the declaration the author just typed.
+    await waitFor(() =>
+      expect(props.onSave).toHaveBeenCalledWith(expect.anything(), [
+        { name: 'retries', type: 'number', default: 3 },
+      ]),
+    );
+  });
+
+  it('blocks Save on a name the expression language could not address', () => {
+    setup({ variables: [{ name: 'draft ready', type: 'string' }] });
+    expect(screen.getByText(/letters, numbers and underscores only/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+
+  it('blocks Save on a duplicate name', () => {
+    setup({
+      variables: [
+        { name: 'flag', type: 'string' },
+        { name: 'flag', type: 'number' },
+      ],
+    });
+    // Both rows are flagged: neither is "the" duplicate, and pointing at only
+    // the second would tell the author to fix the wrong one half the time.
+    expect(screen.getAllByText('Another variable already has this name')).toHaveLength(2);
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+
+  it('removes a row', () => {
+    setup({ variables: [{ name: 'flag', type: 'string' }] });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove variable 1' }));
+    expect(screen.queryByLabelText('Variable 1 name')).not.toBeInTheDocument();
+    expect(screen.getByText('This flow has no variables yet.')).toBeInTheDocument();
   });
 });

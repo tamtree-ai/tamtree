@@ -19,7 +19,7 @@ from tamtree_sdk import ExecutionContext, Item, NodeManifest
 
 from tamtree_nodes.utility import _item, _manifest
 
-__all__ = ["AggregateNode", "SortNode", "SplitOutNode"]
+__all__ = ["AggregateNode", "SetVariableNode", "SortNode", "SplitOutNode"]
 
 _MISSING = object()  # a path that does not resolve, distinct from a stored None
 
@@ -366,3 +366,57 @@ class SortNode:
                 raise ValueError(f"sort order {order!r} is neither 'asc' nor 'desc'")
             ordered.sort(key=_by_path(str(key["field"])), reverse=order == "desc")
         return {"main": ordered}
+
+
+class SetVariableNode:
+    """Registered as `tamtree.set_variable` — the §6.7 `$vars` writer.
+
+    An **ordinary activity node**, deliberately, and this is the load-bearing
+    decision of the whole feature. Wait, Crew and Sub-workflow are reserved
+    types intercepted in *workflow* code, which cannot resolve `{{ }}` at all
+    (it is why `Wait`'s `until` is read raw). A variable that could not be set
+    from upstream data would be useless — `draft_ready = {{ $json['approved'] }}`
+    is the entire use case — so this runs where expressions resolve, and
+    reports its writes back through the step result for the workflow to merge.
+    """
+
+    name: ClassVar[str] = "tamtree.set_variable"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.set_variable",
+        display_name="Set Variable",
+        description="Updates workflow variables for the rest of the run; items pass through.",
+        category="Data",
+        params=[
+            {
+                "name": "assignments",
+                "label": "Set",
+                "type": "json",
+                "default": {},
+                "required": True,
+                "description": (
+                    'Variable name to value, e.g. {"draft_ready": "{{ $json[\'approved\'] }}"}. '
+                    "Every name must be declared in the flow's variables. Values resolve "
+                    "against the LAST input item: a variable is one value for the run, and "
+                    "after a sort or a filter the last item is the one an author means. For "
+                    "per-item data use Set Fields instead."
+                ),
+            }
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        items = ctx.input_items()
+        # No items is not nothing to do: a Set Variable at the top of a flow
+        # initialises state, and it resolves against an empty item.
+        last = items[-1] if items else None
+        # One resolve for the whole object: `ctx.param` walks containers, so the
+        # `{{ }}` in every value has already run against that same last item.
+        assignments = ctx.param("assignments", item=last) or {}
+        if not isinstance(assignments, dict):
+            raise ValueError("'assignments' must resolve to an object of variable name -> value")
+        for name, value in assignments.items():
+            ctx.set_variable(str(name), value)
+        # The engine checks these against the flow's declared types before the
+        # workflow merges them, so a wrong type fails this step rather than
+        # poisoning the run's state for everything downstream.
+        return {"main": items}

@@ -4029,6 +4029,13 @@
           },
           "settings": {
             "$ref": "#/components/schemas/FlowSettings"
+          },
+          "variables": {
+            "items": {
+              "$ref": "#/components/schemas/VariableSpec"
+            },
+            "title": "Variables",
+            "type": "array"
           }
         },
         "required": [
@@ -11429,6 +11436,47 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "VariableSpec": {
+        "additionalProperties": false,
+        "description": "One run-scoped variable a flow declares (\u00a76.7 `$vars`).\n\nDeclared here rather than sprung into being by whoever writes first, so a\ntypo fails in the editor instead of resolving to `None` at 3am, and so the\neditor can offer the names before any of them has ever been written.\n\nThe type vocabulary is `ParamType`'s, deliberately \u2014 a flow author already\nknows those four words from every node's config, and `json` is the escape\nhatch for a list or an object.",
+        "properties": {
+          "default": {
+            "title": "Default"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "title": "Name",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "string",
+              "number",
+              "boolean",
+              "json"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "type"
+        ],
+        "title": "VariableSpec",
         "type": "object"
       },
       "VectorStoreOut": {

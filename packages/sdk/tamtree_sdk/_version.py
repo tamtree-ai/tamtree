@@ -124,4 +124,16 @@ from typing import Final
 # `ParamType` gains `"crew_reference"`, the Crew step's published-crew picker —
 # the same shape of widening as 1.4.0's `ToolSpec.kind += "curated"`, and
 # backward-compatible for the same reason: existing plugins never emit it.
-CONTRACTS_VERSION: Final = "1.13.0"
+# 1.14.0 (workflow-nodes Phase 6): additive — run-scoped workflow variables.
+# `FlowDefinition.variables: list[VariableSpec]` defaults to empty, so every
+# stored definition still loads and a flow declaring none behaves identically.
+# `ExecutionContext.variables()` and `.set_variable(name, value)` are new
+# Protocol members, on the same consumer side as 1.13.0's `run_tool`:
+# `ExecutionContext` is what the platform hands *to* a node, so plugins call it
+# rather than implement it, and both in-tree implementers (the engine's node
+# context and `FakeExecutionContext`) have them. A plugin that hand-rolled its
+# own context double instead of using `FakeExecutionContext` needs both methods
+# to satisfy `isinstance`; nothing else changes for `^1.x`. The expression scope
+# gains `$vars`, which widens what an author may write rather than what a plugin
+# must provide.
+CONTRACTS_VERSION: Final = "1.14.0"

@@ -137,6 +137,16 @@ export interface FlowSettings {
   error_flow_id?: string | null;
 }
 
+/** One run-scoped variable the flow declares (§6.7 `$vars`). The type words are
+ *  `ParamType`'s on purpose — the same four an author already knows from every
+ *  node's config, with `json` covering lists and objects. */
+export interface VariableSpec {
+  name: string;
+  type: 'string' | 'number' | 'boolean' | 'json';
+  default?: unknown;
+  description?: string | null;
+}
+
 export interface FlowDefinition {
   api_version: 'tamtree.dev/v1';
   flow_type: 'pipeline' | 'crew';
@@ -147,6 +157,8 @@ export interface FlowDefinition {
   pinned_data?: PinnedData;
   /** Optional — stored drafts may predate it (P9.2). */
   settings?: FlowSettings;
+  /** Optional — stored drafts may predate it (Phase 6). Absent means none. */
+  variables?: VariableSpec[];
 }
 
 export type RunStatus = 'idle' | 'running' | 'succeeded' | 'failed';

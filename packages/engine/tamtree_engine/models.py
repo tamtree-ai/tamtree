@@ -362,6 +362,12 @@ class StepResult(BaseModel):
     # workspace over an enabled budget — the workflow cancels at the next
     # step boundary instead of dispatching further activities.
     budget_exceeded: bool = False
+    # §6.7 `$vars` (D-V4): what this step wrote through `ctx.set_variable`,
+    # buffered during `execute()` and lifted here on success only — the
+    # workflow merges it into the run's variables. Same shape as the usage
+    # buffer it copies: the node records, the activity collects, the workflow
+    # consumes. Empty for every node that writes none, which is all but one.
+    variable_updates: dict[str, Any] = Field(default_factory=dict)
 
 
 class RunOutput(BaseModel):
@@ -380,6 +386,10 @@ class RunOutput(BaseModel):
 class NodeStepInput(BaseModel):
     run: RunInput
     node_id: str
+    # §6.7 `$vars`: the run's variables as of this dispatch. Travelling in the
+    # *input* is what makes a retry idempotent (D-V5) — a second attempt of
+    # `{{ $vars.n + 1 }}` resolves against the same snapshot as the first.
+    variables: dict[str, Any] = Field(default_factory=dict)
 
 
 class AsyncGuardrailInput(BaseModel):
@@ -647,6 +657,10 @@ class WorkflowPlan(BaseModel):
     # this field, so scheduling stays deterministic). Append-only, default False:
     # replayed histories without it take the prod path unchanged.
     dev_mode: bool = False
+    # §6.7 `$vars`: the flow's declared variables as name -> default, so the
+    # workflow seeds the run's state without a second load. A dict, not the
+    # specs: the workflow only ever needs the starting values.
+    variable_defaults: dict[str, Any] = Field(default_factory=dict)
 
     def should_run(self, node_id: str, results: Mapping[str, StepResult]) -> bool:
         """A node runs when any incoming data edge's source emitted items on

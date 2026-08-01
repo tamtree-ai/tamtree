@@ -362,6 +362,11 @@ class PipelineWorkflow:
         # Pinned upstream outputs arrive pre-completed (P3.4): their docs are
         # already persisted, so downstream nodes read them like any other.
         results: dict[str, StepResult] = {result.step_id: result for result in plan.precompleted}
+        # §6.7 `$vars` (D-V1): the run's variables live here, in workflow state,
+        # which Temporal already persists and replays. No table, no I/O, and no
+        # locking — `run` is a sequential `for` with an await per node (D-V2),
+        # so there is no concurrent write to race with.
+        variables: dict[str, Any] = dict(plan.variable_defaults)
         for node in plan.nodes:  # explicit, stored order — deterministic (§6.3)
             if not plan.should_run(node.id, results):
                 continue  # branch pruning from If/Switch port routing
@@ -492,7 +497,7 @@ class PipelineWorkflow:
             try:
                 results[node.id] = await workflow.execute_activity_method(
                     step_activity,
-                    NodeStepInput(run=inp, node_id=node.id),
+                    NodeStepInput(run=inp, node_id=node.id, variables=dict(variables)),
                     start_to_close_timeout=_node_step_timeout(node, plan.dev_mode),
                     heartbeat_timeout=_node_step_heartbeat(plan.dev_mode),
                     retry_policy=_node_step_retry(node, plan.dev_mode),
@@ -531,6 +536,10 @@ class PipelineWorkflow:
                     retry_policy=_HOUSEKEEPING_RETRY,
                 )
             else:
+                # §6.7 `$vars` (D-V4): a step's writes land only when it
+                # succeeded — the failure paths above jump straight past this,
+                # so a node that raised leaves no half-written state behind.
+                variables.update(results[node.id].variable_updates)
                 if node.role == "agent" and results[node.id].output_ref:
                     # P7.1 async guardrail tier (WS4): judge the agent step's
                     # output off the hot path, after it already persisted and

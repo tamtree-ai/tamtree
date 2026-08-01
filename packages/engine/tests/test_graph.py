@@ -15,7 +15,8 @@ from tamtree_engine import (
     partial_run_nodes,
     validate_flow,
 )
-from tamtree_sdk import FlowDefinition, Item, NodeManifest
+from tamtree_engine.graph import coerce_variable, coerce_variable_updates
+from tamtree_sdk import FlowDefinition, Item, NodeManifest, VariableSpec
 
 GRAPHS_DIR = Path(__file__).parent / "data" / "graphs"
 
@@ -348,3 +349,156 @@ def test_pipeline_gets_no_crew_rules() -> None:
         MANIFESTS,
         crew_lead_types=CREW_LEAD_TYPES,
     )
+
+
+# -- §6.7 workflow variables (Phase 6) ----------------------------------------
+
+VARIABLE_MANIFESTS = {
+    **MANIFESTS,
+    "tamtree.set_variable": _manifest(
+        name="tamtree.set_variable",
+        params=[{"name": "assignments", "label": "Set", "type": "json"}],
+    ),
+}
+
+
+def _variables_flow(
+    variables: list[dict[str, Any]], assignments: dict[str, Any] | None = None
+) -> FlowDefinition:
+    nodes: list[dict[str, Any]] = [{"id": "start", "type": "test.trigger", "position": (0.0, 0.0)}]
+    connections: list[dict[str, Any]] = []
+    order = ["start"]
+    if assignments is not None:
+        nodes.append(
+            {
+                "id": "write",
+                "type": "tamtree.set_variable",
+                "position": (200.0, 0.0),
+                "params": {"assignments": assignments},
+            }
+        )
+        connections.append({"from_node": "start", "to_node": "write"})
+        order.append("write")
+    return FlowDefinition.model_validate(
+        {
+            "flow_type": "pipeline",
+            "nodes": nodes,
+            "connections": connections,
+            "nodes_in_order": order,
+            "variables": variables,
+        }
+    )
+
+
+def test_a_declaration_is_identifier_shaped_by_the_model_itself() -> None:
+    # Enforced by `VariableSpec`, so a definition cannot reach `validate_flow`
+    # carrying a name the expression language could never address.
+    with pytest.raises(ValueError, match="String should match pattern"):
+        FlowDefinition.model_validate(
+            {
+                "flow_type": "pipeline",
+                "nodes": [],
+                "connections": [],
+                "nodes_in_order": [],
+                "variables": [{"name": "not a name", "type": "string"}],
+            }
+        )
+
+
+def test_duplicate_declarations_are_rejected() -> None:
+    flow = _variables_flow(
+        [
+            {"name": "flag", "type": "string"},
+            {"name": "flag", "type": "number"},
+        ]
+    )
+    with pytest.raises(FlowValidationError, match="declared twice"):
+        validate_flow(flow, VARIABLE_MANIFESTS)
+
+
+def test_a_default_must_match_its_declared_type() -> None:
+    flow = _variables_flow([{"name": "retries", "type": "number", "default": "lots"}])
+    with pytest.raises(FlowValidationError, match="declared as number"):
+        validate_flow(flow, VARIABLE_MANIFESTS)
+    # A boolean is not a number here, even though Python says a bool is an int.
+    flow = _variables_flow([{"name": "retries", "type": "number", "default": True}])
+    with pytest.raises(FlowValidationError, match="declared as number"):
+        validate_flow(flow, VARIABLE_MANIFESTS)
+    # No default at all is fine: it starts unset, which reads as None.
+    validate_flow(_variables_flow([{"name": "retries", "type": "number"}]), VARIABLE_MANIFESTS)
+
+
+def test_writing_an_undeclared_variable_is_rejected_at_save() -> None:
+    """D-V7: a typo fails in the editor, not at 3am in a production run."""
+    flow = _variables_flow(
+        [{"name": "draft_ready", "type": "string"}],
+        assignments={"draft_redy": "YES"},
+    )
+    with pytest.raises(FlowValidationError, match="not declared on this flow") as exc:
+        validate_flow(flow, VARIABLE_MANIFESTS)
+    issue = exc.value.issues[0]
+    assert issue.node_id == "write"  # anchored to the node the author must fix
+    assert "draft_ready" in issue.message  # and it names what *is* declared
+
+
+def test_writing_a_declared_variable_validates() -> None:
+    flow = _variables_flow(
+        [{"name": "draft_ready", "type": "string", "default": "NO"}],
+        assignments={"draft_ready": '{{ $json["approved"] }}'},
+    )
+    validate_flow(flow, VARIABLE_MANIFESTS)
+
+
+def test_a_flow_declaring_nothing_is_unaffected() -> None:
+    validate_flow(_variables_flow([]), VARIABLE_MANIFESTS)
+
+
+class TestCoerceVariable:
+    """The write-time type check (§6.7). Coercing, not merely checking:
+    values arrive from expressions over JSON, which is careless about which
+    side of the string boundary a number sits on."""
+
+    @pytest.mark.parametrize(
+        ("declared", "given", "expected"),
+        [
+            ("string", "text", "text"),
+            ("string", 42, "42"),
+            ("string", True, "true"),  # JSON's spelling, not Python's
+            ("string", {"a": 1}, '{"a": 1}'),  # re-readable, not a repr
+            ("number", 42, 42),
+            ("number", 4.5, 4.5),
+            ("number", "42", 42),
+            ("number", "4.5", 4.5),
+            ("boolean", True, True),
+            ("boolean", "true", True),
+            ("boolean", "FALSE", False),
+            ("json", {"a": [1]}, {"a": [1]}),
+            ("json", "anything", "anything"),
+            ("number", None, None),  # unset is legal for every type
+        ],
+    )
+    def test_coerces(self, declared: str, given: Any, expected: Any) -> None:
+        assert coerce_variable("v", declared, given) == expected
+
+    @pytest.mark.parametrize(
+        ("declared", "given"),
+        [
+            ("number", "abc"),  # not a zero, and not a silent pass
+            ("number", True),  # a flag in a counter is the confusion this catches
+            ("number", ["1"]),
+            ("boolean", "yes"),  # only the two JSON spellings
+            ("boolean", 1),  # truthiness never stands in for a boolean
+        ],
+    )
+    def test_refuses(self, declared: str, given: Any) -> None:
+        with pytest.raises(ValueError, match="declared as"):
+            coerce_variable("v", declared, given)
+
+    def test_updates_are_checked_against_the_declarations(self) -> None:
+        specs = [
+            VariableSpec(name="n", type="number"),
+            VariableSpec(name="label", type="string"),
+        ]
+        assert coerce_variable_updates(specs, {"n": "7", "label": 3}) == {"n": 7, "label": "3"}
+        with pytest.raises(ValueError, match="not declared on this flow"):
+            coerce_variable_updates(specs, {"ghost": 1})

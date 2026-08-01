@@ -56,6 +56,7 @@ import {
   crewLint,
   memberCapabilityLint,
   pipelineLint,
+  variableLint,
   CREW_LEAD_TYPES,
   type FlowLintIssue,
 } from './flow-lint';
@@ -676,6 +677,15 @@ function FlowCanvasInner({
     ];
   }, [definition.flow_type, lintNodes]);
 
+  /* §6.7 variables: a read of something undeclared, and a declared variable
+     nothing ever sets. Both warnings — the engine blocks the undeclared *write*
+     at save, but a read has a defined runtime meaning (nothing) and blocking on
+     it would make a flow unsaveable half way through renaming a variable. */
+  const variableIssues = useMemo(
+    () => variableLint(definition.variables, lintNodes),
+    [definition.variables, lintNodes],
+  );
+
   /* A pipeline step whose `agent_id` is no longer published (Phase 2 task 2.3).
      Warning severity — the run fails on it, but blocking Publish would strand
      the rest of the draft behind an agent the author may not own. Same
@@ -778,8 +788,17 @@ function FlowCanvasInner({
       ...crewRefIssues,
       ...crewLeadIssues,
       ...memberIssues,
+      ...variableIssues,
     ],
-    [topologyIssues, agentRefIssues, agentToolIssues, crewRefIssues, crewLeadIssues, memberIssues],
+    [
+      topologyIssues,
+      agentRefIssues,
+      agentToolIssues,
+      crewRefIssues,
+      crewLeadIssues,
+      memberIssues,
+      variableIssues,
+    ],
   );
 
   /* First issue wins per node: topology errors are prepended, so a lead with a

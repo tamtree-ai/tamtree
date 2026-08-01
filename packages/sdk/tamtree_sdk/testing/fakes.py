@@ -173,6 +173,8 @@ class FakeExecutionContext:
         egress_block_private: bool = False,
         egress_allowlist: list[str] | None = None,
         variables: dict[str, Any] | None = None,
+        chunks: dict[str, list[dict[str, Any]]] | None = None,
+        detectors: dict[str, dict[str, Any]] | None = None,
     ) -> None:
         self.run_id = run_id
         self.node_id = node_id
@@ -192,6 +194,11 @@ class FakeExecutionContext:
         self._skills = skills or {}  # skill_version_id -> stored version row
         self._tool_runtime = tool_runtime
         self.tool_calls: list[tuple[ToolSpec, dict[str, Any]]] = []  # what `run_tool` accepted
+        # P6.2 / WS4: kb_id -> ranked chunks, and detector name -> its verdict.
+        self._chunks = chunks or {}
+        self._detectors = detectors or {}
+        self.searches: list[dict[str, Any]] = []  # what `knowledge_search` was asked for
+        self.checks: list[dict[str, Any]] = []  # what `check` was asked for
         self._binaries: dict[str, bytes] = {}
         self.assets = FakeAssetStore(
             workspace_id=workspace_id, run_id=run_id, binaries=self._binaries
@@ -296,6 +303,61 @@ class FakeExecutionContext:
         is the store's, not the caller's — so a caller that fails to re-order
         by its own id list fails here too."""
         return [dict(self._skills[sid]) for sid in sorted(self._skills) if sid in skill_version_ids]
+
+    async def knowledge_search(
+        self,
+        kb_id: str,
+        query: str,
+        *,
+        k: int | None = None,
+        mode: str | None = None,
+        min_score: float | None = None,
+        filters: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        """P6.2: the seeded chunks for `kb_id`, truncated to `k` and floored by
+        `min_score` so a node's own clamping is exercised. An unknown KB raises,
+        like the real retriever; a known KB with no hits is an empty list."""
+        if kb_id not in self._chunks:
+            raise KeyError(f"knowledge base {kb_id!r} not found")
+        self.searches.append(
+            {
+                "kb_id": kb_id,
+                "query": query,
+                "k": k,
+                "mode": mode,
+                "min_score": min_score,
+                "filters": filters,
+            }
+        )
+        hits = [dict(chunk) for chunk in self._chunks[kb_id]]
+        if min_score is not None:
+            hits = [chunk for chunk in hits if float(chunk.get("score", 0.0)) >= min_score]
+        return hits[:k] if k is not None else hits
+
+    async def check(
+        self,
+        detector: str,
+        text: str,
+        *,
+        direction: str = "out",
+        config: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """WS4: the seeded verdict for `detector`, filled out to the full dict
+        shape. An unregistered name raises — that is an authoring mistake, and
+        a node that silently tolerated it would ship a check that never runs."""
+        if detector not in self._detectors:
+            raise ValueError(
+                f"unknown detector {detector!r}; registered: {sorted(self._detectors) or 'none'}"
+            )
+        self.checks.append({"detector": detector, "text": text, "direction": direction})
+        verdict = dict(self._detectors[detector])
+        return {
+            "action": verdict.get("action", "allow"),
+            "detail": verdict.get("detail"),
+            "redacted_text": verdict.get("redacted_text"),
+            "confidence": float(verdict.get("confidence", 1.0)),
+            "detector_error": bool(verdict.get("detector_error", False)),
+        }
 
     async def run_tool(self, tool: ToolSpec, input: dict[str, Any]) -> ToolResult:
         """§17.6 through a `tool_runtime` handed in at construction. Refuses a

@@ -136,4 +136,17 @@ from typing import Final
 # to satisfy `isinstance`; nothing else changes for `^1.x`. The expression scope
 # gains `$vars`, which widens what an author may write rather than what a plugin
 # must provide.
-CONTRACTS_VERSION: Final = "1.14.0"
+# 1.15.0 (workflow-nodes Phase 3): additive — the trust and knowledge layers
+# become reachable from a pipeline, not only from a crew.
+# `ExecutionContext.knowledge_search(kb_id, query, ...)` returns ranked chunks
+# as plain dicts, and `ExecutionContext.check(detector, text, ...)` runs one
+# registered guardrail detector and returns its verdict as a plain dict. Both
+# sit on the same consumer side as 1.14.0's `variables()`: `ExecutionContext` is
+# what the platform hands *to* a node, so plugins call these rather than
+# implement them, and both in-tree implementers (the engine's node context and
+# `FakeExecutionContext`) have them. A plugin that hand-rolled its own context
+# double instead of using `FakeExecutionContext` needs both methods to satisfy
+# `isinstance`; nothing else changes for `^1.x`. Neither is reachable unless the
+# worker was booted with a retriever / with detectors installed, so a
+# zero-extension kernel is unaffected (I4).
+CONTRACTS_VERSION: Final = "1.15.0"

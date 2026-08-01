@@ -6,6 +6,7 @@ from typing import Any
 
 from tamtree_nodes import (
     UTILITY_NODES,
+    CrewNode,
     FilterNode,
     IfNode,
     ManualTriggerNode,
@@ -165,3 +166,14 @@ def test_every_utility_node_declares_a_valid_manifest() -> None:
     }
     for node in UTILITY_NODES:
         assert node.name == node.manifest.name  # registry registers by this attr
+
+
+def test_crew_node_takes_a_crew_reference_under_the_same_param_key() -> None:
+    """Phase 4.1: the Crew step gets a picker instead of paste-a-UUID. The
+    *control* changes and nothing else — same param name, still required, still
+    a flow-id string on the wire — so every stored definition, golden, template
+    and the crew-side "run this crew as a step" shortcut keep working."""
+    [param] = CrewNode.manifest.params
+    assert param.name == "crew_flow_id"
+    assert param.type == "crew_reference"
+    assert param.required is True

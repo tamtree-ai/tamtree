@@ -448,6 +448,7 @@
             "code",
             "credential",
             "agent_reference",
+            "crew_reference",
             "notice",
             "collection"
           ],

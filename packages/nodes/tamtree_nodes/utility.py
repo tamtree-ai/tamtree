@@ -427,9 +427,15 @@ class CrewNode:
             {
                 "name": "crew_flow_id",
                 "label": "Crew",
-                "type": "string",
+                # Same key, same stored value (the flow id string) — only the
+                # control changes, so every stored definition, golden, template
+                # and the crew-side "run this crew as a step" shortcut keep
+                # working untouched.
+                "type": "crew_reference",
                 "required": True,
-                "description": "The published crew flow to run at this step.",
+                "description": (
+                    "The published crew to run at this step — publish a crew to see it here."
+                ),
             }
         ],
     )

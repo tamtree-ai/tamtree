@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   agentReferenceLint,
+  agentToolLint,
   blockingLint,
   CREW_LINT_COPY,
   crewLint,
@@ -156,6 +157,59 @@ describe('agentReferenceLint (a pipeline step pointing at an unpublished agent)'
 
   it('a crew gets no pipeline rules — the member lint owns dangling agents there', () => {
     expect(agentReferenceLint('crew', [step('a', 'gone')], [])).toEqual([]);
+  });
+});
+
+describe('agentToolLint (a pipeline step whose agent needs approval)', () => {
+  const step = (id: string, agentId?: unknown): LintNode => ({
+    id,
+    type: 'tamtree.agent_step',
+    kind: 'ai_root',
+    ...(agentId === undefined ? {} : { params: { agent_id: agentId } }),
+  });
+
+  it('is clean when the agent only carries read-only tools', () => {
+    expect(agentToolLint('pipeline', [step('a', 'ag-read')], ['ag-write'])).toEqual([]);
+  });
+
+  it('warns — never blocks Publish — when the agent carries a side-effecting tool', () => {
+    // Warning even though the run is fatal: `side_effecting` lives on the tool
+    // catalog, so a tool that starts needing approval tomorrow must not
+    // retroactively block a draft that was legal when it was written.
+    const issues = agentToolLint('pipeline', [ACTION('s'), step('a', 'ag-write')], ['ag-write']);
+    expect(issues).toEqual([
+      { nodeId: 'a', message: PIPELINE_LINT_COPY.agentSideEffectingTools, severity: 'warning' },
+    ]);
+    expect(blockingLint(issues)).toEqual([]);
+  });
+
+  it('compares ids case-insensitively, like the resolver', () => {
+    expect(agentToolLint('pipeline', [step('a', 'AG-WRITE')], ['ag-write'])).toHaveLength(1);
+  });
+
+  it('says nothing until the catalog has loaded', () => {
+    expect(agentToolLint('pipeline', [step('a', 'ag-write')], null)).toEqual([]);
+    expect(agentToolLint('pipeline', [step('a', 'ag-write')], undefined)).toEqual([]);
+    // A loaded catalog with nothing flagged is silent for a different reason.
+    expect(agentToolLint('pipeline', [step('a', 'ag-write')], [])).toEqual([]);
+  });
+
+  it('leaves an unset agent alone', () => {
+    expect(agentToolLint('pipeline', [step('a'), step('b', ''), step('c', null)], [])).toEqual([]);
+  });
+
+  it('a node with an unknown manifest is left to the server', () => {
+    const mystery: LintNode = {
+      id: 'mystery',
+      type: 'x.y',
+      kind: undefined,
+      params: { agent_id: 'ag-write' },
+    };
+    expect(agentToolLint('pipeline', [mystery], ['ag-write'])).toEqual([]);
+  });
+
+  it('a crew is out of scope — its tools park on approval rather than refuse', () => {
+    expect(agentToolLint('crew', [step('a', 'ag-write')], ['ag-write'])).toEqual([]);
   });
 });
 

@@ -50,6 +50,9 @@ export const PIPELINE_LINT_COPY = {
   leadInPipeline:
     'a crew lead Agent only runs inside a crew — use Agent step or Crew step here',
   agentUnpublished: 'this step points at an agent that is no longer published',
+  agentSideEffectingTools:
+    "this agent has tools that need approval — those tools won't run in a pipeline" +
+    ' step; use a Crew for approval-gated work',
 } as const;
 
 /** The node types that count as a crew lead. The editor only ever handles the
@@ -159,6 +162,54 @@ export function agentReferenceLint(
       issues.push({
         nodeId: node.id,
         message: PIPELINE_LINT_COPY.agentUnpublished,
+        severity: 'warning',
+      });
+    }
+  }
+  return issues;
+}
+
+/**
+ * A pipeline step pointing at an agent that carries a side-effecting tool
+ * (Phase 3 task 3.3). Nothing may reach the §6.8 approval gate from a pipeline
+ * step, which has no seam to park on, so the node refuses the whole step at run
+ * time rather than running the agent with a capability quietly missing. Better
+ * to say so on the canvas.
+ *
+ * **Warning severity, deliberately** — even though the run is fatal, which is
+ * the opposite of how `memberCapabilityLint` weighs its own fatal reference.
+ * The reason is drift: `side_effecting` lives on the tool catalog, not on the
+ * flow, so a tool that starts needing approval tomorrow would retroactively
+ * block Publish on a draft that was legal when it was written. The runtime
+ * refusal is authoritative and unavoidable; this is the early warning.
+ *
+ * Keyed on the `agent_id` param rather than the node type, like
+ * `agentReferenceLint` and the server's `_AGENT_ID_REFS` — a future
+ * agent-carrying step is covered with no list to maintain. `agentIds === null`
+ * (catalog not loaded) lints nothing, so a first render never false-flags.
+ */
+export function agentToolLint(
+  flowType: FlowDefinition['flow_type'],
+  nodes: LintNode[],
+  agentsWithSideEffectingTools: readonly string[] | null | undefined,
+): FlowLintIssue[] {
+  if (
+    flowType !== 'pipeline' ||
+    agentsWithSideEffectingTools === null ||
+    agentsWithSideEffectingTools === undefined
+  ) {
+    return [];
+  }
+  const flagged = lowered(agentsWithSideEffectingTools);
+  const issues: FlowLintIssue[] = [];
+  for (const node of nodes) {
+    if (node.kind === undefined) continue; // unknown manifest — server's issue
+    const agentId = node.params?.agent_id;
+    if (typeof agentId !== 'string' || !agentId.trim()) continue;
+    if (flagged.has(agentId.toLowerCase())) {
+      issues.push({
+        nodeId: node.id,
+        message: PIPELINE_LINT_COPY.agentSideEffectingTools,
         severity: 'warning',
       });
     }

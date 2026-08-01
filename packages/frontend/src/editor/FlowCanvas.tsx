@@ -50,6 +50,7 @@ import {
 } from './convert';
 import {
   agentReferenceLint,
+  agentToolLint,
   crewLint,
   memberCapabilityLint,
   pipelineLint,
@@ -514,6 +515,25 @@ function FlowCanvasInner({
     [definition.flow_type, lintNodes, agentCatalog.data],
   );
 
+  /* Phase 3 task 3.3: a pipeline step whose agent carries a side-effecting tool.
+     Those tools cannot run here — a pipeline step has no §6.8 approval seam — so
+     the node refuses the whole step at run time. Warning, not error: the
+     `side_effecting` flag lives on the tool catalog, so a tool that starts
+     needing approval tomorrow must not retroactively block Publish on a draft
+     that was legal when it was written. Same `['agents']` entry again — the
+     resolved tool summaries ride along with the agent list (D-AI4). */
+  const agentToolIssues = useMemo(
+    () =>
+      agentToolLint(
+        definition.flow_type,
+        lintNodes,
+        agentCatalog.data?.items
+          .filter((agent) => agent.tools.some((tool) => tool.side_effecting))
+          .map((agent) => agent.id) ?? null,
+      ),
+    [definition.flow_type, lintNodes, agentCatalog.data],
+  );
+
   /* CW-MC 1.4: warning-severity lint for member `tool_ids`/`skills` that name a
      deleted catalog row. Anchored to the lead (members are its params, IC1) and
      never blocking — the run skips an unknown id rather than failing, so a
@@ -544,8 +564,8 @@ function FlowCanvasInner({
   ]);
 
   const lintIssues = useMemo(
-    () => [...topologyIssues, ...agentRefIssues, ...memberIssues],
-    [topologyIssues, agentRefIssues, memberIssues],
+    () => [...topologyIssues, ...agentRefIssues, ...agentToolIssues, ...memberIssues],
+    [topologyIssues, agentRefIssues, agentToolIssues, memberIssues],
   );
 
   /* First issue wins per node: topology errors are prepended, so a lead with a

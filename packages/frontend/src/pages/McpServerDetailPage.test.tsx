@@ -232,6 +232,23 @@ describe('McpServerDetailPage', () => {
     mount();
     expect(await screen.findByText('1 tool changed and need your review.')).toBeTruthy();
     expect(screen.getByText(/Agents can.t use them until an admin re-approves the server\./)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Approve changes' })).toBeTruthy();
+  });
+
+  it('still surfaces the notice and Approve changes when a tool needs review but the server itself reads healthy', async () => {
+    // `mcp_sync.py` keeps `server.status` and each tool's `review_status` in
+    // lockstep on every real sync — but nothing at the data layer enforces
+    // that, and seed/fixture data can (and does, via
+    // scripts/seed_agent_ui_scale.py) produce a server that reads "healthy"
+    // with a tool still pending review. The action to resolve it must stay
+    // reachable regardless of which signal is stale.
+    stubApi({
+      serverData: server({ status: 'healthy', tool_count: 1 }),
+      tools: [tool({ id: 't-drift', name: 'delete_record', review_status: 'pending_review' })],
+    });
+    mount();
+    expect(await screen.findByText('1 tool changed and need your review.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Approve changes' })).toBeTruthy();
   });
 
   it('marks a tool read-only from its expanded row via PATCH', async () => {

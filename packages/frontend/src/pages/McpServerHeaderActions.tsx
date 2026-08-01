@@ -1,11 +1,12 @@
 /**
  * McpServerDetailPage's hero actions (P-TOOLS.4, implementation-plan.md
- * §3.2): Sync (ghost) + Approve changes (soft, only while pending review) +
- * an overflow Menu holding the one destructive action, Disconnect —
- * mirroring `AgentHeaderActions`' usage-aware confirm (`AgentHeaderActions.
- * tsx`): a used server requires typing its name, and confirm stays disabled
- * until the usage query settles so a used server can't slip through the
- * simple-confirm path on a slow connection.
+ * §3.2): Sync (ghost) + Approve changes (soft, shown whenever there's
+ * something to approve — see `needsReviewCount` below) + an overflow Menu
+ * holding the one destructive action, Disconnect — mirroring
+ * `AgentHeaderActions`' usage-aware confirm (`AgentHeaderActions.tsx`): a
+ * used server requires typing its name, and confirm stays disabled until the
+ * usage query settles so a used server can't slip through the simple-confirm
+ * path on a slow connection.
  */
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -29,9 +30,21 @@ export interface McpServerHeaderActionsProps {
   server: McpServer;
   usage: McpServerUsageAgent[];
   usageLoading: boolean;
+  /** Count of tools with `review_status !== 'approved'`, from the page's own
+   *  tools fetch — the authoritative signal. `server.status` normally tracks
+   *  it (`mcp_sync.py` flips both together), but nothing enforces that
+   *  coupling at the data layer, so the action stays reachable even if a
+   *  server ends up with pending-review tools while its own status reads
+   *  something else (seed data can already produce this). */
+  needsReviewCount: number;
 }
 
-export function McpServerHeaderActions({ server, usage, usageLoading }: McpServerHeaderActionsProps) {
+export function McpServerHeaderActions({
+  server,
+  usage,
+  usageLoading,
+  needsReviewCount,
+}: McpServerHeaderActionsProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -83,7 +96,7 @@ export function McpServerHeaderActions({ server, usage, usageLoading }: McpServe
       >
         {sync.isPending ? 'Syncing…' : 'Sync'}
       </Button>
-      {server.status === 'pending_review' && (
+      {(server.status === 'pending_review' || needsReviewCount > 0) && (
         <Button
           variant="soft"
           onClick={() => approve.mutate()}

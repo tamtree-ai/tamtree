@@ -251,10 +251,17 @@ export function McpServerDetailPage() {
             </span>
           }
           lede={<DescriptionLede value={descriptionValue} onChange={setDraft} />}
-          actions={<McpServerHeaderActions server={server} usage={usage} usageLoading={usageQuery.isLoading} />}
+          actions={
+            <McpServerHeaderActions
+              server={server}
+              usage={usage}
+              usageLoading={usageQuery.isLoading}
+              needsReviewCount={changedCount}
+            />
+          }
         />
 
-        {server.status === 'pending_review' && (
+        {(server.status === 'pending_review' || changedCount > 0) && (
           <Notice
             tone="warning"
             title={

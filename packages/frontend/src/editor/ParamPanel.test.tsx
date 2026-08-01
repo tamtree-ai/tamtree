@@ -27,6 +27,9 @@ interface PanelOptions {
   health?: TriggerHealth;
   /** Override the manifest `name` (e.g. `tamtree.code` for the CN2 rows editor). */
   name?: string;
+  /** P2.2: what `/api/knowledge-bases` returns for the `listKnowledgeBases`
+   *  registry entry — `'error'` makes the call fail instead. */
+  knowledgeBases?: { id: string; name: string }[] | 'error';
 }
 
 function panel(
@@ -73,6 +76,12 @@ function panel(
         return json({ items: options.credentialTypes ?? [] });
       }
       if (url.endsWith('/api/credentials')) return json({ items: options.credentials ?? [] });
+      if (url.endsWith('/api/knowledge-bases')) {
+        if (options.knowledgeBases === 'error') {
+          return Promise.resolve(new Response('nope', { status: 500 }));
+        }
+        return json({ items: options.knowledgeBases ?? [] });
+      }
       return json({ items: [] });
     }),
   );
@@ -528,5 +537,100 @@ describe('trigger activity (P12.2 TR10e)', () => {
     panel([FIELDS.string], {}, [], { health: health({ filtered_count: 7 }) });
     expect(screen.getByText('Filtered out')).toBeTruthy();
     expect(screen.getByText('7')).toBeTruthy();
+  });
+});
+
+describe('knowledge search inspector (P2.2)', () => {
+  // The real manifest's shape, trimmed to the fields this task is about: the
+  // KB picker that the frontend registry now feeds, and the alpha slider the
+  // manifest already hides outside hybrid mode.
+  const KB_FIELD: ParamField = {
+    name: 'kb_id',
+    label: 'Knowledge base',
+    type: 'options',
+    required: true,
+    load_options_method: 'listKnowledgeBases',
+  };
+  const ALPHA_FIELD: ParamField = {
+    name: 'alpha',
+    label: 'Keywords ↔ Meaning',
+    type: 'number',
+    default: null,
+    display_options: { show: { mode: ['hybrid'] } },
+    description: '0 leans on keywords, 1 on meaning.',
+  };
+  const MODE_FIELD: ParamField = {
+    name: 'mode',
+    label: 'Search mode',
+    type: 'options',
+    default: 'kb_default',
+    options: [
+      { value: 'kb_default', label: "Use the knowledge base's setting" },
+      { value: 'hybrid', label: 'Hybrid (meaning + keywords)' },
+    ],
+  };
+  const RAG = { name: 'tamtree.knowledge_search' as const };
+
+  it('fills the knowledge-base picker from the load-options registry', async () => {
+    panel([KB_FIELD], {}, [], {
+      ...RAG,
+      knowledgeBases: [{ id: 'kb-1', name: 'Support docs' }],
+    });
+    // The placeholder is the observable proof the loader resolved: Radix keeps
+    // the items themselves in a portal that only exists once the select opens.
+    expect(await screen.findByText('Choose knowledge base')).toBeInTheDocument();
+  });
+
+  it('offers a retry when the knowledge-base lookup fails', async () => {
+    panel([KB_FIELD], {}, [], { ...RAG, knowledgeBases: 'error' });
+    // Distinct from an empty result on purpose — "no knowledge bases yet" and
+    // "the request failed" call for different reactions.
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /couldn’t load knowledge base choices/i,
+    );
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  });
+
+  it('leaves an unregistered method on its original loading placeholder', () => {
+    // G9 reverted a change that stopped this reading "Loading choices…", and
+    // registering a *different* method must not undo that revert.
+    panel([{ ...KB_FIELD, load_options_method: 'listSomethingElse' }], {}, [], RAG);
+    expect(screen.getByText(/loading choices/i)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('renders alpha as the Keywords ↔ Meaning slider in hybrid mode', () => {
+    panel([MODE_FIELD, ALPHA_FIELD], { mode: 'hybrid' }, [], RAG);
+    expect(screen.getByLabelText('Keywords to Meaning')).toBeInTheDocument();
+    // Unset means "use the KB's own balance", which is a different statement
+    // from 50% and has to read as one.
+    expect(screen.getByText('Knowledge base default')).toBeInTheDocument();
+  });
+
+  it('hides alpha outside hybrid mode, from the manifest alone', () => {
+    panel([MODE_FIELD, ALPHA_FIELD], { mode: 'kb_default' }, [], RAG);
+    expect(screen.queryByRole('slider')).toBeNull();
+  });
+
+  it('reports a moved slider as a live edit and commits once on release', () => {
+    const { onChange } = panel([MODE_FIELD, ALPHA_FIELD], { mode: 'hybrid' }, [], RAG);
+    // The label sits on Radix's root; the thumb is what takes the keystroke.
+    fireEvent.keyDown(screen.getByRole('slider'), { key: 'ArrowRight' });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    const [name, value] = onChange.mock.calls[0] as [string, number];
+    expect(name).toBe('alpha');
+    expect(value).toBeGreaterThan(0.5);
+  });
+
+  it('offers a way back to the knowledge base default once alpha is set', () => {
+    const { onChange } = panel([MODE_FIELD, ALPHA_FIELD], { mode: 'hybrid', alpha: 0.8 }, [], RAG);
+    expect(screen.getByText('80% meaning')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /knowledge base’s balance/i }));
+    expect(onChange).toHaveBeenCalledWith('alpha', null);
+  });
+
+  it('leaves alpha as a plain number box on any other node', () => {
+    panel([MODE_FIELD, ALPHA_FIELD], { mode: 'hybrid' }, [], { name: 'tamtree.demo' });
+    expect(screen.queryByRole('slider')).toBeNull();
   });
 });

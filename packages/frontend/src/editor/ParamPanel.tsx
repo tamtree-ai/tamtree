@@ -23,6 +23,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../components/ui/select';
+import { Slider } from '../components/ui/slider';
 import { Switch } from '../components/ui/switch';
 import { cn } from '../lib/utils';
 import { CodeEditor, type CodeLanguage } from './CodeEditor';
@@ -737,6 +738,74 @@ function ModelPickerRow({
   );
 }
 
+/** P2.2 (D-K1): the RAG node's `alpha` renders as the "Keywords ↔ Meaning"
+ *  slider the playground and the KB's own retrieval card already use, rather
+ *  than as the bare number box its `number` type would otherwise get.
+ *
+ *  A number between 0 and 1 is exactly the value nobody can guess the effect of
+ *  by typing — the slider makes the two ends of the scale legible, which is the
+ *  whole of BC's plain-language rule applied to one field. The manifest already
+ *  labels it and already hides it outside hybrid mode
+ *  (`display_options.show.mode`), so this row supplies presentation only.
+ *
+ *  `null` is a real value here and not merely "unset": it means *use the
+ *  knowledge base's own balance*, so the row keeps a way back to it once the
+ *  slider has been moved. */
+function AlphaSliderRow({
+  field,
+  value,
+  onInput,
+  onCommit,
+}: {
+  field: ParamField;
+  value: unknown;
+  onInput: (value: unknown) => void;
+  onCommit: () => void;
+}) {
+  const alpha = typeof value === 'number' ? value : null;
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center justify-between gap-2">
+        <Label>{field.label}</Label>
+        {alpha !== null && (
+          <button
+            type="button"
+            onClick={() => {
+              onInput(null);
+              onCommit();
+            }}
+            className="text-[11px] font-semibold text-brand hover:underline"
+          >
+            Use the knowledge base&rsquo;s balance
+          </button>
+        )}
+      </div>
+      <Slider
+        aria-label="Keywords to Meaning"
+        min={0}
+        max={1}
+        step={0.05}
+        value={[alpha ?? 0.5]}
+        onValueChange={([next]) => onInput(next)}
+        // A drag is one edit, not forty: the intermediate values update the
+        // draft live and the release records the single history entry, which is
+        // the same bargain the text fields strike on blur (P10.22).
+        onValueCommit={onCommit}
+      />
+      <div className="flex justify-between text-[11px] text-ink-3">
+        <span>Keywords</span>
+        <span>
+          {alpha === null
+            ? 'Knowledge base default'
+            : `${Math.round(alpha * 100)}% meaning`}
+        </span>
+        <span>Meaning</span>
+      </div>
+      {field.description && <p className="text-[12px] text-ink-3">{field.description}</p>}
+    </div>
+  );
+}
+
 /** Per-string-field ƒx toggle (P10.20) — flips the pill view to a raw
  *  expression editor. Render-mode only; never persisted. */
 function FxToggle({ pressed, onToggle }: { pressed: boolean; onToggle: () => void }) {
@@ -992,6 +1061,12 @@ export function ParamPanel({
   const isLoadAsset = manifest.name === 'tamtree.load_asset';
   // CN2: the Code node's `input_data` collection renders as key/value rows.
   const isCodeNode = manifest.name === 'tamtree.code';
+  // P2.2: the RAG node's `alpha` renders as the shared Keywords ↔ Meaning
+  // slider. Keyed on the node as well as the field name because `alpha` is a
+  // common enough parameter name that a future node could mean something else
+  // by it; widening this to the next node that means the same thing is one
+  // membership test.
+  const isKnowledgeSearch = manifest.name === 'tamtree.knowledge_search';
   const visible = manifest.params
     .filter((field) => isFieldVisible(field, values))
     .filter((field) => !(hasModelTier && field.name === 'model_tier'));
@@ -1060,6 +1135,14 @@ export function ParamPanel({
                 tierValue={values.model_tier ?? ''}
                 hasTier={hasModelTier}
                 onChange={onChange}
+              />
+            ) : isKnowledgeSearch && field.name === 'alpha' ? (
+              <AlphaSliderRow
+                key={`${instance.id}:${field.name}`}
+                field={field}
+                value={values.alpha ?? field.default ?? null}
+                onInput={(value) => (onInput ?? onChange)('alpha', value)}
+                onCommit={() => onCommit?.()}
               />
             ) : isLoadAsset && field.name === 'asset_id' ? (
               <AssetPickerRow

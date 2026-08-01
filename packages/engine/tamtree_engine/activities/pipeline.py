@@ -206,6 +206,36 @@ def _wait_seconds(node: NodeInstance) -> float:
         ) from error
 
 
+def _wait_until(node: NodeInstance) -> str:
+    """The Wait node's target moment as a UTC ISO-8601 string, or "" for a
+    duration wait.
+
+    Parsed here rather than in the workflow because a bad timestamp is a
+    configuration error the author must see once, non-retryably — and because
+    workflow code cannot be trusted with `fromisoformat`'s locale-free but
+    version-sensitive edges."""
+    if node.params.get("mode") != "until":
+        return ""
+    raw = node.params.get("until", "")
+    text = str(raw).strip()
+    if not text:
+        raise ApplicationError(
+            f"wait node {node.id!r} is set to wait until a moment but has no 'until' param",
+            non_retryable=True,
+        )
+    try:
+        target = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError as error:
+        raise ApplicationError(
+            f"wait node {node.id!r} has an unreadable 'until' param: {raw!r} "
+            "(expected an ISO-8601 moment, e.g. 2026-08-01T09:00:00Z)",
+            non_retryable=True,
+        ) from error
+    if target.tzinfo is None:
+        target = target.replace(tzinfo=UTC)  # a naive moment is read as UTC
+    return target.astimezone(UTC).isoformat()
+
+
 def _poll_batches(items: list[dict[str, Any]], fire_mode: str) -> list[list[dict[str, Any]]]:
     """Split a fire's new items into per-run batches (P12.1 TR1): one batch of
     all items in `batch` mode; one item per run in `per_item`, capped at
@@ -655,6 +685,7 @@ class PipelineActivities:
             type=node.type,
             role=role,
             wait_seconds=_wait_seconds(node) if node.type in WAIT_NODE_TYPES else 0.0,
+            wait_until=_wait_until(node) if node.type in WAIT_NODE_TYPES else "",
             timeout_s=node.settings.timeout_s,
             retry_on_fail=node.settings.retry_on_fail,
             max_retries=node.settings.max_retries,

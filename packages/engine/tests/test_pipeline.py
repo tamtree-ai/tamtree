@@ -4,6 +4,7 @@ retry_on_fail); Wait node advances via time-skipping; a >2 MB item payload
 flows through refs without workflow failure."""
 
 from collections.abc import AsyncIterator
+from datetime import timedelta
 from typing import Any, ClassVar
 
 import pytest
@@ -18,9 +19,11 @@ from tamtree_engine import (
     RuntimeContext,
     step_output_key,
 )
+from tamtree_engine.activities.pipeline import _wait_until
 from tamtree_engine.models import EmitOutputInput, FinalizeRunInput
 from tamtree_engine.temporal import _WORKFLOW_RUNNER, create_worker
 from tamtree_sdk import ExecutionContext, FlowDefinition, Item, NodeManifest, PluginRegistry
+from tamtree_sdk.flowdef import NodeInstance
 from tamtree_sdk.groups import GROUP_NODES
 from temporalio.client import Client, WorkflowFailureError
 from temporalio.contrib.pydantic import pydantic_data_converter
@@ -100,7 +103,16 @@ class WaitNode:
 
     manifest: ClassVar[NodeManifest] = _manifest(
         name="tamtree.wait",
-        params=[{"name": "seconds", "label": "Seconds", "type": "number"}],
+        params=[
+            {
+                "name": "mode",
+                "label": "Wait",
+                "type": "options",
+                "options": [{"value": "duration", "label": "For a duration"}],
+            },
+            {"name": "seconds", "label": "Seconds", "type": "number"},
+            {"name": "until", "label": "Until", "type": "string"},
+        ],
     )
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
@@ -396,6 +408,106 @@ async def test_wait_node_is_durable_timer_and_passes_items_through(client: Clien
     assert result.status == "succeeded"
     (item,) = CaptureNode.received["capture"]
     assert item.json_ == {"value": "later"}
+
+
+def _wait_until_flow(until: Any, node_id: str = "pause") -> FlowDefinition:
+    return _flow(
+        nodes=[
+            {"id": "emit", "type": "test.emit", "params": {"value": "later"}},
+            {"id": node_id, "type": "tamtree.wait", "params": {"mode": "until", "until": until}},
+            {"id": "capture", "type": "test.capture"},
+        ],
+        connections=[
+            {"from_node": "emit", "to_node": node_id},
+            {"from_node": node_id, "to_node": "capture"},
+        ],
+        order=["emit", node_id, "capture"],
+    )
+
+
+async def _timer_delays(handle: Any) -> list[timedelta]:
+    """Every durable timer this run started, read off its own history.
+
+    The shared time-skipping server advances its clock on its own between
+    tests, so history — not the clock — is what says whether the workflow
+    actually slept."""
+    return [
+        event.timer_started_event_attributes.start_to_fire_timeout.ToTimedelta()
+        async for event in handle.fetch_history_events()
+        if event.HasField("timer_started_event_attributes")
+    ]
+
+
+async def test_wait_until_sleeps_to_the_target_moment(
+    client: Client, env: WorkflowEnvironment
+) -> None:
+    """§6.6's second Wait shape: the timer runs to a moment, not for a length."""
+    target = await env.get_current_time() + timedelta(days=30)
+    ctx, _ = _runtime(_wait_until_flow(target.isoformat().replace("+00:00", "Z")))
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        handle = await client.start_workflow(
+            PipelineWorkflow.run,
+            _run_input("run-wait-until"),
+            id="wf-run-wait-until",
+            task_queue=TQ_DEFAULT,
+        )
+        result = await handle.result()  # the month-long timer is skipped instantly
+    assert result.status == "succeeded"
+    # One durable timer, sized from when the Wait was reached to the target —
+    # never longer than the 30 days that separate them.
+    (delay,) = await _timer_delays(handle)
+    assert timedelta(days=29) < delay <= timedelta(days=30)
+    (item,) = CaptureNode.received["capture"]
+    assert item.json_ == {"value": "later"}
+
+
+async def test_wait_until_a_past_moment_does_not_sleep(
+    client: Client, env: WorkflowEnvironment
+) -> None:
+    past = await env.get_current_time() - timedelta(days=1)
+    ctx, _ = _runtime(_wait_until_flow(past.isoformat()))
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        handle = await client.start_workflow(
+            PipelineWorkflow.run,
+            _run_input("run-wait-past"),
+            id="wf-run-wait-past",
+            task_queue=TQ_DEFAULT,
+        )
+        result = await handle.result()
+    assert result.status == "succeeded"
+    assert await _timer_delays(handle) == []  # no timer at all, not a zero-length one
+
+
+async def test_wait_until_a_malformed_moment_fails_non_retryably(client: Client) -> None:
+    ctx, _ = _runtime(_wait_until_flow("the day after tomorrow"))
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        with pytest.raises(WorkflowFailureError) as exc:
+            await client.execute_workflow(
+                PipelineWorkflow.run,
+                _run_input("run-wait-bad"),
+                id="wf-run-wait-bad",
+                task_queue=TQ_DEFAULT,
+            )
+    app_error = _find_application_error(exc.value)
+    assert app_error is not None
+    assert app_error.non_retryable
+    assert "unreadable 'until' param" in str(app_error)
+
+
+def test_wait_until_reads_only_until_mode_and_normalises_to_utc() -> None:
+    def node(params: dict[str, Any]) -> NodeInstance:
+        return NodeInstance.model_validate(
+            {"id": "pause", "type": "tamtree.wait", "position": (0.0, 0.0), "params": params}
+        )
+
+    # Duration mode leaves it empty, so `wait_seconds` keeps its existing meaning.
+    assert _wait_until(node({"seconds": 30})) == ""
+    assert _wait_until(node({"mode": "duration", "until": "2026-08-01T09:00:00Z"})) == ""
+    # A trailing Z, an explicit offset and a naive value all land on the same UTC moment.
+    for written in ("2026-08-01T09:00:00Z", "2026-08-01T11:00:00+02:00", "2026-08-01T09:00:00"):
+        assert _wait_until(node({"mode": "until", "until": written})) == "2026-08-01T09:00:00+00:00"
+    with pytest.raises(ApplicationError, match="has no 'until' param"):
+        _wait_until(node({"mode": "until"}))
 
 
 async def test_large_payload_flows_through_refs_not_history(client: Client) -> None:

@@ -401,8 +401,39 @@ class WaitNode:
     manifest: ClassVar[NodeManifest] = _manifest(
         name="tamtree.wait",
         display_name="Wait",
-        description="Pauses the flow for a duration, then passes items through.",
-        params=[{"name": "seconds", "label": "Seconds", "type": "number", "default": 0}],
+        description="Pauses the flow for a duration or until a moment, then passes items through.",
+        params=[
+            {
+                "name": "mode",
+                "label": "Wait",
+                "type": "options",
+                "default": "duration",
+                "options": [
+                    {"value": "duration", "label": "For a duration"},
+                    {"value": "until", "label": "Until a moment"},
+                ],
+            },
+            {
+                "name": "seconds",
+                "label": "Seconds",
+                "type": "number",
+                "default": 0,
+                "display_options": {"show": {"mode": ["duration"]}},
+            },
+            {
+                "name": "until",
+                "label": "Until",
+                "type": "string",
+                "default": "",
+                "display_options": {"show": {"mode": ["until"]}},
+                "description": (
+                    "An ISO-8601 moment, e.g. 2026-08-01T09:00:00Z; no zone is read as "
+                    "UTC. A moment already past does not wait. Like Seconds, this reads "
+                    "the stored value — {{ }} expressions do not resolve here, so the "
+                    "delay cannot depend on upstream data."
+                ),
+            },
+        ],
     )
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:

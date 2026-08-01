@@ -13,7 +13,7 @@ the boundary.
 
 import asyncio
 import contextlib
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from temporalio import workflow
@@ -366,7 +366,15 @@ class PipelineWorkflow:
             if not plan.should_run(node.id, results):
                 continue  # branch pruning from If/Switch port routing
             if node.role == "wait":
-                if node.wait_seconds > 0:
+                if node.wait_until:
+                    # `workflow.now()` is replay-safe, so the delay is measured
+                    # from when the Wait is *reached* — not from run start — and
+                    # a moment already past simply does not sleep.
+                    target = datetime.fromisoformat(node.wait_until)
+                    delay = (target - workflow.now()).total_seconds()
+                    if delay > 0:
+                        await workflow.sleep(delay)  # durable timer (§6.6)
+                elif node.wait_seconds > 0:
                     await workflow.sleep(node.wait_seconds)  # durable timer (§6.6)
                 # Wait passes items through; downstream input loading resolves
                 # its edges transitively (activities), so it "emits" on main.

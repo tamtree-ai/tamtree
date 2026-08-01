@@ -598,6 +598,9 @@ class PlanNode(BaseModel):
     type: str
     role: NodeRole = "standard"
     wait_seconds: float = 0.0
+    # §6.6's second Wait shape: an ISO-8601 moment, already normalised to UTC by
+    # the activity. Set only in `until` mode, and it wins over `wait_seconds`.
+    wait_until: str = ""
     timeout_s: int | None = None
     retry_on_fail: bool = False
     max_retries: int = 3

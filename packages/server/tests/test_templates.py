@@ -388,6 +388,86 @@ async def test_crew_step_is_in_the_export_closure_and_re_points_on_import(
     assert crew_step["params"]["crew_flow_id"] != seeded["flow_id"]
 
 
+async def test_agent_step_pulls_its_agent_into_the_closure_and_re_points(
+    exporter: httpx.AsyncClient, importer: httpx.AsyncClient
+) -> None:
+    """Task 2.4: a pipeline whose only agent reference is a `tamtree.agent_step`
+    travels with that agent and rebinds on install.
+
+    Nothing in `template_io` knows about the node — export and import both key
+    on `manifest.kind == "ai_root"` with an `agent_id` param, which the Agent
+    step is. That is the wanted behaviour (a template holding the pipeline is
+    useless without the agent it runs), so it is pinned here rather than
+    re-implemented. Note the crew flow from `_seed_closure` is NOT reachable
+    from this pipeline and must not travel — the closure follows references,
+    not the workspace.
+    """
+    seeded = await _seed_closure(exporter)
+    pipeline = await exporter.post(
+        "/api/flows",
+        json={
+            "name": "Nightly summaries",
+            "definition": {
+                "flow_type": "pipeline",
+                "nodes": [
+                    {
+                        "id": "start",
+                        "type": "tamtree.manual_trigger",
+                        "position": [0.0, 0.0],
+                        "params": {},
+                    },
+                    {
+                        "id": "summarize",
+                        "type": "tamtree.agent_step",
+                        "position": [260.0, 0.0],
+                        "params": {"agent_id": seeded["agent"]["id"], "prompt": ""},
+                    },
+                ],
+                "connections": [
+                    {"from_node": "start", "from_port": "main", "to_node": "summarize"}
+                ],
+                "nodes_in_order": ["start", "summarize"],
+            },
+        },
+        headers=CSRF,
+    )
+    assert pipeline.status_code == 201, pipeline.text
+
+    export = await exporter.get(f"/api/flows/{pipeline.json()['id']}/export")
+    assert export.status_code == 200, export.text
+
+    their_profile = await importer.post(
+        "/api/models",
+        json={"name": "their chat", "provider": "openai", "model": "gpt-their"},
+        headers=CSRF,
+    )
+    assert their_profile.status_code == 201
+    inspect = await importer.post(
+        "/api/templates/inspect", json={"data_base64": _b64(export.content)}, headers=CSRF
+    )
+    assert inspect.status_code == 200, inspect.text
+    slot = inspect.json()["models"][0]["slot"]
+
+    imported = await importer.post(
+        "/api/templates/import",
+        json={"data_base64": _b64(export.content), "models": {slot: their_profile.json()["id"]}},
+        headers=CSRF,
+    )
+    assert imported.status_code == 201, imported.text
+    created = imported.json()
+
+    assert set(created["flows"]) == {"nightly-summaries"}
+    assert "support-agent" in created["agents"]
+
+    installed = await importer.get(f"/api/flows/{created['flows']['nightly-summaries']}")
+    assert installed.status_code == 200, installed.text
+    step = next(
+        n for n in installed.json()["definition"]["nodes"] if n["type"] == "tamtree.agent_step"
+    )
+    assert step["params"]["agent_id"] == created["agents"]["support-agent"]
+    assert step["params"]["agent_id"] != seeded["agent"]["id"]
+
+
 # -- secret scan (accept: blocks at export AND import) ---------------------------
 
 

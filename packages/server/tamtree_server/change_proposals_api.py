@@ -218,11 +218,15 @@ async def create_proposal(
             param = "instructions"
             _member_entry(node, body.member_name)
         elif node.params.get("agent_id"):
-            # The crew lead's instructions come from the referenced standalone
-            # agent — record it; apply will refuse and point at the agent page.
+            # Any node that runs a referenced standalone agent — a crew lead or
+            # a pipeline's Agent step — takes its instructions from that agent,
+            # not from the flow. Record it; apply refuses and points at the
+            # agent page, so the fix lands once for every flow using it.
             if param != "instructions":
                 raise ApiError(
-                    422, "invalid_param", "only 'instructions' can be proposed on a crew lead"
+                    422,
+                    "invalid_param",
+                    "only 'instructions' can be proposed on a node that runs a reusable agent",
                 )
             agent_id = str(node.params["agent_id"])
         elif not _declared_string_param(node, param, deps):

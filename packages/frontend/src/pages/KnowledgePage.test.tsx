@@ -16,6 +16,8 @@ const kb = (overrides: Partial<KnowledgeBase>): KnowledgeBase => ({
   chunk_overlap_pct: 15,
   chunk_strategy: 'auto',
   retriever_neighbor_radius: 0,
+  rerank_profile: '',
+  rerank_top_n: null,
   embed_model: '',
   retriever_mode: 'hybrid',
   retriever_top_k: 5,

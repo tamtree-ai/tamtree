@@ -153,4 +153,17 @@ from typing import Final
 # ignores it behaves exactly as it does today — which is deliberately what an
 # empty allowlist means (a directly attached catalog tool still reaches every
 # knowledge base in its workspace). `^1.x` pins load unchanged.
-CONTRACTS_VERSION: Final = "1.15.0"
+# 1.16.0 (knowledge-rag P5.2): additive — `Retriever.search(rerank=...)` and
+# `RetrievalUsed.reranked`, the optional second pass over retrieved chunks.
+# Both default to the pre-P5.2 behaviour: `rerank=None` inherits the knowledge
+# base's own setting, which is off unless someone configured a rerank profile,
+# and `reranked=False` is what every payload said implicitly before.
+# The same shape as 1.14.0's adapter widening, and the same caveat: **core
+# passes the new keyword argument**, so an out-of-tree `Retriever` must widen
+# its `search` signature to accept it (it may then ignore it and stay
+# conformant). `runtime_checkable` isinstance checks attribute *presence*, not
+# signatures, so nothing stops satisfying the Protocol — the failure would be a
+# TypeError at call time, which is why this is a minor bump rather than a
+# footnote. The in-tree implementation and the SDK's `FakeRetriever` were both
+# updated with it. `^1.x` pins load unchanged.
+CONTRACTS_VERSION: Final = "1.16.0"

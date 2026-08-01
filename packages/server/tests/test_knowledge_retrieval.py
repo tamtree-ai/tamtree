@@ -20,7 +20,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import InMemoryObjectStore
 from tamtree_sdk import PluginRegistry
-from tamtree_sdk.groups import GROUP_EMBEDDING_PROVIDERS
+from tamtree_sdk.groups import GROUP_EMBEDDING_PROVIDERS, GROUP_RERANKERS
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.crypto import EnvelopeCrypto
@@ -584,6 +584,7 @@ async def test_search_endpoint_returns_ranked_chunks_and_used(
         "distance_metric": "cosine",
         "embed_profile": "fake",
         "vector_store": "pgvector",
+        "reranked": False,
         "neighbor_radius": 0,
     }
 
@@ -766,3 +767,178 @@ async def test_a_registered_provider_embeds_both_the_chunks_and_the_query(
     # have produced a vector of a different width in a different space.
     assert len(_LocalEmbedder.calls) == ingest_calls + 1
     assert _LocalEmbedder.calls[-1] == ["banana"]
+
+
+# -- P5.2: the re-ranking pass -------------------------------------------------
+
+
+class _InvertingReranker:
+    """Reverses whatever it is given, and records what it was given.
+
+    Deliberately not a good re-ranker: what is under test is the *pipeline*
+    — over-fetch, then rerank, then cut to k, then expand context, then apply
+    the floor — and an inverting fake makes each of those steps observable from
+    the result. Ranking quality belongs in `packages/ai`'s own tests.
+    """
+
+    name: ClassVar[str] = "llm"
+    seen: ClassVar[list[dict[str, Any]]] = []
+
+    async def rerank(
+        self,
+        workspace_id: str,
+        query: str,
+        candidates: list[Any],
+        *,
+        top_n: int,
+        profile: dict[str, Any] | None,
+    ) -> list[Any]:
+        _InvertingReranker.seen.append(
+            {
+                "workspace_id": workspace_id,
+                "candidates": len(candidates),
+                "top_n": top_n,
+                "profile": profile,
+            }
+        )
+        from tamtree_sdk.vectorstore import ScoredChunk
+
+        reversed_ = list(reversed(candidates))[:top_n]
+        # Descending scores, as the Protocol requires — and on a different scale
+        # from RRF, which is exactly why the floor cannot be applied before this.
+        return [
+            ScoredChunk(chunk=candidate.chunk, score=float(len(reversed_) - index))
+            for index, candidate in enumerate(reversed_)
+        ]
+
+
+@pytest.fixture
+def rerank_registry(engine_role_engine: AsyncEngine) -> PluginRegistry:
+    configure_pgvector(engine=engine_role_engine)
+    reg = PluginRegistry()
+    reg.discover()
+    reg.register(GROUP_RERANKERS, "llm", _InvertingReranker(), plugin="p")
+    return reg
+
+
+async def _seed_corpus(
+    admin: AsyncEngine, engine_role: AsyncEngine, registry: PluginRegistry, **kb_columns: Any
+) -> tuple[str, str]:
+    ws = await _seed_workspace(admin)
+    kb = await _seed_kb(admin, ws, **kb_columns)
+    await _ingest(admin, engine_role, registry, ws, kb, _FRUIT, uri="fruit.txt")
+    await _ingest(admin, engine_role, registry, ws, kb, _LEDGER, uri="ledger.txt")
+    return ws, kb
+
+
+async def test_an_untouched_kb_does_not_rerank(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, rerank_registry: PluginRegistry
+) -> None:
+    """BC1: re-ranking is off unless a profile was configured, so a KB nobody
+    has touched runs exactly the pipeline it ran before P5.2."""
+    _InvertingReranker.seen.clear()
+    ws, kb = await _seed_corpus(admin_engine, engine_role_engine, rerank_registry)
+    result = await _service(engine_role_engine, rerank_registry).search(ws, kb, "apple", k=2)
+    assert _InvertingReranker.seen == []
+    assert result.used.reranked is False
+
+
+async def test_rerank_overfetches_then_cuts_to_k(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, rerank_registry: PluginRegistry
+) -> None:
+    """The whole point of the pass: re-ranking the same `k` retrieval already
+    chose can only permute it. The candidate pool is what gives it something to
+    reorder — and the caller still gets `k`."""
+    _InvertingReranker.seen.clear()
+    ws, kb = await _seed_corpus(admin_engine, engine_role_engine, rerank_registry)
+    result = await _service(engine_role_engine, rerank_registry).search(
+        ws, kb, "apple banana", k=1, rerank=True
+    )
+    assert len(_InvertingReranker.seen) == 1
+    call = _InvertingReranker.seen[0]
+    assert call["top_n"] == 1
+    # Every chunk the corpus has, which is more than the one asked for: the
+    # pool is what gives the re-ranker something to reorder.
+    assert call["candidates"] > 1, "a candidate pool, not the answer"
+    assert call["workspace_id"] == ws
+    assert len(result.chunks) <= 1
+    assert result.used.reranked is True
+
+
+async def test_rerank_runs_before_the_relevance_floor(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, rerank_registry: PluginRegistry
+) -> None:
+    """The floor is calibrated against fusion scores; a re-ranker's are on a
+    different scale entirely. Applying an RRF floor to those would drop
+    everything or nothing, which is why the order is rerank → cut → floor."""
+    _InvertingReranker.seen.clear()
+    ws, kb = await _seed_corpus(admin_engine, engine_role_engine, rerank_registry)
+    # A floor no RRF score would clear, but every reranked score does.
+    result = await _service(engine_role_engine, rerank_registry).search(
+        ws, kb, "apple banana", k=2, rerank=True, threshold=0.5
+    )
+    assert result.chunks, "the reranker's own scores are what the floor sees"
+
+
+async def test_a_reranker_failure_is_not_a_failed_search(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """A re-ranker exists to improve an ordering that was already usable."""
+
+    class _Exploding:
+        name: ClassVar[str] = "llm"
+
+        async def rerank(self, *args: Any, **kwargs: Any) -> list[Any]:
+            raise RuntimeError("provider is down")
+
+    registry.register(GROUP_RERANKERS, "llm", _Exploding(), plugin="p")
+    ws, kb = await _seed_corpus(admin_engine, engine_role_engine, registry)
+    result = await _service(engine_role_engine, registry).search(ws, kb, "apple", k=2, rerank=True)
+    assert result.chunks, "the search still answers"
+    assert result.used.reranked is False, "and says plainly that it did not rerank"
+
+
+async def test_rerank_false_beats_a_kb_that_has_it_on(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, rerank_registry: PluginRegistry
+) -> None:
+    """Three-valued on purpose: a caller who explicitly turned it off must get
+    their answer, not the KB's."""
+    _InvertingReranker.seen.clear()
+    ws, kb = await _seed_corpus(
+        admin_engine, engine_role_engine, rerank_registry, rerank_profile="fake"
+    )
+    result = await _service(engine_role_engine, rerank_registry).search(
+        ws, kb, "apple", k=2, rerank=False
+    )
+    assert _InvertingReranker.seen == []
+    assert result.used.reranked is False
+
+
+async def test_a_configured_kb_reranks_and_ledgers_the_spend(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, rerank_registry: PluginRegistry
+) -> None:
+    """BC's cost rule. Tokens are **not** fabricated — `arerank` reports none
+    and the fallback's usage is not threaded back through the Protocol — so the
+    row records that the call happened, priced at zero, which is the same rule
+    P3.4 set for zero-token embeddings."""
+    _InvertingReranker.seen.clear()
+    ws, kb = await _seed_corpus(
+        admin_engine, engine_role_engine, rerank_registry, rerank_profile="fake"
+    )
+    result = await _service(engine_role_engine, rerank_registry).search(ws, kb, "apple", k=2)
+    assert result.used.reranked is True
+    # The KB's profile was resolved and handed to the reranker.
+    assert _InvertingReranker.seen[0]["profile"] is not None
+
+    async with admin_engine.connect() as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT node_id, tokens_in, cost_usd FROM usage_ledger"
+                    " WHERE workspace_id = :ws AND node_id = :node"
+                ),
+                {"ws": ws, "node": f"kb-rerank:{kb}"},
+            )
+        ).all()
+    assert len(rows) == 1
+    assert rows[0].tokens_in == 0 and rows[0].cost_usd == 0

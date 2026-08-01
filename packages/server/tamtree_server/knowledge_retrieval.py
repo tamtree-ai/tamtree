@@ -21,6 +21,7 @@ model was shown. `test_knowledge_search.py` pins it and must stay green
 unmodified.
 """
 
+import logging
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -52,6 +53,8 @@ __all__ = [
     "RetrievedChunk",
     "UsedConfig",
 ]
+
+logger = logging.getLogger(__name__)
 
 MIN_K = 1
 MAX_K = 50
@@ -106,6 +109,10 @@ class UsedConfig:
     vector_store: str
     #: P3.2: how far either side of each hit context was pulled from, 0 = none.
     neighbor_radius: int = 0
+    #: P5.2: whether a second pass actually ran. `False` covers "not asked for"
+    #: and "asked for but no re-ranker could run" alike, deliberately — the
+    #: playground's question is what happened, not what was intended.
+    reranked: bool = False
 
 
 @dataclass(frozen=True)
@@ -128,6 +135,18 @@ class _KbConfig:
     distance_metric: str
     vector_store: str
     neighbor_radius: int
+    #: P5.2: the KB's re-ranking defaults. An empty profile name means "no
+    #: re-ranking", which is what every KB has until someone turns it on (BC1).
+    rerank_profile: str
+    rerank_top_n: int | None
+
+
+#: How many candidates to fetch before re-ranking: enough for the re-ranker to
+#: have something to reorder, since re-ranking the same `k` the caller asked for
+#: can only permute a list retrieval already chose. Floored at 20 because a
+#: k of 3 would otherwise over-fetch 9, which is not a candidate pool.
+def _overfetch(k: int) -> int:
+    return max(k * 3, 20)
 
 
 #: D-K4 caps the radius at 2. Beyond that a "little surrounding context" becomes
@@ -159,8 +178,9 @@ class KnowledgeRetrievalService:
         filters: dict[str, Any] | None = None,
         threshold: float | None = None,
         neighbor_radius: int | None = None,
+        rerank: bool | None = None,
         explain: bool = False,
-        # rerank / graph_expand arrive in P5 / P10.
+        # graph_expand arrives in P10.
     ) -> RetrievalResult:
         """Retrieve `k` chunks for `query`, per-call args overriding KB defaults.
 
@@ -180,13 +200,24 @@ class KnowledgeRetrievalService:
         effective_alpha = alpha if alpha is not None else config.alpha
         effective_radius = _as_radius(neighbor_radius, config.neighbor_radius)
 
+        # P5.2: re-ranking on means fetching a candidate pool rather than the
+        # answer. `rerank=None` inherits the KB's setting, which is off unless a
+        # profile was configured — so an untouched KB retrieves exactly as it did
+        # (BC1).
+        wants_rerank = config.rerank_profile != "" if rerank is None else rerank
+        rerank_profile: dict[str, Any] | None = None
+        if wants_rerank and config.rerank_profile:
+            rerank_profile = await self._models.resolve_profile(workspace_id, config.rerank_profile)
+        reranker = self._reranker(rerank_profile) if wants_rerank else None
+        fetch_k = _overfetch(effective_k) if reranker is not None else effective_k
+
         adapter = resolve_adapter(self._registry, config.vector_store)
         scored = await self._dispatch(
             adapter,
             workspace_id,
             kb_id,
             query,
-            k=effective_k,
+            k=fetch_k,
             mode=effective_mode,
             embed_profile=config.embed_profile,
             filters=effective_filters or None,
@@ -194,6 +225,28 @@ class KnowledgeRetrievalService:
             metric=config.distance_metric,
             explain=explain,
         )
+
+        # Order matters and is the whole of D-K15's integration note: over-fetch
+        # → rerank → cut to k → expand context → apply the floor.
+        #
+        # Re-ranking *before* the floor because the floor is calibrated against
+        # fusion scores, and a re-ranker's scores are on a different scale
+        # entirely (0-10 for the LLM one) — applying a 0.02 RRF floor to those
+        # would either drop everything or nothing. Context expands after the cut
+        # so neighbours are pulled around the hits the caller actually gets.
+        reranked = False
+        if reranker is not None and scored:
+            scored, reranked = await self._rerank(
+                reranker,
+                workspace_id,
+                kb_id,
+                query,
+                scored,
+                top_n=config.rerank_top_n or effective_k,
+                profile=rerank_profile,
+            )
+        if not reranked:
+            scored = scored[:effective_k]
         if effective_threshold is not None:
             scored = [s for s in scored if s.score >= effective_threshold]
 
@@ -230,8 +283,102 @@ class KnowledgeRetrievalService:
                 embed_profile=config.embed_profile,
                 vector_store=config.vector_store,
                 neighbor_radius=effective_radius,
+                reranked=reranked,
             ),
         )
+
+    def _reranker(self, profile: dict[str, Any] | None) -> Any | None:
+        """The re-ranker to use, by registry lookup (D-K5: there is no
+        `resolve_reranker` helper, so this is the lookup).
+
+        Chosen from the profile's **modality**, not from whether one exists.
+        The KB's re-ranking setting deliberately accepts a chat profile — that
+        is the fallback tier, and most workspaces have never set up a dedicated
+        re-ranking model — so keying on presence would hand a chat model to the
+        rerank-endpoint implementation, which would call `arerank` against a
+        provider that has no such endpoint and fail every time.
+
+        Either implementation may be absent (a deployment can ship without
+        `packages/ai`), and absence means no re-ranking rather than a failed
+        search: the results without it were already correct.
+        """
+        rerankers = self._registry.rerankers()
+        wanted = "litellm" if (profile or {}).get("modality") == "rerank" else "llm"
+        return rerankers.get(wanted) or rerankers.get("llm")
+
+    async def _rerank(
+        self,
+        reranker: Any,
+        workspace_id: str,
+        kb_id: str,
+        query: str,
+        scored: list[ScoredChunk],
+        *,
+        top_n: int,
+        profile: dict[str, Any] | None,
+    ) -> tuple[list[ScoredChunk], bool]:
+        """Second pass, and never a reason for the search to fail.
+
+        A re-ranker exists to improve an ordering that was already usable, so
+        every failure path — an unresolvable profile, a provider error, a
+        reranker that returned nothing — falls back to the retrieval order. The
+        boolean says which happened, because "re-ranking was on and did nothing"
+        and "re-ranking reordered these" look identical in the results.
+        """
+        try:
+            result = await reranker.rerank(
+                workspace_id, query, list(scored), top_n=top_n, profile=profile
+            )
+        except Exception:
+            logger.warning(
+                "re-ranking failed for kb %s; keeping the retrieval order", kb_id, exc_info=True
+            )
+            return scored[:top_n], False
+        if not result:
+            return scored[:top_n], False
+        await self._ledger_rerank(workspace_id, kb_id, profile)
+        return list(result)[:top_n], True
+
+    async def _ledger_rerank(
+        self, workspace_id: str, kb_id: str, profile: dict[str, Any] | None
+    ) -> None:
+        """One `usage_ledger` row per re-ranked search (BC's cost rule).
+
+        Tokens are **not** fabricated. `arerank` reports no token usage and the
+        chat fallback's usage is not threaded back through the Protocol, so what
+        is recorded is that the call happened, priced at zero — which is the same
+        rule P3.4 set for zero-token embeddings: ledger what was actually bought,
+        never a guess. A row with a provider and no tokens is honest; a row with
+        an invented token count is not.
+
+        `run_id` is NULL (0071) and `node_id` is `kb-rerank:{kb_id}`, so repeated
+        searches of one KB collapse into one row rather than one per query —
+        deliberate: this is an activity marker, not a per-call meter.
+        """
+        if profile is None:
+            return
+        try:
+            async with self._engine.begin() as conn:
+                await conn.execute(
+                    text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+                )
+                await conn.execute(
+                    text(
+                        "INSERT INTO usage_ledger (workspace_id, run_id, node_id,"
+                        " provider, model, tokens_in, tokens_out, cost_usd)"
+                        " SELECT :ws, NULL, :node_id, :provider, :model, 0, 0, 0"
+                        " WHERE NOT EXISTS (SELECT 1 FROM usage_ledger"
+                        " WHERE run_id IS NULL AND node_id = :node_id AND workspace_id = :ws)"
+                    ),
+                    {
+                        "ws": workspace_id,
+                        "node_id": f"kb-rerank:{kb_id}",
+                        "provider": str(profile.get("provider") or ""),
+                        "model": str(profile.get("model") or ""),
+                    },
+                )
+        except Exception:
+            logger.warning("could not ledger rerank spend for kb %s", kb_id, exc_info=True)
 
     async def _neighbors(
         self,
@@ -288,7 +435,8 @@ class KnowledgeRetrievalService:
                     text(
                         "SELECT embed_profile, retriever_mode, retriever_top_k,"
                         " retriever_min_score, retriever_filters, retriever_hybrid_alpha,"
-                        " distance_metric, vector_store, retriever_neighbor_radius"
+                        " distance_metric, vector_store, retriever_neighbor_radius,"
+                        " rerank_profile, rerank_top_n"
                         " FROM knowledge_bases WHERE id = :kb AND workspace_id = :ws"
                     ),
                     {"kb": kb_id, "ws": workspace_id},
@@ -310,6 +458,8 @@ class KnowledgeRetrievalService:
             distance_metric=str(row.distance_metric or DEFAULT_DISTANCE_METRIC),
             vector_store=str(row.vector_store),
             neighbor_radius=_as_radius(None, row.retriever_neighbor_radius),
+            rerank_profile=str(row.rerank_profile or ""),
+            rerank_top_n=int(row.rerank_top_n) if row.rerank_top_n is not None else None,
         )
 
     async def _dispatch(
@@ -518,6 +668,7 @@ class EngineRetriever:
         filters: dict[str, Any] | None = None,
         threshold: float | None = None,
         neighbor_radius: int | None = None,
+        rerank: bool | None = None,
         explain: bool = False,
     ) -> SdkRetrievalPayload:
         try:
@@ -531,6 +682,7 @@ class EngineRetriever:
                 filters=filters,
                 threshold=threshold,
                 neighbor_radius=neighbor_radius,
+                rerank=rerank,
                 explain=explain,
             )
         except KnowledgeBaseNotFoundError as error:
@@ -560,5 +712,6 @@ class EngineRetriever:
                 embed_profile=result.used.embed_profile,
                 vector_store=result.used.vector_store,
                 neighbor_radius=result.used.neighbor_radius,
+                reranked=result.used.reranked,
             ),
         )

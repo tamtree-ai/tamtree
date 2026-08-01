@@ -18,6 +18,8 @@ const kb = (overrides: Partial<KnowledgeBase>): KnowledgeBase => ({
   chunk_overlap_pct: 15,
   chunk_strategy: 'auto',
   retriever_neighbor_radius: 0,
+  rerank_profile: '',
+  rerank_top_n: null,
   embed_model: '',
   retriever_mode: 'hybrid',
   retriever_top_k: 5,
@@ -163,6 +165,8 @@ describe('KnowledgeDetailPage', () => {
       // at 0.5, so an unrelated save must not quietly make that choice (BC1).
       retriever_hybrid_alpha: null,
       retriever_neighbor_radius: 0,
+      rerank_profile: '',
+      rerank_top_n: null,
       distance_metric: 'cosine',
       // P4.2: filters are editable here now, and an untouched card sends the
       // KB's own, so saving an unrelated setting cannot drop them.
@@ -448,6 +452,36 @@ describe('KnowledgeDetailPage', () => {
     });
     const body = JSON.parse(String((patch[1] as RequestInit).body)) as Record<string, unknown>;
     expect(body.retriever_filters).toEqual({ country: 'AU' });
+  });
+
+  it('saves the re-ranking settings with the rest of the card (P5.2)', async () => {
+    const fetchMock = stubApi([kb({ rerank_profile: 'reranker', rerank_top_n: 3 })], []);
+    mount();
+    const topN = await screen.findByLabelText('Results to keep after re-ranking');
+    expect((topN as HTMLInputElement).value).toBe('3');
+    fireEvent.change(topN, { target: { value: '4' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save retrieval settings' }));
+
+    const patch = await vi.waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([u, init]) =>
+          String(u).includes('/knowledge-bases/') && (init as RequestInit)?.method === 'PATCH',
+      );
+      if (!call) throw new Error('no PATCH yet');
+      return call;
+    });
+    const body = JSON.parse(String((patch[1] as RequestInit).body)) as Record<string, unknown>;
+    expect(body.rerank_profile).toBe('reranker');
+    expect(body.rerank_top_n).toBe(4);
+  });
+
+  it('hides the re-ranking size box when re-ranking is off', async () => {
+    // Nothing to size when nothing runs — and a box with no effect reads as a
+    // setting that is not working.
+    stubApi([kb({})], []);
+    mount();
+    await screen.findByLabelText('Re-ranking');
+    expect(screen.queryByLabelText('Results to keep after re-ranking')).toBeNull();
   });
 
   it('shows a not-found message for a missing knowledge base', async () => {

@@ -186,6 +186,9 @@ function UsedSummary({ used }: { used: SearchUsedConfig }) {
       {distanceMetricLabel(used.distance_metric)}
       {used.alpha !== null && ` · balance ${Math.round(used.alpha * 100)}% meaning`}
       {used.neighbor_radius > 0 && ` · ${NEIGHBOR_RADIUS_LABEL[used.neighbor_radius]}`}
+      {/* Only when it actually happened: "re-ranked" beside an unchanged
+          ordering would be the one claim this echo must never make. */}
+      {used.reranked && ' · re-ranked'}
       {used.embed_profile && ` · ${used.embed_profile}`}
     </p>
   );
@@ -204,6 +207,9 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
   const [alpha, setAlpha] = useState(kb.retriever_hybrid_alpha ?? 0.5);
   const [radius, setRadius] = useState(kb.retriever_neighbor_radius);
   const [filters, setFilters] = useState<FilterMap>(kb.retriever_filters ?? {});
+  // Starts from whether the KB has re-ranking configured, so the playground
+  // shows what an agent would get before anything is touched.
+  const [rerank, setRerank] = useState(kb.rerank_profile !== '');
   const [explain, setExplain] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
@@ -222,6 +228,7 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
         // filter that matches everything, which is the same result by luck, but
         // the `used` echo should say the search ran unfiltered.
         filters: Object.keys(filters).length > 0 ? filters : undefined,
+        rerank,
         explain,
       }),
   });
@@ -363,6 +370,15 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
               idPrefix={`pg-${kb.id}`}
             />
           </div>
+
+          <label className="flex items-center gap-2 text-[11.5px] text-ink-2">
+            <input
+              type="checkbox"
+              checked={rerank}
+              onChange={(event) => setRerank(event.target.checked)}
+            />
+            Re-rank the results
+          </label>
 
           <label className="flex items-center gap-2 text-[11.5px] text-ink-2">
             <input

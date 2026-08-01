@@ -105,6 +105,11 @@ export interface KnowledgeBase {
   retriever_hybrid_alpha: number | null;
   /** How many pieces either side of a match to include as context (0-2). */
   retriever_neighbor_radius: number;
+  /** P5.2: the model profile a re-ranking pass uses; empty means no re-ranking
+   *  with a dedicated model. */
+  rerank_profile: string;
+  /** How many results to keep after re-ranking; `null` uses the KB's own k. */
+  rerank_top_n: number | null;
   distance_metric: string;
   vector_store: string;
   /** P3.4: the `provider/model` this KB's vectors were produced with; empty
@@ -143,6 +148,9 @@ export interface KnowledgeBaseUpdate {
   /** Send `null` to return the KB to unweighted fusion. */
   retriever_hybrid_alpha?: number | null;
   retriever_neighbor_radius?: number;
+  rerank_profile?: string;
+  /** Send `null` to fall back to the KB's own results-per-search. */
+  rerank_top_n?: number | null;
   distance_metric?: string;
 }
 
@@ -241,6 +249,9 @@ export interface KnowledgeSearchRequest {
   threshold?: number | null;
   /** 0-2 pieces either side of each match; omitted uses the KB's setting. */
   neighbor_radius?: number;
+  /** `undefined` inherits the KB's setting; `true` re-ranks even without a
+   *  rerank profile (the chat-model fallback), `false` never does. */
+  rerank?: boolean;
   explain?: boolean;
 }
 
@@ -278,6 +289,9 @@ export interface SearchUsedConfig {
   embed_profile: string;
   vector_store: string;
   neighbor_radius: number;
+  /** Whether a second pass actually reordered these — `false` covers both "not
+   *  asked for" and "asked for and could not run". */
+  reranked: boolean;
 }
 
 export interface KnowledgeSearchResult {

@@ -16,6 +16,7 @@ import {
   EmbeddingProfileSelect,
   WORKSPACE_DEFAULT,
 } from '../components/knowledge/EmbeddingProfileSelect';
+import { RerankProfileSelect } from '../components/knowledge/RerankProfileSelect';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
@@ -790,6 +791,10 @@ function RetrievalSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => 
   const [radius, setRadius] = useState(kb.retriever_neighbor_radius);
   const [metric, setMetric] = useState(kb.distance_metric);
   const [filters, setFilters] = useState<FilterMap>(kb.retriever_filters ?? {});
+  const [rerankProfile, setRerankProfile] = useState(kb.rerank_profile);
+  const [rerankTopN, setRerankTopN] = useState(
+    kb.rerank_top_n === null ? '' : String(kb.rerank_top_n),
+  );
 
   const metricChanged = metric !== kb.distance_metric;
 
@@ -803,6 +808,8 @@ function RetrievalSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => 
         retriever_neighbor_radius: radius,
         distance_metric: metric,
         retriever_filters: filters,
+        rerank_profile: rerankProfile,
+        rerank_top_n: rerankTopN.trim() === '' ? null : Number(rerankTopN),
       }),
     onSuccess: onSaved,
   });
@@ -902,6 +909,33 @@ function RetrievalSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => 
           still reads whole.
         </p>
       </div>
+
+      <div className="mt-3 flex flex-col gap-1.5">
+        <Label htmlFor={`ret-rerank-${kb.id}`}>Re-ranking</Label>
+        <RerankProfileSelect
+          id={`ret-rerank-${kb.id}`}
+          value={rerankProfile}
+          onChange={setRerankProfile}
+        />
+        <p className="text-[11px] text-ink-3">
+          A second pass that reads each result against the question and reorders them. More
+          accurate, and one extra model call per search.
+        </p>
+      </div>
+      {rerankProfile !== '' && (
+        <div className="mt-3 flex flex-col gap-1.5">
+          <Label htmlFor={`ret-rerank-n-${kb.id}`}>Results to keep after re-ranking</Label>
+          <Input
+            id={`ret-rerank-n-${kb.id}`}
+            type="number"
+            min={1}
+            max={50}
+            placeholder="same as results per search"
+            value={rerankTopN}
+            onChange={(event) => setRerankTopN(event.target.value)}
+          />
+        </div>
+      )}
 
       <div className="mt-3 flex flex-col gap-1.5">
         <Label htmlFor={`ret-metric-${kb.id}`}>How closeness is measured</Label>

@@ -6228,6 +6228,24 @@
             "title": "Name",
             "type": "string"
           },
+          "rerank_profile": {
+            "default": "",
+            "title": "Rerank Profile",
+            "type": "string"
+          },
+          "rerank_top_n": {
+            "anyOf": [
+              {
+                "maximum": 50.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rerank Top N"
+          },
           "retriever_filters": {
             "additionalProperties": {
               "anyOf": [
@@ -6357,6 +6375,21 @@
             "title": "Name",
             "type": "string"
           },
+          "rerank_profile": {
+            "title": "Rerank Profile",
+            "type": "string"
+          },
+          "rerank_top_n": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rerank Top N"
+          },
           "retriever_filters": {
             "additionalProperties": true,
             "title": "Retriever Filters",
@@ -6421,6 +6454,8 @@
           "retriever_filters",
           "retriever_hybrid_alpha",
           "retriever_neighbor_radius",
+          "rerank_profile",
+          "rerank_top_n",
           "distance_metric",
           "vector_store",
           "embed_model",
@@ -6535,6 +6570,17 @@
             "minLength": 1,
             "title": "Query",
             "type": "string"
+          },
+          "rerank": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rerank"
           },
           "threshold": {
             "anyOf": [
@@ -6660,6 +6706,30 @@
               }
             ],
             "title": "Name"
+          },
+          "rerank_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rerank Profile"
+          },
+          "rerank_top_n": {
+            "anyOf": [
+              {
+                "maximum": 50.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rerank Top N"
           },
           "retriever_filters": {
             "anyOf": [
@@ -11935,6 +12005,11 @@
             "default": 0,
             "title": "Neighbor Radius",
             "type": "integer"
+          },
+          "reranked": {
+            "default": false,
+            "title": "Reranked",
+            "type": "boolean"
           },
           "vector_store": {
             "title": "Vector Store",

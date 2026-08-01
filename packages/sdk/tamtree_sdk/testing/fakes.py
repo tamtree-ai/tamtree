@@ -188,6 +188,7 @@ class FakeRetriever:
         filters: dict[str, Any] | None = None,
         threshold: float | None = None,
         neighbor_radius: int | None = None,
+        rerank: bool | None = None,
         explain: bool = False,
     ) -> RetrievalPayload:
         self.calls.append(
@@ -201,6 +202,11 @@ class FakeRetriever:
                 "filters": filters,
                 "threshold": threshold,
                 "neighbor_radius": neighbor_radius,
+                # Recorded, not honoured: this fake ranks by term overlap, and a
+                # second pass over its own ordering would be theatre. A test
+                # asserting the node *asked* for one reads `.calls`; one
+                # asserting a reranker's behaviour belongs in `packages/ai`.
+                "rerank": rerank,
                 "explain": explain,
             }
         )

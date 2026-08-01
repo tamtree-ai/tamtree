@@ -69,6 +69,10 @@ class RetrievalUsed:
     vector_store: str
     #: How far either side of each hit context was pulled from; 0 = none.
     neighbor_radius: int = 0
+    #: P5.2: whether a re-ranking pass actually reordered these. `False` covers
+    #: "not asked for" and "asked for and could not run" alike — the question a
+    #: pipeline's record answers is what happened, not what was intended.
+    reranked: bool = False
 
 
 @dataclass(frozen=True)
@@ -104,5 +108,6 @@ class Retriever(Protocol):
         filters: dict[str, Any] | None = None,
         threshold: float | None = None,
         neighbor_radius: int | None = None,
+        rerank: bool | None = None,
         explain: bool = False,
     ) -> RetrievalPayload: ...

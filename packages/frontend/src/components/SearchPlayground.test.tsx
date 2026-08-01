@@ -32,6 +32,8 @@ const kb = (overrides: Partial<KnowledgeBase> = {}): KnowledgeBase => ({
   chunk_overlap_pct: 15,
   chunk_strategy: 'auto',
   retriever_neighbor_radius: 0,
+  rerank_profile: '',
+  rerank_top_n: null,
   embed_model: '',
   retriever_mode: 'hybrid',
   retriever_top_k: 5,
@@ -71,6 +73,7 @@ const result = (overrides: Partial<KnowledgeSearchResult> = {}): KnowledgeSearch
     embed_profile: 'fake',
     vector_store: 'pgvector',
     neighbor_radius: 0,
+    reranked: false,
   },
   ...overrides,
 });
@@ -258,6 +261,7 @@ describe('SearchPlayground', () => {
           embed_profile: 'bge-small',
           vector_store: 'pgvector',
           neighbor_radius: 0,
+          reranked: false,
         },
       }),
     );
@@ -316,6 +320,61 @@ describe('SearchPlayground', () => {
     expect(screen.queryByText(/upload/)).toBeNull();
   });
 
+  // -- P5.2: re-ranking ---------------------------------------------------------
+
+  it('starts re-ranking on for a KB that has it configured', async () => {
+    searchMock.mockResolvedValue(result());
+    renderPlayground(kb({ rerank_profile: 'reranker' }));
+    await runSearch();
+    expect(searchMock.mock.calls[0][1].rerank).toBe(true);
+  });
+
+  it('leaves it off for a KB that does not', async () => {
+    searchMock.mockResolvedValue(result());
+    renderPlayground();
+    await runSearch();
+    expect(searchMock.mock.calls[0][1].rerank).toBe(false);
+  });
+
+  it('turns re-ranking on from the tuning row', async () => {
+    searchMock.mockResolvedValue(result());
+    renderPlayground();
+    fireEvent.click(screen.getByRole('button', { name: 'Tuning' }));
+    fireEvent.click(screen.getByLabelText('Re-rank the results'));
+    await runSearch();
+    expect(searchMock.mock.calls[0][1].rerank).toBe(true);
+  });
+
+  it('says a search was re-ranked only when it actually was', async () => {
+    // The one claim this echo must never make is that an unchanged ordering
+    // was reordered.
+    searchMock.mockResolvedValue(result());
+    renderPlayground();
+    await runSearch();
+    expect(await screen.findByText(/Searched with/)).toBeTruthy();
+    expect(screen.queryByText(/re-ranked/)).toBeNull();
+  });
+
+  it('reports a re-ranked search in the used summary', async () => {
+    searchMock.mockResolvedValue(
+      result({
+        used: {
+          mode: 'hybrid',
+          k: 5,
+          alpha: null,
+          distance_metric: 'cosine',
+          embed_profile: 'fake',
+          vector_store: 'pgvector',
+          neighbor_radius: 0,
+          reranked: true,
+        },
+      }),
+    );
+    renderPlayground();
+    await runSearch();
+    expect(await screen.findByText(/re-ranked/)).toBeTruthy();
+  });
+
   it('surfaces a server error inline', async () => {
     searchMock.mockRejectedValue(new Error('embedding profile not found'));
     renderPlayground();
@@ -346,6 +405,7 @@ describe('SearchPlayground', () => {
           embed_profile: 'fake',
           vector_store: 'pgvector',
           neighbor_radius: 1,
+          reranked: false,
         },
       }),
     );

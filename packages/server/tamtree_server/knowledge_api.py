@@ -142,6 +142,11 @@ class KbCreate(BaseModel):
     # which retrieves identically to the pre-P1.1 fusion — see migration 0066.
     retriever_hybrid_alpha: float | None = Field(default=None, ge=0, le=1)
     retriever_neighbor_radius: int = Field(default=0, ge=0, le=MAX_NEIGHBOR_RADIUS)
+    #: P5.2: the profile a re-ranking pass uses. Empty (the default) means no
+    #: re-ranking with a dedicated model — the chat fallback still applies when
+    #: a caller asks for `rerank` explicitly.
+    rerank_profile: str = ""
+    rerank_top_n: int | None = Field(default=None, ge=MIN_K, le=MAX_K)
     distance_metric: str = Field(default=DEFAULT_DISTANCE_METRIC, pattern=_METRIC_PATTERN)
     vector_store: str = "pgvector"
 
@@ -159,6 +164,8 @@ class KbUpdate(BaseModel):
     retriever_filters: dict[str, _FilterScalar] | None = None
     retriever_hybrid_alpha: float | None = Field(default=None, ge=0, le=1)
     retriever_neighbor_radius: int | None = Field(default=None, ge=0, le=MAX_NEIGHBOR_RADIUS)
+    rerank_profile: str | None = None
+    rerank_top_n: int | None = Field(default=None, ge=MIN_K, le=MAX_K)
     distance_metric: str | None = Field(default=None, pattern=_METRIC_PATTERN)
     vector_store: str | None = None
 
@@ -178,6 +185,8 @@ class KbOut(BaseModel):
     retriever_filters: dict[str, object]
     retriever_hybrid_alpha: float | None
     retriever_neighbor_radius: int
+    rerank_profile: str
+    rerank_top_n: int | None
     distance_metric: str
     vector_store: str
     #: P3.4: the `provider/model` this KB's vectors were produced with;
@@ -198,6 +207,7 @@ _SELECT = (
     " k.chunk_target_tokens, k.chunk_overlap_pct, k.chunk_strategy, k.retriever_mode,"
     " k.retriever_top_k, k.retriever_min_score, k.retriever_filters,"
     " k.retriever_hybrid_alpha, k.retriever_neighbor_radius,"
+    " k.rerank_profile, k.rerank_top_n,"
     " k.distance_metric, k.vector_store, k.embed_model,"
     " k.created_at, k.updated_at,"
     " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id) AS document_count,"
@@ -234,6 +244,8 @@ def _kb_out(row: object) -> KbOut:
             float(r.retriever_hybrid_alpha) if r.retriever_hybrid_alpha is not None else None  # type: ignore[attr-defined]
         ),
         retriever_neighbor_radius=int(r.retriever_neighbor_radius),  # type: ignore[attr-defined]
+        rerank_profile=str(r.rerank_profile or ""),  # type: ignore[attr-defined]
+        rerank_top_n=(int(r.rerank_top_n) if r.rerank_top_n is not None else None),  # type: ignore[attr-defined]
         distance_metric=str(r.distance_metric),  # type: ignore[attr-defined]
         vector_store=str(r.vector_store),  # type: ignore[attr-defined]
         embed_model=str(r.embed_model or ""),  # type: ignore[attr-defined]
@@ -271,12 +283,14 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     " chunk_target_tokens, chunk_overlap_pct, chunk_strategy, retriever_mode,"
                     " retriever_top_k, retriever_min_score, retriever_filters,"
                     " retriever_hybrid_alpha, retriever_neighbor_radius,"
+                    " rerank_profile, rerank_top_n,"
                     " distance_metric, vector_store)"
                     " VALUES (:id, :workspace_id, :name, :description, :embed_profile,"
                     " :chunk_target_tokens, :chunk_overlap_pct, :chunk_strategy, :retriever_mode,"
                     " :retriever_top_k, :retriever_min_score,"
                     " CAST(:retriever_filters AS jsonb),"
                     " :retriever_hybrid_alpha, :retriever_neighbor_radius,"
+                    " :rerank_profile, :rerank_top_n,"
                     " :distance_metric, :vector_store)"
                 ),
                 {
@@ -294,6 +308,8 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     "retriever_filters": json.dumps(body.retriever_filters),
                     "retriever_hybrid_alpha": body.retriever_hybrid_alpha,
                     "retriever_neighbor_radius": body.retriever_neighbor_radius,
+                    "rerank_profile": body.rerank_profile,
+                    "rerank_top_n": body.rerank_top_n,
                     "distance_metric": body.distance_metric,
                     "vector_store": body.vector_store,
                 },
@@ -320,7 +336,9 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
     # 0.5, which is a choice the user made). `exclude_none` drops both, so
     # restore them when the client actually sent them, distinguished from
     # "field omitted" via model_fields_set.
-    for nullable in ("retriever_min_score", "retriever_hybrid_alpha"):
+    # `rerank_top_n` joins them: an explicit null means "use the KB's own k",
+    # which is a different setting from any number the box could hold.
+    for nullable in ("retriever_min_score", "retriever_hybrid_alpha", "rerank_top_n"):
         if nullable in body.model_fields_set and getattr(body, nullable) is None:
             fields[nullable] = None
     if "vector_store" in fields:
@@ -413,6 +431,9 @@ class KbSearchRequest(BaseModel):
     filters: dict[str, _FilterScalar] | None = None
     threshold: float | None = None
     neighbor_radius: int | None = Field(default=None, ge=0, le=MAX_NEIGHBOR_RADIUS)
+    #: P5.2. `None` inherits the KB's setting; `true` re-ranks even on a KB with
+    #: no rerank profile (the chat-model fallback), `false` never does.
+    rerank: bool | None = None
     explain: bool = False
 
 
@@ -440,6 +461,7 @@ class UsedConfigOut(BaseModel):
     embed_profile: str
     vector_store: str
     neighbor_radius: int = 0
+    reranked: bool = False
 
 
 class KbSearchResponse(BaseModel):
@@ -475,6 +497,7 @@ async def search_kb(
             filters=dict(body.filters) if body.filters else None,
             threshold=body.threshold,
             neighbor_radius=body.neighbor_radius,
+            rerank=body.rerank,
             explain=body.explain,
         )
     except KnowledgeBaseNotFoundError as error:
@@ -504,6 +527,8 @@ async def search_kb(
             distance_metric=result.used.distance_metric,
             embed_profile=result.used.embed_profile,
             vector_store=result.used.vector_store,
+            neighbor_radius=result.used.neighbor_radius,
+            reranked=result.used.reranked,
         ),
     )
 

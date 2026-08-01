@@ -1,7 +1,7 @@
 [plugin]
 name = "tamtree-ai"
 version = "0.1.0.dev0"
-kinds = ["node"]
+kinds = ["node", "reranker"]
 
 [capabilities]
 permissions = ["network"]
@@ -11,3 +11,4 @@ sdk = "^1.0"
 
 [entry_points]
 "tamtree.nodes" = "tamtree_ai.nodes:AI_NODES"
+"tamtree.rerankers" = "tamtree_ai.rerankers:RERANKERS"

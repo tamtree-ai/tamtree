@@ -132,6 +132,21 @@ def _manifest() -> NodeManifest:
                     ),
                 },
                 {
+                    "name": "rerank",
+                    "label": "Re-rank results",
+                    "type": "options",
+                    "default": NEIGHBOR_KB_DEFAULT,
+                    "options": [
+                        {"value": NEIGHBOR_KB_DEFAULT, "label": "Use the knowledge base's setting"},
+                        {"value": "on", "label": "On"},
+                        {"value": "off", "label": "Off"},
+                    ],
+                    "description": (
+                        "Reads each result against the question and reorders them."
+                        " More accurate, and one extra model call per search."
+                    ),
+                },
+                {
                     "name": "filters",
                     "label": "Metadata filters",
                     "type": "json",
@@ -205,6 +220,7 @@ class KnowledgeSearchNode:
                     filters=_as_filters(ctx.param("filters", item)),
                     threshold=_as_float(ctx.param("min_score", item)),
                     neighbor_radius=_as_radius(ctx.param("neighbor_radius", item)),
+                    rerank=_as_rerank(ctx.param("rerank", item)),
                 )
             except LookupError as error:
                 # The service raises this for a KB outside the workspace as well
@@ -319,6 +335,22 @@ def _as_radius(value: object) -> int | None:
         return int(text)
     except ValueError:
         return None
+
+
+def _as_rerank(value: object) -> bool | None:
+    """`None` (use the KB's setting) for the sentinel, else on/off.
+
+    Three-valued like `neighbor_radius` and for the same reason: an author who
+    explicitly turned re-ranking *off* on a KB that has it on must get their
+    answer, not the KB's. Anything unrecognised reads as the sentinel — the same
+    posture the rest of this node takes toward a value it cannot parse.
+    """
+    text = str(value if value is not None else "").strip().lower()
+    if text == "on":
+        return True
+    if text == "off":
+        return False
+    return None
 
 
 def _as_mode(value: object) -> str | None:

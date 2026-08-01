@@ -694,6 +694,10 @@ class IngestPlan(BaseModel):
     #: produces, so a filter can select by document without a join.
     title: str = ""
     tags: list[str] = Field(default_factory=list)
+    #: The document row's own uri — a URL for a fetch, a filename for an
+    #: upload. Distinct from `SourceDocument.uri`, which for an upload with
+    #: no filename is the object-store key and is no use as a display name.
+    uri: str = ""
     source_kind: str
     source_config: dict[str, Any] = Field(default_factory=dict)
 

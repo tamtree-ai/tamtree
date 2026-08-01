@@ -529,6 +529,20 @@ class DocumentCreate(BaseModel):
     content_base64: str | None = None  # upload kind — binary
     filename: str = ""
     mime_type: str = "text/plain"
+    #: P3.3. Left blank, ingest extracts one from the content (first heading,
+    #: else filename, else the URI's last segment) — so setting it here is an
+    #: override, and an override is never quietly replaced by extraction.
+    title: str = Field(default="", max_length=300)
+    tags: list[str] = Field(default_factory=list)
+
+
+class DocumentPatch(BaseModel):
+    """Editable document fields (P3.3). Omitted fields are left unchanged;
+    an empty `title` is a real value meaning "go back to the extracted
+    one on the next ingest", so it is not treated as an omission."""
+
+    title: str | None = Field(default=None, max_length=300)
+    tags: list[str] | None = None
 
 
 class DocumentOut(BaseModel):
@@ -536,6 +550,8 @@ class DocumentOut(BaseModel):
     kb_id: str
     source_kind: str
     uri: str
+    title: str
+    tags: list[str]
     mime_type: str
     status: str
     error: str
@@ -555,6 +571,8 @@ def _document_out(row: object) -> DocumentOut:
         kb_id=str(r.kb_id),  # type: ignore[attr-defined]
         source_kind=str(r.source_kind),  # type: ignore[attr-defined]
         uri=str(r.uri or ""),  # type: ignore[attr-defined]
+        title=str(r.title or ""),  # type: ignore[attr-defined]
+        tags=_as_tags(r.tags),  # type: ignore[attr-defined]
         mime_type=str(r.mime_type or ""),  # type: ignore[attr-defined]
         status=str(r.status),  # type: ignore[attr-defined]
         error=str(r.error or ""),  # type: ignore[attr-defined]
@@ -565,9 +583,37 @@ def _document_out(row: object) -> DocumentOut:
 
 
 _DOC_SELECT = (
-    "SELECT id, kb_id, source_kind, uri, mime_type, status, error, chunk_count,"
-    " created_at, updated_at FROM kb_documents"
+    "SELECT id, kb_id, source_kind, uri, title, tags, mime_type, status, error,"
+    " chunk_count, created_at, updated_at FROM kb_documents"
 )
+
+
+def _clean_tags(tags: list[str]) -> list[str]:
+    """Trim, drop blanks, collapse duplicates, preserve order.
+
+    Done at the edge rather than in the database so the stored value is
+    already the value a `@>` filter will be written against: `["billing", ""]`
+    and `["billing"]` must not be two different documents to a tag filter.
+    """
+    seen: list[str] = []
+    for tag in tags:
+        cleaned = str(tag).strip()
+        if cleaned and cleaned not in seen:
+            seen.append(cleaned)
+    return seen
+
+
+def _as_tags(value: object) -> list[str]:
+    """A `tags` jsonb column as a list of strings (str from asyncpg, or a
+    parsed list). A malformed value reads as untagged rather than failing."""
+    if isinstance(value, str) and value:
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return []
+    if isinstance(value, list):
+        return [str(tag) for tag in value]
+    return []
 
 
 async def _kb_exists(conn: AsyncConnection, kb_id: str) -> None:
@@ -637,8 +683,10 @@ async def create_document(
         await conn.execute(
             text(
                 "INSERT INTO kb_documents"
-                " (id, workspace_id, kb_id, source_kind, source_config, uri, mime_type)"
-                " VALUES (:id, :ws, :kb, :kind, CAST(:config AS jsonb), :uri, :mime)"
+                " (id, workspace_id, kb_id, source_kind, source_config, uri, mime_type,"
+                "  title, tags)"
+                " VALUES (:id, :ws, :kb, :kind, CAST(:config AS jsonb), :uri, :mime,"
+                "  :title, CAST(:tags AS jsonb))"
             ),
             {
                 "id": document_id,
@@ -648,6 +696,8 @@ async def create_document(
                 "config": _json(source_config),
                 "uri": uri,
                 "mime": mime_type,
+                "title": body.title,
+                "tags": _json(_clean_tags(body.tags)),
             },
         )
         row = (
@@ -656,6 +706,48 @@ async def create_document(
     if row is None:
         raise ApiError(500, "internal", "document create failed")
     await _trigger_ingest(deps, ctx.workspace_id, document_id)
+    return _document_out(row)
+
+
+@knowledge_router.patch("/{kb_id}/documents/{document_id}")
+async def update_document(
+    kb_id: str, document_id: str, body: DocumentPatch, ctx: WorkspaceDep, deps: DepsDep
+) -> DocumentOut:
+    """Edit a document's title and tags (P3.3).
+
+    Neither re-ingests. A title is display-only, and tags reach the chunk
+    metadata on the *next* ingest — which is stated in the UI rather than
+    papered over by re-embedding a whole document because someone fixed a typo
+    in a tag. `reingest` is one click away when that is what was wanted.
+    """
+    fields: dict[str, object] = {}
+    if body.title is not None:
+        fields["title"] = body.title.strip()
+    if body.tags is not None:
+        fields["tags"] = _json(_clean_tags(body.tags))
+    async with _tx(deps, ctx.workspace_id) as conn:
+        if fields:
+            assignments = ", ".join(
+                "tags = CAST(:tags AS jsonb)" if key == "tags" else f"{key} = :{key}"
+                for key in fields
+            )
+            result = await conn.execute(
+                text(
+                    f"UPDATE kb_documents SET {assignments}, updated_at = now()"
+                    " WHERE id = :id AND kb_id = :kb RETURNING id"
+                ),
+                {**fields, "id": document_id, "kb": kb_id},
+            )
+            if result.first() is None:
+                raise ApiError(404, "not_found", f"document {document_id} not found")
+        row = (
+            await conn.execute(
+                text(f"{_DOC_SELECT} WHERE id = :id AND kb_id = :kb"),
+                {"id": document_id, "kb": kb_id},
+            )
+        ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"document {document_id} not found")
     return _document_out(row)
 
 
@@ -718,7 +810,10 @@ def _upload_bytes(body: DocumentCreate) -> bytes:
     raise ApiError(422, "validation_error", "an upload document needs text or content_base64")
 
 
-def _json(value: dict[str, object]) -> str:
+def _json(value: dict[str, object] | list[str]) -> str:
+    """Serialize for a `CAST(... AS jsonb)` bind. Takes a list as well as a
+    mapping since P3.3 — `tags` is a jsonb array, and a second helper that
+    called `json.dumps` differently would be one too many."""
     import json
 
     return json.dumps(value)

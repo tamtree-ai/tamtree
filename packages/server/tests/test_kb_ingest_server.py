@@ -297,3 +297,126 @@ async def test_an_untouched_knowledge_base_defaults_to_auto(
     ws, _kb, doc = await _seed(admin_engine)
     plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
     assert plan.chunk_strategy == "auto"
+
+
+# -- P3.3: document metadata reaches every chunk -------------------------------
+
+
+async def test_document_facts_land_on_every_chunk_and_the_title_is_recorded(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """The document's own facts are copied onto each of its chunks, because the
+    filter runs inside the vector store — which has no `kb_documents` to join
+    against, and for an external adapter no SQL at all."""
+    ws, kb, doc = await _seed_with(admin_engine, strategy="heading", mime="text/markdown")
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE kb_documents SET uri = 'handbook.md', tags = CAST(:tags AS jsonb)"
+                " WHERE id = :id"
+            ),
+            {"id": doc, "tags": '["hr", "policy"]'},
+        )
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", _HANDBOOK)
+
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    assert plan.tags == ["hr", "policy"]
+    await ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(plan)
+
+    async with admin_engine.connect() as conn:
+        rows = (
+            await conn.execute(
+                text("SELECT metadata FROM kb_chunks WHERE kb_id = :kb ORDER BY ord"), {"kb": kb}
+            )
+        ).all()
+        title = (
+            await conn.execute(text("SELECT title FROM kb_documents WHERE id = :id"), {"id": doc})
+        ).scalar_one()
+
+    for row in rows:
+        metadata = _as_json(row.metadata)
+        assert metadata["title"] == "Handbook"
+        assert metadata["tags"] == ["hr", "policy"]
+        assert metadata["source_kind"] == "upload"
+        assert metadata["mime"] == "text/markdown"
+        # The per-piece key survives beside the document ones.
+        assert metadata["headings_path"][0] == "Handbook"
+    # Extracted from the content's first heading and written back to the row.
+    assert title == "Handbook"
+
+
+async def test_tags_are_containment_filterable_which_is_what_a_tag_filter_means(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """`{"tags": ["hr"]}` matches a document tagged hr *and three other things* —
+    jsonb `@>` is superset containment, which is exactly the semantics wanted
+    and exactly what a `text[]` equality would have got wrong."""
+    ws, kb, doc = await _seed_with(admin_engine, strategy="heading", mime="text/markdown")
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE kb_documents SET tags = CAST(:tags AS jsonb) WHERE id = :id"),
+            {"id": doc, "tags": '["hr", "policy", "2026"]'},
+        )
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", _HANDBOOK)
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    await ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(plan)
+
+    adapter = PgVectorAdapter(engine_role_engine)
+    assert await adapter.keyword_search(ws, kb, "portal", k=10, filters={"tags": ["hr"]})
+    # A tag it does not carry matches nothing, so the filter is doing work.
+    assert await adapter.keyword_search(ws, kb, "portal", k=10, filters={"tags": ["finance"]}) == []
+
+
+async def test_an_author_set_title_is_never_overwritten_by_extraction(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """Extraction is a fallback for a document nobody has named, not a
+    correction of one somebody did."""
+    ws, _kb, doc = await _seed_with(admin_engine, strategy="heading", mime="text/markdown")
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE kb_documents SET title = 'Staff handbook 2026' WHERE id = :id"),
+            {"id": doc},
+        )
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", _HANDBOOK)
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    await ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(plan)
+
+    async with admin_engine.connect() as conn:
+        title = (
+            await conn.execute(text("SELECT title FROM kb_documents WHERE id = :id"), {"id": doc})
+        ).scalar_one()
+    assert title == "Staff handbook 2026"
+
+
+async def test_an_object_store_key_never_becomes_a_title(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """An upload with no filename gets `uri = content_ref`, which ends in a
+    uuid. Naming a document after that and then persisting it would be worse
+    than leaving it unnamed."""
+    ws, _kb, doc = await _seed(admin_engine)  # uri defaults to '', source_config REF
+    async with admin_engine.begin() as conn:
+        await conn.execute(text("UPDATE kb_documents SET uri = 'REF' WHERE id = :id"), {"id": doc})
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", b"a document with no headings and no name")
+
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    await ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(plan)
+
+    async with admin_engine.connect() as conn:
+        title = (
+            await conn.execute(text("SELECT title FROM kb_documents WHERE id = :id"), {"id": doc})
+        ).scalar_one()
+    assert title == ""

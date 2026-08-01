@@ -362,10 +362,15 @@ class KnowledgeRetrievalService:
     ) -> dict[str, str]:
         """Display names for the documents behind the hits.
 
-        Until P3.3 gives documents real titles, the best available name is the
-        uri (a filename for uploads, a URL for fetched pages). Scoped by kb_id
-        as well as workspace so a forged document id cannot name a row in
-        another KB (BC3).
+        The document's `title` since P3.3 — extracted at ingest from its first
+        heading, or set by the author — falling back to the uri (a filename for
+        an upload, a URL for a fetched page) for anything ingested before that
+        or with nothing to extract. The fallback lives here rather than in the
+        column so `title = ''` keeps meaning "nothing extracted yet" and a later
+        reingest can still fill it in.
+
+        Scoped by kb_id as well as workspace so a forged document id cannot name
+        a row in another KB (BC3).
         """
         if not document_ids:
             return {}
@@ -376,13 +381,13 @@ class KnowledgeRetrievalService:
             rows = (
                 await conn.execute(
                     text(
-                        "SELECT id, uri FROM kb_documents"
+                        "SELECT id, uri, title FROM kb_documents"
                         " WHERE kb_id = :kb AND workspace_id = :ws AND id = ANY(:ids)"
                     ),
                     {"kb": kb_id, "ws": workspace_id, "ids": list(document_ids)},
                 )
             ).all()
-        return {str(row.id): str(row.uri or "") for row in rows}
+        return {str(row.id): str(row.title or "") or str(row.uri or "") for row in rows}
 
 
 def _to_retrieved(scored: ScoredChunk, titles: dict[str, str]) -> RetrievedChunk:

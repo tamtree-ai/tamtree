@@ -41,6 +41,7 @@ __all__ = [
     "DocumentTooLargeError",
     "chunk_document",
     "count_tokens",
+    "extract_title",
     "parse_blocks",
 ]
 
@@ -135,6 +136,33 @@ def parse_blocks(data: bytes, mime_type: str) -> list[Block]:
     if mime_type in _HTML_MIMES:
         return _html_blocks(text)
     return [Block(text=text)] if text.strip() else []
+
+
+def extract_title(blocks: list[Block], *, uri: str = "", filename: str = "") -> str:
+    """A display name for a document, best available source first (P3.3).
+
+    The document's own first heading, then the filename, then the last
+    meaningful segment of the URI. Falls back to `""` rather than to the raw
+    URI: the UI already shows the URI when there is no title, and storing it as
+    a title would turn a fallback into a fact that a later ingest could not tell
+    apart from something the author actually wrote.
+
+    Heading first because it is the only candidate the *author* chose. A
+    filename is often `export-final-2.md` and a URL path is often a slug, both
+    of which describe the file rather than the content.
+    """
+    for block in blocks:
+        if block.headings_path:
+            return block.headings_path[0].strip()
+    if filename.strip():
+        return filename.strip()
+    # Trailing slashes and query strings both produce an empty last segment,
+    # which would otherwise beat a perfectly good one earlier in the path.
+    path = uri.split("?", 1)[0].split("#", 1)[0]
+    for segment in reversed(path.rstrip("/").split("/")):
+        if segment and "." not in segment[:1]:
+            return segment
+    return ""
 
 
 def _markdown_blocks(text: str) -> list[Block]:

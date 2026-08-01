@@ -37,6 +37,8 @@ const doc = (overrides: Partial<KbDocument>): KbDocument => ({
   kb_id: KB_ID,
   source_kind: 'url',
   uri: 'https://example.com/policy.txt',
+  title: '',
+  tags: [],
   mime_type: 'text/plain',
   status: 'ready',
   error: '',
@@ -258,6 +260,58 @@ describe('KnowledgeDetailPage', () => {
     });
     const body = JSON.parse(String((patch[1] as RequestInit).body)) as Record<string, unknown>;
     expect(body.retriever_neighbor_radius).toBe(0);
+  });
+
+  it('shows a document by title with its uri underneath (P3.3)', async () => {
+    stubApi([kb({})], [doc({ title: 'Refund policy' })]);
+    mount();
+    expect(await screen.findByText('Refund policy')).toBeInTheDocument();
+    // The title says what the document is; the uri says which file it came
+    // from. A list of documents needs both.
+    expect(screen.getByText('https://example.com/policy.txt')).toBeInTheDocument();
+  });
+
+  it('falls back to the uri when nothing has been extracted yet', async () => {
+    stubApi([kb({})], [doc({ title: '' })]);
+    mount();
+    expect(await screen.findByText('https://example.com/policy.txt')).toBeInTheDocument();
+  });
+
+  it('saves tags on blur, not per keystroke (P3.3)', async () => {
+    const fetchMock = stubApi([kb({})], [doc({ tags: ['hr'] })]);
+    mount();
+    const tags = await screen.findByLabelText('Tags');
+    expect(tags).toHaveValue('hr');
+
+    fireEvent.change(tags, { target: { value: 'hr, billing' } });
+    // Nothing sent yet — a three-letter tag would otherwise be three PATCHes.
+    expect(
+      fetchMock.mock.calls.filter(([, init]) => (init as RequestInit)?.method === 'PATCH'),
+    ).toHaveLength(0);
+
+    fireEvent.blur(tags);
+    const patch = await vi.waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([, init]) => (init as RequestInit)?.method === 'PATCH',
+      );
+      if (!call) throw new Error('no PATCH yet');
+      return call;
+    });
+    const body = JSON.parse(String((patch[1] as RequestInit).body)) as Record<string, unknown>;
+    expect(body).toEqual({ tags: ['hr', 'billing'] });
+  });
+
+  it('does not save when the tags did not actually change', async () => {
+    const fetchMock = stubApi([kb({})], [doc({ tags: ['hr'] })]);
+    mount();
+    const tags = await screen.findByLabelText('Tags');
+    // Whitespace and a trailing comma normalise to the same list, so this is
+    // not an edit and must not cost a request.
+    fireEvent.change(tags, { target: { value: ' hr , ' } });
+    fireEvent.blur(tags);
+    expect(
+      fetchMock.mock.calls.filter(([, init]) => (init as RequestInit)?.method === 'PATCH'),
+    ).toHaveLength(0);
   });
 
   it('shows a not-found message for a missing knowledge base', async () => {

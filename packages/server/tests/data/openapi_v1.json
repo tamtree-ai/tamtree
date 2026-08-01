@@ -2906,6 +2906,13 @@
             "title": "Source Kind",
             "type": "string"
           },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
           "text": {
             "anyOf": [
               {
@@ -2916,6 +2923,12 @@
               }
             ],
             "title": "Text"
+          },
+          "title": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Title",
+            "type": "string"
           },
           "url": {
             "anyOf": [
@@ -2970,6 +2983,17 @@
             "title": "Status",
             "type": "string"
           },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -2985,6 +3009,8 @@
           "kb_id",
           "source_kind",
           "uri",
+          "title",
+          "tags",
           "mime_type",
           "status",
           "error",
@@ -3009,6 +3035,39 @@
           "items"
         ],
         "title": "DocumentPage",
+        "type": "object"
+      },
+      "DocumentPatch": {
+        "description": "Editable document fields (P3.3). Omitted fields are left unchanged;\nan empty `title` is a real value meaning \"go back to the extracted\none on the next ingest\", so it is not treated as an omission.",
+        "properties": {
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tags"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "DocumentPatch",
         "type": "object"
       },
       "EgressPolicyBody": {

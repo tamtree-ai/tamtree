@@ -615,3 +615,88 @@ async def test_reindex_returns_documents(api: httpx.AsyncClient) -> None:
     reindex = await api.post(f"/api/knowledge-bases/{kb_id}/reindex", headers=CSRF)
     assert reindex.status_code == 200
     assert len(reindex.json()["items"]) == 1
+
+
+# -- P3.3: document title + tags -----------------------------------------------
+
+
+async def test_a_document_can_be_created_with_a_title_and_tags(
+    api: httpx.AsyncClient,
+) -> None:
+    kb_id = await _create_kb(api, "Tagged KB")
+    created = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents",
+        json={
+            "source_kind": "url",
+            "url": "https://example.com/policy.txt",
+            "title": "Refund policy",
+            "tags": ["billing", "policy"],
+        },
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["title"] == "Refund policy"
+    assert created.json()["tags"] == ["billing", "policy"]
+
+
+async def test_tags_are_normalised_at_the_edge(api: httpx.AsyncClient) -> None:
+    """`["billing", "", " billing "]` and `["billing"]` must not be two
+    different documents to a `@>` filter, so cleaning happens before storage
+    rather than at every read."""
+    kb_id = await _create_kb(api, "Messy tags KB")
+    created = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents",
+        json={
+            "source_kind": "url",
+            "url": "https://example.com/a.txt",
+            "tags": ["billing", "", "  billing  ", "policy"],
+        },
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["tags"] == ["billing", "policy"]
+
+
+async def test_title_and_tags_are_patchable_without_a_reingest(
+    api: httpx.AsyncClient,
+) -> None:
+    """Neither re-embeds. A title is display only, and tags reach chunk metadata
+    on the *next* ingest — re-embedding a whole document because someone fixed a
+    typo in a tag would be a surprising thing for a text field to do."""
+    kb_id = await _create_kb(api, "Patch KB")
+    doc = (
+        await api.post(
+            f"/api/knowledge-bases/{kb_id}/documents",
+            json={"source_kind": "url", "url": "https://example.com/b.txt"},
+            headers=CSRF,
+        )
+    ).json()
+    assert doc["title"] == "" and doc["tags"] == []
+
+    patched = await api.patch(
+        f"/api/knowledge-bases/{kb_id}/documents/{doc['id']}",
+        json={"title": "  Expenses  ", "tags": ["hr"]},
+        headers=CSRF,
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["title"] == "Expenses"
+    assert patched.json()["tags"] == ["hr"]
+
+    # A partial patch leaves the other field alone.
+    only_tags = await api.patch(
+        f"/api/knowledge-bases/{kb_id}/documents/{doc['id']}",
+        json={"tags": ["hr", "2026"]},
+        headers=CSRF,
+    )
+    assert only_tags.json()["title"] == "Expenses"
+    assert only_tags.json()["tags"] == ["hr", "2026"]
+
+
+async def test_patching_a_missing_document_is_404(api: httpx.AsyncClient) -> None:
+    kb_id = await _create_kb(api, "Missing doc KB")
+    resp = await api.patch(
+        f"/api/knowledge-bases/{kb_id}/documents/{uuid.uuid4()}",
+        json={"title": "nope"},
+        headers=CSRF,
+    )
+    assert resp.status_code == 404

@@ -14,6 +14,7 @@ from tamtree_nodes.chunking import (
     DocumentTooLargeError,
     chunk_document,
     count_tokens,
+    extract_title,
     parse_blocks,
     resolve_strategy,
 )
@@ -238,3 +239,36 @@ def test_an_unknown_strategy_indexes_rather_than_failing() -> None:
     document adequately beats refusing to index it at all."""
     pieces = chunk_document([Block(text="Some text. More text.")], strategy="semantic-v9")
     assert len(pieces) == 1
+
+
+# -- P3.3 title extraction -----------------------------------------------------
+
+
+def test_title_prefers_the_documents_own_first_heading() -> None:
+    """The only candidate the author chose. A filename is often
+    `export-final-2.md` and a URL path is often a slug — both describe the file
+    rather than what is in it."""
+    blocks = parse_blocks(MARKDOWN, "text/markdown")
+    assert extract_title(blocks, uri="https://x.test/export-final-2", filename="dump.md") == (
+        "Handbook"
+    )
+
+
+def test_title_falls_back_to_the_filename_then_the_uri() -> None:
+    plain = parse_blocks(b"no headings at all", "text/plain")
+    assert extract_title(plain, uri="https://x.test/a/b", filename="policy.md") == "policy.md"
+    assert extract_title(plain, uri="https://x.test/handbook/expenses") == "expenses"
+
+
+def test_title_ignores_trailing_slashes_and_query_strings() -> None:
+    """Both produce an empty last segment, which would otherwise beat a
+    perfectly good one earlier in the path."""
+    plain = parse_blocks(b"body", "text/plain")
+    assert extract_title(plain, uri="https://x.test/docs/expenses/") == "expenses"
+    assert extract_title(plain, uri="https://x.test/docs/expenses?page=2") == "expenses"
+
+
+def test_title_is_empty_rather_than_invented() -> None:
+    """Empty means "nothing extracted yet", which a later reingest can still
+    fill in — a guess stored now could never be told apart from a real title."""
+    assert extract_title([], uri="", filename="") == ""

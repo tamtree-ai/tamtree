@@ -442,6 +442,53 @@ async def test_expansion_happens_after_the_score_floor(
     assert result.chunks == [] and result.chunk_ids == []
 
 
+async def test_tag_filtering_works_end_to_end_through_the_service(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """P3.3's payoff: a document's tags reach chunk metadata at ingest, so a
+    search can scope to them without knowing anything about documents."""
+    ws = await _seed_workspace(admin_engine)
+    kb = await _seed_kb(admin_engine, ws)
+    fruit = await _ingest(admin_engine, engine_role_engine, registry, ws, kb, _FRUIT, uri="a.txt")
+    await _ingest(admin_engine, engine_role_engine, registry, ws, kb, _LEDGER, uri="b.txt")
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE kb_documents SET tags = CAST(:tags AS jsonb) WHERE id = :id"),
+            {"id": fruit, "tags": '["produce", "2026"]'},
+        )
+    # Tags reach chunks at ingest, so the tagged document has to be re-ingested
+    # for the filter to see them — which is exactly what the PATCH copy says.
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, fruit)
+    store = InMemoryObjectStore()
+    await store.put_bytes(str(plan.source_config["content_ref"]), _FRUIT)
+    await ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(plan)
+
+    service = _service(engine_role_engine, registry)
+    tagged = await service.search(ws, kb, "banana", filters={"tags": ["produce"]})
+    assert tagged.chunks and all(c.document_id == fruit for c in tagged.chunks)
+    # Superset containment: one of several tags still matches.
+    assert (await service.search(ws, kb, "banana", filters={"tags": ["2026"]})).chunks
+    # And a tag the document does not carry matches nothing.
+    assert (await service.search(ws, kb, "banana", filters={"tags": ["finance"]})).chunks == []
+
+
+async def test_document_title_is_preferred_over_the_uri_once_there_is_one(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    ws = await _seed_workspace(admin_engine)
+    kb = await _seed_kb(admin_engine, ws)
+    doc = await _ingest(admin_engine, engine_role_engine, registry, ws, kb, _FRUIT, uri="fruit.txt")
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE kb_documents SET title = 'Fruit basket' WHERE id = :id"), {"id": doc}
+        )
+
+    result = await _service(engine_role_engine, registry).search(ws, kb, "banana")
+    assert result.chunks and all(c.document_title == "Fruit basket" for c in result.chunks)
+
+
 # -- the endpoint --------------------------------------------------------------
 
 

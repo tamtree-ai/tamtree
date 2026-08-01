@@ -140,6 +140,10 @@ export interface KbDocument {
   kb_id: string;
   source_kind: string;
   uri: string;
+  /** Extracted at ingest or set by hand; blank means "nothing extracted yet",
+   *  in which case the UI shows the uri. */
+  title: string;
+  tags: string[];
   mime_type: string;
   status: string;
   error: string;
@@ -154,6 +158,15 @@ export interface DocumentCreate {
   text?: string;
   filename?: string;
   mime_type?: string;
+  title?: string;
+  tags?: string[];
+}
+
+/** Editable document fields (P3.3). Neither re-ingests: a title is display
+ *  only, and tags reach chunk metadata on the next ingest. */
+export interface DocumentPatch {
+  title?: string;
+  tags?: string[];
 }
 
 /** A tuned one-off retrieval from the playground (P1.2). */
@@ -237,6 +250,12 @@ export const listDocuments = (kbId: string) =>
 export const createDocument = (kbId: string, body: DocumentCreate) =>
   api<KbDocument>(`/api/knowledge-bases/${kbId}/documents`, { method: 'POST', body });
 
+export const updateDocument = (kbId: string, docId: string, body: DocumentPatch) =>
+  api<KbDocument>(`/api/knowledge-bases/${kbId}/documents/${docId}`, {
+    method: 'PATCH',
+    body,
+  });
+
 export const reingestDocument = (kbId: string, docId: string) =>
   api<KbDocument>(`/api/knowledge-bases/${kbId}/documents/${docId}/reingest`, {
     method: 'POST',
@@ -255,6 +274,12 @@ export const DOCUMENT_STATUS_LABEL: Record<string, string> = {
   ready: 'Ready',
   error: 'Failed',
 };
+
+/** What to call a document in a list. Falls back to the uri, then to the
+ *  source kind — a row with no name at all is worse than a technical one. */
+export function documentLabel(doc: Pick<KbDocument, 'title' | 'uri' | 'source_kind'>): string {
+  return doc.title || doc.uri || doc.source_kind;
+}
 
 export function documentStatusLabel(status: string): string {
   return DOCUMENT_STATUS_LABEL[status] ?? status;

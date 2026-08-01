@@ -27,11 +27,13 @@ import {
   deleteDocument,
   deleteKnowledgeBase,
   distanceMetricLabel,
+  documentLabel,
   documentStatusLabel,
   listDocuments,
   listKnowledgeBases,
   reindexKnowledgeBase,
   reingestDocument,
+  updateDocument,
   updateKnowledgeBase,
   vectorStoreLabel,
   CHUNK_STRATEGIES,
@@ -126,6 +128,11 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
 
   const reingest = useMutation({
     mutationFn: (docId: string) => reingestDocument(kb.id, docId),
+    onSuccess: invalidate,
+  });
+  const retag = useMutation({
+    mutationFn: ({ docId, tags }: { docId: string; tags: string[] }) =>
+      updateDocument(kb.id, docId, { tags }),
     onSuccess: invalidate,
   });
   const removeDoc = useMutation({
@@ -243,7 +250,8 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
             <table className="mt-2 w-full text-left text-[13.5px]">
               <thead>
                 <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
-                  <th className="py-2 pr-3 font-semibold">Source</th>
+                  <th className="py-2 pr-3 font-semibold">Document</th>
+                  <th className="py-2 pr-3 font-semibold">Tags</th>
                   <th className="py-2 pr-3 font-semibold">Status</th>
                   <th className="py-2 pr-3 font-semibold">Chunks</th>
                   <th className="py-2" />
@@ -252,8 +260,21 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
               <tbody>
                 {docs.map((doc) => (
                   <tr key={doc.id} className="border-b border-hairline last:border-b-0">
-                    <td className="max-w-[16rem] truncate py-3 pr-3 text-ink" title={doc.uri}>
-                      {doc.uri || doc.source_kind}
+                    <td className="max-w-[16rem] py-3 pr-3 text-ink" title={doc.uri}>
+                      <span className="block truncate">{documentLabel(doc)}</span>
+                      {/* The uri stays visible under a real title: the title says
+                          what the document is, the uri says which file it came
+                          from, and a list of documents needs both. */}
+                      {doc.title && doc.uri && doc.title !== doc.uri && (
+                        <span className="block truncate text-[11px] text-ink-3">{doc.uri}</span>
+                      )}
+                    </td>
+                    <td className="max-w-[12rem] py-3 pr-3">
+                      <TagsCell
+                        tags={doc.tags}
+                        disabled={retag.isPending}
+                        onChange={(tags) => retag.mutate({ docId: doc.id, tags })}
+                      />
                     </td>
                     <td className={cn('py-3 pr-3 font-medium', statusClass(doc.status))}>
                       {documentStatusLabel(doc.status)}
@@ -290,6 +311,59 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * P3.3 tags cell — a comma-separated text box until the P4.2 tag-input
+ * primitive lands, at which point this swaps for it.
+ *
+ * Comma-separated rather than a chip editor built here on purpose: P4.2 owns
+ * that component and building a second one now would guarantee two of them
+ * behaving differently. What this does have to get right is the commit
+ * boundary — tags are saved on blur, not per keystroke, so typing a
+ * three-letter tag is one PATCH rather than three.
+ */
+function TagsCell({
+  tags,
+  disabled,
+  onChange,
+}: {
+  tags: string[];
+  disabled: boolean;
+  onChange: (tags: string[]) => void;
+}) {
+  const [draft, setDraft] = useState(tags.join(', '));
+  // The server normalises (trim, drop blanks, dedupe), so comparing the parsed
+  // draft against what came back is what tells us whether anything changed —
+  // "billing," and "billing" must not count as an edit.
+  const parse = (text: string) => [
+    ...new Set(
+      text
+        .split(',')
+        .map((tag) => tag.trim())
+        .filter(Boolean),
+    ),
+  ];
+
+  return (
+    <input
+      aria-label="Tags"
+      disabled={disabled}
+      placeholder="Add tags…"
+      value={draft}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={() => {
+        const next = parse(draft);
+        setDraft(next.join(', '));
+        if (next.join('\u0000') !== tags.join('\u0000')) onChange(next);
+      }}
+      className={cn(
+        'w-full rounded-[6px] border border-transparent bg-transparent px-1.5 py-1 text-[12px] text-ink-2',
+        'hover:border-hairline-2 focus:border-hairline-2 focus:bg-surface focus:outline-none',
+        'placeholder:text-ink-3 disabled:opacity-50',
+      )}
+    />
   );
 }
 

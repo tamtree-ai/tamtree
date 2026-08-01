@@ -31,6 +31,7 @@ __all__ = ["PostgresKbStore", "ServerIngestor"]
 
 _MAX_ERROR_LEN = 500
 _MAX_STAGE_LEN = 200
+_MAX_TITLE_LEN = 300
 # The fallback kind for a child whose emitter named none — which, post-I1, means
 # a *fetched* child: its bytes are already stored, so nothing needs to route it.
 # Deliberately served by no registered source, so it cannot be re-ingested; a
@@ -57,6 +58,22 @@ def _child_source_config(doc: SourceDocument) -> dict[str, Any]:
     return config
 
 
+def _as_tags(value: Any) -> list[str]:
+    """A `tags` jsonb column as a list of strings.
+
+    Defensive in the same way `_as_dict` is: asyncpg may hand back a str, and
+    a malformed value must produce an untagged document rather than fail the
+    ingest — tags are for filtering, not for correctness."""
+    if isinstance(value, str) and value:
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return []
+    if isinstance(value, list):
+        return [str(tag) for tag in value if str(tag).strip()]
+    return []
+
+
 def _as_dict(value: Any) -> dict[str, Any]:
     if isinstance(value, dict):
         return value
@@ -64,6 +81,51 @@ def _as_dict(value: Any) -> dict[str, Any]:
         parsed = json.loads(value)
         return parsed if isinstance(parsed, dict) else {}
     return {}
+
+
+def _nameable_uri(plan: IngestPlan) -> str:
+    """The document's uri, unless that uri *is* its object-store key.
+
+    An upload with no filename gets `uri = content_ref` at create time, and a
+    content ref ends in a uuid — so left alone, title extraction would name a
+    document after a random identifier and then persist it, which is worse than
+    leaving it unnamed. The ingest knows exactly which string that is, so this
+    checks rather than guessing at uuid-shaped segments.
+    """
+    if plan.uri and plan.uri == str(plan.source_config.get("content_ref") or ""):
+        return ""
+    return plan.uri
+
+
+def _document_metadata(plan: IngestPlan, doc: SourceDocument, title: str) -> dict[str, Any]:
+    """The document-level facts copied onto every one of its chunks (P3.3).
+
+    Copied rather than joined: retrieval filters run inside the vector store,
+    which has no `kb_documents` to join against — an external adapter has no SQL
+    at all. Denormalising here is what makes `{"tags": ["billing"]}` a filter
+    every store can answer, and the cost is bounded because a reingest rewrites
+    every chunk of the document anyway.
+
+    Empty values are omitted rather than written as `""`/`[]`, for the same
+    reason the per-piece keys are: chunk metadata is queried with jsonb `@>`, and
+    a key that is present-but-empty on every chunk is weight in the index for a
+    filter that can never match it.
+    """
+    metadata: dict[str, Any] = {"source_kind": plan.source_kind}
+    if doc.mime_type:
+        metadata["mime"] = doc.mime_type
+    if title:
+        metadata["title"] = title
+    if plan.tags:
+        metadata["tags"] = list(plan.tags)
+    # Whatever the source knew about where this came from — `filename` for an
+    # upload, `url` for a fetch. Taken from the source's own metadata rather
+    # than guessed from `source_kind`, so a new source kind needs no edit here.
+    for key in ("filename", "url"):
+        value = str(doc.metadata.get(key) or "")
+        if value:
+            metadata[key] = value
+    return metadata
 
 
 class PostgresKbStore:
@@ -82,6 +144,7 @@ class PostgresKbStore:
                 await conn.execute(
                     text(
                         "SELECT d.kb_id, d.source_kind, d.source_config,"
+                        " d.title, d.tags, d.uri,"
                         " k.embed_profile, k.chunk_target_tokens, k.chunk_overlap_pct,"
                         " k.chunk_strategy"
                         " FROM kb_documents d JOIN knowledge_bases k ON k.id = d.kb_id"
@@ -107,6 +170,9 @@ class PostgresKbStore:
             chunk_target_tokens=int(row.chunk_target_tokens),
             chunk_overlap_pct=int(row.chunk_overlap_pct),
             chunk_strategy=str(row.chunk_strategy or "auto"),
+            title=str(row.title or ""),
+            tags=_as_tags(row.tags),
+            uri=str(row.uri or ""),
             source_kind=str(row.source_kind),
             source_config=_as_dict(row.source_config),
         )
@@ -412,7 +478,12 @@ class ServerIngestor:
 
     async def ingest(self, plan: IngestPlan) -> IngestResult:
         from tamtree_ai.embeddings import embed_texts
-        from tamtree_nodes.chunking import ChunkPiece, chunk_document, parse_blocks
+        from tamtree_nodes.chunking import (
+            ChunkPiece,
+            chunk_document,
+            extract_title,
+            parse_blocks,
+        )
 
         # One resolution point, two tiers behind it (D-G5): registry first, then
         # this workspace's declarative rows, returning the same Protocol either
@@ -450,6 +521,11 @@ class ServerIngestor:
         )
 
         pieces: list[ChunkPiece] = []
+        # P3.3: the document-level facts every chunk carries. Built as the
+        # first fetched document is parsed, because that is where a title
+        # can be read from the content itself.
+        doc_metadata: dict[str, Any] = {}
+        title = plan.title
         iterator = await source.fetch(plan.source_config, ctx)
         async for doc in iterator:
             # `fetch` must yield *fetched* documents: the pipeline parses and
@@ -470,6 +546,15 @@ class ServerIngestor:
             # is still there and still the thing `chunk_text` was written for —
             # nothing was replaced, a second path was added beside it.
             blocks = parse_blocks(data, doc.mime_type)
+            if not doc_metadata:
+                # An author-set title always wins: extraction is a fallback for
+                # a document nobody has named, never a correction of one.
+                title = title or extract_title(
+                    blocks,
+                    uri=_nameable_uri(plan),
+                    filename=str(doc.metadata.get("filename") or ""),
+                )
+                doc_metadata = _document_metadata(plan, doc, title)
             pieces.extend(
                 chunk_document(
                     blocks,
@@ -499,9 +584,44 @@ class ServerIngestor:
                 ord=ordinal,
                 text=piece.text,
                 embedding=vector,
-                metadata=piece.metadata,
+                # Document facts first, so a per-piece key of the same name wins
+                # — `page` and `headings_path` describe *this* piece and are the
+                # more specific claim.
+                metadata={**doc_metadata, **piece.metadata},
             )
             for ordinal, (piece, vector) in enumerate(zip(pieces, batch.vectors, strict=True))
         ]
         await adapter.upsert(plan.workspace_id, plan.kb_id, chunks)
+        if title and title != plan.title:
+            await self._record_title(plan, title)
         return IngestResult(chunk_count=len(chunks), embed_dim=batch.dim)
+
+    async def _record_title(self, plan: IngestPlan, title: str) -> None:
+        """Persist an extracted title onto the document row (P3.3).
+
+        Best-effort, like `report_stage` and `_record_source_version`: a title is
+        a display convenience and never worth losing an ingest whose chunks are
+        already written. Truncated because it lands in a UI table cell, and a
+        document whose first heading is a paragraph should not widen it.
+        """
+        try:
+            async with self._engine.begin() as conn:
+                await conn.execute(
+                    text("SELECT set_config('app.workspace_id', :ws, true)"),
+                    {"ws": plan.workspace_id},
+                )
+                await conn.execute(
+                    text(
+                        "UPDATE kb_documents SET title = :title, updated_at = now()"
+                        " WHERE id = :doc AND workspace_id = :ws"
+                    ),
+                    {
+                        "title": title[:_MAX_TITLE_LEN],
+                        "doc": plan.document_id,
+                        "ws": plan.workspace_id,
+                    },
+                )
+        except Exception:
+            logger.warning(
+                "could not record title for document %s", plan.document_id, exc_info=True
+            )

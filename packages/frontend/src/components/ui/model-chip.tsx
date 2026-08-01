@@ -19,7 +19,7 @@ interface ProviderMark {
   text: string;
 }
 
-// Literal Tailwind class names from the identity ramp (`lib/agent-identity.ts`
+// Literal Tailwind class names from the identity ramp (`lib/identity.ts`
 // picks its own 12 the same way) — the build-time scanner only picks up class
 // names it can see as text, so these can't be assembled from a template
 // string. Buckets are spread out, not hashed, so a known provider's colour

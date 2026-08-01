@@ -85,4 +85,28 @@ describe('EntityCard', () => {
     );
     expect(screen.queryByText('A long description')).not.toBeInTheDocument();
   });
+
+  it('defaults to a neutral border', () => {
+    const { container } = renderCard();
+    expect(container.querySelector('.group')?.className).toContain('border-hairline');
+  });
+
+  it('tones the border warning or critical without that being the only signal', () => {
+    const { container: warning } = renderCard({ tone: 'warning' });
+    expect(warning.querySelector('.group')?.className).toContain('border-warning-ink/35');
+    const { container: critical } = renderCard({ tone: 'critical' });
+    expect(critical.querySelector('.group')?.className).toContain('border-critical-ink/35');
+  });
+
+  it('renders `metrics` between `chips` and `footer`', () => {
+    renderCard({
+      chips: <span>Chips row</span>,
+      metrics: <span>Sparkline</span>,
+      footer: <span>Footer row</span>,
+    });
+    const card = screen.getByText('Chips row').closest('.group');
+    const html = card?.innerHTML ?? '';
+    expect(html.indexOf('Chips row')).toBeLessThan(html.indexOf('Sparkline'));
+    expect(html.indexOf('Sparkline')).toBeLessThan(html.indexOf('Footer row'));
+  });
 });

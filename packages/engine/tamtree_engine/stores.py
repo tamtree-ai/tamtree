@@ -19,6 +19,13 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from tamtree_sdk import FlowDefinition
 
+# P2.1 (D-K10): the knowledge-retrieval seam is declared in the SDK rather than
+# here, because `ExecutionContext.knowledge()` has to name it and the SDK may not
+# import any other Tamtree package (import-linter Rule 5) — the same reason
+# `AssetStore` lives there. Re-exported so engine-side code reads as though it
+# sat with the other seams, which is where a reader will look for it.
+from tamtree_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk, Retriever
+
 from tamtree_engine.lifecycle import RunLifecycleStatus
 
 if TYPE_CHECKING:
@@ -64,6 +71,10 @@ __all__ = [
     "OutputDeliverer",
     "PartitionMaintainer",
     "PluginGate",
+    "RetrievalPayload",
+    "RetrievalUsed",
+    "RetrievedChunk",
+    "Retriever",
     "RunStore",
     "SegmentRunner",
     "SkillScanGateway",

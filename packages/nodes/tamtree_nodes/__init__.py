@@ -21,6 +21,7 @@ from tamtree_nodes.connectors.launch import (
 )
 from tamtree_nodes.http import HttpRequestNode
 from tamtree_nodes.media import MediaNode
+from tamtree_nodes.rag import KnowledgeSearchNode
 from tamtree_nodes.triggers import PollTriggerNode
 from tamtree_nodes.utility import (
     CrewNode,
@@ -60,6 +61,7 @@ UtilityNode = (
     | HttpRequestNode
     | MediaNode
     | PollTriggerNode
+    | KnowledgeSearchNode
     | SlackPostMessageNode
     | GitHubCreateIssueNode
     | TelegramSendMessageNode
@@ -96,6 +98,7 @@ UTILITY_NODES: list[Any] = [
     HttpRequestNode(),
     MediaNode(),
     PollTriggerNode(),
+    KnowledgeSearchNode(),
     SaveAssetNode(),
     LoadAssetNode(),
     ListAssetsNode(),
@@ -111,6 +114,7 @@ __all__ = [
     "FilterNode",
     "HttpRequestNode",
     "IfNode",
+    "KnowledgeSearchNode",
     "ListAssetsNode",
     "LoadAssetNode",
     "ManualTriggerNode",

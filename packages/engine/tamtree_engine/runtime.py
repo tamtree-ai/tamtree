@@ -28,6 +28,7 @@ from tamtree_engine.stores import (
     PartitionMaintainer,
     PluginGate,
     PromotionGateway,
+    Retriever,
     RunStore,
     SegmentRunner,
     SkillScanGateway,
@@ -96,3 +97,9 @@ class RuntimeContext:
     # always sets `asset_db`) is unaffected and a misconfigured prod worker still
     # fails loudly rather than silently dropping writes.
     asset_store: AssetStore | None = None
+    # P2.1 (D-K10): the knowledge-retrieval seam `ctx.knowledge()` hands to the
+    # `knowledge_search` node. Injected by server boot as an adapter over
+    # `KnowledgeRetrievalService`; None on a worker booted without one (the CLI
+    # local runner, goldens), where `knowledge()` raises rather than pretending
+    # the knowledge base was empty.
+    retriever: Retriever | None = None

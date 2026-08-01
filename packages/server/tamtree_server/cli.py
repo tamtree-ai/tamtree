@@ -210,6 +210,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
 
     partitions = PgPartitionMaintainer(db_engine)
     from tamtree_server.knowledge_ingest import PostgresKbStore, ServerIngestor
+    from tamtree_server.knowledge_retrieval import EngineRetriever, KnowledgeRetrievalService
     from tamtree_server.tool_runtime_wiring import build_tool_runtime
 
     tool_runtime = build_tool_runtime(
@@ -300,6 +301,13 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         # `ctx.assets` (`DbAssetStore` sets RLS `app.workspace_id` per txn;
         # migration 0044 grants the engine role INSERT + SELECT on `assets`).
         asset_db=db_engine.begin,
+        # P2.1 (D-K10): the `knowledge_search` node's retrieval seam. The same
+        # service the agent tool and the search endpoint go through, so a node
+        # and an agent asking the same knowledge base the same question get the
+        # same answer — which is the point of extracting it in P1.2.
+        retriever=EngineRetriever(
+            KnowledgeRetrievalService(engine=db_engine, registry=registry, models=models)
+        ),
     )
 
 

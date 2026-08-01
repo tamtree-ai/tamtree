@@ -24,6 +24,7 @@ from tamtree_sdk import (
     Item,
     NodeInstance,
     NodeManifest,
+    Retriever,
 )
 from tamtree_sdk.events import (
     RunCompleteEvent,
@@ -712,6 +713,10 @@ class PipelineActivities:
             # the node can never reach another tenant's library; None when the
             # worker has no DB handle (in-memory/dev boots).
             assets=self._asset_store(ws_store, inp.run),
+            # P2.1: the `knowledge_search` node's retrieval seam. Passed
+            # straight through — it is already workspace-scoped per call, so
+            # unlike the asset store it needs no per-run binding.
+            retriever=self._ctx.retriever,
             egress_block_private=self._ctx.settings.egress_block_private,
         )
         step_index = definition.nodes_in_order.index(inp.node_id)
@@ -1529,6 +1534,7 @@ class _NodeExecutionContext:
         publish: Callable[["RunEvent"], Awaitable[None]] | None = None,
         credential_provider: CredentialProvider | None = None,
         assets: AssetStore | None = None,
+        retriever: Retriever | None = None,
         egress_block_private: bool = False,
         egress_allowlist: list[str] | None = None,
     ) -> None:
@@ -1547,6 +1553,7 @@ class _NodeExecutionContext:
         self._publish = publish
         self._credential_provider = credential_provider
         self._assets = assets
+        self._retriever = retriever
         self._egress_block_private = egress_block_private
         self._egress_allowlist = list(egress_allowlist or [])
         self._http: SafeHttpClient | None = None
@@ -1638,6 +1645,19 @@ class _NodeExecutionContext:
         if self._assets is None:
             raise RuntimeError("asset store is not configured on this worker")
         return self._assets
+
+    def knowledge(self) -> Retriever:
+        """§17.5 knowledge-retrieval seam (P2.1). Unavailable on a worker booted
+        without one (the CLI local runner, goldens), and raising is the point:
+        a `knowledge_search` node that silently retrieved nothing would be
+        indistinguishable from an empty knowledge base, which is the single most
+        misleading failure this node could have."""
+        if self._retriever is None:
+            raise RuntimeError(
+                "knowledge is not available in this runtime"
+                " (no retriever is configured on this worker)"
+            )
+        return self._retriever
 
     async def emit_event(self, event: "RunEvent") -> None:
         """Live fan-out (P4.2): token deltas and node events reach the §6.10

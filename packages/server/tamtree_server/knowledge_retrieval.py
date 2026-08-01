@@ -28,6 +28,9 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import ModelResolver
 from tamtree_sdk import PluginRegistry
+from tamtree_sdk.retrieval import RetrievalPayload as SdkRetrievalPayload
+from tamtree_sdk.retrieval import RetrievalUsed as SdkRetrievalUsed
+from tamtree_sdk.retrieval import RetrievedChunk as SdkRetrievedChunk
 from tamtree_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, ScoredChunk, VectorStoreAdapter
 
 from tamtree_server.vectorstores import resolve_adapter
@@ -35,6 +38,7 @@ from tamtree_server.vectorstores import resolve_adapter
 __all__ = [
     "MAX_K",
     "MIN_K",
+    "EngineRetriever",
     "KnowledgeBaseNotFoundError",
     "KnowledgeRetrievalService",
     "RetrievalResult",
@@ -345,3 +349,78 @@ def _as_threshold(call_value: object, kb_value: object) -> float | None:
         if isinstance(candidate, (int, float)) and not isinstance(candidate, bool):
             return float(candidate)
     return None
+
+
+class EngineRetriever:
+    """Adapts `KnowledgeRetrievalService` to the SDK's `Retriever` seam (P2.1).
+
+    Two things this thin class buys, which is why it exists rather than making
+    the service satisfy the Protocol directly:
+
+    - **The engine and nodes never see server types.** `RetrievalResult` grows
+      fields as later phases land (neighbour context, rerank provenance, graph
+      expansion); the node-facing `RetrievalPayload` grows only when a node
+      actually needs one. Translating here keeps that choice available instead
+      of exporting the service's shape by accident.
+    - **`KnowledgeBaseNotFoundError` becomes a plain `LookupError`.** A node
+      cannot import the server (§20.2), so it cannot catch the specific type —
+      but it can catch `LookupError`, which the error already is a subclass of.
+      Re-raising as the base type makes that contract explicit rather than
+      leaving the node to depend on an inheritance detail.
+    """
+
+    def __init__(self, service: KnowledgeRetrievalService) -> None:
+        self._service = service
+
+    async def search(
+        self,
+        workspace_id: str,
+        kb_id: str,
+        query: str,
+        *,
+        k: int | None = None,
+        mode: str | None = None,
+        alpha: float | None = None,
+        filters: dict[str, Any] | None = None,
+        threshold: float | None = None,
+        explain: bool = False,
+    ) -> SdkRetrievalPayload:
+        try:
+            result = await self._service.search(
+                workspace_id,
+                kb_id,
+                query,
+                k=k,
+                mode=mode,
+                alpha=alpha,
+                filters=filters,
+                threshold=threshold,
+                explain=explain,
+            )
+        except KnowledgeBaseNotFoundError as error:
+            raise LookupError(str(error)) from error
+        return SdkRetrievalPayload(
+            chunks=[
+                SdkRetrievedChunk(
+                    id=chunk.id,
+                    document_id=chunk.document_id,
+                    document_title=chunk.document_title,
+                    ord=chunk.ord,
+                    text=chunk.text,
+                    score=chunk.score,
+                    metadata=dict(chunk.metadata),
+                    dense_rank=chunk.dense_rank,
+                    keyword_rank=chunk.keyword_rank,
+                )
+                for chunk in result.chunks
+            ],
+            chunk_ids=list(result.chunk_ids),
+            used=SdkRetrievalUsed(
+                mode=result.used.mode,
+                k=result.used.k,
+                alpha=result.used.alpha,
+                distance_metric=result.used.distance_metric,
+                embed_profile=result.used.embed_profile,
+                vector_store=result.used.vector_store,
+            ),
+        )

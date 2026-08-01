@@ -13,6 +13,7 @@ import httpx
 from tamtree_sdk.assets import AssetStore
 from tamtree_sdk.items import BinaryRef, Item
 from tamtree_sdk.manifest import NodeManifest
+from tamtree_sdk.retrieval import Retriever
 
 if TYPE_CHECKING:
     from tamtree_sdk.events import RunEvent
@@ -52,6 +53,15 @@ class ExecutionContext(Protocol):
     # a run's bytes into a durable, listable object; `Load`/`List Asset` read
     # them back. Tenant-scoped by the engine — a node can never reach another
     # workspace's library.
+
+    def knowledge(self) -> Retriever: ...
+
+    # P2.1 (D-K10): the knowledge-retrieval seam the `knowledge_search` node
+    # asks its question through. A method rather than a property, matching
+    # `http()`, because a runtime without retrieval configured must fail loudly
+    # at the call rather than at attribute access — a pipeline that quietly
+    # retrieved nothing would look like an empty knowledge base. Tenant-scoped
+    # by the implementation, so a node cannot reach another workspace's KB.
 
     async def emit_event(self, event: "RunEvent") -> None: ...
 

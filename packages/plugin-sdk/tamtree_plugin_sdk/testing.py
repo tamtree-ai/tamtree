@@ -18,6 +18,7 @@ from tamtree_sdk.testing import EvalJudgeContract as EvalJudgeContract
 from tamtree_sdk.testing import FakeContext as FakeContext
 from tamtree_sdk.testing import FakeExecutionContext as FakeExecutionContext
 from tamtree_sdk.testing import FakeIngestContext as FakeIngestContext
+from tamtree_sdk.testing import FakeRetriever as FakeRetriever
 from tamtree_sdk.testing import GuardrailDetectorContract as GuardrailDetectorContract
 from tamtree_sdk.testing import IdempotencyStoreContract as IdempotencyStoreContract
 from tamtree_sdk.testing import KnowledgeSourceContract as KnowledgeSourceContract
@@ -44,6 +45,7 @@ __all__ = [
     "FakeContext",
     "FakeExecutionContext",
     "FakeIngestContext",
+    "FakeRetriever",
     "GuardrailDetectorContract",
     "IdempotencyStoreContract",
     "KnowledgeSourceContract",

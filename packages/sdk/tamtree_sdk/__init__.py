@@ -140,6 +140,12 @@ from tamtree_sdk.resources import (
     TemplateSpec,
     ToolRequirement,
 )
+from tamtree_sdk.retrieval import (
+    RetrievalPayload,
+    RetrievalUsed,
+    RetrievedChunk,
+    Retriever,
+)
 from tamtree_sdk.templating import TemplateError, render_template, validate_template
 from tamtree_sdk.tiers import SUPPORTED_TIERS, ExtensionTier
 from tamtree_sdk.tools import (
@@ -271,6 +277,10 @@ __all__ = [
     "ResourceEnvelope",
     "ResourceKind",
     "ResourceMeta",
+    "RetrievalPayload",
+    "RetrievalUsed",
+    "RetrievedChunk",
+    "Retriever",
     "RunCompleteEvent",
     "RunEvent",
     "RunFailedEvent",

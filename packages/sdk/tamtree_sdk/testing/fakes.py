@@ -14,6 +14,7 @@ from tamtree_sdk.events import RunEvent
 from tamtree_sdk.extensions import SourceDocument
 from tamtree_sdk.http_client import SafeHttpClient
 from tamtree_sdk.items import BinaryRef, Item
+from tamtree_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk
 
 
 class FakeAssetStore:
@@ -152,6 +153,96 @@ class FakeBinaryStore(FakeBinaryPutter):
             raise FileNotFoundError(ref.storage_key) from None
 
 
+class FakeRetriever:
+    """In-memory `Retriever` (§17.5, P2.1) for exercising the knowledge nodes.
+
+    Seeded per (workspace, kb) with plain chunk texts, and "retrieves" by naive
+    term overlap. That is deliberately not a search: the point is to exercise the
+    *node* — parameter passthrough, output shaping, error surface — while ranking
+    quality is proved against real stores in the conformance and
+    retrieval-quality suites, where it belongs.
+
+    Two behaviours the node genuinely depends on are faithful: an unknown
+    (workspace, kb) raises `LookupError`, mirroring the service's not-found for a
+    foreign `kb_id`, and every call is recorded on `.calls` so a test can assert
+    what the node *asked for* rather than only what it got back.
+    """
+
+    def __init__(self, *, corpus: dict[tuple[str, str], list[str]] | None = None) -> None:
+        self._corpus = dict(corpus or {})
+        self.calls: list[dict[str, Any]] = []
+
+    def seed(self, workspace_id: str, kb_id: str, texts: Sequence[str]) -> None:
+        self._corpus[(workspace_id, kb_id)] = list(texts)
+
+    async def search(
+        self,
+        workspace_id: str,
+        kb_id: str,
+        query: str,
+        *,
+        k: int | None = None,
+        mode: str | None = None,
+        alpha: float | None = None,
+        filters: dict[str, Any] | None = None,
+        threshold: float | None = None,
+        explain: bool = False,
+    ) -> RetrievalPayload:
+        self.calls.append(
+            {
+                "workspace_id": workspace_id,
+                "kb_id": kb_id,
+                "query": query,
+                "k": k,
+                "mode": mode,
+                "alpha": alpha,
+                "filters": filters,
+                "threshold": threshold,
+                "explain": explain,
+            }
+        )
+        if (workspace_id, kb_id) not in self._corpus:
+            raise LookupError(f"knowledge base {kb_id!r} not found")
+
+        terms = {term for term in query.lower().split() if term}
+        scored: list[tuple[float, int, str]] = []
+        for ordinal, text in enumerate(self._corpus[(workspace_id, kb_id)]):
+            overlap = len(terms & set(text.lower().split()))
+            if overlap:
+                scored.append((overlap / max(len(terms), 1), ordinal, text))
+        # Best overlap first, ties on seeded order so results are stable.
+        scored.sort(key=lambda row: (-row[0], row[1]))
+        if threshold is not None:
+            scored = [row for row in scored if row[0] >= threshold]
+        limit = k if k is not None else 5
+        chunks = [
+            RetrievedChunk(
+                id=f"{kb_id}-c{ordinal}",
+                document_id=f"{kb_id}-doc",
+                document_title="seeded.txt",
+                ord=ordinal,
+                text=text,
+                score=score,
+                metadata={},
+                dense_rank=(index + 1) if explain else None,
+                keyword_rank=(index + 1) if explain else None,
+            )
+            for index, (score, ordinal, text) in enumerate(scored[:limit])
+        ]
+        return RetrievalPayload(
+            chunks=chunks,
+            chunk_ids=[chunk.id for chunk in chunks],
+            used=RetrievalUsed(
+                mode=mode or "hybrid",
+                k=limit,
+                alpha=alpha,
+                distance_metric="cosine",
+                embed_profile="fake",
+                vector_store="fake",
+            ),
+        )
+
+
 class FakeExecutionContext:
     """In-memory `ExecutionContext` (§17.3) for exercising nodes in tests."""
 
@@ -168,6 +259,7 @@ class FakeExecutionContext:
         routing_rules: dict[str, list[str]] | None = None,
         egress_block_private: bool = False,
         egress_allowlist: list[str] | None = None,
+        retriever: "FakeRetriever | None" = None,
     ) -> None:
         self.run_id = run_id
         self.node_id = node_id
@@ -188,9 +280,18 @@ class FakeExecutionContext:
         self._http: httpx.AsyncClient | None = None
         self._egress_block_private = egress_block_private
         self._egress_allowlist = list(egress_allowlist or [])
+        # P2.1: left None unless a test opts in, so `knowledge()` raises exactly
+        # the way an unconfigured worker does rather than quietly returning
+        # nothing — a node test that forgot to seed a corpus should say so.
+        self._retriever = retriever
 
     def input_items(self, port: str = "main") -> list[Item]:
         return list(self._inputs.get(port, []))
+
+    def knowledge(self) -> "FakeRetriever":
+        if self._retriever is None:
+            raise RuntimeError("knowledge is not available in this runtime")
+        return self._retriever
 
     def param(self, name: str, item: Item | None = None) -> Any:
         return self._params.get(name)

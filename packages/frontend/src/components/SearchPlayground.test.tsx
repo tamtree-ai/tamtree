@@ -270,6 +270,52 @@ describe('SearchPlayground', () => {
     expect(summary.textContent).toContain('80% meaning');
   });
 
+  // -- P4.3: metadata as a citation --------------------------------------------
+
+  it('renders where a chunk came from as a citation, not as raw keys', async () => {
+    searchMock.mockResolvedValue(
+      result({
+        chunks: [
+          chunk({
+          metadata: {
+            headings_path: ['Handbook', 'Travel'],
+            page: 12,
+            url: 'https://example.com/handbook',
+            tags: ['hr'],
+            // Plumbing every chunk carries: three rows of noise per result that
+            // tell the reader nothing they did not already know.
+            source_kind: 'url',
+            mime: 'text/html',
+            title: 'policy.txt',
+          },
+        }),
+        ],
+      }),
+    );
+    renderPlayground();
+    await runSearch();
+
+    expect(await screen.findByText('Section: Handbook › Travel')).toBeTruthy();
+    expect(screen.getByText('p. 12')).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Open source/ })).toHaveAttribute(
+      'href',
+      'https://example.com/handbook',
+    );
+    expect(screen.getByText('tags: hr')).toBeTruthy();
+    expect(screen.queryByText(/source_kind/)).toBeNull();
+    expect(screen.queryByText(/mime/)).toBeNull();
+  });
+
+  it('shows no chip row at all for a chunk with nothing worth citing', async () => {
+    searchMock.mockResolvedValue(
+      result({ chunks: [chunk({ metadata: { source_kind: 'upload', mime: 'text/plain' } })] }),
+    );
+    renderPlayground();
+    await runSearch();
+    await screen.findByText(/% match/);
+    expect(screen.queryByText(/upload/)).toBeNull();
+  });
+
   it('surfaces a server error inline', async () => {
     searchMock.mockRejectedValue(new Error('embedding profile not found'));
     renderPlayground();

@@ -1640,7 +1640,16 @@ class _ChunkReturningRuntime:
         return ToolResult(
             ok=True,
             output={
-                "chunks": [{"id": "c1", "text": "Refunds take 5 business days.", "score": 0.9}],
+                "chunks": [
+                    {
+                        "id": "c1",
+                        "text": "Refunds take 5 business days.",
+                        "score": 0.9,
+                        # P4.3: what the chunk is about, so the model has
+                        # something to cite besides an opaque id.
+                        "metadata": {"headings_path": ["Handbook", "Refunds"], "page": 12},
+                    }
+                ],
                 "chunk_ids": ["c1"],
             },
             error=None,
@@ -1707,6 +1716,56 @@ async def test_an_agents_attached_knowledge_becomes_a_tool_it_can_call() -> None
     assert "Support docs (kb-1)" in str(model.calls[0][0].content)
     # Read-only: attaching knowledge must never arm the §6.8 approval gate.
     assert runtime.specs[0].side_effecting is False
+
+
+async def test_chunk_metadata_reaches_the_model_inside_the_tool_result() -> None:
+    """P4.3: metadata travels in the same tool payload as the chunk text.
+
+    The claim being pinned is not that the model *sees* it — that is obvious —
+    but that it arrives by the same route the text does. Whatever envelope
+    retrieved text is subject to at prompt entry (SEC-F2 wraps it as an
+    untrusted source), the metadata is inside that envelope rather than beside
+    it, because both are fields of one serialized `ToolResult` payload. A
+    second channel for "just the structured part" is how a wrapper ends up
+    protecting half of what it was written to protect.
+    """
+    knowledge_tool = {
+        "id": "knowledge_search",
+        "kind": "native",
+        "side_effecting": False,
+        "entrypoint": "knowledge.search",
+        "config": {"kb_ids": ["kb-1"], "kbs": [{"id": "kb-1", "name": "Docs", "description": ""}]},
+    }
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="Checking.",
+                tool_calls=[
+                    {
+                        "name": "knowledge_search",
+                        "args": {"input": {"kb_id": "kb-1", "query": "refunds"}},
+                        "id": "call-kb",
+                    }
+                ],
+            ),
+            AIMessage(content="Refunds take 5 business days (Handbook > Refunds, p. 12)."),
+        ]
+    )
+    agents = StaticAgents(
+        {"agent-1": {"instructions": "Cite the section.", "tools": [knowledge_tool]}}
+    )
+    runner, _ = _runner(
+        model, crew_flow(agent_id="agent-1"), tool_runtime=_ChunkReturningRuntime(), agents=agents
+    )
+    await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    # The second call is the one carrying the tool observation back.
+    observation = next(
+        str(message.content)
+        for message in reversed(model.calls[1])
+        if "Refunds take 5 business days." in str(message.content)
+    )
+    assert "Handbook" in observation and "12" in observation
 
 
 # -- P6.4 per-end-user memory -------------------------------------------------

@@ -69,6 +69,20 @@ async def test_returns_one_item_per_match_by_default() -> None:
     assert first["query"] == "refunds"
 
 
+async def test_every_item_carries_metadata_in_both_output_shapes() -> None:
+    """P4.3: metadata rides on the node's output the way it does on the agent
+    tool's, so a pipeline can filter or branch on where a chunk came from
+    without a second lookup. Asserted on *every* item rather than the first,
+    because a shape that carries it only sometimes is one a downstream Filter
+    node cannot be written against.
+    """
+    per_item, _ = await _run()
+    assert all("metadata" in item.json_ for item in per_item)
+
+    single, _ = await _run(params={"output": "single"})
+    assert all("metadata" in chunk for chunk in single[0].json_["chunks"])
+
+
 async def test_single_output_keeps_matches_together() -> None:
     """What a prompt wants: one item carrying every chunk, rather than N items
     each carrying one, which would fan out into N prompts."""

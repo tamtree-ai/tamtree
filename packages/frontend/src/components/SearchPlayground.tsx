@@ -118,6 +118,67 @@ function ExplainBars({ chunk }: { chunk: SearchChunk }) {
   );
 }
 
+/**
+ * Keys that describe the *plumbing* rather than the content (P4.3). Every chunk
+ * of every document carries `source_kind` and `mime`, and `title` is already the
+ * result's own heading — rendering them as chips costs three rows of noise per
+ * result and tells the reader nothing they did not already know.
+ */
+const HIDDEN_META_KEYS = new Set(['source_kind', 'mime', 'title', 'filename']);
+/** Keys rendered as a citation rather than as a `key: value` chip. */
+const CITATION_META_KEYS = new Set(['headings_path', 'page', 'url']);
+
+function metaText(value: unknown): string {
+  if (Array.isArray(value)) return value.map((entry) => String(entry)).join(' \u203a ');
+  return String(value);
+}
+
+/**
+ * What a chunk is *about*, as chips (P4.3).
+ *
+ * The three keys that answer "where did this come from" get their own shapes: a
+ * heading path reads as a breadcrumb, a page as a page number, a URL as a link
+ * out. That is the difference between metadata as debugging output and metadata
+ * as a citation — and a citation is the point of surfacing it, because deciding
+ * whether a result is trustworthy usually means checking where it came from
+ * rather than reading it more carefully.
+ */
+function ChunkMeta({ metadata }: { metadata: Record<string, unknown> }) {
+  const entries = Object.entries(metadata ?? {}).filter(
+    ([key, value]) =>
+      !HIDDEN_META_KEYS.has(key) && !CITATION_META_KEYS.has(key) && value !== null && value !== '',
+  );
+  const section = metadata?.headings_path;
+  const page = metadata?.page;
+  const url = typeof metadata?.url === 'string' ? metadata.url : null;
+  const chip = 'rounded-full bg-nested px-2 py-0.5 text-[11px] text-ink-3';
+
+  if (entries.length === 0 && !section && page === undefined && !url) return null;
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-1">
+      {Array.isArray(section) && section.length > 0 && (
+        <span className={chip}>Section: {metaText(section)}</span>
+      )}
+      {page !== undefined && page !== null && <span className={chip}>p. {String(page)}</span>}
+      {url && (
+        <a
+          href={url}
+          target="_blank"
+          rel="noreferrer noopener"
+          className="rounded-full bg-nested px-2 py-0.5 text-[11px] text-brand hover:underline"
+        >
+          Open source ↗
+        </a>
+      )}
+      {entries.map(([key, value]) => (
+        <span key={key} className={chip}>
+          {key}: {metaText(value)}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 function UsedSummary({ used }: { used: SearchUsedConfig }) {
   return (
     <p className="mt-2 text-[11.5px] text-ink-3">
@@ -328,7 +389,6 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
             <ol className="grid gap-3">
               {chunks.map((chunk) => {
                 const isOpen = expanded[chunk.id] ?? false;
-                const metadataKeys = Object.keys(chunk.metadata ?? {});
                 // Context chunks are not results: no number and no match
                 // percentage, because they were never ranked — and a 0%
                 // beside real text reads as "a bad match" rather than "not
@@ -376,18 +436,7 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
                     >
                       {isOpen ? 'Show less' : 'Show more'}
                     </button>
-                    {metadataKeys.length > 0 && (
-                      <div className="mt-2 flex flex-wrap gap-1">
-                        {metadataKeys.map((key) => (
-                          <span
-                            key={key}
-                            className="rounded-full bg-nested px-2 py-0.5 text-[11px] text-ink-3"
-                          >
-                            {key}: {String(chunk.metadata[key])}
-                          </span>
-                        ))}
-                      </div>
-                    )}
+                    <ChunkMeta metadata={chunk.metadata ?? {}} />
                     {explain && !chunk.is_context && <ExplainBars chunk={chunk} />}
                   </li>
                 );

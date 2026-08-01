@@ -362,3 +362,49 @@ async def test_no_allowlist_keeps_the_pre_p23_behaviour(
     )
     assert result.ok, result.error
     assert result.output is not None and result.output["chunks"]
+
+
+# -- P4.3: the agent tool returns what a chunk is about ------------------------
+
+
+async def test_chunks_carry_their_metadata_to_the_agent(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """A model asked to cite its source has, until P4.3, had only an opaque
+    chunk id to cite. The metadata is the citation."""
+    ws, kb = await _seed_and_ingest(admin_engine, engine_role_engine, registry)
+    result = await _runtime(engine_role_engine, registry).execute(
+        _SPEC,
+        {"kb_id": kb, "query": "banana", "k": 3},
+        workspace_id=ws,
+        idempotency_key=None,
+        limits=_LIMITS,
+    )
+    assert result.ok and result.output is not None
+    metadata = result.output["chunks"][0]["metadata"]
+    # P3.3's document-level facts, which is what an ingested chunk carries.
+    assert metadata["source_kind"] == "upload"
+    # Rides inside the same chunk dict as the text — not on a side channel that
+    # could skip whatever envelope the text gets at prompt entry (SEC-F2).
+    assert "text" in result.output["chunks"][0]
+
+
+async def test_a_chunk_with_no_metadata_returns_the_pre_p43_shape(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """Omitted when empty, matching how chunk metadata is written (P3.1): a key
+    present-but-empty on every chunk is weight in a payload nobody reads."""
+    ws, kb = await _seed_and_ingest(admin_engine, engine_role_engine, registry)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE kb_chunks SET metadata = '{}'::jsonb WHERE kb_id = :kb"), {"kb": kb}
+        )
+    result = await _runtime(engine_role_engine, registry).execute(
+        _SPEC,
+        {"kb_id": kb, "query": "banana", "k": 3},
+        workspace_id=ws,
+        idempotency_key=None,
+        limits=_LIMITS,
+    )
+    assert result.ok and result.output is not None
+    assert "metadata" not in result.output["chunks"][0]

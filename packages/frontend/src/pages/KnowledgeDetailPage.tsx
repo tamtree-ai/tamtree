@@ -33,6 +33,7 @@ import {
   documentStatusLabel,
   listDocuments,
   listKnowledgeBases,
+  listMetadataKeys,
   previewDocument,
   reindexKnowledgeBase,
   reingestDocument,
@@ -523,6 +524,31 @@ function FieldPicker({
 }
 
 /**
+ * What this knowledge base can be filtered on (P4.3).
+ *
+ * Named here rather than left to be discovered by opening the field dropdown,
+ * because the useful moment is *before* anyone tries: chunk metadata is
+ * assembled from three unrelated places — a document's structure, its row, and
+ * a P4.1 field map — so "what can I filter on" has no answer a user could
+ * reason their way to. Silent when there is nothing yet, which for a KB with no
+ * documents is the honest answer rather than an empty label.
+ */
+function FilterableFields({ kbId }: { kbId: string }) {
+  const keys = useQuery({
+    queryKey: ['kb-metadata-keys', kbId],
+    queryFn: () => listMetadataKeys(kbId),
+    staleTime: 60_000,
+  });
+  const names = (keys.data?.keys ?? []).map((key) => key.name);
+  if (names.length === 0) return null;
+  return (
+    <p className="text-[11px] text-ink-3">
+      Fields in this knowledge base: {names.join(', ')}
+    </p>
+  );
+}
+
+/**
  * P3.3 tags cell, on P4.2's tag-input primitive.
  *
  * The comma-separated box this replaces worked right up until a tag contained a
@@ -834,6 +860,7 @@ function RetrievalSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => 
           kbId={kb.id}
           idPrefix={`kb-${kb.id}`}
         />
+        <FilterableFields kbId={kb.id} />
       </div>
       <div className="mt-3 flex items-center gap-3">
         <Button

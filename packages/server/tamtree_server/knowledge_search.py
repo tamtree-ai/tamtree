@@ -98,6 +98,15 @@ class KnowledgeSearchRuntime:
                 "score": chunk.score,
                 "document_id": chunk.document_id,
                 "ord": chunk.ord,
+                # P4.3: what the chunk is *about* — the section it sits under,
+                # its page, its tags, whatever a field map kept. A model asked
+                # to cite its source has, until now, had only an opaque id to
+                # cite; this is the citation. Structured tool output, so it is
+                # wrapped at prompt entry exactly as the text is (SEC-F2) —
+                # nothing here bypasses the untrusted-source envelope, and the
+                # ingest-side detectors have already run over these values.
+                # Omitted when empty, matching how it is written (P3.1).
+                **({"metadata": chunk.metadata} if chunk.metadata else {}),
                 # D-K4: surrounding text the agent should read but must not
                 # mistake for a match. Only emitted when it is true, so an
                 # unexpanded search returns exactly the shape it always has.

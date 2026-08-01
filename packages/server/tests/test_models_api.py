@@ -24,7 +24,7 @@ from tamtree_engine.temporal import create_worker
 from tamtree_sdk import PluginRegistry
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
-from tamtree_server.crypto import EnvelopeCrypto, credential_aad
+from tamtree_server.crypto import CredentialDecryptionError, EnvelopeCrypto, credential_aad
 from tamtree_server.modelresolver import PostgresModelResolver
 from tamtree_server.v1 import V1Deps
 from temporalio.contrib.pydantic import pydantic_data_converter
@@ -622,7 +622,12 @@ async def test_crypto_roundtrip_across_instances(
     plain = await _with_rls(lambda conn: reader.decrypt(conn, workspace_id, blob))
     assert plain == "round-trip"
 
-    with pytest.raises(InvalidTag):
+    # A foreign root key cannot unwrap the stored DEK. That is the operational
+    # failure, not a tamper one — the wrapped DEK is right there and the fix is
+    # a rotation — so it surfaces as CredentialDecryptionError (a 409 naming
+    # `tamtree keys rotate-root`), not the bare InvalidTag that used to reach the
+    # client as `500 Internal Server Error`.
+    with pytest.raises(CredentialDecryptionError, match="rotate-root"):
         await _with_rls(lambda conn: EnvelopeCrypto(b"\x08" * 32).decrypt(conn, workspace_id, blob))
 
 

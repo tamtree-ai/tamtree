@@ -7,6 +7,30 @@
 
 import { api } from './api';
 
+/**
+ * What a model profile is *for* (P5.1). Not a capability claim — LiteLLM decides
+ * what a model can actually do at call time — but what the pickers filter on and
+ * what shape "Test connection" uses. Every profile made before P5.1 is `chat`.
+ */
+export const MODALITIES = ['chat', 'embedding', 'rerank'] as const;
+export type Modality = (typeof MODALITIES)[number];
+
+export const MODALITY_LABEL: Record<Modality, string> = {
+  chat: 'Chat',
+  embedding: 'Embeddings',
+  rerank: 'Re-ranking',
+};
+
+/** Plain-language, in the question the form actually asks. */
+export const MODALITY_HINT: Record<Modality, string> = {
+  chat: 'Writes and reasons — agents, workflows, judges.',
+  embedding: 'Turns text into vectors so knowledge bases can be searched.',
+  rerank: 'Reorders search results by how well they answer the question.',
+};
+
+export const modalityLabel = (modality: string): string =>
+  MODALITY_LABEL[modality as Modality] ?? modality;
+
 export interface ModelProfile {
   id: string;
   name: string;
@@ -15,6 +39,7 @@ export interface ModelProfile {
   params: Record<string, unknown>;
   is_default: boolean;
   has_credential: boolean;
+  modality: string;
   created_at: string;
   updated_at: string;
 }
@@ -28,6 +53,7 @@ export interface ModelProfileCreate {
   /** Per-workspace Bedrock SigV4 keys (mutually exclusive with `api_key`). */
   aws_credential?: Record<string, string>;
   is_default?: boolean;
+  modality?: string;
 }
 
 /**
@@ -43,12 +69,16 @@ export interface ModelProfileUpdate {
   api_key?: string;
   aws_credential?: Record<string, string>;
   is_default?: boolean;
+  modality?: string;
 }
 
 export interface TestConnectionResult {
   ok: boolean;
   message: string;
   latency_ms: number;
+  /** Vector width, from an embedding probe only. `null` everywhere else — the
+   *  question has no answer for a chat model, which is not the same as 0. */
+  dim: number | null;
 }
 
 export interface ModelPricing {
@@ -75,6 +105,19 @@ export const providerLabel = (provider: string): string =>
   PROVIDERS.find((entry) => entry.value === provider)?.label ?? provider;
 
 export const listModelProfiles = () => api<{ items: ModelProfile[] }>('/api/models');
+
+/**
+ * Only the profiles of one modality (P5.1) — filtered server-side, because a
+ * picker that must not show chat models should not be shipped them.
+ *
+ * A separate function rather than an optional argument on `listModelProfiles`:
+ * that one is passed directly as a TanStack `queryFn` in ten places, and a
+ * `queryFn` is called with the query context, so an optional first parameter
+ * would silently receive an object instead of a modality. `tsc` catches it;
+ * having nothing to catch is better.
+ */
+export const listModelProfilesByModality = (modality: Modality) =>
+  api<{ items: ModelProfile[] }>(`/api/models?modality=${modality}`);
 
 export const createModelProfile = (body: ModelProfileCreate) =>
   api<ModelProfile>('/api/models', { method: 'POST', body });

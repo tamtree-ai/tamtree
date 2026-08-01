@@ -7732,6 +7732,12 @@
             "title": "Is Default",
             "type": "boolean"
           },
+          "modality": {
+            "default": "chat",
+            "pattern": "^(chat|embedding|rerank)$",
+            "title": "Modality",
+            "type": "string"
+          },
           "model": {
             "maxLength": 200,
             "minLength": 1,
@@ -7784,6 +7790,10 @@
             "title": "Is Default",
             "type": "boolean"
           },
+          "modality": {
+            "title": "Modality",
+            "type": "string"
+          },
           "model": {
             "title": "Model",
             "type": "string"
@@ -7815,6 +7825,7 @@
           "params",
           "is_default",
           "has_credential",
+          "modality",
           "created_at",
           "updated_at"
         ],
@@ -7875,6 +7886,18 @@
               }
             ],
             "title": "Is Default"
+          },
+          "modality": {
+            "anyOf": [
+              {
+                "pattern": "^(chat|embedding|rerank)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modality"
           },
           "model": {
             "anyOf": [
@@ -11073,29 +11096,6 @@
         "title": "TagOut",
         "type": "object"
       },
-      "TestConnectionResult": {
-        "properties": {
-          "latency_ms": {
-            "title": "Latency Ms",
-            "type": "integer"
-          },
-          "message": {
-            "title": "Message",
-            "type": "string"
-          },
-          "ok": {
-            "title": "Ok",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "ok",
-          "message",
-          "latency_ms"
-        ],
-        "title": "TestConnectionResult",
-        "type": "object"
-      },
       "TestConnectorResult": {
         "description": "`not_loaded` is not a failure: config reaches each process within a\nrefresh interval, so a connector saved seconds ago has simply not arrived\nhere yet.",
         "properties": {
@@ -12465,6 +12465,63 @@
           }
         },
         "title": "WorkspacePatch",
+        "type": "object"
+      },
+      "tamtree_ai__models__TestConnectionResult": {
+        "properties": {
+          "dim": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dim"
+          },
+          "latency_ms": {
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message",
+          "latency_ms"
+        ],
+        "title": "TestConnectionResult",
+        "type": "object"
+      },
+      "tamtree_server__credentials_api__TestConnectionResult": {
+        "properties": {
+          "latency_ms": {
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message",
+          "latency_ms"
+        ],
+        "title": "TestConnectionResult",
         "type": "object"
       }
     }

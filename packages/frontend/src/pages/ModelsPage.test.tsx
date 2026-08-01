@@ -14,20 +14,24 @@ const profile = (overrides: Partial<ModelProfile>): ModelProfile => ({
   params: {},
   is_default: true,
   has_credential: false,
+  modality: 'chat',
   created_at: '2026-07-07T10:00:00',
   updated_at: '2026-07-07T10:00:00',
   ...overrides,
 });
 
-function stubApi(items: ModelProfile[]) {
+function stubApi(items: ModelProfile[], probeDim: number | null = null) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith('/test')) {
       return Promise.resolve(
-        new Response(JSON.stringify({ ok: true, message: 'connected', latency_ms: 42 }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
+        new Response(
+          JSON.stringify({ ok: true, message: 'connected', latency_ms: 42, dim: probeDim }),
+          {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          },
+        ),
       );
     }
     if (init?.method === 'POST') {
@@ -81,6 +85,7 @@ describe('ModelsPage', () => {
         model: 'claude-sonnet-5',
         is_default: false,
         has_credential: true,
+        modality: 'chat',
       }),
     ]);
     mount();
@@ -123,6 +128,7 @@ describe('ModelsPage', () => {
     expect(body).toEqual({
       name: 'Fast drafts',
       provider: 'anthropic',
+      modality: 'chat',
       model: 'claude-haiku-4-5',
       params: {},
       api_key: 'sk-ant-secret',
@@ -159,6 +165,7 @@ describe('ModelsPage', () => {
     expect(body).toEqual({
       name: 'Bedrock Claude',
       provider: 'bedrock',
+      modality: 'chat',
       model: 'us.anthropic.claude-sonnet-4-5-20250929-v1:0',
       params: { aws_region_name: 'us-east-1' },
     });
@@ -173,6 +180,7 @@ describe('ModelsPage', () => {
         model: 'us.anthropic.claude-haiku-4-5',
         params: { aws_region_name: 'us-east-1' },
         has_credential: true,
+        modality: 'chat',
       }),
     ]);
     mount();
@@ -193,6 +201,7 @@ describe('ModelsPage', () => {
     expect(body).toEqual({
       name: 'Bedrock Haiku',
       provider: 'bedrock',
+      modality: 'chat',
       model: 'us.anthropic.claude-haiku-4-5-20251001-v1:0',
       params: { aws_region_name: 'us-east-1' },
     });
@@ -232,6 +241,7 @@ describe('ModelsPage', () => {
     expect(body).toEqual({
       name: 'Bedrock BYO',
       provider: 'bedrock',
+      modality: 'chat',
       model: 'anthropic.claude',
       params: { aws_region_name: 'us-east-1' },
       aws_credential: {
@@ -241,5 +251,44 @@ describe('ModelsPage', () => {
       },
     });
     expect(body.api_key).toBeUndefined();
+  });
+
+  // -- P5.1: what a model is for ------------------------------------------------
+
+  it('shows what each model is for', async () => {
+    stubApi([profile({ modality: 'embedding' })]);
+    mount();
+    expect(await screen.findByText('Embeddings')).toBeTruthy();
+  });
+
+  it('reports the vector width an embedding probe found', async () => {
+    // The width is the whole reason the embedding probe is worth running: a
+    // profile swap that changes it is what the P3.4 drift guard refuses.
+    stubApi([profile({ modality: 'embedding' })], 768);
+    mount();
+    fireEvent.click(await screen.findByText('Test connection'));
+    expect(await screen.findByText(/768 dimensions/)).toBeTruthy();
+  });
+
+  it('creates an embedding profile with both a key and a server address', async () => {
+    // CHG-G1: a key and a custom endpoint are not alternatives — an
+    // OpenAI-compatible embedding gateway needs both, and making them exclusive
+    // is what made those unreachable from the UI.
+    const fetchMock = stubApi([]);
+    mount();
+    fireEvent.click(screen.getByText('Add model'));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Embeds' } });
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'text-embed-3' } });
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'sk-test' } });
+    fireEvent.change(screen.getByLabelText('Server address (optional)'), {
+      target: { value: 'https://gateway.example.com/v1' },
+    });
+    fireEvent.click(screen.getByText('Save model'));
+    await screen.findByText('Add model');
+
+    const post = fetchMock.mock.calls.find(([, init]) => (init as RequestInit)?.method === 'POST');
+    const body = JSON.parse(String((post![1] as RequestInit).body));
+    expect(body.api_key).toBe('sk-test');
+    expect(body.params).toEqual({ base_url: 'https://gateway.example.com/v1' });
   });
 });

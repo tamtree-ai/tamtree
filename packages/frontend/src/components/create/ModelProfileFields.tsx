@@ -8,7 +8,14 @@
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
-import type { ModelProfile, ModelProfileCreate } from '../../lib/models';
+import {
+  MODALITIES,
+  MODALITY_HINT,
+  MODALITY_LABEL,
+  type ModelProfile,
+  type ModelProfileCreate,
+  type Modality,
+} from '../../lib/models';
 
 export const PROVIDERS = [
   { value: 'anthropic', label: 'Anthropic', needsKey: true },
@@ -21,6 +28,7 @@ export const PROVIDERS = [
 export const EMPTY_MODEL_PROFILE_FORM = {
   name: '',
   provider: 'anthropic',
+  modality: 'chat',
   model: '',
   apiKey: '',
   baseUrl: '',
@@ -58,6 +66,7 @@ export function composeModelProfileBody(form: ModelProfileFormState): ModelProfi
   return {
     name: form.name.trim(),
     provider: form.provider,
+    modality: form.modality,
     model: form.model.trim(),
     params: isBedrock
       ? form.region.trim()
@@ -81,6 +90,7 @@ export function modelProfileFormFromProfile(profile: ModelProfile): ModelProfile
   return {
     name: profile.name,
     provider: profile.provider,
+    modality: profile.modality || 'chat',
     model: profile.model,
     apiKey: '',
     baseUrl: typeof params.base_url === 'string' ? params.base_url : '',
@@ -163,6 +173,27 @@ export function ModelProfileFields({
             onChange={(event) => onChange({ ...form, model: event.target.value })}
           />
         </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor={`${formId}-modality`}>What is this model for?</Label>
+          <Select
+            value={form.modality}
+            onValueChange={(value) => onChange({ ...form, modality: value })}
+          >
+            <SelectTrigger id={`${formId}-modality`} aria-label="What is this model for?">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {MODALITIES.map((entry) => (
+                <SelectItem key={entry} value={entry}>
+                  {MODALITY_LABEL[entry]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p className="text-[11px] text-ink-3">
+            {MODALITY_HINT[form.modality as Modality] ?? ''}
+          </p>
+        </div>
         {provider?.needsKey ? (
           <div className="flex flex-col gap-1.5">
             <Label htmlFor={`${formId}-key`}>API key</Label>
@@ -215,7 +246,14 @@ export function ModelProfileFields({
               />
             </div>
           </>
-        ) : (
+        ) : null}
+        {!isBedrock && (
+          // CHG-G1: rendered for keyed providers too, not only keyless ones. A
+          // key and a custom endpoint are not alternatives — an OpenAI-compatible
+          // gateway (a hosted embedding endpoint, a router) needs both, and
+          // making them exclusive is what made those unreachable from the UI.
+          // Bedrock keeps its AWS fields and no address: SigV4 endpoints are
+          // derived from the region.
           <div className="flex flex-col gap-1.5">
             <Label htmlFor={`${formId}-url`}>Server address (optional)</Label>
             <Input
@@ -224,6 +262,9 @@ export function ModelProfileFields({
               value={form.baseUrl}
               onChange={(event) => onChange({ ...form, baseUrl: event.target.value })}
             />
+            <p className="text-[11px] text-ink-3">
+              For an OpenAI-compatible endpoint of your own. Leave blank for the provider’s.
+            </p>
           </div>
         )}
       </div>

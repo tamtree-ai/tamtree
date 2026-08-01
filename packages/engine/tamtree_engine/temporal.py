@@ -95,6 +95,9 @@ class ProbeResult(BaseModel):
     ok: bool
     message: str
     latency_ms: int
+    #: P5.1: vector width from an embedding probe; `None` for every other
+    #: modality. Defaulted so a worker on the older shape still deserializes.
+    dim: int | None = None
 
 
 class SystemActivities:

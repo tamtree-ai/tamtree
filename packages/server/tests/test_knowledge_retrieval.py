@@ -10,7 +10,7 @@ the regression proof that this refactor changed no retrieval semantics.
 """
 
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from typing import Any, ClassVar
 
 import httpx
@@ -20,6 +20,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import InMemoryObjectStore
 from tamtree_sdk import PluginRegistry
+from tamtree_sdk.groups import GROUP_EMBEDDING_PROVIDERS
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.crypto import EnvelopeCrypto
@@ -672,3 +673,96 @@ async def test_search_requires_authentication(app: FastAPI) -> None:
             headers=CSRF,
         )
         assert resp.status_code in (401, 403), resp.text
+
+
+# -- P5.1: the code tier for embeddings is reachable in production --------------
+
+
+class _LocalEmbedder:
+    """An in-process provider — the one case a LiteLLM route cannot express
+    (D-G7): a bundled model with no endpoint to call. Three dimensions, and
+    deterministic, so a chunk and a query that were embedded by *it* land in the
+    same space and a hit is a hit for the right reason."""
+
+    name: ClassVar[str] = "localonnx"
+    dim: ClassVar[int] = 3
+    calls: ClassVar[list[list[str]]] = []
+
+    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        _LocalEmbedder.calls.append(list(texts))
+        return [[float(text.lower().count("a")), float(len(text)), 0.5] for text in texts]
+
+
+class LocalModels(FakeModels):
+    """A profile naming the registered provider rather than a LiteLLM route."""
+
+    _PROFILE: ClassVar[dict[str, Any]] = {
+        **FakeModels._PROFILE,
+        "name": "local",
+        "provider": "localonnx",
+        "model": "bge-small",
+    }
+
+
+@pytest.fixture
+def local_registry(engine_role_engine: AsyncEngine) -> PluginRegistry:
+    configure_pgvector(engine=engine_role_engine)
+    reg = PluginRegistry()
+    reg.discover()
+    reg.register(GROUP_EMBEDDING_PROVIDERS, "localonnx", _LocalEmbedder(), plugin="p")
+    return reg
+
+
+async def test_a_registered_provider_embeds_both_the_chunks_and_the_query(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, local_registry: PluginRegistry
+) -> None:
+    """The gap D-K5 flagged, closed: `embed_texts` has taken a `registry`
+    argument since G7 and **no production call site passed it**, so the whole
+    code tier was reachable only from `packages/ai`'s own tests — a dropdown
+    offering a provider that could not run.
+
+    Both sides are asserted, and the second is the one that matters. A KB whose
+    chunks were embedded in-process and whose *queries* went out to a LiteLLM
+    route would return results, in unrelated vector spaces, with nothing
+    erroring — the same silent failure the P3.4 drift guard exists for, from the
+    other direction.
+    """
+    _LocalEmbedder.calls.clear()
+    ws = await _seed_workspace(admin_engine)
+    # The KB's profile *name* is beside the point here — `LocalModels` resolves
+    # whatever it is asked for to the profile naming the registered provider,
+    # which is what a workspace default pointing at one looks like.
+    kb = await _seed_kb(admin_engine, ws)
+
+    doc, ref = str(uuid.uuid4()), str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind, uri,"
+                " source_config) VALUES (:id, :ws, :kb, 'upload', 'a.txt', CAST(:cfg AS jsonb))"
+            ),
+            {"id": doc, "ws": ws, "kb": kb, "cfg": f'{{"content_ref": "{ref}"}}'},
+        )
+    store = InMemoryObjectStore()
+    await store.put_bytes(ref, _FRUIT)
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    result = await ServerIngestor(
+        engine=engine_role_engine,
+        registry=local_registry,
+        object_store=store,
+        models=LocalModels(),
+    ).ingest(plan)
+
+    assert result.embed_dim == 3, "the in-process provider produced the vectors, not LiteLLM"
+    ingest_calls = len(_LocalEmbedder.calls)
+    assert ingest_calls >= 1
+
+    service = KnowledgeRetrievalService(
+        engine=engine_role_engine, registry=local_registry, models=LocalModels()
+    )
+    found = await service.search(ws, kb, "banana", k=3, mode="dense")
+    assert found.chunks, "a query embedded by the same provider must find the chunks"
+    # The query went through the provider too — not through a router that would
+    # have produced a vector of a different width in a different space.
+    assert len(_LocalEmbedder.calls) == ingest_calls + 1
+    assert _LocalEmbedder.calls[-1] == ["banana"]

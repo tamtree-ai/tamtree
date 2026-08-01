@@ -129,6 +129,9 @@ export interface KnowledgeBaseCreate {
 
 /** Editable retrieval settings (P6.7). Omitted fields are left unchanged. */
 export interface KnowledgeBaseUpdate {
+  /** Changing this clears `embed_dim`/`embed_model` server-side — the stored
+   *  vectors were made by the old one, so the KB needs re-indexing (P3.4). */
+  embed_profile?: string;
   /** Splitting settings. Changing any of these applies on the next re-ingest. */
   chunk_strategy?: string;
   chunk_target_tokens?: number;

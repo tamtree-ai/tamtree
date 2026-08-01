@@ -643,7 +643,13 @@ class ServerIngestor:
         # call is the point — a drifted KB must not pay for vectors it is about
         # to refuse to store.
         _guard_embedding_drift(plan, profile)
-        batch = await embed_texts(profile, [piece.text for piece in pieces])
+        # P5.1: pass the registry so a registered in-process provider (D-G7) is
+        # actually reachable — until this, the code tier for embeddings existed
+        # only in `packages/ai`'s own tests, and a provider the dropdown offered
+        # could not have run.
+        batch = await embed_texts(
+            profile, [piece.text for piece in pieces], registry=self._registry
+        )
 
         await adapter.ensure_collection(plan.workspace_id, plan.kb_id, batch.dim)
         await adapter.delete(plan.workspace_id, plan.kb_id, document_id=plan.document_id)

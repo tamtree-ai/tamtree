@@ -354,7 +354,12 @@ class KnowledgeRetrievalService:
         profile = await self._models.resolve_profile(workspace_id, embed_profile or None)
         if profile is None:
             raise RuntimeError(f"embedding profile {embed_profile!r} not found")
-        batch = await embed_texts(profile, [query])
+        # P5.1: the registry is what makes a *registered* embedding provider
+        # reachable (D-G7). Without it the in-process branch inside `embed_texts`
+        # is dead code in production, and — worse for retrieval — a KB indexed by
+        # an in-process provider would have its queries embedded by a different
+        # route than its chunks. Both sides must resolve the same way.
+        batch = await embed_texts(profile, [query], registry=self._registry)
         return batch.vectors[0]
 
     async def _document_titles(

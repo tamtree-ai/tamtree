@@ -12,6 +12,10 @@ import { Link, useNavigate, useParams } from 'react-router';
 
 import { SearchPlayground } from '../components/SearchPlayground';
 import { FilterBuilder, type FilterMap } from '../components/knowledge/FilterBuilder';
+import {
+  EmbeddingProfileSelect,
+  WORKSPACE_DEFAULT,
+} from '../components/knowledge/EmbeddingProfileSelect';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
@@ -153,8 +157,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
           <h1 className="font-display text-xl font-semibold text-ink">{kb.name}</h1>
           {kb.description && <p className="mt-1 text-sm text-ink-3">{kb.description}</p>}
           <p className="mt-1 text-xs text-ink-3">
-            Embedding: {kb.embed_profile || 'workspace default'} · Retrieval: {kb.retriever_mode} ·
-            Storage: {vectorStoreLabel(kb.vector_store)}
+            Retrieval: {kb.retriever_mode} · Storage: {vectorStoreLabel(kb.vector_store)}
           </p>
         </div>
         <div className="flex gap-2">
@@ -182,6 +185,9 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <div>
           <RetrievalSettings kb={kb} onSaved={invalidate} />
+          <div className="mt-5">
+            <EmbeddingSettings kb={kb} onSaved={invalidate} />
+          </div>
           <div className="mt-5">
             <SplitSettings kb={kb} onSaved={invalidate} />
           </div>
@@ -579,6 +585,73 @@ function TagsCell({
         if (next.join("\u0000") !== tags.join("\u0000")) onChange(next);
       }}
     />
+  );
+}
+
+/**
+ * P5.1 — which model this knowledge base embeds with, and what it is currently
+ * indexed with.
+ *
+ * Two facts on one card because they are the same question asked at two times.
+ * The picker is the setting; the "Currently indexed with" line is what the
+ * vectors on disk were actually produced by (P3.4), and the gap between them is
+ * exactly what the drift guard refuses at the next ingest. Saying both here
+ * turns that refusal from a surprise into something the page already told you.
+ */
+function EmbeddingSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void }) {
+  const [profile, setProfile] = useState(kb.embed_profile);
+
+  const save = useMutation({
+    mutationFn: () => updateKnowledgeBase(kb.id, { embed_profile: profile }),
+    onSuccess: onSaved,
+  });
+
+  const changed = profile !== kb.embed_profile;
+
+  return (
+    <div className="rounded border border-hairline-2 bg-canvas p-4">
+      <h3 className="text-[13px] font-semibold text-ink">Embedding model</h3>
+      <p className="mt-0.5 text-xs text-ink-3">
+        How text is turned into something searchable. Documents and questions must use the same
+        one, so changing it means re-indexing.
+      </p>
+      <div className="mt-3 flex flex-col gap-1.5">
+        <Label htmlFor={`kb-embed-${kb.id}`}>Model</Label>
+        <EmbeddingProfileSelect
+          id={`kb-embed-${kb.id}`}
+          value={profile}
+          onChange={(value) => setProfile(value === WORKSPACE_DEFAULT ? '' : value)}
+        />
+      </div>
+      {kb.embed_model ? (
+        <p className="mt-2 text-[11px] text-ink-3">
+          Currently indexed with {kb.embed_model}
+          {kb.embed_dim > 0 && ` · ${kb.embed_dim} dimensions`}
+        </p>
+      ) : (
+        // `embed_dim` is 0 and `embed_model` empty until the first successful
+        // ingest — which means "never indexed", not "misconfigured".
+        <p className="mt-2 text-[11px] text-ink-3">Nothing indexed yet.</p>
+      )}
+      <div className="mt-3 flex items-center gap-3">
+        <Button
+          size="sm"
+          aria-label="Save embedding model"
+          disabled={!changed || save.isPending}
+          onClick={() => save.mutate()}
+        >
+          Save
+        </Button>
+        {save.isError && <span className="text-xs text-critical-ink">Couldn’t save.</span>}
+        {save.isSuccess && !save.isPending && <span className="text-xs text-good-ink">Saved</span>}
+      </div>
+      {changed && kb.chunk_count > 0 && (
+        <p className="mt-2 text-[11px] text-ink-3">
+          Saving clears what is indexed. Use Re-index afterwards, or documents added before the
+          change will not be findable.
+        </p>
+      )}
+    </div>
   );
 }
 

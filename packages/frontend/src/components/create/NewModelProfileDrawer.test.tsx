@@ -13,6 +13,7 @@ const profile = (overrides: Partial<ModelProfile>): ModelProfile => ({
   params: {},
   is_default: false,
   has_credential: true,
+  modality: 'chat',
   created_at: '2026-07-07T10:00:00',
   updated_at: '2026-07-07T10:00:00',
   ...overrides,

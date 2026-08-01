@@ -48,6 +48,10 @@ function stubApi(kbs: KnowledgeBase[], docs: KbDocument[]) {
       );
     if (init?.method === 'POST' && url.endsWith('/documents')) return json(docs[0], 201);
     if (url.includes('/documents')) return json({ items: docs });
+    // P5.1's embedding picker asks for these; answering them keeps the stub
+    // honest about which requests the page actually makes.
+    if (url.includes('/api/models')) return json({ items: [] });
+    if (url.includes('/api/extensions')) return json({ items: [] });
     if (url.endsWith('/vector-stores')) return json({ items: VECTOR_STORES });
     if (init?.method === 'POST' && url.endsWith('/knowledge-bases')) return json(kbs[0], 201);
     if (url.endsWith('/knowledge-bases')) return json({ items: kbs });

@@ -8,6 +8,7 @@
 import { useQuery } from '@tanstack/react-query';
 
 import { listVectorStores, vectorStoreLabel } from '../../lib/knowledge';
+import { EmbeddingProfileSelect, WORKSPACE_DEFAULT } from '../knowledge/EmbeddingProfileSelect';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 
@@ -65,12 +66,18 @@ export function KnowledgeBaseFields({
         </div>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor={`${formId}-profile`}>Embedding model</Label>
-          <Input
+          <EmbeddingProfileSelect
             id={`${formId}-profile`}
-            placeholder="Model profile (blank = workspace default)"
             value={form.embedProfile}
-            onChange={(event) => onChange({ ...form, embedProfile: event.target.value })}
+            // P5.1: the sentinel is a UI value, never a stored one — the API
+            // reads `''` as "use the workspace default".
+            onChange={(value) =>
+              onChange({ ...form, embedProfile: value === WORKSPACE_DEFAULT ? '' : value })
+            }
           />
+          <p className="text-[11px] text-ink-3">
+            Turns your documents into vectors. It cannot be changed later without re-indexing.
+          </p>
         </div>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor={`${formId}-store`}>Storage</Label>

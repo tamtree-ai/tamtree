@@ -256,6 +256,53 @@ class QdrantAdapter(VectorStoreAdapterBase):
             selector = qm.FilterSelector(filter=qm.Filter())
         await client.delete(coll, points_selector=selector, wait=True)
 
+    async def get_neighbors(
+        self,
+        workspace_id: str,
+        kb_id: str,
+        document_id: str,
+        ord: int,
+        radius: int,
+    ) -> list[Chunk]:
+        """The chunks either side of a hit, within one document (D-K4).
+
+        `scroll` rather than a search: this is a lookup by position, not by
+        similarity, so there is no query vector to supply and no score to throw
+        away. `document_id` and `ord` are top-level payload fields (written in
+        `upsert`), which is what makes the range expressible — they are
+        deliberately not inside `metadata`, so the base class's generic
+        `filters=` path could never have reached them.
+        """
+        from qdrant_client import models as qm
+
+        if radius <= 0:
+            return []
+        coll = self._collection(workspace_id, kb_id)
+        client = self._client
+        if not await client.collection_exists(coll):
+            return []
+        points, _ = await client.scroll(
+            coll,
+            scroll_filter=qm.Filter(
+                must=[
+                    qm.FieldCondition(key="document_id", match=qm.MatchValue(value=document_id)),
+                    qm.FieldCondition(
+                        key="ord", range=qm.Range(gte=ord - radius, lte=ord + radius)
+                    ),
+                ],
+            ),
+            # At most 2*radius+1 points, and radius is capped at 2 — so this
+            # cannot page. Ask for the bound anyway rather than trusting a
+            # default limit that could quietly be smaller.
+            limit=2 * radius + 1,
+            with_payload=True,
+            with_vectors=False,
+        )
+        chunks = [_chunk_from_payload(point.payload) for point in points]
+        # A scroll is not ordered by payload, and the hit itself falls inside the
+        # range — both dealt with here so every adapter returns the same shape.
+        return sorted((c for c in chunks if c.ord != ord), key=lambda c: c.ord)
+
     async def dense_search(
         self,
         workspace_id: str,

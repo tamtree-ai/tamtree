@@ -31,6 +31,10 @@ MAX_K = 50
 # cleared box does the obvious thing instead of failing validation.
 KB_DEFAULT_TOP_K = 0
 MODE_KB_DEFAULT = "kb_default"
+# Same sentinel convention as `mode`, and an `options` field rather than a
+# number because the useful values are three and each deserves a name — a
+# number box would make "2" look like a tuning dial with a range to explore.
+NEIGHBOR_KB_DEFAULT = "kb_default"
 
 
 def _manifest() -> NodeManifest:
@@ -112,6 +116,22 @@ def _manifest() -> NodeManifest:
                     ),
                 },
                 {
+                    "name": "neighbor_radius",
+                    "label": "Include surrounding text",
+                    "type": "options",
+                    "default": NEIGHBOR_KB_DEFAULT,
+                    "options": [
+                        {"value": NEIGHBOR_KB_DEFAULT, "label": "Use the knowledge base's setting"},
+                        {"value": "0", "label": "Off"},
+                        {"value": "1", "label": "One piece either side"},
+                        {"value": "2", "label": "Two pieces either side"},
+                    ],
+                    "description": (
+                        "Adds the pieces next to each match, so an answer split across a"
+                        " boundary still reads whole."
+                    ),
+                },
+                {
                     "name": "filters",
                     "label": "Metadata filters",
                     "type": "json",
@@ -184,6 +204,7 @@ class KnowledgeSearchNode:
                     alpha=_as_float(ctx.param("alpha", item)),
                     filters=_as_filters(ctx.param("filters", item)),
                     threshold=_as_float(ctx.param("min_score", item)),
+                    neighbor_radius=_as_radius(ctx.param("neighbor_radius", item)),
                 )
             except LookupError as error:
                 # The service raises this for a KB outside the workspace as well
@@ -218,6 +239,7 @@ def _shape(
         "distance_metric": payload.used.distance_metric,
         "embed_profile": payload.used.embed_profile,
         "vector_store": payload.used.vector_store,
+        "neighbor_radius": payload.used.neighbor_radius,
     }
     if str(ctx.param("output", item) or "items") == "single":
         return [
@@ -255,6 +277,11 @@ def _chunk_json(chunk: Any) -> dict[str, Any]:
         "chunk_id": chunk.id,
         "ord": chunk.ord,
     }
+    # Surrounding text rather than a match (D-K4). Emitted only when true so
+    # an unexpanded search produces exactly the item shape it always has, and
+    # a downstream Filter can select on it when it is there.
+    if chunk.is_context:
+        payload["is_context"] = True
     # Only present when a hybrid search was asked to explain itself, so omitted
     # rather than emitted as nulls that every downstream item would carry.
     if chunk.dense_rank is not None or chunk.keyword_rank is not None:
@@ -277,6 +304,21 @@ def _as_k(value: object) -> int | None:
     if parsed == KB_DEFAULT_TOP_K:
         return None
     return min(max(parsed, MIN_K), MAX_K)
+
+
+def _as_radius(value: object) -> int | None:
+    """`None` (use the KB's setting) for the sentinel or anything unparseable.
+
+    The manifest offers strings because it is an `options` field, so "0" has
+    to survive the round trip as a real 0 — an author who explicitly turned
+    context off must not silently get the KB's setting instead."""
+    text = str(value if value is not None else "").strip()
+    if not text or text == NEIGHBOR_KB_DEFAULT:
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return None
 
 
 def _as_mode(value: object) -> str | None:

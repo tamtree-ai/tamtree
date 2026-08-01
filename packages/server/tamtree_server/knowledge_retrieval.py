@@ -31,12 +31,19 @@ from tamtree_sdk import PluginRegistry
 from tamtree_sdk.retrieval import RetrievalPayload as SdkRetrievalPayload
 from tamtree_sdk.retrieval import RetrievalUsed as SdkRetrievalUsed
 from tamtree_sdk.retrieval import RetrievedChunk as SdkRetrievedChunk
-from tamtree_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, ScoredChunk, VectorStoreAdapter
+from tamtree_sdk.vectorstore import (
+    DEFAULT_DISTANCE_METRIC,
+    Chunk,
+    NeighborSearchable,
+    ScoredChunk,
+    VectorStoreAdapter,
+)
 
 from tamtree_server.vectorstores import resolve_adapter
 
 __all__ = [
     "MAX_K",
+    "MAX_NEIGHBOR_RADIUS",
     "MIN_K",
     "EngineRetriever",
     "KnowledgeBaseNotFoundError",
@@ -77,6 +84,11 @@ class RetrievedChunk:
     metadata: dict[str, Any] = field(default_factory=dict)
     dense_rank: int | None = None
     keyword_rank: int | None = None
+    #: P3.2 (D-K4): this chunk was pulled in as surrounding context, not because
+    #: it matched. Its `score` is 0 and means nothing — a context chunk was
+    #: never ranked, so a UI that renders a match percentage here would be
+    #: inventing one.
+    is_context: bool = False
 
 
 @dataclass(frozen=True)
@@ -92,6 +104,8 @@ class UsedConfig:
     distance_metric: str
     embed_profile: str
     vector_store: str
+    #: P3.2: how far either side of each hit context was pulled from, 0 = none.
+    neighbor_radius: int = 0
 
 
 @dataclass(frozen=True)
@@ -113,6 +127,13 @@ class _KbConfig:
     alpha: float | None
     distance_metric: str
     vector_store: str
+    neighbor_radius: int
+
+
+#: D-K4 caps the radius at 2. Beyond that a "little surrounding context" becomes
+#: most of the document, at which point the KB should have been chunked
+#: differently rather than expanded harder at query time.
+MAX_NEIGHBOR_RADIUS = 2
 
 
 class KnowledgeRetrievalService:
@@ -137,8 +158,9 @@ class KnowledgeRetrievalService:
         alpha: float | None = None,
         filters: dict[str, Any] | None = None,
         threshold: float | None = None,
+        neighbor_radius: int | None = None,
         explain: bool = False,
-        # neighbor_radius / rerank / graph_expand arrive in P3 / P5 / P10.
+        # rerank / graph_expand arrive in P5 / P10.
     ) -> RetrievalResult:
         """Retrieve `k` chunks for `query`, per-call args overriding KB defaults.
 
@@ -156,6 +178,7 @@ class KnowledgeRetrievalService:
         effective_filters = {**config.filters, **_as_filters(filters)}
         effective_threshold = _as_threshold(threshold, config.min_score)
         effective_alpha = alpha if alpha is not None else config.alpha
+        effective_radius = _as_radius(neighbor_radius, config.neighbor_radius)
 
         adapter = resolve_adapter(self._registry, config.vector_store)
         scored = await self._dispatch(
@@ -174,15 +197,30 @@ class KnowledgeRetrievalService:
         if effective_threshold is not None:
             scored = [s for s in scored if s.score >= effective_threshold]
 
+        # After the score floor, deliberately: context is expanded around the
+        # hits the caller is actually getting. Expanding first would pull
+        # neighbours around chunks that are then thrown away.
+        context = await self._neighbors(adapter, workspace_id, kb_id, scored, effective_radius)
+
         titles = await self._document_titles(
-            workspace_id, kb_id, {s.chunk.document_id for s in scored}
+            workspace_id,
+            kb_id,
+            {s.chunk.document_id for s in scored}
+            | {chunk.document_id for group in context.values() for chunk in group},
         )
-        chunks = [_to_retrieved(s, titles) for s in scored]
+        # Each hit is followed by its own context, rather than every hit and
+        # then every neighbour: the point of a context chunk is that it sits
+        # beside a particular result, and a flat appendix loses which one.
+        chunks: list[RetrievedChunk] = []
+        for hit in scored:
+            chunks.append(_to_retrieved(hit, titles))
+            chunks.extend(_as_context(chunk, titles) for chunk in context.get(hit.chunk.id, []))
         return RetrievalResult(
             chunks=chunks,
-            # Rank order, post-threshold: the ids of exactly what the caller was
-            # shown. The groundedness guardrail judges against this set, so a
-            # chunk filtered out above must not appear here.
+            # Rank order, post-threshold, context included. The groundedness
+            # guardrail judges against this set, so it has to be everything the
+            # model was shown — a context chunk is text the model read, and
+            # omitting it would make grounded answers look ungrounded (D-K4).
             chunk_ids=[chunk.id for chunk in chunks],
             used=UsedConfig(
                 mode=effective_mode,
@@ -191,8 +229,54 @@ class KnowledgeRetrievalService:
                 distance_metric=config.distance_metric,
                 embed_profile=config.embed_profile,
                 vector_store=config.vector_store,
+                neighbor_radius=effective_radius,
             ),
         )
+
+    async def _neighbors(
+        self,
+        adapter: VectorStoreAdapter,
+        workspace_id: str,
+        kb_id: str,
+        scored: list[ScoredChunk],
+        radius: int,
+    ) -> dict[str, list[Chunk]]:
+        """Per hit, the chunks surrounding it — deduped against the hits and
+        against context already claimed by an earlier hit.
+
+        Both kinds of overlap are real: two adjacent hits are each other's
+        neighbours, and two hits three chunks apart share one. Left alone, the
+        same text would appear twice in the answer and be counted twice by the
+        groundedness judge. First hit in rank order claims a shared neighbour,
+        which keeps the assignment deterministic.
+
+        Sequential rather than gathered: `radius` is at most 2 and `k` at most
+        50, so this is a bounded number of small indexed lookups — firing fifty
+        concurrent queries at the store to save milliseconds is a good way to
+        turn one search into a load spike.
+        """
+        if radius <= 0 or not scored:
+            return {}
+        if not isinstance(adapter, NeighborSearchable):
+            # A store that cannot enumerate by position gives no context rather
+            # than wrong context. Not an error: the KB is still searchable, and
+            # failing the search over a missing *optional* capability would be
+            # the worse trade.
+            return {}
+        seen = {s.chunk.id for s in scored}
+        collected: dict[str, list[Chunk]] = {}
+        for hit in scored:
+            group: list[Chunk] = []
+            for chunk in await adapter.get_neighbors(
+                workspace_id, kb_id, hit.chunk.document_id, hit.chunk.ord, radius
+            ):
+                if chunk.id in seen:
+                    continue
+                seen.add(chunk.id)
+                group.append(chunk)
+            if group:
+                collected[hit.chunk.id] = group
+        return collected
 
     async def _load_config(self, workspace_id: str, kb_id: str) -> _KbConfig:
         async with self._engine.begin() as conn:
@@ -204,7 +288,7 @@ class KnowledgeRetrievalService:
                     text(
                         "SELECT embed_profile, retriever_mode, retriever_top_k,"
                         " retriever_min_score, retriever_filters, retriever_hybrid_alpha,"
-                        " distance_metric, vector_store"
+                        " distance_metric, vector_store, retriever_neighbor_radius"
                         " FROM knowledge_bases WHERE id = :kb AND workspace_id = :ws"
                     ),
                     {"kb": kb_id, "ws": workspace_id},
@@ -225,6 +309,7 @@ class KnowledgeRetrievalService:
             ),
             distance_metric=str(row.distance_metric or DEFAULT_DISTANCE_METRIC),
             vector_store=str(row.vector_store),
+            neighbor_radius=_as_radius(None, row.retriever_neighbor_radius),
         )
 
     async def _dispatch(
@@ -315,6 +400,45 @@ def _to_retrieved(scored: ScoredChunk, titles: dict[str, str]) -> RetrievedChunk
     )
 
 
+def _as_context(chunk: Chunk, titles: dict[str, str]) -> RetrievedChunk:
+    """A neighbour, flattened into the same shape as a hit.
+
+    Same shape on purpose — a caller that ignores `is_context` gets the
+    surrounding text as ordinary chunks, which is exactly what an LLM prompt
+    wants. Only a UI drawing a match percentage needs to know the difference,
+    and `score=0.0` here is a placeholder for "never ranked", never a bad score.
+    """
+    return RetrievedChunk(
+        id=chunk.id,
+        document_id=chunk.document_id,
+        document_title=titles.get(chunk.document_id, ""),
+        ord=chunk.ord,
+        text=chunk.text,
+        score=0.0,
+        metadata=dict(chunk.metadata),
+        is_context=True,
+    )
+
+
+def _as_radius(call_value: object, kb_default: object) -> int:
+    """The effective neighbour radius, clamped to [0, 2].
+
+    Clamped rather than rejected, like `k`: an out-of-range radius is a caller
+    asking for more context than the design offers, and failing the search over
+    it teaches nothing the clamp does not. Non-numeric falls through to the KB's
+    own setting and then to 0 — no expansion, which is the pre-P3.2 behaviour
+    and therefore the safe end of the range.
+    """
+    for candidate in (call_value, kb_default):
+        if isinstance(candidate, bool) or not isinstance(candidate, (int, float, str)):
+            continue
+        try:
+            return min(max(int(candidate), 0), MAX_NEIGHBOR_RADIUS)
+        except (TypeError, ValueError):
+            continue
+    return 0
+
+
 def _as_rank(value: object) -> int | None:
     return int(value) if isinstance(value, int) and not isinstance(value, bool) else None
 
@@ -383,6 +507,7 @@ class EngineRetriever:
         alpha: float | None = None,
         filters: dict[str, Any] | None = None,
         threshold: float | None = None,
+        neighbor_radius: int | None = None,
         explain: bool = False,
     ) -> SdkRetrievalPayload:
         try:
@@ -395,6 +520,7 @@ class EngineRetriever:
                 alpha=alpha,
                 filters=filters,
                 threshold=threshold,
+                neighbor_radius=neighbor_radius,
                 explain=explain,
             )
         except KnowledgeBaseNotFoundError as error:
@@ -411,6 +537,7 @@ class EngineRetriever:
                     metadata=dict(chunk.metadata),
                     dense_rank=chunk.dense_rank,
                     keyword_rank=chunk.keyword_rank,
+                    is_context=chunk.is_context,
                 )
                 for chunk in result.chunks
             ],
@@ -422,5 +549,6 @@ class EngineRetriever:
                 distance_metric=result.used.distance_metric,
                 embed_profile=result.used.embed_profile,
                 vector_store=result.used.vector_store,
+                neighbor_radius=result.used.neighbor_radius,
             ),
         )

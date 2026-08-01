@@ -27,6 +27,8 @@ import { Fragment, useState } from 'react';
 import {
   distanceMetricLabel,
   searchKnowledgeBase,
+  NEIGHBOR_RADII,
+  NEIGHBOR_RADIUS_LABEL,
   RETRIEVER_MODES,
   RETRIEVER_MODE_LABEL,
   type KnowledgeBase,
@@ -121,6 +123,7 @@ function UsedSummary({ used }: { used: SearchUsedConfig }) {
       Searched with {RETRIEVER_MODE_LABEL[used.mode as RetrieverMode] ?? used.mode} · top {used.k} ·{' '}
       {distanceMetricLabel(used.distance_metric)}
       {used.alpha !== null && ` · balance ${Math.round(used.alpha * 100)}% meaning`}
+      {used.neighbor_radius > 0 && ` · ${NEIGHBOR_RADIUS_LABEL[used.neighbor_radius]}`}
       {used.embed_profile && ` · ${used.embed_profile}`}
     </p>
   );
@@ -137,6 +140,7 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
   // Starts from the KB's own balance; `null` there means unweighted, which the
   // slider shows as the midpoint without claiming the user chose it.
   const [alpha, setAlpha] = useState(kb.retriever_hybrid_alpha ?? 0.5);
+  const [radius, setRadius] = useState(kb.retriever_neighbor_radius);
   const [explain, setExplain] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
@@ -150,6 +154,7 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
         // Only hybrid fuses two lists, so sending a balance in any other mode
         // would be a setting with nowhere to apply.
         alpha: mode === 'hybrid' ? alpha : null,
+        neighbor_radius: radius,
         explain,
       }),
   });
@@ -157,7 +162,11 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
   const chunks = search.data?.chunks ?? [];
   // Match % is relative to the best hit in *this* result set — see the module
   // docstring on why it is a match and not a confidence.
-  const maxScore = chunks.length > 0 ? Math.max(...chunks.map((c) => c.score)) : 0;
+  const matches = chunks.filter((chunk) => !chunk.is_context);
+  // Result numbering counts matches only, so context chunks slot in under
+  // the match they belong to without shifting the numbers around them.
+  const position = new Map(matches.map((chunk, index) => [chunk.id, index + 1]));
+  const maxScore = matches.length > 0 ? Math.max(...matches.map((c) => c.score)) : 0;
   const canSearch = query.trim() !== '' && !search.isPending;
 
   const submit = () => {
@@ -259,6 +268,25 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
             </div>
           )}
 
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor={`pg-neighbors-${kb.id}`}>Include surrounding text</Label>
+            <Select value={String(radius)} onValueChange={(value) => setRadius(Number(value))}>
+              <SelectTrigger id={`pg-neighbors-${kb.id}`} aria-label="Include surrounding text">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {NEIGHBOR_RADII.map((value) => (
+                  <SelectItem key={value} value={String(value)}>
+                    {NEIGHBOR_RADIUS_LABEL[value]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="text-[11px] text-ink-3">
+              Adds the pieces next to each match. Useful when an answer straddles a boundary.
+            </p>
+          </div>
+
           <label className="flex items-center gap-2 text-[11.5px] text-ink-2">
             <input
               type="checkbox"
@@ -278,22 +306,42 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
 
       {search.isSuccess && search.data && (
         <div className="mt-3">
-          {chunks.length === 0 ? (
+          {matches.length === 0 ? (
             <p className="text-sm text-ink-3">No matches — try lowering the relevance floor.</p>
           ) : (
             <ol className="grid gap-3">
-              {chunks.map((chunk, index) => {
+              {chunks.map((chunk) => {
                 const isOpen = expanded[chunk.id] ?? false;
                 const metadataKeys = Object.keys(chunk.metadata ?? {});
+                // Context chunks are not results: no number and no match
+                // percentage, because they were never ranked — and a 0%
+                // beside real text reads as "a bad match" rather than "not
+                // a match at all".
                 return (
-                  <li key={chunk.id} className="rounded border border-hairline bg-surface p-3">
+                  <li
+                    key={chunk.id}
+                    className={cn(
+                      'rounded border p-3',
+                      chunk.is_context
+                        ? 'ml-4 border-dashed border-hairline-2 bg-nested'
+                        : 'border-hairline bg-surface',
+                    )}
+                  >
                     <div className="flex items-baseline justify-between gap-3">
                       <span className="truncate text-[12.5px] font-medium text-ink">
-                        {index + 1}. {chunk.document_title || 'Untitled document'}
+                        {chunk.is_context
+                          ? 'Surrounding text'
+                          : `${position.get(chunk.id)}. ${chunk.document_title || 'Untitled document'}`}
                       </span>
-                      <span className="shrink-0 text-[11.5px] text-ink-3">
-                        {maxScore > 0 ? Math.round((chunk.score / maxScore) * 100) : 0}% match
-                      </span>
+                      {chunk.is_context ? (
+                        <span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-[10.5px] font-semibold tracking-wide text-ink-3 uppercase">
+                          Context
+                        </span>
+                      ) : (
+                        <span className="shrink-0 text-[11.5px] text-ink-3">
+                          {maxScore > 0 ? Math.round((chunk.score / maxScore) * 100) : 0}% match
+                        </span>
+                      )}
                     </div>
                     <p
                       className={cn(
@@ -324,7 +372,7 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
                         ))}
                       </div>
                     )}
-                    {explain && <ExplainBars chunk={chunk} />}
+                    {explain && !chunk.is_context && <ExplainBars chunk={chunk} />}
                   </li>
                 );
               })}

@@ -19,6 +19,8 @@ the service:
   (per-call keys win) and passed to the adapter's candidate query.
 - `threshold` — a minimum score; falls back to the KB's `retriever_min_score`.
   Applied as a post-filter on the returned score (mode-dependent scale).
+- `neighbor_radius` — how many chunks either side of each hit to include as
+  context (0-2); falls back to the KB's `retriever_neighbor_radius`.
 """
 
 import time
@@ -82,6 +84,7 @@ class KnowledgeSearchRuntime:
                 mode=str(input.get("mode") or "") or None,
                 filters=input.get("filters") if isinstance(input.get("filters"), dict) else None,
                 threshold=_maybe_float(input.get("threshold")),
+                neighbor_radius=_maybe_number(input.get("neighbor_radius")),
             )
         except KnowledgeBaseNotFoundError as error:
             return self._fail(str(error), start)
@@ -95,6 +98,10 @@ class KnowledgeSearchRuntime:
                 "score": chunk.score,
                 "document_id": chunk.document_id,
                 "ord": chunk.ord,
+                # D-K4: surrounding text the agent should read but must not
+                # mistake for a match. Only emitted when it is true, so an
+                # unexpanded search returns exactly the shape it always has.
+                **({"is_context": True} if chunk.is_context else {}),
             }
             for chunk in result.chunks
         ]

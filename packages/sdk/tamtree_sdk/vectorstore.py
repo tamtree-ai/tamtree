@@ -107,6 +107,50 @@ class VectorStoreAdapter(Protocol):
     ) -> list[ScoredChunk]: ...
 
 
+@runtime_checkable
+class NeighborSearchable(Protocol):
+    """Optional capability: fetch chunks by position within a document (D-K4).
+
+    **Deliberately a second Protocol rather than a member of
+    `VectorStoreAdapter`.** That Protocol is `runtime_checkable` and the registry
+    refuses anything that does not satisfy it, so a new member is not additive at
+    all — it would reject every already-installed adapter at boot, which is the
+    trap BC4 exists to prevent. (Verified rather than assumed: adding it there
+    first made four registry tests fail with "missing: get_neighbors".)
+
+    So neighbour expansion is asked for with `isinstance(adapter,
+    NeighborSearchable)`, and an adapter without it degrades to no surrounding
+    context — the same shape as `native_keyword=False` degrading hybrid search
+    to dense-only.
+
+    **`VectorStoreAdapterBase` deliberately supplies no default.** A stub
+    returning `[]` on the base would make every subclass satisfy this Protocol
+    structurally, so `isinstance` could no longer tell an adapter that
+    implements expansion from one that merely inherited a shrug — the check
+    would pass for everyone and the capability would mean nothing. Without the
+    stub the answer is honest, and an adapter opts in by writing the method.
+    (Also found by running it: with the stub in place, the generated-scaffold
+    adapter and the in-memory contract fake both claimed the capability and then
+    returned nothing for it.)
+    """
+
+    async def get_neighbors(
+        self,
+        workspace_id: str,
+        kb_id: str,
+        document_id: str,
+        ord: int,
+        radius: int,
+    ) -> list[Chunk]:
+        """Chunks in `[ord-radius, ord+radius]` of the same document, **excluding
+        `ord` itself** (the caller already has it), in position order.
+
+        Embeddings may be omitted — a neighbour is fetched to be read, not to be
+        compared. `radius <= 0` returns nothing.
+        """
+        ...
+
+
 def rrf_fuse(
     rankings: list[list[ScoredChunk]],
     *,

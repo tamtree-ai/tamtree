@@ -18,7 +18,7 @@ from abc import ABC, abstractmethod
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_sdk.vectorstore import Chunk, VectorStoreAdapter
+from tamtree_sdk.vectorstore import Chunk, NeighborSearchable, VectorStoreAdapter
 from tamtree_server.pgvector_adapter import PgVectorAdapter
 
 # G11 moved this out of `packages/server` into its own distribution. The import
@@ -380,3 +380,82 @@ async def test_metadata_filter_narrows_every_mode(harness: VectorStoreHarness) -
     # Sanity: without the filter, fr chunks are reachable (the filter is doing work).
     unfiltered = await adapter.keyword_search(ws, kb, "annual", 5)
     assert any(s.chunk.metadata.get("lang") == "fr" for s in unfiltered)
+
+
+# -- P3.2 (D-K4): neighbour expansion, an optional capability ------------------
+
+
+async def _seed_ordered_document(
+    harness: VectorStoreHarness,
+) -> tuple[VectorStoreAdapter, str, str]:
+    """Five chunks of one document at ords 0-4, so a window can be asked for
+    anywhere including both edges."""
+    adapter = harness.make_adapter()
+    ws, kb, doc = await harness.make_tenant()
+    await adapter.ensure_collection(ws, kb, 4)
+    await adapter.upsert(
+        ws,
+        kb,
+        [_chunk(doc, i, f"piece number {i}", [1.0, 0.0, 0.0, 0.0]) for i in range(5)],
+    )
+    return adapter, ws, kb
+
+
+async def test_get_neighbors_returns_the_window_without_the_hit(
+    harness: VectorStoreHarness,
+) -> None:
+    """The caller already has the hit; what it lacks is what sits either side."""
+    adapter, ws, kb = await _seed_ordered_document(harness)
+    assert isinstance(adapter, NeighborSearchable), f"{harness.name} must declare the capability"
+    _, _, doc = await _document_of(adapter, ws, kb)
+
+    neighbors = await adapter.get_neighbors(ws, kb, doc, 2, 1)
+    assert [chunk.ord for chunk in neighbors] == [1, 3]
+
+
+async def test_get_neighbors_clips_at_both_document_edges(harness: VectorStoreHarness) -> None:
+    """Asking for context around the first or last chunk must not error or
+    wrap — the window is simply shorter there."""
+    adapter, ws, kb = await _seed_ordered_document(harness)
+    assert isinstance(adapter, NeighborSearchable)
+    _, _, doc = await _document_of(adapter, ws, kb)
+
+    assert [c.ord for c in await adapter.get_neighbors(ws, kb, doc, 0, 2)] == [1, 2]
+    assert [c.ord for c in await adapter.get_neighbors(ws, kb, doc, 4, 2)] == [2, 3]
+
+
+async def test_get_neighbors_at_radius_zero_asks_for_nothing(
+    harness: VectorStoreHarness,
+) -> None:
+    adapter, ws, kb = await _seed_ordered_document(harness)
+    assert isinstance(adapter, NeighborSearchable)
+    _, _, doc = await _document_of(adapter, ws, kb)
+
+    assert await adapter.get_neighbors(ws, kb, doc, 2, 0) == []
+
+
+async def test_get_neighbors_cannot_cross_a_tenant_boundary(
+    harness: VectorStoreHarness,
+) -> None:
+    """BC3 extended to the new query path. `document_id` reaches this method from
+    a chunk that ranking selected, so a forged one must not read another
+    tenant's document — this is the leakage suite's rule, applied to expansion."""
+    adapter, ws, kb = await _seed_ordered_document(harness)
+    assert isinstance(adapter, NeighborSearchable)
+    _, _, doc = await _document_of(adapter, ws, kb)
+
+    other_ws, other_kb, _ = await harness.make_tenant()
+    await adapter.ensure_collection(other_ws, other_kb, 4)
+    assert await adapter.get_neighbors(other_ws, other_kb, doc, 2, 2) == []
+    # And the same kb id armed with the other workspace is equally empty.
+    assert await adapter.get_neighbors(other_ws, kb, doc, 2, 2) == []
+
+
+async def _document_of(
+    adapter: VectorStoreAdapter, ws: str, kb: str
+) -> tuple[VectorStoreAdapter, str, str]:
+    """The document id behind the seeded chunks, read back through the adapter
+    rather than threaded through — so this suite stays store-agnostic."""
+    hits = await adapter.dense_search(ws, kb, [1.0, 0.0, 0.0, 0.0], 1)
+    assert hits, "the seeded corpus must be searchable"
+    return adapter, ws, hits[0].chunk.document_id

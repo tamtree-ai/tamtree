@@ -38,6 +38,8 @@ import {
   CHUNK_STRATEGY_HINT,
   CHUNK_STRATEGY_LABEL,
   DISTANCE_METRICS,
+  NEIGHBOR_RADII,
+  NEIGHBOR_RADIUS_LABEL,
   RETRIEVER_MODES,
   RETRIEVER_MODE_LABEL,
   STRATEGIES_WITH_SIZE,
@@ -418,6 +420,7 @@ function RetrievalSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => 
   // slider at the midpoint — so the balance is only sent once it is touched,
   // and an untouched KB keeps retrieving exactly as it did (BC1).
   const [alpha, setAlpha] = useState<number | null>(kb.retriever_hybrid_alpha);
+  const [radius, setRadius] = useState(kb.retriever_neighbor_radius);
   const [metric, setMetric] = useState(kb.distance_metric);
 
   const metricChanged = metric !== kb.distance_metric;
@@ -429,6 +432,7 @@ function RetrievalSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => 
         retriever_top_k: Number(topK),
         retriever_min_score: minScore.trim() === '' ? null : Number(minScore),
         retriever_hybrid_alpha: alpha,
+        retriever_neighbor_radius: radius,
         distance_metric: metric,
       }),
     onSuccess: onSaved,
@@ -510,6 +514,26 @@ function RetrievalSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => 
           </div>
         </div>
       )}
+
+      <div className="mt-3 flex flex-col gap-1.5">
+        <Label htmlFor={`ret-neighbors-${kb.id}`}>Include surrounding text</Label>
+        <Select value={String(radius)} onValueChange={(value) => setRadius(Number(value))}>
+          <SelectTrigger id={`ret-neighbors-${kb.id}`} aria-label="Include surrounding text">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {NEIGHBOR_RADII.map((value) => (
+              <SelectItem key={value} value={String(value)}>
+                {NEIGHBOR_RADIUS_LABEL[value]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <p className="text-[11px] text-ink-3">
+          Sends the pieces next to each match along with it, so an answer split across a boundary
+          still reads whole.
+        </p>
+      </div>
 
       <div className="mt-3 flex flex-col gap-1.5">
         <Label htmlFor={`ret-metric-${kb.id}`}>How closeness is measured</Label>

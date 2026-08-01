@@ -31,6 +31,7 @@ const kb = (overrides: Partial<KnowledgeBase> = {}): KnowledgeBase => ({
   chunk_target_tokens: 800,
   chunk_overlap_pct: 15,
   chunk_strategy: 'auto',
+  retriever_neighbor_radius: 0,
   retriever_mode: 'hybrid',
   retriever_top_k: 5,
   retriever_min_score: null,
@@ -55,6 +56,7 @@ const chunk = (overrides: Partial<SearchChunk> = {}): SearchChunk => ({
   metadata: {},
   dense_rank: null,
   keyword_rank: null,
+  is_context: false,
   ...overrides,
 });
 
@@ -67,6 +69,7 @@ const result = (overrides: Partial<KnowledgeSearchResult> = {}): KnowledgeSearch
     distance_metric: 'cosine',
     embed_profile: 'fake',
     vector_store: 'pgvector',
+    neighbor_radius: 0,
   },
   ...overrides,
 });
@@ -226,6 +229,7 @@ describe('SearchPlayground', () => {
           distance_metric: 'l2',
           embed_profile: 'bge-small',
           vector_store: 'pgvector',
+          neighbor_radius: 0,
         },
       }),
     );
@@ -243,5 +247,43 @@ describe('SearchPlayground', () => {
     renderPlayground();
     await runSearch();
     expect(await screen.findByText('embedding profile not found')).toBeInTheDocument();
+  });
+
+  it('offers surrounding text as an amount, not a radius (P3.2)', async () => {
+    renderPlayground();
+    fireEvent.click(screen.getByRole('button', { name: 'Tuning' }));
+    expect(screen.getByLabelText('Include surrounding text')).toBeInTheDocument();
+    // "±1" is a retrieval term; "one piece either side" is what it does.
+    expect(screen.getByText('Off')).toBeInTheDocument();
+  });
+
+  it('renders a context chunk attached to its match, with no match percentage', async () => {
+    searchMock.mockResolvedValue(
+      result({
+        chunks: [
+          chunk({ id: 'hit', text: 'The refund window is 30 days.', score: 0.9 }),
+          chunk({ id: 'ctx', text: 'Exceptions are listed below.', score: 0, is_context: true }),
+        ],
+        used: {
+          mode: 'hybrid',
+          k: 5,
+          alpha: null,
+          distance_metric: 'cosine',
+          embed_profile: 'fake',
+          vector_store: 'pgvector',
+          neighbor_radius: 1,
+        },
+      }),
+    );
+    renderPlayground();
+    await runSearch();
+
+    expect(await screen.findByText('Surrounding text')).toBeInTheDocument();
+    expect(screen.getByText('Context')).toBeInTheDocument();
+    // A context chunk was never ranked. Showing "0% match" beside real text
+    // would read as "a bad match" rather than "not a match at all".
+    expect(screen.queryByText('0% match')).toBeNull();
+    // And the numbering counts matches only, so the one hit is still "1.".
+    expect(screen.getByText(/^1\./)).toBeInTheDocument();
   });
 });

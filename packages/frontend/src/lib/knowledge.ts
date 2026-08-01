@@ -51,6 +51,19 @@ export function chunkStrategyLabel(strategy: string): string {
  * the default and the only metric the built-in store indexes, so it is the
  * recommendation rather than merely the first entry.
  */
+/**
+ * How much surrounding text to pull in beside each match (D-K4). Phrased as
+ * an amount rather than a radius: "±1" is a retrieval term, "one piece either
+ * side" is what it does.
+ */
+export const NEIGHBOR_RADII = [0, 1, 2] as const;
+
+export const NEIGHBOR_RADIUS_LABEL: Record<number, string> = {
+  0: 'Off',
+  1: 'One piece either side',
+  2: 'Two pieces either side',
+};
+
 export const DISTANCE_METRICS = ['cosine', 'dot', 'l2'] as const;
 export type DistanceMetric = (typeof DISTANCE_METRICS)[number];
 
@@ -79,6 +92,8 @@ export interface KnowledgeBase {
   retriever_filters: Record<string, string | number | boolean>;
   /** Neural weight in [0,1]; `null` means unweighted (see D-K1). */
   retriever_hybrid_alpha: number | null;
+  /** How many pieces either side of a match to include as context (0-2). */
+  retriever_neighbor_radius: number;
   distance_metric: string;
   vector_store: string;
   document_count: number;
@@ -110,6 +125,7 @@ export interface KnowledgeBaseUpdate {
   retriever_filters?: Record<string, string | number | boolean>;
   /** Send `null` to return the KB to unweighted fusion. */
   retriever_hybrid_alpha?: number | null;
+  retriever_neighbor_radius?: number;
   distance_metric?: string;
 }
 
@@ -148,6 +164,8 @@ export interface KnowledgeSearchRequest {
   alpha?: number | null;
   filters?: Record<string, string | number | boolean>;
   threshold?: number | null;
+  /** 0-2 pieces either side of each match; omitted uses the KB's setting. */
+  neighbor_radius?: number;
   explain?: boolean;
 }
 
@@ -166,6 +184,12 @@ export interface SearchChunk {
    */
   dense_rank: number | null;
   keyword_rank: number | null;
+  /**
+   * Surrounding text pulled in beside a match rather than a match itself
+   * (D-K4). `score` is 0 and means nothing here, so no match percentage may
+   * be drawn for it.
+   */
+  is_context: boolean;
 }
 
 /** What the search actually ran with, after per-call args merged over the KB's
@@ -178,6 +202,7 @@ export interface SearchUsedConfig {
   distance_metric: string;
   embed_profile: string;
   vector_store: string;
+  neighbor_radius: number;
 }
 
 export interface KnowledgeSearchResult {

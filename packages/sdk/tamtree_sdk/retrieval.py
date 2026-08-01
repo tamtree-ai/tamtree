@@ -47,6 +47,11 @@ class RetrievedChunk:
     metadata: dict[str, Any] = field(default_factory=dict)
     dense_rank: int | None = None
     keyword_rank: int | None = None
+    #: P3.2 (D-K4): pulled in as surrounding context rather than because it
+    #: matched. `score` is 0 and means nothing here — the chunk was never
+    #: ranked. A node consuming chunks as prompt text can ignore this; a UI
+    #: showing a match strength must not.
+    is_context: bool = False
 
 
 @dataclass(frozen=True)
@@ -62,6 +67,8 @@ class RetrievalUsed:
     distance_metric: str
     embed_profile: str
     vector_store: str
+    #: How far either side of each hit context was pulled from; 0 = none.
+    neighbor_radius: int = 0
 
 
 @dataclass(frozen=True)
@@ -96,5 +103,6 @@ class Retriever(Protocol):
         alpha: float | None = None,
         filters: dict[str, Any] | None = None,
         threshold: float | None = None,
+        neighbor_radius: int | None = None,
         explain: bool = False,
     ) -> RetrievalPayload: ...

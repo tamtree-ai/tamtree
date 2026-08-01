@@ -17,6 +17,7 @@ const kb = (overrides: Partial<KnowledgeBase>): KnowledgeBase => ({
   chunk_target_tokens: 800,
   chunk_overlap_pct: 15,
   chunk_strategy: 'auto',
+  retriever_neighbor_radius: 0,
   retriever_mode: 'hybrid',
   retriever_top_k: 5,
   retriever_min_score: null,
@@ -141,6 +142,7 @@ describe('KnowledgeDetailPage', () => {
       // means unweighted, which is *not* the same claim as parking the slider
       // at 0.5, so an unrelated save must not quietly make that choice (BC1).
       retriever_hybrid_alpha: null,
+      retriever_neighbor_radius: 0,
       distance_metric: 'cosine',
     });
   });
@@ -237,6 +239,25 @@ describe('KnowledgeDetailPage', () => {
     mount();
     expect(await screen.findByLabelText('Splitting')).toBeInTheDocument();
     expect(screen.queryByLabelText('Words per piece')).toBeNull();
+  });
+
+  it('saves the neighbour setting with the rest of retrieval (P3.2)', async () => {
+    const fetchMock = stubApi([kb({})], []);
+    mount();
+    // Same card as mode and top-k: it changes what the next search returns,
+    // unlike the splitting settings, which wait for a re-ingest.
+    expect(await screen.findByLabelText('Include surrounding text')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save retrieval settings' }));
+
+    const patch = await vi.waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([, init]) => (init as RequestInit)?.method === 'PATCH',
+      );
+      if (!call) throw new Error('no PATCH yet');
+      return call;
+    });
+    const body = JSON.parse(String((patch[1] as RequestInit).body)) as Record<string, unknown>;
+    expect(body.retriever_neighbor_radius).toBe(0);
   });
 
   it('shows a not-found message for a missing knowledge base', async () => {

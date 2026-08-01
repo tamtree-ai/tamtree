@@ -6120,6 +6120,13 @@
             "title": "Retriever Mode",
             "type": "string"
           },
+          "retriever_neighbor_radius": {
+            "default": 0,
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Retriever Neighbor Radius",
+            "type": "integer"
+          },
           "retriever_top_k": {
             "default": 5,
             "maximum": 50.0,
@@ -6221,6 +6228,10 @@
             "title": "Retriever Mode",
             "type": "string"
           },
+          "retriever_neighbor_radius": {
+            "title": "Retriever Neighbor Radius",
+            "type": "integer"
+          },
           "retriever_top_k": {
             "title": "Retriever Top K",
             "type": "integer"
@@ -6249,6 +6260,7 @@
           "retriever_min_score",
           "retriever_filters",
           "retriever_hybrid_alpha",
+          "retriever_neighbor_radius",
           "distance_metric",
           "vector_store",
           "document_count",
@@ -6343,6 +6355,19 @@
               }
             ],
             "title": "Mode"
+          },
+          "neighbor_radius": {
+            "anyOf": [
+              {
+                "maximum": 2.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Neighbor Radius"
           },
           "query": {
             "maxLength": 2000,
@@ -6535,6 +6560,19 @@
               }
             ],
             "title": "Retriever Mode"
+          },
+          "retriever_neighbor_radius": {
+            "anyOf": [
+              {
+                "maximum": 2.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retriever Neighbor Radius"
           },
           "retriever_top_k": {
             "anyOf": [
@@ -9760,6 +9798,11 @@
             "title": "Id",
             "type": "string"
           },
+          "is_context": {
+            "default": false,
+            "title": "Is Context",
+            "type": "boolean"
+          },
           "keyword_rank": {
             "anyOf": [
               {
@@ -11689,6 +11732,11 @@
           "mode": {
             "title": "Mode",
             "type": "string"
+          },
+          "neighbor_radius": {
+            "default": 0,
+            "title": "Neighbor Radius",
+            "type": "integer"
           },
           "vector_store": {
             "title": "Vector Store",

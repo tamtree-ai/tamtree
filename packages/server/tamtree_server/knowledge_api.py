@@ -27,6 +27,7 @@ from tamtree_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, DISTANCE_METRICS
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.knowledge_retrieval import (
     MAX_K,
+    MAX_NEIGHBOR_RADIUS,
     MIN_K,
     KnowledgeBaseNotFoundError,
     KnowledgeRetrievalService,
@@ -140,6 +141,7 @@ class KbCreate(BaseModel):
     # D-K1: the lexical↔neural balance. NULL (the default) means "unweighted",
     # which retrieves identically to the pre-P1.1 fusion — see migration 0066.
     retriever_hybrid_alpha: float | None = Field(default=None, ge=0, le=1)
+    retriever_neighbor_radius: int = Field(default=0, ge=0, le=MAX_NEIGHBOR_RADIUS)
     distance_metric: str = Field(default=DEFAULT_DISTANCE_METRIC, pattern=_METRIC_PATTERN)
     vector_store: str = "pgvector"
 
@@ -156,6 +158,7 @@ class KbUpdate(BaseModel):
     retriever_min_score: float | None = Field(default=None, ge=0)
     retriever_filters: dict[str, _FilterScalar] | None = None
     retriever_hybrid_alpha: float | None = Field(default=None, ge=0, le=1)
+    retriever_neighbor_radius: int | None = Field(default=None, ge=0, le=MAX_NEIGHBOR_RADIUS)
     distance_metric: str | None = Field(default=None, pattern=_METRIC_PATTERN)
     vector_store: str | None = None
 
@@ -174,6 +177,7 @@ class KbOut(BaseModel):
     retriever_min_score: float | None
     retriever_filters: dict[str, object]
     retriever_hybrid_alpha: float | None
+    retriever_neighbor_radius: int
     distance_metric: str
     vector_store: str
     document_count: int
@@ -190,7 +194,8 @@ _SELECT = (
     "SELECT k.id, k.name, k.description, k.embed_profile, k.embed_dim,"
     " k.chunk_target_tokens, k.chunk_overlap_pct, k.chunk_strategy, k.retriever_mode,"
     " k.retriever_top_k, k.retriever_min_score, k.retriever_filters,"
-    " k.retriever_hybrid_alpha, k.distance_metric, k.vector_store,"
+    " k.retriever_hybrid_alpha, k.retriever_neighbor_radius,"
+    " k.distance_metric, k.vector_store,"
     " k.created_at, k.updated_at,"
     " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id) AS document_count,"
     " (SELECT count(*) FROM kb_chunks c WHERE c.kb_id = k.id) AS chunk_count"
@@ -225,6 +230,7 @@ def _kb_out(row: object) -> KbOut:
         retriever_hybrid_alpha=(
             float(r.retriever_hybrid_alpha) if r.retriever_hybrid_alpha is not None else None  # type: ignore[attr-defined]
         ),
+        retriever_neighbor_radius=int(r.retriever_neighbor_radius),  # type: ignore[attr-defined]
         distance_metric=str(r.distance_metric),  # type: ignore[attr-defined]
         vector_store=str(r.vector_store),  # type: ignore[attr-defined]
         document_count=int(r.document_count),  # type: ignore[attr-defined]
@@ -260,12 +266,14 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     " (id, workspace_id, name, description, embed_profile,"
                     " chunk_target_tokens, chunk_overlap_pct, chunk_strategy, retriever_mode,"
                     " retriever_top_k, retriever_min_score, retriever_filters,"
-                    " retriever_hybrid_alpha, distance_metric, vector_store)"
+                    " retriever_hybrid_alpha, retriever_neighbor_radius,"
+                    " distance_metric, vector_store)"
                     " VALUES (:id, :workspace_id, :name, :description, :embed_profile,"
                     " :chunk_target_tokens, :chunk_overlap_pct, :chunk_strategy, :retriever_mode,"
                     " :retriever_top_k, :retriever_min_score,"
                     " CAST(:retriever_filters AS jsonb),"
-                    " :retriever_hybrid_alpha, :distance_metric, :vector_store)"
+                    " :retriever_hybrid_alpha, :retriever_neighbor_radius,"
+                    " :distance_metric, :vector_store)"
                 ),
                 {
                     "id": kb_id,
@@ -281,6 +289,7 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     "retriever_min_score": body.retriever_min_score,
                     "retriever_filters": json.dumps(body.retriever_filters),
                     "retriever_hybrid_alpha": body.retriever_hybrid_alpha,
+                    "retriever_neighbor_radius": body.retriever_neighbor_radius,
                     "distance_metric": body.distance_metric,
                     "vector_store": body.vector_store,
                 },
@@ -395,6 +404,7 @@ class KbSearchRequest(BaseModel):
     alpha: float | None = Field(default=None, ge=0, le=1)
     filters: dict[str, _FilterScalar] | None = None
     threshold: float | None = None
+    neighbor_radius: int | None = Field(default=None, ge=0, le=MAX_NEIGHBOR_RADIUS)
     explain: bool = False
 
 
@@ -408,6 +418,10 @@ class SearchChunkOut(BaseModel):
     metadata: dict[str, object]
     dense_rank: int | None
     keyword_rank: int | None
+    #: Surrounding context rather than a match (D-K4). `score` is 0 and
+    #: means nothing on these — the UI shows them attached to their hit
+    #: rather than as results in their own right.
+    is_context: bool = False
 
 
 class UsedConfigOut(BaseModel):
@@ -417,6 +431,7 @@ class UsedConfigOut(BaseModel):
     distance_metric: str
     embed_profile: str
     vector_store: str
+    neighbor_radius: int = 0
 
 
 class KbSearchResponse(BaseModel):
@@ -451,6 +466,7 @@ async def search_kb(
             alpha=body.alpha,
             filters=dict(body.filters) if body.filters else None,
             threshold=body.threshold,
+            neighbor_radius=body.neighbor_radius,
             explain=body.explain,
         )
     except KnowledgeBaseNotFoundError as error:
@@ -469,6 +485,7 @@ async def search_kb(
                 metadata=chunk.metadata,
                 dense_rank=chunk.dense_rank,
                 keyword_rank=chunk.keyword_rank,
+                is_context=chunk.is_context,
             )
             for chunk in result.chunks
         ],

@@ -187,6 +187,7 @@ class FakeRetriever:
         alpha: float | None = None,
         filters: dict[str, Any] | None = None,
         threshold: float | None = None,
+        neighbor_radius: int | None = None,
         explain: bool = False,
     ) -> RetrievalPayload:
         self.calls.append(
@@ -199,6 +200,7 @@ class FakeRetriever:
                 "alpha": alpha,
                 "filters": filters,
                 "threshold": threshold,
+                "neighbor_radius": neighbor_radius,
                 "explain": explain,
             }
         )
@@ -216,7 +218,7 @@ class FakeRetriever:
         if threshold is not None:
             scored = [row for row in scored if row[0] >= threshold]
         limit = k if k is not None else 5
-        chunks = [
+        chunks: list[RetrievedChunk] = [
             RetrievedChunk(
                 id=f"{kb_id}-c{ordinal}",
                 document_id=f"{kb_id}-doc",
@@ -230,6 +232,34 @@ class FakeRetriever:
             )
             for index, (score, ordinal, text) in enumerate(scored[:limit])
         ]
+        # P3.2: neighbours by seeded position, deduped against the hits and
+        # each other, each appended after the hit that pulled it in — the
+        # same contract the real service implements, so a node test can
+        # exercise `is_context` without a database.
+        radius = 0 if neighbor_radius is None else max(0, min(int(neighbor_radius), 2))
+        if radius:
+            corpus = self._corpus[(workspace_id, kb_id)]
+            seen = {chunk.ord for chunk in chunks}
+            expanded: list[RetrievedChunk] = []
+            for hit in chunks:
+                expanded.append(hit)
+                for ordinal in range(hit.ord - radius, hit.ord + radius + 1):
+                    if ordinal in seen or not 0 <= ordinal < len(corpus):
+                        continue
+                    seen.add(ordinal)
+                    expanded.append(
+                        RetrievedChunk(
+                            id=f"{kb_id}-c{ordinal}",
+                            document_id=f"{kb_id}-doc",
+                            document_title="seeded.txt",
+                            ord=ordinal,
+                            text=corpus[ordinal],
+                            score=0.0,
+                            metadata={},
+                            is_context=True,
+                        )
+                    )
+            chunks = expanded
         return RetrievalPayload(
             chunks=chunks,
             chunk_ids=[chunk.id for chunk in chunks],
@@ -240,6 +270,7 @@ class FakeRetriever:
                 distance_metric="cosine",
                 embed_profile="fake",
                 vector_store="fake",
+                neighbor_radius=radius,
             ),
         )
 

@@ -328,6 +328,48 @@ class PgVectorAdapter(VectorStoreAdapterBase):
             ).all()
         return [_scored(row) for row in rows]
 
+    async def get_neighbors(
+        self,
+        workspace_id: str,
+        kb_id: str,
+        document_id: str,
+        ord: int,
+        radius: int,
+    ) -> list[Chunk]:
+        """The chunks either side of a hit, within the same document (D-K4).
+
+        One range scan over `(kb_id, document_id, ord)`. The `workspace_id` and
+        `kb_id` predicates are not redundant with RLS: `document_id` arrives
+        from a chunk that a *filter* selected, so scoping here makes "neighbours
+        never cross a KB" a property of the query rather than of a policy
+        somewhere else (BC3).
+
+        `ord` itself is excluded — the caller already has that chunk, as the hit.
+        """
+        if radius <= 0:
+            return []
+        async with self._engine.begin() as conn:
+            await self._scoped(conn, workspace_id)
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT id, document_id, ord, text, metadata FROM kb_chunks"
+                        " WHERE kb_id = :kb AND workspace_id = :ws AND document_id = :doc"
+                        " AND ord BETWEEN :low AND :high AND ord <> :ord"
+                        " ORDER BY ord"
+                    ),
+                    {
+                        "kb": kb_id,
+                        "ws": workspace_id,
+                        "doc": document_id,
+                        "low": ord - radius,
+                        "high": ord + radius,
+                        "ord": ord,
+                    },
+                )
+            ).all()
+        return [_chunk(row) for row in rows]
+
     async def hybrid_search(
         self,
         workspace_id: str,
@@ -414,6 +456,27 @@ def _json(metadata: dict[str, object]) -> str:
     import json
 
     return json.dumps(metadata or {})
+
+
+def _chunk(row: object) -> Chunk:
+    """A `kb_chunks` row without a score — what `get_neighbors` returns.
+
+    No embedding: a neighbour is fetched to be *read*, by a model or a person,
+    and shipping the vector would be several kilobytes per chunk that nothing
+    downstream looks at.
+    """
+    import json
+
+    r = row
+    raw_meta = r.metadata  # type: ignore[attr-defined]
+    return Chunk(
+        id=str(r.id),  # type: ignore[attr-defined]
+        document_id=str(r.document_id),  # type: ignore[attr-defined]
+        ord=int(r.ord),  # type: ignore[attr-defined]
+        text=str(r.text),  # type: ignore[attr-defined]
+        embedding=None,
+        metadata=json.loads(raw_meta) if isinstance(raw_meta, str) else (raw_meta or {}),
+    )
 
 
 def _scored(row: object, *, explain: bool = False) -> ScoredChunk:

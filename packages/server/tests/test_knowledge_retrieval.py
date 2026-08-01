@@ -318,6 +318,130 @@ async def test_keyword_mode_needs_no_embedding_profile(
     assert result.chunks
 
 
+# -- P3.2 (D-K4): neighbour expansion ------------------------------------------
+
+# Ten short sentences, chunked at 20 tokens with no overlap, so the document
+# lands as several ordered chunks and "the piece before this one" is a question
+# with an answer.
+_ORDERED = (
+    b"Alpha opens the report. Bravo follows alpha closely. Charlie explains bravo. "
+    b"Delta contradicts charlie. Echo resolves delta. Foxtrot summarises echo. "
+    b"Golf introduces a new topic. Hotel expands on golf. India closes hotel. "
+    b"Juliett ends the report."
+)
+
+
+async def test_neighbours_are_appended_beside_their_hit_and_flagged(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """Context chunks ride next to the result they belong to, marked and
+    unscored — a flat appendix would lose which hit each one explains."""
+    ws = await _seed_workspace(admin_engine)
+    kb = await _seed_kb(admin_engine, ws, retriever_top_k=1)
+    await _ingest(admin_engine, engine_role_engine, registry, ws, kb, _ORDERED, uri="report.txt")
+
+    plain = await _service(engine_role_engine, registry).search(ws, kb, "charlie")
+    expanded = await _service(engine_role_engine, registry).search(
+        ws, kb, "charlie", neighbor_radius=1
+    )
+
+    assert [c.is_context for c in plain.chunks] == [False]
+    assert expanded.chunks[0].is_context is False
+    assert expanded.chunks[0].id == plain.chunks[0].id
+    assert len(expanded.chunks) > 1
+    assert all(c.is_context for c in expanded.chunks[1:])
+    assert all(c.score == 0.0 for c in expanded.chunks[1:])
+    hit_ord = expanded.chunks[0].ord
+    assert all(abs(c.ord - hit_ord) <= 1 for c in expanded.chunks[1:])
+
+
+async def test_context_chunks_are_in_chunk_ids_for_groundedness(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """D-K4 decided this explicitly: the guardrail judges against what the model
+    was shown, and a context chunk is text the model read. Leaving it out would
+    make a grounded answer look ungrounded."""
+    ws = await _seed_workspace(admin_engine)
+    kb = await _seed_kb(admin_engine, ws, retriever_top_k=1)
+    await _ingest(admin_engine, engine_role_engine, registry, ws, kb, _ORDERED, uri="report.txt")
+
+    result = await _service(engine_role_engine, registry).search(
+        ws, kb, "charlie", neighbor_radius=2
+    )
+    assert result.chunk_ids == [chunk.id for chunk in result.chunks]
+    assert any(chunk.is_context for chunk in result.chunks)
+
+
+async def test_a_chunk_is_never_returned_twice_however_it_was_reached(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """Two adjacent hits are each other's neighbours, and two hits three apart
+    share one. Left alone the same text would be answered twice and counted
+    twice by the groundedness judge."""
+    ws = await _seed_workspace(admin_engine)
+    kb = await _seed_kb(admin_engine, ws, retriever_top_k=5)
+    await _ingest(admin_engine, engine_role_engine, registry, ws, kb, _ORDERED, uri="report.txt")
+
+    result = await _service(engine_role_engine, registry).search(
+        ws, kb, "charlie delta echo", neighbor_radius=2
+    )
+    ids = [chunk.id for chunk in result.chunks]
+    assert len(ids) == len(set(ids))
+    # A chunk that ranked is never also emitted as somebody else's context.
+    ranked = {chunk.id for chunk in result.chunks if not chunk.is_context}
+    context = {chunk.id for chunk in result.chunks if chunk.is_context}
+    assert not (ranked & context)
+
+
+async def test_the_kb_default_radius_applies_and_an_explicit_zero_overrides_it(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    ws = await _seed_workspace(admin_engine)
+    kb = await _seed_kb(admin_engine, ws, retriever_top_k=1, retriever_neighbor_radius=1)
+    await _ingest(admin_engine, engine_role_engine, registry, ws, kb, _ORDERED, uri="report.txt")
+
+    result = await _service(engine_role_engine, registry).search(ws, kb, "charlie")
+    assert result.used.neighbor_radius == 1
+    assert any(chunk.is_context for chunk in result.chunks)
+
+    # An explicit 0 turns it off rather than reading as "unset" and falling back
+    # to the KB's 1 — the distinction `k`'s sentinel deliberately does not make,
+    # because here 0 is a meaningful value rather than an empty box.
+    off = await _service(engine_role_engine, registry).search(ws, kb, "charlie", neighbor_radius=0)
+    assert off.used.neighbor_radius == 0
+    assert not any(chunk.is_context for chunk in off.chunks)
+
+
+async def test_an_out_of_range_radius_clamps_rather_than_failing(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """Same bargain as `k`: the caller asked for more context than the design
+    offers, and failing the search teaches nothing the clamp does not."""
+    ws = await _seed_workspace(admin_engine)
+    kb = await _seed_kb(admin_engine, ws, retriever_top_k=1)
+    await _ingest(admin_engine, engine_role_engine, registry, ws, kb, _ORDERED, uri="report.txt")
+
+    result = await _service(engine_role_engine, registry).search(
+        ws, kb, "charlie", neighbor_radius=99
+    )
+    assert result.used.neighbor_radius == 2
+
+
+async def test_expansion_happens_after_the_score_floor(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """Otherwise context is fetched around chunks that are then discarded — work
+    paid for and thrown away, around results nobody saw."""
+    ws = await _seed_workspace(admin_engine)
+    kb = await _seed_kb(admin_engine, ws, retriever_top_k=5)
+    await _ingest(admin_engine, engine_role_engine, registry, ws, kb, _ORDERED, uri="report.txt")
+
+    result = await _service(engine_role_engine, registry).search(
+        ws, kb, "charlie", threshold=99.0, neighbor_radius=2
+    )
+    assert result.chunks == [] and result.chunk_ids == []
+
+
 # -- the endpoint --------------------------------------------------------------
 
 
@@ -412,6 +536,7 @@ async def test_search_endpoint_returns_ranked_chunks_and_used(
         "distance_metric": "cosine",
         "embed_profile": "fake",
         "vector_store": "pgvector",
+        "neighbor_radius": 0,
     }
 
 

@@ -5,14 +5,15 @@ implementations resolve exclusively through `RuntimeContext.registry`
 deterministic per-(run, node) keys so retries stay idempotent.
 """
 
+import asyncio
 import contextlib
 import json
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import httpx
 import jsonschema
@@ -34,7 +35,8 @@ from tamtree_sdk.events import (
     StepStartEvent,
     TokenEvent,
 )
-from tamtree_sdk.extensions import CredentialProvider
+from tamtree_sdk.extensions import CredentialProvider, GuardrailContext, GuardrailDetector
+from tamtree_sdk.guardrails import DEFAULT_DETECTOR_TIMEOUT_S, GuardrailEventRecord
 from tamtree_sdk.http_client import (
     ResponseTooLargeError,
     SafeHttpClient,
@@ -109,8 +111,10 @@ from tamtree_engine.stores import (
     AgentSource,
     DeclarativeNodeGate,
     FlowProvider,
+    GuardrailGateway,
     ModelResolver,
     ObjectStore,
+    Retriever,
     SkillSource,
     WorkspaceObjectStore,
     draft_definition_key,
@@ -952,6 +956,12 @@ class PipelineActivities:
             egress_block_private=self._ctx.settings.egress_block_private,
             # §6.7 `$vars`: the snapshot the workflow sent with this dispatch.
             variables=inp.variables,
+            # P6.2 / WS4: knowledge retrieval and one-detector checks, reaching
+            # the same backends a crew reaches. Each is None / empty on a worker
+            # booted without them, and the node then fails loudly (I4).
+            retriever=self._ctx.retriever,
+            detectors=self._ctx.registry.guardrails(),
+            guardrails=self._ctx.guardrails,
         )
         step_index = definition.nodes_in_order.index(inp.node_id)
         started = time.monotonic()
@@ -2132,6 +2142,9 @@ class _NodeExecutionContext:
         egress_block_private: bool = False,
         egress_allowlist: list[str] | None = None,
         variables: dict[str, Any] | None = None,
+        retriever: "Retriever | None" = None,
+        detectors: "Mapping[str, GuardrailDetector] | None" = None,
+        guardrails: "GuardrailGateway | None" = None,
     ) -> None:
         self.run_id = run.run_id
         self.node_id = node.id
@@ -2159,6 +2172,14 @@ class _NodeExecutionContext:
         self._egress_block_private = egress_block_private
         self._egress_allowlist = list(egress_allowlist or [])
         self._http: SafeHttpClient | None = None
+        # P6.2 / WS4: the read side of knowledge, and the detectors a `Check`
+        # node names. Detectors arrive through `RuntimeContext.registry` only —
+        # this module knows no detector names (§6.5).
+        self._retriever = retriever
+        self._detectors = dict(detectors or {})
+        self._guardrails = guardrails
+        self._judge_fn: Any | None = None
+        self._judge_resolved = False
 
     def input_items(self, port: str = "main") -> list[Item]:
         return list(self._inputs.get(port, []))
@@ -2329,6 +2350,138 @@ class _NodeExecutionContext:
         if self._skills is None:
             raise RuntimeError("skill source is not configured on this worker")
         return await self._skills.resolve_skills(self.workspace_id, list(skill_version_ids))
+
+    async def knowledge_search(
+        self,
+        kb_id: str,
+        query: str,
+        *,
+        k: int | None = None,
+        mode: str | None = None,
+        min_score: float | None = None,
+        filters: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        """P6.2 retrieval for a pipeline node — straight delegation to the
+        server-side `Retriever`, bound to this run's workspace so a node can
+        never search another tenant's knowledge base. Same code, and so the
+        same chunk dicts, the managed `knowledge.search` tool gives an agent."""
+        if self._retriever is None:
+            raise RuntimeError(
+                "this worker has no knowledge backend configured, so this step "
+                "cannot search a knowledge base"
+            )
+        return await self._retriever.search(
+            self.workspace_id,
+            kb_id,
+            query,
+            k=k,
+            mode=mode,
+            min_score=min_score,
+            filters=filters,
+        )
+
+    async def check(
+        self,
+        detector: str,
+        text: str,
+        *,
+        direction: Literal["in", "out"] = "out",
+        config: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """WS4 single-detector check for a pipeline node.
+
+        Deliberately *not* a `GuardrailRunner` pass: the runner fans a text
+        through every detector of a tier and folds workspace rules over the
+        verdicts, which is right for the tiers that run without anyone asking.
+        Here the node's own params are the policy — it named one detector — so
+        the rule table would silently retarget a check the author wrote.
+
+        Fail-open on a crash or a timeout (`detector_error: True`), under the
+        same per-detector budget the inline tier applies: diverging would mean
+        one detector failure blocks a pipeline but not a crew. An unregistered
+        name raises instead, because that is an authoring mistake and a check
+        that silently never runs is the worse failure."""
+        registered = self._detectors or {}
+        found = registered.get(detector)
+        if found is None:
+            raise NodeConfigurationError(
+                f"unknown guardrail detector {detector!r}; this workspace has "
+                f"{', '.join(sorted(registered)) or 'none'} installed"
+            )
+        guard_ctx = GuardrailContext(
+            workspace_id=self.workspace_id,
+            direction=direction,
+            run_id=self.run_id,
+            step_id=self.node_id,
+            config=dict(config or {}),
+            judge=await self._judge(),
+        )
+        try:
+            async with asyncio.timeout(DEFAULT_DETECTOR_TIMEOUT_S):
+                verdict = await found.check(text, guard_ctx)
+        except Exception as error:
+            result = {
+                "action": "allow",
+                "detail": f"detector error ({type(error).__name__}): {error}",
+                "redacted_text": None,
+                "confidence": 0.0,
+                "detector_error": True,
+            }
+        else:
+            result = {
+                "action": verdict.action,
+                "detail": verdict.detail,
+                "redacted_text": verdict.redacted_text,
+                "confidence": verdict.confidence,
+                "detector_error": False,
+            }
+        await self._record_check(detector, direction, result)
+        return result
+
+    async def _judge(self) -> Any | None:
+        """The workspace's judge callable, resolved once per step. Judge-tier
+        detectors need it; a workspace with no `guardrail_model_profile` set
+        yields None and those detectors fail open by their own contract."""
+        if self._guardrails is None:
+            return None
+        if not self._judge_resolved:
+            self._judge_fn = await self._guardrails.judge(self.workspace_id)
+            self._judge_resolved = True
+        return self._judge_fn
+
+    async def _record_check(
+        self, detector: str, direction: Literal["in", "out"], result: dict[str, Any]
+    ) -> None:
+        """A node's verdict is a workspace guardrail observation, so it lands in
+        `guardrail_events` like any other — same writer, same record shape.
+
+        Clean allows are skipped, exactly as `StepGuard` skips them: a Check
+        node runs once per *item*, so recording every pass would write a row
+        per item of every batch and bury the decisions someone needs to find.
+        A detail-carrying allow (a low-confidence hit, a detector error) is not
+        clean and is recorded."""
+        if self._guardrails is None:
+            return
+        if result["action"] == "allow" and result["detail"] is None:
+            return
+        await self._guardrails.record_event(
+            GuardrailEventRecord(
+                workspace_id=self.workspace_id,
+                run_id=self.run_id,
+                step_id=self.node_id,
+                # OB2-T7: a Check node runs inside the step, so the run's own
+                # coordinates are the decision's attribution — as for StepGuard.
+                flow_id=self._run.flow_id,
+                flow_version=self._run.flow_version,
+                detector=detector,
+                direction=direction,
+                tier="inline",
+                action=result["action"],
+                detail=result["detail"],
+                confidence=result["confidence"],
+                detector_error=result["detector_error"],
+            )
+        )
 
     async def run_tool(self, tool: ToolSpec, input: dict[str, Any]) -> ToolResult:
         """§17.6 tool execution for a node, through the same `ToolRuntime` the

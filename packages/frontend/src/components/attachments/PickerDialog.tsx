@@ -49,6 +49,13 @@ export interface PickerOption {
    * its select-all/clear checkbox work without re-deriving membership.
    */
   groupId?: string;
+  /**
+   * Display name for `groupId` — carried alongside it so a just-picked option
+   * can become an attached row that lands under its own server's header
+   * instead of a nameless "Other" bucket, without waiting for a reload to
+   * re-read the agent's saved summaries.
+   */
+  groupLabel?: string;
 }
 
 export interface PickerResult {

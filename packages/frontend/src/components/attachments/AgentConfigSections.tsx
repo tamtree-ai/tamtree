@@ -135,7 +135,11 @@ export function AgentConfigSections({
   /* Rows come from the ids in form state, resolved through the agent's saved
      summaries plus anything this session's pickers introduced — so a just-added
      attachment has a name and a just-removed one is gone before Save. */
-  const lookup = (saved: AttachmentItem[]) => new Map([...itemLookup(saved), ...picked]);
+  /* Saved summaries win over this session's picks for the same id: the picker's
+     row is the thinner of the two (no `facts`, no `source`), and `picked` is
+     never cleared, so leaving it on top kept a just-saved attachment on the
+     picker's version of itself until a full reload. */
+  const lookup = (saved: AttachmentItem[]) => new Map([...picked, ...itemLookup(saved)]);
   const toolRows = buildAttachmentItems(
     form.tool_ids,
     lookup((agent?.tools ?? []).map(toolItem)),

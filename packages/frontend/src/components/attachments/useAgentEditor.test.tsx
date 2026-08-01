@@ -116,6 +116,24 @@ describe('useAgentEditor', () => {
     expect(result.current.dirty).toBe(true);
   });
 
+  it('keeps a pick’s MCP server on the new row, so it groups under it right away', async () => {
+    stubApi();
+    const { result } = mount();
+    await waitFor(() => expect(result.current.form).toBeTruthy());
+
+    act(() =>
+      result.current.attach('tool_ids', [
+        { id: 't2', name: 'run_model', groupId: 'm1', groupLabel: 'Fal.ai MCP' },
+      ]),
+    );
+    // Dropping these put every fresh pick in AttachmentSection's nameless
+    // bucket — a server's worth of tools headed "Other" until a reload.
+    expect(result.current.picked.get('t2')).toMatchObject({
+      groupId: 'm1',
+      groupLabel: 'Fal.ai MCP',
+    });
+  });
+
   it('never attaches the same id twice', async () => {
     stubApi();
     const { result } = mount();

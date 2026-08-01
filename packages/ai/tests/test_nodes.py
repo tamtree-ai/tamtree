@@ -435,7 +435,12 @@ def test_agent_step_manifest_is_an_ai_root_with_the_agent_picker() -> None:
     manifest = AgentStepNode.manifest
     assert manifest.kind == "ai_root"  # inherits the run_agent_step envelope (§6.5)
     assert manifest.display_name == "Agent step"
-    assert [field.name for field in manifest.params] == ["agent_id", "prompt", "model_tier"]
+    assert [field.name for field in manifest.params] == [
+        "agent_id",
+        "prompt",
+        "max_tool_calls",
+        "model_tier",
+    ]
     agent_param = manifest.params[0]
     # The same picker the crew lead uses (`agent_reference`), and required —
     # unlike the lead, this node has nothing to run without one.

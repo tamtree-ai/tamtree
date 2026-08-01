@@ -5,6 +5,7 @@ import {
   agentToolLint,
   blockingLint,
   CREW_LINT_COPY,
+  crewLeadAgentLint,
   crewLint,
   crewReferenceLint,
   memberCapabilityLint,
@@ -81,9 +82,7 @@ describe('crewLint (mirror of graph.py _check_crew)', () => {
 describe('pipelineLint (crew lead in a pipeline)', () => {
   it('flags a crew lead as an error, anchored to the node', () => {
     const issues = pipelineLint('pipeline', [ACTION('s'), AGENT('lead')]);
-    expect(issues).toEqual([
-      { nodeId: 'lead', message: PIPELINE_LINT_COPY.leadInPipeline },
-    ]);
+    expect(issues).toEqual([{ nodeId: 'lead', message: PIPELINE_LINT_COPY.leadInPipeline }]);
     expect(blockingLint(issues)).toEqual(issues); // error severity: blocks publish
   });
 
@@ -290,6 +289,59 @@ describe('crewReferenceLint (a pipeline Crew step and its crew_flow_id)', () => 
   });
 });
 
+describe('crewLeadAgentLint (the lead half of the dangling-agent rule)', () => {
+  const lead = (id: string, agentId?: unknown): LintNode => ({
+    id,
+    type: 'tamtree.agent',
+    kind: 'ai_root',
+    ...(agentId === undefined ? {} : { params: { agent_id: agentId } }),
+  });
+
+  it('is clean when the lead is based on a published agent', () => {
+    expect(crewLeadAgentLint('crew', [lead('l', 'ag-1')], ['ag-1'])).toEqual([]);
+  });
+
+  it('is an ERROR that blocks Publish, matching the member rule', () => {
+    // The runtime makes no distinction: build_crew_config resolves the lead's
+    // agent with the same call and raises the same "not found (or has no
+    // published version)" as a member's. A lint softer than the runtime would
+    // let an author publish a crew that cannot start.
+    const issues = crewLeadAgentLint('crew', [lead('l', 'gone')], ['ag-1']);
+    expect(issues).toEqual([{ nodeId: 'l', message: MEMBER_LINT_COPY.lead }]);
+    expect(blockingLint(issues)).toEqual(issues);
+  });
+
+  it('leaves an inline-configured lead alone', () => {
+    // Unlike the Agent step, a crew lead need not reference a reusable agent —
+    // it may carry its config inline, and that is not an error.
+    expect(crewLeadAgentLint('crew', [lead('l'), lead('m', ''), lead('n', null)], [])).toEqual([]);
+  });
+
+  it('ignores non-lead nodes in the crew', () => {
+    const member = {
+      id: 'x',
+      type: 'tamtree.llm_chat',
+      kind: 'ai_root' as const,
+      params: { agent_id: 'gone' },
+    };
+    expect(crewLeadAgentLint('crew', [member, SUBTILE()], ['ag-1'])).toEqual([]);
+  });
+
+  it('compares ids case-insensitively', () => {
+    expect(crewLeadAgentLint('crew', [lead('l', 'AG-1')], ['ag-1'])).toEqual([]);
+  });
+
+  it('says nothing until the catalog has loaded', () => {
+    expect(crewLeadAgentLint('crew', [lead('l', 'gone')], null)).toEqual([]);
+    expect(crewLeadAgentLint('crew', [lead('l', 'gone')], undefined)).toEqual([]);
+    expect(crewLeadAgentLint('crew', [lead('l', 'gone')], [])).toHaveLength(1);
+  });
+
+  it('a pipeline is out of scope — agentReferenceLint owns it, and warns', () => {
+    expect(crewLeadAgentLint('pipeline', [lead('l', 'gone')], [])).toEqual([]);
+  });
+});
+
 /* CW-MC 1.4. Unlike every other rule here this one has no `graph.py` twin: it
    needs the workspace catalogs, which the kernel cannot reach, and it must not
    be fatal, which `validate_flow` cannot express (it raises on any issue). */
@@ -392,7 +444,11 @@ describe('memberCapabilityLint (dangling member references)', () => {
   });
 
   it('warns on a dangling policy reference', () => {
-    const issues = memberCapabilityLint('lead', [{ name: 'Writer', policy_ids: ['gone'] }], CATALOGS);
+    const issues = memberCapabilityLint(
+      'lead',
+      [{ name: 'Writer', policy_ids: ['gone'] }],
+      CATALOGS,
+    );
     expect(issues).toEqual([
       { nodeId: 'lead', message: MEMBER_LINT_COPY.policy('Writer'), severity: 'warning' },
     ]);

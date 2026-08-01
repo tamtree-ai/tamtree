@@ -51,6 +51,7 @@ import {
 import {
   agentReferenceLint,
   agentToolLint,
+  crewLeadAgentLint,
   crewReferenceLint,
   crewLint,
   memberCapabilityLint,
@@ -61,12 +62,7 @@ import {
 import { canRedo, canUndo, historyReducer, initHistory } from './history';
 import { memberToolIds } from './member-capabilities';
 import { mergeMemberDims, partitionMemberChanges, type MemberDims } from './member-dims';
-import {
-  addMember,
-  applyMemberEdit,
-  removeMember,
-  type MemberRecord,
-} from './members-projection';
+import { addMember, applyMemberEdit, removeMember, type MemberRecord } from './members-projection';
 import { NodePalette, PALETTE_DRAG_TYPE } from './NodePalette';
 import { AgentConfigDrawer } from './AgentConfigDrawer';
 import { AgentReadthrough } from './AgentReadthrough';
@@ -556,6 +552,20 @@ function FlowCanvasInner({
     [definition.flow_type, lintNodes, flowCatalog.data],
   );
 
+  /* The lead's own dangling-agent rule, the counterpart to the member one
+     below. Error, not warning: the harness resolves the lead's agent with the
+     same call and the same raise as a member's, and a crew whose lead cannot
+     resolve has nothing to run at all. */
+  const crewLeadIssues = useMemo(
+    () =>
+      crewLeadAgentLint(
+        definition.flow_type,
+        lintNodes,
+        agentCatalog.data?.items.map((agent) => agent.id) ?? null,
+      ),
+    [definition.flow_type, lintNodes, agentCatalog.data],
+  );
+
   /* CW-MC 1.4: warning-severity lint for member `tool_ids`/`skills` that name a
      deleted catalog row. Anchored to the lead (members are its params, IC1) and
      never blocking — the run skips an unknown id rather than failing, so a
@@ -591,9 +601,10 @@ function FlowCanvasInner({
       ...agentRefIssues,
       ...agentToolIssues,
       ...crewRefIssues,
+      ...crewLeadIssues,
       ...memberIssues,
     ],
-    [topologyIssues, agentRefIssues, agentToolIssues, crewRefIssues, memberIssues],
+    [topologyIssues, agentRefIssues, agentToolIssues, crewRefIssues, crewLeadIssues, memberIssues],
   );
 
   /* First issue wins per node: topology errors are prepended, so a lead with a
@@ -625,7 +636,9 @@ function FlowCanvasInner({
      the per-drag array identity), so the page doesn't re-render on every drag. */
   const lastLintSig = useRef<string>('');
   useEffect(() => {
-    const signature = lintIssues.map((issue) => `${issue.nodeId ?? ''}\u0000${issue.message}`).join('\u0001');
+    const signature = lintIssues
+      .map((issue) => `${issue.nodeId ?? ''}\u0000${issue.message}`)
+      .join('\u0001');
     if (signature === lastLintSig.current) return;
     lastLintSig.current = signature;
     onLintChange?.(lintIssues);
@@ -730,7 +743,11 @@ function FlowCanvasInner({
      visible — see the memberDims comment above. */
   const handleNodesChange = useCallback(
     (changes: Parameters<typeof onNodesChange>[0]) => {
-      const { realChanges, memberDims: measured, memberSelection } = partitionMemberChanges(changes);
+      const {
+        realChanges,
+        memberDims: measured,
+        memberSelection,
+      } = partitionMemberChanges(changes);
       if (Object.keys(measured).length > 0) {
         setMemberDims((prev) => mergeMemberDims(prev, measured));
       }
@@ -859,7 +876,10 @@ function FlowCanvasInner({
     setNodes((current) =>
       current.map((node) =>
         node.id === agentNodeId
-          ? { ...node, data: { ...node.data, instance: removeMember(node.data.instance, memberId) } }
+          ? {
+              ...node,
+              data: { ...node.data, instance: removeMember(node.data.instance, memberId) },
+            }
           : node,
       ),
     );

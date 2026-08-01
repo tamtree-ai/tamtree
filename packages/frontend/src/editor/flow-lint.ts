@@ -47,8 +47,7 @@ export const CREW_LINT_COPY = {
 
 /** Plain-language copy for the pipeline-side rules. */
 export const PIPELINE_LINT_COPY = {
-  leadInPipeline:
-    'a crew lead Agent only runs inside a crew — use Agent step or Crew step here',
+  leadInPipeline: 'a crew lead Agent only runs inside a crew — use Agent step or Crew step here',
   agentUnpublished: 'this step points at an agent that is no longer published',
   agentSideEffectingTools:
     "this agent has tools that need approval — those tools won't run in a pipeline" +
@@ -276,6 +275,8 @@ export const MEMBER_LINT_COPY = {
   policy: (member: string) => `${member} points at a policy that no longer exists`,
   /* Not a warning like its siblings — see `memberCapabilityLint`. */
   agent: (member: string) => `${member} is based on an agent that is no longer published`,
+  /* The lead's own version of the rule above — see `crewLeadAgentLint`. */
+  lead: 'this crew is led by an agent that is no longer published',
 } as const;
 
 /** The workspace catalogs the member lint checks against. `null` means "not
@@ -360,6 +361,46 @@ export function memberCapabilityLint(
     if (persona && dangling(personas, [persona])) warn(MEMBER_LINT_COPY.persona(label));
     if (dangling(policies, memberPolicyIds(member))) warn(MEMBER_LINT_COPY.policy(label));
   });
+  return issues;
+}
+
+/**
+ * A crew **lead** whose `agent_id` names an agent the workspace no longer
+ * publishes. Closes the gap `memberCapabilityLint` left: members were covered
+ * from CW-MC 1.4, the lead never was, so the most central reference in the whole
+ * flow was the one nobody checked.
+ *
+ * **Error severity, matching the member rule**, because the runtime makes no
+ * distinction: `build_crew_config` resolves the lead's agent with the same
+ * `resolve_agent` call and raises the same "not found (or has no published
+ * version)" as `_resolve_member_agents` does for a member. The member rule's own
+ * justification — "the lint's severity mirrors the runtime's; a reference the
+ * engine treats as fatal must not be a heads-up here" — applies unchanged, and
+ * a crew whose lead cannot resolve has nothing at all to run.
+ *
+ * Scoped to crews and to lead node types; a pipeline's `agent_id` references are
+ * `agentReferenceLint`'s (and warn, because a pipeline is many steps that merely
+ * include this one). `agentIds === null` lints nothing.
+ */
+export function crewLeadAgentLint(
+  flowType: FlowDefinition['flow_type'],
+  nodes: LintNode[],
+  agentIds: readonly string[] | null | undefined,
+  leadTypes: ReadonlySet<string> = CREW_LEAD_TYPES,
+): FlowLintIssue[] {
+  if (flowType !== 'crew' || agentIds === null || agentIds === undefined) return [];
+  const published = lowered(agentIds);
+  const issues: FlowLintIssue[] = [];
+  for (const node of nodes) {
+    if (node.kind !== 'ai_root' || !leadTypes.has(node.type)) continue;
+    const agentId = node.params?.agent_id;
+    // Unset is legal on a lead, unlike on the Agent step: a crew may configure
+    // its lead inline instead of referencing a reusable agent.
+    if (typeof agentId !== 'string' || !agentId.trim()) continue;
+    if (!published.has(agentId.toLowerCase())) {
+      issues.push({ nodeId: node.id, message: MEMBER_LINT_COPY.lead });
+    }
+  }
   return issues;
 }
 

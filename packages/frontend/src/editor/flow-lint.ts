@@ -53,6 +53,9 @@ export const PIPELINE_LINT_COPY = {
   agentSideEffectingTools:
     "this agent has tools that need approval — those tools won't run in a pipeline" +
     ' step; use a Crew for approval-gated work',
+  crewUnset: 'pick a crew for this step — it has nothing to run without one',
+  crewMissing: 'this step points at a crew that no longer exists',
+  crewUnpublished: 'publish this crew before running — the step runs the published version',
 } as const;
 
 /** The node types that count as a crew lead. The editor only ever handles the
@@ -213,6 +216,54 @@ export function agentToolLint(
         severity: 'warning',
       });
     }
+  }
+  return issues;
+}
+
+/** What the crew lint needs to know about one of the workspace's crew flows. */
+export interface CrewCatalogEntry {
+  id: string;
+  /** `published_version > 0` — what `resolve_published` will find at run time. */
+  published: boolean;
+}
+
+/**
+ * A pipeline's Crew step and its `crew_flow_id` (Phase 4 task 4.3). `_plan_node`
+ * refuses all three of these at run time with good copy — unset, unknown, and
+ * known-but-unpublished are separate non-retryable errors there — so this is the
+ * same three answers moved to where the author can act on them.
+ *
+ * All three are **warnings**. The run-time refusal is the authoritative gate,
+ * and blocking Publish would strand every unrelated fix in a draft behind a crew
+ * the author may still be writing (CP-CC1's repair path) — publishing the
+ * pipeline first and the crew second is a perfectly reasonable order to work in.
+ *
+ * Keyed on the `crew_flow_id` param rather than the node type, like the agent
+ * rules above. A crew flow gets [] — a Crew step inside a crew is already a dead
+ * step, which `crewLint` reports, and two chips for one mistake help nobody.
+ * `crews === null` (catalog not loaded) lints nothing.
+ */
+export function crewReferenceLint(
+  flowType: FlowDefinition['flow_type'],
+  nodes: LintNode[],
+  crews: readonly CrewCatalogEntry[] | null | undefined,
+): FlowLintIssue[] {
+  if (flowType !== 'pipeline' || crews === null || crews === undefined) return [];
+  const byId = new Map(crews.map((crew) => [crew.id.toLowerCase(), crew]));
+  const issues: FlowLintIssue[] = [];
+  for (const node of nodes) {
+    if (node.kind === undefined) continue; // unknown manifest — server's issue
+    if (!('crew_flow_id' in (node.params ?? {}))) continue;
+    const warn = (message: string) =>
+      issues.push({ nodeId: node.id, message, severity: 'warning' });
+    const ref = node.params?.crew_flow_id;
+    if (typeof ref !== 'string' || !ref.trim()) {
+      warn(PIPELINE_LINT_COPY.crewUnset);
+      continue;
+    }
+    const crew = byId.get(ref.toLowerCase());
+    if (crew === undefined) warn(PIPELINE_LINT_COPY.crewMissing);
+    else if (!crew.published) warn(PIPELINE_LINT_COPY.crewUnpublished);
   }
   return issues;
 }

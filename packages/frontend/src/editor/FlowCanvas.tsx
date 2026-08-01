@@ -37,7 +37,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { useAttachedTools } from '../components/attachments/useAttachedTools';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
-import { listTriggerHealth, type TriggerHealth } from '../lib/flows';
+import { listFlows, listTriggerHealth, type TriggerHealth } from '../lib/flows';
 import type { UpstreamRef } from './InsertDataMenu';
 import {
   crewMemberGraph,
@@ -51,6 +51,7 @@ import {
 import {
   agentReferenceLint,
   agentToolLint,
+  crewReferenceLint,
   crewLint,
   memberCapabilityLint,
   pipelineLint,
@@ -467,6 +468,9 @@ function FlowCanvasInner({
   /* The published-agent list, on the same `['agents']` key `AgentReferenceControl`
      already uses — so the lint below adds no fetch either. */
   const agentCatalog = useQuery({ queryKey: ['agents'], queryFn: listAgents });
+  /* The workspace's flows, on the same `['flows']` key `CrewReferenceControl`
+     already uses — the crew-reference lint below adds no fetch either. */
+  const flowCatalog = useQuery({ queryKey: ['flows'], queryFn: () => listFlows() });
 
   /* The tool lint asks one question — "does this id still resolve?" — so it
      bulk-gets exactly the ids the members reference (D-AI3 `?ids=`) instead of
@@ -534,6 +538,24 @@ function FlowCanvasInner({
     [definition.flow_type, lintNodes, agentCatalog.data],
   );
 
+  /* Phase 4 task 4.3: a pipeline's Crew step whose `crew_flow_id` is unset,
+     unknown, or names a crew with no published version — the same three answers
+     `_plan_node` refuses at run time, moved to where the author can act on them.
+     Warnings: publishing the pipeline before the crew is a reasonable order to
+     work in, and the run-time refusal is the authoritative gate. Same `['flows']`
+     cache entry the picker reads, so no extra fetch. */
+  const crewRefIssues = useMemo(
+    () =>
+      crewReferenceLint(
+        definition.flow_type,
+        lintNodes,
+        flowCatalog.data?.items
+          .filter((flow) => flow.flow_type === 'crew')
+          .map((flow) => ({ id: flow.id, published: flow.published_version > 0 })) ?? null,
+      ),
+    [definition.flow_type, lintNodes, flowCatalog.data],
+  );
+
   /* CW-MC 1.4: warning-severity lint for member `tool_ids`/`skills` that name a
      deleted catalog row. Anchored to the lead (members are its params, IC1) and
      never blocking — the run skips an unknown id rather than failing, so a
@@ -564,8 +586,14 @@ function FlowCanvasInner({
   ]);
 
   const lintIssues = useMemo(
-    () => [...topologyIssues, ...agentRefIssues, ...agentToolIssues, ...memberIssues],
-    [topologyIssues, agentRefIssues, agentToolIssues, memberIssues],
+    () => [
+      ...topologyIssues,
+      ...agentRefIssues,
+      ...agentToolIssues,
+      ...crewRefIssues,
+      ...memberIssues,
+    ],
+    [topologyIssues, agentRefIssues, agentToolIssues, crewRefIssues, memberIssues],
   );
 
   /* First issue wins per node: topology errors are prepended, so a lead with a

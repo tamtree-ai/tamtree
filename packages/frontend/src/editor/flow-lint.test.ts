@@ -6,6 +6,7 @@ import {
   blockingLint,
   CREW_LINT_COPY,
   crewLint,
+  crewReferenceLint,
   memberCapabilityLint,
   MEMBER_LINT_COPY,
   pipelineLint,
@@ -210,6 +211,82 @@ describe('agentToolLint (a pipeline step whose agent needs approval)', () => {
 
   it('a crew is out of scope — its tools park on approval rather than refuse', () => {
     expect(agentToolLint('crew', [step('a', 'ag-write')], ['ag-write'])).toEqual([]);
+  });
+});
+
+describe('crewReferenceLint (a pipeline Crew step and its crew_flow_id)', () => {
+  const crewStep = (id: string, crewFlowId: unknown = undefined): LintNode => ({
+    id,
+    type: 'tamtree.crew',
+    kind: 'action',
+    params: { crew_flow_id: crewFlowId },
+  });
+  const CREWS = [
+    { id: 'crew-live', published: true },
+    { id: 'crew-draft', published: false },
+  ];
+
+  it('is clean when the step points at a published crew', () => {
+    expect(crewReferenceLint('pipeline', [crewStep('a', 'crew-live')], CREWS)).toEqual([]);
+  });
+
+  it('warns on an unset crew', () => {
+    for (const unset of [undefined, '', '   ', null]) {
+      expect(crewReferenceLint('pipeline', [crewStep('a', unset)], CREWS)).toEqual([
+        { nodeId: 'a', message: PIPELINE_LINT_COPY.crewUnset, severity: 'warning' },
+      ]);
+    }
+  });
+
+  it('warns on a crew the workspace no longer has', () => {
+    expect(crewReferenceLint('pipeline', [crewStep('a', 'crew-gone')], CREWS)).toEqual([
+      { nodeId: 'a', message: PIPELINE_LINT_COPY.crewMissing, severity: 'warning' },
+    ]);
+  });
+
+  it('warns on a crew that exists but has never been published', () => {
+    // Distinct copy from "no longer exists": the fix is publish, not re-point.
+    expect(crewReferenceLint('pipeline', [crewStep('a', 'crew-draft')], CREWS)).toEqual([
+      { nodeId: 'a', message: PIPELINE_LINT_COPY.crewUnpublished, severity: 'warning' },
+    ]);
+  });
+
+  it('never blocks Publish — the pipeline may legitimately ship before the crew', () => {
+    const issues = crewReferenceLint(
+      'pipeline',
+      [crewStep('a', 'crew-draft'), crewStep('b', 'crew-gone'), crewStep('c')],
+      CREWS,
+    );
+    expect(issues).toHaveLength(3);
+    expect(blockingLint(issues)).toEqual([]);
+  });
+
+  it('compares ids case-insensitively', () => {
+    expect(crewReferenceLint('pipeline', [crewStep('a', 'CREW-LIVE')], CREWS)).toEqual([]);
+  });
+
+  it('ignores nodes that carry no crew_flow_id at all', () => {
+    expect(crewReferenceLint('pipeline', [ACTION('s'), LLM('chat')], CREWS)).toEqual([]);
+  });
+
+  it('says nothing until the catalog has loaded', () => {
+    expect(crewReferenceLint('pipeline', [crewStep('a', 'crew-gone')], null)).toEqual([]);
+    expect(crewReferenceLint('pipeline', [crewStep('a', 'crew-gone')], undefined)).toEqual([]);
+    expect(crewReferenceLint('pipeline', [crewStep('a', 'crew-gone')], [])).toHaveLength(1);
+  });
+
+  it('a node with an unknown manifest is left to the server', () => {
+    const mystery: LintNode = {
+      id: 'mystery',
+      type: 'x.y',
+      kind: undefined,
+      params: { crew_flow_id: 'crew-gone' },
+    };
+    expect(crewReferenceLint('pipeline', [mystery], CREWS)).toEqual([]);
+  });
+
+  it('a crew flow gets nothing — crewLint already calls a Crew step a dead step', () => {
+    expect(crewReferenceLint('crew', [crewStep('a', 'crew-gone')], CREWS)).toEqual([]);
   });
 });
 

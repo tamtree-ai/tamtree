@@ -83,6 +83,7 @@ class SaveAssetNode:
         name="tamtree.save_asset",
         display_name="Save Asset",
         description="Saves a file from the flow into your reusable Asset Library.",
+        category="Files & media",
         params=[
             {
                 "name": "name",
@@ -168,6 +169,7 @@ class LoadAssetNode:
         name="tamtree.load_asset",
         display_name="Load Asset",
         description="Loads a file from your Asset Library into the flow.",
+        category="Files & media",
         params=[
             {
                 "name": "asset_id",
@@ -230,6 +232,7 @@ class ListAssetsNode:
         name="tamtree.list_assets",
         display_name="List Assets",
         description="Lists files in your Asset Library, filtered by type, source, or tags.",
+        category="Files & media",
         inputs=[],
         params=[
             {

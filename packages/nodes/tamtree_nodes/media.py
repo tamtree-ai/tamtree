@@ -58,7 +58,7 @@ class MediaNode:
     manifest: ClassVar[NodeManifest] = _manifest(
         name="tamtree.media",
         display_name="Media",
-        category="Media",
+        category="Files & media",
         description=(
             "Stitches video clips together. Give it two or more incoming "
             "attachments and it joins them in order into one video. Self-hosted "

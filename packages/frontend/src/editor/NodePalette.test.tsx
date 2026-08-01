@@ -41,10 +41,14 @@ const PIPELINE_DEF: FlowDefinition = {
 };
 
 describe('groupByCategory', () => {
-  it('groups sorted categories with sorted items', () => {
+  it('orders categories by CATEGORY_ORDER, then unknown ones alphabetically', () => {
+    // 'Logic' is a first-party section so it leads; 'Apps' and 'Core' are not in
+    // CATEGORY_ORDER (this fixture predates the taxonomy) so they append after
+    // it, alphabetically against each other. Items inside a section stay sorted
+    // by display name.
     const groups = groupByCategory(CATALOG);
-    expect(groups.map(([category]) => category)).toEqual(['Apps', 'Core', 'Logic']);
-    expect(groups[2][1].map((entry) => entry.display_name)).toEqual(['If', 'Wait']);
+    expect(groups.map(([category]) => category)).toEqual(['Logic', 'Apps', 'Core']);
+    expect(groups[0][1].map((entry) => entry.display_name)).toEqual(['If', 'Wait']);
   });
 
   it('filters case-insensitively across name, display name, and description', () => {

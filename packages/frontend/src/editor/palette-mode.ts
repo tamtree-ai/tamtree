@@ -38,6 +38,38 @@ function matches(manifest: NodeManifest, query: string): boolean {
   );
 }
 
+/** Palette order for the first-party categories — a learner's ladder (what
+ *  starts a flow → what does the work → how it branches → how it ships), not
+ *  alphabetical. Categories not named here (plugin and declarative nodes)
+ *  append afterwards in alphabetical order, so a third-party category can never
+ *  displace a core section. Do not hard-code a plugin category into this list. */
+export const CATEGORY_ORDER = [
+  'Triggers',
+  'AI',
+  'Knowledge',
+  'Logic',
+  'Data',
+  'Human',
+  'Connectors',
+  'Files & media',
+  'Flow',
+] as const;
+
+const CATEGORY_RANK = new Map<string, number>(
+  CATEGORY_ORDER.map((category, index) => [category, index]),
+);
+
+/** Rank in `CATEGORY_ORDER`; anything unlisted sorts after everything listed,
+ *  and two unlisted categories fall back to alphabetical against each other. */
+function compareCategories(a: string, b: string): number {
+  const rankA = CATEGORY_RANK.get(a);
+  const rankB = CATEGORY_RANK.get(b);
+  if (rankA === undefined && rankB === undefined) return a.localeCompare(b);
+  if (rankA === undefined) return 1;
+  if (rankB === undefined) return -1;
+  return rankA - rankB;
+}
+
 export function groupByCategory(
   manifests: Iterable<NodeManifest>,
   query = '',
@@ -50,7 +82,7 @@ export function groupByCategory(
     groups.set(manifest.category, bucket);
   }
   return [...groups.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
+    .sort(([a], [b]) => compareCategories(a, b))
     .map(([category, items]) => [
       category,
       items.sort((a, b) => a.display_name.localeCompare(b.display_name)),

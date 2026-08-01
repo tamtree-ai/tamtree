@@ -37,7 +37,12 @@ def _manifest(**overrides: Any) -> NodeManifest:
     base: dict[str, Any] = {
         "display_name": "",
         "description": "",
-        "category": "Core",
+        # Palette section (display only — `category` is never persisted in a
+        # FlowDefinition, a run_steps row or a port contract). "Flow" is the
+        # fallback because an uncategorised utility usually turns out to be an
+        # escape hatch out of the graph; every call site below still passes its
+        # own, so the palette never silently depends on this.
+        "category": "Flow",
         "kind": "action",
         "inputs": [{"name": "main"}],
         "outputs": [{"name": "main"}],
@@ -110,6 +115,7 @@ class ManualTriggerNode:
         name="tamtree.manual_trigger",
         display_name="Manual Trigger",
         description="Starts the flow when you run it from the editor or CLI.",
+        category="Triggers",
         kind="trigger",
         inputs=[],
         params=[_payload_schema_param()],
@@ -134,6 +140,7 @@ class WebhookTriggerNode:
         name="tamtree.webhook_trigger",
         display_name="Webhook Trigger",
         description="Starts the flow when an HTTP request hits its URL.",
+        category="Triggers",
         kind="trigger",
         inputs=[],
         params=[
@@ -196,6 +203,7 @@ class ScheduleTriggerNode:
         name="tamtree.schedule_trigger",
         display_name="Schedule Trigger",
         description="Starts the flow on a repeating schedule.",
+        category="Triggers",
         kind="trigger",
         inputs=[],
         params=[
@@ -262,6 +270,7 @@ class NoOpNode:
         name="tamtree.noop",
         display_name="No Operation",
         description="Passes items through unchanged.",
+        category="Logic",
     )
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
@@ -274,6 +283,7 @@ class SetNode:
         name="tamtree.set",
         display_name="Set Fields",
         description="Sets or edits fields on every item; values may use expressions.",
+        category="Data",
         params=[
             {
                 "name": "fields",
@@ -310,6 +320,7 @@ class IfNode:
         name="tamtree.if",
         display_name="If",
         description="Routes each item to the true or false branch.",
+        category="Logic",
         outputs=[{"name": "true"}, {"name": "false"}],
         params=[{"name": "condition", "label": "Condition", "type": "string", "required": True}],
     )
@@ -331,6 +342,7 @@ class SwitchNode:
             "Routes each item to the output whose case matches the value; "
             "items matching no case are dropped."
         ),
+        category="Logic",
         outputs=[{"name": str(index)} for index in range(SWITCH_PORTS)],
         params=[
             {"name": "value", "label": "Value", "type": "string", "required": True},
@@ -364,6 +376,7 @@ class MergeNode:
         name="tamtree.merge",
         display_name="Merge",
         description="Combines two branches into one stream of items.",
+        category="Logic",
         inputs=[{"name": "main"}, {"name": "secondary"}],
         params=[
             {
@@ -386,6 +399,7 @@ class FilterNode:
         name="tamtree.filter",
         display_name="Filter",
         description="Keeps only the items whose condition is true.",
+        category="Logic",
         params=[{"name": "condition", "label": "Condition", "type": "string", "required": True}],
     )
 
@@ -473,6 +487,7 @@ class WaitNode:
         name="tamtree.wait",
         display_name="Wait",
         description="Pauses the flow for a duration or until a moment, then passes items through.",
+        category="Logic",
         params=[
             {
                 "name": "mode",
@@ -525,6 +540,7 @@ class CrewNode:
         name="tamtree.crew",
         display_name="Crew",
         description="Runs a whole crew as one step; its final answer becomes this step's output.",
+        category="Flow",
         params=[
             {
                 "name": "crew_flow_id",
@@ -559,6 +575,7 @@ class SubworkflowTriggerNode:
         name="tamtree.subworkflow_trigger",
         display_name="Sub-workflow Trigger",
         description="Starts the flow when another flow runs it as a step.",
+        category="Triggers",
         kind="trigger",
         inputs=[],
         params=[
@@ -592,6 +609,7 @@ class SubworkflowNode:
         name="tamtree.subworkflow",
         display_name="Run Sub-workflow",
         description="Runs another flow as one step; its output becomes this step's output.",
+        category="Flow",
         params=[
             {
                 "name": "flow_id",
@@ -632,6 +650,7 @@ class LoopNode:
             "Runs another flow repeatedly — once per batch of input items, "
             "or again and again until a condition stops being true."
         ),
+        category="Flow",
         outputs=[{"name": "main"}, {"name": "failed"}],
         params=[
             {
@@ -732,6 +751,7 @@ class ErrorTriggerNode:
         name="tamtree.error_trigger",
         display_name="Error Trigger",
         description="Starts the flow when another flow fails and names this one as its handler.",
+        category="Triggers",
         kind="trigger",
         inputs=[],
     )

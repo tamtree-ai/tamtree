@@ -67,7 +67,10 @@ export function AgentHeaderActions({ agentId, form }: AgentHeaderActionsProps) {
     queryFn: () => getAgentUsage(agentId),
     enabled: deleting,
   });
-  const usedByCrews = usageQuery.data?.items ?? [];
+  /* Any workflow that references this agent — a crew whose lead or member is
+     based on it, or a pipeline with an Agent step (`_AGENT_ID_REFS` is node-type
+     agnostic), so the copy says "workflow". */
+  const usedByFlows = usageQuery.data?.items ?? [];
 
   const del = useMutation({
     mutationFn: () => deleteAgent(agentId),
@@ -112,10 +115,10 @@ export function AgentHeaderActions({ agentId, form }: AgentHeaderActionsProps) {
         onConfirm={() => del.mutate()}
         title="Delete this agent?"
         description={
-          usedByCrews.length > 0
-            ? `This agent is used by ${usedByCrews.length} crew${
-                usedByCrews.length === 1 ? '' : 's'
-              } — those crews will fail to resolve it.`
+          usedByFlows.length > 0
+            ? `This agent is used by ${usedByFlows.length} workflow${
+                usedByFlows.length === 1 ? '' : 's'
+              } — those workflows will fail to resolve it.`
             : 'This can’t be undone.'
         }
         confirmLabel="Delete"
@@ -126,11 +129,11 @@ export function AgentHeaderActions({ agentId, form }: AgentHeaderActionsProps) {
         // connection.
         isConfirming={del.isPending || usageQuery.isLoading}
         error={del.isError ? 'Could not delete this agent. Try again.' : null}
-        requireTypedConfirmation={usedByCrews.length > 0 ? form.name.trim() : undefined}
+        requireTypedConfirmation={usedByFlows.length > 0 ? form.name.trim() : undefined}
       >
-        {usedByCrews.length > 0 && (
+        {usedByFlows.length > 0 && (
           <ul className="list-disc pl-5 text-[13px] text-ink-2">
-            {usedByCrews.map((flow) => (
+            {usedByFlows.map((flow) => (
               <li key={flow.flow_id}>{flow.name}</li>
             ))}
           </ul>

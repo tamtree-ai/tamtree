@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import AsyncIterator, Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -9,8 +10,9 @@ from alembic import command
 from alembic.config import Config
 from redis.asyncio import Redis
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_server.db import create_engine
+from tamtree_server.partitions import PARTITIONED_TABLES
 from testcontainers.postgres import PostgresContainer
 from testcontainers.redis import RedisContainer
 
@@ -98,10 +100,42 @@ def migrated_db(pg_container: PostgresContainer, admin_url: str) -> str:
             await conn.execute(
                 text(f"ALTER ROLE tamtree_app WITH LOGIN PASSWORD '{APP_ROLE_PASSWORD}'")
             )
+            await _ensure_previous_month_partitions(conn)
         await engine.dispose()
 
     asyncio.run(enable_login())
     return admin_url
+
+
+async def _ensure_previous_month_partitions(conn: AsyncConnection) -> None:
+    """Give the test DB last month's §10.4 partitions as well as this month's.
+
+    The migrations create the current month and the next (`datetime.now(UTC)` at
+    migration time), which is exactly right for production: every row is written
+    with `created_at = now()`, so it always lands in a month that exists.
+
+    Tests are different — several deliberately write *backdated* rows, because
+    that is the only way to exercise a lookback window (the guardrail-drift
+    suite needs events at a spread of ages). On any day but the first that stays
+    inside the current month; on the 1st, `now - 30 minutes` is last month, and
+    the insert hits `no partition of relation … found for row`. The suite then
+    fails for one UTC day a month and passes again on the 2nd, which reads as
+    flakiness and cost a real session's debugging on 2026-08-01.
+
+    Fixing it here rather than in the migration keeps production honest: nothing
+    there writes into the past, so nothing there should carry a partition for it.
+    Uses the same `tamtree_ensure_partition` function the maintenance tick runs
+    (migration 0059), so the partitions are shaped identically to real ones.
+    """
+    today = datetime.now(UTC)
+    first_of_this_month = datetime(today.year, today.month, 1, tzinfo=UTC)
+    previous = first_of_this_month - timedelta(days=1)
+    start = datetime(previous.year, previous.month, 1, tzinfo=UTC)
+    for table in PARTITIONED_TABLES:
+        await conn.execute(
+            text("SELECT tamtree_ensure_partition(:parent, :start, :end)"),
+            {"parent": table, "start": start, "end": first_of_this_month},
+        )
 
 
 @pytest.fixture(scope="session")

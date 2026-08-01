@@ -13,6 +13,7 @@ import httpx
 from tamtree_sdk.assets import AssetStore
 from tamtree_sdk.items import BinaryRef, Item
 from tamtree_sdk.manifest import NodeManifest
+from tamtree_sdk.tools import ToolResult, ToolSpec
 
 if TYPE_CHECKING:
     from tamtree_sdk.events import RunEvent
@@ -78,6 +79,58 @@ class ExecutionContext(Protocol):
     # An explicit `name` pins one profile; a `tier` resolves its workspace
     # routing rule's ordered list; neither ⇒ the workspace default. Same dict
     # shape as `model_profile`. Raises if the resolver yields no candidate.
+
+    async def resolve_agent(self, agent_id: str) -> dict[str, Any] | None: ...
+
+    # One published reusable agent's config as a plain dict — instructions /
+    # model_profile / model_tier / persona (content) / policies (contents, with
+    # the P7.2 mandatory ones auto-attached) / skills (skill_version_ids in
+    # attachment order) / tools (ToolSpec-shaped dicts), plus the crew-only
+    # `allow_general_subagents` and `memory_mode`. None = the agent is gone or
+    # has no published version. Workspace-bound by the engine: a node can never
+    # name another tenant's agent. A dict (not a typed model) for the same
+    # reason `model_profile` is one — the sdk stays free of the AI layer.
+
+    async def run_tool(self, tool: ToolSpec, input: dict[str, Any]) -> ToolResult: ...
+
+    # §17.6: the only path a node executes a tool through. Deliberately the
+    # runtime's *result*, not the runtime itself — the engine keeps the choke
+    # point, so workspace scoping, this run's binary store (§6.2: a tool that
+    # returns bytes stores refs) and the idempotency-key policy are decided in
+    # one place rather than per node. Read-only tools only: a `side_effecting`
+    # spec is refused here, because a pipeline step has no §6.8 approval seam
+    # to park on. Raises when the worker was booted without a tool runtime.
+
+    async def skill_versions(self, skill_version_ids: list[str]) -> list[dict[str, Any]]: ...
+
+    # P4.8 slot ④: the pinned skill versions behind those ids, each
+    # `{"id", "name", "content_md", "scan_status"}`. Unordered and possibly
+    # short (a missing id yields no row) — the caller matches ids to rows, gates
+    # on `scan_status` and parses the SKILL.md body, because the document format
+    # belongs to the AI layer, not to this seam.
+
+
+class NodeConfigurationError(ValueError):
+    """The node cannot run as configured, and no retry will change that.
+
+    A node raising is normally a *transient* domain event — a flaky API, a
+    timeout — so the engine surfaces it as a retryable step failure and lets the
+    bounded retry budget do its job. That is wrong for a misconfiguration: a
+    crew lead dropped into a pipeline, an agent carrying a tool the step may not
+    run, a required reference left blank. None of those can succeed on attempt
+    two, so retrying only delays a failure the author must fix by editing the
+    flow, and buries the real message under
+    `RETRY_STATE_MAXIMUM_ATTEMPTS_REACHED`.
+
+    **Contract:** a `ToolRuntime`/`Node` implementer raising this gets a
+    **non-retryable** step failure carrying `str(error)` verbatim. It exists
+    because `packages/ai` may not import `temporalio` (§20.2) and so cannot
+    raise a non-retryable `ApplicationError` itself — this is the seam that
+    carries that intent across the layer boundary.
+
+    Subclasses `ValueError` so existing `except ValueError` handlers (and the
+    tests written against them) keep working unchanged.
+    """
 
 
 @runtime_checkable

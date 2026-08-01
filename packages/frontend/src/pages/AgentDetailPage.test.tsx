@@ -406,13 +406,13 @@ describe('AgentDetailPage', () => {
   });
 
   describe('usage popover (task 3.2)', () => {
-    it('shows the zero-usage copy when no crew references this agent', async () => {
+    it('shows the zero-usage copy when no workflow references this agent', async () => {
       stubApi(EMPTY_INSIGHTS, []);
       mount();
-      expect(await screen.findByText('Not used by any crew yet.')).toBeTruthy();
+      expect(await screen.findByText('Not used by any workflow yet.')).toBeTruthy();
     });
 
-    it('lists referencing crews in a popover, independent of the insights used-by count', async () => {
+    it('lists referencing workflows in a popover, independent of the insights used-by count', async () => {
       // Deliberately EMPTY_INSIGHTS (zero runs) with non-empty usage: the
       // popover is reference-based (task 3.2), not run-attributed — a crew
       // that references this agent but has never run must still show here.
@@ -421,7 +421,7 @@ describe('AgentDetailPage', () => {
       ]);
       mount();
       const trigger = await screen.findByText(
-        'Used by 1 crew · edits apply everywhere after you save',
+        'Used by 1 workflow · edits apply everywhere after you save',
       );
       fireEvent.click(trigger);
       expect(await screen.findByRole('link', { name: /Support triage/ })).toHaveAttribute(

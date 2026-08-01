@@ -11,9 +11,11 @@ from dataclasses import dataclass
 from pydantic import BaseModel
 from tamtree_sdk import PluginRegistry
 from tamtree_sdk.assets import AssetStore
+from tamtree_sdk.tools import ToolRuntime
 
 from tamtree_engine.assets import AssetTxFactory
 from tamtree_engine.stores import (
+    AgentSource,
     CodePackageGateway,
     DeclarativeNodeGate,
     EvalGateway,
@@ -31,6 +33,7 @@ from tamtree_engine.stores import (
     RunStore,
     SegmentRunner,
     SkillScanGateway,
+    SkillSource,
     TraceStore,
 )
 
@@ -79,6 +82,16 @@ class RuntimeContext:
     partitions: PartitionMaintainer | None = None  # OB2-T6 §10.4 monthly partition roll
     models: ModelResolver | None = None  # model-profile source for AI nodes (P4.2)
     crew: SegmentRunner | None = None  # deepagents harness seam (P4.3, §6.4)
+    # The Agent step's two reads (`ctx.resolve_agent` / `ctx.skill_versions`):
+    # the same published-agent and pinned-skill sources the crew harness runs
+    # on, now also on the pipeline worker's node context. None ⇒ the node fails
+    # loudly at run time (in-memory/dev boots have no DB behind them).
+    agents: AgentSource | None = None
+    skills: SkillSource | None = None
+    # §17.6 tool execution for a node (`ctx.run_tool`) — the same runtime the
+    # crew harness's tool shim runs on, so a tool behaves identically under a
+    # crew and under a pipeline Agent step. None ⇒ `ctx.run_tool` fails loudly.
+    tool_runtime: ToolRuntime | None = None
     plugins: PluginGate | None = None  # §17.8 per-workspace plugin enablement (P5.7)
     # §17.8/H6 the workspace's declarative nodes. None ⇒ registry-only dispatch,
     # which is what the kernel smoke test and the CLI local runner boot with.

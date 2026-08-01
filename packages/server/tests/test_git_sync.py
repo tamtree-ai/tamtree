@@ -221,6 +221,54 @@ async def test_round_trip_is_resource_identical(
     assert export_a == export_b
 
 
+def _agent_step_snapshot() -> dict[str, bytes]:
+    """The sample snapshot plus a pipeline whose Agent step runs `helper`."""
+    snapshot = _sample_snapshot()
+    snapshot["flows/nightly-summaries.yaml"] = _env(
+        "Flow",
+        "nightly-summaries",
+        {
+            "api_version": "tamtree.dev/v1",
+            "flow_type": "pipeline",
+            "nodes": [
+                {
+                    "id": "summarize",
+                    "type": "tamtree.agent_step",
+                    "position": [0.0, 0.0],
+                    "params": {"agent_id": "helper", "prompt": ""},
+                }
+            ],
+            "connections": [],
+            "nodes_in_order": ["summarize"],
+        },
+    )
+    return snapshot
+
+
+async def test_agent_step_reference_round_trips_by_name(
+    ws_app: FastAPI, app_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """Task 2.4: YAML sync rewrites the Agent step's `agent_id` id↔name like the
+    crew lead's — both sides key on `manifest.kind == "ai_root"`, so the step is
+    covered without a node-type list to keep in sync. A uuid leaking into the
+    export would make the file workspace-specific and break the fixed point."""
+    ws_a, _ = await _register(ws_app, admin_engine, "as-a")
+    ws_b, _ = await _register(ws_app, admin_engine, "as-b")
+
+    async with _tx(app_engine, ws_a) as conn:
+        await import_workspace(conn, ws_a, registry, _agent_step_snapshot())
+    async with _tx(app_engine, ws_a) as conn:
+        export_a = await export_workspace(conn, registry)
+
+    step = yaml.safe_load(export_a["flows/nightly-summaries.yaml"])["spec"]["nodes"][0]
+    assert step["params"]["agent_id"] == "helper"
+
+    async with _tx(app_engine, ws_b) as conn:
+        await import_workspace(conn, ws_b, registry, export_a)
+    async with _tx(app_engine, ws_b) as conn:
+        assert await export_workspace(conn, registry) == export_a
+
+
 async def test_reimport_updates_by_name_as_new_draft_version(
     ws_app: FastAPI, app_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
 ) -> None:

@@ -46,6 +46,9 @@ function toOption(tool: Tool) {
     // this option regardless of whether it was found via search, browse, or
     // an expanded group.
     groupId: tool.mcp_server_id ?? BUILT_IN_GROUP_ID,
+    // Same pairing `toolItem` makes: the id groups, the name titles. Without it
+    // a freshly picked tool has no group name to render under.
+    groupLabel: tool.mcp_server_name ?? 'Built-in',
   };
 }
 

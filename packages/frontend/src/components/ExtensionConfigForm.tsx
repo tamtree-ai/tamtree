@@ -45,8 +45,11 @@ interface Props {
 }
 
 /** The control for one manifest param. Editor-only field types (`code`,
- *  `agent_reference`) have no meaning in a connection form and fall back to a
- *  plain text input rather than dragging the editor's machinery in here. */
+ *  `agent_reference`, `crew_reference`) have no meaning in a connection form and
+ *  fall back to a plain text input rather than dragging the editor's machinery
+ *  in here. By construction: this dispatches on the types it handles and
+ *  everything else lands on the text input, so a new editor-only type is covered
+ *  without a change here. */
 function ParamControl({
   field,
   value,

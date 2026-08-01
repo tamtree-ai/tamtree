@@ -1,5 +1,6 @@
-"""P-AGENTS.3 accept: a crew flow may reference a standalone agent by
-`agent_id`, validated at every definition entry point (draft save, publish).
+"""P-AGENTS.3 accept: a flow may reference a standalone agent by `agent_id` —
+a crew through its lead, a pipeline through its Agent step (task 2.4) —
+validated at every definition entry point (draft save, publish).
 
 Unknown or foreign-workspace ids reject with 409 (RLS makes a cross-tenant
 agent invisible → not-found, never a leak); publish re-checks so an agent
@@ -17,11 +18,11 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_sdk import NodeManifest, PluginRegistry
+from tamtree_sdk import FlowDefinition, NodeManifest, PluginRegistry
 from tamtree_sdk.groups import GROUP_NODES
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
-from tamtree_server.v1 import V1Deps
+from tamtree_server.v1 import V1Deps, _pinned_agent_ids, _pinned_skill_versions
 
 CSRF = {"X-Tamtree-Client": "studio"}
 
@@ -37,6 +38,27 @@ class AgentRootNode:
             "category": "AI",
             "kind": "ai_root",
             "inputs": [],
+            "outputs": [{"name": "main"}],
+            "params": [{"name": "agent_id", "label": "Agent", "type": "string", "default": ""}],
+        }
+    )
+
+    async def execute(self, ctx: Any) -> dict[str, list[Any]]:
+        raise NotImplementedError
+
+
+class AgentStepNode:
+    # `tamtree.agent_step` (Phase 2): `ai_root` with an `agent_id`, in a
+    # *pipeline*. A minimal stand-in — the point is the kind + param shape the
+    # attachment gate keys on, not the node's behaviour.
+    manifest: ClassVar[NodeManifest] = NodeManifest.model_validate(
+        {
+            "name": "tamtree.agent_step",
+            "display_name": "Agent step",
+            "description": "runs a reusable agent once",
+            "category": "AI",
+            "kind": "ai_root",
+            "inputs": [{"name": "main"}],
             "outputs": [{"name": "main"}],
             "params": [{"name": "agent_id", "label": "Agent", "type": "string", "default": ""}],
         }
@@ -62,11 +84,27 @@ def _crew_definition(agent_id: str) -> dict[str, Any]:
     }
 
 
+def _pipeline_definition(agent_id: str) -> dict[str, Any]:
+    return {
+        "flow_type": "pipeline",
+        "nodes": [
+            {
+                "id": "summarize",
+                "type": "tamtree.agent_step",
+                "position": [0.0, 0.0],
+                "params": {"agent_id": agent_id},
+            }
+        ],
+        "connections": [],
+        "nodes_in_order": ["summarize"],
+    }
+
+
 @pytest.fixture
 def ws_app(engine_role_engine: AsyncEngine, app_engine: AsyncEngine) -> FastAPI:
     registry = PluginRegistry()
-    root = AgentRootNode()
-    registry.register(GROUP_NODES, root.manifest.name, root, plugin="test-plugin")
+    for node in (AgentRootNode(), AgentStepNode()):
+        registry.register(GROUP_NODES, node.manifest.name, node, plugin="test-plugin")
     return create_app(
         V1Deps(db=engine_role_engine, registry=registry, workspace_id=str(uuid.uuid4())),
         auth=AuthDeps(db=app_engine, jwt_secret="pagents-test-secret-0123456789ab"),
@@ -171,3 +209,60 @@ async def test_publish_recheck_catches_deleted_agent(
     published = await client.post(f"/api/flows/{flow_id}/publish", headers=CSRF)
     assert published.status_code == 409, published.text
     assert "not found" in published.json()["error"]["message"]
+
+
+# -- the same gate, from a pipeline's Agent step (task 2.4) ---------------------
+
+
+async def _post_pipeline(client: httpx.AsyncClient, name: str, agent_id: str) -> httpx.Response:
+    return await client.post(
+        "/api/flows",
+        json={"name": name, "flow_type": "pipeline", "definition": _pipeline_definition(agent_id)},
+        headers=CSRF,
+    )
+
+
+async def test_agent_step_reference_is_checked_like_a_crew_lead(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    """`_pinned_agent_ids` harvests any `ai_root` node's `agent_id`, so the
+    Agent step's reference goes through the same P-AGENTS gate the crew lead
+    does — no flow-type or node-type special case. Wanted: a pipeline that
+    ships with a dangling agent would fail at run time instead."""
+    client, workspace_id = api
+    agent_id = await _seed_agent(admin_engine, workspace_id, name="Summarizer")
+    created = await _post_pipeline(client, "pipeline with agent step", agent_id)
+    assert created.status_code == 201, created.text
+
+    missing = await _post_pipeline(client, "pipeline missing agent", str(uuid.uuid4()))
+    assert missing.status_code == 409, missing.text
+    assert "not found" in missing.json()["error"]["message"]
+
+
+async def test_agent_step_publish_rechecks_the_agent(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    client, workspace_id = api
+    agent_id = await _seed_agent(admin_engine, workspace_id, name="Summarizer")
+    created = await _post_pipeline(client, "pipeline that loses its agent", agent_id)
+    assert created.status_code == 201, created.text
+
+    async with admin_engine.begin() as conn:
+        await conn.execute(text("DELETE FROM agents WHERE id = :id"), {"id": agent_id})
+
+    published = await client.post(f"/api/flows/{created.json()['id']}/publish", headers=CSRF)
+    assert published.status_code == 409, published.text
+
+
+def test_agent_step_pins_its_agent_but_harvests_no_skills() -> None:
+    """Against the REAL registry, not the stand-in above: the shipped
+    `tamtree.agent_step` manifest has an `agent_id` param and deliberately no
+    `skills` one (skills come from the agent, not the node), so the publish-time
+    skill pinning finds nothing to pin and does not trip over the node."""
+    registry = PluginRegistry()
+    registry.discover()
+    assert "tamtree.agent_step" in registry.nodes()
+    definition = FlowDefinition.model_validate(_pipeline_definition("ag-1"))
+
+    assert _pinned_agent_ids(definition, registry) == ["ag-1"]
+    assert _pinned_skill_versions(definition, registry) == []

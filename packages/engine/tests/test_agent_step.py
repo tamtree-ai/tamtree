@@ -21,11 +21,20 @@ from tamtree_engine import (
     step_output_key,
 )
 from tamtree_engine.temporal import create_worker
-from tamtree_sdk import ExecutionContext, FlowDefinition, Item, NodeManifest, PluginRegistry
+from tamtree_sdk import (
+    ExecutionContext,
+    FlowDefinition,
+    Item,
+    NodeConfigurationError,
+    NodeManifest,
+    PluginRegistry,
+)
 from tamtree_sdk.events import RunEvent, TokenEvent
 from tamtree_sdk.groups import GROUP_NODES
-from temporalio.client import Client
+from tamtree_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
+from temporalio.client import Client, WorkflowFailureError
 from temporalio.contrib.pydantic import pydantic_data_converter
+from temporalio.exceptions import ActivityError, ApplicationError
 from temporalio.testing import WorkflowEnvironment
 
 PROFILE: dict[str, Any] = {
@@ -82,6 +91,124 @@ class AiEchoNode:
         }
 
 
+class AiAgentReaderNode:
+    """Minimal ai_root node exercising the Agent step's two reads: the
+    published-agent config and the pinned skill versions behind it."""
+
+    manifest: ClassVar[NodeManifest] = _manifest(name="test.ai_agent_reader", kind="ai_root")
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        agent = await ctx.resolve_agent("agent-1")
+        assert agent is not None
+        versions = await ctx.skill_versions(agent["skills"])
+        return {
+            "main": [
+                Item.model_validate(
+                    {
+                        "json": {
+                            "instructions": agent["instructions"],
+                            "skills": [version["content_md"] for version in versions],
+                            "missing": await ctx.resolve_agent("agent-gone"),
+                            "no_ids": await ctx.skill_versions([]),
+                        }
+                    }
+                )
+            ]
+        }
+
+
+class MisconfiguredNode:
+    """A node that declares itself unrunnable as configured. Counts attempts so
+    the test can prove the envelope did not retry it."""
+
+    manifest: ClassVar[NodeManifest] = _manifest(name="test.misconfigured")
+    attempts: ClassVar[int] = 0
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        MisconfiguredNode.attempts += 1
+        raise NodeConfigurationError(
+            "pick a crew for this step — it has nothing to run without one"
+        )
+
+
+class SpyAgentSource:
+    """Records the workspace it was asked for: the engine binds the seam to the
+    run's workspace, so a node can never name another tenant's agent."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str]] = []
+
+    async def resolve_agent(self, workspace_id: str, agent_id: str) -> dict[str, Any] | None:
+        self.calls.append((workspace_id, agent_id))
+        if agent_id != "agent-1":
+            return None
+        return {
+            "instructions": "Summarize the input.",
+            "model_profile": None,
+            "model_tier": None,
+            "persona": "",
+            "policies": [],
+            "allow_general_subagents": False,
+            "memory_mode": "off",
+            "skills": ["skill-v1"],
+            "tools": [],
+        }
+
+
+class SpySkillSource:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, list[str]]] = []
+
+    async def resolve_skills(
+        self, workspace_id: str, skill_version_ids: list[str]
+    ) -> list[dict[str, Any]]:
+        self.calls.append((workspace_id, list(skill_version_ids)))
+        return [
+            {
+                "id": sid,
+                "name": "summarizing",
+                "content_md": f"---\nname: summarizing\n---\nbody of {sid}",
+                "scan_status": "clean",
+            }
+            for sid in skill_version_ids
+        ]
+
+
+class SpyToolRuntime:
+    """Records exactly how the context called §17.6 — the engine owns the
+    workspace, the idempotency-key policy and the binary store, so those are
+    the interesting assertions, not the result."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    async def execute(
+        self,
+        tool: ToolSpec,
+        input: dict[str, Any],
+        *,
+        workspace_id: str,
+        idempotency_key: str | None,
+        limits: ToolLimits,
+        binary_store: BinaryPutter | None = None,
+    ) -> ToolResult:
+        self.calls.append(
+            {
+                "tool": tool,
+                "input": input,
+                "workspace_id": workspace_id,
+                "idempotency_key": idempotency_key,
+                "limits": limits,
+                "binary_store": binary_store,
+            }
+        )
+        return ToolResult(ok=True, output={"echo": input}, error=None, duration_ms=1)
+
+
+def _read_tool(**overrides: Any) -> ToolSpec:
+    return ToolSpec.model_validate({"id": "tool-1", "kind": "native"} | overrides)
+
+
 class FixedResolver:
     async def resolve_profile(
         self, workspace_id: str, name: str | None = None
@@ -134,17 +261,52 @@ AI_FLOW = FlowDefinition.model_validate(
 )
 
 
+AGENT_FLOW = FlowDefinition.model_validate(
+    {
+        "flow_type": "pipeline",
+        "nodes": [
+            {"id": "start", "type": "test.start", "position": (0.0, 0.0)},
+            {"id": "chat", "type": "test.ai_agent_reader", "position": (1.0, 0.0)},
+        ],
+        "connections": [{"from_node": "start", "to_node": "chat"}],
+        "nodes_in_order": ["start", "chat"],
+    }
+)
+
+
+MISCONFIGURED_FLOW = FlowDefinition.model_validate(
+    {
+        "flow_type": "pipeline",
+        "nodes": [
+            {"id": "start", "type": "test.start", "position": (0.0, 0.0)},
+            {"id": "chat", "type": "test.misconfigured", "position": (1.0, 0.0)},
+        ],
+        "connections": [{"from_node": "start", "to_node": "chat"}],
+        "nodes_in_order": ["start", "chat"],
+    }
+)
+
+
 class StaticFlowProvider:
+    def __init__(self, flow: FlowDefinition = AI_FLOW) -> None:
+        self._flow = flow
+
     async def load(self, workspace_id: str, flow_id: str, flow_version: int) -> FlowDefinition:
-        return AI_FLOW
+        return self._flow
 
     async def resolve_published(self, workspace_id: str, flow_id: str) -> Any | None:
         return None  # no nesting in these tests
 
 
-def _runtime() -> tuple[RuntimeContext, InMemoryObjectStore, SpyEvents]:
+def _runtime(
+    flow: FlowDefinition = AI_FLOW,
+    *,
+    agents: Any = None,
+    skills: Any = None,
+    tool_runtime: Any = None,
+) -> tuple[RuntimeContext, InMemoryObjectStore, SpyEvents]:
     registry = PluginRegistry()
-    for impl in (StartNode(), AiEchoNode()):
+    for impl in (StartNode(), AiEchoNode(), AiAgentReaderNode(), MisconfiguredNode()):
         registry.register(GROUP_NODES, impl.manifest.name, impl, plugin="test-plugin")
     store = InMemoryObjectStore()
     events = SpyEvents()
@@ -152,9 +314,12 @@ def _runtime() -> tuple[RuntimeContext, InMemoryObjectStore, SpyEvents]:
         registry=registry,
         settings=EngineSettings(),
         object_store=store,
-        flows=StaticFlowProvider(),
+        flows=StaticFlowProvider(flow),
         events=events,
         models=FixedResolver(),
+        agents=agents,
+        skills=skills,
+        tool_runtime=tool_runtime,
     )
     return ctx, store, events
 
@@ -204,3 +369,180 @@ async def test_agent_step_runs_with_profile_and_streams_tokens(client: Client) -
     assert "".join(token.delta for token in events.tokens) == "hello"
     assert all(token.step_id == "chat" for token in events.tokens)
     assert not any(isinstance(event, TokenEvent) for event in events.lifecycle)
+
+
+async def test_agent_and_skill_seams_are_bound_to_the_runs_workspace(client: Client) -> None:
+    """The Agent step's two reads reach the wired sources through the node
+    context, scoped to the run's workspace — the node names an agent id, never
+    a tenant. A missing agent resolves to None rather than raising, so the node
+    owns the "publish it or pick another" copy."""
+    agents, skills = SpyAgentSource(), SpySkillSource()
+    ctx, store, _ = _runtime(AGENT_FLOW, agents=agents, skills=skills)
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        output: RunOutput = await client.execute_workflow(
+            PipelineWorkflow.run,
+            RUN,
+            id="wf-run-ai-agent-1",
+            task_queue=TQ_DEFAULT,
+        )
+    assert output.status == "succeeded"
+
+    doc = await store.get_json(step_output_key("ws-1", "run-ai-1", "chat"))
+    assert doc is not None
+    assert doc["main"][0]["json"] == {
+        "instructions": "Summarize the input.",
+        "skills": ["---\nname: summarizing\n---\nbody of skill-v1"],
+        "missing": None,
+        "no_ids": [],
+    }
+    assert agents.calls == [("ws-1", "agent-1"), ("ws-1", "agent-gone")]
+    # An empty id list short-circuits in the context — no store round trip.
+    assert skills.calls == [("ws-1", ["skill-v1"])]
+
+
+async def test_agent_seams_fail_loudly_when_the_worker_has_none() -> None:
+    """In-memory/dev boots wire no DB-backed sources. Fail like `ctx.assets`
+    does rather than report the agent as missing — "not configured" and "not
+    published" are different problems with different fixes."""
+    from tamtree_engine.activities.pipeline import _NodeExecutionContext
+
+    ctx, _, _ = _runtime(AGENT_FLOW)
+    exec_ctx = _NodeExecutionContext(
+        run=RUN,
+        node=AGENT_FLOW.nodes[1],
+        inputs={},
+        node_items={},
+        store=ctx.object_store,  # type: ignore[arg-type]
+    )
+    with pytest.raises(RuntimeError, match="agent source is not configured"):
+        await exec_ctx.resolve_agent("agent-1")
+    with pytest.raises(RuntimeError, match="skill source is not configured"):
+        await exec_ctx.skill_versions(["skill-v1"])
+    with pytest.raises(RuntimeError, match="tool runtime is not configured"):
+        await exec_ctx.run_tool(_read_tool(), {})
+
+
+def _tool_context(tool_runtime: Any) -> Any:
+    from tamtree_engine.activities.pipeline import _NodeExecutionContext
+
+    ctx, _, _ = _runtime(AGENT_FLOW, tool_runtime=tool_runtime)
+    return _NodeExecutionContext(
+        run=RUN,
+        node=AGENT_FLOW.nodes[1],
+        inputs={},
+        node_items={},
+        store=ctx.object_store,  # type: ignore[arg-type]
+        tool_runtime=tool_runtime,
+    )
+
+
+async def test_run_tool_executes_a_read_only_spec_through_the_runtime() -> None:
+    """§17.6 for a pipeline step. The engine keeps the choke point, so it — not
+    the node — decides the workspace, the idempotency key and the binary store:
+    the §17.6 contract requires a key only for side-effecting tools, and those
+    never get here, so None is the correct key rather than an omission. The
+    binary store is the context itself, which is how a read tool returning
+    bytes stores refs instead of inline payloads (§6.2)."""
+    runtime = SpyToolRuntime()
+    exec_ctx = _tool_context(runtime)
+
+    result = await exec_ctx.run_tool(_read_tool(), {"query": "kb lookup"})
+
+    assert result.ok is True
+    assert result.output == {"echo": {"query": "kb lookup"}}
+    (call,) = runtime.calls
+    assert call["workspace_id"] == RUN.workspace_id
+    assert call["idempotency_key"] is None
+    assert call["limits"] == ToolLimits()
+    assert call["binary_store"] is exec_ctx
+
+
+async def test_run_tool_refuses_a_side_effecting_spec() -> None:
+    """D2, second line of defence: the node partitions its agent's tools and
+    refuses first, but the context refuses too, so a node that forgets cannot
+    reach the §6.8 approval gate a pipeline step has no seam to park on.
+    Non-retryable — attaching approval to a pipeline step is a config decision,
+    and no number of retries turns it into a different one."""
+    runtime = SpyToolRuntime()
+    exec_ctx = _tool_context(runtime)
+
+    with pytest.raises(ApplicationError, match="needs approval") as caught:
+        await exec_ctx.run_tool(_read_tool(side_effecting=True), {"amount": 120})
+
+    assert caught.value.non_retryable is True
+    assert "use a crew for approval-gated work" in str(caught.value)
+    assert runtime.calls == []  # refused before the runtime is reached
+
+
+async def test_a_misconfigured_node_fails_non_retryably(client: Client) -> None:
+    """The gap Phase 1 and Phase 3 both worked around, now closed. A node
+    raising is normally a transient domain event, so the step envelope surfaces
+    it BENIGN and retryable. `NodeConfigurationError` is the node saying "no
+    attempt count fixes this" — `packages/ai` cannot raise a non-retryable
+    `ApplicationError` itself (§20.2 forbids importing temporalio), so the type
+    is how that intent crosses the layer boundary.
+
+    Asserted through a real workflow, because retryability is a property of the
+    activity failure the workflow sees, not of the exception the node threw: a
+    retryable one would burn the budget and surface as
+    RETRY_STATE_MAXIMUM_ATTEMPTS_REACHED, hiding the message the author needs.
+    """
+    MisconfiguredNode.attempts = 0
+    ctx, _, _ = _runtime(MISCONFIGURED_FLOW)
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        with pytest.raises(WorkflowFailureError) as caught:
+            await client.execute_workflow(
+                PipelineWorkflow.run,
+                RUN,
+                id="wf-run-ai-misconfigured-1",
+                task_queue=TQ_DEFAULT,
+            )
+
+    # The whole point: one attempt, not the retry budget.
+    assert MisconfiguredNode.attempts == 1
+    # And the node's own copy reaches the failure, rather than being buried
+    # under RETRY_STATE_MAXIMUM_ATTEMPTS_REACHED. (WorkflowFailureError wraps
+    # the ActivityError, which wraps the ApplicationError the envelope raised.)
+    activity_error = caught.value.cause
+    assert isinstance(activity_error, ActivityError)
+    application_error = activity_error.cause
+    assert isinstance(application_error, ApplicationError)
+    assert application_error.non_retryable is True
+    assert "pick a crew for this step" in str(application_error)
+    assert application_error.type == "NodeConfigurationError"
+
+
+def test_node_configuration_error_is_a_value_error() -> None:
+    """Subclassing `ValueError` is what let the AI nodes adopt the type without
+    breaking a single `except ValueError` or `pytest.raises(ValueError)`."""
+    assert issubclass(NodeConfigurationError, ValueError)
+
+
+async def test_run_tool_omits_binary_store_for_a_legacy_runtime() -> None:
+    """P14 F2: `binary_store` is additive at load time but not at call time, so
+    a third-party runtime still on the 1.0 signature must not be handed it."""
+
+    class LegacyRuntime:
+        def __init__(self) -> None:
+            self.calls: list[dict[str, Any]] = []
+
+        async def execute(
+            self,
+            tool: ToolSpec,
+            input: dict[str, Any],
+            *,
+            workspace_id: str,
+            idempotency_key: str | None,
+            limits: ToolLimits,
+        ) -> ToolResult:
+            self.calls.append({"tool": tool, "input": input})
+            return ToolResult(ok=True, output={}, error=None, duration_ms=0)
+
+    runtime = LegacyRuntime()
+    exec_ctx = _tool_context(runtime)
+
+    result = await exec_ctx.run_tool(_read_tool(), {"query": "x"})
+
+    assert result.ok is True
+    assert len(runtime.calls) == 1
+    assert await exec_ctx.skill_versions([]) == []  # nothing asked, nothing needed

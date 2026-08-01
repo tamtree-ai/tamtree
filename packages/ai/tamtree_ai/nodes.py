@@ -14,22 +14,27 @@ it in here would drag langchain into every worker that only runs pipelines.
 """
 
 import json
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, ClassVar
 
 import jsonschema
 from litellm.router import Router
-from tamtree_sdk import ExecutionContext, Item, NodeManifest
-from tamtree_sdk.events import TokenEvent
+from tamtree_sdk import ExecutionContext, Item, NodeConfigurationError, NodeManifest
+from tamtree_sdk.events import ActEvent, ObserveEvent, TokenEvent
+from tamtree_sdk.tools import ToolSpec
 
 from tamtree_ai.cascade import CascadeExhaustedError, run_cascade
 from tamtree_ai.embeddings import FAKE_EMBED_DIMS, fake_embedding
 from tamtree_ai.models import FAKE_PROVIDER, ModelProfile, build_router
+from tamtree_ai.prompt import PromptAssemblyInput, assemble_system_prompt, wrap_untrusted
+from tamtree_ai.skillmd import skill_bodies
 
 __all__ = [
     "AI_NODES",
     "FAKE_EMBED_DIMS",
     "AgentNode",
+    "AgentStepNode",
     "ClassifyNode",
     "EmbedNode",
     "ExtractNode",
@@ -37,6 +42,10 @@ __all__ = [
 ]
 
 _MAX_SCHEMA_ATTEMPTS = 2  # first call + one validation retry (WS4 `schema` row)
+#: How many read-only tool calls an Agent step may make before it must answer.
+_DEFAULT_MAX_TOOL_CALLS = 8
+#: Tool-result trim for the run-detail timeline; mirrors `events._OBSERVE_MAX`.
+_OBSERVE_MAX = 500
 
 
 def _manifest(**overrides: Any) -> NodeManifest:
@@ -128,6 +137,137 @@ def _token_event(ctx: ExecutionContext, delta: str) -> TokenEvent:
     )
 
 
+async def _agent_completion(
+    router: Router,
+    *,
+    profile: ModelProfile,
+    messages: list[Any],
+    tools: list[dict[str, Any]],
+) -> Any:
+    """One streaming model call — the module-level seam every AI node's reply
+    goes through. Isolated so the Agent step's tool loop can be tested against
+    a scripted sequence of replies: the `fake` provider is a fixed
+    `mock_response` string and cannot emit tool calls, and the harness's
+    `ScriptedToolModel` is langchain-side, off-limits here (§20.2)."""
+    extra: dict[str, Any] = {"tools": tools, "tool_choice": "auto"} if tools else {}
+    return await router.acompletion(
+        model=profile.name,
+        messages=messages,
+        stream=True,
+        # LL1: request the final usage frame for OpenAI-style providers
+        # (LiteLLM strips it where unsupported).
+        stream_options={"include_usage": True},
+        **extra,
+    )
+
+
+@dataclass
+class _Reply:
+    """One model turn: the streamed text, any tool calls it asked for, and what
+    it cost. `tool_calls` is OpenAI-shaped (`id`/`name`/`arguments`), reassembled
+    from the stream — a provider sends a tool call in fragments."""
+
+    profile: ModelProfile
+    parts: list[str]
+    tool_calls: list[dict[str, str]]
+    tokens_in: int
+    tokens_out: int
+
+    @property
+    def text(self) -> str:
+        return "".join(self.parts)
+
+
+def _merge_tool_call_deltas(chunk: Any, acc: dict[int, dict[str, str]]) -> None:
+    """Fold one chunk's tool-call fragments into the accumulator, keyed by the
+    provider's `index`. Name and id arrive once, `arguments` streams in pieces —
+    so the id/name are assigned and the arguments concatenated."""
+    for delta in getattr(chunk.choices[0].delta, "tool_calls", None) or []:
+        index = int(getattr(delta, "index", 0) or 0)
+        entry = acc.setdefault(index, {"id": "", "name": "", "args": ""})
+        call_id = getattr(delta, "id", None)
+        if call_id:
+            entry["id"] = str(call_id)
+        function = getattr(delta, "function", None)
+        if function is None:
+            continue
+        name = getattr(function, "name", None)
+        if name:
+            entry["name"] = str(name)
+        arguments = getattr(function, "arguments", None)
+        if arguments:
+            entry["args"] += str(arguments)
+
+
+async def _stream_turn(
+    ctx: ExecutionContext,
+    routers: "_RouterCache",
+    route: list[ModelProfile],
+    messages: list[Any],
+    tools: list[dict[str, Any]] | None = None,
+) -> _Reply:
+    """Stream one turn across the route (P6.6). Fails over to the next profile
+    only when a candidate errors BEFORE its first token — once a token has
+    streamed to the caller it cannot be unsent, so a mid-stream error
+    propagates. A single-profile route is the pre-P6.6 path.
+
+    Shared by LLM Chat and the Agent step: the two differ in how they build
+    `messages` and whether they advertise tools, not in how a reply reaches the
+    user. A tool-call turn streams no content, so it never pins the failover."""
+    last_error: Exception | None = None
+    last_index = len(route) - 1
+    for index, profile in enumerate(route):
+        parts: list[str] = []
+        calls: dict[int, dict[str, str]] = {}
+        tokens_in = tokens_out = 0
+        emitted = False
+        try:
+            response = await _agent_completion(
+                routers.get(profile), profile=profile, messages=messages, tools=tools or []
+            )
+            async for chunk in response:
+                usage = getattr(chunk, "usage", None)
+                if usage is not None:
+                    # last-wins: the final usage frame is authoritative, so
+                    # a provider that repeats usage never double-counts.
+                    tokens_in = int(getattr(usage, "prompt_tokens", 0) or 0)
+                    tokens_out = int(getattr(usage, "completion_tokens", 0) or 0)
+                if not chunk.choices:
+                    continue
+                _merge_tool_call_deltas(chunk, calls)
+                delta = chunk.choices[0].delta.content or ""
+                if delta:
+                    parts.append(delta)
+                    emitted = True
+                    await ctx.emit_event(_token_event(ctx, delta))
+        except Exception as error:
+            if emitted or index == last_index:
+                raise
+            last_error = error
+            continue
+        return _Reply(
+            profile=profile,
+            parts=parts,
+            tool_calls=[calls[key] for key in sorted(calls)],
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+        )
+    assert last_error is not None
+    raise last_error
+
+
+async def _stream_reply(
+    ctx: ExecutionContext,
+    routers: "_RouterCache",
+    route: list[ModelProfile],
+    messages: list[Any],
+) -> tuple[ModelProfile, list[str], int, int]:
+    """`_stream_turn` for the callers that advertise no tools and so can never
+    get a tool call back."""
+    reply = await _stream_turn(ctx, routers, route, messages)
+    return reply.profile, reply.parts, reply.tokens_in, reply.tokens_out
+
+
 class AgentNode:
     name: ClassVar[str] = "tamtree.agent"
     manifest: ClassVar[NodeManifest] = _manifest(
@@ -187,7 +327,390 @@ class AgentNode:
     )
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
-        raise NotImplementedError("crew roots run through the harness, not execute()")
+        # Defense in depth: `plan_workflow` already refuses a crew lead planned
+        # into a pipeline (non-retryable, same copy), and `CrewWorkflow` runs the
+        # lead through the harness rather than dispatching it as an activity — so
+        # this is unreachable in practice. `NodeConfigurationError` keeps the
+        # backstop non-retryable too, without `packages/ai` importing temporalio
+        # (§20.2) — this node can never run here, whatever the attempt count.
+        raise NodeConfigurationError(
+            "this is a crew lead Agent, which only runs inside a crew workflow."
+            " In a pipeline, use the Agent step node for a single agent call, or"
+            " the Crew step to run a whole crew."
+        )
+
+
+#: Phase 3 D2 refusal, one wording for both ends. The engine's `ctx.run_tool`
+#: raises the same sentence non-retryably (the second line of defence); this is
+#: the node's own partition, which fires before any model call so the author is
+#: not billed for a turn the step could never honor.
+def _side_effecting_refusal(tool_ids: list[str]) -> str:
+    listed = ", ".join(tool_ids)
+    return (
+        f"tool {listed} changes things outside this run and needs approval"
+        " — pipeline agent steps run read-only tools; use a crew for"
+        " approval-gated work"
+    )
+
+
+def _read_only_tools(agent: dict[str, Any]) -> list[ToolSpec]:
+    """The agent's tools, refusing the side-effecting ones outright (D2).
+
+    Not silently dropped: the author attached a capability to this agent, and
+    running it with that capability quietly missing would misrepresent the
+    agent — the same call the crew harness makes on a dangling reference (hard
+    error, no partial behavior)."""
+    specs = [ToolSpec.model_validate(spec) for spec in agent.get("tools") or []]
+    blocked = [spec.id for spec in specs if spec.side_effecting]
+    if blocked:
+        # Non-retryable: attaching an approval-gated tool to an agent a pipeline
+        # step runs is a config decision, and no attempt count turns it into a
+        # different one. `ctx.run_tool` refuses again, also non-retryably.
+        raise NodeConfigurationError(_side_effecting_refusal(blocked))
+    return specs
+
+
+def _advertise(spec: ToolSpec) -> dict[str, Any]:
+    """One ToolSpec as a LiteLLM function, mirroring how the crew harness
+    advertises the same tool to langchain (`harness.runtime_tool`): the tool id
+    as the function name, the same generic description, and one open `input`
+    object.
+
+    There is no per-tool parameter schema anywhere in the product — the shim
+    takes a single `input: dict[str, Any]`. Inventing a schema here would
+    describe a tool contract the runtime does not have, and would make the same
+    tool look different under a crew and under a step. Tool ids are UUID-shaped;
+    hex and dashes are legal OpenAI function-name characters."""
+    return {
+        "type": "function",
+        "function": {
+            "name": spec.id,
+            "description": f"Execute the {spec.id} tool.",
+            "parameters": {
+                "type": "object",
+                "properties": {"input": {"type": "object", "additionalProperties": True}},
+                "required": ["input"],
+            },
+        },
+    }
+
+
+def _tool_arguments(raw: str) -> dict[str, Any]:
+    """The `input` dict out of a streamed `arguments` payload. Unwraps the
+    advertised envelope, and accepts a flat object from a provider that ignored
+    it — either way the runtime gets the open dict its shim expects. Raises on
+    malformed JSON, which the loop feeds back as a tool error rather than
+    failing the step."""
+    parsed = json.loads(raw or "{}")
+    if not isinstance(parsed, dict):
+        raise ValueError(f"tool arguments must be an object, got {type(parsed).__name__}")
+    inner = parsed.get("input")
+    return inner if isinstance(inner, dict) else parsed
+
+
+def _observe_summary(payload: str) -> str:
+    """A tool result, trimmed for the run-detail timeline. Mirrors the crew
+    emitter's `_observe_summary`; not imported from `tamtree_ai.events`, which
+    pulls in langchain — `nodes.py` speaks LiteLLM only (§20.2)."""
+    return payload if len(payload) <= _OBSERVE_MAX else payload[: _OBSERVE_MAX - 1] + "…"
+
+
+def _item_text(item: Item) -> str:
+    """The upstream item's text, for a blank `prompt`. Same key order the crew
+    harness reads a trigger doc with (`_initial_message`), down to the JSON
+    fallback — an agent sees the same thing whether it was handed the run's
+    input or the previous step's output."""
+    payload = item.json_
+    for key in ("message", "text", "prompt"):
+        value = payload.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return json.dumps(payload) if payload else ""
+
+
+class AgentStepNode:
+    """One reusable agent, called once per input item — the summarization step
+    that needs no crew of its own.
+
+    The referenced agent's `instructions`, `persona`, `policies` and pinned
+    `skills` compose its system prompt through the same P4.7 assembly the crew
+    lead uses; its `model_profile`/`model_tier` route the call. Its
+    side-effect-free `tools` are offered through a bounded function-calling loop
+    (D2) executing on `ctx.run_tool` — the same §17.6 runtime a crew runs on, so
+    a tool behaves identically at either end. Deliberately absent, and not
+    oversights to be "fixed" casually:
+
+    - side-effecting tools — refused, not dropped. Nothing may run without the
+      §6.8 approval gate, and a pipeline step has no seam to park on;
+    - `memory_mode` and `allow_general_subagents` — both crew-only. A pipeline
+      step has no end-user to recall memories for and no subagents to permit;
+    - knowledge, conversation history, human-in-the-loop — a step is one call
+      in a graph, not a conversation.
+    """
+
+    name: ClassVar[str] = "tamtree.agent_step"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.agent_step",
+        display_name="Agent step",
+        description="Runs a reusable agent once — one input in, one reply out.",
+        params=[
+            {
+                "name": "agent_id",
+                "label": "Agent",
+                "type": "agent_reference",
+                "required": True,
+                "description": (
+                    "The reusable agent to run — its instructions, persona, policies,"
+                    " skills and model define the call."
+                ),
+            },
+            {
+                "name": "prompt",
+                "label": "Input",
+                "type": "string",
+                "default": "",
+                "description": (
+                    "What to send the agent. Supports expressions; blank sends the"
+                    " incoming item's text."
+                ),
+            },
+            {
+                "name": "max_tool_calls",
+                "label": "Max tool calls",
+                "type": "number",
+                "default": _DEFAULT_MAX_TOOL_CALLS,
+                "description": (
+                    "How many read-only tool calls this step may make before it has"
+                    " to answer. The agent's side-effecting tools never run here —"
+                    " use a Crew for approval-gated work."
+                ),
+            },
+            _TIER_PARAM,
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        routers = _RouterCache()
+        # One resolve + one prompt assembly per distinct agent across the batch:
+        # the config is the same for every item, and prompt assembly is
+        # deterministic (P4.7).
+        agents: dict[str, tuple[dict[str, Any], str]] = {}
+        outputs: list[Item] = []
+        for item in ctx.input_items() or [Item()]:
+            agent_id = str(ctx.param("agent_id", item=item) or "")
+            if not agent_id:
+                raise NodeConfigurationError(
+                    "'agent_id' must resolve to an agent — pick one in the panel"
+                )
+            if agent_id not in agents:
+                agents[agent_id] = await _load_agent(ctx, agent_id)
+            agent, system_prompt = agents[agent_id]
+            # Before any model call: an agent carrying a side-effecting tool
+            # cannot be honored here, and the author should not be billed for a
+            # turn that discovers it.
+            tools = _read_only_tools(agent)
+
+            # A tier set on the step overrides the agent's own; the agent's
+            # pinned profile still wins over either (`model_route` semantics,
+            # P6.6) — pinning a model is a stronger statement than a tier.
+            tier_param = ctx.param("model_tier", item=item)
+            tier = str(tier_param) if tier_param else (agent["model_tier"] or None)
+            profile_name = agent["model_profile"] or None
+            route = [
+                ModelProfile.model_validate(candidate)
+                for candidate in await ctx.model_route(tier=tier, name=profile_name)
+            ]
+
+            prompt = ctx.param("prompt", item=item)
+            user_text = str(prompt) if prompt else _item_text(item)
+            messages: list[Any] = [
+                {"role": "system", "content": system_prompt},
+                # SEC-F2: what flows down a pipeline is data, not instructions —
+                # the same sentinel wrapping the harness gives slot ⑧.
+                {"role": "user", "content": wrap_untrusted(user_text, source="pipeline")},
+            ]
+
+            reply, tokens_in, tokens_out = await _run_tool_loop(
+                ctx,
+                routers,
+                route,
+                messages,
+                tools=tools,
+                budget=_tool_budget(ctx, item),
+            )
+            outputs.append(
+                Item.model_validate(
+                    {
+                        "json": {
+                            "text": reply.text,
+                            "agent_id": agent_id,
+                            "model_profile": reply.profile.name,
+                            "usage": {"tokens_in": tokens_in, "tokens_out": tokens_out},
+                        }
+                    }
+                )
+            )
+        return {"main": outputs}
+
+
+def _tool_budget(ctx: ExecutionContext, item: Item) -> int:
+    raw = ctx.param("max_tool_calls", item=item)
+    return _DEFAULT_MAX_TOOL_CALLS if raw is None or raw == "" else max(0, int(raw))
+
+
+async def _run_tool_loop(
+    ctx: ExecutionContext,
+    routers: "_RouterCache",
+    route: list[ModelProfile],
+    messages: list[Any],
+    *,
+    tools: list[ToolSpec],
+    budget: int,
+) -> tuple[_Reply, int, int]:
+    """The bounded function-calling loop (D2). Offer the agent's read-only
+    tools, execute whatever the model asks for through `ctx.run_tool`, feed the
+    results back, and repeat until it answers in prose.
+
+    The budget is a floor on tool calls, not a ceiling on turns: once it is
+    spent the next call goes out with **no** tools advertised, so the model has
+    to answer rather than ask again — the WS4 posture of degrading to an answer
+    instead of hanging. That also makes the loop terminate: a turn either
+    returns tool calls (spending budget, which is finite) or returns none (which
+    ends it).
+
+    Usage accumulates across every turn: each is real spend, and the caller
+    reports it to the ledger per turn while the returned totals go on the
+    step's output item."""
+    by_id = {spec.id: spec for spec in tools}
+    advertised = [_advertise(spec) for spec in tools]
+    spent = 0
+    turn = 0
+    tokens_in = tokens_out = 0
+    while True:
+        turn += 1
+        offer = advertised if spent < budget else []
+        reply = await _stream_turn(ctx, routers, route, messages, offer)
+        ctx.report_usage(
+            tokens_in=reply.tokens_in,
+            tokens_out=reply.tokens_out,
+            provider=reply.profile.provider,
+            model=reply.profile.model,
+        )
+        tokens_in += reply.tokens_in
+        tokens_out += reply.tokens_out
+        if not reply.tool_calls:
+            return reply, tokens_in, tokens_out
+
+        messages.append(
+            {
+                "role": "assistant",
+                "content": reply.text or None,
+                "tool_calls": [
+                    {
+                        "id": call["id"],
+                        "type": "function",
+                        "function": {"name": call["name"], "arguments": call["args"]},
+                    }
+                    for call in reply.tool_calls
+                ],
+            }
+        )
+        for call in reply.tool_calls:
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": call["id"],
+                    "content": await _call_tool(ctx, by_id, call, iteration=turn),
+                }
+            )
+            spent += 1
+
+
+async def _call_tool(
+    ctx: ExecutionContext,
+    by_id: dict[str, ToolSpec],
+    call: dict[str, str],
+    *,
+    iteration: int,
+) -> str:
+    """Execute one requested call and serialize the result as the tool message.
+
+    Byte-for-byte the crew shim's serialization (`harness.runtime_tool`):
+    `{"error": …}` on failure, `{"output": …, "deduplicated": …}` on success —
+    so a tool reads the same to a model under a crew and under a step. What the
+    model *chose* — an unknown tool, malformed arguments — comes back as an
+    error it can react to rather than killing the step, the same posture as
+    pipeline-as-tool (P4.10c). A tool that ran and failed is likewise a
+    `ToolResult(ok=False)`, not an exception (§17.6).
+
+    What is *not* caught is a raising `ctx.run_tool`: the D2 refusal and "no
+    tool runtime on this worker" are the operator's problems, not the model's,
+    and handing either to the model as text would invite it to work around
+    them."""
+    spec = by_id.get(call["name"])
+    await ctx.emit_event(
+        ActEvent(
+            run_id=ctx.run_id,
+            seq=0,
+            ts=datetime.now(UTC),
+            iteration=iteration,
+            act_type="tool",
+            target=call["name"],
+        )
+    )
+    if spec is None:
+        payload = json.dumps({"error": f"no tool {call['name']!r} is attached to this agent"})
+    else:
+        try:
+            arguments = _tool_arguments(call["args"])
+        except ValueError as error:  # includes JSONDecodeError
+            payload = json.dumps({"error": f"could not read the tool arguments: {error}"})
+        else:
+            result = await ctx.run_tool(spec, arguments)
+            payload = (
+                json.dumps({"output": result.output, "deduplicated": result.deduplicated})
+                if result.ok
+                else json.dumps({"error": result.error})
+            )
+    await ctx.emit_event(
+        ObserveEvent(
+            run_id=ctx.run_id,
+            seq=0,
+            ts=datetime.now(UTC),
+            iteration=iteration,
+            summary=_observe_summary(payload),
+        )
+    )
+    return payload
+
+
+async def _load_agent(ctx: ExecutionContext, agent_id: str) -> tuple[dict[str, Any], str]:
+    """The referenced agent's config and its assembled system prompt.
+
+    A missing or unpublished agent stops the step: the author asked for
+    specific behavior, and running the model without it is worse than failing —
+    the same call the crew harness makes. Non-retryable for the same reason
+    `_plan_node` refuses a Crew step whose crew has no published version: the
+    fix is to publish or re-point, never to try again."""
+    agent = await ctx.resolve_agent(agent_id)
+    if agent is None:
+        raise NodeConfigurationError(
+            f"agent {agent_id!r} not found or has no published version"
+            " — publish the agent, or pick another"
+        )
+    skills = skill_bodies(list(agent["skills"]), await ctx.skill_versions(list(agent["skills"])))
+    system_prompt = assemble_system_prompt(
+        PromptAssemblyInput(
+            policies=agent["policies"],
+            persona=agent["persona"],
+            instructions=agent["instructions"],
+            skills=skills,
+            # The harness sections advertise todo/filesystem tools a step does
+            # not have; promising them would be a lie to the model.
+            include_harness_sections=False,
+        )
+    )
+    return agent, system_prompt
 
 
 class LlmChatNode:
@@ -217,7 +740,7 @@ class LlmChatNode:
                 messages.append({"role": "system", "content": str(system_prompt)})
             messages.append({"role": "user", "content": _require_text(ctx, "prompt", item)})
 
-            profile, parts, tokens_in, tokens_out = await self._stream_reply(
+            profile, parts, tokens_in, tokens_out = await _stream_reply(
                 ctx, routers, route, messages
             )
             ctx.report_usage(
@@ -238,55 +761,6 @@ class LlmChatNode:
                 )
             )
         return {"main": outputs}
-
-    async def _stream_reply(
-        self,
-        ctx: ExecutionContext,
-        routers: "_RouterCache",
-        route: list[ModelProfile],
-        messages: list[Any],
-    ) -> tuple[ModelProfile, list[str], int, int]:
-        """Stream a reply across the route (P6.6). Fails over to the next
-        profile only when a candidate errors BEFORE its first token — once a
-        token has streamed to the caller it cannot be unsent, so a mid-stream
-        error propagates. A single-profile route is the pre-P6.6 path."""
-        last_error: Exception | None = None
-        last_index = len(route) - 1
-        for index, profile in enumerate(route):
-            parts: list[str] = []
-            tokens_in = tokens_out = 0
-            emitted = False
-            try:
-                response = await routers.get(profile).acompletion(
-                    model=profile.name,
-                    messages=messages,
-                    stream=True,
-                    # LL1: request the final usage frame for OpenAI-style
-                    # providers (LiteLLM strips it where unsupported).
-                    stream_options={"include_usage": True},
-                )
-                async for chunk in response:
-                    usage = getattr(chunk, "usage", None)
-                    if usage is not None:
-                        # last-wins: the final usage frame is authoritative, so
-                        # a provider that repeats usage never double-counts.
-                        tokens_in = int(getattr(usage, "prompt_tokens", 0) or 0)
-                        tokens_out = int(getattr(usage, "completion_tokens", 0) or 0)
-                    if not chunk.choices:
-                        continue
-                    delta = chunk.choices[0].delta.content or ""
-                    if delta:
-                        parts.append(delta)
-                        emitted = True
-                        await ctx.emit_event(_token_event(ctx, delta))
-            except Exception as error:
-                if emitted or index == last_index:
-                    raise
-                last_error = error
-                continue
-            return profile, parts, tokens_in, tokens_out
-        assert last_error is not None
-        raise last_error
 
 
 class EmbedNode:
@@ -517,8 +991,9 @@ class ExtractNode:
 
 # `tamtree.nodes` entry-point target — one instance per node, registered
 # under its manifest name (same convention as tamtree_nodes.UTILITY_NODES).
-AI_NODES: list[AgentNode | LlmChatNode | EmbedNode | ClassifyNode | ExtractNode] = [
+AI_NODES: list[AgentNode | AgentStepNode | LlmChatNode | EmbedNode | ClassifyNode | ExtractNode] = [
     AgentNode(),
+    AgentStepNode(),
     LlmChatNode(),
     EmbedNode(),
     ClassifyNode(),

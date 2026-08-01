@@ -22,6 +22,7 @@ from tamtree_sdk import (
     BinaryRef,
     FlowDefinition,
     Item,
+    NodeConfigurationError,
     NodeInstance,
     NodeManifest,
 )
@@ -41,13 +42,25 @@ from tamtree_sdk.http_client import (
 )
 from tamtree_sdk.ids import uuid7
 from tamtree_sdk.pricing import step_cost_usd
+from tamtree_sdk.tools import (
+    ToolLimits,
+    ToolResult,
+    ToolRuntime,
+    ToolSpec,
+    accepts_binary_store,
+)
 from temporalio import activity
 from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 
 from tamtree_engine.activities.guardrails import StepGuard, build_step_guard
 from tamtree_engine.assets import DbAssetStore
 from tamtree_engine.expressions import ExpressionScope, resolve
-from tamtree_engine.graph import ExecutionPlan, data_edges, partial_run_nodes
+from tamtree_engine.graph import (
+    DEFAULT_CREW_LEAD_TYPES,
+    ExecutionPlan,
+    data_edges,
+    partial_run_nodes,
+)
 from tamtree_engine.models import (
     BinaryGcInput,
     BinaryGcResult,
@@ -82,10 +95,12 @@ from tamtree_engine.models import (
 from tamtree_engine.polling import PER_ITEM_RUN_CAP, FeedTooLargeError, diff_poll_items
 from tamtree_engine.runtime import TQ_DEFAULT, RuntimeContext
 from tamtree_engine.stores import (
+    AgentSource,
     DeclarativeNodeGate,
     FlowProvider,
     ModelResolver,
     ObjectStore,
+    SkillSource,
     WorkspaceObjectStore,
     draft_definition_key,
     gc_orphan_binaries,
@@ -586,6 +601,21 @@ class PipelineActivities:
         and its §6.11 queue here, so the workflow starts the child
         `CrewWorkflow` from history alone — no further activity round-trip."""
         role = _node_role(node, manifest)
+        # A crew lead only runs through the harness (`CrewWorkflow`), never as a
+        # pipeline activity — dispatching one here dies in `AgentNode.execute`
+        # with a generic error the step envelope treats as retryable, burning the
+        # whole budget on a defect that can never succeed. Refuse at plan time
+        # (the first activity of the run): one attempt, one plain-language error,
+        # zero step records. Keyed on node *type* (the crew-lead policy), not on
+        # `kind == "ai_root"` — LLM Chat/Classify/Extract/Embed and the Agent step
+        # are all `ai_root` and stay legal in a pipeline.
+        if role == "agent" and node.type in DEFAULT_CREW_LEAD_TYPES:
+            raise ApplicationError(
+                f"step {node.id!r} is a crew lead Agent, which only runs inside a crew"
+                " workflow. In a pipeline, use the Agent step node for a single agent"
+                " call, or the Crew step to run a whole crew.",
+                non_retryable=True,
+            )
         crew_flow_id = crew_flow_version = crew_task_queue = None
         subflow_flow_id = subflow_flow_version = subflow_task_queue = None
         if role == "crew":
@@ -715,6 +745,14 @@ class PipelineActivities:
             node_items=node_items,
             store=ws_store,
             models=self._ctx.models,
+            # The Agent step's reads (`ctx.resolve_agent` / `ctx.skill_versions`):
+            # the same published-agent and pinned-skill sources the crew harness
+            # runs on, bound below to this run's workspace.
+            agents=self._ctx.agents,
+            skills=self._ctx.skills,
+            # §17.6 `ctx.run_tool`: the Agent step's read-only tool loop runs on
+            # the same runtime the crew harness does.
+            tool_runtime=self._ctx.tool_runtime,
             publish=self._run_publisher(inp.run),
             credential_provider=self._credential_provider(),
             # P14 Phase 1: the workspace Asset Library seam (`ctx.assets`).
@@ -811,6 +849,14 @@ class PipelineActivities:
                 str(error),
                 type=type(error).__name__,
                 category=ApplicationErrorCategory.BENIGN,
+                # …with one exception: a node that says it is *misconfigured*
+                # can never succeed on attempt two, so retrying only delays the
+                # failure and buries its message under
+                # RETRY_STATE_MAXIMUM_ATTEMPTS_REACHED — the original
+                # crew-lead-in-a-pipeline bug this plan opened with. `packages/ai`
+                # may not import temporalio (§20.2), so `NodeConfigurationError`
+                # is how a node carries that intent across the layer boundary.
+                non_retryable=isinstance(error, NodeConfigurationError),
             ) from error
         finally:
             await exec_ctx.aclose()
@@ -1537,6 +1583,9 @@ class _NodeExecutionContext:
         node_items: dict[str, list[Item]],
         store: ObjectStore,
         models: ModelResolver | None = None,
+        agents: AgentSource | None = None,
+        skills: SkillSource | None = None,
+        tool_runtime: ToolRuntime | None = None,
         publish: Callable[["RunEvent"], Awaitable[None]] | None = None,
         credential_provider: CredentialProvider | None = None,
         assets: AssetStore | None = None,
@@ -1555,6 +1604,9 @@ class _NodeExecutionContext:
         self._node_items = node_items
         self._store = store
         self._models = models
+        self._agents = agents
+        self._skills = skills
+        self._tool_runtime = tool_runtime
         self._publish = publish
         self._credential_provider = credential_provider
         self._assets = assets
@@ -1692,3 +1744,60 @@ class _NodeExecutionContext:
             what = f"model profile {name!r}" if name else "a default model profile"
             raise KeyError(f"workspace has no {what}")
         return profiles
+
+    async def resolve_agent(self, agent_id: str) -> dict[str, Any] | None:
+        """The Agent step's published-agent read. Bound to this run's
+        workspace, so a node can never name another tenant's agent. Unavailable
+        on workers booted without a DB handle (in-memory/dev) — fail loudly
+        there, like `ctx.assets`, rather than pretend the agent is missing."""
+        if self._agents is None:
+            raise RuntimeError("agent source is not configured on this worker")
+        return await self._agents.resolve_agent(self.workspace_id, agent_id)
+
+    async def skill_versions(self, skill_version_ids: list[str]) -> list[dict[str, Any]]:
+        """P4.8 slot ④: the pinned skill versions, workspace-bound like
+        `resolve_agent`. Rows come back as stored — matching ids to rows,
+        gating on `scan_status` and parsing the SKILL.md body are the caller's,
+        because that format lives in the AI layer."""
+        if not skill_version_ids:
+            return []
+        if self._skills is None:
+            raise RuntimeError("skill source is not configured on this worker")
+        return await self._skills.resolve_skills(self.workspace_id, list(skill_version_ids))
+
+    async def run_tool(self, tool: ToolSpec, input: dict[str, Any]) -> ToolResult:
+        """§17.6 tool execution for a node, through the same `ToolRuntime` the
+        crew harness's shim runs on — so a tool behaves identically under a
+        crew and under a pipeline Agent step.
+
+        The engine keeps the choke point rather than handing the node the raw
+        runtime: workspace scoping, this run's binary store (§6.2 — a read tool
+        that returns bytes stores refs, never inline payloads) and the
+        idempotency-key policy are decided once, here.
+
+        D2: a side-effecting tool is refused outright. A pipeline step has no
+        §6.8 parking seam, so approval could never be sought — and the §17.6
+        contract only requires an idempotency key for side-effecting tools,
+        which is why passing None below is correct rather than a shortcut. The
+        node partitions its agent's tools and refuses first; this is the second
+        line of defence, and the one that holds if a node forgets."""
+        if tool.side_effecting:
+            raise ApplicationError(
+                f"tool {tool.id} changes things outside this run and needs approval"
+                " — pipeline agent steps run read-only tools; use a crew for"
+                " approval-gated work",
+                non_retryable=True,
+            )
+        if self._tool_runtime is None:
+            raise RuntimeError("tool runtime is not configured on this worker")
+        # P14 F2: `binary_store` is additive at load time but not at call time —
+        # a third-party runtime still on the 1.0 signature would TypeError on it.
+        extra = {"binary_store": self} if accepts_binary_store(type(self._tool_runtime)) else {}
+        return await self._tool_runtime.execute(
+            tool,
+            input,
+            workspace_id=self.workspace_id,
+            idempotency_key=None,
+            limits=ToolLimits(),
+            **extra,
+        )

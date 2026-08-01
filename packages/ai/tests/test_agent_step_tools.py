@@ -1,0 +1,368 @@
+"""Phase 3: the Agent step's bounded read-only tool loop (D2).
+
+Scripting note. The `fake` provider is LiteLLM `mock_response` with a fixed
+string — it cannot emit tool calls — and `ScriptedToolModel` is langchain-side,
+off-limits to `nodes.py` (§20.2). So the loop's single model call is a
+module-level seam, `nodes._agent_completion`, and these tests script a sequence
+of streamed replies through it. One test keeps the real Router in the picture
+for the tools-attached-but-unused path.
+"""
+
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from tamtree_ai import nodes as ai_nodes
+from tamtree_ai.nodes import AgentStepNode
+from tamtree_sdk import Item
+from tamtree_sdk.events import ActEvent, ObserveEvent
+from tamtree_sdk.testing import FakeExecutionContext
+from tamtree_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
+
+READ_TOOL = {"id": "tool-read", "kind": "native", "side_effecting": False}
+WRITE_TOOL = {"id": "tool-write", "kind": "native", "side_effecting": True}
+
+
+def _fake_profile(name: str = "fake default") -> dict[str, Any]:
+    return {
+        "id": "11111111-1111-1111-1111-111111111111",
+        "name": name,
+        "provider": "fake",
+        "model": "fakemodel",
+        "params": {},
+        "api_key": None,
+        "is_default": True,
+    }
+
+
+def _agent(**overrides: Any) -> dict[str, Any]:
+    return {
+        "instructions": "Answer using your tools.",
+        "model_profile": None,
+        "model_tier": None,
+        "persona": "",
+        "policies": [],
+        "allow_general_subagents": False,
+        "memory_mode": "off",
+        "skills": [],
+        "tools": [],
+    } | overrides
+
+
+class RecordingToolRuntime:
+    """A §17.6 runtime that records what it was asked to run. `results` scripts
+    the replies in order; the default is one successful read."""
+
+    def __init__(self, results: list[ToolResult] | None = None) -> None:
+        self.calls: list[tuple[ToolSpec, dict[str, Any]]] = []
+        self._results = list(results or [])
+
+    async def execute(
+        self,
+        tool: ToolSpec,
+        input: dict[str, Any],
+        *,
+        workspace_id: str,
+        idempotency_key: str | None,
+        limits: ToolLimits,
+        binary_store: BinaryPutter | None = None,
+    ) -> ToolResult:
+        self.calls.append((tool, input))
+        if self._results:
+            return self._results.pop(0)
+        return ToolResult(ok=True, output={"rows": 2}, error=None, duration_ms=1)
+
+
+def _content(text: str, *, tokens_in: int = 5, tokens_out: int = 1) -> Any:
+    return SimpleNamespace(
+        choices=[SimpleNamespace(delta=SimpleNamespace(content=text, tool_calls=None))],
+        usage=SimpleNamespace(prompt_tokens=tokens_in, completion_tokens=tokens_out),
+    )
+
+
+def _call_fragment(*, index: int = 0, call_id: str = "", name: str = "", args: str = "") -> Any:
+    """One streamed tool-call fragment — a provider sends id/name once and the
+    arguments in pieces, which is exactly what the accumulator must survive."""
+    return SimpleNamespace(
+        choices=[
+            SimpleNamespace(
+                delta=SimpleNamespace(
+                    content=None,
+                    tool_calls=[
+                        SimpleNamespace(
+                            index=index,
+                            id=call_id or None,
+                            function=SimpleNamespace(name=name or None, arguments=args or None),
+                        )
+                    ],
+                )
+            )
+        ],
+        usage=SimpleNamespace(prompt_tokens=9, completion_tokens=3),
+    )
+
+
+class Script:
+    """Replaces `_agent_completion`, replaying one prepared turn per call and
+    recording the `tools` each was offered."""
+
+    def __init__(self, turns: list[list[Any]]) -> None:
+        self._turns = list(turns)
+        self.offered: list[list[dict[str, Any]]] = []
+        self.messages: list[list[Any]] = []
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> "Script":
+        async def _completion(
+            router: Any, *, profile: Any, messages: list[Any], tools: list[dict[str, Any]]
+        ) -> Any:
+            self.offered.append(tools)
+            self.messages.append([dict(message) for message in messages])
+            chunks = self._turns.pop(0)
+
+            async def stream() -> Any:
+                for chunk in chunks:
+                    yield chunk
+
+            return stream()
+
+        monkeypatch.setattr(ai_nodes, "_agent_completion", _completion)
+        return self
+
+
+def _ctx(
+    *,
+    tools: list[dict[str, Any]] | None = None,
+    tool_runtime: Any = None,
+    params: dict[str, Any] | None = None,
+) -> FakeExecutionContext:
+    profile = _fake_profile()
+    return FakeExecutionContext(
+        params={"agent_id": "a1", "prompt": "What is in the knowledge base?", **(params or {})},
+        inputs={"main": [Item()]},
+        model_profiles={profile["name"]: profile},
+        agents={"a1": _agent(tools=tools or [])},
+        tool_runtime=tool_runtime,
+    )
+
+
+async def test_advertised_function_mirrors_the_crew_shim() -> None:
+    """There is no per-tool parameter schema anywhere in the product: the crew
+    shim advertises `name=spec.id` and one open `input` dict. Inventing one here
+    would make the same tool look different under a crew and under a step."""
+    advertised = ai_nodes._advertise(ToolSpec.model_validate(READ_TOOL))
+    assert advertised == {
+        "type": "function",
+        "function": {
+            "name": "tool-read",
+            "description": "Execute the tool-read tool.",
+            "parameters": {
+                "type": "object",
+                "properties": {"input": {"type": "object", "additionalProperties": True}},
+                "required": ["input"],
+            },
+        },
+    }
+
+
+async def test_tool_call_executes_and_its_result_reaches_the_next_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The whole loop: the model asks, the tool runs through §17.6, the result
+    is fed back as the shim serializes it, and the model answers with it."""
+    script = Script(
+        [
+            [
+                _call_fragment(call_id="c1", name="tool-read", args='{"input": {"q": '),
+                _call_fragment(args='"invoices"}}'),
+            ],
+            [_content("There are 2 rows.")],
+        ]
+    ).install(monkeypatch)
+    runtime = RecordingToolRuntime()
+    ctx = _ctx(tools=[READ_TOOL], tool_runtime=runtime)
+
+    outputs = await AgentStepNode().execute(ctx)
+
+    # The reassembled arguments were unwrapped out of the advertised envelope.
+    assert runtime.calls == [(ToolSpec.model_validate(READ_TOOL), {"q": "invoices"})]
+    # Turn 2 saw the assistant's tool call and the tool's reply, serialized
+    # exactly as `harness.runtime_tool` serializes it.
+    assistant, tool_message = script.messages[1][2:]
+    assert assistant["tool_calls"][0]["function"] == {
+        "name": "tool-read",
+        "arguments": '{"input": {"q": "invoices"}}',
+    }
+    assert tool_message == {
+        "role": "tool",
+        "tool_call_id": "c1",
+        "content": '{"output": {"rows": 2}, "deduplicated": false}',
+    }
+
+    [item] = outputs["main"]
+    assert item.json_["text"] == "There are 2 rows."
+    # Every turn is real spend: both reach the ledger, and the output carries
+    # the total rather than the last turn's.
+    assert ctx.usage == [
+        {"tokens_in": 9, "tokens_out": 3, "provider": "fake", "model": "fakemodel"},
+        {"tokens_in": 5, "tokens_out": 1, "provider": "fake", "model": "fakemodel"},
+    ]
+    assert item.json_["usage"] == {"tokens_in": 14, "tokens_out": 4}
+
+
+async def test_tool_activity_is_observable_on_the_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A step's tool activity shows on the run detail like a crew turn does."""
+    Script(
+        [
+            [_call_fragment(call_id="c1", name="tool-read", args='{"input": {}}')],
+            [_content("done")],
+        ]
+    ).install(monkeypatch)
+    ctx = _ctx(tools=[READ_TOOL], tool_runtime=RecordingToolRuntime())
+
+    await AgentStepNode().execute(ctx)
+
+    [act] = [event for event in ctx.events if isinstance(event, ActEvent)]
+    [observe] = [event for event in ctx.events if isinstance(event, ObserveEvent)]
+    assert (act.act_type, act.target, act.iteration) == ("tool", "tool-read", 1)
+    assert observe.summary == '{"output": {"rows": 2}, "deduplicated": false}'
+
+
+async def test_budget_exhaustion_forces_a_tool_less_final_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The budget is a floor on tool calls, not a ceiling on turns: once spent,
+    the next call goes out with no tools, so the model must answer instead of
+    asking again (WS4's degrade-to-an-answer, never hang)."""
+    script = Script(
+        [
+            [_call_fragment(call_id="c1", name="tool-read", args='{"input": {}}')],
+            [_content("answering without another lookup")],
+        ]
+    ).install(monkeypatch)
+    ctx = _ctx(tools=[READ_TOOL], tool_runtime=RecordingToolRuntime(), params={"max_tool_calls": 1})
+
+    outputs = await AgentStepNode().execute(ctx)
+
+    assert [len(offer) for offer in script.offered] == [1, 0]
+    assert outputs["main"][0].json_["text"] == "answering without another lookup"
+
+
+async def test_a_side_effecting_tool_fails_the_step_before_any_model_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D2. Refused, not silently dropped: the author attached a capability, and
+    running without it would misrepresent the agent. Before the first call, so
+    the failure costs no tokens."""
+    script = Script([[_content("never reached")]]).install(monkeypatch)
+    runtime = RecordingToolRuntime()
+    ctx = _ctx(tools=[READ_TOOL, WRITE_TOOL], tool_runtime=runtime)
+
+    with pytest.raises(ValueError) as caught:
+        await AgentStepNode().execute(ctx)
+
+    assert "tool tool-write changes things outside this run and needs approval" in str(caught.value)
+    assert "use a crew for approval-gated work" in str(caught.value)
+    assert script.offered == []  # no model call
+    assert runtime.calls == []
+    assert ctx.usage == []
+
+
+async def test_a_failing_tool_is_fed_back_as_an_error_the_model_can_react_to(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """§17.6 reports a tool that ran and failed as `ok=False`, not an exception.
+    The model is better placed than the engine to recover, so the step lives."""
+    script = Script(
+        [
+            [_call_fragment(call_id="c1", name="tool-read", args='{"input": {}}')],
+            [_content("I could not look that up.")],
+        ]
+    ).install(monkeypatch)
+    runtime = RecordingToolRuntime(
+        [ToolResult(ok=False, output=None, error="upstream timed out", duration_ms=3)]
+    )
+    ctx = _ctx(tools=[READ_TOOL], tool_runtime=runtime)
+
+    outputs = await AgentStepNode().execute(ctx)
+
+    assert script.messages[1][3]["content"] == '{"error": "upstream timed out"}'
+    assert outputs["main"][0].json_["text"] == "I could not look that up."
+
+
+async def test_a_tool_the_model_invented_is_an_error_not_a_crash(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    script = Script(
+        [
+            [_call_fragment(call_id="c1", name="tool-imaginary", args='{"input": {}}')],
+            [_content("sorry")],
+        ]
+    ).install(monkeypatch)
+    runtime = RecordingToolRuntime()
+    ctx = _ctx(tools=[READ_TOOL], tool_runtime=runtime)
+
+    await AgentStepNode().execute(ctx)
+
+    assert "no tool 'tool-imaginary' is attached" in script.messages[1][3]["content"]
+    assert runtime.calls == []
+
+
+async def test_malformed_tool_arguments_are_an_error_not_a_crash(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    script = Script(
+        [
+            [_call_fragment(call_id="c1", name="tool-read", args="{not json")],
+            [_content("sorry")],
+        ]
+    ).install(monkeypatch)
+    runtime = RecordingToolRuntime()
+    ctx = _ctx(tools=[READ_TOOL], tool_runtime=runtime)
+
+    await AgentStepNode().execute(ctx)
+
+    assert "could not read the tool arguments" in script.messages[1][3]["content"]
+    assert runtime.calls == []
+
+
+async def test_flat_arguments_are_accepted_when_a_provider_ignores_the_envelope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The advertised schema wraps the payload in `input`, but a provider that
+    sends it flat still gets through to the runtime's open dict."""
+    Script(
+        [
+            [_call_fragment(call_id="c1", name="tool-read", args='{"q": "invoices"}')],
+            [_content("ok")],
+        ]
+    ).install(monkeypatch)
+    runtime = RecordingToolRuntime()
+    ctx = _ctx(tools=[READ_TOOL], tool_runtime=runtime)
+
+    await AgentStepNode().execute(ctx)
+
+    assert runtime.calls[0][1] == {"q": "invoices"}
+
+
+async def test_tools_attached_but_unused_exits_on_the_first_turn() -> None:
+    """The real Router with the fake provider's `mock_response` — no seam
+    scripting. The model answers directly, so the loop never runs a tool."""
+    runtime = RecordingToolRuntime()
+    ctx = _ctx(tools=[READ_TOOL], tool_runtime=runtime)
+
+    outputs = await AgentStepNode().execute(ctx)
+
+    assert outputs["main"][0].json_["text"] == "FakeModel reply"
+    assert runtime.calls == []
+
+
+async def test_an_agent_with_no_tools_advertises_none() -> None:
+    """The Phase 2 path is unchanged: no tools attached, no `tools` on the
+    call, and a worker with no tool runtime wired still runs the step."""
+    ctx = _ctx(tools=[], tool_runtime=None)
+
+    outputs = await AgentStepNode().execute(ctx)
+
+    assert outputs["main"][0].json_["text"] == "FakeModel reply"

@@ -49,6 +49,7 @@ if TYPE_CHECKING:
     )
 
 __all__ = [
+    "AgentSource",
     "CodePackageGateway",
     "EvalGateway",
     "EventPublisher",
@@ -67,6 +68,7 @@ __all__ = [
     "RunStore",
     "SegmentRunner",
     "SkillScanGateway",
+    "SkillSource",
     "TraceStore",
     "WorkspaceObjectStore",
     "draft_definition_key",
@@ -490,6 +492,32 @@ class SegmentRunner(Protocol):
         `PrivacyEraseWorkflow` rather than touching the checkpointer from the
         API. Idempotent — erasing an already-empty thread is a no-op."""
         ...
+
+
+@runtime_checkable
+class AgentSource(Protocol):
+    """Where an `ai_root` node gets a reusable agent's published config
+    (P-AGENTS). Structurally the same seam `packages/ai` already declares for
+    the crew harness — restated here so the engine can hold it without
+    importing the AI layer (§20.2 rule 4), and so it speaks plain dicts:
+    `instructions`, `model_profile`, `model_tier`, `persona`, `policies`,
+    `skills` (skill_version_ids), `tools` (ToolSpec dicts), plus the crew-only
+    `allow_general_subagents`/`memory_mode`. None ⇒ the agent is gone or has no
+    published version."""
+
+    async def resolve_agent(self, workspace_id: str, agent_id: str) -> dict[str, Any] | None: ...
+
+
+@runtime_checkable
+class SkillSource(Protocol):
+    """Resolves pinned `skill_version_id`s to their stored versions (P4.8) —
+    each `{"id", "name", "content_md", "scan_status"}`. The engine passes the
+    rows straight through to the node: SKILL.md is the AI layer's format, and
+    `scan_status` is the AI layer's gate."""
+
+    async def resolve_skills(
+        self, workspace_id: str, skill_version_ids: list[str]
+    ) -> list[dict[str, Any]]: ...
 
 
 @runtime_checkable

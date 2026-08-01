@@ -120,7 +120,7 @@ describe('AgentHeaderActions (task 3.3)', () => {
     await screen.findByText('Agents list');
   });
 
-  it('delete: non-zero usage lists the crews and gates the confirm button on the typed name', async () => {
+  it('delete: non-zero usage lists the workflows and gates the confirm button on the typed name', async () => {
     const fetchMock = vi
       .fn()
       .mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
@@ -143,7 +143,7 @@ describe('AgentHeaderActions (task 3.3)', () => {
     fireEvent.click(await screen.findByText('Delete'));
 
     await screen.findByText(
-      'This agent is used by 2 crews — those crews will fail to resolve it.',
+      'This agent is used by 2 workflows — those workflows will fail to resolve it.',
     );
     expect(screen.getByText('Support triage')).toBeTruthy();
     expect(screen.getByText('Escalation crew')).toBeTruthy();

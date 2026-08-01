@@ -527,7 +527,10 @@ async def check_compute_entitlements(
 
 
 def _pinned_agent_ids(definition: FlowDefinition, registry: PluginRegistry) -> list[str]:
-    """`agent_id`s referenced by Agent root nodes (one per crew flow today)."""
+    """`agent_id`s referenced by `ai_root` nodes — a crew's lead, or a
+    pipeline's Agent step (`tamtree.agent_step`). Keyed on the manifest kind and
+    the param, never the node type, so a new agent-carrying node is pinned and
+    re-checked at publish without touching this."""
     manifests = {name: impl.manifest for name, impl in registry.nodes().items()}
     ids: list[str] = []
     for node in definition.nodes:
@@ -543,11 +546,11 @@ def _pinned_agent_ids(definition: FlowDefinition, registry: PluginRegistry) -> l
 async def _check_agent_attachment(
     conn: AsyncConnection, definition: FlowDefinition, registry: PluginRegistry
 ) -> None:
-    """A crew's Agent root may reference a standalone agent by `agent_id`
-    (P-AGENTS): it must exist in this workspace with a published active
-    version. RLS keeps foreign-workspace ids invisible (surface as 409
-    not-found). Re-checked at publish so an agent deleted after draft-save
-    can't ship."""
+    """An `ai_root` node may reference a standalone agent by `agent_id`
+    (P-AGENTS) — a crew's lead or a pipeline's Agent step: it must exist in this
+    workspace with a published active version. RLS keeps foreign-workspace ids
+    invisible (surface as 409 not-found). Re-checked at publish so an agent
+    deleted after draft-save can't ship."""
     ids = _pinned_agent_ids(definition, registry)
     if not ids:
         return

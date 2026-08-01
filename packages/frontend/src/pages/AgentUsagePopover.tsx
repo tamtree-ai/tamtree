@@ -2,10 +2,13 @@
  * Task 3.2 — the header subtitle's usage fact. Deliberately a *different*
  * number from the insights rail's "Used by" widget: this is the active-graph
  * reference count (`GET /api/agents/{id}/usage`), independent of whether any
- * of those crews have ever run, while the rail widget is run-attributed
- * (task 5.4). A crew that references this agent but has zero runs shows up
+ * of those workflows have ever run, while the rail widget is run-attributed
+ * (task 5.4). A workflow that references this agent but has zero runs shows up
  * here and not there — both are correct, they answer different questions
  * (see `agents_api.py`'s D-AI26 note).
+ *
+ * "Workflow", not "crew": `_AGENT_ID_REFS` counts any node carrying an
+ * `agent_id`, so a pipeline with an Agent step is in this list too.
  */
 
 import { useQuery } from '@tanstack/react-query';
@@ -25,14 +28,14 @@ export function AgentUsagePopover({ agentId }: { agentId: string }) {
   const { items } = query.data;
 
   if (items.length === 0) {
-    return <span>Not used by any crew yet.</span>;
+    return <span>Not used by any workflow yet.</span>;
   }
 
   return (
     <Popover>
       <PopoverTrigger className="hover:text-ink hover:underline">
-        Used by {items.length} crew{items.length === 1 ? '' : 's'} · edits apply everywhere after
-        you save
+        Used by {items.length} workflow{items.length === 1 ? '' : 's'} · edits apply everywhere
+        after you save
       </PopoverTrigger>
       <PopoverContent align="start">
         <div className="flex max-h-72 flex-col overflow-y-auto py-1">

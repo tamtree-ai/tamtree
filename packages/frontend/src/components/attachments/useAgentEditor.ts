@@ -111,6 +111,11 @@ export function useAgentEditor(agentId: string, enabled = true): AgentEditor {
               name: option.name,
               detail: option.detail,
               badge: option.badge,
+              // Carry the picker's grouping through: dropping it put every
+              // just-picked tool in `AttachmentSection`'s nameless bucket
+              // ("Other") until a reload re-read the agent's saved summaries.
+              groupId: option.groupId,
+              groupLabel: option.groupLabel,
             });
           }
           return next;

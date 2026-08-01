@@ -1696,7 +1696,7 @@ spec:
   nodes_in_order: [trigger, filter, notify]
 ```
 
-A crew Flow differs only in `flow_type: crew` and its node list (an `ai_root` Agent node referencing a standalone Agent by name, plus `ai_sub` attachments per WS5's cluster pattern). A worked Agent example:
+A crew Flow differs only in `flow_type: crew` and its node list (an `ai_root` Agent node referencing a standalone Agent by name, plus `ai_sub` attachments per WS5's cluster pattern). `ai_root` is the *dispatch* kind, not "crew lead": a pipeline may also carry an `ai_root` node — `tamtree.agent_step` runs a referenced Agent for a single call, inside the same §6.5 step envelope as any other node — while the crew lead `tamtree.agent` runs only through `CrewWorkflow`'s harness and is refused at plan time anywhere else. A worked Agent example:
 
 ```yaml
 apiVersion: tamtree.dev/v1

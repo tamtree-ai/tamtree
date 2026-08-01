@@ -69,15 +69,32 @@ Restoring re-validates every attachment the same way a normal save does
 longer attachable (removed, suspended, quarantined), the restore fails with
 a plain-language error rather than silently dropping it.
 
+## Where an agent runs
+
+Two places reference an agent, and they are not the same job:
+
+- **A crew's lead (or member)**, in a crew workflow — the full harness: a
+  loop over tools, delegation to members, memory, knowledge, and human
+  input.
+- **An Agent step**, in a pipeline — one call, one reply. The agent's
+  instructions, persona, policies, skills and model shape the call; blank
+  the step's **Input** and it summarizes whatever the previous node handed
+  it. This is the "summarize the last node's output and pass it on" job that
+  needs no crew of its own.
+
+An Agent step is deliberately narrower than a crew lead: no tools yet, no
+memory, no conversation history, no human-in-the-loop. Reach for a crew when
+the work needs any of those.
+
 ## Where it's used
 
-The agent header shows how many crews currently reference it — "Used by 2
-crews · edits apply everywhere after you save" — with a popover linking to
-each one. This counts a crew's **current, published** graph only; an
-unpublished draft that references the agent doesn't count, and isn't
-listed. Deleting an agent that's still in use requires typing its name to
-confirm, and names which crews will fail to resolve it; deleting an unused
-agent is a plain confirm.
+The agent header shows how many workflows currently reference it — "Used by
+2 workflows · edits apply everywhere after you save" — with a popover
+linking to each one. This counts a workflow's **current, published** graph
+only; an unpublished draft that references the agent doesn't count, and
+isn't listed. Deleting an agent that's still in use requires typing its name
+to confirm, and names which workflows will fail to resolve it; deleting an
+unused agent is a plain confirm.
 
 **Duplicate** copies the form as currently edited (including any unsaved
 changes) into a brand-new agent named "Copy of {name}" — it does not touch

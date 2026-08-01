@@ -37,7 +37,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { useAttachedTools } from '../components/attachments/useAttachedTools';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
-import { listTriggerHealth, type TriggerHealth } from '../lib/flows';
+import { listFlows, listTriggerHealth, type TriggerHealth } from '../lib/flows';
 import type { UpstreamRef } from './InsertDataMenu';
 import {
   crewMemberGraph,
@@ -49,20 +49,20 @@ import {
   type MemberCanvasNode,
 } from './convert';
 import {
+  agentReferenceLint,
+  agentToolLint,
+  crewLeadAgentLint,
+  crewReferenceLint,
   crewLint,
   memberCapabilityLint,
+  pipelineLint,
   CREW_LEAD_TYPES,
   type FlowLintIssue,
 } from './flow-lint';
 import { canRedo, canUndo, historyReducer, initHistory } from './history';
 import { memberToolIds } from './member-capabilities';
 import { mergeMemberDims, partitionMemberChanges, type MemberDims } from './member-dims';
-import {
-  addMember,
-  applyMemberEdit,
-  removeMember,
-  type MemberRecord,
-} from './members-projection';
+import { addMember, applyMemberEdit, removeMember, type MemberRecord } from './members-projection';
 import { NodePalette, PALETTE_DRAG_TYPE } from './NodePalette';
 import { AgentConfigDrawer } from './AgentConfigDrawer';
 import { AgentReadthrough } from './AgentReadthrough';
@@ -464,6 +464,9 @@ function FlowCanvasInner({
   /* The published-agent list, on the same `['agents']` key `AgentReferenceControl`
      already uses — so the lint below adds no fetch either. */
   const agentCatalog = useQuery({ queryKey: ['agents'], queryFn: listAgents });
+  /* The workspace's flows, on the same `['flows']` key `CrewReferenceControl`
+     already uses — the crew-reference lint below adds no fetch either. */
+  const flowCatalog = useQuery({ queryKey: ['flows'], queryFn: () => listFlows() });
 
   /* The tool lint asks one question — "does this id still resolve?" — so it
      bulk-gets exactly the ids the members reference (D-AI3 `?ids=`) instead of
@@ -478,17 +481,89 @@ function FlowCanvasInner({
   }, [definition.flow_type, nodes]);
   const { tools: referencedTools, resolved: toolRefsResolved } = useAttachedTools(memberToolRefs);
 
-  const topologyIssues = useMemo(
+  const lintNodes = useMemo(
     () =>
-      crewLint(
+      nodes.map((node) => ({
+        id: node.id,
+        type: node.data.instance.type,
+        kind: node.data.manifest?.kind,
+        params: node.data.instance.params,
+      })),
+    [nodes],
+  );
+
+  const topologyIssues = useMemo(() => {
+    // Each returns [] for the other's flow type, so this is one rule set per
+    // flow: crew topology in a crew, the crew-lead-in-a-pipeline rule otherwise.
+    return [
+      ...crewLint(definition.flow_type, lintNodes),
+      ...pipelineLint(definition.flow_type, lintNodes),
+    ];
+  }, [definition.flow_type, lintNodes]);
+
+  /* A pipeline step whose `agent_id` is no longer published (Phase 2 task 2.3).
+     Warning severity — the run fails on it, but blocking Publish would strand
+     the rest of the draft behind an agent the author may not own. Same
+     `['agents']` cache entry as the member lint and the picker, so no fetch. */
+  const agentRefIssues = useMemo(
+    () =>
+      agentReferenceLint(
         definition.flow_type,
-        nodes.map((node) => ({
-          id: node.id,
-          type: node.data.instance.type,
-          kind: node.data.manifest?.kind,
-        })),
+        lintNodes,
+        agentCatalog.data?.items.map((agent) => agent.id) ?? null,
       ),
-    [definition.flow_type, nodes],
+    [definition.flow_type, lintNodes, agentCatalog.data],
+  );
+
+  /* Phase 3 task 3.3: a pipeline step whose agent carries a side-effecting tool.
+     Those tools cannot run here — a pipeline step has no §6.8 approval seam — so
+     the node refuses the whole step at run time. Warning, not error: the
+     `side_effecting` flag lives on the tool catalog, so a tool that starts
+     needing approval tomorrow must not retroactively block Publish on a draft
+     that was legal when it was written. Same `['agents']` entry again — the
+     resolved tool summaries ride along with the agent list (D-AI4). */
+  const agentToolIssues = useMemo(
+    () =>
+      agentToolLint(
+        definition.flow_type,
+        lintNodes,
+        agentCatalog.data?.items
+          .filter((agent) => agent.tools.some((tool) => tool.side_effecting))
+          .map((agent) => agent.id) ?? null,
+      ),
+    [definition.flow_type, lintNodes, agentCatalog.data],
+  );
+
+  /* Phase 4 task 4.3: a pipeline's Crew step whose `crew_flow_id` is unset,
+     unknown, or names a crew with no published version — the same three answers
+     `_plan_node` refuses at run time, moved to where the author can act on them.
+     Warnings: publishing the pipeline before the crew is a reasonable order to
+     work in, and the run-time refusal is the authoritative gate. Same `['flows']`
+     cache entry the picker reads, so no extra fetch. */
+  const crewRefIssues = useMemo(
+    () =>
+      crewReferenceLint(
+        definition.flow_type,
+        lintNodes,
+        flowCatalog.data?.items
+          .filter((flow) => flow.flow_type === 'crew')
+          .map((flow) => ({ id: flow.id, published: flow.published_version > 0 })) ?? null,
+      ),
+    [definition.flow_type, lintNodes, flowCatalog.data],
+  );
+
+  /* The lead's own dangling-agent rule, the counterpart to the member one
+     below. Error, not warning: the harness resolves the lead's agent with the
+     same call and the same raise as a member's, and a crew whose lead cannot
+     resolve has nothing to run at all. */
+  const crewLeadIssues = useMemo(
+    () =>
+      crewLeadAgentLint(
+        definition.flow_type,
+        lintNodes,
+        agentCatalog.data?.items.map((agent) => agent.id) ?? null,
+      ),
+    [definition.flow_type, lintNodes, agentCatalog.data],
   );
 
   /* CW-MC 1.4: warning-severity lint for member `tool_ids`/`skills` that name a
@@ -521,8 +596,15 @@ function FlowCanvasInner({
   ]);
 
   const lintIssues = useMemo(
-    () => (memberIssues.length === 0 ? topologyIssues : [...topologyIssues, ...memberIssues]),
-    [topologyIssues, memberIssues],
+    () => [
+      ...topologyIssues,
+      ...agentRefIssues,
+      ...agentToolIssues,
+      ...crewRefIssues,
+      ...crewLeadIssues,
+      ...memberIssues,
+    ],
+    [topologyIssues, agentRefIssues, agentToolIssues, crewRefIssues, crewLeadIssues, memberIssues],
   );
 
   /* First issue wins per node: topology errors are prepended, so a lead with a
@@ -554,7 +636,9 @@ function FlowCanvasInner({
      the per-drag array identity), so the page doesn't re-render on every drag. */
   const lastLintSig = useRef<string>('');
   useEffect(() => {
-    const signature = lintIssues.map((issue) => `${issue.nodeId ?? ''}\u0000${issue.message}`).join('\u0001');
+    const signature = lintIssues
+      .map((issue) => `${issue.nodeId ?? ''}\u0000${issue.message}`)
+      .join('\u0001');
     if (signature === lastLintSig.current) return;
     lastLintSig.current = signature;
     onLintChange?.(lintIssues);
@@ -659,7 +743,11 @@ function FlowCanvasInner({
      visible — see the memberDims comment above. */
   const handleNodesChange = useCallback(
     (changes: Parameters<typeof onNodesChange>[0]) => {
-      const { realChanges, memberDims: measured, memberSelection } = partitionMemberChanges(changes);
+      const {
+        realChanges,
+        memberDims: measured,
+        memberSelection,
+      } = partitionMemberChanges(changes);
       if (Object.keys(measured).length > 0) {
         setMemberDims((prev) => mergeMemberDims(prev, measured));
       }
@@ -788,7 +876,10 @@ function FlowCanvasInner({
     setNodes((current) =>
       current.map((node) =>
         node.id === agentNodeId
-          ? { ...node, data: { ...node.data, instance: removeMember(node.data.instance, memberId) } }
+          ? {
+              ...node,
+              data: { ...node.data, instance: removeMember(node.data.instance, memberId) },
+            }
           : node,
       ),
     );

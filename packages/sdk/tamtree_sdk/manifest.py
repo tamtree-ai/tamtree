@@ -41,6 +41,11 @@ ParamType = Literal[
     "code",
     "credential",
     "agent_reference",
+    # Its own kind rather than a generic `flow_reference` with filters:
+    # `agent_reference` set the precedent, and a second reference type costs one
+    # line the day something needs it, whereas a config-rich generic type today
+    # is speculative surface.
+    "crew_reference",
     "notice",
     "collection",
 ]

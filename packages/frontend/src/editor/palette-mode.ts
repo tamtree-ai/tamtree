@@ -5,7 +5,8 @@
  *
  * - **pipeline** reproduces today's category grouping exactly (IC3 — pinned
  *   against `groupByCategory` in the test), so the pipeline editor is
- *   behaviourally identical.
+ *   behaviourally identical, minus the crew lead: it only runs inside a crew,
+ *   so offering it in a pipeline only ever produced a run-time failure.
  * - **crew** offers exactly the two things that create canvas objects: the
  *   single lead Agent, and members. No trigger/action manifests in crew mode, so
  *   the palette can no longer offer a dead node (the 1.2 validation is the
@@ -108,8 +109,14 @@ export function crewLeadNode(
 function pipelineSections(
   manifests: Iterable<NodeManifest>,
   query: string,
+  leadTypes: ReadonlySet<string>,
 ): PaletteSection[] {
-  return groupByCategory(manifests, query).map(([category, items]) => ({
+  // The crew lead only runs inside a crew (§17.10) — dropping one in a pipeline
+  // published fine and then died at run time, so it is no longer offered here.
+  // The pipeline-facing agent tiles are Agent step (one agent, one call) and
+  // Crew step (a whole crew as one step).
+  const offered = [...manifests].filter((manifest) => !leadTypes.has(manifest.name));
+  return groupByCategory(offered, query).map(([category, items]) => ({
     key: category,
     title: category,
     items: items.map((manifest) => ({ itemKind: 'node', manifest, disabled: false })),
@@ -184,5 +191,5 @@ export function paletteEntries(
   if (flowType === 'crew') {
     return crewSections(manifests, definition, query, leadTypes);
   }
-  return pipelineSections(manifests.values(), query);
+  return pipelineSections(manifests.values(), query, leadTypes);
 }

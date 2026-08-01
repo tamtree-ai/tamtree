@@ -141,7 +141,12 @@ async def test_a_scripted_turn_streams_its_edits_then_the_definition() -> None:
     assert [node.id for node in definition.nodes] == ["http_1", "code_1", "slack_1"]
     assert definition.nodes_in_order == ["http_1", "code_1", "slack_1"]
 
+    # The *status*, not just the event name. The panel maps anything that is
+    # not exactly "succeeded" to a failure and never treats it as terminal, so
+    # a wrong word here puts a red "Run failed" under a turn that worked and
+    # leaves the panel spinning forever. Asserting only `.event` missed that.
     assert events.lifecycle[-1].event == "run_complete"
+    assert events.lifecycle[-1].status == "succeeded"
     assert result["status"] == "applied"
     assert result["revision"] == 4
 

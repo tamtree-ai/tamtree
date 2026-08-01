@@ -176,12 +176,18 @@ class ComposerEventEmitter(CrewEventEmitter):
         )
 
     async def on_run_complete(self, *, duration_ms: int) -> None:
+        # `succeeded`, not `success`: this is the §6.3 run lifecycle vocabulary
+        # (`TERMINAL_STATUSES = {succeeded, failed, cancelled}`), and the panel
+        # reads it literally — anything else is rendered as a failure *and*
+        # never recognised as terminal, so the turn would land its edits and
+        # then hang mid-stream. `RunCompleteEvent.status` is a bare `str`, so
+        # nothing but this comment and the test below holds the line.
         await self._publish(
             RunCompleteEvent(
                 run_id=self._run_id,
                 seq=0,
                 ts=_now(),
-                status="success",
+                status="succeeded",
                 output_ref=None,
                 duration_ms=duration_ms,
                 total_cost_usd=float(self.cost_usd),

@@ -24,6 +24,7 @@ function makeServer(overrides: Partial<McpServer> = {}): McpServer {
     tool_count: 3,
     auth_type: 'none',
     credential_id: null,
+    auth_status: 'public',
     created_at: '2026-07-01T00:00:00Z',
     updated_at: '2026-07-01T00:00:00Z',
     ...overrides,

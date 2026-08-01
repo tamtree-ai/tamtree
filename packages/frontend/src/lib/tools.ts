@@ -16,6 +16,16 @@ export interface McpServer {
   tool_count: number;
   auth_type: string;
   credential_id: string | null;
+  /**
+   * `linked` — working. `unlinked` — **broken**: it had a credential and lost
+   * it (almost always because the credential was deleted), so it is making
+   * unauthenticated calls right now. `public` — genuinely needs no auth.
+   *
+   * `credential_id === null` alone cannot tell the last two apart, which is
+   * why this field exists — the page used to assert "this server is public"
+   * over a server that was simply broken.
+   */
+  auth_status: 'linked' | 'unlinked' | 'public';
   // Present only right after registering an OAuth2 server: redirect here to sign in.
   authorize_url?: string | null;
   created_at: string;
@@ -117,6 +127,17 @@ export const getMcpServer = (id: string) => api<McpServer>(`/api/mcp-servers/${i
 
 export const updateMcpServerDescription = (id: string, description: string) =>
   api<McpServer>(`/api/mcp-servers/${id}`, { method: 'PATCH', body: { description } });
+
+/**
+ * Link a stored credential to a server, or pass `null` to deliberately unlink
+ * (marking it public). Omitting the key entirely is what leaves the link
+ * alone — so this sends it explicitly and nothing else.
+ */
+export const updateMcpServerCredential = (id: string, credentialId: string | null) =>
+  api<McpServer>(`/api/mcp-servers/${id}`, {
+    method: 'PATCH',
+    body: { credential_id: credentialId },
+  });
 
 export const getMcpServerUsage = (id: string) =>
   api<{ items: McpServerUsageAgent[] }>(`/api/mcp-servers/${id}/usage`);

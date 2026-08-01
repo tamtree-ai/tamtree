@@ -247,8 +247,45 @@ async def update_credential(
 
 
 @credentials_router.delete("/{credential_id}", status_code=204)
-async def delete_credential(credential_id: str, ctx: WorkspaceDep, deps: DepsDep) -> None:
+async def delete_credential(
+    credential_id: str, ctx: WorkspaceDep, deps: DepsDep, force: bool = False
+) -> None:
+    """Refuses by default when MCP servers depend on this credential.
+
+    `0016_mcp_server_credential` links servers with `ON DELETE SET NULL`, so a
+    delete here does not fail -- it silently unlinks every server using this
+    credential and degrades each to unauthenticated. That is the right
+    *database* behaviour (better than cascading a server away) and a bad thing
+    to do without telling anyone: it is exactly how a working Fal.AI server
+    ended up making unauthenticated calls while still reporting healthy.
+
+    So the caller is shown what depends on it and must opt in with `force`.
+    Rotating a key needs no delete at all -- `PUT /credentials/{id}` replaces
+    the secret in place and every server keeps its link.
+    """
     provider = _provider(deps)
+    if not force:
+        async with _tx(deps, ctx.workspace_id) as conn:
+            names = [
+                str(row.name)
+                for row in (
+                    await conn.execute(
+                        text(
+                            "SELECT name FROM mcp_servers WHERE credential_id = :id"
+                            " AND workspace_id = :ws ORDER BY name"
+                        ),
+                        {"id": credential_id, "ws": ctx.workspace_id},
+                    )
+                ).all()
+            ]
+        if names:
+            raise ApiError(
+                409,
+                "conflict",
+                f"{len(names)} MCP server{'' if len(names) == 1 else 's'} "
+                f"use this credential ({', '.join(names)}) and would lose "
+                "access. Rotate the key instead, or delete with force=true.",
+            )
     try:
         await provider.delete(ctx.workspace_id, credential_id)
     except KeyError as error:

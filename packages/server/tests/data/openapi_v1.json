@@ -6746,6 +6746,16 @@
       },
       "McpServerOut": {
         "properties": {
+          "auth_status": {
+            "default": "public",
+            "enum": [
+              "linked",
+              "unlinked",
+              "public"
+            ],
+            "title": "Auth Status",
+            "type": "string"
+          },
           "auth_type": {
             "default": "none",
             "title": "Auth Type",
@@ -6864,15 +6874,30 @@
       },
       "McpServerPatch": {
         "properties": {
+          "credential_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
           "description": {
-            "maxLength": 500,
-            "title": "Description",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
           }
         },
-        "required": [
-          "description"
-        ],
         "title": "McpServerPatch",
         "type": "object"
       },

@@ -115,6 +115,10 @@ class McpServerOut(BaseModel):
     tool_count: int = 0
     auth_type: str = "none"
     credential_id: str | None = None
+    # Derived from (credential_id, expects_auth) -- see `_auth_status`. Lets the
+    # studio tell a genuinely public server from one whose credential was
+    # deleted out from under it, which a NULL `credential_id` alone cannot.
+    auth_status: Literal["linked", "unlinked", "public"] = "public"
     # Present only right after registering an OAuth2 server: the studio redirects
     # the browser here to complete sign-in, then re-syncs.
     authorize_url: str | None = None
@@ -136,20 +140,35 @@ class McpServerUsagePage(BaseModel):
 
 
 class McpServerPatch(BaseModel):
-    # The only field this endpoint exists for (task P-TOOLS.1): the detail
-    # page's inline-editable hero lede. `PATCH /tools/{id}` (`side_effecting`)
-    # is the precedent for a single-field patch body.
-    description: str = Field(max_length=500)
+    # Both fields are optional and read via `model_fields_set` (the
+    # `AgentPatch.description` precedent), because omitted and explicit-null
+    # mean different things here: omitting `credential_id` leaves the link
+    # alone, while sending `null` deliberately unlinks it (this server is
+    # public now). Linking a credential must not force the caller to resend
+    # the hero lede, hence `description` losing its required status.
+    description: str | None = Field(default=None, max_length=500)
+    credential_id: str | None = None
 
 
 # One projection for every place that returns an McpServerOut. `auth_type` comes
 # from the linked credential's type ('none' when the server is public).
 _MCP_SERVER_SELECT = (
     "SELECT s.id, s.name, s.url, s.status::text, s.description, s.last_sync_at,"
-    " s.last_error, s.created_at, s.updated_at, s.credential_id, c.type::text AS auth_type,"
+    " s.last_error, s.created_at, s.updated_at, s.credential_id, s.expects_auth,"
+    " c.type::text AS auth_type,"
     " (SELECT count(*) FROM tools t WHERE t.mcp_server_id = s.id) AS tool_count"
     " FROM mcp_servers s LEFT JOIN credentials c ON c.id = s.credential_id"
 )
+
+
+def _auth_status(row: Any) -> Literal["linked", "unlinked", "public"]:
+    """A NULL `credential_id` is ambiguous on its own -- `0070`'s `expects_auth`
+    is what separates "public" from "lost its credential" (that migration
+    carries the full rationale). `unlinked` is the one state worth warning
+    about: the server is silently making unauthenticated calls."""
+    if row["credential_id"]:
+        return "linked"
+    return "unlinked" if row["expects_auth"] else "public"
 
 
 def _mcp_server_out(row: Any, *, authorize_url: str | None = None) -> McpServerOut:
@@ -164,6 +183,7 @@ def _mcp_server_out(row: Any, *, authorize_url: str | None = None) -> McpServerO
         tool_count=int(row["tool_count"]),
         auth_type=str(row["auth_type"]) if row["auth_type"] else "none",
         credential_id=str(row["credential_id"]) if row["credential_id"] else None,
+        auth_status=_auth_status(row),
         authorize_url=authorize_url,
         created_at=row["created_at"],
         updated_at=row["updated_at"],
@@ -738,8 +758,9 @@ async def create_mcp_server(
 
         await conn.execute(
             text(
-                "INSERT INTO mcp_servers (id, workspace_id, name, url, credential_id)"
-                " VALUES (:id, :workspace_id, :name, :url, :credential_id)"
+                "INSERT INTO mcp_servers"
+                " (id, workspace_id, name, url, credential_id, expects_auth)"
+                " VALUES (:id, :workspace_id, :name, :url, :credential_id, :expects_auth)"
             ),
             {
                 "id": server_id,
@@ -747,6 +768,9 @@ async def create_mcp_server(
                 "name": body.name.strip(),
                 "url": url,
                 "credential_id": credential_id,
+                # Recorded at birth so that if this credential is later deleted
+                # the server reports `unlinked`, not `public` (migration 0070).
+                "expects_auth": body.auth_type != "none",
             },
         )
         if not defer_sync:
@@ -882,21 +906,62 @@ async def delete_mcp_server(server_id: str, ctx: WorkspaceDep, deps: DepsDep) ->
 async def update_mcp_server(
     server_id: str, body: McpServerPatch, ctx: WorkspaceDep, deps: DepsDep
 ) -> McpServerOut:
-    """The detail page's inline-editable description. Admin only, same footing
-    as every other MCP-server mutation (SEC-F4)."""
+    """The detail page's inline-editable description, and the credential link.
+    Admin only, same footing as every other MCP-server mutation (SEC-F4).
+
+    Relinking exists because `0016`'s `ON DELETE SET NULL` means deleting a
+    credential silently unlinks every server using it, and until now *nothing*
+    could put the link back -- the only recovery was disconnect + reconnect,
+    which discards the server's synced tools and their approval state.
+
+    Both fields are keyed on `model_fields_set` so an omitted key leaves its
+    column alone; see `McpServerPatch`."""
     _check_uuid(server_id, "server_id")
     _require_role(ctx, _ADMIN_ROLES)
+    fields = body.model_fields_set
+    assignments = ["updated_at = now()"]
+    params: dict[str, Any] = {"id": server_id, "workspace_id": ctx.workspace_id}
+
+    if "description" in fields:
+        assignments.append("description = :description")
+        # `null` is not a way to clear this column -- `0069` made it NOT NULL
+        # DEFAULT '' precisely so the frontend has one falsy check, not two.
+        params["description"] = body.description or ""
+
+    if "credential_id" in fields:
+        if body.credential_id is not None:
+            _check_uuid(body.credential_id, "credential_id")
+        assignments.append("credential_id = :credential_id")
+        params["credential_id"] = body.credential_id
+        # Linking says "this server has auth"; an explicit unlink says "this
+        # server is public now". A credential *deleted* out from under the
+        # server takes neither branch, so `expects_auth` stays true and the
+        # server reads `unlinked` rather than silently claiming to be public.
+        assignments.append("expects_auth = :expects_auth")
+        params["expects_auth"] = body.credential_id is not None
+
     async with _tx(deps, ctx.workspace_id) as conn:
+        if body.credential_id is not None and "credential_id" in fields:
+            # Scoped to the workspace: a credential from another tenant must
+            # 404 rather than link (RLS would hide the row from the read side
+            # anyway, leaving a link that resolves to no auth headers at all).
+            owned = (
+                await conn.execute(
+                    text(
+                        "SELECT 1 FROM credentials WHERE id = :id AND workspace_id = :workspace_id"
+                    ),
+                    {"id": body.credential_id, "workspace_id": ctx.workspace_id},
+                )
+            ).first()
+            if owned is None:
+                raise ApiError(404, "not_found", "credential not found")
+
         result = await conn.execute(
             text(
-                "UPDATE mcp_servers SET description = :description, updated_at = now()"
+                f"UPDATE mcp_servers SET {', '.join(assignments)}"
                 " WHERE id = :id AND workspace_id = :workspace_id"
             ),
-            {
-                "description": body.description,
-                "id": server_id,
-                "workspace_id": ctx.workspace_id,
-            },
+            params,
         )
         if result.rowcount == 0:
             raise ApiError(404, "not_found", "MCP server not found")

@@ -50,6 +50,7 @@ const server = (overrides: Partial<McpServer> = {}): McpServer => ({
   tool_count: 2,
   auth_type: 'none',
   credential_id: null,
+  auth_status: 'public',
   created_at: '2026-07-07T10:00:00',
   updated_at: '2026-07-07T10:00:00',
   ...overrides,

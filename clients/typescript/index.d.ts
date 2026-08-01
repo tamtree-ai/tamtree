@@ -3104,6 +3104,11 @@ export interface components {
             created_at: string;
             /** Credential Id */
             credential_id?: string | null;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
             /** Id */
             id: string;
             /** Last Error */
@@ -3131,6 +3136,53 @@ export interface components {
         McpServerPage: {
             /** Items */
             items: components["schemas"]["McpServerOut"][];
+        };
+        /** McpServerPatch */
+        McpServerPatch: {
+            /** Description */
+            description: string;
+        };
+        /** McpServerRollup */
+        McpServerRollup: {
+            /** Items */
+            items: components["schemas"]["McpServerRollupItem"][];
+            totals: components["schemas"]["McpServerRollupTotals"];
+            /** Window Days */
+            window_days: number;
+        };
+        /** McpServerRollupItem */
+        McpServerRollupItem: {
+            /** Agents Using */
+            agents_using: number;
+            /** Calls */
+            calls: number;
+            /** Calls By Day */
+            calls_by_day: number[];
+            /** Last Call At */
+            last_call_at: string | null;
+            /** Needs Review Count */
+            needs_review_count: number;
+            /** Server Id */
+            server_id: string;
+            /** Side Effecting Count */
+            side_effecting_count: number;
+            /** Tool Count */
+            tool_count: number;
+        };
+        /** McpServerRollupTotals */
+        McpServerRollupTotals: {
+            /** Calls */
+            calls: number;
+            /** Needs Review Total */
+            needs_review_total: number;
+            /** Servers Attention */
+            servers_attention: number;
+            /** Servers Healthy */
+            servers_healthy: number;
+            /** Servers Total */
+            servers_total: number;
+            /** Tools Total */
+            tools_total: number;
         };
         /** MeCapabilities */
         MeCapabilities: {
@@ -3625,7 +3677,7 @@ export interface components {
              * Type
              * @enum {string}
              */
-            type: "string" | "number" | "boolean" | "options" | "multi_options" | "json" | "code" | "credential" | "agent_reference" | "notice" | "collection";
+            type: "string" | "number" | "boolean" | "options" | "multi_options" | "json" | "code" | "credential" | "agent_reference" | "crew_reference" | "notice" | "collection";
         };
         /** ParamOption */
         ParamOption: {

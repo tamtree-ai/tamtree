@@ -209,6 +209,10 @@ from .mcp_server_create_auth import McpServerCreateAuth
 from .mcp_server_create_auth_type import McpServerCreateAuthType
 from .mcp_server_out import McpServerOut
 from .mcp_server_page import McpServerPage
+from .mcp_server_patch import McpServerPatch
+from .mcp_server_rollup import McpServerRollup
+from .mcp_server_rollup_item import McpServerRollupItem
+from .mcp_server_rollup_totals import McpServerRollupTotals
 from .me_capabilities import MeCapabilities
 from .me_out import MeOut
 from .member_add import MemberAdd
@@ -621,6 +625,10 @@ __all__ = (
     "McpServerCreateAuthType",
     "McpServerOut",
     "McpServerPage",
+    "McpServerPatch",
+    "McpServerRollup",
+    "McpServerRollupItem",
+    "McpServerRollupTotals",
     "MeCapabilities",
     "MemberAdd",
     "MemberAddRole",

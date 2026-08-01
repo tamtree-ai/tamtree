@@ -26,6 +26,7 @@ class McpServerOut:
         auth_type (Union[Unset, str]):  Default: 'none'.
         authorize_url (Union[None, Unset, str]):
         credential_id (Union[None, Unset, str]):
+        description (Union[Unset, str]):  Default: ''.
         tool_count (Union[Unset, int]):  Default: 0.
     """
 
@@ -40,6 +41,7 @@ class McpServerOut:
     auth_type: Union[Unset, str] = "none"
     authorize_url: Union[None, Unset, str] = UNSET
     credential_id: Union[None, Unset, str] = UNSET
+    description: Union[Unset, str] = ""
     tool_count: Union[Unset, int] = 0
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -79,6 +81,8 @@ class McpServerOut:
         else:
             credential_id = self.credential_id
 
+        description = self.description
+
         tool_count = self.tool_count
 
         field_dict: dict[str, Any] = {}
@@ -101,6 +105,8 @@ class McpServerOut:
             field_dict["authorize_url"] = authorize_url
         if credential_id is not UNSET:
             field_dict["credential_id"] = credential_id
+        if description is not UNSET:
+            field_dict["description"] = description
         if tool_count is not UNSET:
             field_dict["tool_count"] = tool_count
 
@@ -163,6 +169,8 @@ class McpServerOut:
 
         credential_id = _parse_credential_id(d.pop("credential_id", UNSET))
 
+        description = d.pop("description", UNSET)
+
         tool_count = d.pop("tool_count", UNSET)
 
         mcp_server_out = cls(
@@ -177,6 +185,7 @@ class McpServerOut:
             auth_type=auth_type,
             authorize_url=authorize_url,
             credential_id=credential_id,
+            description=description,
             tool_count=tool_count,
         )
 

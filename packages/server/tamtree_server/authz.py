@@ -283,7 +283,10 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("DELETE", "/api/assets/{asset_id}"): _EDITOR,
     # -- MCP servers (P5.5) — supply-chain controls are admin (SEC-F4) --------
     ("GET", "/api/mcp-servers"): _VIEWER,
+    ("GET", "/api/mcp-servers/rollup"): _VIEWER,
+    ("GET", "/api/mcp-servers/{server_id}"): _VIEWER,
     ("POST", "/api/mcp-servers"): _ADMIN,
+    ("PATCH", "/api/mcp-servers/{server_id}"): _ADMIN,
     ("DELETE", "/api/mcp-servers/{server_id}"): _ADMIN,
     ("POST", "/api/mcp-servers/{server_id}/approve"): _ADMIN,
     ("POST", "/api/mcp-servers/{server_id}/sync"): _ADMIN,

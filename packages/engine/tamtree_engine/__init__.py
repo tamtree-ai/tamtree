@@ -1,6 +1,7 @@
 """Tamtree kernel: workflows, activities, graph model, expressions."""
 
 from tamtree_engine.activities import (
+    ComposerActivities,
     CrewActivities,
     EvalActivities,
     PipelineActivities,
@@ -45,6 +46,9 @@ from tamtree_engine.models import (
     BinaryGcResult,
     CodePackageResolveInput,
     CollectPipelineCallInput,
+    ComposerTurnFail,
+    ComposerTurnInput,
+    ComposerTurnResult,
     CrewRunInput,
     CrewSegmentInput,
     CrewSpec,
@@ -119,6 +123,7 @@ from tamtree_engine.runtime import (
     RuntimeContext,
 )
 from tamtree_engine.stores import (
+    ComposerRunner,
     EvalGateway,
     EventPublisher,
     FileObjectStore,
@@ -146,6 +151,7 @@ from tamtree_engine.stores import (
 )
 from tamtree_engine.workflows import (
     BinaryGcWorkflow,
+    ComposerWorkflow,
     CrewWorkflow,
     EvalRunWorkflow,
     GuardrailDriftWorkflow,
@@ -181,6 +187,12 @@ __all__ = [
     "BinaryGcWorkflow",
     "CodePackageResolveInput",
     "CollectPipelineCallInput",
+    "ComposerActivities",
+    "ComposerRunner",
+    "ComposerTurnFail",
+    "ComposerTurnInput",
+    "ComposerTurnResult",
+    "ComposerWorkflow",
     "CrewActivities",
     "CrewRunInput",
     "CrewSegmentInput",

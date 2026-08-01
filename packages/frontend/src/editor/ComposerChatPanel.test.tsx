@@ -1,0 +1,491 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { ComposerChatPanel } from './ComposerChatPanel';
+import type { FlowDefinition } from './types';
+
+const TURN_ID = 'turn-1';
+
+function draft(): FlowDefinition {
+  return {
+    api_version: 'tamtree.dev/v1',
+    flow_type: 'pipeline',
+    nodes: [],
+    connections: [],
+    nodes_in_order: [],
+  } as unknown as FlowDefinition;
+}
+
+function composed(): FlowDefinition {
+  return { ...draft(), nodes_in_order: ['slack_1'] } as unknown as FlowDefinition;
+}
+
+/** `/api/models` answers with `profiles`; the composer POST answers 202 unless
+ *  `messageStatus` says otherwise (the panel's error paths are code-driven). */
+function stubApi(
+  profiles: unknown[] = [{ id: 'p1', name: 'Sonnet', is_default: true }],
+  messageStatus: { status: number; code?: string } = { status: 202 },
+) {
+  const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('/composer/message') && init?.method === 'POST') {
+      if (messageStatus.status !== 202) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ error: { code: messageStatus.code, message: 'nope' } }),
+            { status: messageStatus.status, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ turn_id: TURN_ID }), {
+          status: 202,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    }
+    if (url.endsWith('/api/models')) {
+      return Promise.resolve(
+        new Response(JSON.stringify({ items: profiles }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    }
+    return Promise.resolve(new Response('{}', { status: 200 }));
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+class FakeEventSource {
+  static instances: FakeEventSource[] = [];
+  static closed = 0;
+  url: string;
+  listeners = new Map<string, (event: MessageEvent<string>) => void>();
+
+  constructor(url: string) {
+    this.url = url;
+    FakeEventSource.instances.push(this);
+  }
+
+  addEventListener(type: string, handler: (event: MessageEvent<string>) => void) {
+    this.listeners.set(type, handler);
+  }
+
+  close() {
+    FakeEventSource.closed += 1;
+  }
+
+  emit(type: string, data: unknown) {
+    this.listeners.get(type)?.({ data: JSON.stringify(data) } as MessageEvent<string>);
+  }
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  FakeEventSource.instances = [];
+  FakeEventSource.closed = 0;
+});
+
+interface MountOptions {
+  onApplyEdit?: (definition: FlowDefinition) => void;
+  onTurnActive?: (active: boolean, stop?: () => void) => void;
+  onSelectNode?: (nodeId: string) => void;
+  selectedId?: string | null;
+}
+
+function mount(options: MountOptions = {}) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <ComposerChatPanel
+          flowId="flow-1"
+          flowType="pipeline"
+          getDraft={draft}
+          selectedId={options.selectedId ?? null}
+          onApplyEdit={options.onApplyEdit ?? (() => {})}
+          onTurnActive={options.onTurnActive}
+          onSelectNode={options.onSelectNode}
+        />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+async function send(text = 'add a slack step') {
+  const input = await screen.findByPlaceholderText('Describe a change…');
+  fireEvent.change(input, { target: { value: text } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(FakeEventSource.instances.length).toBeGreaterThan(0));
+  return FakeEventSource.instances[0];
+}
+
+const CHIP = {
+  event: 'flow_edit',
+  op: 'add_node',
+  node_id: 'slack_1',
+  summary: 'Added "Slack" as slack_1',
+  detail: {},
+  revision: 1,
+} as const;
+
+function doneEvent(definition: FlowDefinition | null = composed(), openItems: string[] = []) {
+  return {
+    event: 'composer_done',
+    status: definition ? 'applied' : 'failed',
+    definition,
+    open_items: openItems,
+    revision: 1,
+  };
+}
+
+describe('ComposerChatPanel', () => {
+  it('posts the draft, the selection and the default profile, then tails the turn', async () => {
+    const fetchMock = stubApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+
+    mount({ selectedId: 'set_1' });
+    const stream = await send('add a slack step');
+
+    const post = fetchMock.mock.calls.find(([url, init]) =>
+      String(url).includes('/composer/message') && (init as RequestInit)?.method === 'POST',
+    );
+    const body = JSON.parse(String((post![1] as RequestInit).body)) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      content: 'add a slack step',
+      selected_node_id: 'set_1',
+      model_profile_id: 'p1',
+      messages: [],
+    });
+    expect(body.definition).toEqual(draft());
+    expect(stream.url).toBe(`/api/flows/flow-1/composer/turns/${TURN_ID}/stream`);
+  });
+
+  it('renders edit chips as they stream and applies the definition exactly once', async () => {
+    stubApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    const onApplyEdit = vi.fn();
+
+    mount({ onApplyEdit });
+    const stream = await send();
+
+    stream.emit('flow_edit', CHIP);
+    expect(await screen.findByText('Added "Slack" as slack_1')).toBeInTheDocument();
+    expect(onApplyEdit).not.toHaveBeenCalled(); // nothing lands before composer_done
+
+    stream.emit('composer_done', doneEvent(composed(), ['pick a channel on slack_1']));
+    await waitFor(() => expect(onApplyEdit).toHaveBeenCalledTimes(1));
+    expect(onApplyEdit).toHaveBeenCalledWith(composed());
+
+    // A duplicated frame (an at-least-once redelivery, or a replayed reconnect)
+    // must not apply the definition a second time — that would be a second undo
+    // entry for one turn.
+    stream.emit('composer_done', doneEvent(composed(), ['pick a channel on slack_1']));
+    stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+    await waitFor(() =>
+      expect(screen.getByText(/pick a channel on slack_1/)).toBeInTheDocument(),
+    );
+    expect(onApplyEdit).toHaveBeenCalledTimes(1);
+  });
+
+  it('raises and clears the soft-freeze signal around a turn', async () => {
+    stubApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    const onTurnActive = vi.fn();
+
+    mount({ onTurnActive });
+    const stream = await send();
+
+    await waitFor(() => expect(onTurnActive).toHaveBeenCalledWith(true, expect.any(Function)));
+    stream.emit('composer_done', doneEvent());
+    stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+    await waitFor(() => expect(onTurnActive).toHaveBeenLastCalledWith(false));
+  });
+
+  it('Stop closes the stream and leaves the canvas untouched', async () => {
+    stubApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    const onApplyEdit = vi.fn();
+
+    mount({ onApplyEdit });
+    const stream = await send();
+    stream.emit('flow_edit', CHIP);
+
+    fireEvent.click(await screen.findByRole('button', { name: /Stop/ }));
+
+    await waitFor(() => expect(FakeEventSource.closed).toBeGreaterThan(0));
+    expect(onApplyEdit).not.toHaveBeenCalled();
+    // The input comes back, so the user can carry on immediately.
+    expect(await screen.findByPlaceholderText('Describe a change…')).toBeEnabled();
+  });
+
+  it('a result arriving after Stop is discarded, not applied', async () => {
+    stubApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    const onApplyEdit = vi.fn();
+
+    mount({ onApplyEdit });
+    const stream = await send();
+    fireEvent.click(await screen.findByRole('button', { name: /Stop/ }));
+
+    // The real EventSource is closed by then; this is the belt-and-braces case
+    // of a frame already in flight when the user hit Stop.
+    stream.emit('composer_done', doneEvent());
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Stop/ })).toBeNull());
+    expect(onApplyEdit).not.toHaveBeenCalled();
+  });
+
+  it('gives up on a turn that never streams anything, rather than spinning forever', async () => {
+    // The turn nobody polls for: `ComposerWorkflow` starts on
+    // tamtree-system/tq-crew, and with no worker there it sits in
+    // `WorkflowTaskScheduled`. No workflow code runs, so `fail_composer_turn`
+    // never publishes the terminal event that would close the stream — the
+    // panel is the only thing left that can notice.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      stubApi();
+      vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+      const onTurnActive = vi.fn();
+
+      mount({ onTurnActive });
+      await send();
+      expect(await screen.findByRole('button', { name: /Stop/ })).toBeInTheDocument();
+
+      await vi.advanceTimersByTimeAsync(120_000);
+
+      expect(
+        await screen.findByText('The Composer is unavailable right now. Try again in a moment.'),
+      ).toBeInTheDocument();
+      // The freeze lifts and the input comes back — the canvas is usable again.
+      await waitFor(() => expect(onTurnActive).toHaveBeenLastCalledWith(false));
+      expect(await screen.findByPlaceholderText('Describe a change…')).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not give up on a turn that is streaming, however long it runs', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      stubApi();
+      vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+
+      mount();
+      const stream = await send();
+      // One event is proof a worker has it; the model may then think for a
+      // long time on a single edit, which is the activity heartbeat's problem.
+      stream.emit('flow_edit', CHIP);
+
+      await vi.advanceTimersByTimeAsync(300_000);
+
+      expect(await screen.findByRole('button', { name: /Stop/ })).toBeInTheDocument();
+      expect(
+        screen.queryByText('The Composer is unavailable right now. Try again in a moment.'),
+      ).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('offers the Add-a-model CTA and disables the input when there are no profiles', async () => {
+    stubApi([]);
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+
+    mount();
+
+    expect(await screen.findByText('No models yet.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Add a model/ })).toHaveAttribute('href', '/models');
+    expect(
+      screen.getByPlaceholderText('Add a model profile to use the Composer'),
+    ).toBeDisabled();
+  });
+
+  it('preselects the default profile and sends the one the user picks instead', async () => {
+    const fetchMock = stubApi([
+      { id: 'p1', name: 'Sonnet', is_default: true },
+      { id: 'p2', name: 'Haiku', is_default: false },
+    ]);
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+
+    mount();
+    const select = (await screen.findByLabelText('Model')) as HTMLSelectElement;
+    expect(select.value).toBe('p1');
+
+    fireEvent.change(select, { target: { value: 'p2' } });
+    await send();
+
+    const post = fetchMock.mock.calls.find(([url]) => String(url).includes('/composer/message'));
+    const body = JSON.parse(String((post![1] as RequestInit).body)) as Record<string, unknown>;
+    expect(body.model_profile_id).toBe('p2');
+  });
+
+  it('names the budget gate rather than failing generically (402)', async () => {
+    stubApi([{ id: 'p1', name: 'Sonnet', is_default: true }], {
+      status: 402,
+      code: 'budget_exceeded',
+    });
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+
+    mount();
+    const input = await screen.findByPlaceholderText('Describe a change…');
+    fireEvent.change(input, { target: { value: 'add a slack step' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+    expect(await screen.findByText(/Monthly budget reached/)).toBeInTheDocument();
+    // No turn started, so the canvas never froze.
+    expect(FakeEventSource.instances).toHaveLength(0);
+  });
+
+  it('reports a failed turn with the server message and reopens the input', async () => {
+    stubApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    const onApplyEdit = vi.fn();
+
+    mount({ onApplyEdit });
+    const stream = await send();
+
+    stream.emit('composer_done', doneEvent(null));
+    stream.emit('run_failed', {
+      event: 'run_failed',
+      error_code: 'composer_failed',
+      message: 'The composer could not finish this turn.',
+    });
+
+    expect(
+      await screen.findByText('The composer could not finish this turn.'),
+    ).toBeInTheDocument();
+    expect(onApplyEdit).not.toHaveBeenCalled();
+    expect(await screen.findByPlaceholderText('Describe a change…')).toBeEnabled();
+  });
+
+  it('carries the prior turns back as transcript context', async () => {
+    const fetchMock = stubApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+
+    mount();
+    const stream = await send('add a slack step');
+    stream.emit('composer_done', doneEvent());
+    stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+
+    const input = await screen.findByPlaceholderText('Describe a change…');
+    await waitFor(() => expect(input).toBeEnabled());
+    fireEvent.change(input, { target: { value: 'now add error handling' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+    // Let the second turn's stream open before the test ends — otherwise the
+    // effect commits after `unstubAllGlobals` and blows up on a real
+    // `EventSource` that jsdom does not provide.
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(2));
+
+    const posts = fetchMock.mock.calls.filter(([url]) =>
+      String(url).includes('/composer/message'),
+    );
+    expect(posts).toHaveLength(2);
+    const body = JSON.parse(String((posts[1][1] as RequestInit).body)) as {
+      messages: { role: string; content: string }[];
+    };
+    // The user's first message and the synthesized assistant summary — the edit
+    // chips are UI and never travel back.
+    expect(body.messages.map((turn) => turn.role)).toEqual(['user', 'assistant']);
+    expect(body.messages[0].content).toBe('add a slack step');
+  });
+
+  it('turns an open item that names a step into a link to that step', async () => {
+    stubApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    const onSelectNode = vi.fn();
+
+    mount({ onSelectNode });
+    const stream = await send();
+
+    const withNode = {
+      ...composed(),
+      nodes: [{ id: 'slack_1', type: 'tamtree-nodes.slack', params: {}, position: [0, 0] }],
+    } as unknown as FlowDefinition;
+    stream.emit('composer_done', {
+      event: 'composer_done',
+      status: 'applied',
+      definition: withNode,
+      open_items: [
+        'slack_1 needs a slack_api credential',
+        'this crew has no lead agent yet',
+      ],
+      revision: 1,
+    });
+    stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+
+    const item = await screen.findByRole('button', {
+      name: 'slack_1 needs a slack_api credential',
+    });
+    fireEvent.click(item);
+    expect(onSelectNode).toHaveBeenCalledWith('slack_1');
+
+    // An item that names no step leads nowhere, so it is not a button —
+    // nothing should look clickable that cannot be clicked.
+    expect(screen.getByText('this crew has no lead agent yet').tagName).not.toBe('BUTTON');
+  });
+
+  it('a dry-run failure names the step it happened on', async () => {
+    stubApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    const onSelectNode = vi.fn();
+
+    mount({ onSelectNode });
+    const stream = await send();
+
+    const withNode = {
+      ...composed(),
+      nodes: [{ id: 'code_1', type: 'tamtree.code', params: {}, position: [0, 0] }],
+    } as unknown as FlowDefinition;
+    stream.emit('composer_done', {
+      event: 'composer_done',
+      status: 'applied',
+      definition: withNode,
+      open_items: ['code_1 failed a test run: TypeError: not a list'],
+      revision: 1,
+    });
+    stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+
+    fireEvent.click(await screen.findByRole('button', { name: /code_1 failed a test run/ }));
+    expect(onSelectNode).toHaveBeenCalledWith('code_1');
+  });
+
+  it('renders a guardrail warning with the badge every other panel uses', async () => {
+    stubApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+
+    mount();
+    const stream = await send();
+
+    stream.emit('guardrail', {
+      event: 'guardrail',
+      rule: 'code_safety.destructive_fs',
+      action: 'warn',
+      detail: 'code_1 deletes a directory tree (`shutil.rmtree`) — review before running',
+      iteration: 1,
+    });
+
+    expect(await screen.findByText(/shutil.rmtree/)).toBeInTheDocument();
+  });
+
+  it('loads an example prompt into the input without sending it', async () => {
+    const fetchMock = stubApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+
+    mount();
+    const example = await screen.findByText(/Build a flow that fetches an RSS feed/);
+    fireEvent.click(example);
+
+    const input = (await screen.findByPlaceholderText(
+      'Describe a change…',
+    )) as HTMLInputElement;
+    await waitFor(() => expect(input.value).toMatch(/RSS feed/));
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).includes('/composer/message')),
+    ).toBe(false);
+  });
+});

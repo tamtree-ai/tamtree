@@ -1,5 +1,6 @@
+import types
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, get_args, get_origin
 
 import pytest
 from pydantic import ValidationError
@@ -7,10 +8,14 @@ from tamtree_sdk import run_event_adapter
 from tamtree_sdk.events import (
     ActEvent,
     AwaitingHumanEvent,
+    ComposerDoneEvent,
+    FlowEditEvent,
     GuardrailEvent,
     HumanMessageEvent,
+    LlmCallEvent,
     ObserveEvent,
     RunCompleteEvent,
+    RunEvent,
     RunFailedEvent,
     StepCompleteEvent,
     StepStartEvent,
@@ -48,7 +53,41 @@ ALL_EVENTS = [
         **BASE, status="success", output_ref=None, duration_ms=900, total_cost_usd=0.01
     ),
     RunFailedEvent(**BASE, error_code="node_error", message="boom"),
+    LlmCallEvent(
+        **BASE,
+        step_id="crew",
+        iteration=1,
+        model="claude-x",
+        provider="anthropic",
+        tokens_in=10,
+        tokens_out=20,
+        cost_usd=0.001,
+        duration_ms=340,
+        payload_ref="ws/w1/runs/r1/llm/1.json",
+    ),
+    FlowEditEvent(
+        **BASE,
+        op="add_node",
+        node_id="slack_1",
+        summary='Added "Slack" as slack_1',
+        detail={"node_type": "tamtree-nodes.slack"},
+        revision=1,
+    ),
+    ComposerDoneEvent(
+        **BASE,
+        status="applied",
+        definition={"flow_type": "pipeline"},
+        open_items=["slack_1 needs a slack_api credential"],
+        revision=1,
+    ),
 ]
+
+
+def _union_members() -> set[type]:
+    """Every concrete model in the `RunEvent` discriminated union."""
+    inner = get_args(RunEvent)[0]  # strip the Annotated[..., Field(discriminator=...)]
+    assert get_origin(inner) is types.UnionType
+    return set(get_args(inner))
 
 
 @pytest.mark.parametrize("event", ALL_EVENTS, ids=lambda e: e.event)
@@ -59,8 +98,11 @@ def test_json_roundtrip_through_discriminator(event: Any) -> None:
     assert restored == event
 
 
-def test_all_twelve_event_types_covered() -> None:
-    assert len({type(e) for e in ALL_EVENTS}) == 12
+def test_every_union_member_is_round_tripped() -> None:
+    """The union is append-only within a major (§20.3), so adding a member
+    without a round-trip sample is the omission worth failing on — not a
+    hand-maintained count."""
+    assert {type(event) for event in ALL_EVENTS} == _union_members()
 
 
 def test_unknown_event_tag_rejected() -> None:

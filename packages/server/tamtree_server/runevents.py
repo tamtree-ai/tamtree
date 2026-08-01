@@ -204,6 +204,12 @@ class PersistentRunEventSink:
     # -- reader side: pure delegation, so the sink is substitutable wherever
     # the API holds a `RunEventStream` (the SSE route).
 
+    async def claim(self, run_id: str, workspace_id: str) -> None:
+        await self._inner.claim(run_id, workspace_id)
+
+    async def owner(self, run_id: str) -> str | None:
+        return await self._inner.owner(run_id)
+
     def subscribe(
         self, run_id: str, last_event_id: str | None = None, *, block_ms: int = 1_000
     ) -> AsyncIterator[tuple[str, RunEvent]]:

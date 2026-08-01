@@ -419,6 +419,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../composer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building a workflow by describing it
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../plugin-developer-guide/" class="md-nav__link">
         
   
@@ -6000,7 +6028,7 @@ tamtree.plugins                ee/ hook implementations (§17.7)
 <span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">from_node</span><span class="p">:</span><span class="w"> </span><span class="nv">filter</span><span class="p p-Indicator">,</span><span class="nt"> from_port</span><span class="p">:</span><span class="w"> </span><span class="s">&quot;true&quot;</span><span class="p p-Indicator">,</span><span class="nt"> to_node</span><span class="p">:</span><span class="w"> </span><span class="nv">notify</span><span class="p p-Indicator">}</span>
 <span class="w">  </span><span class="nt">nodes_in_order</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">trigger</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">filter</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">notify</span><span class="p p-Indicator">]</span>
 </code></pre></div>
-<p>A crew Flow differs only in <code>flow_type: crew</code> and its node list (an <code>ai_root</code> Agent node referencing a standalone Agent by name, plus <code>ai_sub</code> attachments per WS5's cluster pattern). A worked Agent example:</p>
+<p>A crew Flow differs only in <code>flow_type: crew</code> and its node list (an <code>ai_root</code> Agent node referencing a standalone Agent by name, plus <code>ai_sub</code> attachments per WS5's cluster pattern). <code>ai_root</code> is the <em>dispatch</em> kind, not "crew lead": a pipeline may also carry an <code>ai_root</code> node — <code>tamtree.agent_step</code> runs a referenced Agent for a single call, inside the same §6.5 step envelope as any other node — while the crew lead <code>tamtree.agent</code> runs only through <code>CrewWorkflow</code>'s harness and is refused at plan time anywhere else. A worked Agent example:</p>
 <div class="highlight"><pre><span></span><code><span class="nt">apiVersion</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">tamtree.dev/v1</span>
 <span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Agent</span>
 <span class="nt">metadata</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="nv">receptionist</span><span class="p p-Indicator">}</span>

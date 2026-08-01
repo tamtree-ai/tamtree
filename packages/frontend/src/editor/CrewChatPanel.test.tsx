@@ -80,6 +80,16 @@ describe('CrewChatPanel', () => {
       expect(post).toBeTruthy();
       expect(JSON.parse(String((post![1] as RequestInit).body))).toEqual({ content: 'Hello' });
     });
+    /* Wait for the stream too, as every test below does. The POST call is
+       recorded before its response resolves, so without this the test can end
+       while `setActiveRunId` is still pending — `afterEach` then unstubs
+       `EventSource` out from under the effect that opens it, and the run fails
+       with "EventSource is not defined" from a *later* file. That is the
+       intermittent failure carried as a wave-1 follow-up; reproduced and fixed
+       2026-07-29. */
+    await waitFor(() =>
+      expect(FakeEventSource.instances.some((s) => s.url.includes('run-1'))).toBe(true),
+    );
   });
 
   it('creates an untrusted-channel thread when "As customer" is on', async () => {

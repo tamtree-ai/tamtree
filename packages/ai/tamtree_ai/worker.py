@@ -16,6 +16,7 @@ from tamtree_sdk import PluginRegistry
 if TYPE_CHECKING:
     from tamtree_sdk.tools import ToolRuntime
 
+    from tamtree_ai.composer_runner import ComposerRunner
     from tamtree_ai.harness import (
         AgentSource,
         CrewSegmentRunner,
@@ -26,7 +27,12 @@ if TYPE_CHECKING:
         SkillStore,
     )
 
-__all__ = ["LazyCrewSegmentRunner", "build_crew_runner"]
+__all__ = [
+    "LazyComposerRunner",
+    "LazyCrewSegmentRunner",
+    "build_composer_runner",
+    "build_crew_runner",
+]
 
 
 class LazyCrewSegmentRunner:
@@ -121,6 +127,77 @@ class LazyCrewSegmentRunner:
     async def erase_threads(self, workspace_id: str, conversation_ids: list[str]) -> None:
         """Forward the engine's `SegmentRunner.erase_threads` (P6.8 GDPR erase)."""
         await (await self._get()).erase_threads(workspace_id, conversation_ids)
+
+
+class LazyComposerRunner:
+    """The Composer's turn runner, assembled on the first message.
+
+    Same reason as `LazyCrewSegmentRunner`: the server resolves this module by
+    importlib, and a worker that never gets a composer message should never
+    load langchain/langgraph. Unlike the crew runner there is no thread-store
+    pool to build (a composer turn is stateless, D-CO3), so "assembling" is
+    just the deferred import.
+    """
+
+    def __init__(
+        self,
+        *,
+        registry: PluginRegistry,
+        models: "ProfileSource",
+        object_store: "ObjectStore",
+        events: Any | None = None,
+        tool_runtime: "ToolRuntime | None" = None,
+    ) -> None:
+        self._registry = registry
+        self._models = models
+        self._object_store = object_store
+        self._events = events
+        self._tool_runtime = tool_runtime
+        self._runner: ComposerRunner | None = None
+        self._lock = asyncio.Lock()
+
+    async def _get(self) -> "ComposerRunner":
+        async with self._lock:
+            if self._runner is None:
+                from tamtree_ai.composer_runner import ComposerRunner
+
+                self._runner = ComposerRunner(
+                    registry=self._registry,
+                    models=self._models,
+                    object_store=self._object_store,
+                    events=self._events,
+                    tool_runtime=self._tool_runtime,
+                )
+        return self._runner
+
+    async def run_turn(
+        self, turn: dict[str, Any], *, heartbeat: Callable[[], None]
+    ) -> dict[str, Any]:
+        return await (await self._get()).run_turn(turn, heartbeat=heartbeat)
+
+
+def build_composer_runner(
+    *,
+    registry: PluginRegistry,
+    models: "ProfileSource",
+    object_store: "ObjectStore",
+    events: Any | None = None,
+    tool_runtime: "ToolRuntime | None" = None,
+) -> LazyComposerRunner:
+    """The composer half of worker boot (phase 2 wires it into
+    `RuntimeContext`). No `database_url`: a composer turn keeps no state.
+
+    `tool_runtime` is the same seam the crew runner gets, and is what lets a
+    turn test-run the code it writes (§2.4). Optional: a worker without one
+    still composes, and says the code was not test-run rather than implying it
+    was."""
+    return LazyComposerRunner(
+        registry=registry,
+        models=models,
+        object_store=object_store,
+        events=events,
+        tool_runtime=tool_runtime,
+    )
 
 
 def build_crew_runner(

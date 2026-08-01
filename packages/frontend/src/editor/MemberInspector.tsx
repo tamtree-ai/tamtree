@@ -89,6 +89,9 @@ export interface MemberInspectorProps {
    *  and flash it. The `nonce` is what makes a *repeat* click on the same tile
    *  re-focus — the facet alone would be an unchanged prop. */
   focusFacet?: { facet: MemberFacet; nonce: number } | null;
+  /** Soft freeze (§20.3): a Composer turn is in flight, so hold the user's
+   *  edits — the same treatment `ParamPanel` gives the node inspector. */
+  readOnly?: boolean;
 }
 
 /** Radix Select has no empty-string value, so "none" needs a sentinel. */
@@ -129,6 +132,7 @@ export function MemberInspector({
   onCommitPatch,
   onRemove,
   focusFacet,
+  readOnly,
 }: MemberInspectorProps) {
   const record = member.member;
   const [confirming, setConfirming] = useState(false);
@@ -179,7 +183,15 @@ export function MemberInspector({
   const commit = (patch: Partial<MemberRecord>) => onCommitPatch?.(patch);
 
   return (
-    <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-4">
+    <div
+      inert={readOnly || undefined}
+      className={cn('flex min-h-0 flex-col gap-4 overflow-y-auto p-4', readOnly && 'opacity-60')}
+    >
+      {readOnly && (
+        <p className="-mx-4 -mt-4 border-b border-hairline bg-surface-2 px-4 py-2 text-[12px] text-ink-3">
+          The Composer is editing this flow — your changes are paused.
+        </p>
+      )}
       <div>
         <div className="text-[13.5px] font-[650] text-ink">Crew member</div>
         <p className="mt-0.5 text-[12px] text-ink-3">

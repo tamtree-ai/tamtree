@@ -2103,6 +2103,92 @@
         "title": "ComponentStateOut",
         "type": "object"
       },
+      "ComposerChatTurn": {
+        "properties": {
+          "content": {
+            "maxLength": 16000,
+            "title": "Content",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "content"
+        ],
+        "title": "ComposerChatTurn",
+        "type": "object"
+      },
+      "ComposerMessageIn": {
+        "description": "One composer message plus the editor state it was sent against.\n\n`definition` is the client's *draft* as it stands, parsed but deliberately\nnot `validate_flow`'d: a draft mid-edit legitimately carries advisory gaps\n(an unconnected credential, a param the user has not filled in yet), and\nrefusing to compose against one would make the panel useless exactly when\nit is most wanted. The structural rules are enforced per edit by\n`ComposerDraft` on the worker instead.",
+        "properties": {
+          "content": {
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Content",
+            "type": "string"
+          },
+          "definition": {
+            "$ref": "#/components/schemas/FlowDefinition"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/ComposerChatTurn"
+            },
+            "maxItems": 20,
+            "title": "Messages",
+            "type": "array"
+          },
+          "model_profile_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Profile Id"
+          },
+          "selected_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Node Id"
+          }
+        },
+        "required": [
+          "content",
+          "definition"
+        ],
+        "title": "ComposerMessageIn",
+        "type": "object"
+      },
+      "ComposerTurnAccepted": {
+        "properties": {
+          "turn_id": {
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id"
+        ],
+        "title": "ComposerTurnAccepted",
+        "type": "object"
+      },
       "Connection": {
         "additionalProperties": false,
         "properties": {

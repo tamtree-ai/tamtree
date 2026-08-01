@@ -25,7 +25,7 @@ from tamtree_engine import (
     RuntimeContext,
     step_output_key,
 )
-from tamtree_engine.models import NodeStepInput, RunInput
+from tamtree_engine.models import HumanMessage, NodeStepInput, RunInput
 from tamtree_engine.stores import InMemoryFlowProvider
 from tamtree_engine.temporal import _WORKFLOW_RUNNER, create_worker
 from tamtree_sdk import ExecutionContext, FlowDefinition, Item, NodeManifest, PluginRegistry
@@ -146,6 +146,23 @@ class LoopSubjectNode:
         raise AssertionError("loop nodes never execute as activities")
 
 
+class ApprovalSubjectNode:
+    """Manifest-only, like `WaitNode`: an approval node parks in the workflow
+    on a `human_input` signal and never executes as an activity."""
+
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.approval",
+        outputs=[{"name": "approved"}, {"name": "rejected"}],
+        params=[
+            {"name": "title", "label": "Headline", "type": "string"},
+            {"name": "timeout_s", "label": "Wait for", "type": "number"},
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        raise AssertionError("approval nodes never execute as activities")
+
+
 class SubflowTriggerNode:
     """The body flow's entry node — the contract a loop body must carry."""
 
@@ -238,6 +255,31 @@ HISTORY_FLOWS: dict[str, FlowDefinition] = {
         ],
         order=["emit", "lp", "capture"],
     ),
+    # §6.8 approval gate: the run parks on a signal mid-history. The park is a
+    # `wait_condition` rather than a timer, so its history shape is unlike
+    # `wait-timer`'s — and an in-flight run sitting on one is exactly the run a
+    # deploy must not strand.
+    "approval-gate": _flow(
+        nodes=[
+            {"id": "emit", "type": "test.emit", "params": {"value": "refund"}},
+            {
+                "id": "gate",
+                "type": "tamtree.approval",
+                "params": {"title": "Approve {{ $json['value'] }}?", "timeout_s": 3600},
+            },
+            {"id": "capture", "type": "test.capture"},
+        ],
+        connections=[
+            {"from_node": "emit", "to_node": "gate"},
+            {"from_node": "gate", "from_port": "approved", "to_node": "capture"},
+        ],
+        order=["emit", "gate", "capture"],
+    ),
+}
+
+# Scenarios whose recording needs the run answered rather than merely awaited.
+HISTORY_SIGNALS: dict[str, list[HumanMessage]] = {
+    "approval-gate": [HumanMessage(decision="approve", decided_by="user:ada")],
 }
 
 # The body `loop-for-each` runs each pass. Kept out of `HISTORY_FLOWS` because
@@ -261,6 +303,7 @@ def _runtime(definition: FlowDefinition) -> tuple[RuntimeContext, InMemoryObject
         FlakyNode(),
         CaptureNode(),
         WaitNode(),
+        ApprovalSubjectNode(),
         FanOutNode(),
         LoopSubjectNode(),
         SubflowTriggerNode(),
@@ -321,6 +364,8 @@ async def test_committed_history_replays_against_current_workflow_code(
                 id=f"wf-history-{name}",
                 task_queue=TQ_DEFAULT,
             )
+            for message in HISTORY_SIGNALS.get(name, []):
+                await handle.signal(PipelineWorkflow.human_input, message)
             await handle.result()
             history = await handle.fetch_history()
         path.parent.mkdir(parents=True, exist_ok=True)

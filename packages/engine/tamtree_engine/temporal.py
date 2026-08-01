@@ -255,6 +255,8 @@ def create_worker(
             pipeline.collect_loop_iteration,
             pipeline.evaluate_loop_condition,
             pipeline.finalize_loop_output,
+            pipeline.park_for_approval,
+            pipeline.resume_from_approval,
             pipeline.create_error_run,
             pipeline.emit_output,
             pipeline.finalize_run,

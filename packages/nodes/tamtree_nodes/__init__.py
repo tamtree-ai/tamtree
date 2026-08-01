@@ -24,6 +24,7 @@ from tamtree_nodes.http import HttpRequestNode
 from tamtree_nodes.media import MediaNode
 from tamtree_nodes.triggers import PollTriggerNode
 from tamtree_nodes.utility import (
+    ApprovalNode,
     CrewNode,
     ErrorTriggerNode,
     FilterNode,
@@ -56,6 +57,7 @@ UtilityNode = (
     | SortNode
     | SplitOutNode
     | WaitNode
+    | ApprovalNode
     | CrewNode
     | LoopNode
     | SubworkflowNode
@@ -97,6 +99,7 @@ UTILITY_NODES: list[Any] = [
     SortNode(),
     SplitOutNode(),
     WaitNode(),
+    ApprovalNode(),
     CrewNode(),
     LoopNode(),
     SubworkflowNode(),
@@ -118,6 +121,7 @@ __all__ = [
     "CONNECTOR_NODES",
     "UTILITY_NODES",
     "AggregateNode",
+    "ApprovalNode",
     "CodeNode",
     "CrewNode",
     "ErrorTriggerNode",

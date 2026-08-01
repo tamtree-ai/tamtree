@@ -13,6 +13,7 @@ from typing import Any, ClassVar
 from tamtree_sdk import ExecutionContext, Item, NodeManifest
 
 __all__ = [
+    "ApprovalNode",
     "CrewNode",
     "ErrorTriggerNode",
     "FilterNode",
@@ -391,6 +392,76 @@ class FilterNode:
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         kept = [item for item in ctx.input_items() if ctx.param("condition", item=item)]
         return {"main": kept}
+
+
+class ApprovalNode:
+    """Registered as `tamtree.approval` — the reserved type the engine parks
+    on until a person decides (§6.8 in a pipeline, not only in a crew).
+
+    The run transitions to `awaiting_human`, the workflow waits on the same
+    `human_input` signal a crew parks on, and the decision routes the step's
+    items to `approved` or `rejected`. Two named ports rather than the `error`
+    port on purpose: a rejection is a business outcome ("the draft was not good
+    enough"), not a node failure, and routing it through `error` would entangle
+    it with `on_error`/`retry_on_fail`. `execute()` never runs (the workflow
+    intercepts the "approval" role), but fails loudly if it somehow does."""
+
+    name: ClassVar[str] = "tamtree.approval"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.approval",
+        display_name="Approval",
+        description="Pauses the run until someone approves or rejects, then continues.",
+        category="Human",
+        outputs=[{"name": "approved"}, {"name": "rejected"}],
+        params=[
+            {
+                "name": "title",
+                "label": "Headline",
+                "type": "string",
+                "default": "Approval needed",
+                "description": "What the reviewer sees first, e.g. 'Send this refund?'.",
+            },
+            {
+                "name": "message",
+                "label": "Context for the reviewer",
+                "type": "string",
+                "default": "",
+                "description": (
+                    "What they need in order to decide. Expressions resolve here against "
+                    "this step's first input item, e.g. {{ $json['amount'] }}."
+                ),
+            },
+            {
+                "name": "timeout_s",
+                "label": "Wait for",
+                "type": "number",
+                "default": 86400,
+                "description": (
+                    "Seconds to wait for a decision; 0 waits forever. Like the Wait step's "
+                    "delay this reads the stored value — {{ }} expressions do not resolve "
+                    "here, so it cannot depend on upstream data."
+                ),
+            },
+            {
+                "name": "on_timeout",
+                "label": "If nobody answers",
+                "type": "options",
+                "default": "reject",
+                "options": [
+                    {"value": "reject", "label": "Reject"},
+                    {"value": "approve", "label": "Approve"},
+                ],
+                "description": (
+                    "An approval gate is never auto-approved by default: silence rejects. "
+                    "Approve exists only as a deliberate choice — pick it and you are "
+                    "saying nobody's answer means yes."
+                ),
+            },
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        raise AssertionError("approval nodes park in the workflow, not in an activity")
 
 
 class WaitNode:

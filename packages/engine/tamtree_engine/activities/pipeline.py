@@ -27,6 +27,7 @@ from tamtree_sdk import (
     NodeManifest,
 )
 from tamtree_sdk.events import (
+    AwaitingHumanEvent,
     RunCompleteEvent,
     RunFailedEvent,
     StepCompleteEvent,
@@ -63,6 +64,7 @@ from tamtree_engine.graph import (
     partial_run_nodes,
 )
 from tamtree_engine.models import (
+    ApprovalPark,
     BinaryGcInput,
     BinaryGcResult,
     CollectLoopIterationInput,
@@ -75,6 +77,7 @@ from tamtree_engine.models import (
     LoopStage,
     NodeRole,
     NodeStepInput,
+    ParkForApprovalInput,
     PartitionMaintenanceInput,
     PartitionMaintenanceResult,
     PersistCrewNodeOutputInput,
@@ -86,6 +89,7 @@ from tamtree_engine.models import (
     PolledTrigger,
     PollFireInput,
     RecordPollErrorInput,
+    ResumeFromApprovalInput,
     RunInput,
     RunOutput,
     ScheduleFireInput,
@@ -121,6 +125,7 @@ if TYPE_CHECKING:
     from tamtree_sdk.events import RunEvent
 
 __all__ = [
+    "APPROVAL_NODE_TYPES",
     "CREW_NODE_TYPES",
     "LOOP_NODE_TYPES",
     "SUBFLOW_NODE_TYPES",
@@ -139,6 +144,14 @@ SUBFLOW_NODE_TYPES = frozenset({"tamtree.subworkflow"})
 # §WS2 Loop: the same child-pipeline machinery, run once per pass. Reserved for
 # the same reason — the workflow, not an activity, decides how many times.
 LOOP_NODE_TYPES = frozenset({"tamtree.loop"})
+# §6.8 in a pipeline: the run parks on a person's decision. Reserved for the
+# same reason Wait is — the workflow, not an activity, holds the park, because
+# only workflow code can wait durably for a signal at zero compute.
+APPROVAL_NODE_TYPES = frozenset({"tamtree.approval"})
+# How long a gate waits by default when the author leaves the field empty. The
+# manifest carries the same number; this is the parse-side floor for a stored
+# definition that predates the param or has it blank.
+DEFAULT_APPROVAL_TIMEOUT_S = 86400.0
 # D-L7: a pass costs roughly a dozen history events (stage, child, collect, and
 # in `while` mode a condition), so 500 passes stays comfortably inside
 # Temporal's limits and `PipelineWorkflow` still never needs Continue-As-New.
@@ -180,6 +193,8 @@ def _node_role(node: NodeInstance, manifest: NodeManifest) -> NodeRole:
         return "subflow"
     if node.type in LOOP_NODE_TYPES:
         return "loop"
+    if node.type in APPROVAL_NODE_TYPES:
+        return "approval"
     if manifest.kind == "ai_root":
         return "agent"
     return "standard"
@@ -297,6 +312,35 @@ def _loop_int(node: NodeInstance, param: str, default: int, low: int, high: int)
             non_retryable=True,
         ) from error
     return max(low, min(high, value))
+
+
+def _approval_timeout_s(node: NodeInstance) -> float:
+    """How long an approval gate waits, read once at plan time. Negative is
+    read as 0 — "wait forever" — rather than rejected: a negative duration has
+    no other sensible reading, and failing the run over it would punish a typo
+    with a dead flow."""
+    raw = node.params.get("timeout_s", DEFAULT_APPROVAL_TIMEOUT_S)
+    if raw is None or raw == "":
+        return DEFAULT_APPROVAL_TIMEOUT_S
+    try:
+        return max(0.0, float(raw))
+    except (TypeError, ValueError) as error:
+        raise ApplicationError(
+            f"approval node {node.id!r} has a non-numeric 'timeout_s' param: {raw!r}",
+            non_retryable=True,
+        ) from error
+
+
+def _approval_on_timeout(node: NodeInstance) -> str:
+    raw = node.params.get("on_timeout")
+    value = "reject" if raw is None or raw == "" else str(raw)
+    if value not in {"reject", "approve"}:
+        raise ApplicationError(
+            f"approval node {node.id!r} has an unknown 'on_timeout': {raw!r}"
+            " (expected 'reject' or 'approve')",
+            non_retryable=True,
+        )
+    return value
 
 
 def _loop_batch_size(node: NodeInstance) -> int:
@@ -805,6 +849,10 @@ class PipelineActivities:
             loop_on_item_error=(
                 _loop_choice(node, "on_item_error", ("stop", "skip")) if role == "loop" else "stop"
             ),
+            approval_timeout_s=(
+                _approval_timeout_s(node) if role == "approval" else DEFAULT_APPROVAL_TIMEOUT_S
+            ),
+            approval_on_timeout=_approval_on_timeout(node) if role == "approval" else "reject",
         )
 
     @activity.defn
@@ -1689,6 +1737,154 @@ class PipelineActivities:
             output_ref=ref,
             items_count=len(main),
             emitted_ports=(["main"] if main else []) + (["failed"] if failed else []),
+            budget_exceeded=await self._budget_exceeded(inp.run.workspace_id),
+        )
+
+    # -- §6.8 approval gate (Phase 4) ---------------------------------------
+
+    def _approval_text(
+        self, node: NodeInstance, param: str, fallback: str, scope: ExpressionScope
+    ) -> str:
+        """One of the gate's two author-written strings, with its `{{ }}`
+        resolved. Unlike Wait's delay these run in an activity, so they *can*
+        read the step's input — which is the whole point: "Approve the £{{
+        $json['amount'] }} refund?" is the difference between a gate someone
+        can decide and one they have to go and look up."""
+        raw = node.params.get(param)
+        if raw is None or str(raw).strip() == "":
+            return fallback
+        try:
+            resolved = resolve_string(str(raw), scope)
+        except ExpressionError as error:
+            raise ApplicationError(
+                f"approval node {node.id!r} has a {param!r} that could not be read: {error}",
+                non_retryable=True,
+            ) from error
+        return "" if resolved is None else str(resolved)
+
+    @activity.defn
+    async def park_for_approval(self, inp: ParkForApprovalInput) -> ApprovalPark:
+        """§6.8 in a pipeline: hold the run open for a person.
+
+        Writes the run's `awaiting_human` status through the §6.2 validator,
+        records the node's `running` step row so the gate is visible in the
+        timeline while it waits, and publishes the §17.4 `awaiting_human` event
+        the run detail renders its banner from. The workflow does the waiting;
+        this only makes the wait legible."""
+        if inp.run.nested:
+            # A decision is signalled to one workflow, addressed by the run id
+            # (`run-{run_id}`). A sub-workflow or loop-body child is a different
+            # execution under the same run, which that address cannot reach — so
+            # a gate down there would park until its timeout with no way for
+            # anyone to answer it. Refusing is the honest failure.
+            raise ApplicationError(
+                f"approval node {inp.node_id!r} runs inside a sub-workflow or loop body;"
+                " an approval can only be answered in the flow the run started from",
+                non_retryable=True,
+            )
+        definition = await self._definition(inp.run)
+        node = next(n for n in definition.nodes if n.id == inp.node_id)
+        manifests = await self._manifests(inp.run.workspace_id)
+        items = (await self._load_inputs(inp.run, definition, manifests, inp.node_id)).get(
+            "main", []
+        )
+        scope = ExpressionScope(
+            item=items[0] if items else Item(),
+            workflow_id=inp.run.flow_id,
+            execution_id=inp.run.run_id,
+            params=node.params,
+            variables=inp.variables,
+        )
+        title = self._approval_text(node, "title", "Approval needed", scope)
+        message = self._approval_text(node, "message", "", scope)
+        if self._ctx.runs is not None:
+            await self._ctx.runs.transition_run(
+                inp.run.workspace_id, inp.run.run_id, "awaiting_human"
+            )
+        await self._record_step(
+            StepRecord(
+                run_id=inp.run.run_id,
+                workspace_id=inp.run.workspace_id,
+                node_id=self._step_id(inp.run, inp.node_id),
+                node_type=node.type,
+                step_index=definition.nodes_in_order.index(inp.node_id),
+                status="running",
+            )
+        )
+        await self._publish(
+            AwaitingHumanEvent(
+                run_id=inp.run.run_id,
+                seq=0,
+                ts=datetime.now(UTC),
+                kind="approval",
+                prompt=title,
+                # `node_id` is what a decision must name; `workflow_id` is the
+                # execution it must be signalled to. Both ride the payload
+                # rather than new event fields — the type is shared with the
+                # crew surface, which needs neither.
+                payload={
+                    "node_id": inp.node_id,
+                    "step_id": self._step_id(inp.run, inp.node_id),
+                    "message": message,
+                    "workflow_id": inp.workflow_id,
+                    "items_count": len(items),
+                },
+            ),
+            workspace_id=inp.run.workspace_id,
+        )
+        return ApprovalPark(title=title, message=message)
+
+    @activity.defn
+    async def resume_from_approval(self, inp: ResumeFromApprovalInput) -> StepResult:
+        """§6.8 in a pipeline: the decision landed — put the run back to
+        `running` and persist the gate's output.
+
+        The items go out unchanged on `approved` or `rejected`, each carrying
+        `_approval` (the same underscore convention the check node uses): a
+        downstream step reads exactly the data it would have read without the
+        gate, and can still say who cleared it. Only one port is written, so the
+        other branch prunes by the same rule If and Switch rely on."""
+        port = "approved" if inp.decision == "approve" else "rejected"
+        definition = await self._definition(inp.run)
+        node = next(n for n in definition.nodes if n.id == inp.node_id)
+        manifests = await self._manifests(inp.run.workspace_id)
+        items = (await self._load_inputs(inp.run, definition, manifests, inp.node_id)).get(
+            "main", []
+        )
+        stamp = {
+            "decision": inp.decision,
+            "message": inp.message,
+            "decided_by": inp.decided_by,
+            "decided_at": datetime.now(UTC).isoformat(),
+            "timed_out": inp.timed_out,
+            "title": inp.title,
+        }
+        serialized: list[dict[str, Any]] = []
+        for item in items:
+            raw = item.model_dump(mode="json", by_alias=True)
+            raw["json"] = dict(raw.get("json") or {}) | {"_approval": stamp}
+            serialized.append(raw)
+        ref = self._output_key(inp.run, inp.node_id)
+        await self._store().put_json(ref, {port: serialized})
+        if self._ctx.runs is not None:
+            await self._ctx.runs.transition_run(inp.run.workspace_id, inp.run.run_id, "running")
+        await self._record_step(
+            StepRecord(
+                run_id=inp.run.run_id,
+                workspace_id=inp.run.workspace_id,
+                node_id=self._step_id(inp.run, inp.node_id),
+                node_type=node.type,
+                step_index=definition.nodes_in_order.index(inp.node_id),
+                status="succeeded",
+                output_ref=ref,
+            )
+        )
+        return StepResult(
+            step_id=inp.node_id,
+            status="succeeded",
+            output_ref=ref,
+            items_count=len(serialized),
+            emitted_ports=[port] if serialized else [],
             budget_exceeded=await self._budget_exceeded(inp.run.workspace_id),
         )
 

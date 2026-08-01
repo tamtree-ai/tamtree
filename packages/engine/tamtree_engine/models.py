@@ -13,6 +13,7 @@ from tamtree_sdk.items import BinaryRef
 
 __all__ = [
     "MAX_NESTING_DEPTH",
+    "ApprovalPark",
     "AsyncGuardrailInput",
     "AttachmentRef",
     "CodePackageResolveFail",
@@ -57,6 +58,7 @@ __all__ = [
     "NodeRole",
     "NodeStepInput",
     "OnError",
+    "ParkForApprovalInput",
     "PersistCrewNodeOutputInput",
     "PersistErrorOutputInput",
     "PersistSubflowNodeOutputInput",
@@ -71,6 +73,7 @@ __all__ = [
     "PrivacyEraseInput",
     "PublishedFlow",
     "RecordPollErrorInput",
+    "ResumeFromApprovalInput",
     "ResumeValue",
     "RunInput",
     "RunOutput",
@@ -93,7 +96,7 @@ __all__ = [
 
 RunStatus = Literal["succeeded", "failed", "cancelled"]
 OnError = Literal["stop", "continue", "error_output"]
-NodeRole = Literal["standard", "agent", "crew", "subflow", "loop", "wait"]
+NodeRole = Literal["standard", "agent", "approval", "crew", "subflow", "loop", "wait"]
 SegmentKind = Literal["final_answer", "awaiting_human", "turn_budget", "pipeline_call"]
 
 # P4.10: nesting levels a run may compose (pipeline → crew → pipeline → …).
@@ -273,6 +276,12 @@ class HumanMessage(BaseModel):
     # P8.7 (WS6): append-only, back-compat — older payloads have no field and
     # deserialize to []. Only the widget message surface sets it today.
     attachments: list[AttachmentRef] = Field(default_factory=list)
+    # Phase 4 approval gate: who decided, as the API's audit principal names
+    # them. Append-only and unused by the crew path — a pipeline gate stamps it
+    # onto the items it passes through, because "approved" without "by whom" is
+    # not an audit trail. Never trusted from the signal alone: the route sets it
+    # from the authenticated caller, never from the request body.
+    decided_by: str = ""
 
     def resume_payload(self) -> str | dict[str, Any]:
         """What the harness resumes the graph with (§6.8): the reply text
@@ -552,6 +561,51 @@ class FinalizeLoopOutputInput(BaseModel):
     failures: list[LoopFailure] = Field(default_factory=list)
 
 
+class ParkForApprovalInput(BaseModel):
+    """Phase 4 approval gate: park the run at `node_id` and tell anyone
+    watching. The activity transitions the run to `awaiting_human` through the
+    §6.2 validator, writes the node's `running` step row, and publishes the
+    §17.4 `awaiting_human` event carrying the resolved headline and context —
+    resolved *here*, because an activity has the evaluator and the step's input
+    items and workflow code has neither.
+
+    `workflow_id` rides along so the event names the execution a decision must
+    be signalled to; `variables` is the run's `$vars` snapshot, the same one
+    every other step's expressions resolve against."""
+
+    run: RunInput
+    node_id: str
+    workflow_id: str = ""
+    variables: dict[str, Any] = Field(default_factory=dict)
+
+
+class ApprovalPark(BaseModel):
+    """What the park recorded, for the workflow's history and for the resume
+    step record — the reviewer sees the resolved strings, so the resume must
+    write back the same ones the park published."""
+
+    title: str = ""
+    message: str = ""
+
+
+class ResumeFromApprovalInput(BaseModel):
+    """Phase 4 approval gate: the decision came in (or the wait timed out) —
+    transition the run back to `running`, persist the node's output document on
+    the decided port, and record the completed step.
+
+    The items pass through unchanged apart from `_approval` on each one (the
+    same underscore convention `_check` uses), so a downstream step reads the
+    data it would have read without the gate and can still see who cleared it."""
+
+    run: RunInput
+    node_id: str
+    decision: str  # "approve" | "reject"
+    message: str = ""
+    decided_by: str = ""
+    title: str = ""
+    timed_out: bool = False
+
+
 class ErrorRunInput(BaseModel):
     """P9.2 error workflows: create the error-handler run for a failed
     top-level run. The store guards unpublished/non-pipeline handlers and
@@ -730,6 +784,12 @@ class PlanNode(BaseModel):
     loop_max_iterations: int = 25  # clamped 1..500 by `load_execution_plan`
     loop_on_max_iterations: str = "fail"
     loop_on_item_error: str = "stop"
+    # Phase 4 approval gate: only the two knobs the *workflow* acts on. The
+    # headline and the reviewer's context stay activity-side, where they can
+    # resolve their `{{ }}` expressions against the step's input — the workflow
+    # never reads them, so carrying them here would only freeze them unresolved.
+    approval_timeout_s: float = 86400.0  # 0 ⇒ wait forever
+    approval_on_timeout: str = "reject"
 
 
 class PlanEdge(BaseModel):

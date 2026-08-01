@@ -4,8 +4,10 @@ engine prunes them per §6.3)."""
 
 from typing import Any
 
+import pytest
 from tamtree_nodes import (
     UTILITY_NODES,
+    ApprovalNode,
     CrewNode,
     FilterNode,
     IfNode,
@@ -147,6 +149,7 @@ def test_every_utility_node_declares_a_valid_manifest() -> None:
         "tamtree.sort",
         "tamtree.set_variable",
         "tamtree.wait",
+        "tamtree.approval",
         "tamtree.crew",
         "tamtree.loop",
         "tamtree.subworkflow",
@@ -171,6 +174,25 @@ def test_every_utility_node_declares_a_valid_manifest() -> None:
     }
     for node in UTILITY_NODES:
         assert node.name == node.manifest.name  # registry registers by this attr
+
+
+async def test_an_approval_node_never_runs_as_an_activity() -> None:
+    """Like Crew and Loop: the workflow intercepts the role before an activity
+    is dispatched, so reaching `execute` at all means the interception broke."""
+    with pytest.raises(AssertionError):
+        await ApprovalNode().execute(NodeTestContext(inputs={"main": _items({"n": 1})}))
+
+
+def test_an_approval_gate_is_never_auto_approved_by_default() -> None:
+    """§6.8's rule, pinned where an author meets it: silence rejects, and
+    approving on silence is a choice someone has to make on purpose."""
+    params = {param.name: param for param in ApprovalNode.manifest.params}
+    assert params["on_timeout"].default == "reject"
+    options = params["on_timeout"].options or []
+    assert [option.value for option in options] == ["reject", "approve"]
+    # Two decision ports, not the error port: a rejection is a business
+    # outcome, not a node failure, and must not meet the on_error matrix.
+    assert [port.name for port in ApprovalNode.manifest.outputs] == ["approved", "rejected"]
 
 
 def test_crew_node_takes_a_crew_reference_under_the_same_param_key() -> None:

@@ -1275,6 +1275,43 @@ export interface components {
             /** Set Hash */
             set_hash: string | null;
         };
+        /** ComposerChatTurn */
+        ComposerChatTurn: {
+            /** Content */
+            content: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "user" | "assistant";
+        };
+        /**
+         * ComposerMessageIn
+         * @description One composer message plus the editor state it was sent against.
+         *
+         *     `definition` is the client's *draft* as it stands, parsed but deliberately
+         *     not `validate_flow`'d: a draft mid-edit legitimately carries advisory gaps
+         *     (an unconnected credential, a param the user has not filled in yet), and
+         *     refusing to compose against one would make the panel useless exactly when
+         *     it is most wanted. The structural rules are enforced per edit by
+         *     `ComposerDraft` on the worker instead.
+         */
+        ComposerMessageIn: {
+            /** Content */
+            content: string;
+            definition: components["schemas"]["FlowDefinition"];
+            /** Messages */
+            messages?: components["schemas"]["ComposerChatTurn"][];
+            /** Model Profile Id */
+            model_profile_id?: string | null;
+            /** Selected Node Id */
+            selected_node_id?: string | null;
+        };
+        /** ComposerTurnAccepted */
+        ComposerTurnAccepted: {
+            /** Turn Id */
+            turn_id: string;
+        };
         /** Connection */
         Connection: {
             /** From Node */
@@ -3091,6 +3128,12 @@ export interface components {
         /** McpServerOut */
         McpServerOut: {
             /**
+             * Auth Status
+             * @default public
+             * @enum {string}
+             */
+            auth_status: "linked" | "unlinked" | "public";
+            /**
              * Auth Type
              * @default none
              */
@@ -3139,8 +3182,10 @@ export interface components {
         };
         /** McpServerPatch */
         McpServerPatch: {
+            /** Credential Id */
+            credential_id?: string | null;
             /** Description */
-            description: string;
+            description?: string | null;
         };
         /** McpServerRollup */
         McpServerRollup: {

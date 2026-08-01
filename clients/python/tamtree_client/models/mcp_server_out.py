@@ -6,6 +6,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
+from ..models.mcp_server_out_auth_status import McpServerOutAuthStatus
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="McpServerOut")
@@ -23,6 +24,7 @@ class McpServerOut:
         status (str):
         updated_at (datetime.datetime):
         url (str):
+        auth_status (Union[Unset, McpServerOutAuthStatus]):  Default: McpServerOutAuthStatus.PUBLIC.
         auth_type (Union[Unset, str]):  Default: 'none'.
         authorize_url (Union[None, Unset, str]):
         credential_id (Union[None, Unset, str]):
@@ -38,6 +40,7 @@ class McpServerOut:
     status: str
     updated_at: datetime.datetime
     url: str
+    auth_status: Union[Unset, McpServerOutAuthStatus] = McpServerOutAuthStatus.PUBLIC
     auth_type: Union[Unset, str] = "none"
     authorize_url: Union[None, Unset, str] = UNSET
     credential_id: Union[None, Unset, str] = UNSET
@@ -66,6 +69,10 @@ class McpServerOut:
         updated_at = self.updated_at.isoformat()
 
         url = self.url
+
+        auth_status: Union[Unset, str] = UNSET
+        if not isinstance(self.auth_status, Unset):
+            auth_status = self.auth_status.value
 
         auth_type = self.auth_type
 
@@ -99,6 +106,8 @@ class McpServerOut:
                 "url": url,
             }
         )
+        if auth_status is not UNSET:
+            field_dict["auth_status"] = auth_status
         if auth_type is not UNSET:
             field_dict["auth_type"] = auth_type
         if authorize_url is not UNSET:
@@ -149,6 +158,13 @@ class McpServerOut:
 
         url = d.pop("url")
 
+        _auth_status = d.pop("auth_status", UNSET)
+        auth_status: Union[Unset, McpServerOutAuthStatus]
+        if isinstance(_auth_status, Unset):
+            auth_status = UNSET
+        else:
+            auth_status = McpServerOutAuthStatus(_auth_status)
+
         auth_type = d.pop("auth_type", UNSET)
 
         def _parse_authorize_url(data: object) -> Union[None, Unset, str]:
@@ -182,6 +198,7 @@ class McpServerOut:
             status=status,
             updated_at=updated_at,
             url=url,
+            auth_status=auth_status,
             auth_type=auth_type,
             authorize_url=authorize_url,
             credential_id=credential_id,

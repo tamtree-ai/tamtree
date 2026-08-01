@@ -4,7 +4,7 @@
  * — the canvas rings, output drawer, and chat panel all read `RunProgress`.
  */
 
-import type { RunStatus } from './types';
+import type { FlowDefinition, RunStatus } from './types';
 
 export interface NodeRunState {
   status: RunStatus;
@@ -42,12 +42,32 @@ export type ChatItem =
     }
   | { id: string; type: 'banner'; status: 'succeeded' | 'failed'; message?: string }
   // CW7: a placeholder left in place of an answer an async guardrail retracted.
-  | { id: string; type: 'retracted' };
+  | { id: string; type: 'retracted' }
+  // §20.3: one edit the composer applied to its working copy — advisory chip
+  // UI. The authoritative result of the turn is `composerResult.definition`.
+  | { id: string; type: 'flow_edit'; op: string; summary: string; revision: number }
+  // §20.3 phase 4 §4: what the user still has to finish. `nodeId` is resolved
+  // by the panel against the applied definition — an item naming a real step
+  // becomes a chip that selects it, landing the user on the param panel where
+  // the job actually gets done.
+  | { id: string; type: 'open_items'; items: { text: string; nodeId: string | null }[] };
 
 export interface UsageState {
   tokensIn: number;
   tokensOut: number;
   costUsd: number;
+}
+
+/**
+ * §20.3: the finished product of a composer turn. The reducer only *records*
+ * it — applying a definition touches the canvas, which is an effect, so the
+ * panel does that once per `turnId + revision` and the reducer stays pure.
+ */
+export interface ComposerResult {
+  status: 'applied' | 'no_changes' | 'failed';
+  definition: FlowDefinition | null;
+  openItems: string[];
+  revision: number;
 }
 
 export interface RunProgress {
@@ -59,6 +79,7 @@ export interface RunProgress {
   messages: ChatItem[];
   awaitingHuman: AwaitingHumanState | null;
   usage: UsageState | null;
+  composerResult?: ComposerResult;
 }
 
 /** §17.4 wire shapes, narrowed to the fields the editor consumes. */
@@ -128,6 +149,20 @@ interface UsagePayload {
   tokens_out: number;
   cost_usd: number;
 }
+interface FlowEditPayload {
+  event: 'flow_edit';
+  op: string;
+  node_id: string | null;
+  summary: string;
+  revision: number;
+}
+interface ComposerDonePayload {
+  event: 'composer_done';
+  status: 'applied' | 'no_changes' | 'failed';
+  definition: FlowDefinition | null;
+  open_items: string[];
+  revision: number;
+}
 
 type KnownEvent =
   | StepStartPayload
@@ -141,7 +176,9 @@ type KnownEvent =
   | AwaitingHumanPayload
   | HumanMessagePayload
   | GuardrailPayload
-  | UsagePayload;
+  | UsagePayload
+  | FlowEditPayload
+  | ComposerDonePayload;
 
 let chatSeq = 0;
 function chatId(prefix: string): string {
@@ -189,6 +226,8 @@ const KNOWN_EVENTS = new Set([
   'human_message',
   'guardrail',
   'usage',
+  'flow_edit',
+  'composer_done',
 ]);
 
 function isKnownEvent(data: unknown): data is KnownEvent {
@@ -416,6 +455,36 @@ export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress
           tokensIn: data.tokens_in,
           tokensOut: data.tokens_out,
           costUsd: data.cost_usd,
+        },
+      };
+    case 'flow_edit':
+      // Chip strip only. The canvas is not touched until `composer_done`, so a
+      // turn the user stops mid-way leaves their draft exactly as it was.
+      return {
+        ...progress,
+        chatStatus: 'running',
+        messages: [
+          ...finalizeAssistantStream(progress.messages),
+          {
+            id: chatId('flow-edit'),
+            type: 'flow_edit',
+            op: data.op,
+            summary: data.summary,
+            revision: data.revision,
+          },
+        ],
+      };
+    case 'composer_done':
+      // Recorded, not applied — see `ComposerResult`. `run_complete` /
+      // `run_failed` still follows and is what closes the stream.
+      return {
+        ...progress,
+        messages: finalizeAssistantStream(progress.messages),
+        composerResult: {
+          status: data.status,
+          definition: data.definition,
+          openItems: data.open_items,
+          revision: data.revision,
         },
       };
   }

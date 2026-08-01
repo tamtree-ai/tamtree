@@ -19,6 +19,9 @@ __all__ = [
     "CodePackageResolveInput",
     "CodePackageResolveResult",
     "CollectPipelineCallInput",
+    "ComposerTurnFail",
+    "ComposerTurnInput",
+    "ComposerTurnResult",
     "CrewRunInput",
     "CrewSegmentInput",
     "CrewSpec",
@@ -701,6 +704,45 @@ class KbIngestFail(BaseModel):
     workspace_id: str
     document_id: str
     error: str
+
+
+# -- §20.3 workflow composer (tamtree-system) ----------------------------------
+
+
+class ComposerTurnInput(BaseModel):
+    """`ComposerWorkflow` argument: which composer turn to run, for whom.
+
+    Coordinates only — the definition, the transcript and the grounding
+    listings are far too large for Temporal history, so the API parks them in
+    the object store under the turn id and the runner reads them from there
+    (refs-not-payloads, §6.2). A turn shares no run row with the run engine:
+    composing is an editing session, not a run (D-CO5)."""
+
+    turn_id: str
+    workspace_id: str
+    flow_id: str
+
+
+class ComposerTurnResult(BaseModel):
+    """Counters and coordinates from one turn. The composed definition is
+    deliberately absent — it reached the client on `composer_done`, and copying
+    a whole flow through history would buy no reader."""
+
+    status: Literal["applied", "no_changes", "failed"] = "no_changes"
+    revision: int = 0
+    open_items: list[str] = Field(default_factory=list)
+    tokens_in: int = 0
+    tokens_out: int = 0
+    cost_usd: float = 0.0
+
+
+class ComposerTurnFail(BaseModel):
+    """`fail_composer_turn` input — the workflow's error path. The message is
+    sanitized by the workflow; the activity publishes it as given."""
+
+    turn_id: str
+    workspace_id: str
+    message: str
 
 
 # -- P7.8 skill scan (tamtree-system) ------------------------------------------

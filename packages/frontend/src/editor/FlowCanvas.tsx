@@ -66,6 +66,7 @@ import { addMember, applyMemberEdit, removeMember, type MemberRecord } from './m
 import { NodePalette, PALETTE_DRAG_TYPE } from './NodePalette';
 import { AgentConfigDrawer } from './AgentConfigDrawer';
 import { AgentReadthrough } from './AgentReadthrough';
+import { ComposerChatPanel } from './ComposerChatPanel';
 import { CrewChatPanel } from './CrewChatPanel';
 import { MemberInspector } from './MemberInspector';
 import { MemberNode } from './MemberNode';
@@ -126,6 +127,23 @@ export function isEditableTarget(target: EventTarget | null): boolean {
 export interface EditorSidePanelProps {
   /** Crew editor: chat panel is the default third column (deselected). */
   showCrewChat: boolean;
+  /** §20.3: the Composer takes the third column — the cell the pipeline's
+   *  "select a step" placeholder used to fill, and on a crew the **Build** half
+   *  of a Build | Test tab strip over the crew chat. Off by default so
+   *  non-canvas callers keep the old placeholder. */
+  showComposer?: boolean;
+  flowType?: FlowDefinition['flow_type'];
+  /** The live canvas draft, read at send time — see `ComposerChatPanelProps`. */
+  getDraft?: () => FlowDefinition | null;
+  /** Apply a composed definition as one undo step. */
+  onComposerApply?: (definition: FlowDefinition) => void;
+  /** Raised while a composer turn is in flight; carries the turn's stop handle
+   *  so the canvas overlay can offer ⏹ Stop as well as the panel footer. */
+  onComposerTurnActive?: (active: boolean, stop?: () => void) => void;
+  /** Soft freeze: hold the user's param edits while a turn is in flight. */
+  composerBusy?: boolean;
+  /** Select a step from an open item the composer raised about it (§4). */
+  onComposerSelectNode?: (nodeId: string) => void;
   /** Persisted flow id — crew chat threads are keyed on this. */
   flowId: string;
   /** Bumped by the header's "Test chat" control to focus the chat input. */
@@ -161,16 +179,54 @@ export interface EditorSidePanelProps {
   runPending?: boolean;
 }
 
+/** The Build | Test strip's buttons — the `CodeRunSection` tab idiom. */
+function PanelTabButton({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      onClick={onClick}
+      className={cn(
+        'rounded-[6px] px-2.5 py-[3px] text-[12px] font-semibold',
+        active ? 'bg-brand-soft text-brand-ink' : 'text-ink-3 hover:bg-surface-2',
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
 /**
  * The editor's third column. Pipelines always show the node inspector
  * (`ParamPanel`). Crews show the inspector while a node is selected and the
- * crew chat otherwise — the chat stays mounted (hidden via CSS) so selecting a
- * node never resets its conversation/SSE state (see CrewChatPanel). Exactly one
- * child occupies the grid cell at a time. Extracted so the gating is unit
+ * chat panels otherwise — those stay mounted (hidden via CSS) so selecting a
+ * node never resets their conversation/SSE state (see CrewChatPanel). Exactly
+ * one child occupies the grid cell at a time. Extracted so the gating is unit
  * testable without mounting React Flow.
+ *
+ * On a crew the cell is split by a **Build | Test** tab strip — Build composes
+ * the crew, Test exercises it. Both panels stay mounted for the same reason
+ * selection does not unmount them: a tab switch mid-turn must not drop an
+ * in-flight SSE stream on either side.
  */
 export function EditorSidePanel({
   showCrewChat,
+  showComposer,
+  flowType = 'pipeline',
+  getDraft,
+  onComposerApply,
+  onComposerTurnActive,
+  composerBusy,
+  onComposerSelectNode,
   flowId,
   chatFocusSignal,
   selected,
@@ -192,16 +248,72 @@ export function EditorSidePanel({
   onRunFrom,
   runPending,
 }: EditorSidePanelProps) {
+  const tabbed = showCrewChat && showComposer;
+  const [panelTab, setPanelTab] = useState<'build' | 'test'>('build');
+
+  // The header's "Test chat" control names the Test panel, so it has to reach
+  // it: focusing an input inside a CSS-hidden tab would otherwise do nothing
+  // visible and look like a dead button.
+  const lastFocusSignal = useRef(chatFocusSignal);
+  useEffect(() => {
+    if (chatFocusSignal === lastFocusSignal.current) return;
+    lastFocusSignal.current = chatFocusSignal;
+    setPanelTab('test');
+  }, [chatFocusSignal]);
+
+  const composer = showComposer && (
+    <ComposerChatPanel
+      flowId={flowId}
+      flowType={flowType}
+      getDraft={getDraft ?? (() => null)}
+      selectedId={selectedId}
+      onApplyEdit={onComposerApply ?? (() => {})}
+      onTurnActive={onComposerTurnActive}
+      onSelectNode={onComposerSelectNode}
+    />
+  );
+  const crewChat = showCrewChat && <CrewChatPanel flowId={flowId} focusSignal={chatFocusSignal} />;
+
   // A selected member owns the panel cell: its inspector edits the lead's
-  // `params.members`, pre-empting the node inspector. The crew chat stays
-  // mounted (CSS-hidden) either way, so selecting a member never resets its
+  // `params.members`, pre-empting the node inspector. The chat panels stay
+  // mounted (CSS-hidden) either way, so selecting a member never resets their
   // conversation/SSE state.
   return (
     <>
-      {showCrewChat && (
+      {tabbed && (
         <div className={cn('min-h-0', (selected || selectedMember) && 'hidden')}>
-          <CrewChatPanel flowId={flowId} focusSignal={chatFocusSignal} />
+          <div className="grid h-full grid-rows-[auto_minmax(0,1fr)]">
+            <div
+              role="tablist"
+              aria-label="Crew editor"
+              className="flex items-center gap-1 border-b border-l border-hairline bg-surface px-2.5 py-1.5"
+            >
+              <PanelTabButton active={panelTab === 'build'} onClick={() => setPanelTab('build')}>
+                Build
+              </PanelTabButton>
+              <PanelTabButton active={panelTab === 'test'} onClick={() => setPanelTab('test')}>
+                Test
+              </PanelTabButton>
+            </div>
+            {/* Both panels keep their row; only `display` moves, so neither
+                unmounts on a tab switch. */}
+            <div className={cn('row-start-2 min-h-0', panelTab !== 'build' && 'hidden')}>
+              {composer}
+            </div>
+            <div className={cn('row-start-2 min-h-0', panelTab !== 'test' && 'hidden')}>
+              {crewChat}
+            </div>
+          </div>
         </div>
+      )}
+      {!tabbed && showCrewChat && (
+        <div className={cn('min-h-0', (selected || selectedMember) && 'hidden')}>{crewChat}</div>
+      )}
+      {/* §20.3: mounted-hidden while a node is selected, exactly like the crew
+          chat above — an in-flight turn's EventSource and transcript must
+          survive the user clicking around the canvas mid-turn. */}
+      {!tabbed && showComposer && (
+        <div className={cn('min-h-0', selected && 'hidden')}>{composer}</div>
       )}
       {selectedMember && (
         <MemberInspector
@@ -212,10 +324,15 @@ export function EditorSidePanel({
           onCommitPatch={onMemberCommitPatch}
           onRemove={onMemberRemove ?? (() => {})}
           focusFacet={memberFocus}
+          readOnly={composerBusy}
         />
       )}
-      {!selectedMember && (!showCrewChat || selected) && (
+      {/* With the Composer holding the cell, a pipeline no longer needs the
+          "select a step" placeholder — the inspector appears only on selection,
+          which is now true for both flow types. */}
+      {!selectedMember && ((!showCrewChat && !showComposer) || selected) && (
         <ParamPanel
+          readOnly={composerBusy}
           instance={selected?.data.instance ?? null}
           manifest={selected?.data.manifest ?? null}
           health={selected?.data.health}
@@ -295,6 +412,17 @@ function FlowCanvasInner({
   const [memberFocus, setMemberFocus] = useState<{ facet: MemberFacet; nonce: number } | null>(
     null,
   );
+  /* §20.3 soft freeze: true while a composer turn is in flight. The agent works
+     on the snapshot it was sent, so letting the user edit underneath it would
+     silently lose one side of the change (rebase-on-conflict is a named wave-2
+     follow-up). `composerStop` is the turn's own abort, surfaced on the canvas
+     overlay so the user does not have to find the panel footer. */
+  const [composerBusy, setComposerBusy] = useState(false);
+  const composerStop = useRef<(() => void) | null>(null);
+  const onComposerTurnActive = useCallback((active: boolean, stop?: () => void) => {
+    composerStop.current = stop ?? null;
+    setComposerBusy(active);
+  }, []);
 
   /* P10.22 undo/redo: a bounded, FE-only stack of draft snapshots, initialized
      from the mount definition (so it resets whenever the canvas is re-mounted
@@ -355,17 +483,54 @@ function FlowCanvasInner({
     [manifests, setNodes, setEdges, setPinnedData],
   );
 
+  /* §20.3: the whole product of a composer turn lands here, in one shot. The
+     explicit commit is the point — it makes the turn exactly one history entry,
+     so ⌘Z restores the pre-turn canvas rather than unwinding the agent's edits
+     one at a time. `applyDraft` re-emits through `onDefinitionChange`, so the
+     ordinary autosave path carries it to the server. Node positions come from
+     the worker's auto-layout and are applied as-is. */
+  const onComposerApply = useCallback(
+    (definition: FlowDefinition) => {
+      applyDraft(definition);
+      latestDraft.current = definition;
+      dispatchHistory({ type: 'commit', definition });
+    },
+    [applyDraft],
+  );
+
+  /* Soft freeze (§20.3) covers undo/redo too, and for a sharper reason than the
+     other edits: the agent is composing against the snapshot it was sent, so an
+     undo landed mid-turn is overwritten seconds later by `onComposerApply` —
+     the user would watch their own ⌘Z evaporate. Guarded in the callback rather
+     than at the key handler so the toolbar buttons are covered by the same
+     line. */
   const undo = useCallback(() => {
-    if (!canUndo(history)) return;
+    if (composerBusy || !canUndo(history)) return;
     applyDraft(history.past[history.past.length - 1]!);
     dispatchHistory({ type: 'undo' });
-  }, [history, applyDraft]);
+  }, [history, applyDraft, composerBusy]);
 
   const redo = useCallback(() => {
-    if (!canRedo(history)) return;
+    if (composerBusy || !canRedo(history)) return;
     applyDraft(history.future[0]!);
     dispatchHistory({ type: 'redo' });
-  }, [history, applyDraft]);
+  }, [history, applyDraft, composerBusy]);
+
+  /* §20.3 §4: an open item names a step; clicking it lands the user on that
+     step's params, which is where the credential or the missing value actually
+     gets filled in. React Flow owns `selected` for real nodes, so the flag and
+     `selectedId` are set together — `onSelectionChange` reconciles them as
+     usual. One membership test decides both, so a node that is no longer on
+     the canvas (the user deleted it after the turn) selects nothing rather
+     than half-selecting. */
+  const selectNodeById = useCallback(
+    (nodeId: string) => {
+      if (!nodes.some((node) => node.id === nodeId)) return;
+      setNodes((current) => current.map((node) => ({ ...node, selected: node.id === nodeId })));
+      setSelectedId(nodeId);
+    },
+    [nodes, setNodes],
+  );
 
   /* Undo/redo keys are bound at the document while the canvas is mounted, not on
      the wrapper div: a wrapper listener only fires once focus already sits on a
@@ -400,17 +565,27 @@ function FlowCanvasInner({
     );
   }, [pinnedData, setNodes]);
 
-  const pinNode = useCallback((nodeId: string, items: PinnedItem[]) => {
-    setPinnedData((current) => ({ ...current, [nodeId]: items }));
-    pendingCommit.current = true; // pin is its own discrete undo entry
-  }, []);
+  /* `pinned_data` is part of the definition (`graphToFlow` folds it in), so
+     pin/unpin is an edit like any other and the soft freeze (§20.3) holds it. */
+  const pinNode = useCallback(
+    (nodeId: string, items: PinnedItem[]) => {
+      if (composerBusy) return;
+      setPinnedData((current) => ({ ...current, [nodeId]: items }));
+      pendingCommit.current = true; // pin is its own discrete undo entry
+    },
+    [composerBusy],
+  );
 
-  const unpinNode = useCallback((nodeId: string) => {
-    setPinnedData((current) =>
-      Object.fromEntries(Object.entries(current).filter(([id]) => id !== nodeId)),
-    );
-    pendingCommit.current = true; // unpin is its own discrete undo entry
-  }, []);
+  const unpinNode = useCallback(
+    (nodeId: string) => {
+      if (composerBusy) return;
+      setPinnedData((current) =>
+        Object.fromEntries(Object.entries(current).filter(([id]) => id !== nodeId)),
+      );
+      pendingCommit.current = true; // unpin is its own discrete undo entry
+    },
+    [composerBusy],
+  );
 
   /* Live run progress → node status rings. */
   useEffect(() => {
@@ -667,6 +842,7 @@ function FlowCanvasInner({
 
   const onConnect = useCallback(
     (connection: RFConnection) => {
+      if (composerBusy) return; // soft freeze (§20.3)
       const id = edgeId({
         from_node: connection.source,
         from_port: handleName(connection.sourceHandle, 'out-'),
@@ -676,11 +852,12 @@ function FlowCanvasInner({
       setEdges((current) => addEdge({ ...connection, id }, current));
       pendingCommit.current = true;
     },
-    [setEdges],
+    [setEdges, composerBusy],
   );
 
   const addNode = useCallback(
     (manifest: NodeManifest, position: { x: number; y: number }) => {
+      if (composerBusy) return; // soft freeze (§20.3)
       setNodes((current) => {
         const existing = new Set(current.map((node) => node.id));
         const instance = newNodeInstance(manifest, position, existing);
@@ -696,7 +873,7 @@ function FlowCanvasInner({
       });
       pendingCommit.current = true;
     },
-    [setNodes],
+    [setNodes, composerBusy],
   );
 
   /* Palette click: drop near the canvas center, staggered so repeated adds
@@ -717,11 +894,15 @@ function FlowCanvasInner({
     [addNode, screenToFlowPosition],
   );
 
-  const onDragOver = useCallback((event: DragEvent) => {
-    if (!event.dataTransfer.types.includes(PALETTE_DRAG_TYPE)) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = 'move';
-  }, []);
+  const onDragOver = useCallback(
+    (event: DragEvent) => {
+      if (composerBusy) return; // soft freeze (§20.3): no drop cursor either
+      if (!event.dataTransfer.types.includes(PALETTE_DRAG_TYPE)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+    },
+    [composerBusy],
+  );
 
   const onDrop = useCallback(
     (event: DragEvent) => {
@@ -835,7 +1016,12 @@ function FlowCanvasInner({
      into one entry after the batched render. */
   const editSelectedMember = useCallback(
     (patch: Partial<MemberRecord>, commit: boolean) => {
-      if (!selectedMember) return;
+      // Soft freeze (§20.3). A member edit is an edit to the lead's
+      // `params.members`, so a Build turn on a crew canvas would overwrite it —
+      // and its commit would sit between the pre-turn canvas and the turn's,
+      // costing the single-⌘Z guarantee. The three member callbacks below all
+      // funnel through here.
+      if (composerBusy || !selectedMember) return;
       const { agentNodeId, id: memberId } = selectedMember.data.member;
       setNodes((current) =>
         current.map((node) =>
@@ -852,7 +1038,7 @@ function FlowCanvasInner({
       );
       if (commit) pendingCommit.current = true;
     },
-    [selectedMember, setNodes],
+    [selectedMember, setNodes, composerBusy],
   );
 
   const onMemberInput = useCallback(
@@ -871,7 +1057,7 @@ function FlowCanvasInner({
     [editSelectedMember],
   );
   const onMemberRemove = useCallback(() => {
-    if (!selectedMember) return;
+    if (composerBusy || !selectedMember) return;
     const { agentNodeId, id: memberId } = selectedMember.data.member;
     setNodes((current) =>
       current.map((node) =>
@@ -885,10 +1071,11 @@ function FlowCanvasInner({
     );
     pendingCommit.current = true;
     setSelectedId(null); // the member node is gone
-  }, [selectedMember, setNodes]);
+  }, [selectedMember, setNodes, composerBusy]);
 
   /* Palette "Add member": append a blank member to the crew lead. */
   const onAddMember = useCallback(() => {
+    if (composerBusy) return; // soft freeze (§20.3), as for the palette's steps
     setNodes((current) => {
       const lead = current.find((node) => CREW_LEAD_TYPES.has(node.data.instance.type));
       if (!lead) return current;
@@ -908,7 +1095,7 @@ function FlowCanvasInner({
       );
     });
     pendingCommit.current = true;
-  }, [setNodes]);
+  }, [setNodes, composerBusy]);
 
   /* Steps whose edges feed the selected node — the "Insert data" source and the
      expression hints. `upstreamNames` stays derived from it for the code hint. */
@@ -1048,7 +1235,7 @@ function FlowCanvasInner({
             type="button"
             aria-label="Undo"
             title="Undo (⌘Z)"
-            disabled={!canUndo(history)}
+            disabled={composerBusy || !canUndo(history)}
             onClick={undo}
             className="rounded px-2 py-1 text-[13px] font-medium text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
           >
@@ -1058,13 +1245,25 @@ function FlowCanvasInner({
             type="button"
             aria-label="Redo"
             title="Redo (⇧⌘Z)"
-            disabled={!canRedo(history)}
+            disabled={composerBusy || !canRedo(history)}
             onClick={redo}
             className="rounded px-2 py-1 text-[13px] font-medium text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
           >
             ↷
           </button>
         </div>
+        {composerBusy && (
+          <div className="absolute left-1/2 top-3 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-hairline bg-surface/95 py-1 pl-3.5 pr-1.5 text-[12px] text-ink-2 shadow-card backdrop-blur">
+            <span className="animate-pulse">Composer is editing</span>
+            <button
+              type="button"
+              className="rounded-full px-2 py-0.5 text-[12px] font-medium text-ink-2 hover:bg-surface-2"
+              onClick={() => composerStop.current?.()}
+            >
+              ⏹ Stop
+            </button>
+          </div>
+        )}
         <ReactFlow
           // Member nodes are dispatched to `MemberNode` by their `type` string
           // at runtime; the cast keeps React Flow's node generic as `CanvasNode`
@@ -1080,9 +1279,18 @@ function FlowCanvasInner({
           onEdgesDelete={onDeleteCommit}
           onSelectionChange={onSelectionChange}
           isValidConnection={isValidConnection}
+          /* Soft freeze (§20.3): a drag mid-turn is silently thrown away —
+             the composed definition carries the worker's own layout and is
+             applied as-is — and its drag-stop commit would sit between the
+             pre-turn canvas and the turn's commit, costing the single-⌘Z
+             guarantee. */
+          nodesDraggable={!composerBusy}
           onDragOver={onDragOver}
           onDrop={onDrop}
-          deleteKeyCode={['Backspace', 'Delete']}
+          /* Soft freeze (§20.3): `null` unbinds the delete keys outright, so a
+             stray Backspace mid-turn cannot remove a node the composer is
+             about to hand back in its definition. */
+          deleteKeyCode={composerBusy ? null : ['Backspace', 'Delete']}
           defaultEdgeOptions={{ style: { stroke: 'var(--hairline-2)', strokeWidth: 2 } }}
           proOptions={{ hideAttribution: false }}
           fitView
@@ -1142,6 +1350,13 @@ function FlowCanvasInner({
       )}
       <EditorSidePanel
         showCrewChat={showCrewChat}
+        showComposer
+        flowType={definition.flow_type}
+        getDraft={() => latestDraft.current}
+        onComposerApply={onComposerApply}
+        onComposerTurnActive={onComposerTurnActive}
+        composerBusy={composerBusy}
+        onComposerSelectNode={selectNodeById}
         flowId={flowId}
         chatFocusSignal={chatFocusSignal}
         selected={selected}

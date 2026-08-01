@@ -532,6 +532,24 @@ class SkillSource(Protocol):
 
 
 @runtime_checkable
+class ComposerRunner(Protocol):
+    """Where `run_composer_turn` runs the workflow-composer agent (§20.3).
+
+    Same shape and the same reason as `SegmentRunner` above: the agent stack
+    lives in `packages/ai`, so the seam speaks plain dicts. The turn's input is
+    an object-store key rather than a payload — the definition and transcript
+    are far too large for Temporal history — and what comes back is counters
+    only (`status`, `revision`, `open_items`, tokens, cost). The composed
+    definition reaches the client on the `composer_done` event, never through
+    this return value.
+    """
+
+    async def run_turn(
+        self, turn: dict[str, Any], *, heartbeat: Callable[[], None]
+    ) -> dict[str, Any]: ...
+
+
+@runtime_checkable
 class KbStore(Protocol):
     """P6.1 knowledge-base lifecycle writer for `KbIngestWorkflow`. Owns the
     document status machine (pending → ingesting → ready/error) and reads the

@@ -145,6 +145,52 @@ class LlmCallEvent(_Base):
     payload_ref: str | None = None
 
 
+class FlowEditEvent(_Base):
+    """Composer: one mutation the agent applied to its working copy of the
+    flow (§20.3 additive). Rides the replayable Redis Stream, never the token
+    pub/sub — a `Last-Event-ID` reconnect must be able to reconstruct the
+    whole edit sequence of a turn, and a dropped edit would leave the canvas
+    disagreeing with `composer_done.definition`.
+
+    The event is advisory UI (the chip strip); the authoritative result of a
+    turn is `composer_done.definition`.
+    """
+
+    event: Literal["flow_edit"] = "flow_edit"
+    op: Literal[
+        "add_node",
+        "update_node",
+        "remove_node",
+        "add_connection",
+        "remove_connection",
+        "set_flow_settings",
+    ]
+    node_id: str | None = None  # primary node touched (None for connections/settings)
+    summary: str  # chip text, e.g. 'Added "Slack" as slack_1'
+    detail: dict[str, Any]  # applied args; every value truncated (FLOW_EDIT_DETAIL_MAX)
+    revision: int  # 1-based op counter within the turn
+
+
+class ComposerDoneEvent(_Base):
+    """Composer: the terminal *payload* of one composer turn — the full
+    definition the client applies as a single undo step. Not a terminal event
+    in the §17.4 sense: `run_complete` still closes the stream (`TERMINAL_EVENTS`
+    is untouched), and a failed turn ends with `run_failed` as before.
+    """
+
+    event: Literal["composer_done"] = "composer_done"
+    status: Literal["applied", "no_changes", "failed"]
+    definition: dict[str, Any] | None = None  # full FlowDefinition dump iff status == "applied"
+    open_items: list[str] = []  # advisory issues for the user
+    revision: int  # last flow_edit revision included
+
+
+#: Per-value cap on `FlowEditEvent.detail` — a code param is kilobytes of
+#: Python that the chip never renders, and the whole definition arrives in
+#: `composer_done` anyway.
+FLOW_EDIT_DETAIL_MAX = 500
+
+
 RunEvent = Annotated[
     TokenEvent
     | StepStartEvent
@@ -160,7 +206,11 @@ RunEvent = Annotated[
     | RunFailedEvent
     # Additive (OB-T2): new types go at the end of the union so an older
     # consumer's payloads keep parsing unchanged.
-    | LlmCallEvent,
+    | LlmCallEvent
+    # Additive (Composer wave 1): editing events, emitted only by composer
+    # turns — a run of a flow never produces them.
+    | FlowEditEvent
+    | ComposerDoneEvent,
     Field(discriminator="event"),
 ]
 

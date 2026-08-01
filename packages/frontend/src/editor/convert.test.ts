@@ -193,6 +193,26 @@ describe('computeNodesInOrder', () => {
     expect(computeNodesInOrder(nodes, [])).toEqual(['a', 'b', 'c']);
   });
 
+  /* §20.3 phase-1 decision 4: the Composer's ordering tie-break follows *this*
+     function rather than the engine's, so a definition it composed re-serializes
+     identically the moment the canvas saves it. `packages/ai` pins the same
+     diamond from the Python side (`test_nodes_in_order_is_topological_on_a_diamond`);
+     this is the other half of that claim — the two must not drift apart. */
+  it('agrees with the Composer on the diamond fixture, and is stable on re-save', () => {
+    const nodes = canvasNodes(['http_1', 'code_1', 'code_2', 'code_3']);
+    const edges = [
+      dataEdge('http_1', 'code_1'),
+      dataEdge('http_1', 'code_2'),
+      dataEdge('code_1', 'code_3'),
+      dataEdge('code_2', 'code_3'),
+    ];
+    const composed = ['http_1', 'code_1', 'code_2', 'code_3'];
+
+    expect(computeNodesInOrder(nodes, edges)).toEqual(composed);
+    // Saving what the Composer handed back rewrites nothing.
+    expect(computeNodesInOrder(nodes, edges, composed)).toEqual(composed);
+  });
+
   it('throws on a cycle through data ports', () => {
     const nodes = canvasNodes(['a', 'b']);
     const edges = [dataEdge('a', 'b'), dataEdge('b', 'a')];

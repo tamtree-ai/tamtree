@@ -49,6 +49,10 @@ class RunEventStream(Protocol):
 
     async def close_run(self, run_id: str) -> None: ...
 
+    async def claim(self, run_id: str, workspace_id: str) -> None: ...
+
+    async def owner(self, run_id: str) -> str | None: ...
+
     def subscribe(
         self, run_id: str, last_event_id: str | None = None, *, block_ms: int = 1_000
     ) -> AsyncIterator[tuple[str, RunEvent]]: ...
@@ -72,6 +76,10 @@ def _seq_key(run_id: str) -> str:
 
 def _tokens_channel(run_id: str) -> str:
     return f"run:{run_id}:tokens"
+
+
+def _owner_key(run_id: str) -> str:
+    return f"run:{run_id}:ws"
 
 
 def _text(value: Any) -> str:
@@ -115,6 +123,25 @@ class RedisRunEventStream:
         """Start the 24 h post-terminal TTL; idempotent."""
         await self._redis.expire(_events_key(run_id), POST_TERMINAL_TTL_SECONDS)
         await self._redis.expire(_seq_key(run_id), POST_TERMINAL_TTL_SECONDS)
+        await self._redis.expire(_owner_key(run_id), POST_TERMINAL_TTL_SECONDS)
+
+    async def claim(self, run_id: str, workspace_id: str) -> None:
+        """Record which workspace owns this stream (D-CO5).
+
+        A composer turn writes no `runs` row — it is an editing session, not a
+        run — so the SSE route has nothing to join against when it needs to
+        decide whether the caller may tail `turn_id`. This is that record:
+        written by the route that mints the id, *before* the workflow starts,
+        so the stream can never be readable before it is owned. Expires with
+        the stream it guards."""
+        await self._redis.set(_owner_key(run_id), workspace_id, ex=POST_TERMINAL_TTL_SECONDS)
+
+    async def owner(self, run_id: str) -> str | None:
+        """The claiming workspace, or None for an unknown/expired id. Callers
+        treat both the same way — 404, never "exists but forbidden", so an id
+        cannot be probed for existence across tenants."""
+        value = await self._redis.get(_owner_key(run_id))
+        return _text(value) if value is not None else None
 
     async def subscribe(
         self,

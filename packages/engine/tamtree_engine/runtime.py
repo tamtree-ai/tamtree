@@ -17,6 +17,7 @@ from tamtree_engine.assets import AssetTxFactory
 from tamtree_engine.stores import (
     AgentSource,
     CodePackageGateway,
+    ComposerRunner,
     DeclarativeNodeGate,
     EvalGateway,
     EventPublisher,
@@ -93,6 +94,7 @@ class RuntimeContext:
     # crew harness's tool shim runs on, so a tool behaves identically under a
     # crew and under a pipeline Agent step. None ⇒ `ctx.run_tool` fails loudly.
     tool_runtime: ToolRuntime | None = None
+    composer: ComposerRunner | None = None  # §20.3 workflow-composer agent seam
     plugins: PluginGate | None = None  # §17.8 per-workspace plugin enablement (P5.7)
     # §17.8/H6 the workspace's declarative nodes. None ⇒ registry-only dispatch,
     # which is what the kernel smoke test and the CLI local runner boot with.

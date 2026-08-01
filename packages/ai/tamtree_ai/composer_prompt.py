@@ -1,0 +1,369 @@
+"""Composer grounding: the system prompt and the manifest renderings behind
+`get_node_details`.
+
+Its own module for the same reason `prompt.py` and `guardrail_summary_prompt.py`
+are: the text is the behaviour, it changes on its own cadence, and it is the
+part a reviewer reads end to end.
+
+The size rule the layout follows: the **catalog is summarized, one line per
+node type**, and the model pulls full schemas on demand with
+`get_node_details`. Types already on the canvas (and the selected node's type)
+are inlined in full, because those are the ones an edit turn almost always
+touches — paying for them up front beats a round trip. Everything user-supplied
+that could be unbounded (params, code, pinned samples, transcript) is capped
+here, not trusted to be small.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from tamtree_sdk import NodeInstance, NodeManifest, ParamField
+
+from tamtree_ai.composer import CODE_NODE_TYPE, ComposerDraft
+
+__all__ = [
+    "CODE_NODE_GUIDE",
+    "MAX_TRANSCRIPT_CHARS",
+    "MAX_TRANSCRIPT_TURNS",
+    "build_composer_messages",
+    "build_composer_prompt",
+    "catalog_line",
+    "render_manifest",
+]
+
+#: Transcript caps (D-CO4: the transcript is client-side and arrives with every
+#: message, so the server-side guard against an ever-growing one is here).
+MAX_TRANSCRIPT_TURNS = 20
+MAX_TRANSCRIPT_CHARS = 32_000
+
+_MAX_SELECTED_CODE = 6_000
+_MAX_PINNED_SAMPLE = 2_000
+_MAX_FLOWS = 50
+_MAX_AGENT_INSTRUCTIONS = 200
+_MAX_SUMMARY_PARAM = 200
+
+_RULES = """\
+You are Tamtree's workflow composer. You edit the workflow the user has open,
+by calling the editing tools — you never answer with JSON or YAML for the user
+to paste, and you never claim an edit you did not make with a tool.
+
+Work in small steps: add the nodes, wire them, then set the params. After every
+tool call, read the result: it tells you whether the edit landed, what is still
+open, and the current shape of the flow. If an edit is rejected, fix it from the
+reason given and try again — do not repeat the same call.
+
+Hard rules:
+- Only use node types from the catalog below, spelled exactly. If nothing fits,
+  say so instead of inventing a type. Call `get_node_details` before setting
+  params on a type whose full schema you have not been shown.
+- Never fill in credentials. A node that needs an account is added without one;
+  name it in your reply so the user can connect it in the editor.
+- Leave a param blank when its value comes from a dropdown that loads from the
+  user's account (marked "loads from the connected account"), unless the user
+  gave you the concrete value to use.
+- Values may reference earlier steps with expressions like `{{ $json.field }}`.
+  Write them as plain strings — they are stored verbatim and evaluated at run
+  time. Do not try to compute them yourself.
+- Code steps run in a sandbox where `items` (the incoming items) and `inputs`
+  (the step's Input Data) are already bound, and setting `items` is what the
+  next step receives. Write Python unless the user asks for JavaScript.
+- You do not run, save or publish anything. Your edits land on the user's canvas
+  as a draft they review and save.
+
+When you are done, reply in one or two sentences: what you changed, and what the
+user still has to do (credentials, dropdowns, values you could not know)."""
+
+#: Injected only when the turn is plausibly about code (§20.3 phase 4 §1): the
+#: flow already has a code step, one is selected, or the user's message asks for
+#: one. It is ~450 tokens, which is worth paying when the model is about to write
+#: a body and pure waste on "add a Slack step".
+#:
+#: Every claim here is checked against `tamtree_nodes.code` — the runtime is the
+#: contract, and a guide that describes a sandbox the worker does not have
+#: produces code that fails at run time with no diagnostic the user can act on.
+CODE_NODE_GUIDE = """\
+Writing a code step (tamtree.code):
+- The body runs in a sandboxed subprocess with `items` and `inputs` already
+  bound. `items` is a list of `{"json": {...}}` dicts from the previous step;
+  whatever `items` holds when the body ends is what the next step receives.
+  Assign to `items` — there is nothing to return.
+- `print` goes to the step's log, not into the data.
+- `language` is "python" (the default) or "javascript". Write Python unless the
+  user asks for JavaScript. JavaScript is genuinely supported, but it needs the
+  Deno runtime installed on the worker, and this Composer does not lint or
+  test-run JS the way it does Python — say so when you write it.
+- The standard library is always importable. Anything else must be declared in
+  the `packages` param (PyPI names for Python, npm for JavaScript) or the import
+  fails at run time. Prefer the standard library when it does the job.
+- The sandbox blocks outbound network access unless the step's `network` param
+  allows it: "off" (the default), "allowlist" together with `network_hosts`, or
+  "full". Only widen it when the user asked for outbound calls, and prefer
+  listing the hosts over full access.
+- File writes are confined to the step's own scratch directory and do not
+  survive the run. Use relative paths; never write to an absolute path.
+- Params you may set: `code`, `language`, `packages`, `timeout_s` (default 30),
+  `network` / `network_hosts`, `input_data`.
+- Do not write code that deletes files, runs shell commands, or reads
+  environment variables unless the user explicitly asked for it. If they did,
+  write it and say plainly what it does — the user is warned either way."""
+
+_CREW_RULES = """\
+This is a crew, not a pipeline. A crew has exactly one lead Agent, and it starts
+from a conversation — never from a trigger. Other capabilities attach to the
+lead through `ai_*` ports (tools, memory, knowledge); those ports only connect
+to a port of the same type. A plain action step in a crew never runs.
+- Delegate agents are not nodes. They live in the lead Agent's `members` param,
+  one entry each — add a member by updating that param, never by adding a
+  second Agent node.
+- To reuse an agent the workspace already has, set the lead's `agent_id` to an
+  id from the "agents in this workspace" list below. Those are the only ids
+  that exist; if the agent the user names is not listed, build the crew inline
+  and say so rather than inventing an id."""
+
+
+def _first_sentence(text: str) -> str:
+    head = text.strip().split("\n")[0]
+    stop = head.find(". ")
+    return (head[: stop + 1] if stop != -1 else head).strip()
+
+
+def _param_summary(param: ParamField) -> str:
+    return param.name
+
+
+def catalog_line(manifest: NodeManifest) -> str:
+    """One line per node type — the catalog the model scans before asking for
+    a full schema."""
+    inputs = ", ".join(f"{port.name}({port.type})" for port in manifest.inputs) or "-"
+    outputs = ", ".join(f"{port.name}({port.type})" for port in manifest.outputs) or "-"
+    params = ", ".join(_param_summary(param) for param in manifest.params) or "-"
+    return (
+        f"{manifest.name} — {manifest.display_name} "
+        f"({manifest.kind}/{manifest.category}): {_first_sentence(manifest.description)} "
+        f"| in: {inputs} | out: {outputs} | params: {params}"
+    )
+
+
+def _render_param(param: ParamField) -> str:
+    bits: list[str] = [param.type]
+    if param.required:
+        bits.append("required")
+    if param.default is not None:
+        bits.append(f"default={param.default!r}")
+    line = f"  - {param.name} ({', '.join(bits)}): {param.label}"
+    if param.description:
+        line += f" — {_truncate(param.description, _MAX_SUMMARY_PARAM)}"
+    if param.options:
+        values = ", ".join(option.value for option in param.options)
+        line += f"\n      one of: {values}"
+    if param.load_options_method or param.load_options:
+        line += "\n      loads from the connected account — leave blank unless told a value"
+    if param.display_options:
+        for verb, conditions in param.display_options.items():
+            for other, allowed in conditions.items():
+                line += f"\n      {verb} only when {other} is one of {allowed}"
+    return line
+
+
+def render_manifest(manifest: NodeManifest) -> str:
+    """The full schema of one node type — what `get_node_details` returns."""
+    lines = [
+        f"{manifest.name} — {manifest.display_name} ({manifest.kind}/{manifest.category})",
+        manifest.description.strip(),
+        "inputs: " + (", ".join(f"{p.name} ({p.type})" for p in manifest.inputs) or "none"),
+        "outputs: " + (", ".join(f"{p.name} ({p.type})" for p in manifest.outputs) or "none"),
+    ]
+    if manifest.credentials:
+        needed = ", ".join(
+            f"{req.type}{'' if req.required else ' (optional)'}" for req in manifest.credentials
+        )
+        lines.append(f"credentials: {needed} — the user connects these, you never fill them")
+    if manifest.params:
+        lines.append("params:")
+        lines.extend(_render_param(param) for param in manifest.params)
+    else:
+        lines.append("params: none")
+    return "\n".join(lines)
+
+
+def _truncate(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _selected_section(
+    draft: ComposerDraft, node: NodeInstance, manifest: NodeManifest | None
+) -> str:
+    params: list[str] = []
+    for key, value in node.params.items():
+        rendered = value if isinstance(value, str) else repr(value)
+        limit = _MAX_SELECTED_CODE if key == "code" else _MAX_SUMMARY_PARAM * 4
+        params.append(f"  {key}: {_truncate(rendered, limit)}")
+    upstream, downstream = draft.neighbors(node.id)
+    lines = [
+        f"The user has {node.id} ({node.type}) selected. Unless they say otherwise, "
+        "your edit is about this step.",
+        "current params:",
+        *(params or ["  (none)"]),
+        f"upstream: {', '.join(upstream) or 'nothing'}",
+        f"downstream: {', '.join(downstream) or 'nothing'}",
+    ]
+    if manifest is not None:
+        lines += ["", render_manifest(manifest)]
+    samples = _upstream_samples(draft, upstream)
+    if samples:
+        lines += ["", "sample data from upstream steps (shape hints, not values to hard-code):"]
+        lines += samples
+    return "\n".join(lines)
+
+
+def _upstream_samples(draft: ComposerDraft, upstream: Sequence[str]) -> list[str]:
+    """The first pinned item of each upstream step, capped. Pins are the only
+    real data the Composer ever sees; they are shape hints, and the prompt says
+    so, because they are also untrusted content (MC-7)."""
+    lines: list[str] = []
+    for node_id in upstream:
+        items = draft.definition.pinned_data.get(node_id) or []
+        if not items:
+            continue
+        first = items[0]
+        body = first if isinstance(first, str) else repr(first)
+        lines.append(f"  {node_id}: {_truncate(body, _MAX_PINNED_SAMPLE)}")
+    return lines
+
+
+def _workspace_section(
+    agents: Sequence[Mapping[str, Any]],
+    model_profiles: Sequence[Mapping[str, Any]],
+    flows: Sequence[Mapping[str, Any]],
+) -> str:
+    lines: list[str] = []
+    if agents:
+        lines.append("agents in this workspace (reference by id):")
+        for agent in agents:
+            gist = _first_sentence(str(agent.get("instructions") or ""))
+            lines.append(
+                f"  {agent.get('id')} — {agent.get('name')}: "
+                f"{_truncate(gist, _MAX_AGENT_INSTRUCTIONS)}"
+            )
+    if model_profiles:
+        names = ", ".join(
+            f"{profile.get('name')} ({profile.get('provider')}/{profile.get('model')})"
+            for profile in model_profiles
+        )
+        lines.append(f"model profiles: {names}")
+    if flows:
+        lines.append("other flows (for error workflows and flow references):")
+        lines += [
+            f"  {flow.get('id')} — {flow.get('name')} ({flow.get('flow_type')})"
+            for flow in flows[:_MAX_FLOWS]
+        ]
+    return "\n".join(lines)
+
+
+#: Words that mean "this turn is about code" when the flow has no code step yet.
+#: Deliberately broad — a missed guide costs a body written against a sandbox
+#: the model guessed at, while a spurious one costs ~450 tokens.
+_CODE_INTENT_WORDS = (
+    "code",
+    "script",
+    "python",
+    "javascript",
+    "js ",
+    "regex",
+    "parse",
+    "transform",
+    "compute",
+    "calculate",
+)
+
+
+def _wants_code(user_message: str | None) -> bool:
+    if not user_message:
+        return False
+    lowered = user_message.lower()
+    return any(word in lowered for word in _CODE_INTENT_WORDS)
+
+
+def build_composer_prompt(
+    *,
+    draft: ComposerDraft,
+    manifests: Mapping[str, NodeManifest],
+    selected_node_id: str | None = None,
+    agents: Sequence[Mapping[str, Any]] = (),
+    model_profiles: Sequence[Mapping[str, Any]] = (),
+    flows: Sequence[Mapping[str, Any]] = (),
+    user_message: str | None = None,
+) -> str:
+    """The system prompt for one composer turn."""
+    sections = [_RULES]
+    if draft.flow_type == "crew":
+        sections.append(_CREW_RULES)
+
+    in_flow = {node.type for node in draft.definition.nodes}
+    selected = draft.node(selected_node_id) if selected_node_id else None
+    if selected is not None:
+        in_flow.add(selected.type)
+
+    if CODE_NODE_TYPE in in_flow or _wants_code(user_message):
+        sections.append(CODE_NODE_GUIDE)
+
+    catalog = [
+        catalog_line(manifest)
+        for manifest in sorted(manifests.values(), key=lambda item: item.name)
+        if not manifest.abstract
+    ]
+    sections.append(
+        "Available node types (one line each — call get_node_details for the full "
+        "schema of any of them):\n" + "\n".join(catalog)
+    )
+
+    detailed = [
+        render_manifest(manifests[node_type])
+        for node_type in sorted(in_flow)
+        if node_type in manifests
+    ]
+    if detailed:
+        sections.append(
+            "Full schemas for the types already in this flow:\n\n" + "\n\n".join(detailed)
+        )
+
+    sections.append(f"The workflow as it stands ({draft.flow_type}):\n{draft.compact()}")
+
+    open_items = draft.advisory_issues()
+    if open_items:
+        sections.append(
+            "Already open (mention these, do not try to fix them):\n"
+            + "\n".join(f"- {item}" for item in open_items)
+        )
+
+    if selected is not None:
+        sections.append(_selected_section(draft, selected, manifests.get(selected.type)))
+
+    workspace = _workspace_section(agents, model_profiles, flows)
+    if workspace:
+        sections.append(workspace)
+
+    return "\n\n".join(sections)
+
+
+def build_composer_messages(
+    transcript: Sequence[Mapping[str, Any]], content: str
+) -> list[dict[str, str]]:
+    """The turn's chat messages: the capped client-side transcript, then this
+    turn's user message. Oldest turns are dropped first — a long session keeps
+    its recent context rather than its opening."""
+    kept: list[dict[str, str]] = []
+    budget = MAX_TRANSCRIPT_CHARS
+    for message in reversed(list(transcript)[-MAX_TRANSCRIPT_TURNS:]):
+        role = "assistant" if str(message.get("role")) == "assistant" else "user"
+        text = str(message.get("content") or "")
+        if not text:
+            continue
+        budget -= len(text)
+        if budget < 0:
+            break
+        kept.append({"role": role, "content": text})
+    kept.reverse()
+    return [*kept, {"role": "user", "content": content}]

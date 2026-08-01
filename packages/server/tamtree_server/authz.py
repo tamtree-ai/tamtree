@@ -142,6 +142,12 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # -- studio conversations (P4.6 crew chat) --------------------------------
     ("POST", "/api/conversations"): _EDITOR,
     ("POST", "/api/conversations/{conversation_id}/message"): _EDITOR,
+    # -- workflow composer (§20.3) --------------------------------------------
+    # `editor`, including the stream: a composer turn is part of an editing
+    # session — it delivers a definition the client applies to the draft — so
+    # tailing one is not the read-only act that `viewer` covers.
+    ("POST", "/api/flows/{flow_id}/composer/message"): _EDITOR,
+    ("GET", "/api/flows/{flow_id}/composer/turns/{turn_id}/stream"): _EDITOR,
     # -- credentials (P5.2/P5.3) — listings are redacted (SEC-B3) -------------
     ("GET", "/api/credentials"): _VIEWER,
     ("POST", "/api/credentials"): _EDITOR,

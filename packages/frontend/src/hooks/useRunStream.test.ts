@@ -71,4 +71,19 @@ describe('useRunStream', () => {
     expect(onTerminal).toHaveBeenCalled();
     expect(close).toHaveBeenCalled();
   });
+
+  it('follows `streamUrl` instead of the run route when given one (§20.3)', () => {
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    const onEvent = vi.fn();
+    const streamUrl = '/api/flows/flow-1/composer/turns/turn-9/stream';
+
+    // The id argument names the *turn* here: a composer turn is not a run, so
+    // there is no `/api/runs/…` resource to fall back to.
+    renderHook(() => useRunStream('turn-9', { onEvent, streamUrl }));
+
+    const source = FakeEventSource.instances[0];
+    expect(source.url).toBe(streamUrl);
+    expect(source.listeners.has('flow_edit')).toBe(true);
+    expect(source.listeners.has('composer_done')).toBe(true);
+  });
 });

@@ -42,6 +42,7 @@ from tamtree_server.authz import enforce_studio_authz
 from tamtree_server.budgets_api import budgets_router
 from tamtree_server.change_proposals_api import change_proposals_router
 from tamtree_server.code_egress_api import code_egress_router
+from tamtree_server.composer_api import composer_router
 from tamtree_server.credentials import configure as configure_credentials
 from tamtree_server.credentials_api import credentials_router
 from tamtree_server.crypto import EnvelopeCrypto, resolve_root_key
@@ -426,6 +427,7 @@ def create_app(
         personas_router,  # personas CRUD (P4.7)
         policies_router,  # policies CRUD (P4.7)
         code_egress_router,  # workspace Code-node egress policy (D-CN8)
+        composer_router,  # workflow-composer chat turns (§20.3)
         budgets_router,  # budgets + usage summary (P4.9)
         credentials_router,  # credentials store (P5.2)
         oauth_router,  # OAuth2 authorize/callback (P5.3)

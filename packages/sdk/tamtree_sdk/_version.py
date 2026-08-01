@@ -102,7 +102,7 @@ from typing import Final
 # *consuming* side: `fetch` now rejects a yielded document with no `content_ref`,
 # which was previously a `get_bytes(None)` further down the pipeline. `^1.x` pins
 # load unchanged.
-# 1.13.0 (agent-in-pipeline, Phases 3–4): additive — running a reusable agent as
+# 1.13.0 (agent-in-pipeline, Phases 3-4): additive — running a reusable agent as
 # a pipeline step. Four surfaces, and the first deserves a caveat rather than the
 # usual "no Protocol gained a member".
 # `ExecutionContext.run_tool(spec, input) -> ToolResult` (§17.6) — the only path

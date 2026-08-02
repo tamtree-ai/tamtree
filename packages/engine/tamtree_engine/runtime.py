@@ -19,6 +19,7 @@ from tamtree_engine.stores import (
     CodePackageGateway,
     ComposerRunner,
     DeclarativeNodeGate,
+    ErrorReporter,
     EvalGateway,
     EventPublisher,
     FlowProvider,
@@ -80,6 +81,10 @@ class RuntimeContext:
     deliverer: OutputDeliverer | None = None
     runs: RunStore | None = None  # §6.2 lifecycle writer (worker = single writer)
     events: EventPublisher | None = None  # §6.10 lifecycle stream + token channel
+    # D-E7 operator-only capture for the activity fault barrier. None ⇒ the
+    # boundary logs the identical payload instead, so a captured error is never
+    # lost — only harder to look up (G3).
+    errors: ErrorReporter | None = None
     traces: TraceStore | None = None  # OB-T1 persisted-trace retention sweep
     partitions: PartitionMaintainer | None = None  # OB2-T6 §10.4 monthly partition roll
     models: ModelResolver | None = None  # model-profile source for AI nodes (P4.2)

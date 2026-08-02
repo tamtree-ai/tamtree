@@ -7,8 +7,11 @@ Temporal-shaped envelope, exactly like `skillscan.py`.
 """
 
 from temporalio import activity
-from temporalio.exceptions import ApplicationError
 
+from tamtree_engine.activities.boundary import (
+    run_error_boundary,
+    worker_misconfigured,
+)
 from tamtree_engine.models import (
     CodePackageResolveFail,
     CodePackageResolveInput,
@@ -28,17 +31,17 @@ class CodePackageActivities:
 
     def _gateway(self) -> CodePackageGateway:
         if self._ctx.code_packages is None:
-            raise ApplicationError(
-                "worker booted without a code-package gateway", non_retryable=True
-            )
+            raise worker_misconfigured("a code-package gateway")
         return self._ctx.code_packages
 
     @activity.defn
+    @run_error_boundary
     async def resolve_code_packages(self, inp: CodePackageResolveInput) -> CodePackageResolveResult:
         """Query the registry, lock exact versions + hashes, write the lockfile."""
         return await self._gateway().resolve(inp.workspace_id, inp.package_set_id)
 
     @activity.defn
+    @run_error_boundary
     async def mark_resolve_failed(self, inp: CodePackageResolveFail) -> None:
         """Fail-closed: mark the set `failed` when resolution could not complete
         (the workflow calls this after retries are exhausted), so it can never be

@@ -28,6 +28,7 @@ __all__ = [
     "CrewSegmentInput",
     "CrewSpec",
     "EmitOutputInput",
+    "ErrorReport",
     "ErrorRunInput",
     "EvalCaseOutcome",
     "EvalCaseRunInput",
@@ -617,6 +618,31 @@ class ErrorRunInput(BaseModel):
     error_flow_id: str
     failed_node_id: str | None = None
     message: str = ""
+
+
+class ErrorReport(BaseModel):
+    """D-E7: the operator's view of one boundary capture — everything the
+    tenant-facing `RunError` deliberately does not carry.
+
+    Written once per *attempt* (not just the final one), so a transient that
+    flapped and eventually succeeded stays visible in triage. `ref` is both the
+    primary key and the support handle: what a customer pastes into a ticket
+    and what `tamtree errors show` resolves. Tracebacks can contain tenant data
+    (the motivating incident's traceback included the SQL parameters), so these
+    rows are operator-only and swept on a retention window (§10.4).
+    """
+
+    ref: str  # "ERR-…" — PK, and the handle on the tenant's banner
+    code: str
+    category: str
+    workspace_id: str | None = None
+    run_id: str | None = None
+    activity: str | None = None
+    attempt: int = 1
+    exception_class: str
+    message: str  # the *raw* exception text — never shown to a tenant
+    traceback: str
+    context: dict[str, Any] = Field(default_factory=dict)
 
 
 class PreparePipelineCallInput(BaseModel):

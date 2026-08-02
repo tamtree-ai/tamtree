@@ -9,6 +9,7 @@ resolving an extension family via `RuntimeContext.registry`).
 import asyncio
 from collections.abc import Callable, Mapping
 from datetime import timedelta
+from typing import Any
 
 from temporalio import activity, workflow
 
@@ -17,6 +18,7 @@ from temporalio import activity, workflow
 # letting the sandbox re-validate their whole transitive import graph.
 with workflow.unsafe.imports_passed_through():
     from pydantic import BaseModel
+    from tamtree_sdk.errors import TamtreeRunError
     from temporalio.client import Client
     from temporalio.common import RetryPolicy
     from temporalio.contrib.pydantic import pydantic_data_converter
@@ -34,6 +36,7 @@ with workflow.unsafe.imports_passed_through():
         PromotionActivities,
         SkillScanActivities,
     )
+    from tamtree_engine.activities.boundary import run_error_boundary
     from tamtree_engine.runtime import RuntimeContext
     from tamtree_engine.workflows import (
         BinaryGcWorkflow,
@@ -104,6 +107,7 @@ class SystemActivities:
         self._ctx = ctx
 
     @activity.defn
+    @run_error_boundary
     async def resolve_extension(self, inp: ResolveExtensionInput) -> ResolveExtensionOutput:
         """Resolve an extension-family implementation through the registry —
         never a concrete import (§20.2 rule 4)."""
@@ -119,10 +123,19 @@ class SystemActivities:
             "credential_providers": registry.credential_providers,
         }
         if inp.family not in lookups:
-            raise ValueError(f"unknown extension family {inp.family!r}")
+            raise TamtreeRunError.of(
+                "platform.worker_misconfigured", f"unknown extension family {inp.family!r}"
+            )
         implementations = lookups[inp.family]()
         if inp.name not in implementations:
-            raise KeyError(f"no {inp.family} implementation named {inp.name!r}")
+            # Asking for an extension this worker does not have is a
+            # deployment fault, not the tenant's: classify it deliberately so
+            # the boundary reports the name and hands the tenant the generic
+            # platform sentence.
+            raise TamtreeRunError.of(
+                "platform.worker_misconfigured",
+                f"no {inp.family} implementation named {inp.name!r}",
+            )
         implementation = implementations[inp.name]
         return ResolveExtensionOutput(
             family=inp.family,
@@ -131,6 +144,7 @@ class SystemActivities:
         )
 
     @activity.defn
+    @run_error_boundary
     async def probe_model_connection(self, inp: TestConnectionInput) -> ProbeResult:
         """CHG-B3: resolve + decrypt the model profile through the
         `ModelResolver` seam (in this worker) and probe the provider. Provider
@@ -206,15 +220,15 @@ async def connect(address: str, namespace: str) -> Client:
     )
 
 
-def create_worker(
-    client: Client, ctx: RuntimeContext, task_queue: str, *, eval_runs_client: Client | None = None
-) -> Worker:
-    """One worker per task queue; activities share the boot-time context.
+def worker_activities(
+    ctx: RuntimeContext, *, eval_runs_client: Client | None = None
+) -> list[Callable[..., Any]]:
+    """Every activity this worker serves, bound to the boot-time context.
 
-    `eval_runs_client` overrides the runs-namespace client the P7.4
-    `run_eval_case` activity starts child runs through (tests inject the
-    time-skipping environment's client); by default the activity connects
-    to `ctx.settings.temporal_address` / `tamtree-runs` on first use."""
+    Separate from `create_worker` so it can be read without a Temporal client
+    — the T1.3 reflection test walks exactly this list to prove no activity
+    escaped the error boundary (an unwrapped one is the incident recurring).
+    """
 
     async def _eval_runs_client() -> Client:
         assert eval_runs_client is not None
@@ -233,60 +247,72 @@ def create_worker(
     promotions = PromotionActivities(ctx)
     skillscan = SkillScanActivities(ctx)
     code_packages = CodePackageActivities(ctx)
+    return [
+        system.resolve_extension,
+        system.probe_model_connection,
+        pipeline.load_execution_plan,
+        pipeline.sweep_orphan_binaries,
+        pipeline.run_node,
+        pipeline.create_scheduled_run,
+        pipeline.execute_poll,
+        pipeline.record_poll_error,
+        pipeline.run_agent_step,
+        pipeline.persist_error_output,
+        pipeline.persist_crew_node_output,
+        pipeline.stage_subflow_input,
+        pipeline.persist_subflow_node_output,
+        pipeline.stage_loop_iteration,
+        pipeline.collect_loop_iteration,
+        pipeline.evaluate_loop_condition,
+        pipeline.finalize_loop_output,
+        pipeline.park_for_approval,
+        pipeline.resume_from_approval,
+        pipeline.create_error_run,
+        pipeline.emit_output,
+        pipeline.finalize_run,
+        crew.load_crew,
+        crew.run_crew_segment,
+        crew.finalize_conversation,
+        crew.extract_user_memory,
+        crew.erase_threads,
+        crew.prepare_pipeline_call,
+        crew.collect_pipeline_call,
+        composer.run_composer_turn,
+        composer.fail_composer_turn,
+        kb_ingest.prepare_ingest,
+        kb_ingest.run_ingest,
+        kb_ingest.complete_ingest,
+        kb_ingest.fail_ingest,
+        guardrails.run_async_guardrails,
+        evals.load_eval_plan,
+        evals.run_eval_case,
+        evals.finalize_eval_run,
+        evals.list_online_targets,
+        evals.sample_online_runs,
+        evals.judge_online_sample,
+        evals.rollup_quality,
+        promotions.finalize_promotion,
+        skillscan.run_skill_scan,
+        skillscan.mark_scan_failed,
+        code_packages.resolve_code_packages,
+        code_packages.mark_resolve_failed,
+    ]
+
+
+def create_worker(
+    client: Client, ctx: RuntimeContext, task_queue: str, *, eval_runs_client: Client | None = None
+) -> Worker:
+    """One worker per task queue; activities share the boot-time context.
+
+    `eval_runs_client` overrides the runs-namespace client the P7.4
+    `run_eval_case` activity starts child runs through (tests inject the
+    time-skipping environment's client); by default the activity connects
+    to `ctx.settings.temporal_address` / `tamtree-runs` on first use."""
     return Worker(
         client,
         task_queue=task_queue,
         workflows=WORKFLOWS,
-        activities=[
-            system.resolve_extension,
-            system.probe_model_connection,
-            pipeline.load_execution_plan,
-            pipeline.sweep_orphan_binaries,
-            pipeline.run_node,
-            pipeline.create_scheduled_run,
-            pipeline.execute_poll,
-            pipeline.record_poll_error,
-            pipeline.run_agent_step,
-            pipeline.persist_error_output,
-            pipeline.persist_crew_node_output,
-            pipeline.stage_subflow_input,
-            pipeline.persist_subflow_node_output,
-            pipeline.stage_loop_iteration,
-            pipeline.collect_loop_iteration,
-            pipeline.evaluate_loop_condition,
-            pipeline.finalize_loop_output,
-            pipeline.park_for_approval,
-            pipeline.resume_from_approval,
-            pipeline.create_error_run,
-            pipeline.emit_output,
-            pipeline.finalize_run,
-            crew.load_crew,
-            crew.run_crew_segment,
-            crew.finalize_conversation,
-            crew.extract_user_memory,
-            crew.erase_threads,
-            crew.prepare_pipeline_call,
-            crew.collect_pipeline_call,
-            composer.run_composer_turn,
-            composer.fail_composer_turn,
-            kb_ingest.prepare_ingest,
-            kb_ingest.run_ingest,
-            kb_ingest.complete_ingest,
-            kb_ingest.fail_ingest,
-            guardrails.run_async_guardrails,
-            evals.load_eval_plan,
-            evals.run_eval_case,
-            evals.finalize_eval_run,
-            evals.list_online_targets,
-            evals.sample_online_runs,
-            evals.judge_online_sample,
-            evals.rollup_quality,
-            promotions.finalize_promotion,
-            skillscan.run_skill_scan,
-            skillscan.mark_scan_failed,
-            code_packages.resolve_code_packages,
-            code_packages.mark_resolve_failed,
-        ],
+        activities=worker_activities(ctx, eval_runs_client=eval_runs_client),
         workflow_runner=_WORKFLOW_RUNNER,
     )
 

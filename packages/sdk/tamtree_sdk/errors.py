@@ -362,7 +362,7 @@ def classify(
     # that raised it knew more than any string match can.
     for link in chain:
         if isinstance(link, TamtreeRunError):
-            return link.error.model_copy(
+            deliberate = link.error.model_copy(
                 update={
                     "ref": link.error.ref or handle,
                     "attempt": attempt,
@@ -370,6 +370,14 @@ def classify(
                     "field": link.error.field or field,
                 }
             )
+            if deliberate.category in (ErrorCategory.PLATFORM, ErrorCategory.TRANSIENT):
+                # The raiser knew the code but wrote the message for us, not for
+                # the tenant ("worker booted without a flow provider"). Keep the
+                # code, swap the sentence — the original survives in the report.
+                return deliberate.model_copy(
+                    update={"message": sanitized_message(deliberate.code, deliberate.ref)}
+                )
+            return deliberate
 
     # Innermost first: the driver's own error is more specific than the wrapper
     # sqlalchemy raised around it.

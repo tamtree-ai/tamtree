@@ -1,0 +1,305 @@
+"""T1.3 — the activity fault barrier.
+
+Two things are proved here. First, that *every* registered activity goes
+through the boundary: an unwrapped one is this bug recurring, and nothing else
+in the build would notice. Second, that the boundary itself behaves — it
+classifies, captures before it sanitizes, logs once, severs the cause chain,
+and never touches Temporal's own control flow.
+"""
+
+import logging
+from typing import Any
+
+import pytest
+from tamtree_engine import EngineSettings, RuntimeContext
+from tamtree_engine.activities.boundary import (
+    is_bounded,
+    run_error_boundary,
+    run_error_of,
+    worker_misconfigured,
+)
+from tamtree_engine.models import ErrorReport
+from tamtree_engine.temporal import worker_activities
+from tamtree_sdk import PluginRegistry
+from tamtree_sdk.errors import TamtreeRunError
+from temporalio.exceptions import ApplicationError
+
+
+class RecordingReporter:
+    """D-E7 seam double: keeps every capture so a test can assert the operator
+    view holds what the tenant view deliberately does not."""
+
+    def __init__(self, *, broken: bool = False) -> None:
+        self.reports: list[ErrorReport] = []
+        self._broken = broken
+
+    async def report(self, report: ErrorReport) -> None:
+        if self._broken:
+            raise RuntimeError("error_reports insert failed")
+        self.reports.append(report)
+
+
+class Activities:
+    """A stand-in activity class: the boundary only needs `self._ctx`."""
+
+    def __init__(self, reporter: Any = None) -> None:
+        self._ctx = RuntimeContext(
+            registry=PluginRegistry(), settings=EngineSettings(), errors=reporter
+        )
+
+    @run_error_boundary
+    async def explodes(self, inp: Any) -> str:
+        raise RuntimeError("something internal broke")
+
+    @run_error_boundary
+    async def schema_drift(self, inp: Any) -> str:
+        drift: type[Exception] = type(
+            "UndefinedColumnError", (Exception,), {"__module__": "asyncpg.exceptions"}
+        )
+        raise drift("column at.allow_autonomous does not exist")
+
+    @run_error_boundary
+    async def tenant_fault(self, inp: Any) -> str:
+        raise TamtreeRunError.of(
+            "workflow.missing_agent_root", "crew flow f1 has no Agent root node", node_id="lead"
+        )
+
+    @run_error_boundary
+    async def misconfigured(self, inp: Any) -> str:
+        raise worker_misconfigured("a crew segment runner")
+
+    @run_error_boundary
+    async def already_typed(self, inp: Any) -> str:
+        raise ApplicationError("at the heavy-activity cap", type="WorkspaceBusyError")
+
+    @run_error_boundary
+    async def cancelled(self, inp: Any) -> str:
+        raise TimeoutError("slow")  # a classified transient, for the retry test
+
+    @run_error_boundary
+    async def succeeds(self, inp: Any) -> str:
+        return "ok"
+
+
+class Payload:
+    """An activity input carrying coordinates the way the real ones do."""
+
+    def __init__(self, workspace_id: str = "ws-1", run_id: str = "run-1") -> None:
+        self.workspace_id = workspace_id
+        self.run_id = run_id
+
+
+class NestedPayload:
+    def __init__(self) -> None:
+        self.run = Payload("ws-2", "run-2")
+
+
+# -- the invariant: nothing escapes unwrapped ---------------------------------
+
+
+def _registered() -> list[Any]:
+    """The worker's own registration list — not a re-derived one, so an
+    activity that is registered but unwrapped cannot slip past."""
+    ctx = RuntimeContext(registry=PluginRegistry(), settings=EngineSettings())
+    return worker_activities(ctx)
+
+
+def test_every_registered_activity_is_bounded() -> None:
+    """The reflection test the plan calls for: an activity added without the
+    decorator fails here rather than in production at 3am."""
+    unwrapped = [fn.__qualname__ for fn in _registered() if not is_bounded(fn)]
+    assert not unwrapped, f"activities missing run_error_boundary: {unwrapped}"
+
+
+def test_the_reflection_test_is_actually_looking_at_something() -> None:
+    """Guards the test above from silently passing over an empty list."""
+    registered = _registered()
+    assert len(registered) >= 40
+    assert any(fn.__name__ == "run_crew_segment" for fn in registered)
+
+
+def test_an_unwrapped_activity_would_be_caught() -> None:
+    """The negative case the reflection test exists for."""
+
+    async def unwrapped(self: Any, inp: Any) -> None: ...
+
+    assert not is_bounded(unwrapped)
+
+
+# -- classification and sanitization -----------------------------------------
+
+
+async def test_unclassified_failure_becomes_a_typed_non_retryable_error() -> None:
+    with pytest.raises(ApplicationError) as raised:
+        await Activities().explodes(Payload())
+    assert raised.value.type == "platform.unexpected"
+    assert raised.value.non_retryable
+
+
+async def test_the_incident_class_is_schema_drift_and_leaks_nothing() -> None:
+    with pytest.raises(ApplicationError) as raised:
+        await Activities().schema_drift(Payload())
+    assert raised.value.type == "platform.schema_drift"
+    assert raised.value.non_retryable
+    assert "allow_autonomous" not in str(raised.value.message)
+
+
+async def test_the_cause_chain_is_severed() -> None:
+    """Without `from None` the original exception — SQL text and all — rides
+    into the Temporal failure payload and shows up in the Temporal UI.
+
+    Temporal's failure converter serializes `__cause__`, falling back to
+    `__context__` only when the context is not suppressed — so those two
+    attributes are exactly what has to be clear.
+    """
+    with pytest.raises(ApplicationError) as raised:
+        await Activities().schema_drift(Payload())
+    assert raised.value.__cause__ is None
+    assert raised.value.__suppress_context__ is True
+
+
+async def test_tenant_faults_keep_their_domain_detail() -> None:
+    with pytest.raises(ApplicationError) as raised:
+        await Activities().tenant_fault(Payload())
+    assert raised.value.type == "workflow.missing_agent_root"
+    assert "no Agent root node" in str(raised.value.message)
+    error = run_error_of(raised.value)
+    assert error is not None
+    assert error.node_id == "lead"
+
+
+async def test_worker_misconfiguration_is_ours_and_says_so() -> None:
+    reporter = RecordingReporter()
+    with pytest.raises(ApplicationError) as raised:
+        await Activities(reporter).misconfigured(Payload())
+    assert raised.value.type == "platform.worker_misconfigured"
+    # The operator's sentence names the missing seam; the tenant's does not.
+    assert "segment runner" not in str(raised.value.message)
+    assert "segment runner" in reporter.reports[0].message
+
+
+async def test_a_transient_stays_retryable() -> None:
+    with pytest.raises(ApplicationError) as raised:
+        await Activities().cancelled(Payload())
+    assert raised.value.type == "transient.network"
+    assert not raised.value.non_retryable
+
+
+# -- pass-throughs the boundary must not touch --------------------------------
+
+
+async def test_an_already_typed_application_error_passes_through() -> None:
+    with pytest.raises(ApplicationError) as raised:
+        await Activities().already_typed(Payload())
+    assert raised.value.type == "WorkspaceBusyError"
+
+
+async def test_cancellation_is_never_classified() -> None:
+    import asyncio
+
+    class Cancelling:
+        _ctx = None
+
+        @run_error_boundary
+        async def act(self, inp: Any) -> None:
+            raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        await Cancelling().act(Payload())
+
+
+async def test_success_is_untouched() -> None:
+    assert await Activities().succeeds(Payload()) == "ok"
+
+
+# -- capture-once (D-E3/G3) ---------------------------------------------------
+
+
+async def test_every_failure_is_captured_before_it_is_sanitized() -> None:
+    reporter = RecordingReporter()
+    with pytest.raises(ApplicationError) as raised:
+        await Activities(reporter).schema_drift(Payload())
+
+    assert len(reporter.reports) == 1
+    report = reporter.reports[0]
+    error = run_error_of(raised.value)
+    assert error is not None
+    assert report.ref == error.ref  # the tenant's handle resolves to this row
+    assert report.code == "platform.schema_drift"
+    assert report.workspace_id == "ws-1"
+    assert report.run_id == "run-1"
+    assert "allow_autonomous" in report.message  # the operator sees everything
+    assert "asyncpg.exceptions.UndefinedColumnError" in report.exception_class
+    assert "Traceback" in report.traceback
+
+
+async def test_coordinates_are_found_through_a_nested_payload() -> None:
+    reporter = RecordingReporter()
+    with pytest.raises(ApplicationError):
+        await Activities(reporter).explodes(NestedPayload())
+    assert reporter.reports[0].workspace_id == "ws-2"
+    assert reporter.reports[0].run_id == "run-2"
+
+
+async def test_a_failed_report_insert_falls_back_to_the_log(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """G3: no error is hidden. If the table cannot be written the identical
+    payload goes to the log, so the ref still resolves *somewhere*."""
+    caplog.set_level(logging.WARNING)
+    with pytest.raises(ApplicationError) as raised:
+        await Activities(RecordingReporter(broken=True)).schema_drift(Payload())
+
+    error = run_error_of(raised.value)
+    assert error is not None
+    fallback = [r for r in caplog.records if "unreported run error" in r.getMessage()]
+    assert len(fallback) == 1
+    assert error.ref in fallback[0].getMessage()
+    assert "allow_autonomous" in fallback[0].getMessage()
+
+
+async def test_a_missing_reporter_does_not_break_the_boundary() -> None:
+    with pytest.raises(ApplicationError) as raised:
+        await Activities(None).explodes(Payload())
+    assert raised.value.type == "platform.unexpected"
+
+
+# -- log hygiene (G5) ---------------------------------------------------------
+
+
+async def test_one_warning_line_per_failure_with_the_traceback_at_debug(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises(ApplicationError):
+        await Activities(RecordingReporter()).schema_drift(Payload())
+
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    line = warnings[0].getMessage()
+    for token in ("code=platform.schema_drift", "category=platform", "ref=ERR-"):
+        assert token in line
+    assert "workspace=ws-1" in line and "run=run-1" in line
+    assert "Traceback" not in line
+
+    debugs = [r for r in caplog.records if r.levelno == logging.DEBUG and r.exc_info]
+    assert len(debugs) == 1
+
+
+# -- the rehydration contract (used by workflows in T2.2) ---------------------
+
+
+async def test_the_run_error_rides_in_the_application_error_details() -> None:
+    with pytest.raises(ApplicationError) as raised:
+        await Activities().schema_drift(Payload())
+    error = run_error_of(raised.value)
+    assert error is not None
+    assert error.code == "platform.schema_drift"
+    assert error.category == "platform"
+    assert error.retryable is False
+    assert error.ref.startswith("ERR-")
+
+
+def test_run_error_of_ignores_anything_else() -> None:
+    assert run_error_of(RuntimeError("x")) is None
+    assert run_error_of(ApplicationError("no details")) is None

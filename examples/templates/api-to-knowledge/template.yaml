@@ -1,0 +1,19 @@
+apiVersion: tamtree.dev/v1
+kind: Template
+metadata:
+  name: api-to-knowledge
+  version: 1.0.0
+  description: >-
+    Call an API, turn each record into a searchable document with a Code step,
+    and index them into a knowledge base. Use it when the records need joining,
+    reshaping or filtering — a plain REST feed needs no workflow at all.
+    Needs a dedicated instance on hosted, because it contains a Code step.
+spec:
+  requires:
+    plugins:
+      - name: tamtree-nodes
+        contracts:
+          plugin: "^0.1"
+  resources:
+    - knowledge/api-records.yaml
+    - flows/api-to-knowledge.yaml

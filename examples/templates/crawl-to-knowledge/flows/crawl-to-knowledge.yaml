@@ -1,0 +1,105 @@
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: crawl-to-knowledge
+  display_name: Crawl a site into a knowledge base
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: pipeline
+  nodes:
+    # Manual to start with. Swap in a Schedule trigger once the extraction below
+    # is doing what you want — re-running is safe either way, because the index
+    # step keys each page on its URL and replaces it rather than adding a copy.
+    - id: start
+      type: tamtree.manual_trigger
+      position: [60.0, 160.0]
+      params: {}
+
+    # One page. Point it wherever you like; every fetch goes through the
+    # egress-policed client, so a private address is refused here as everywhere.
+    - id: fetch
+      type: tamtree.http_request
+      position: [300.0, 160.0]
+      params:
+        method: GET
+        url: https://example.com/
+        response_format: auto
+
+    # The reason this is a workflow and not a built-in source: whatever the page
+    # needs doing to it before it is worth indexing. Built-in ingestion can drop
+    # a nav bar with a CSS selector — if that is all you need, use it instead
+    # (Knowledge → add a document → Web page) and delete this workflow.
+    #
+    # This one keeps the visible text and nothing else. Replace the body with
+    # whatever your source actually calls for.
+    - id: extract
+      type: tamtree.code
+      position: [540.0, 160.0]
+      params:
+        language: python
+        timeout_s: 30
+        code: |
+          import html as html_mod
+          import re
+
+          out = []
+          for item in items:
+              body = item["json"].get("body") or ""
+              if not isinstance(body, str):
+                  continue
+              # Drop the parts of a page that are furniture rather than content.
+              # Indexing a nav bar teaches the knowledge base that every page is
+              # about "Home · Pricing · Contact".
+              for tag in ("script", "style", "nav", "header", "footer"):
+                  body = re.sub(
+                      rf"<{tag}\b.*?</{tag}>", " ", body, flags=re.S | re.I
+                  )
+              text = html_mod.unescape(re.sub(r"<[^>]+>", " ", body))
+              text = re.sub(r"\s+", " ", text).strip()
+              if text:
+                  out.append({"json": {"text": text, "url": "https://example.com/"}})
+          items = out
+
+    # Split before indexing so the pieces are yours to inspect, filter or
+    # enrich. Leave this step out entirely and the index step below splits the
+    # text with the knowledge base's own settings — which is the right choice
+    # unless you have a reason to differ.
+    - id: split
+      type: tamtree.knowledge_chunk
+      position: [780.0, 160.0]
+      params:
+        text: "{{ $json['text'] }}"
+        strategy: fixed
+        target_tokens: 800
+        overlap_pct: 15
+
+    # The only way a workflow writes vectors: through a knowledge base, which
+    # supplies both the embedding model and the store. `doc_key` is what makes
+    # re-running safe — the same key replaces that page instead of adding a
+    # second copy of it.
+    - id: index
+      type: tamtree.knowledge_upsert
+      position: [1020.0, 160.0]
+      params:
+        kb_id: crawled-pages
+        text: "{{ $json['text'] }}"
+        doc_key: "{{ $json['url'] }}"
+        metadata:
+          source: crawl-to-knowledge
+
+  connections:
+    - from_node: start
+      to_node: fetch
+    - from_node: fetch
+      to_node: extract
+    - from_node: extract
+      to_node: split
+    - from_node: split
+      to_node: index
+
+  nodes_in_order:
+    - start
+    - fetch
+    - extract
+    - split
+    - index

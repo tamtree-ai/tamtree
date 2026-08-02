@@ -500,6 +500,56 @@ export function variableLint(
   return issues;
 }
 
+/** The §WS2 respond node, and the trigger whose caller it answers. */
+export const RESPOND_TYPES: ReadonlySet<string> = new Set(['tamtree.respond_to_webhook']);
+export const WEBHOOK_TRIGGER_TYPES: ReadonlySet<string> = new Set(['tamtree.webhook_trigger']);
+
+/** Plain-language copy for the Respond to Webhook rules. */
+export const RESPOND_LINT_COPY = {
+  noWebhook: "nothing reads this step — a response is only sent to a Webhook Trigger's caller",
+  respondsRightAway:
+    'this response is never sent — the Webhook Trigger answers right away; set its' +
+    " Respond to 'When the flow finishes'",
+} as const;
+
+/**
+ * §WS2 Respond to Webhook, the two ways a perfectly valid step reaches nobody.
+ *
+ * Both are **warnings**, and neither has a `graph.py` counterpart. The node is
+ * legal anywhere — it runs, it shapes an item, it passes items through — so
+ * `validate_flow` has nothing to object to, and the ingress simply never looks
+ * for its output. That silence is the problem: an author sees a step that ran
+ * green in the run detail and a caller that got Tamtree's envelope anyway.
+ *
+ * Blocking Publish would be wrong for the usual repair-path reason (CP-CC1) and
+ * for a sharper one: switching the trigger to *when finished* changes the
+ * contract every existing caller of that URL is coded against, so "add the
+ * Respond step first, flip the trigger when the new response is ready" is a
+ * reasonable order to work in — and the second rule would block the whole draft
+ * in the middle of it.
+ *
+ * A trigger with no `respond` param answers right away: that is the manifest
+ * default and the ingress reads it the same way (`config.get("respond") or
+ * "immediately"`).
+ */
+export function respondLint(
+  nodes: LintNode[],
+  respondTypes: ReadonlySet<string> = RESPOND_TYPES,
+  webhookTriggerTypes: ReadonlySet<string> = WEBHOOK_TRIGGER_TYPES,
+): FlowLintIssue[] {
+  const responders = nodes.filter((node) => respondTypes.has(node.type));
+  if (responders.length === 0) return [];
+  const triggers = nodes.filter((node) => webhookTriggerTypes.has(node.type));
+  const message =
+    triggers.length === 0
+      ? RESPOND_LINT_COPY.noWebhook
+      : triggers.some((trigger) => trigger.params?.respond === 'when_finished')
+        ? null
+        : RESPOND_LINT_COPY.respondsRightAway;
+  if (message === null) return [];
+  return responders.map((node) => ({ nodeId: node.id, message, severity: 'warning' as const }));
+}
+
 /** The node types that run a body flow repeatedly — the editor's mirror of
  *  graph.py's `DEFAULT_LOOP_TYPES`. */
 export const LOOP_TYPES: ReadonlySet<string> = new Set(['tamtree.loop']);

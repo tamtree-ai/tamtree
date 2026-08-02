@@ -6,8 +6,13 @@
  * `groupByCategory` ranks by `CATEGORY_ORDER`. Nobody had opened the editor.
  * This drives the running dev stack to check the two things a unit test cannot:
  * that the real catalog produces the nine sections in the taught order, and
- * that the four nodes built on this branch (Loop, Set Variable, Approval, Split
- * Out) actually drop onto a canvas and open a param panel.
+ * that the nodes built on this branch actually drop onto a canvas and open a
+ * param panel.
+ *
+ * Grown twice since Phase 2 wrote it, both times from the manifests rather than
+ * from a browser: Phase 3 (Search Knowledge, Check) and Phase 5 (Respond to
+ * Webhook). Search Knowledge is the one that changed an existing assertion —
+ * `Knowledge` had no members and used to be asserted absent.
  *
  * Needs the dev stack up (see the `verify` skill). SHOT_DIR=... to write shots.
  */
@@ -34,12 +39,14 @@ async function newPipelineCanvas(page: Page): Promise<void> {
   await expect(page.locator('.react-flow__node', { hasText: 'Manual Trigger' })).toBeVisible();
 }
 
-/** The order Phase 2 taught the palette, minus Knowledge — declared in
- *  CATEGORY_ORDER but with no members until Phase 3 ships Retrieve, so it must
- *  NOT render. That absence is the assertion, not an omission. */
+/** The order Phase 2 taught the palette. `Knowledge` was the one section
+ *  declared in CATEGORY_ORDER with no members, and its *absence* used to be the
+ *  assertion here — Phase 3's `Search Knowledge` filled it, so it renders now
+ *  and this list carries all nine. */
 const EXPECTED_SECTIONS = [
   'Triggers',
   'AI',
+  'Knowledge',
   'Logic',
   'Data',
   'Human',
@@ -62,7 +69,6 @@ test('the pipeline palette renders the nine categories in the taught order', asy
   expect(rendered[0]).toBe('Triggers'); // not "AI", which alphabetical gave
   expect(rendered).not.toContain('Core'); // the 20-item bucket is gone
   expect(rendered).not.toContain('Media'); // renamed to "Files & media"
-  expect(rendered).not.toContain('Knowledge'); // declared, empty, so unrendered
 
   if (SHOT_DIR) {
     // tall enough that the whole ladder is in one frame, not just the fold
@@ -98,7 +104,7 @@ test('a node card is subtitled with its category, so the taxonomy shows on canva
   if (SHOT_DIR) await page.screenshot({ path: `${SHOT_DIR}/canvas-subtitles.png` });
 });
 
-/* The four nodes this branch built. Each is click-to-add from the palette, then
+/* The nodes this branch built. Each is click-to-add from the palette, then
    selected, then its param panel is checked for a control only that node has —
    which is what proves the manifest reached `ParamPanel`, not just the palette.
    `field` is the manifest's `label`. Matched as label *text* rather than through
@@ -111,6 +117,14 @@ const NEW_NODES = [
   { search: 'set variable', tile: 'Set Variable', section: 'Data', field: 'Set' },
   { search: 'approval', tile: 'Approval', section: 'Human', field: 'Headline' },
   { search: 'split out', tile: 'Split Out', section: 'Data', field: 'Field to split out' },
+  // Phase 3 — and Search Knowledge is what makes the Knowledge section render.
+  { search: 'search knowledge', tile: 'Search Knowledge', section: 'Knowledge', field: 'Query' },
+  // Not 'check': the palette searches descriptions too, and "Poll for new data"
+  // *checks* an address on a schedule — so plain 'check' returns two sections
+  // and Triggers sorts first. This phrase is unique to Check's own description.
+  { search: 'safety or quality', tile: 'Check', section: 'Human', field: 'Text to check' },
+  // Phase 5.
+  { search: 'respond to webhook', tile: 'Respond to Webhook', section: 'Flow', field: 'Body' },
 ];
 
 for (const node of NEW_NODES) {

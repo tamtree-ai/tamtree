@@ -14,6 +14,8 @@ import {
   MEMBER_LINT_COPY,
   pipelineLint,
   PIPELINE_LINT_COPY,
+  respondLint,
+  RESPOND_LINT_COPY,
   variableLint,
   VARIABLE_LINT_COPY,
   type LintNode,
@@ -632,5 +634,55 @@ describe('loopLint (§WS2 Loop)', () => {
 
   it('says nothing about self-reference on an unsaved draft', () => {
     expect(loopLint([loop('lp', { flow_id: 'flow-1' })], null)).toEqual([]);
+  });
+});
+
+describe('respondLint (§WS2 Respond to Webhook)', () => {
+  function respond(id: string): LintNode {
+    return { id, type: 'tamtree.respond_to_webhook', kind: 'action', params: {} };
+  }
+  function hook(respond?: string): LintNode {
+    return {
+      id: 'hook',
+      type: 'tamtree.webhook_trigger',
+      kind: 'trigger',
+      params: { path: 'abc', ...(respond === undefined ? {} : { respond }) },
+    };
+  }
+
+  it('says nothing about a flow with no respond step in it', () => {
+    expect(respondLint([hook('immediately'), n('a', 'tamtree.set', 'action')])).toEqual([]);
+  });
+
+  it('accepts a respond step behind a trigger that waits for the flow', () => {
+    expect(respondLint([hook('when_finished'), respond('r')])).toEqual([]);
+  });
+
+  it('warns when there is no webhook trigger to answer', () => {
+    const issues = respondLint([TRIGGER(), respond('r')]);
+    expect(issues).toEqual([
+      { nodeId: 'r', message: RESPOND_LINT_COPY.noWebhook, severity: 'warning' },
+    ]);
+    expect(blockingLint(issues)).toEqual([]);
+  });
+
+  it('warns when the trigger has already answered its caller', () => {
+    const issues = respondLint([hook('immediately'), respond('r')]);
+    expect(issues).toEqual([
+      { nodeId: 'r', message: RESPOND_LINT_COPY.respondsRightAway, severity: 'warning' },
+    ]);
+    expect(blockingLint(issues)).toEqual([]);
+  });
+
+  it('treats an unset Respond as answering right away, like the ingress does', () => {
+    // `config.get("respond") or "immediately"` — a definition saved before the
+    // param existed carries no value, and the caller still gets its 202.
+    expect(respondLint([hook(), respond('r')])).toEqual([
+      { nodeId: 'r', message: RESPOND_LINT_COPY.respondsRightAway, severity: 'warning' },
+    ]);
+  });
+
+  it('chips every respond step, since each one is separately dead', () => {
+    expect(respondLint([hook('immediately'), respond('r1'), respond('r2')])).toHaveLength(2);
   });
 });

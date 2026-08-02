@@ -57,6 +57,7 @@ import {
   loopLint,
   memberCapabilityLint,
   pipelineLint,
+  respondLint,
   variableLint,
   CREW_LEAD_TYPES,
   type FlowLintIssue,
@@ -745,6 +746,12 @@ function FlowCanvasInner({
      pointed at a body still being written is a reasonable half-finished state. */
   const loopIssues = useMemo(() => loopLint(lintNodes, flowId), [lintNodes, flowId]);
 
+  /* Phase 5 task 5.3: a Respond to Webhook step nothing will ever read — no
+     Webhook Trigger in the flow, or one that answers its caller right away.
+     Warnings: the step is legal and runs green, so the only sign of trouble is
+     a caller quietly getting Tamtree's envelope instead of the flow's answer. */
+  const respondIssues = useMemo(() => respondLint(lintNodes), [lintNodes]);
+
   /* The lead's own dangling-agent rule, the counterpart to the member one
      below. Error, not warning: the harness resolves the lead's agent with the
      same call and the same raise as a member's, and a crew whose lead cannot
@@ -798,6 +805,7 @@ function FlowCanvasInner({
       ...memberIssues,
       ...variableIssues,
       ...loopIssues,
+      ...respondIssues,
     ],
     [
       topologyIssues,
@@ -808,6 +816,7 @@ function FlowCanvasInner({
       memberIssues,
       variableIssues,
       loopIssues,
+      respondIssues,
     ],
   );
 

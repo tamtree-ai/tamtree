@@ -33,6 +33,7 @@ from tamtree_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, DISTANCE_METRICS
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.declarative_extensions import resolve_knowledge_source
 from tamtree_server.kb_sync import SYNC_INTERVALS, kind_is_re_syncable
+from tamtree_server.knowledge_graph import gc_orphan_entities
 from tamtree_server.knowledge_indexing import WORKFLOW_SOURCE_KIND
 from tamtree_server.knowledge_retrieval import (
     MAX_K,
@@ -216,6 +217,11 @@ class KbCreate(BaseModel):
     #: P7.3: what to do to a document before it is chunked. Absent means
     #: nothing, which is the pre-P7.3 pipeline exactly (BC1).
     prep: PrepIn | None = None
+    #: P10.1 (D-K13): build a knowledge graph from this KB's documents. Off by
+    #: default because it costs a model call per handful of chunks.
+    graph_enabled: bool = False
+    #: The chat profile extraction uses; empty means the workspace default.
+    graph_profile: str = ""
 
 
 class KbUpdate(BaseModel):
@@ -238,6 +244,8 @@ class KbUpdate(BaseModel):
     vector_store_connection_id: str | None = None
     sync_frequency: str | None = Field(default=None, pattern=_SYNC_PATTERN)
     prep: PrepIn | None = None
+    graph_enabled: bool | None = None
+    graph_profile: str | None = None
 
 
 class KbOut(BaseModel):
@@ -273,6 +281,13 @@ class KbOut(BaseModel):
     #: configured — the settings card renders from it and an absent field would
     #: make "off" and "unknown" the same thing on the client.
     prep: dict[str, object]
+    #: P10.1 (D-K13): whether this KB extracts a knowledge graph, and with what.
+    #: `graph_entity_count` is 0 both for a KB that never enabled it and for one
+    #: that enabled it and has not re-indexed yet — which is exactly why the
+    #: settings card says so rather than leaving the toggle looking effective.
+    graph_enabled: bool
+    graph_profile: str
+    graph_entity_count: int
     document_count: int
     #: P6.3 (D-K6): how many of this KB's documents are still being worked on,
     #: and how many ended in error. Counted here rather than derived on the
@@ -299,7 +314,9 @@ _SELECT = (
     " k.rerank_profile, k.rerank_top_n,"
     " k.distance_metric, k.vector_store, k.embed_model,"
     " k.sync_frequency, k.last_synced_at,"
+    " k.graph_enabled, k.graph_profile,"
     " k.created_at, k.updated_at,"
+    " (SELECT count(*) FROM kb_entities e WHERE e.kb_id = k.id) AS graph_entity_count,"
     " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id) AS document_count,"
     " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id"
     "    AND d.status IN ('pending', 'ingesting')) AS active_document_count,"
@@ -351,6 +368,9 @@ def _kb_out(row: object) -> KbOut:
         embed_model=str(r.embed_model or ""),  # type: ignore[attr-defined]
         sync_frequency=str(r.sync_frequency),  # type: ignore[attr-defined]
         last_synced_at=r.last_synced_at,  # type: ignore[attr-defined]
+        graph_enabled=bool(r.graph_enabled),  # type: ignore[attr-defined]
+        graph_profile=str(r.graph_profile or ""),  # type: ignore[attr-defined]
+        graph_entity_count=int(r.graph_entity_count),  # type: ignore[attr-defined]
         document_count=int(r.document_count),  # type: ignore[attr-defined]
         active_document_count=int(r.active_document_count),  # type: ignore[attr-defined]
         error_document_count=int(r.error_document_count),  # type: ignore[attr-defined]
@@ -390,7 +410,7 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     " retriever_hybrid_alpha, retriever_neighbor_radius,"
                     " rerank_profile, rerank_top_n,"
                     " distance_metric, vector_store, vector_store_connection_id,"
-                    " sync_frequency)"
+                    " sync_frequency, graph_enabled, graph_profile)"
                     " VALUES (:id, :workspace_id, :name, :description, :embed_profile,"
                     " :chunk_target_tokens, :chunk_overlap_pct, :chunk_strategy,"
                     " CAST(:prep AS jsonb), :retriever_mode,"
@@ -399,7 +419,7 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     " :retriever_hybrid_alpha, :retriever_neighbor_radius,"
                     " :rerank_profile, :rerank_top_n,"
                     " :distance_metric, :vector_store, :vector_store_connection_id,"
-                    " :sync_frequency)"
+                    " :sync_frequency, :graph_enabled, :graph_profile)"
                 ),
                 {
                     "id": kb_id,
@@ -423,6 +443,8 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     "vector_store": body.vector_store,
                     "vector_store_connection_id": body.vector_store_connection_id,
                     "sync_frequency": body.sync_frequency,
+                    "graph_enabled": body.graph_enabled,
+                    "graph_profile": body.graph_profile,
                 },
             )
         except IntegrityError as error:
@@ -1544,6 +1566,11 @@ async def delete_document(
         )
         if result.first() is None:
             raise ApiError(404, "not_found", f"document {document_id} not found")
+        # P10.1: the row delete cascades this document's chunk↔entity links; an
+        # entity it was the last mention of is now unreachable and would linger
+        # in the explorer as a node connected to nothing. Same transaction, so
+        # no reader ever sees the half-state.
+        await gc_orphan_entities(conn, kb_id)
     return Response(status_code=204)
 
 

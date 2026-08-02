@@ -6552,6 +6552,16 @@
             "title": "Embed Profile",
             "type": "string"
           },
+          "graph_enabled": {
+            "default": false,
+            "title": "Graph Enabled",
+            "type": "boolean"
+          },
+          "graph_profile": {
+            "default": "",
+            "title": "Graph Profile",
+            "type": "string"
+          },
           "name": {
             "maxLength": 200,
             "minLength": 1,
@@ -6732,6 +6742,18 @@
             "title": "Error Document Count",
             "type": "integer"
           },
+          "graph_enabled": {
+            "title": "Graph Enabled",
+            "type": "boolean"
+          },
+          "graph_entity_count": {
+            "title": "Graph Entity Count",
+            "type": "integer"
+          },
+          "graph_profile": {
+            "title": "Graph Profile",
+            "type": "string"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -6860,6 +6882,9 @@
           "sync_frequency",
           "last_synced_at",
           "prep",
+          "graph_enabled",
+          "graph_profile",
+          "graph_entity_count",
           "document_count",
           "active_document_count",
           "error_document_count",
@@ -7096,6 +7121,28 @@
               }
             ],
             "title": "Embed Profile"
+          },
+          "graph_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Graph Enabled"
+          },
+          "graph_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Graph Profile"
           },
           "name": {
             "anyOf": [

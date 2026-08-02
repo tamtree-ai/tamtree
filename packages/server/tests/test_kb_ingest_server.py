@@ -7,6 +7,7 @@ import json
 import uuid
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import text
@@ -2358,3 +2359,104 @@ async def test_code_prep_output_is_redacted_again(
     stored = "\n".join(await _chunk_texts(admin_engine, kb))
     assert "finance@acme.example" not in stored
     assert "[REDACTED:email]" in stored
+
+
+# -- P10.1 (D-K13) the knowledge graph, from the ingest side --------------------
+
+
+async def _seed_graph_kb(admin: AsyncEngine) -> tuple[str, str, str]:
+    ws, kb, doc = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    async with admin.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :s, :s)"),
+            {"id": ws, "s": f"ws-{ws[:8]}"},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile,"
+                " chunk_target_tokens, chunk_overlap_pct, chunk_strategy, graph_enabled)"
+                " VALUES (:id, :ws, 'KB', 'fake', 40, 0, 'fixed', true)"
+            ),
+            {"id": kb, "ws": ws},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind, source_config,"
+                " uri, mime_type) VALUES (:id, :ws, :kb, 'upload', CAST(:cfg AS jsonb),"
+                " 'notes.md', 'text/markdown')"
+            ),
+            {
+                "id": doc,
+                "ws": ws,
+                "kb": kb,
+                "cfg": json.dumps({"content_ref": "REF", "mime_type": "text/markdown"}),
+            },
+        )
+    return ws, kb, doc
+
+
+async def _ingest_graph(
+    engine: AsyncEngine, admin: AsyncEngine, registry: PluginRegistry, body: bytes
+) -> tuple[str, str, str, Any]:
+    ws, kb, doc = await _seed_graph_kb(admin)
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", body)
+    result = await ServerIngestor(
+        engine=engine, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(await PostgresKbStore(engine).prepare_ingest(ws, doc))
+    return ws, kb, doc, result
+
+
+async def test_the_built_in_ingest_builds_a_graph_too(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """The other half of the shared-tail claim `test_knowledge_graph.py` makes
+    from the workflow side: an uploaded document and a pipeline-written one reach
+    the same extractor, so a knowledge base cannot be half graphed."""
+    body = (" ".join(f"alpha{i}" for i in range(60))).encode()
+    _ws, kb, doc, result = await _ingest_graph(engine_role_engine, admin_engine, registry, body)
+    assert result.chunk_count > 1
+
+    async with admin_engine.connect() as conn:
+        entities = (
+            await conn.execute(
+                text("SELECT count(*) FROM kb_entities WHERE kb_id = :kb"), {"kb": kb}
+            )
+        ).scalar_one()
+        links = (
+            await conn.execute(
+                text("SELECT count(*) FROM kb_chunk_entities WHERE document_id = :d"), {"d": doc}
+            )
+        ).scalar_one()
+    assert entities > 0
+    assert links > 0
+
+
+async def test_a_failed_extraction_warns_on_the_document_rather_than_failing_it(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """By the time extraction runs the chunks are stored and searchable, so an
+    error status would be untrue. The note lands in the same `warning` field a
+    DOM selector that matched nothing writes to (P6.2), where someone wondering
+    why their graph is thin will actually look."""
+    from tamtree_ai.graph_extract import GraphExtraction
+
+    async def _fails(*_args: Any, **_kwargs: Any) -> GraphExtraction:
+        return GraphExtraction(warning="a model call failed")
+
+    body = (" ".join(f"alpha{i}" for i in range(60))).encode()
+    with patch("tamtree_ai.graph_extract.extract_graph", _fails):
+        _ws, kb, doc, result = await _ingest_graph(engine_role_engine, admin_engine, registry, body)
+
+    assert result.chunk_count > 1
+    async with admin_engine.connect() as conn:
+        warning = (
+            await conn.execute(text("SELECT warning FROM kb_documents WHERE id = :d"), {"d": doc})
+        ).scalar_one()
+        entities = (
+            await conn.execute(
+                text("SELECT count(*) FROM kb_entities WHERE kb_id = :kb"), {"kb": kb}
+            )
+        ).scalar_one()
+    assert "knowledge graph is incomplete" in warning
+    assert entities == 0

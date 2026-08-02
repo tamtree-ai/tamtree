@@ -32,6 +32,7 @@ from tamtree_server.declarative_extensions import (
 # written twice. `EmbeddingDriftError` is re-exported here because this is where
 # it has always been imported from — moving the definition without the name
 # would have been a rename dressed up as a refactor.
+from tamtree_server.knowledge_graph import GraphWriter, gc_orphan_entities
 from tamtree_server.knowledge_indexing import (
     ChunkWriter,
     EmbeddingDriftError,
@@ -319,7 +320,8 @@ class PostgresKbStore:
                         " d.title, d.tags, d.uri,"
                         " d.content_hash, d.config_fingerprint, d.chunk_count,"
                         " k.embed_profile, k.chunk_target_tokens, k.chunk_overlap_pct,"
-                        " k.chunk_strategy, k.embed_model, k.embed_dim, k.prep"
+                        " k.chunk_strategy, k.embed_model, k.embed_dim, k.prep,"
+                        " k.graph_enabled, k.graph_profile"
                         " FROM kb_documents d JOIN knowledge_bases k ON k.id = d.kb_id"
                         " WHERE d.id = :doc AND d.workspace_id = :ws"
                     ),
@@ -354,6 +356,8 @@ class PostgresKbStore:
             source_kind=str(row.source_kind),
             source_config=_as_dict(row.source_config),
             prep=_as_dict(row.prep),
+            graph_enabled=bool(row.graph_enabled),
+            graph_profile=str(row.graph_profile or ""),
         )
 
     async def complete_ingest(
@@ -641,6 +645,10 @@ class ServerIngestor:
         # a pipeline indexes and what an upload indexes go through the same
         # code, which is why a KB cannot end up holding two kinds of chunk.
         self._writer = ChunkWriter(engine=engine, registry=registry, models=models)
+        # P10.1: the writer builds the graph on the path where chunks land; this
+        # is for the two paths where they do not — an empty parse, and a pruned
+        # child — which still have to stop the old graph from claiming they do.
+        self._graph = GraphWriter(engine=engine, models=models)
 
     async def _adapter(self, workspace_id: str, kb_id: str) -> VectorStoreAdapter:
         """Resolve the KB's configured vector store (§17.5, D-K12). Raises
@@ -951,6 +959,10 @@ class ServerIngestor:
         # Reingest is idempotent: replace this document's chunks wholesale.
         if not pieces:
             await adapter.delete(plan.workspace_id, plan.kb_id, document_id=plan.document_id)
+            # P10.1: and drop whatever the previous version contributed to the
+            # graph. The write path clears unconditionally; this is the branch
+            # that never reaches it.
+            await self._graph.clear_document(plan.workspace_id, plan.kb_id, plan.document_id)
             # Recorded even though nothing was indexed: "these bytes under this
             # config produce no chunks" is a real result, and re-deriving it
             # every sync would re-parse the document forever.
@@ -972,8 +984,15 @@ class ServerIngestor:
             embed_profile=plan.embed_profile,
             embed_model=plan.embed_model,
             ledger_node_id=f"kb-ingest:{plan.document_id}",
+            graph_enabled=plan.graph_enabled,
+            graph_profile=plan.graph_profile,
             report_stage=_ingest_stage_reporter(ctx),
         )
+        # P10.1: an incomplete graph is advisory, not an error — the document is
+        # indexed and searchable either way — so it joins the same note the DOM
+        # selector and the file walk write to, rather than failing the ingest.
+        if stored.graph_warning:
+            warnings.append(stored.graph_warning)
         if title and title != plan.title:
             await self._record_title(plan, title)
         # Last, and only on the path where chunks actually landed: recording a
@@ -1291,6 +1310,11 @@ class ServerIngestor:
                 text("DELETE FROM kb_documents WHERE workspace_id = :ws AND id = ANY(:ids)"),
                 {"ws": plan.workspace_id, "ids": [str(row.id) for row in stale]},
             )
+            # P10.1: the row delete cascades their chunk↔entity links; an entity
+            # those pages were the only mention of is now unreachable, and
+            # collecting it here keeps the explorer (P10.3) from showing a node
+            # for a page that no longer exists.
+            await gc_orphan_entities(conn, plan.kb_id)
         logger.info(
             "kb ingest %s: pruned %d child document(s) no longer at the source",
             plan.document_id,

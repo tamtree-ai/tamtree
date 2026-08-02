@@ -173,6 +173,15 @@ export interface KnowledgeBase {
   embed_model: string;
   /** P7.3: the preparation block. Always present; `{}` is "prepare nothing". */
   prep: PrepConfig;
+  /** P10.1 (D-K13): whether this KB extracts a knowledge graph, and with which
+   *  chat profile (empty means the workspace default). */
+  graph_enabled: boolean;
+  graph_profile: string;
+  /** How many entities the graph currently holds. 0 both for a KB that never
+   *  enabled it and for one that enabled it and has not re-indexed yet — which
+   *  is why the settings card says so rather than letting the toggle look
+   *  effective on its own. */
+  graph_entity_count: number;
   /** P6.1 (D-K7): how often the sweep re-fetches this KB's documents. */
   sync_frequency: string;
   /** When the sweep last ran for this KB; `null` until it first does. */
@@ -229,6 +238,10 @@ export interface KnowledgeBaseUpdate {
   distance_metric?: string;
   /** Sync settings. Takes effect from the next sweep tick, not immediately. */
   sync_frequency?: string;
+  /** P10.1 (D-K13). Turning this on does **not** back-process what is already
+   *  indexed — a re-index is what builds the graph for existing documents. */
+  graph_enabled?: boolean;
+  graph_profile?: string;
 }
 
 export interface VectorStoreOption {
@@ -543,6 +556,7 @@ export const INGEST_STAGE_LABEL: Record<string, string> = {
   preparing: 'Preparing…',
   embedding: 'Indexing…',
   indexing: 'Saving…',
+  graphing: 'Mapping connections…',
 };
 
 /**

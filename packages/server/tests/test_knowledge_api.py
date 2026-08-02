@@ -1834,3 +1834,82 @@ async def test_indexing_runs_on_another_workspaces_kb_is_404(
         assert (await other.get(f"/api/knowledge-bases/{kb_id}/indexing-runs")).status_code == 404
     finally:
         await other.aclose()
+
+
+# -- P10.1 (D-K13) knowledge graph settings ------------------------------------
+
+
+async def test_the_graph_is_off_by_default(api: httpx.AsyncClient) -> None:
+    """BC1. Extraction costs a chat call per handful of chunks, so a knowledge
+    base created without mentioning it must be exactly the pre-P10 one."""
+    kb = (
+        await api.post(
+            "/api/knowledge-bases",
+            json={"name": "Ungraphed", "embed_profile": "fake"},
+            headers=CSRF,
+        )
+    ).json()
+    assert kb["graph_enabled"] is False
+    assert kb["graph_profile"] == ""
+    assert kb["graph_entity_count"] == 0
+
+
+async def test_graph_settings_roundtrip(api: httpx.AsyncClient) -> None:
+    created = await api.post(
+        "/api/knowledge-bases",
+        json={
+            "name": "Graphed",
+            "embed_profile": "fake",
+            "graph_enabled": True,
+            "graph_profile": "chat",
+        },
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    kb = created.json()
+    assert kb["graph_enabled"] is True
+    assert kb["graph_profile"] == "chat"
+
+    # `false` is a real setting rather than an omission — a toggle that could be
+    # turned on and not off would be the worst possible half of this feature.
+    patched = await api.patch(
+        f"/api/knowledge-bases/{kb['id']}",
+        json={"graph_enabled": False},
+        headers=CSRF,
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["graph_enabled"] is False
+    assert patched.json()["graph_profile"] == "chat"  # untouched
+
+
+async def test_enabling_the_graph_does_not_touch_the_change_detection_state(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """The settings card says "re-index to build the graph for existing
+    documents" precisely because enabling must not silently re-embed a whole
+    knowledge base on its next sweep — so `content_hash`/`config_fingerprint`
+    are deliberately untouched by the toggle."""
+    kb = (
+        await api.post(
+            "/api/knowledge-bases", json={"name": "Later", "embed_profile": "fake"}, headers=CSRF
+        )
+    ).json()
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO kb_documents (workspace_id, kb_id, source_kind, uri,"
+                " content_hash, config_fingerprint) SELECT workspace_id, id, 'upload', 'a.md',"
+                " 'HASH', 'FINGERPRINT' FROM knowledge_bases WHERE id = :kb"
+            ),
+            {"kb": kb["id"]},
+        )
+
+    await api.patch(f"/api/knowledge-bases/{kb['id']}", json={"graph_enabled": True}, headers=CSRF)
+    async with admin_engine.connect() as conn:
+        row = (
+            await conn.execute(
+                text("SELECT content_hash, config_fingerprint FROM kb_documents WHERE kb_id = :kb"),
+                {"kb": kb["id"]},
+            )
+        ).one()
+    assert (row.content_hash, row.config_fingerprint) == ("HASH", "FINGERPRINT")

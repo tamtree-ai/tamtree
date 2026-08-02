@@ -16,6 +16,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 
 import { Button } from '../components/ui/button';
+import { CredentialControl } from '../components/fields/paramFields';
 import { Disclosure } from '../components/ui/disclosure';
 import { Identifier } from '../components/ui/identifier';
 import { MetaBar, StatusDot, type StatusTone } from '../components/ui/meta-bar';
@@ -37,6 +38,8 @@ import {
   getMcpServerUsage,
   listTools,
   setToolRisk,
+  syncMcpServer,
+  updateMcpServerCredential,
   updateMcpServerDescription,
   type Tool,
 } from '../lib/tools';
@@ -201,6 +204,25 @@ export function McpServerDetailPage() {
     onError: () => toast('Couldn’t change that tool’s risk level.', 'error'),
   });
 
+  /* Linking triggers an immediate sync so the server proves the new
+   * credential actually works, rather than leaving `status: healthy` sitting
+   * stale over an untested link the way it did for Fal.AI. */
+  const linkCredential = useMutation({
+    mutationFn: (credentialId: string) => updateMcpServerCredential(id, credentialId),
+    onSuccess: async (updated) => {
+      queryClient.setQueryData(['mcp-server', id], updated);
+      try {
+        await syncMcpServer(id);
+        toast('Credential linked and synced.', 'success');
+      } catch {
+        toast('Credential linked, but the sync failed — try Sync from the header.', 'error');
+      }
+      void queryClient.invalidateQueries({ queryKey: ['tools', 'server', id] });
+      void queryClient.invalidateQueries({ queryKey: ['mcp-servers-rollup'] });
+    },
+    onError: () => toast('Couldn’t link that credential. Try again.', 'error'),
+  });
+
   useEffect(() => {
     if (!dirty) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -290,6 +312,26 @@ export function McpServerDetailPage() {
           </Notice>
         )}
 
+        {server.auth_status === 'unlinked' && (
+          <Notice
+            tone="warning"
+            title="This server lost its credential and is making unauthenticated calls."
+            actions={
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  document.getElementById('server-auth')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                }
+              >
+                Link a credential
+              </Button>
+            }
+          >
+            Its tools may be failing silently until it’s relinked.
+          </Notice>
+        )}
+
         <div className="grid gap-6" style={{ gridTemplateColumns: DETAIL_GRID_COLUMNS }}>
           <div className="flex flex-col gap-5">
             <Section
@@ -305,10 +347,12 @@ export function McpServerDetailPage() {
                 <Fact
                   label="Credential"
                   value={
-                    server.credential_id ? (
-                      <Link to="/credentials" className="text-brand hover:underline">
+                    server.auth_status === 'linked' ? (
+                      <Link to={`/credentials?id=${server.credential_id}`} className="text-brand hover:underline">
                         Manage in Credentials
                       </Link>
+                    ) : server.auth_status === 'unlinked' ? (
+                      <span className="text-critical-ink">Lost its credential — see Authentication.</span>
                     ) : (
                       'No credential — this server is public.'
                     )
@@ -337,10 +381,12 @@ export function McpServerDetailPage() {
                   <Fact
                     label="Credential"
                     value={
-                      server.credential_id ? (
-                        <Link to="/credentials" className="text-brand hover:underline">
+                      server.auth_status === 'linked' ? (
+                        <Link to={`/credentials?id=${server.credential_id}`} className="text-brand hover:underline">
                           View credential
                         </Link>
+                      ) : server.auth_status === 'unlinked' ? (
+                        <span className="text-critical-ink">Lost its credential</span>
                       ) : (
                         "This server doesn't use a credential."
                       )
@@ -355,6 +401,18 @@ export function McpServerDetailPage() {
                   >
                     Reconnect
                   </Button>
+                )}
+                {canGovern && (
+                  <div className="flex flex-col gap-1.5 border-t border-hairline pt-4">
+                    <span className="text-[12px] text-ink-3">
+                      {server.credential_id ? 'Relink' : 'Link'} a credential
+                    </span>
+                    <CredentialControl
+                      value={server.credential_id}
+                      onChange={(value) => linkCredential.mutate(String(value))}
+                      label="Credential"
+                    />
+                  </div>
                 )}
               </div>
             </Section>

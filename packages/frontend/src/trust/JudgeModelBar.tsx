@@ -19,7 +19,8 @@ import {
   SelectValue,
 } from '../components/ui/select';
 import { getJudgeProfile, putJudgeProfile } from '../lib/guardrails';
-import { listModelProfiles, providerLabel } from '../lib/models';
+import { providerLabel } from '../lib/model-providers';
+import { listModelProfiles } from '../lib/models';
 
 export function JudgeModelBar() {
   const queryClient = useQueryClient();

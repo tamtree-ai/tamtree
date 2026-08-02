@@ -165,8 +165,8 @@ describe('ModelsPage', () => {
   });
 
   it('labels an OpenRouter profile in the table, not the raw provider id', async () => {
-    // `PROVIDERS` is duplicated (form + lib/models); a one-file edit shows
-    // `openrouter` here instead of the label.
+    // The table reads the stored id back through `providerLabel`; without an
+    // entry for it this cell shows the raw `openrouter`.
     stubApi([
       profile({
         id: 'or1',

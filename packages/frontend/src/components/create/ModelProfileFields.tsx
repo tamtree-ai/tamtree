@@ -8,16 +8,8 @@
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
+import { PROVIDERS, providerFor } from '../../lib/model-providers';
 import type { ModelProfile, ModelProfileCreate } from '../../lib/models';
-
-export const PROVIDERS = [
-  { value: 'anthropic', label: 'Anthropic', needsKey: true },
-  { value: 'openai', label: 'OpenAI', needsKey: true },
-  { value: 'openrouter', label: 'OpenRouter', needsKey: true },
-  { value: 'bedrock', label: 'Bedrock (AWS)', needsKey: false },
-  { value: 'ollama', label: 'Ollama (local)', needsKey: false },
-  { value: 'fake', label: 'FakeModel (dev)', needsKey: false },
-] as const;
 
 /** Per-provider hint for the free-text Model field — the id format differs
  * enough between providers that one generic example misleads. OpenRouter is
@@ -120,7 +112,7 @@ export function ModelProfileFields({
    *  never sets this. */
   editingName?: string;
 }) {
-  const provider = PROVIDERS.find((entry) => entry.value === form.provider);
+  const provider = providerFor(form.provider);
   const isBedrock = form.provider === 'bedrock';
   const modelPlaceholder = MODEL_PLACEHOLDERS[form.provider] ?? DEFAULT_MODEL_PLACEHOLDER;
 

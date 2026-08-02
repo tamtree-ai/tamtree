@@ -11,28 +11,28 @@
       
       
       
-        <link rel="prev" href="../building-a-plugin/">
+        <link rel="prev" href="../declarative-extensions/">
       
       
-        <link rel="next" href="../plugins/">
+        <link rel="next" href="../extension-contracts/">
       
       
         
       
       
-      <link rel="icon" href="../assets/images/favicon.png">
+      <link rel="icon" href="../../assets/images/favicon.png">
       <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
     
     
       
-        <title>How to build a plugin - Tamtree</title>
+        <title>Code plugins (Python) - Tamtree</title>
       
     
     
-      <link rel="stylesheet" href="../assets/stylesheets/main.ec1eaa64.min.css">
+      <link rel="stylesheet" href="../../assets/stylesheets/main.ec1eaa64.min.css">
       
         
-        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
       
       
 
@@ -51,7 +51,7 @@
       
     
     
-    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -76,7 +76,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#how-to-build-a-tamtree-plugin" class="md-skip">
+        <a href="#code-plugins" class="md-skip">
           Skip to content
         </a>
       
@@ -92,7 +92,7 @@
 
 <header class="md-header md-header--shadow" data-md-component="header">
   <nav class="md-header__inner md-grid" aria-label="Header">
-    <a href=".." title="Tamtree" class="md-header__button md-logo" aria-label="Tamtree" data-md-component="logo">
+    <a href="../.." title="Tamtree" class="md-header__button md-logo" aria-label="Tamtree" data-md-component="logo">
       
   
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
@@ -112,7 +112,7 @@
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              How to build a plugin
+              Code plugins (Python)
             
           </span>
         </div>
@@ -228,7 +228,7 @@
 
 <nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
   <label class="md-nav__title" for="__drawer">
-    <a href=".." title="Tamtree" class="md-nav__button md-logo" aria-label="Tamtree" data-md-component="logo">
+    <a href="../.." title="Tamtree" class="md-nav__button md-logo" aria-label="Tamtree" data-md-component="logo">
       
   
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
@@ -310,7 +310,7 @@
   
   
     <li class="md-nav__item">
-      <a href=".." class="md-nav__link">
+      <a href="../.." class="md-nav__link">
         
   
   
@@ -338,7 +338,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../quickstart/" class="md-nav__link">
+      <a href="../../quickstart/" class="md-nav__link">
         
   
   
@@ -425,7 +425,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../two-loops/" class="md-nav__link">
+      <a href="../../two-loops/" class="md-nav__link">
         
   
   
@@ -453,7 +453,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../agents/" class="md-nav__link">
+      <a href="../../agents/" class="md-nav__link">
         
   
   
@@ -481,7 +481,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../composition/" class="md-nav__link">
+      <a href="../../composition/" class="md-nav__link">
         
   
   
@@ -509,7 +509,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../shaping-data/" class="md-nav__link">
+      <a href="../../shaping-data/" class="md-nav__link">
         
   
   
@@ -537,7 +537,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../composer/" class="md-nav__link">
+      <a href="../../composer/" class="md-nav__link">
         
   
   
@@ -624,7 +624,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/" class="md-nav__link">
+      <a href="../../extend/" class="md-nav__link">
         
   
   
@@ -652,7 +652,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/api/" class="md-nav__link">
+      <a href="../../extend/api/" class="md-nav__link">
         
   
   
@@ -680,7 +680,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/client-sdks/" class="md-nav__link">
+      <a href="../../extend/client-sdks/" class="md-nav__link">
         
   
   
@@ -708,7 +708,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/cli/" class="md-nav__link">
+      <a href="../../extend/cli/" class="md-nav__link">
         
   
   
@@ -736,7 +736,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/config-as-code/" class="md-nav__link">
+      <a href="../../extend/config-as-code/" class="md-nav__link">
         
   
   
@@ -764,7 +764,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/expressions/" class="md-nav__link">
+      <a href="../../extend/expressions/" class="md-nav__link">
         
   
   
@@ -792,7 +792,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/authoring-nodes/" class="md-nav__link">
+      <a href="../../extend/authoring-nodes/" class="md-nav__link">
         
   
   
@@ -820,7 +820,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/custom-tools/" class="md-nav__link">
+      <a href="../../extend/custom-tools/" class="md-nav__link">
         
   
   
@@ -848,7 +848,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/code-first-crews/" class="md-nav__link">
+      <a href="../../extend/code-first-crews/" class="md-nav__link">
         
   
   
@@ -876,7 +876,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/testing/" class="md-nav__link">
+      <a href="../../extend/testing/" class="md-nav__link">
         
   
   
@@ -904,7 +904,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/mcp/" class="md-nav__link">
+      <a href="../../extend/mcp/" class="md-nav__link">
         
   
   
@@ -981,7 +981,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/triggers/" class="md-nav__link">
+      <a href="../../extend/triggers/" class="md-nav__link">
         
   
   
@@ -1009,7 +1009,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/triggers/polling/" class="md-nav__link">
+      <a href="../../extend/triggers/polling/" class="md-nav__link">
         
   
   
@@ -1037,7 +1037,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/triggers/webhook-responses/" class="md-nav__link">
+      <a href="../../extend/triggers/webhook-responses/" class="md-nav__link">
         
   
   
@@ -1073,7 +1073,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/approvals/" class="md-nav__link">
+      <a href="../../extend/approvals/" class="md-nav__link">
         
   
   
@@ -1101,7 +1101,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/observability/" class="md-nav__link">
+      <a href="../../extend/observability/" class="md-nav__link">
         
   
   
@@ -1129,7 +1129,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/widgets/" class="md-nav__link">
+      <a href="../../extend/widgets/" class="md-nav__link">
         
   
   
@@ -1157,7 +1157,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/workspaces-and-access/" class="md-nav__link">
+      <a href="../../extend/workspaces-and-access/" class="md-nav__link">
         
   
   
@@ -1185,7 +1185,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/end-users-and-privacy/" class="md-nav__link">
+      <a href="../../extend/end-users-and-privacy/" class="md-nav__link">
         
   
   
@@ -1213,7 +1213,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/insights-feedback-proposals/" class="md-nav__link">
+      <a href="../../extend/insights-feedback-proposals/" class="md-nav__link">
         
   
   
@@ -1302,14 +1302,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../building-a-package/" class="md-nav__link">
+      <a href="../" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Building a package (end to end)
+    Overview
   
 
     
@@ -1330,14 +1330,70 @@
   
   
     <li class="md-nav__item">
-      <a href="../building-a-plugin/" class="md-nav__link">
+      <a href="../templates/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Building a plugin (both tiers)
+    Template packages
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../packages/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The package journey
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../declarative-extensions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Declarative extensions (YAML)
   
 
     
@@ -1374,7 +1430,7 @@
   <span class="md-ellipsis">
     
   
-    How to build a plugin
+    Code plugins (Python)
   
 
     
@@ -1392,7 +1448,7 @@
   <span class="md-ellipsis">
     
   
-    How to build a plugin
+    Code plugins (Python)
   
 
     
@@ -1418,30 +1474,13 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#what-a-plugin-is" class="md-nav__link">
+  <a href="#pick-a-family-first" class="md-nav__link">
     <span class="md-ellipsis">
       
-        What a plugin is
+        Pick a family first
       
     </span>
   </a>
-  
-    <nav class="md-nav" aria-label="What a plugin is">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#the-eight-things-you-can-build" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        The eight things you can build
-      
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
   
 </li>
       
@@ -1457,10 +1496,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#step-1-create-your-project-folder" class="md-nav__link">
+  <a href="#step-1-install-the-authoring-kit" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Step 1 — Create your project folder
+        Step 1 — Install the authoring kit
       
     </span>
   </a>
@@ -1468,10 +1507,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#step-2-install-the-authoring-kit" class="md-nav__link">
+  <a href="#step-2-scaffold-or-write-the-three-files" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Step 2 — Install the authoring kit
+        Step 2 — Scaffold, or write the three files
       
     </span>
   </a>
@@ -1479,74 +1518,13 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#step-3-create-the-three-files" class="md-nav__link">
+  <a href="#step-3-reach-the-platform-through-registryhost" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Step 3 — Create the three files
+        Step 3 — Reach the platform through registry.host
       
     </span>
   </a>
-  
-    <nav class="md-nav" aria-label="Step 3 — Create the three files">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#3a-the-folder-layout" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        3a. The folder layout
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#3b-acme_tamtree_ext__init__py" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        3b. acme_tamtree_ext/__init__.py
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#3c-acme_tamtree_exttamtree-plugintoml" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        3c. acme_tamtree_ext/tamtree-plugin.toml
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#deployment-configuration" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Deployment configuration
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#3d-pyprojecttoml" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        3d. pyproject.toml
-      
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
   
 </li>
       
@@ -1562,15 +1540,15 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#step-5-see-it-running-in-the-tamtree-studio" class="md-nav__link">
+  <a href="#step-5-see-it-running-in-the-studio" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Step 5 — See it running in the Tamtree studio
+        Step 5 — See it running in the studio
       
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Step 5 — See it running in the Tamtree studio">
+    <nav class="md-nav" aria-label="Step 5 — See it running in the studio">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
@@ -1645,38 +1623,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#step-6-ship-it-to-a-real-server" class="md-nav__link">
+  <a href="#step-6-ship-it" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Step 6 — Ship it to a real server
-      
-    </span>
-  </a>
-  
-    <nav class="md-nav" aria-label="Step 6 — Ship it to a real server">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#locking-down-what-can-load" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Locking down what can load
-      
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#step-7-upgrading-tamtree-later" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Step 7 — Upgrading Tamtree later
+        Step 6 — Ship it
       
     </span>
   </a>
@@ -1695,29 +1645,6 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#reference" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Reference
-      
-    </span>
-  </a>
-  
-    <nav class="md-nav" aria-label="Reference">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#environment-variables" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Environment variables
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
   <a href="#rules-to-remember" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1727,20 +1654,15 @@
   </a>
   
 </li>
-        
-          <li class="md-nav__item">
-  <a href="#where-to-go-next" class="md-nav__link">
+      
+        <li class="md-nav__item">
+  <a href="#see-also" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Where to go next
+        See also
       
     </span>
   </a>
-  
-</li>
-        
-      </ul>
-    </nav>
   
 </li>
       
@@ -1760,14 +1682,98 @@
   
   
     <li class="md-nav__item">
-      <a href="../plugins/" class="md-nav__link">
+      <a href="../extension-contracts/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Plugins
+    Extension contracts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manifest-and-capabilities/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Manifest and capabilities
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../versioning-and-compat/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Versioning and compatibility
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../publishing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Publishing
   
 
     
@@ -1875,7 +1881,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../contributing/" class="md-nav__link">
+      <a href="../../contributing/" class="md-nav__link">
         
   
   
@@ -1903,7 +1909,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../architecture/" class="md-nav__link">
+      <a href="../../architecture/" class="md-nav__link">
         
   
   
@@ -1990,7 +1996,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/node-types/" class="md-nav__link">
+      <a href="../../reference/node-types/" class="md-nav__link">
         
   
   
@@ -2018,7 +2024,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/expression-scope/" class="md-nav__link">
+      <a href="../../reference/expression-scope/" class="md-nav__link">
         
   
   
@@ -2046,7 +2052,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/run-events/" class="md-nav__link">
+      <a href="../../reference/run-events/" class="md-nav__link">
         
   
   
@@ -2074,7 +2080,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/schemas/" class="md-nav__link">
+      <a href="../../reference/schemas/" class="md-nav__link">
         
   
   
@@ -2102,7 +2108,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/env-vars/" class="md-nav__link">
+      <a href="../../reference/env-vars/" class="md-nav__link">
         
   
   
@@ -2130,7 +2136,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/cli/" class="md-nav__link">
+      <a href="../../reference/cli/" class="md-nav__link">
         
   
   
@@ -2217,7 +2223,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../self-hosting/" class="md-nav__link">
+      <a href="../../self-hosting/" class="md-nav__link">
         
   
   
@@ -2245,7 +2251,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/single-server/" class="md-nav__link">
+      <a href="../../ops/single-server/" class="md-nav__link">
         
   
   
@@ -2273,7 +2279,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/free-hosting/" class="md-nav__link">
+      <a href="../../ops/free-hosting/" class="md-nav__link">
         
   
   
@@ -2301,7 +2307,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/kubernetes/" class="md-nav__link">
+      <a href="../../ops/kubernetes/" class="md-nav__link">
         
   
   
@@ -2329,7 +2335,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/cloud-providers/" class="md-nav__link">
+      <a href="../../ops/cloud-providers/" class="md-nav__link">
         
   
   
@@ -2357,7 +2363,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/terraform/" class="md-nav__link">
+      <a href="../../ops/terraform/" class="md-nav__link">
         
   
   
@@ -2385,7 +2391,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/backup-restore/" class="md-nav__link">
+      <a href="../../ops/backup-restore/" class="md-nav__link">
         
   
   
@@ -2413,7 +2419,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/monitoring/" class="md-nav__link">
+      <a href="../../ops/monitoring/" class="md-nav__link">
         
   
   
@@ -2441,7 +2447,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/sizing/" class="md-nav__link">
+      <a href="../../ops/sizing/" class="md-nav__link">
         
   
   
@@ -2469,7 +2475,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/costs/" class="md-nav__link">
+      <a href="../../ops/costs/" class="md-nav__link">
         
   
   
@@ -2497,7 +2503,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/saas-reference/" class="md-nav__link">
+      <a href="../../ops/saas-reference/" class="md-nav__link">
         
   
   
@@ -2525,7 +2531,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/deployment-review/" class="md-nav__link">
+      <a href="../../ops/deployment-review/" class="md-nav__link">
         
   
   
@@ -2580,30 +2586,13 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#what-a-plugin-is" class="md-nav__link">
+  <a href="#pick-a-family-first" class="md-nav__link">
     <span class="md-ellipsis">
       
-        What a plugin is
+        Pick a family first
       
     </span>
   </a>
-  
-    <nav class="md-nav" aria-label="What a plugin is">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#the-eight-things-you-can-build" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        The eight things you can build
-      
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
   
 </li>
       
@@ -2619,10 +2608,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#step-1-create-your-project-folder" class="md-nav__link">
+  <a href="#step-1-install-the-authoring-kit" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Step 1 — Create your project folder
+        Step 1 — Install the authoring kit
       
     </span>
   </a>
@@ -2630,10 +2619,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#step-2-install-the-authoring-kit" class="md-nav__link">
+  <a href="#step-2-scaffold-or-write-the-three-files" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Step 2 — Install the authoring kit
+        Step 2 — Scaffold, or write the three files
       
     </span>
   </a>
@@ -2641,74 +2630,13 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#step-3-create-the-three-files" class="md-nav__link">
+  <a href="#step-3-reach-the-platform-through-registryhost" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Step 3 — Create the three files
+        Step 3 — Reach the platform through registry.host
       
     </span>
   </a>
-  
-    <nav class="md-nav" aria-label="Step 3 — Create the three files">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#3a-the-folder-layout" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        3a. The folder layout
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#3b-acme_tamtree_ext__init__py" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        3b. acme_tamtree_ext/__init__.py
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#3c-acme_tamtree_exttamtree-plugintoml" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        3c. acme_tamtree_ext/tamtree-plugin.toml
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#deployment-configuration" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Deployment configuration
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#3d-pyprojecttoml" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        3d. pyproject.toml
-      
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
   
 </li>
       
@@ -2724,15 +2652,15 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#step-5-see-it-running-in-the-tamtree-studio" class="md-nav__link">
+  <a href="#step-5-see-it-running-in-the-studio" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Step 5 — See it running in the Tamtree studio
+        Step 5 — See it running in the studio
       
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Step 5 — See it running in the Tamtree studio">
+    <nav class="md-nav" aria-label="Step 5 — See it running in the studio">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
@@ -2807,38 +2735,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#step-6-ship-it-to-a-real-server" class="md-nav__link">
+  <a href="#step-6-ship-it" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Step 6 — Ship it to a real server
-      
-    </span>
-  </a>
-  
-    <nav class="md-nav" aria-label="Step 6 — Ship it to a real server">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#locking-down-what-can-load" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Locking down what can load
-      
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#step-7-upgrading-tamtree-later" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Step 7 — Upgrading Tamtree later
+        Step 6 — Ship it
       
     </span>
   </a>
@@ -2857,29 +2757,6 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#reference" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Reference
-      
-    </span>
-  </a>
-  
-    <nav class="md-nav" aria-label="Reference">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#environment-variables" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Environment variables
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
   <a href="#rules-to-remember" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2889,20 +2766,15 @@
   </a>
   
 </li>
-        
-          <li class="md-nav__item">
-  <a href="#where-to-go-next" class="md-nav__link">
+      
+        <li class="md-nav__item">
+  <a href="#see-also" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Where to go next
+        See also
       
     </span>
   </a>
-  
-</li>
-        
-      </ul>
-    </nav>
   
 </li>
       
@@ -2923,23 +2795,19 @@
 
 
 
-<h1 id="how-to-build-a-tamtree-plugin">How to build a Tamtree plugin<a class="headerlink" href="#how-to-build-a-tamtree-plugin" title="Permanent link">&para;</a></h1>
-<p>A step-by-step guide for developers who use Tamtree and want to add their own
-custom code to it — a new node, a company-specific guardrail, a connection to an
-internal system.</p>
+<h1 id="code-plugins">Code plugins<a class="headerlink" href="#code-plugins" title="Permanent link">&para;</a></h1>
+<p><em>For: developers adding Python that runs inside the engine. · Assumes: you know
+Python, and nothing about how Tamtree is set up.</em></p>
 <p><strong>You do not need to fork Tamtree, and you do not need a copy of its source
-code.</strong> Your code lives in your own repository, on your own release schedule.
-Tamtree upgrades stay a one-line change.</p>
-<p>This guide assumes you know Python but nothing about how Tamtree is set up.
-Working through it takes about an hour.</p>
-<hr />
-<h2 id="what-a-plugin-is">What a plugin is<a class="headerlink" href="#what-a-plugin-is" title="Permanent link">&para;</a></h2>
+code.</strong> Your code lives in your own repository, on your own release schedule, and
+Tamtree upgrades stay a one-line change. Working through this page takes about an
+hour.</p>
 <p>A plugin is an ordinary Python package. You publish it as a wheel, install it
-next to Tamtree, and Tamtree finds it automatically when it starts up.</p>
-<p>You do not register it in a database, edit a config file, or add it to a list
-somewhere in Tamtree's code. The discovery happens through <strong>Python entry
-points</strong>, a standard packaging feature. You declare one line in your
-<code>pyproject.toml</code>, and Tamtree picks it up.</p>
+next to Tamtree, and Tamtree finds it at startup. There is no database
+registration, no config file to edit, no list inside Tamtree's code to add
+yourself to — discovery happens through <strong>Python entry points</strong>, a standard
+packaging feature. You declare one line in your <code>pyproject.toml</code>, and Tamtree
+picks it up.</p>
 <div class="highlight"><pre><span></span><code>Your repo                      Tamtree
 ─────────                      ───────
 acme-tamtree-ext/              starts up
@@ -2948,8 +2816,8 @@ acme-tamtree-ext/              starts up
     __init__.py                loads your class
     tamtree-plugin.toml        done
 </code></pre></div>
-<h3 id="the-eight-things-you-can-build">The eight things you can build<a class="headerlink" href="#the-eight-things-you-can-build" title="Permanent link">&para;</a></h3>
-<p>Pick one before you write any code — everything else follows from this choice.</p>
+<h2 id="pick-a-family-first">Pick a family first<a class="headerlink" href="#pick-a-family-first" title="Permanent link">&para;</a></h2>
+<p>Everything else follows from this choice. The eight most common:</p>
 <table>
 <thead>
 <tr>
@@ -3001,21 +2869,22 @@ acme-tamtree-ext/              starts up
 </tr>
 </tbody>
 </table>
-<p>Two more groups exist — <code>tamtree.tools</code> and <code>tamtree.memory_stores</code> — and one,
-<code>tamtree.model_providers</code>, is reserved and will be refused if you use it.</p>
+<p>All fifteen groups, their Protocols and their members are in
+<a href="../extension-contracts/">Extension contracts</a>.</p>
 <div class="admonition tip">
 <p class="admonition-title">Consider an MCP server instead</p>
 <p>If your customization mainly calls an external system that has its own
 credentials and its own deployment, build an <strong>MCP server</strong> rather than a
 plugin. It runs as your own separate process, upgrades independently, and
 cannot be broken by a Tamtree change. Scaffold one with
-<code>tamtree new tool --mcp &lt;name&gt;</code>.</p>
+<code>tamtree new tool &lt;name&gt; --mcp</code>.</p>
 <p>Choose a plugin when the code genuinely has to run <em>inside</em> the engine — a
 node type, a check on every model call, or a storage backend swap.</p>
+<p>And if a spec can express it at all, <a href="../declarative-extensions/">the declarative
+tier</a> beats both: it installs at runtime and works
+on Cloud.</p>
 </div>
-<hr />
 <h2 id="before-you-start">Before you start<a class="headerlink" href="#before-you-start" title="Permanent link">&para;</a></h2>
-<p>Install these on your machine:</p>
 <table>
 <thead>
 <tr>
@@ -3053,51 +2922,45 @@ node type, a check on every model call, or a storage backend swap.</p>
 <p>You do <strong>not</strong> need: a Tamtree source checkout, a database, Temporal, or a
 running Tamtree instance. Steps 1–4 run entirely offline once the kit is
 installed.</p>
-<hr />
-<h2 id="step-1-create-your-project-folder">Step 1 — Create your project folder<a class="headerlink" href="#step-1-create-your-project-folder" title="Permanent link">&para;</a></h2>
-<p>This is your own repository. Put it wherever you keep code.</p>
-<div class="highlight"><pre><span></span><code>mkdir<span class="w"> </span>-p<span class="w"> </span>~/code/acme-tamtree-ext
-<span class="nb">cd</span><span class="w"> </span>~/code/acme-tamtree-ext
-git<span class="w"> </span>init
-</code></pre></div>
-<p>Throughout this guide, <code>acme</code> is your company and <code>acme-tamtree-ext</code> is your
-plugin. Rename freely — but keep a prefix that is unmistakably yours, because
-plugin and implementation names must be unique across everything installed.</p>
-<hr />
-<h2 id="step-2-install-the-authoring-kit">Step 2 — Install the authoring kit<a class="headerlink" href="#step-2-install-the-authoring-kit" title="Permanent link">&para;</a></h2>
-<p>The kit is called <code>tamtree-plugin-sdk</code>. It contains everything you need to write
-and test a plugin: the interfaces you implement, the manifest format, and a test
-suite that checks your work.</p>
-<p>Create a virtual environment and install it:</p>
-<div class="highlight"><pre><span></span><code>uv<span class="w"> </span>venv
+<h2 id="step-1-install-the-authoring-kit">Step 1 — Install the authoring kit<a class="headerlink" href="#step-1-install-the-authoring-kit" title="Permanent link">&para;</a></h2>
+<p>The kit is <code>tamtree-plugin-sdk</code>. It contains the interfaces you implement, the
+manifest format, and a conformance suite that checks your work.</p>
+<div class="highlight"><pre><span></span><code>mkdir<span class="w"> </span>-p<span class="w"> </span>~/code/acme-tamtree-ext<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nb">cd</span><span class="w"> </span>~/code/acme-tamtree-ext<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>git<span class="w"> </span>init
+uv<span class="w"> </span>venv
 uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span><span class="s1">&#39;tamtree-plugin-sdk[testing] @ git+https://github.com/tamtree/tamtree@main#subdirectory=packages/plugin-sdk&#39;</span>
 </code></pre></div>
+<p>Throughout, <code>acme</code> is your company and <code>acme-tamtree-ext</code> is your plugin. Rename
+freely — but keep a prefix that is unmistakably yours, because plugin and
+implementation names must be unique across everything installed.</p>
 <div class="admonition warning">
 <p class="admonition-title">Why the git URL?</p>
 <p>Tamtree releases publish a <strong>Docker image and a Helm chart</strong>, not Python
 wheels — so <code>pip install tamtree-plugin-sdk</code> from PyPI does not work yet.
 The git URL above is the current way to get the kit. When wheels are
-published, drop the <code>@ git+…</code> part; nothing else in this guide changes.</p>
+published, drop the <code>@ git+…</code> part; nothing else here changes.</p>
 <p>Pin <code>@main</code> to the <strong>version tag matching the Tamtree you run</strong> as soon as
 tagged releases exist (for example <code>@v1.4.0</code>), so you build against the same
 contracts your server has.</p>
 </div>
-<p>This installs about 16 packages, roughly 13 MB — pydantic, httpx, pytest, and
-their dependencies. It does <strong>not</strong> install the Tamtree engine, server,
-database drivers, or Temporal. <code>tamtree-sdk</code> comes along automatically.</p>
-<p>Check it worked:</p>
+<p>This installs about 16 packages, roughly 13 MB — pydantic, httpx, pytest and
+their dependencies. It does <strong>not</strong> install the Tamtree engine, server, database
+drivers or Temporal. <code>tamtree-sdk</code> comes along automatically.</p>
 <div class="highlight"><pre><span></span><code>uv<span class="w"> </span>run<span class="w"> </span>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import tamtree_plugin_sdk as k; print(k.CONTRACTS_VERSION)&quot;</span>
 </code></pre></div>
-<p>You should see a version number like <code>1.4.0</code>. Write it down — Step 3 uses it.</p>
-<hr />
-<h2 id="step-3-create-the-three-files">Step 3 — Create the three files<a class="headerlink" href="#step-3-create-the-three-files" title="Permanent link">&para;</a></h2>
-<p>A plugin is three files. This example builds a guardrail that blocks any text
-containing an internal marker; adapt the shape to whichever group you chose.</p>
-<h3 id="3a-the-folder-layout">3a. The folder layout<a class="headerlink" href="#3a-the-folder-layout" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code>mkdir<span class="w"> </span>-p<span class="w"> </span>acme_tamtree_ext<span class="w"> </span>tests
-touch<span class="w"> </span>acme_tamtree_ext/__init__.py
+<p>You should see a version number like <code>1.15.0</code>. Step 2 uses it — or rather,
+<a href="../versioning-and-compat/#how-the-range-is-read">deliberately does not</a>.</p>
+<h2 id="step-2-scaffold-or-write-the-three-files">Step 2 — Scaffold, or write the three files<a class="headerlink" href="#step-2-scaffold-or-write-the-three-files" title="Permanent link">&para;</a></h2>
+<p>If you have a Tamtree install to hand, let it render the whole distribution:</p>
+<div class="highlight"><pre><span></span><code>tamtree<span class="w"> </span>new<span class="w"> </span>plugin<span class="w"> </span>acme-tamtree-ext<span class="w"> </span>--family<span class="w"> </span>guardrails
 </code></pre></div>
-<p>You should end up with exactly this:</p>
+<p>It writes <code>pyproject.toml</code> with the entry point, a <code>tamtree-plugin.toml</code> with
+minimal permissions, a stub implementing the family's Protocol with a declared
+<code>ExtensionManifest</code>, and a contract-test subclass. The <a href="../extension-contracts/#two-mistakes-that-pass-boot-and-fail-at-use">two traps that pass boot
+and fail at use</a>
+are already avoided in the stub. Asking for a family that does not accept the
+code tier is refused with the capability matrix's reason.</p>
+<p>Otherwise it is three files. This example builds a guardrail that blocks any text
+containing an internal marker; adapt the shape to whichever family you chose.</p>
 <div class="highlight"><pre><span></span><code>acme-tamtree-ext/
 ├── pyproject.toml               ← packaging + the entry point
 ├── acme_tamtree_ext/
@@ -3114,7 +2977,7 @@ touch<span class="w"> </span>acme_tamtree_ext/__init__.py
 reads it as a package resource. Put it in the wrong place and your plugin is
 refused at startup with a manifest error.</p>
 </div>
-<h3 id="3b-acme_tamtree_ext__init__py">3b. <code>acme_tamtree_ext/__init__.py</code><a class="headerlink" href="#3b-acme_tamtree_ext__init__py" title="Permanent link">&para;</a></h3>
+<p><strong><code>acme_tamtree_ext/__init__.py</code></strong></p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">tamtree_plugin_sdk</span><span class="w"> </span><span class="kn">import</span> <span class="n">DetectorVerdict</span><span class="p">,</span> <span class="n">GuardrailContext</span><span class="p">,</span> <span class="n">GuardrailDetector</span>
 
 
@@ -3133,14 +2996,15 @@ refused at startup with a manifest error.</p>
 <p>Three things to notice:</p>
 <ul>
 <li><strong>You import from <code>tamtree_plugin_sdk</code>, never <code>tamtree_sdk</code>.</strong> The kit
-  re-exports the identical objects, so your class passes Tamtree's checks.</li>
-<li><strong>Nothing subclasses anything.</strong> These are structural interfaces — you just
-  provide the right attributes and methods. That means a Tamtree refactor cannot
-  break your inheritance.</li>
-<li><strong><code>DETECTORS</code> is what you point the entry point at.</strong> A list or a single
-  object both work.</li>
+  re-exports the identical objects, so your class passes the registry's
+  boot-time <code>isinstance</code> checks — one dependency, no source checkout.</li>
+<li><strong>Nothing subclasses anything.</strong> These are structural Protocols; you provide
+  the right attributes and methods. A Tamtree refactor cannot break your
+  inheritance because there is none.</li>
+<li><strong><code>DETECTORS</code> is what you point the entry point at.</strong> A list or a single object
+  both work.</li>
 </ul>
-<h3 id="3c-acme_tamtree_exttamtree-plugintoml">3c. <code>acme_tamtree_ext/tamtree-plugin.toml</code><a class="headerlink" href="#3c-acme_tamtree_exttamtree-plugintoml" title="Permanent link">&para;</a></h3>
+<p><strong><code>acme_tamtree_ext/tamtree-plugin.toml</code></strong></p>
 <div class="highlight"><pre><span></span><code><span class="k">[plugin]</span>
 <span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;acme-tamtree-ext&quot;</span>
 <span class="n">version</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;1.0.0&quot;</span>
@@ -3155,82 +3019,10 @@ refused at startup with a manifest error.</p>
 <span class="k">[entry_points]</span>
 <span class="s2">&quot;tamtree.guardrails&quot;</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;acme_tamtree_ext:DETECTORS&quot;</span>
 </code></pre></div>
-<p>Field by field:</p>
-<ul>
-<li><strong><code>kinds</code></strong> must name every family you register into, or you are refused at
-  startup. One <code>kind</code> per group: <code>node</code>, <code>guardrail</code>, <code>eval_judge</code>,
-  <code>credential_provider</code>, and so on.</li>
-<li><strong><code>permissions</code></strong> declares what your code needs: <code>network</code>, <code>secrets</code>, or
-  <code>filesystem</code>. Declare only what you actually use — a credential provider that
-  omits <code>secrets</code> is refused.</li>
-<li><strong><code>settings</code></strong> declares the deployment config you read through
-  <code>host.setting()</code> — see <a href="#deployment-configuration">Deployment configuration</a>.</li>
-<li><strong><code>sdk</code></strong> is the important one, explained next.</li>
-</ul>
-<h3 id="deployment-configuration">Deployment configuration<a class="headerlink" href="#deployment-configuration" title="Permanent link">&para;</a></h3>
-<p>Three homes, and telling them apart is most of the work:</p>
-<table>
-<thead>
-<tr>
-<th>What</th>
-<th>Where it lives</th>
-<th>Who sets it</th>
-<th>Example</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><strong>Params</strong></td>
-<td>the extension's <code>ExtensionManifest</code></td>
-<td>the workspace, in the studio</td>
-<td>which project to sync</td>
-</tr>
-<tr>
-<td><strong>Credentials</strong></td>
-<td>the credential system, encrypted</td>
-<td>the workspace, once, bound per use</td>
-<td>the API key</td>
-</tr>
-<tr>
-<td><strong>Declared settings</strong></td>
-<td><code>[capabilities] settings</code>, read from the environment</td>
-<td>the <strong>operator</strong>, per deployment</td>
-<td>your service's internal URL</td>
-</tr>
-</tbody>
-</table>
-<p>A declared setting is config an <em>operator</em> sets when they deploy your plugin and
-which no tenant should have to know about. Declare the key and read it back:</p>
-<div class="highlight"><pre><span></span><code><span class="k">[capabilities]</span>
-<span class="n">settings</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;TAMTREE_PLUGIN_ACME_TAMTREE_EXT_ENDPOINT&quot;</span><span class="p">]</span>
-</code></pre></div>
-<div class="highlight"><pre><span></span><code><span class="n">endpoint</span> <span class="o">=</span> <span class="n">host</span><span class="o">.</span><span class="n">setting</span><span class="p">(</span><span class="s2">&quot;TAMTREE_PLUGIN_ACME_TAMTREE_EXT_ENDPOINT&quot;</span><span class="p">)</span> <span class="ow">or</span> <span class="s2">&quot;https://api.acme.example&quot;</span>
-</code></pre></div>
-<p>Declaring is what puts the key on the allowlist — an undeclared key reads as
-<code>None</code> however faithfully the operator exported it, and the declared list is
-written into the boot inventory (by name, never value) so an instance's record
-says what configures it. Three rules the manifest enforces:</p>
-<ul>
-<li><strong>Namespace.</strong> Every key starts with <code>TAMTREE_PLUGIN_&lt;YOUR_NAME_UPPERCASED&gt;_</code>
-  (non-alphanumerics become <code>_</code>). This is what stops you claiming a core key or
-  colliding with another plugin.</li>
-<li><strong>Never secret-shaped.</strong> A key containing <code>KEY</code>, <code>SECRET</code>, <code>TOKEN</code>,
-  <code>PASSWORD</code> or <code>DSN</code> is refused. Environment variables are readable from the
-  process, unencrypted at rest, and never decrypt-audited — a secret belongs in
-  the credential system, so declare a credential type and require it on your
-  extension's manifest instead.</li>
-<li><strong>One owner.</strong> Two plugins declaring one key is refused at boot naming both,
-  rather than one silently winning the other's configuration.</li>
-</ul>
-<div class="admonition tip">
-<p class="admonition-title">Pin the contract version LOW</p>
-<p><code>^1.0</code> means "any 1.x version, 1.0 or above". A server running contracts
-1.4 accepts it, and so will 1.5, 1.9, and every future 1.x. <strong>You upgrade
-Tamtree without touching your plugin.</strong></p>
-<p>Pin <code>^1.4</code> instead and you lock yourself out of any server running 1.3 for
-no benefit. Always pin the lowest version whose features you actually use.</p>
-</div>
-<h3 id="3d-pyprojecttoml">3d. <code>pyproject.toml</code><a class="headerlink" href="#3d-pyprojecttoml" title="Permanent link">&para;</a></h3>
+<p>Every field, what declaring each one costs you, and every refusal it can produce:
+<a href="../manifest-and-capabilities/">Manifest and capabilities</a>. The one to get right
+now is <code>sdk = "^1.0"</code> — <strong>pin low</strong>, always.</p>
+<p><strong><code>pyproject.toml</code></strong></p>
 <div class="highlight"><pre><span></span><code><span class="k">[project]</span>
 <span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;acme-tamtree-ext&quot;</span>
 <span class="n">version</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;1.0.0&quot;</span>
@@ -3253,19 +3045,50 @@ no benefit. Always pin the lowest version whose features you actually use.</p>
 <span class="k">[tool.pytest.ini_options]</span>
 <span class="n">asyncio_mode</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;auto&quot;</span>
 </code></pre></div>
-<p>Two rules:</p>
-<ul>
-<li>The <code>[project.entry-points."…"]</code> group here and the <code>[entry_points]</code> block in
-  the manifest must <strong>agree</strong>. The manifest is what gets validated; the
-  pyproject is what gets discovered.</li>
-<li><strong>Leave <code>tamtree-plugin-sdk</code> unpinned</strong> in <code>dependencies</code>. It is not on PyPI
-  yet, so a version constraint like <code>&gt;=1.0</code> will fail to resolve. Unpinned, it
-  is satisfied by whatever is already installed.</li>
-</ul>
-<hr />
+<p>Two rules. The <code>[project.entry-points."…"]</code> group here and the <code>[entry_points]</code>
+block in the manifest must <strong>agree</strong> — the manifest is what gets validated, the
+pyproject is what gets discovered. And leave <strong><code>tamtree-plugin-sdk</code> unpinned</strong> in
+<code>dependencies</code>: it is not on PyPI yet, so a constraint like <code>&gt;=1.0</code> fails to
+resolve.</p>
+<h2 id="step-3-reach-the-platform-through-registryhost">Step 3 — Reach the platform through <code>registry.host</code><a class="headerlink" href="#step-3-reach-the-platform-through-registryhost" title="Permanent link">&para;</a></h2>
+<p>Anything beyond pure computation — a credential, an HTTP client, the object
+store, the usage ledger — comes from <code>registry.host</code>. This is the change that
+makes an extension useful without living inside <code>packages/server</code>.</p>
+<p>The shipped <a href="https://github.com/tamtree/tamtree/tree/main/plugins/tamtree-vectorstore-qdrant">Qdrant adapter</a>
+is the real worked example. It was moved out of <code>packages/server</code> specifically to
+prove these contracts are sufficient — the existing conformance suite runs
+against it with no assertion changed:</p>
+<div class="highlight"><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">register</span><span class="p">(</span><span class="n">registry</span><span class="p">:</span> <span class="n">PluginRegistry</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+    <span class="n">host</span> <span class="o">=</span> <span class="n">registry</span><span class="o">.</span><span class="n">host</span>
+    <span class="k">if</span> <span class="n">host</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>                       <span class="c1"># ephemeral registry: seed, template, local run</span>
+        <span class="k">return</span>
+    <span class="n">url</span> <span class="o">=</span> <span class="n">host</span><span class="o">.</span><span class="n">setting</span><span class="p">(</span><span class="s2">&quot;TAMTREE_QDRANT_URL&quot;</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">url</span><span class="p">:</span>                            <span class="c1"># not configured — the default, not an error</span>
+        <span class="k">return</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="kn">import</span><span class="w"> </span><span class="nn">qdrant_client</span>                <span class="c1"># noqa: F401</span>
+    <span class="k">except</span> <span class="ne">ImportError</span><span class="p">:</span>                     <span class="c1"># installed some other way, without the extra</span>
+        <span class="k">return</span>
+    <span class="n">registry</span><span class="o">.</span><span class="n">register</span><span class="p">(</span>
+        <span class="n">GROUP_VECTOR_STORES</span><span class="p">,</span> <span class="s2">&quot;qdrant&quot;</span><span class="p">,</span>
+        <span class="n">QdrantAdapter</span><span class="p">(</span><span class="n">url</span><span class="p">,</span> <span class="n">host</span><span class="o">.</span><span class="n">setting</span><span class="p">(</span><span class="s2">&quot;TAMTREE_QDRANT_API_KEY&quot;</span><span class="p">)</span> <span class="ow">or</span> <span class="kc">None</span><span class="p">),</span>
+        <span class="n">plugin</span><span class="o">=</span><span class="s2">&quot;tamtree-vectorstore-qdrant&quot;</span><span class="p">,</span>
+    <span class="p">)</span>
+</code></pre></div>
+<p><strong>Three quiet returns, and each is load-bearing.</strong> <code>tamtree seed</code>, template
+validation and local <code>tamtree run</code> build registries with no service behind them —
+raising there breaks commands that never touch a vector store. An unset setting is
+the normal case for most installs. And an <code>ImportError</code> at boot is a worse failure
+than an absent adapter.</p>
+<p>Note also that this registration is <em>conditional</em>, which is why it goes through a
+<code>register(registry)</code> callable in <code>tamtree.plugins</code> rather than an entry point
+naming an instance — and why the manifest declares <code>kinds = ["vector_store",
+"plugin"]</code>.</p>
+<p>The full host services table, and which permission each call needs:
+<a href="../extension-contracts/#reach-host-resources-with-registryhost">Extension contracts</a>.</p>
 <h2 id="step-4-test-it-with-no-tamtree-running">Step 4 — Test it, with no Tamtree running<a class="headerlink" href="#step-4-test-it-with-no-tamtree-running" title="Permanent link">&para;</a></h2>
 <p>Tamtree ships a conformance suite for every interface. Subclass the one matching
-your group, tell it how to build your object, and pytest does the rest.</p>
+your family, tell it how to build your object, and pytest does the rest.</p>
 <p><code>tests/test_contract.py</code>:</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">tamtree_plugin_sdk.testing</span><span class="w"> </span><span class="kn">import</span> <span class="n">GuardrailDetectorContract</span>
 
@@ -3287,31 +3110,42 @@ your group, tell it how to build your object, and pytest does the rest.</p>
     <span class="n">verdict</span> <span class="o">=</span> <span class="k">await</span> <span class="n">AcmeSecretsDetector</span><span class="p">()</span><span class="o">.</span><span class="n">check</span><span class="p">(</span><span class="s2">&quot;see ACME-INTERNAL doc&quot;</span><span class="p">,</span> <span class="n">FakeContext</span><span class="p">())</span>
     <span class="k">assert</span> <span class="n">verdict</span><span class="o">.</span><span class="n">action</span> <span class="o">==</span> <span class="s2">&quot;block&quot;</span>
 </code></pre></div>
-<p>Run everything:</p>
 <div class="highlight"><pre><span></span><code>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s1">&#39;.[testing]&#39;</span>
 uv<span class="w"> </span>run<span class="w"> </span>pytest<span class="w"> </span>tests<span class="w"> </span>-v
 </code></pre></div>
 <p><strong>Most of your work should happen here.</strong> No stack, no database, no containers —
 it takes about two seconds. Wrong manifest, missing method, bad parameter
 handling: all of it surfaces at this step.</p>
-<p>If you also have a full Tamtree install available, <code>tamtree plugin test .</code>
-does the same thing plus manifest validation and process isolation. It is not
-required — the CLI lives in the Tamtree server package, not in the authoring
-kit.</p>
+<p>This is also the step that catches what the boot check cannot. The boot-time
+<code>isinstance</code> verifies member <strong>presence</strong> only; a method with the wrong signature
+passes boot and fails at use. The contract subclass, plus mypy over it, is what
+verifies shape.</p>
+<p>If you also have a full Tamtree install available, <code>tamtree plugin test .</code> does
+the same thing plus manifest validation and process isolation. A bad or missing
+manifest exits non-zero before any test runs. It is not required — the CLI lives
+in the Tamtree server package, not in the authoring kit.</p>
 <p>For custom <strong>nodes</strong>, the kit also gives you <code>NodeTestKit</code>, which replays
 recorded HTTP request/response pairs so you can test a connector with no network
 and no credentials.</p>
-<hr />
-<h2 id="step-5-see-it-running-in-the-tamtree-studio">Step 5 — See it running in the Tamtree studio<a class="headerlink" href="#step-5-see-it-running-in-the-tamtree-studio" title="Permanent link">&para;</a></h2>
+<div class="admonition note">
+<p class="admonition-title">Writing a store adapter? Prove the isolation.</p>
+<p>Postgres row-level security does not reach an external service. Qdrant
+carries tenant isolation in the collection namespace instead: one collection
+per <code>(workspace, kb)</code>, named <code>tt-{workspace_id}-{kb_id}</code>. A caller scoped to
+workspace B who forges A's <code>kb_id</code> addresses a collection that was never
+created — every read <code>[]</code>, every write a no-op.</p>
+<p>Whatever mechanism you choose, the shared <code>test_vectorstore_conformance.py</code>
+will ask you to prove it — it is parametrized over pgvector and Qdrant with
+no store-specific assertions, including <code>test_tenant_leakage_impossible</code>.</p>
+</div>
+<h2 id="step-5-see-it-running-in-the-studio">Step 5 — See it running in the studio<a class="headerlink" href="#step-5-see-it-running-in-the-studio" title="Permanent link">&para;</a></h2>
 <p>Now you need a real Tamtree. Two ways; <strong>Option A needs no source code</strong>.</p>
 <h3 id="the-plugins-folder-both-options-use-this">The plugins folder (both options use this)<a class="headerlink" href="#the-plugins-folder-both-options-use-this" title="Permanent link">&para;</a></h3>
-<p>Tamtree can load plugins from a folder at startup. Create it:</p>
 <div class="highlight"><pre><span></span><code>mkdir<span class="w"> </span>-p<span class="w"> </span>~/tamtree-plugins
 ln<span class="w"> </span>-s<span class="w"> </span>~/code/acme-tamtree-ext<span class="w"> </span>~/tamtree-plugins/acme-tamtree-ext
 </code></pre></div>
 <p>This folder is <strong>just a folder</strong>. Not a repo, not a package, no config file. Its
-only job is to hold one entry per plugin.</p>
-<p>The rules, exactly:</p>
+only job is to hold one entry per plugin. The rules, exactly:</p>
 <ul>
 <li>Tamtree looks at the <strong>immediate subdirectories only</strong> — one level deep. A
   plugin nested two levels down is invisible.</li>
@@ -3321,8 +3155,12 @@ only job is to hold one entry per plugin.</p>
 <li>Anything else — loose files, folders without a <code>pyproject.toml</code> — is <strong>skipped
   silently</strong>, with no warning.</li>
 </ul>
-<p>To turn a plugin off, delete the symlink. To turn it on, recreate it. You never
-edit a file to change what's loaded.</p>
+<p>To turn a plugin off, delete the symlink. You never edit a file to change what is
+loaded.</p>
+<p><code>TAMTREE_DEV_PLUGINS_DIR</code> is a <strong>development-only</strong> feature: a production boot
+with it set <strong>refuses to start</strong>, and discovery is still gated by the
+<code>TAMTREE_PLUGINS_ALLOWED</code> allowlist (SEC-G1). The dev path must not be a way
+around the allowlist.</p>
 <h3 id="option-a-docker-no-source-checkout">Option A — Docker, no source checkout<a class="headerlink" href="#option-a-docker-no-source-checkout" title="Permanent link">&para;</a></h3>
 <p>The published Tamtree image cannot install plugins on its own, because it
 contains no installer. Add one, once:</p>
@@ -3333,17 +3171,15 @@ contains no installer. Add one, once:</p>
 <span class="k">USER</span><span class="w"> </span><span class="s">tamtree</span>
 </code></pre></div>
 <div class="highlight"><pre><span></span><code>docker<span class="w"> </span>build<span class="w"> </span>-f<span class="w"> </span>Dockerfile.dev<span class="w"> </span>-t<span class="w"> </span>tamtree:dev<span class="w"> </span>.
-</code></pre></div>
-<p>Build this <strong>once</strong>. From then on, run it with your plugins folder mounted:</p>
-<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>run<span class="w"> </span>--rm<span class="w"> </span>-p<span class="w"> </span><span class="m">8000</span>:8000<span class="w"> </span><span class="se">\</span>
+docker<span class="w"> </span>run<span class="w"> </span>--rm<span class="w"> </span>-p<span class="w"> </span><span class="m">8000</span>:8000<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>-v<span class="w"> </span>~/tamtree-plugins:/plugins<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>-e<span class="w"> </span><span class="nv">TAMTREE_DEV_PLUGINS_DIR</span><span class="o">=</span>/plugins<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>tamtree:dev<span class="w"> </span>api
 </code></pre></div>
-<p>Each code change now costs a container <strong>restart</strong>, not a rebuild. Rebuild only
-when you move to a new Tamtree version.</p>
-<p>You will also need Postgres, Redis, and Temporal running — see the
-<a href="../quickstart/">Quickstart</a> for the Compose setup that provides them.</p>
+<p>Build the image <strong>once</strong>. From then on each code change costs a container
+<strong>restart</strong>, not a rebuild. Rebuild only when you move to a new Tamtree version.</p>
+<p>You will also need Postgres, Redis and Temporal running — see the
+<a href="../../quickstart/">Quickstart</a> for the Compose setup that provides them.</p>
 <h3 id="option-b-source-checkout-faster-loop">Option B — Source checkout, faster loop<a class="headerlink" href="#option-b-source-checkout-faster-loop" title="Permanent link">&para;</a></h3>
 <p>Clone Tamtree as <strong>read-only reference</strong>. You never edit it and never commit to
 it.</p>
@@ -3353,16 +3189,14 @@ make<span class="w"> </span>bootstrap<span class="w">     </span><span class="c1
 </code></pre></div>
 <p>Then, in two terminals, <strong>both from the Tamtree folder</strong>:</p>
 <div class="highlight"><pre><span></span><code><span class="c1"># terminal 1 — API + studio</span>
-<span class="nb">cd</span><span class="w"> </span>~/code/tamtree
 <span class="nv">TAMTREE_DEV_PLUGINS_DIR</span><span class="o">=</span><span class="nv">$HOME</span>/tamtree-plugins<span class="w"> </span>make<span class="w"> </span>dev
 
 <span class="c1"># terminal 2 — the worker</span>
-<span class="nb">cd</span><span class="w"> </span>~/code/tamtree
 <span class="nv">TAMTREE_DEV_PLUGINS_DIR</span><span class="o">=</span><span class="nv">$HOME</span>/tamtree-plugins<span class="w"> </span>make<span class="w"> </span>worker
 </code></pre></div>
-<p>Restarts take a few seconds instead of twenty. Use this option when the
-container round-trip starts slowing you down, or when you want to step through
-engine code in a debugger (<code>tamtree worker --debug</code>).</p>
+<p>Restarts take a few seconds instead of twenty. Use this when the container
+round-trip starts slowing you down, or when you want to step through engine code
+in a debugger (<code>tamtree worker --debug</code>).</p>
 <div class="admonition note">
 <p class="admonition-title">Run <code>make</code> from the Tamtree folder, not the plugins folder</p>
 <p><code>make dev</code> is a target in Tamtree's Makefile. <code>~/tamtree-plugins</code> has no
@@ -3386,7 +3220,7 @@ only a warning, never an error.</p>
 <p>No line means nothing matched. Check the path and the one-level-deep rule before
 you suspect your code.</p>
 <p>You can also query the audit trail, which records every plugin loaded at every
-boot with its name, version, and a hash of its manifest:</p>
+boot with its name, version and a hash of its manifest:</p>
 <div class="highlight"><pre><span></span><code><span class="k">select</span><span class="w"> </span><span class="n">target_id</span><span class="p">,</span><span class="w"> </span><span class="n">metadata</span><span class="w"> </span><span class="k">from</span><span class="w"> </span><span class="n">audit_log</span>
 <span class="k">where</span><span class="w"> </span><span class="n">action</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">&#39;plugin.inventory&#39;</span><span class="w"> </span><span class="k">order</span><span class="w"> </span><span class="k">by</span><span class="w"> </span><span class="n">id</span><span class="w"> </span><span class="k">desc</span><span class="w"> </span><span class="k">limit</span><span class="w"> </span><span class="mi">5</span><span class="p">;</span>
 </code></pre></div>
@@ -3395,80 +3229,10 @@ boot with its name, version, and a hash of its manifest:</p>
 folder — not your plugin folder. The worker has no auto-reload at all.</p>
 <p><strong>After every plugin edit, restart both processes.</strong> Do not wait for a reload
 that will not come.</p>
-<hr />
-<h2 id="step-6-ship-it-to-a-real-server">Step 6 — Ship it to a real server<a class="headerlink" href="#step-6-ship-it-to-a-real-server" title="Permanent link">&para;</a></h2>
-<p>For production you build <strong>one image</strong>: the official Tamtree image with your
-plugin installed on top. This file lives in <em>your</em> repo.</p>
-<p><code>Dockerfile</code>:</p>
-<div class="highlight"><pre><span></span><code><span class="k">ARG</span><span class="w"> </span><span class="nv">TAMTREE_VERSION</span><span class="o">=</span><span class="m">0</span>.1.0
-<span class="k">FROM</span><span class="w"> </span><span class="s">ghcr.io/tamtree/tamtree:${TAMTREE_VERSION}</span>
-
-<span class="k">USER</span><span class="w"> </span><span class="s">root</span>
-<span class="c"># The image&#39;s Python environment has no pip, so bring uv in to install.</span>
-<span class="k">COPY</span><span class="w"> </span>--from<span class="o">=</span>ghcr.io/astral-sh/uv:0.9.7<span class="w"> </span>/uv<span class="w"> </span>/usr/local/bin/uv
-<span class="k">COPY</span><span class="w"> </span>.<span class="w"> </span>/src/acme-tamtree-ext
-<span class="k">RUN</span><span class="w"> </span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--python<span class="w"> </span>/app/.venv/bin/python<span class="w"> </span>--no-cache<span class="w"> </span>/src/acme-tamtree-ext<span class="w"> </span><span class="se">\</span>
-<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>rm<span class="w"> </span>-rf<span class="w"> </span>/src<span class="w"> </span>/usr/local/bin/uv
-<span class="k">USER</span><span class="w"> </span><span class="s">tamtree</span>
-</code></pre></div>
-<p>Build it with a tag naming both halves:</p>
-<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>build<span class="w"> </span>--build-arg<span class="w"> </span><span class="nv">TAMTREE_VERSION</span><span class="o">=</span><span class="m">0</span>.1.0<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>-t<span class="w"> </span>registry.acme.internal/tamtree:0.1.0-acme.1<span class="w"> </span>.
-</code></pre></div>
-<p>Deploy by pointing at your image instead of the official one:</p>
-<div class="highlight"><pre><span></span><code><span class="c1"># values.yaml</span>
-<span class="nt">image</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">repository</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">registry.acme.internal/tamtree</span>
-<span class="w">  </span><span class="nt">tag</span><span class="p">:</span><span class="w"> </span><span class="s">&quot;0.1.0-acme.1&quot;</span>
-</code></pre></div>
-<p>The image's entrypoint is inherited, so one image still serves every role
-(<code>api</code>, <code>worker</code>, <code>webhook</code>) exactly as the official one does.</p>
-<p><strong>This is the clean separation.</strong> Tamtree's git history and yours never touch.
-Your version string says which Tamtree you built on and which build of your
-plugin it carries.</p>
-<h3 id="locking-down-what-can-load">Locking down what can load<a class="headerlink" href="#locking-down-what-can-load" title="Permanent link">&para;</a></h3>
-<p>In production, set <code>TAMTREE_PLUGINS_ALLOWED</code> to a comma-separated list of plugin
-names. Anything not listed is refused at startup before any of its code runs:</p>
-<div class="highlight"><pre><span></span><code><span class="nv">TAMTREE_PLUGINS_ALLOWED</span><span class="o">=</span>acme-tamtree-ext
-</code></pre></div>
-<div class="admonition warning">
-<p class="admonition-title">Helm has no passthrough for this yet</p>
-<p>The bundled Helm chart exposes no <code>extraEnv</code> field, so setting this variable
-on Kubernetes currently needs a small chart addition or a kustomize patch on
-the ConfigMap.</p>
-</div>
-<p>Also note that <code>TAMTREE_DEV_PLUGINS_DIR</code> — the folder from Step 5 — is
-<strong>refused outright in production</strong>. A production server that has it set will not
-start. That is deliberate: the dev folder must never become a way around the
-allowlist.</p>
-<hr />
-<h2 id="step-7-upgrading-tamtree-later">Step 7 — Upgrading Tamtree later<a class="headerlink" href="#step-7-upgrading-tamtree-later" title="Permanent link">&para;</a></h2>
-<p>This is the payoff for keeping your code separate. Upgrading is three commands:</p>
-<div class="highlight"><pre><span></span><code><span class="c1"># 1. bump the base version</span>
-docker<span class="w"> </span>build<span class="w"> </span>--build-arg<span class="w"> </span><span class="nv">TAMTREE_VERSION</span><span class="o">=</span><span class="m">0</span>.2.0<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>-t<span class="w"> </span>registry.acme.internal/tamtree:0.2.0-acme.1<span class="w"> </span>.
-
-<span class="c1"># 2. re-run your tests against the new contracts</span>
-uv<span class="w"> </span>run<span class="w"> </span>pytest<span class="w"> </span>tests
-
-<span class="c1"># 3. deploy, and watch the startup log</span>
-</code></pre></div>
-<p>You are protected in three ways:</p>
-<ul>
-<li><strong>Version mismatches are caught at startup, not mid-run.</strong> If your plugin was
-  built against contracts your server doesn't provide, it is refused with a
-  clear message. A run never fails halfway through because of a version skew.</li>
-<li><strong>Interfaces only grow within a major version.</strong> New optional fields and
-  methods are added; nothing is renamed or removed.</li>
-<li><strong>Breaking changes get a grace period.</strong> A replaced interface ships alongside
-  the old one for at least one minor release, with a deprecation warning, and
-  Tamtree accepts both during that window. You get a full release cycle to
-  migrate.</li>
-</ul>
-<p><strong>Set up a nightly CI job in your repo</strong> that installs the kit from Tamtree's
-<code>main</code> branch and runs your tests. That turns any upstream change into a red
-build in your repo weeks before it could become a production problem.</p>
-<hr />
+<h2 id="step-6-ship-it">Step 6 — Ship it<a class="headerlink" href="#step-6-ship-it" title="Permanent link">&para;</a></h2>
+<p>Building the production image, locking down what can load, publishing to PyPI,
+and rolling a new version out without dropping runs are all on
+<a href="../publishing/">Publishing</a>.</p>
 <h2 id="troubleshooting">Troubleshooting<a class="headerlink" href="#troubleshooting" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -3539,33 +3303,14 @@ build in your repo weeks before it could become a production problem.</p>
 <td>Name collision</td>
 <td>Prefix your implementation names (<code>acme.*</code>)</td>
 </tr>
-</tbody>
-</table>
-<hr />
-<h2 id="reference">Reference<a class="headerlink" href="#reference" title="Permanent link">&para;</a></h2>
-<h3 id="environment-variables">Environment variables<a class="headerlink" href="#environment-variables" title="Permanent link">&para;</a></h3>
-<table>
-<thead>
 <tr>
-<th>Variable</th>
-<th>Where</th>
-<th>What it does</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>TAMTREE_DEV_PLUGINS_DIR</code></td>
-<td>development only</td>
-<td>Folder of plugins to install at every startup. Refused in production.</td>
-</tr>
-<tr>
-<td><code>TAMTREE_PLUGINS_ALLOWED</code></td>
-<td>any</td>
-<td>Comma-separated allowlist. Unset means all installed plugins load.</td>
+<td>Registered fine, every lookup misses</td>
+<td>Canonical-id family without <code>name</code></td>
+<td>Set <code>name = kind</code> / <code>name = MANIFEST.name</code> — see <a href="../extension-contracts/#two-mistakes-that-pass-boot-and-fail-at-use">contracts</a></td>
 </tr>
 </tbody>
 </table>
-<h3 id="rules-to-remember">Rules to remember<a class="headerlink" href="#rules-to-remember" title="Permanent link">&para;</a></h3>
+<h2 id="rules-to-remember">Rules to remember<a class="headerlink" href="#rules-to-remember" title="Permanent link">&para;</a></h2>
 <ol>
 <li>The manifest goes <strong>inside</strong> your Python package folder.</li>
 <li>Pin the contract version <strong>low</strong> (<code>^1.0</code>).</li>
@@ -3577,16 +3322,16 @@ build in your repo weeks before it could become a production problem.</p>
    wrong extension point — an MCP server, a code node, or a different
    entry-point group is almost certainly the answer.</li>
 </ol>
-<h3 id="where-to-go-next">Where to go next<a class="headerlink" href="#where-to-go-next" title="Permanent link">&para;</a></h3>
+<h2 id="see-also">See also<a class="headerlink" href="#see-also" title="Permanent link">&para;</a></h2>
 <ul>
-<li><a href="../plugins/">Plugins</a> — the concise reference version of this guide</li>
-<li><a href="../extend/authoring-nodes/">Authoring nodes &amp; tools</a> — details specific to nodes</li>
-<li><a href="../building-a-package/">Building a package (end to end)</a> — a larger worked
-  example combining a node, an MCP tool, a workflow, and a template</li>
-<li><a href="../cloud-extensibility/">Cloud extensibility</a> — what runs where on a shared
-  multi-tenant deployment</li>
+<li><a href="../extension-contracts/">Extension contracts</a> — the Protocol for the family
+  you chose.</li>
+<li><a href="../manifest-and-capabilities/">Manifest and capabilities</a> — every manifest
+  field and every refusal.</li>
+<li><a href="../../extend/authoring-nodes/">Authoring nodes &amp; tools</a> — details specific to
+  nodes.</li>
 <li><code>examples/plugins/tamtree-guardrail-example/</code> in the Tamtree repository — a
-  complete working plugin you can copy</li>
+  complete working plugin you can copy.</li>
 </ul>
 
 
@@ -3643,10 +3388,10 @@ build in your repo weeks before it could become a production problem.</p>
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "navigation.top", "content.code.copy"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.sections", "navigation.top", "content.code.copy"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
     
     
-      <script src="../assets/javascripts/bundle.d7400e89.min.js"></script>
+      <script src="../../assets/javascripts/bundle.d7400e89.min.js"></script>
       
     
   </body>

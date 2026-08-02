@@ -5,7 +5,7 @@
 Everything here assumes you have code open. If you are looking for how to do
 something in the studio, start from the [Quickstart](../quickstart.md); if you
 are shipping an extension for other people to install, you want
-[Building a package](../building-a-package.md) instead.
+[Packaging and distribution](../package/index.md) instead.
 
 ## Four ways in
 

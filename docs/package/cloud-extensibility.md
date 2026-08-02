@@ -1,10 +1,10 @@
 # Cloud extensibility: what runs where
 
-Tamtree's [deep-customization ladder](architecture.md) has no ceiling — but a
+Tamtree's [deep-customization ladder](../architecture.md) has no ceiling — but a
 multi-tenant SaaS and a single-tenant self-host cannot offer the top rungs the
 same way. This page states, per rung, **what runs on self-host vs Tamtree
 Cloud**, and names the official Cloud custom-code surfaces. It makes explicit the
-principle that [SEC-G1](architecture.md) states about plugins.
+principle that [SEC-G1](../architecture.md) states about plugins.
 
 ## The invariant
 
@@ -31,7 +31,7 @@ complete one. Author a connector, a canvas node, or a polling trigger as YAML;
 install it from a template package; bind your credential; test it against the
 vendor before you save. No pip, no restart, no operator — it is data, so it works
 on Cloud exactly as it works on a laptop. See
-[Building a plugin](building-a-plugin.md#the-declarative-tier-walked-through).
+[Declarative extensions](declarative-extensions.md).
 
 **If you write code**, you have three surfaces, in increasing order of effort:
 the sandboxed Code node (rung 3 below) for a few lines in a step; an **MCP
@@ -64,7 +64,7 @@ tenant-authored Python **in-process** (rung 4). That capability is replaced on
 Cloud by three isolation postures, in order of arrival:
 
 1. **MCP servers (rung 4′) — today.** The tenant hosts the server; Tamtree binds
-   it as a [`requires.mcp` slot](architecture.md) and calls it over the protocol.
+   it as a [`requires.mcp` slot](../architecture.md) and calls it over the protocol.
    Scaffold one with `tamtree new tool --mcp <name>`.
 2. **Managed tools (R3) — next.** A tenant tool package executes only through
    `ToolRuntime` in the per-tool-pod profile (own pod, default-deny
@@ -77,21 +77,12 @@ Cloud by three isolation postures, in order of arrival:
 
 #### What "verified" will mean (R7)
 
-The program has had no stated bar, which is worse than a strict one: an author
-cannot aim at a criterion nobody wrote down. The **initial** criterion, adopted
-as such and expected to tighten:
-
-| Gate | Why this one |
-|---|---|
-| **OSI-permissive license** | The plugin ships inside a shared image; a copyleft or bespoke licence makes that a legal question rather than a review question. |
-| **Zero external runtime dependencies** | Borrowed from n8n's community-node rule, and the single highest-leverage gate: a plugin's transitive dependencies are the shared image's supply chain, and they are what review cannot meaningfully audit. Vendor SDKs are what MCP servers (rung 4′) and managed tools (R3) are *for*. |
-| **Contract tests green** | `tamtree plugin test` against the SDK's conformance suite, under `mypy --strict`. Boot checks member *presence*; the suite is what catches a wrong signature. |
-| **Manifest permissions minimal for the family** | A knowledge source asking for `database` is a review conversation, not an approval. |
-
-Mechanical and auditable beats aspirational and vague: every line above can be
-checked by a script, and a bar that can be checked is one an author can pass
-without negotiating. Tightening later is easy; loosening is not, which is why
-this starts strict.
+The program's bar — OSI-permissive licence, zero external runtime dependencies,
+contract tests green, manifest permissions minimal for the family — is stated for
+the author who has to pass it, on
+[Publishing](publishing.md#what-verified-will-mean-r7). Every line of it can be
+checked by a script, which is the property that lets an author aim at it without
+negotiating.
 
 ### Rung 4″: the declarative tier
 
@@ -121,7 +112,7 @@ to isolate from. Cloud carries the extra isolation burden, and answers it with t
 postures above rather than by weakening the plugin trust model.
 
 The declared **plugin set** and its drain-and-recycle rollout
-([Updating plugins without downtime](self-hosting.md#updating-plugins-without-downtime))
+([Updating plugins without downtime](../self-hosting.md#updating-plugins-without-downtime))
 belong entirely to that self-host lane, with exactly one Cloud role beside it: it
 is how *Tamtree* rolls an R7-verified plugin into the shared image with no dropped
 runs. It is never a tenant-facing surface on shared Cloud — those endpoints are

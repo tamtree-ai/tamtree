@@ -66,8 +66,8 @@ tamtree plugin test .               # validate the manifest and run the SDK cont
 ```
 
 `tamtree new plugin` renders the whole distribution with the two silent traps
-already avoided ([docs/building-a-plugin.md](docs/building-a-plugin.md) walks it
-end to end; [docs/plugins.md](docs/plugins.md#the-interfaces) is the contract
+already avoided ([docs/package/plugins.md](docs/package/plugins.md) walks it
+end to end; [docs/package/extension-contracts.md](docs/package/extension-contracts.md) is the contract
 detail); or copy
 [`examples/plugins/tamtree-guardrail-example/`](examples/plugins/tamtree-guardrail-example)
 by hand — a complete `GuardrailDetector` with manifest, entry

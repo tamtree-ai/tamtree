@@ -1,25 +1,17 @@
-# Building a package
+# The package journey
 
-> **Packages carry extensions too.** A template package can ship a *declarative
-> extension* — a knowledge source, for instance — as an ordinary resource: YAML,
-> no Python, installable at runtime on Cloud. The worked example is
-> `knowledge-sources/acme-tickets.yaml` in
-> [`examples/packages/support-triage-suite/`](https://github.com/tamtree/tamtree/tree/main/examples/packages/support-triage-suite),
-> and [Building a plugin](building-a-plugin.md) walks it end to end alongside the
-> code tier.
+*For: developers who want to see all four artifacts working together. · Assumes:
+a dev loop you can push to. · Takes: about an hour.*
 
-This is the plugin-developer journey end to end: you will build a complete
-support-triage package — a custom node, an external tool, a code-first crew, and
-the template that binds them — and prove it works headlessly. It uses **zero
-external credentials**, so every step here runs on your machine and in CI.
+This is the whole developer platform in one build. You will assemble a support
+triage package — a custom node, an external tool, a code-first crew, and the
+template that binds them — and prove it works **headlessly**. It uses **zero
+external credentials**, so every step runs on your machine and in CI.
 
 The finished package lives at
-[`examples/packages/support-triage-suite/`](https://github.com/checkolo/tamtree/tree/main/examples/packages/support-triage-suite);
-`journey.sh` there runs everything below against a dev loop and is wired as
-release-blocking CI. Follow along, or read it as the annotated version of that
-script.
-
-## The four parts
+[`examples/packages/support-triage-suite/`](https://github.com/tamtree/tamtree/tree/main/examples/packages/support-triage-suite);
+`journey.sh` there runs everything below against a dev loop. Follow along, or
+read this as the annotated version of that script.
 
 | Part | You build | Command that exercises it |
 |------|-----------|---------------------------|
@@ -28,7 +20,13 @@ script.
 | A code-first **workflow** | an intake pipeline + triage crew (`workflow/`) | `tamtree compile` |
 | A **template** | the slots that bind it all (`template/`) | `tamtree template package` |
 
-## 1. A custom node (Path B)
+> **Packages carry extensions too.** This one also ships a *declarative*
+> extension — `knowledge-sources/acme-tickets.yaml`, a knowledge source with no
+> Python at all, installable at runtime on Cloud. That contrast, against the code
+> plugin in the same package, is deliberate:
+> [Declarative extensions](declarative-extensions.md) walks it.
+
+## 1. A custom node
 
 A node is a Python class with a `manifest` and an `execute(ctx)`. The sentiment
 node is deliberately dependency-free — a tiny lexicon — so it runs everywhere:
@@ -42,6 +40,11 @@ class SentimentNode:
         ...
 ```
 
+Note `name = MANIFEST.name`. Nodes are one of the three families where
+registration and resolution read different attributes — omit it and every lookup
+by canonical id misses, silently ([the second of the two
+traps](extension-contracts.md#two-mistakes-that-pass-boot-and-fail-at-use)).
+
 The `tamtree.nodes` entry point in `pyproject.toml` is what the microkernel
 discovers. Install it and it appears in the registry:
 
@@ -49,27 +52,27 @@ discovers. Install it and it appears in the registry:
 pip install -e plugin
 ```
 
-Scaffold your own with `tamtree new tool --mcp <name>` (for a tool) — a node
-plugin follows the same shape as the example.
+Scaffold your own with `tamtree new plugin <name> --family nodes`; the full path
+is [Code plugins](plugins.md).
 
-## 2. An external tool over MCP (Path A)
+## 2. An external tool over MCP
 
 Tools that touch the outside world live behind MCP, never in-process. Keep the
 logic a plain typed function and let `server.py` be a thin adapter:
 
 ```python
-def lookup_order(order_id: str) -> Order: ...   # pure, unit-testable
-
+def lookup_order(order_id: str) -> Order: ...      # pure, unit-testable
 @mcp.tool()
 def lookup_order_tool(order_id: str) -> dict: ...  # thin MCP wrapper
 ```
-
-Run it with the console script and register it in your workspace:
 
 ```bash
 pip install -e mcp-tool
 orders-mcp
 ```
+
+Register it in your workspace, and the template will bind it as an `mcp` slot.
+Scaffold your own with `tamtree new tool <name> --mcp`.
 
 ## 3. A code-first workflow
 
@@ -96,10 +99,6 @@ git diff --exit-code dist/     # compile is deterministic; dist is never hand-ed
 
 Test it with **testkit** — no stack, no keys, a real engine run:
 
-```bash
-uv run pytest tests
-```
-
 ```python
 from tamtree_testkit import run_flow
 
@@ -108,6 +107,14 @@ def test_sentiment_pipeline():
     assert result.ok
     assert result.output("sentiment")[0]["json"]["sentiment"] == "neutral"
 ```
+
+```bash
+uv run pytest tests
+```
+
+The authoring DSL and testkit each have their own page:
+[Code-first flows and crews](../extend/code-first-crews.md) and
+[Testing your work](../extend/testing.md).
 
 ## 4. Validate against your target before you push
 
@@ -141,11 +148,11 @@ outputs are reused, so you don't redo the work before it:
 tamtree replay <run-id> --from <node-id> --watch
 ```
 
-## 6. Package the template
+## 6. Package it
 
 The template declares every external dependency as a **slot** the importer binds
 at install — models, plugins, MCP servers, knowledge bases — and carries no
-credentials. Packaging runs the secret scan:
+credentials:
 
 ```yaml
 spec:
@@ -160,39 +167,14 @@ spec:
 tamtree template package <flow-id> --workspace <workspace-id> -o suite.zip
 ```
 
-Install the zip into a second workspace, bind the four slot families to your own
-resources, and run it there. That round-trip — authored on one instance, bound
-and run on another with nothing but slots in between — is the whole point.
+Packaging runs the secret scan. Install the zip into a second workspace, bind the
+four slot families to your own resources, and run it there. That round-trip —
+authored on one instance, bound and run on another with nothing but slots in
+between — is the whole point.
 
-## Shipping a second version
-
-The two halves of a package upgrade differently, and the difference is worth
-knowing before you promise anyone a release cadence.
-
-**Resources** — flows, agents, personas, declarative extensions — re-import.
-A declarative extension needs its `version` bumped or the import is refused
-(D-H1): every flow already using it resolves it by name, so an unversioned edit
-would change their behaviour silently. Flows and agents re-import as **drafts**;
-nothing you ship activates itself.
-
-**A code plugin does not travel in the package at all.** It is a wheel in the
-image, so a new version means a rebuild and a worker restart on self-host, and
-nothing at all on Cloud (in-process plugins are not a Cloud mechanism). If your
-package `requires` a plugin, your users' upgrade path runs through their
-operator, not through your package — say so in your README.
-
-Neither half has an auto-update channel: nothing watches for a new version and
-applies it. Consumers re-import, or their operator redeploys. See
-[Upgrading a plugin, honestly](plugins.md#upgrading-a-plugin-honestly).
-
-### Before you publish, probe it
-
-A future marketplace submission will require a **passing probe** — the Test
-button on your declarative extension, which runs one page of its operation
-against the real vendor and shows what came back. Publish-gating is not built
-yet, so treat it as the bar now rather than a formality later: an extension whose
-`record_path` was never verified against a live response is the single most
-common thing that installs cleanly and then does nothing.
+Every field of `template.yaml`, all six requirement families, the grants prompt
+and what a package deliberately cannot carry:
+[Template packages](templates.md).
 
 ## The journey, headless
 
@@ -203,5 +185,18 @@ TAMTREE_API_KEY=<dev-admin-key> examples/packages/support-triage-suite/journey.s
 ```
 
 It exits non-zero the moment any guardrail breaks — a raw URL in a resource, a
-secret in the template, a hand-edited `dist/`, a missing node pin — which is why
-it can block a release.
+secret in the template, a hand-edited `dist/`, a missing node pin.
+
+!!! warning "It is not a CI gate today"
+
+    This script is a local journey, not a release gate. It is referenced by no
+    workflow, and the `make journey` target runs a different suite
+    (`@tamtree/e2e`). Whether it *should* gate a release is open — see finding 24
+    of the [deployment review](../ops/deployment-review.md). Run it before you
+    ship a change to the developer platform; nothing will run it for you.
+
+## See also
+
+- [Template packages](templates.md) — the format this journey produces.
+- [Code plugins](plugins.md) — part 1 in full.
+- [Publishing](publishing.md) — getting the plugin half onto a real server.

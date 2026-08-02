@@ -2,7 +2,7 @@
 
 Nodes are the building blocks of a pipeline; tools are what agents call. Both are
 authored against the SDK and ship either in-tree or as a **plugin package** (see
-[Plugins](../plugins.md)).
+[Extension contracts](../package/extension-contracts.md)).
 
 ## A node in two styles
 
@@ -73,7 +73,7 @@ contract tests — that is the conformance bar a package has to clear.
 
 In-tree launch connectors register through the `tamtree.nodes` entry point.
 Community nodes ship as pip packages with a `tamtree-plugin.toml` manifest
-(§17.8) declaring the same entry point — see [Plugins](../plugins.md).
+(§17.8) declaring the same entry point — see [Extension contracts](../package/extension-contracts.md).
 
 ## Credentials & egress
 

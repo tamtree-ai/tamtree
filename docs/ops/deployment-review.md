@@ -578,7 +578,7 @@ partition's upper bound arrives (P4.2), a check in the upgrade runbook with the
 
 ## 24. A documented CI gate that does not exist — **referred**
 
-`docs/building-a-package.md:18` states that `examples/packages/support-triage-suite/journey.sh` "is
+`docs/building-a-package.md:18` stated that `examples/packages/support-triage-suite/journey.sh` "is
 wired as release-blocking CI". It is referenced in no workflow; the only `journey` Make target runs
 a different suite (`@tamtree/e2e`). The script is a useful local journey — it is simply not a gate,
 and describing it as one means nobody notices it is not running. It also still aborts at step 9a on
@@ -587,6 +587,11 @@ a fixture-auth defect.
 **Disposition: referred** — a one-line docs correction, plus a decision about whether the journey
 *should* be a CI gate. Recorded here because this review inherited the false claim into its own
 gate list before catching it.
+
+**Docs half corrected 2026-08-02.** The page is now
+[The package journey](../package/packages.md), and it states plainly that the script is not a gate
+and that nothing will run it for you. The `examples/` README carried the same claim and was
+corrected with it. The open half is the decision about whether the journey *should* gate a release.
 
 ## 25. The production image did not build — **fixed**
 

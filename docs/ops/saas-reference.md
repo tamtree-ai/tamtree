@@ -115,7 +115,7 @@ exists in the product.** This document depends on that design rather than
 inventing a parallel one, and describes it in the future tense on purpose.
 
 !!! danger "What a dedicated pool does and does not buy"
-    DP-T commits to publishing this in `docs/cloud-extensibility.md`, and it is
+    DP-T commits to publishing this in `docs/package/cloud-extensibility.md`, and it is
     repeated here because a tier table is exactly where the mistake gets made:
 
     > A dedicated pool isolates a workspace's **execution** — its runs occupy
@@ -153,7 +153,7 @@ has to be part of the artefact that gets reviewed, signed and rolled back
 plugin" — it would be everyone's.
 
 The tenant extension lane on hosted is the **declarative tier**.
-[Cloud extensibility](../cloud-extensibility.md) has the full ladder and its
+[Cloud extensibility](../package/cloud-extensibility.md) has the full ladder and its
 matrix; this page does not restate it.
 
 ## Scaling seams
@@ -349,4 +349,4 @@ than a checkbox — and it is a floor, not a price.
 ## Related
 
 [Running on Kubernetes](kubernetes.md) · [Infrastructure as code](terraform.md) ·
-[What it costs](costs.md) · [Cloud extensibility](../cloud-extensibility.md)
+[What it costs](costs.md) · [Cloud extensibility](../package/cloud-extensibility.md)

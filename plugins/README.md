@@ -3,7 +3,7 @@
 Each subdirectory here is a **complete, separately published distribution** that
 Tamtree happens to maintain: a vendor adapter, an optional integration, anything
 the product ships but the kernel does not need. They are plugins in exactly the
-sense `docs/plugins.md` describes — discovered through entry points, validated
+sense `docs/package/extension-contracts.md` describes — discovered through entry points, validated
 against a `tamtree-plugin.toml` at boot, reaching the platform only through the
 SDK and `registry.host`.
 

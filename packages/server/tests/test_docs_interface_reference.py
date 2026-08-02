@@ -1,4 +1,4 @@
-"""G10 — `docs/plugins.md`'s interface reference cannot drift from the Protocols.
+"""G10 — `docs/package/extension-contracts.md` cannot drift from the Protocols.
 
 The guide's one worked example (`GuardrailDetector`) had already rotted relative
 to the code by the time the reference was written, which is the argument for
@@ -10,6 +10,10 @@ entry at all — the second being the one nobody notices.
 The page is hand-written rather than generated: a generator would have to render
 signatures too, and a signature block is prose as much as it is code. So the
 drift check is on member *names*, which is the part a machine can own.
+
+The page moved from `docs/plugins.md` when the extension documentation was
+consolidated; the check is unchanged, because what it pins is the reference
+table's shape, not its address.
 """
 
 import re
@@ -20,7 +24,7 @@ from tamtree_sdk.groups import GROUP_CREDENTIAL_TYPES, GROUP_TOOLS
 from tamtree_sdk.registry import _FAMILY_PROTOCOLS, _HOOK_PROTOCOLS
 from tamtree_sdk.tools import ToolRuntime
 
-PAGE = Path(__file__).resolve().parents[3] / "docs" / "plugins.md"
+PAGE = Path(__file__).resolve().parents[3] / "docs" / "package" / "extension-contracts.md"
 TEXT = PAGE.read_text()
 
 # Everything with a Protocol to document. `tamtree.tools` is absent from

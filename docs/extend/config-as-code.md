@@ -141,7 +141,7 @@ That is why `diff` reports remote-only files with `!` rather than as deletions.
 
 - **[CLI reference](cli.md)** — every flag on `pull`, `push`, `diff`, and the
   `tamtree dev` watch loop that pushes on save.
-- **[Building a package](../building-a-package.md)** — the other direction:
+- **[Template packages](../package/templates.md)** — the other direction:
   packaging one flow's closure for distribution, with slot binding.
 - **[API reference](api.md)** — authentication and scopes.
 - **[reference/schemas.md](../reference/schemas.md)** — the JSON Schema for

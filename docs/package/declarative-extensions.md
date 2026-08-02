@@ -1,196 +1,27 @@
-# Building a plugin
+# Declarative extensions
 
-`docs/building-a-package.md` covers **template packages** — flows, agents,
-policies, the things a workspace imports. This page covers **extensions**: new
-behaviour behind one of Tamtree's SDK contracts.
+*For: anyone integrating a REST vendor. · Assumes: you have read
+[the decision tree](index.md) and a spec can carry what you need.*
 
-There are two tiers, and choosing wrongly costs more than it looks like it
-should, so start here.
-
-## Which tier
-
-| | Declarative | Code |
-|---|---|---|
-| You write | YAML in a template package | a Python class behind an SDK Protocol |
-| Installed by | a workspace admin, at runtime | an operator, into the image |
-| Restart | no | yes — discovery is boot-time |
-| Runs on Tamtree Cloud | ✅ it is data | ⛔ self-host / verified image (SEC-G1) |
-| Reach | whatever the generic runtime expresses | anything Python can do |
-
-**Start declarative.** If your extension is a REST endpoint, an auth shape, and a
-mapping from the response to records, a spec expresses it — and a spec installs
-anywhere, Cloud included, with nobody's help. Reach for the code tier when a spec
-genuinely cannot carry it: a vendor SDK, pagination the runtime does not model,
-an in-process model, index lifecycle management.
-
-Which families accept which tier is the capability matrix in
-[§17.8](architecture.md), and it is enforced rather than documented: `tamtree new
-extension --declarative --family vector_stores` refuses, and says why.
-
----
-
-# The code tier, walked through
-
-The worked example is the real one:
-[`plugins/tamtree-vectorstore-qdrant/`](https://github.com/tamtree/tamtree/tree/main/plugins/tamtree-vectorstore-qdrant).
-It ships in the product, and it was moved out of `packages/server` specifically to
-prove these contracts are sufficient — the existing conformance suite runs against
-it with no assertion changed. Everything below is that plugin.
-
-## 1. Start from the scaffold
-
-```sh
-tamtree new plugin acme-vectorstore --family vector_stores
-```
-
-It renders the whole distribution: `pyproject.toml` with the entry point, a
-`tamtree-plugin.toml` with minimal permissions, a stub implementing the family's
-Protocol with a declared `ExtensionManifest`, and a contract-test subclass. Two
-traps that pass boot and fail at use are already avoided in the stub; both are
-explained in [the interface reference](plugins.md#the-interfaces).
-
-## 2. The manifest, and what it costs you
-
-`tamtree-plugin.toml` lives **inside the import package**, not next to
-`pyproject.toml` — that is where `importlib.resources` finds it in an installed
-wheel. Qdrant's:
-
-```toml
-[plugin]
-name = "tamtree-vectorstore-qdrant"
-version = "0.1.0.dev0"
-kinds = ["vector_store", "plugin"]
-
-[capabilities]
-permissions = ["network", "secrets"]
-
-[contracts]
-sdk = "^1.0"
-```
-
-Three things worth knowing, all of which refuse the boot when wrong:
-
-- **`kinds` must cover every group you register into.** Qdrant declares two:
-  `vector_store` because that is what it is, and `plugin` because its
-  registration is *conditional* and therefore goes through a
-  `register(registry)` callable in `tamtree.plugins` rather than a family entry
-  point naming an instance.
-- **`permissions` are an install-time declaration, not a runtime jail.** What
-  they buy is that the inventory and the marketplace listing tell the truth.
-  `database` is the exception that bites: `host.db()` refuses without it.
-- **No `egress_allowlist` here, deliberately.** An allowlist names hosts the
-  plugin may reach, and Qdrant's endpoint is whatever the operator configured —
-  there is no host to name at authoring time. A placeholder would look like a
-  control while permitting nothing real.
-
-## 3. Declare an `ExtensionManifest`
-
-The plugin manifest describes the *package*. An `ExtensionManifest` describes the
-*extension* — the fields a user fills in, the credential it needs, the copy the
-picker renders. Without one your extension appears in `/api/extensions` as a bare
-name with nowhere for its configuration to live.
-
-```python
-class QdrantAdapter(VectorStoreAdapterBase):
-    name = "qdrant"
-    manifest: ClassVar[ExtensionManifest] = ExtensionManifest(
-        name="qdrant",                       # must equal the registered name
-        display_name="Qdrant",
-        group_label="Bring your own",
-        badges=["local hybrid (RRF)", "filter-grade keyword"],
-        params=[ParamField(name="url", label="Endpoint", type="string", required=True)],
-    )
-```
-
-Note the badges. Qdrant's keyword path is filter-grade, not BM25, and hybrid is
-fused in-process rather than natively — a user choosing a store deserves to know
-that before they index a corpus into it. A manifest that flatters the extension is
-worse than none.
-
-It is a plain class attribute, read reflectively, and **not** a member of the
-family Protocol: `runtime_checkable` would make it mandatory and refuse every
-implementation written before manifests existed.
-
-## 4. Reach the platform through `registry.host`
-
-This is the change that makes extraction possible at all. Before it, an adapter
-needed configuration handed to it by boot code, which meant living inside
-`packages/server`. Now it asks:
-
-```python
-def register(registry: PluginRegistry) -> None:
-    host = registry.host
-    if host is None:                       # ephemeral registry: seed, template, local run
-        return
-    url = host.setting("TAMTREE_QDRANT_URL")
-    if not url:                            # not configured — the default, not an error
-        return
-    try:
-        import qdrant_client                # noqa: F401
-    except ImportError:                     # installed some other way, without the extra
-        return
-    registry.register(
-        GROUP_VECTOR_STORES, "qdrant",
-        QdrantAdapter(url, host.setting("TAMTREE_QDRANT_API_KEY") or None),
-        plugin="tamtree-vectorstore-qdrant",
-    )
-```
-
-**Three quiet returns, and each is load-bearing.** `tamtree seed`, template
-validation and local `tamtree run` build registries with no service behind them —
-raising there breaks commands that never touch a vector store. An unset URL is the
-normal case for most installs. And an `ImportError` at boot is a worse failure
-than an absent adapter.
-
-`host.setting()` reads an **allowlist**; anything else returns `None` rather than
-raising. See [the host services table](plugins.md#reach-host-resources-with-registryhost).
-
-## 5. Test it against the contract
-
-```sh
-tamtree plugin test .
-```
-
-The boot-time `isinstance` check verifies member **presence** only — a method with
-the wrong signature passes boot and fails at use. The contract-test subclass, plus
-mypy over it, is what verifies shape. Qdrant's real acceptance is the shared
-`test_vectorstore_conformance.py`, parametrized over pgvector and Qdrant with no
-store-specific assertions, including `test_tenant_leakage_impossible`.
-
-Tenant isolation is worth dwelling on if you are writing a store adapter. Postgres
-RLS does not reach an external service, so Qdrant carries isolation in the
-collection namespace: one collection per `(workspace, kb)`, named
-`tt-{workspace_id}-{kb_id}`. A caller scoped to workspace B who forges A's `kb_id`
-addresses a collection that was never created — every read `[]`, every write a
-no-op. Whatever mechanism you choose, the conformance suite will ask you to prove
-it.
-
-## 6. Publish it as an extra
-
-First-party plugins live in [`plugins/`](https://github.com/tamtree/tamtree/tree/main/plugins),
-a sibling of `packages/`, and ship as optional extras:
-
-```sh
-pip install "tamtree-server[qdrant]"
-```
-
-**Not in the default install** — that is what keeps the microkernel claim literally
-true, and import-linter Rule 7 enforces the other half: no core package may import
-anything under `plugins/`. Your own plugin publishes to PyPI instead; operators
-install it at image-build time and name it in `TAMTREE_PLUGINS_ALLOWED` (see
-[self-hosting](self-hosting.md#installing-plugins)).
-
----
-
-# The declarative tier, walked through
+A declarative extension is **one YAML file**: a spec interpreted by a generic
+core runtime that already ships in the image. No Python, no wheel, no restart,
+no operator — it is data, so it installs at runtime through the ordinary
+template-import pipeline and works on Tamtree Cloud exactly as it works on a
+laptop.
 
 ```sh
 tamtree new extension acme-tickets --declarative --family knowledge_sources
 ```
 
-One YAML file, no Python, installable at runtime on Cloud. The worked example is
-the `acme-tickets` knowledge source in
-[`examples/packages/support-triage-suite/`](https://github.com/tamtree/tamtree/tree/main/examples/packages/support-triage-suite).
+The worked example is the `acme-tickets` knowledge source in
+[`examples/packages/support-triage-suite/`](https://github.com/tamtree/tamtree/tree/main/examples/packages/support-triage-suite),
+which ships in the repo and is exercised by release-blocking CI.
+
+Which families accept this tier is the tier column in
+[Extension contracts](extension-contracts.md), and it is enforced:
+`tamtree new extension --declarative --family vector_stores` refuses and says why.
+
+## The spec
 
 ```yaml
 apiVersion: tamtree.dev/v1
@@ -215,6 +46,22 @@ spec:
     embed_keys: [subject, body]
     metadata_keys: [status, priority]
 ```
+
+`params` is the **same `ParamField` vocabulary** a node manifest uses — see
+[Manifest and capabilities](manifest-and-capabilities.md#params-is-the-node-vocabulary-reused).
+One manifest shape across both tiers is what means the studio renders your form
+with no source-specific frontend code.
+
+### What `operation` can express
+
+| Block | Options |
+|---|---|
+| `auth` | `header`, `query`, `basic` (needs `password_field`), `bearer` — with `credential_field` naming which field of the bound credential to inject |
+| `pagination` | `none`, `page`, `offset`, `cursor`. Each mode requires its parameter (`cursor` needs both `cursor_param` and `cursor_path`). `page_size` ≤ 1000, `max_pages` ≤ 50 |
+| `response` | `json`, `jsonl`, `csv`, `text`, `bytes`; `record_path` is a dot path and has no meaning for `text`/`bytes` |
+
+Asking for more than the caps is **refused at parse time**, where you can see it,
+rather than clamped at runtime on a server you cannot inspect.
 
 ## What is checked, and when
 
@@ -308,6 +155,11 @@ does: a probe is a normal call, not a way around it, and a private-range address
 is refused here too. Samples are capped at five records and 16 KiB, with a
 trailing `"...truncated"` marker when the list was shortened — never silently.
 
+**Do this before you publish.** An extension whose `record_path` was never
+verified against a live response is the single most common thing that installs
+cleanly and then does nothing — which is why a passing probe is the bar
+[Publishing](publishing.md#before-you-publish-probe-it) sets.
+
 ## React to the vendor: a polling trigger
 
 An action node runs when a flow reaches it. A **trigger** starts the flow — and
@@ -373,18 +225,22 @@ Test a trigger's operation with the same **Test** button an action node has — 
 runs one page and shows you the records. It does not fire the trigger, so testing
 never starts a run.
 
+The platform side of triggers — activation, the trigger inbox, webhook responses
+— is [Triggers](../extend/triggers/index.md).
+
 ## Install it
 
 ```sh
-tamtree template package .
-tamtree template install <package>      # into any workspace
+tamtree template package <flow-id> --workspace <workspace-id> -o acme.zip
+tamtree template install acme.zip --workspace <workspace-id>
 ```
 
-The import pipeline secret-scans the package, installs it as a draft, asks for the
+Your extension travels **inside a template package** — that is the carrier for
+the declarative tier, and it is why installing needs no operator. The import
+pipeline secret-scans the package, installs it as a draft, asks for the
 credential the resource declared, and gates promotion. Then the source is
 selectable when creating a KB, and the studio renders its `params` through the
-generic config form — **no source-specific frontend code**, which is the payoff of
-one manifest shape across both tiers.
+generic config form. See [Template packages](templates.md).
 
 ## Changing it later
 
@@ -399,12 +255,8 @@ quietly renumbers your file legitimizes the exact silent mutation the rule exist
 to surface. And it does not treat formatting as change — comparison is over the
 validated spec, so reordering keys or writing out a default costs you nothing.
 
-A republish with identical content at a higher version is fine. Going *down* is
-never allowed, even with identical content, because consumers record the version
-they ran against and a version that moves both ways makes that record useless.
-Recording is all it is today: a flow or an ingest run notes the version it
-resolved, but nothing pins to one — per-use pinning is a marketplace-track
-question, and recording keeps it answerable.
+The full rule, including why going *down* is never allowed:
+[Versioning and compatibility](versioning-and-compat.md#declarative-extensions-the-version-bump-rule).
 
 ## Clashes
 
@@ -418,7 +270,7 @@ both carriers, because neither is more authoritative and a silently shadowed typ
 would put a user's secret in a differently-shaped record than the form they
 filled in.)
 
-## Outgrowing the declarative tier
+## Outgrowing the tier
 
 A spec is the right home right up until it is not. Eject when you need something
 the generic runtime does not carry:
@@ -441,7 +293,8 @@ entry point, same conformance suite — **pre-filled**: your `ExtensionManifest`
 copied across with `tier` flipped to `code` and the version carried over, the
 `HttpOperationSpec` embedded as a module-level `SPEC`, and `fetch`/`execute`
 written out against it, including the record mapping spelled out in Python
-rather than interpreted. Read it, then change it.
+rather than interpreted. Read it, then change it — and continue in
+[Code plugins](plugins.md).
 
 `--file` reads the resource YAML; `--workspace <id>` reads an installed row.
 Both go through one renderer, so they cannot produce different packages.
@@ -460,28 +313,23 @@ the runtime your extension was actually running under. That is what makes
 passing while you refactor, and change it deliberately when you change behaviour
 on purpose.
 
----
-
-## Reference
-
-- [Plugins](plugins.md) — the author kit, `registry.host`, and the full
-  per-protocol interface reference.
-- [Cloud extensibility](cloud-extensibility.md) — why the tier split falls where
-  it does.
-- [Self-hosting](self-hosting.md#installing-plugins) — the operator's side.
-- [Building a package](building-a-package.md#shipping-a-second-version) — how the
-  two tiers upgrade, and why it should shape which one you pick.
-
-### Prior art
+## Prior art
 
 The two-tier split is not novel, and the places it was taken from are worth
 reading if you are designing an extension rather than writing one:
 
 - **Zapier** — trigger-first, with a one-way Visual Builder → CLI conversion.
-  That conversion is the direct precedent for
-  [eject](#outgrowing-the-declarative-tier), and the reason it is one-way.
+  That conversion is the direct precedent for [eject](#outgrowing-the-tier), and
+  the reason it is one-way.
 - **n8n** — the declarative/programmatic node split, and the community-node rule
   of *zero external runtime dependencies* that the R7 criterion adopts.
 - **Airbyte** — the low-code connector spec (declarative streams, pagination
   strategies, incremental sync), which is what a `trigger` cursor is a much
   smaller version of.
+
+## See also
+
+- [Template packages](templates.md) — the carrier your spec ships inside.
+- [Code plugins](plugins.md) — the other tier, and where eject lands you.
+- [Cloud extensibility](cloud-extensibility.md) — why this tier is the only
+  extension path a Cloud tenant can take today.

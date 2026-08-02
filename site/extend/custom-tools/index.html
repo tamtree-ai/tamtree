@@ -1432,14 +1432,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../../building-a-package/" class="md-nav__link">
+      <a href="../../package/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Building a package (end to end)
+    Overview
   
 
     
@@ -1460,14 +1460,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../../building-a-plugin/" class="md-nav__link">
+      <a href="../../package/templates/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Building a plugin (both tiers)
+    Template packages
   
 
     
@@ -1488,14 +1488,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../../plugin-developer-guide/" class="md-nav__link">
+      <a href="../../package/packages/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    How to build a plugin
+    The package journey
   
 
     
@@ -1516,14 +1516,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../../plugins/" class="md-nav__link">
+      <a href="../../package/declarative-extensions/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Plugins
+    Declarative extensions (YAML)
   
 
     
@@ -1544,7 +1544,147 @@
   
   
     <li class="md-nav__item">
-      <a href="../../cloud-extensibility/" class="md-nav__link">
+      <a href="../../package/plugins/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Code plugins (Python)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../package/extension-contracts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Extension contracts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../package/manifest-and-capabilities/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Manifest and capabilities
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../package/versioning-and-compat/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Versioning and compatibility
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../package/publishing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Publishing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../package/cloud-extensibility/" class="md-nav__link">
         
   
   
@@ -2532,17 +2672,17 @@ land in <strong>review</strong> — see <a href="../mcp/">MCP</a> for the review
 annotation rule, and per-tool "run without asking".</p>
 <p>For a tool that ships inside a package, declare it as a <code>requires.mcp</code> <strong>slot</strong>
 rather than embedding an endpoint: the person installing binds the slot to their
-own server. See <a href="../../building-a-package/">Building a package</a>.</p>
+own server. See <a href="../../package/templates/">Template packages</a>.</p>
 <h2 id="in-process-tools">In-process tools<a class="headerlink" href="#in-process-tools" title="Permanent link">&para;</a></h2>
 <p>When you are self-hosting and the tool genuinely needs to run inside the worker
 — it needs a shared connection pool, or the latency of a second process is too
 much — scaffold a code-tier plugin instead:</p>
 <div class="highlight"><pre><span></span><code>tamtree<span class="w"> </span>new<span class="w"> </span>plugin<span class="w"> </span>acme-tools<span class="w"> </span>--family<span class="w"> </span>tools
 </code></pre></div>
-<p>This is an <a href="../../building-a-plugin/">extension package</a>: a manifest, an entry
+<p>This is a <a href="../../package/plugins/">code plugin</a>: a manifest, an entry
 point, and contract tests you run with <code>tamtree plugin test</code>. It is installed by
 an operator into the image, not by a user into a workspace, which is exactly why
-it is self-host-only — see <a href="../../cloud-extensibility/">Cloud extensibility</a>.</p>
+it is self-host-only — see <a href="../../package/cloud-extensibility/">Cloud extensibility</a>.</p>
 <h2 id="gotchas">Gotchas<a class="headerlink" href="#gotchas" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Side-effecting tools park for approval.</strong> A tool that changes something

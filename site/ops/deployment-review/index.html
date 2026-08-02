@@ -1298,14 +1298,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../../building-a-package/" class="md-nav__link">
+      <a href="../../package/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Building a package (end to end)
+    Overview
   
 
     
@@ -1326,14 +1326,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../../building-a-plugin/" class="md-nav__link">
+      <a href="../../package/templates/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Building a plugin (both tiers)
+    Template packages
   
 
     
@@ -1354,14 +1354,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../../plugin-developer-guide/" class="md-nav__link">
+      <a href="../../package/packages/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    How to build a plugin
+    The package journey
   
 
     
@@ -1382,14 +1382,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../../plugins/" class="md-nav__link">
+      <a href="../../package/declarative-extensions/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Plugins
+    Declarative extensions (YAML)
   
 
     
@@ -1410,7 +1410,147 @@
   
   
     <li class="md-nav__item">
-      <a href="../../cloud-extensibility/" class="md-nav__link">
+      <a href="../../package/plugins/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Code plugins (Python)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../package/extension-contracts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Extension contracts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../package/manifest-and-capabilities/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Manifest and capabilities
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../package/versioning-and-compat/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Versioning and compatibility
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../package/publishing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Publishing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../package/cloud-extensibility/" class="md-nav__link">
         
   
   
@@ -3807,7 +3947,7 @@ deployment work. <strong>Owned here for visibility:</strong> a Prometheus alert 
 partition's upper bound arrives (P4.2), a check in the upgrade runbook with the
 <code>CREATE TABLE … PARTITION OF …</code> one-liner (P2.3), and a restore caveat (P3.3).</p>
 <h2 id="24-a-documented-ci-gate-that-does-not-exist-referred">24. A documented CI gate that does not exist — <strong>referred</strong><a class="headerlink" href="#24-a-documented-ci-gate-that-does-not-exist-referred" title="Permanent link">&para;</a></h2>
-<p><code>docs/building-a-package.md:18</code> states that <code>examples/packages/support-triage-suite/journey.sh</code> "is
+<p><code>docs/building-a-package.md:18</code> stated that <code>examples/packages/support-triage-suite/journey.sh</code> "is
 wired as release-blocking CI". It is referenced in no workflow; the only <code>journey</code> Make target runs
 a different suite (<code>@tamtree/e2e</code>). The script is a useful local journey — it is simply not a gate,
 and describing it as one means nobody notices it is not running. It also still aborts at step 9a on
@@ -3815,6 +3955,10 @@ a fixture-auth defect.</p>
 <p><strong>Disposition: referred</strong> — a one-line docs correction, plus a decision about whether the journey
 <em>should</em> be a CI gate. Recorded here because this review inherited the false claim into its own
 gate list before catching it.</p>
+<p><strong>Docs half corrected 2026-08-02.</strong> The page is now
+<a href="../../package/packages/">The package journey</a>, and it states plainly that the script is not a gate
+and that nothing will run it for you. The <code>examples/</code> README carried the same claim and was
+corrected with it. The open half is the decision about whether the journey <em>should</em> gate a release.</p>
 <h2 id="25-the-production-image-did-not-build-fixed">25. The production image did not build — <strong>fixed</strong><a class="headerlink" href="#25-the-production-image-did-not-build-fixed" title="Permanent link">&para;</a></h2>
 <p>Found by trying to build it. <code>docker compose build</code> failed at
 <code>uv sync --frozen --no-dev --no-editable</code>:</p>

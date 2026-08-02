@@ -1300,14 +1300,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../building-a-package/" class="md-nav__link">
+      <a href="../package/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Building a package (end to end)
+    Overview
   
 
     
@@ -1328,14 +1328,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../building-a-plugin/" class="md-nav__link">
+      <a href="../package/templates/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Building a plugin (both tiers)
+    Template packages
   
 
     
@@ -1356,14 +1356,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../plugin-developer-guide/" class="md-nav__link">
+      <a href="../package/packages/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    How to build a plugin
+    The package journey
   
 
     
@@ -1384,14 +1384,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../plugins/" class="md-nav__link">
+      <a href="../package/declarative-extensions/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Plugins
+    Declarative extensions (YAML)
   
 
     
@@ -1412,7 +1412,147 @@
   
   
     <li class="md-nav__item">
-      <a href="../cloud-extensibility/" class="md-nav__link">
+      <a href="../package/plugins/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Code plugins (Python)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../package/extension-contracts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Extension contracts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../package/manifest-and-capabilities/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Manifest and capabilities
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../package/versioning-and-compat/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Versioning and compatibility
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../package/publishing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Publishing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../package/cloud-extensibility/" class="md-nav__link">
         
   
   
@@ -5652,7 +5792,7 @@ visual editor → <code>{{ }}</code> expressions → code nodes (sandboxed Pytho
 </ul>
 <h4 id="71g-plugins-supply-chain">7.1.G Plugins &amp; supply chain<a class="headerlink" href="#71g-plugins-supply-chain" title="Permanent link">&para;</a></h4>
 <ul>
-<li><strong>SEC-G1 — Honest plugin trust model + boot allowlist.</strong> In-process Python plugins cannot be sandboxed — the §17.8 capability manifest is a <em>declaration</em>, enforceable only at install/boot time, and the doc says so plainly. Real controls: plugins load <strong>only</strong> from packages installed in the image/venv at boot (no runtime install/upload API in v1); optional <code>TAMTREE_PLUGINS_ALLOWED</code> (comma-separated names) — when set, the registry refuses anything not listed; the boot-time plugin inventory (name, version, manifest hash) is written to the audit log. <strong>Cloud corollary (R1):</strong> because in-process plugins can't be sandboxed, they are a <strong>self-host / verified-image (R7)</strong> mechanism only — <em>tenant-authored code never executes in-process in a shared service</em>. What runs where per customization-ladder rung, and the official Cloud custom-code surfaces (code nodes, tenant-hosted MCP servers, and later <code>ToolRuntime</code>-managed tools / per-tenant pools), are set out in <a href="../cloud-extensibility/">Cloud extensibility: what runs where</a>.
+<li><strong>SEC-G1 — Honest plugin trust model + boot allowlist.</strong> In-process Python plugins cannot be sandboxed — the §17.8 capability manifest is a <em>declaration</em>, enforceable only at install/boot time, and the doc says so plainly. Real controls: plugins load <strong>only</strong> from packages installed in the image/venv at boot (no runtime install/upload API in v1); optional <code>TAMTREE_PLUGINS_ALLOWED</code> (comma-separated names) — when set, the registry refuses anything not listed; the boot-time plugin inventory (name, version, manifest hash) is written to the audit log. <strong>Cloud corollary (R1):</strong> because in-process plugins can't be sandboxed, they are a <strong>self-host / verified-image (R7)</strong> mechanism only — <em>tenant-authored code never executes in-process in a shared service</em>. What runs where per customization-ladder rung, and the official Cloud custom-code surfaces (code nodes, tenant-hosted MCP servers, and later <code>ToolRuntime</code>-managed tools / per-tenant pools), are set out in <a href="../package/cloud-extensibility/">Cloud extensibility: what runs where</a>.
   <em>Accept:</em> unexpected plugin with allowlist set → refused at boot with a clear error; plugin inventory appears in <code>audit_log</code> after boot.</li>
 <li><strong>SEC-G2 — CI security gates</strong> (extends WS8 CI): <code>gitleaks</code> (secret scan, fails on hit), <code>bandit</code> + <code>semgrep</code> with a curated ruleset (fail on high), <code>pip-audit</code> + <code>pnpm audit</code> (fail on high/critical <strong>with a known fix</strong>), SBOM via <code>syft</code> attached to every release artifact. Image signing (cosign) explicitly deferred to v1.1.
   <em>Accept:</em> each gate demonstrably fails on an injected violation in a scratch branch (same pattern as P0.8's license-audit acceptance).</li>
@@ -6663,7 +6803,7 @@ GET  /api/flows/{id}/export           flow + dependency closure → template pac
 <h4 id="two-authoring-tiers">Two authoring tiers<a class="headerlink" href="#two-authoring-tiers" title="Permanent link">&para;</a></h4>
 <p>An extension is always an <strong><code>ExtensionManifest</code> plus an implementation</strong>. The tiers differ only in what "implementation" means:</p>
 <ul>
-<li><strong>Declarative tier</strong> — the implementation is a <strong>spec interpreted by a generic core runtime</strong>. It ships as YAML inside a template package (§17.9), so it installs at runtime through the existing template-import pipeline: no pip, no wheel, no boot restart. Because nothing tenant-authored executes, <strong>this is the one extension path that works on Tamtree Cloud</strong> (<code>cloud-extensibility.md</code>), and it inherits the trust machinery templates already have — secret scan, draft install, promotion gate.</li>
+<li><strong>Declarative tier</strong> — the implementation is a <strong>spec interpreted by a generic core runtime</strong>. It ships as YAML inside a template package (§17.9), so it installs at runtime through the existing template-import pipeline: no pip, no wheel, no boot restart. Because nothing tenant-authored executes, <strong>this is the one extension path that works on Tamtree Cloud</strong> (<code>package/cloud-extensibility.md</code>), and it inherits the trust machinery templates already have — secret scan, draft install, promotion gate.</li>
 <li><strong>Code tier</strong> — the implementation is a <strong>Python class behind an SDK Protocol</strong>, discovered via entry points at boot and run in-process. SEC-G1 applies unchanged: self-host / R7-verified-image only. The rest of this section specifies this tier.</li>
 </ul>
 <p>Both tiers share the same manifest, the same inventory endpoint, the same config form and the same resolution point. Consequently <strong>a family can gain the declarative tier later without disturbing its code tier</strong> — what the platform consumes is the manifest, not the implementation shape.</p>

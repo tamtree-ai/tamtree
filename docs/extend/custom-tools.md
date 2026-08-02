@@ -85,7 +85,7 @@ annotation rule, and per-tool "run without asking".
 
 For a tool that ships inside a package, declare it as a `requires.mcp` **slot**
 rather than embedding an endpoint: the person installing binds the slot to their
-own server. See [Building a package](../building-a-package.md).
+own server. See [Template packages](../package/templates.md).
 
 ## In-process tools
 
@@ -97,10 +97,10 @@ much — scaffold a code-tier plugin instead:
 tamtree new plugin acme-tools --family tools
 ```
 
-This is an [extension package](../building-a-plugin.md): a manifest, an entry
+This is a [code plugin](../package/plugins.md): a manifest, an entry
 point, and contract tests you run with `tamtree plugin test`. It is installed by
 an operator into the image, not by a user into a workspace, which is exactly why
-it is self-host-only — see [Cloud extensibility](../cloud-extensibility.md).
+it is self-host-only — see [Cloud extensibility](../package/cloud-extensibility.md).
 
 ## Gotchas
 

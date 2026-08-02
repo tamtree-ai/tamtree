@@ -6,7 +6,7 @@
 #
 # Declare the desired state with `POST /api/admin/plugin-set` (owner-only),
 # then re-export, rebuild the image, and roll the deployments —
-# `make plugins-recycle` on Compose. See docs/plugins.md and
+# `make plugins-recycle` on Compose. See docs/package/publishing.md and
 # docs/self-hosting.md ("Updating plugins without downtime").
 #
 # Being installed is necessary but not sufficient: every plugin must also

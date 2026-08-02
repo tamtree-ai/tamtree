@@ -25,11 +25,12 @@ first workflow from a description.
 
 - **Package and distribute**
 
-    Ship something other people install. Start with
-    [Building a package](building-a-package.md), then the two extension tiers in
-    [Building a plugin](building-a-plugin.md) and the
-    [plugin developer guide](plugin-developer-guide.md). What runs where on a
-    hosted instance is in [Cloud extensibility](cloud-extensibility.md).
+    Ship something other people install. [Packaging and
+    distribution](package/index.md) starts with the decision tree — template
+    package, [declarative extension](package/declarative-extensions.md) or
+    [code plugin](package/plugins.md) — and each page from there owns exactly
+    one subject. What runs where on a hosted instance is in
+    [Cloud extensibility](package/cloud-extensibility.md).
 
 - **Work on Tamtree itself**
 

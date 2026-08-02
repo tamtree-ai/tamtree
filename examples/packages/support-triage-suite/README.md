@@ -13,15 +13,15 @@ end, with **zero external credentials** so it runs anywhere (including CI).
 | `fixture-api/` | The ticket API that source reads | Keeps the example hermetic (no credentials) |
 
 `journey.sh` runs the full clone → install → compile → validate → push → test →
-eval → package → install flow headlessly against a dev-loop instance and is
-wired as release-blocking CI. See `docs/building-a-package.md` for the narrated
-walkthrough.
+eval → package → install flow headlessly against a dev-loop instance. It is a
+local journey, **not** a CI gate — no workflow references it. See
+`docs/package/packages.md` for the narrated walkthrough.
 
 Step 9 puts the **two extension tiers side by side**, which is the clearest thing
 this package demonstrates: `plugin/` is code and is not usable until the instance
 restarts; `template/knowledge-sources/acme-tickets.yaml` is data and is usable the
 moment its package installs — no operator, no restart, and it works on Tamtree
-Cloud. `docs/building-a-plugin.md` walks both.
+Cloud. `docs/package/declarative-extensions.md` and `docs/package/plugins.md` walk them.
 
 Step 10 then shows that the restart the code tier needs **costs nothing**: it
 declares a plugin set, recycles the deployment into it, and asserts that a durable

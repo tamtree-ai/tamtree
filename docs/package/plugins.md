@@ -1,27 +1,19 @@
-# How to build a Tamtree plugin
+# Code plugins
 
-A step-by-step guide for developers who use Tamtree and want to add their own
-custom code to it — a new node, a company-specific guardrail, a connection to an
-internal system.
+*For: developers adding Python that runs inside the engine. · Assumes: you know
+Python, and nothing about how Tamtree is set up.*
 
 **You do not need to fork Tamtree, and you do not need a copy of its source
-code.** Your code lives in your own repository, on your own release schedule.
-Tamtree upgrades stay a one-line change.
-
-This guide assumes you know Python but nothing about how Tamtree is set up.
-Working through it takes about an hour.
-
----
-
-## What a plugin is
+code.** Your code lives in your own repository, on your own release schedule, and
+Tamtree upgrades stay a one-line change. Working through this page takes about an
+hour.
 
 A plugin is an ordinary Python package. You publish it as a wheel, install it
-next to Tamtree, and Tamtree finds it automatically when it starts up.
-
-You do not register it in a database, edit a config file, or add it to a list
-somewhere in Tamtree's code. The discovery happens through **Python entry
-points**, a standard packaging feature. You declare one line in your
-`pyproject.toml`, and Tamtree picks it up.
+next to Tamtree, and Tamtree finds it at startup. There is no database
+registration, no config file to edit, no list inside Tamtree's code to add
+yourself to — discovery happens through **Python entry points**, a standard
+packaging feature. You declare one line in your `pyproject.toml`, and Tamtree
+picks it up.
 
 ```
 Your repo                      Tamtree
@@ -33,9 +25,9 @@ acme-tamtree-ext/              starts up
     tamtree-plugin.toml        done
 ```
 
-### The eight things you can build
+## Pick a family first
 
-Pick one before you write any code — everything else follows from this choice.
+Everything else follows from this choice. The eight most common:
 
 | You want to… | Entry-point group | You implement |
 |---|---|---|
@@ -48,8 +40,8 @@ Pick one before you write any code — everything else follows from this choice.
 | Use a different vector database | `tamtree.vector_stores` | `VectorStoreAdapter` |
 | Send audit events to your SIEM | `tamtree.plugins` | `AuditSink` |
 
-Two more groups exist — `tamtree.tools` and `tamtree.memory_stores` — and one,
-`tamtree.model_providers`, is reserved and will be refused if you use it.
+All fifteen groups, their Protocols and their members are in
+[Extension contracts](extension-contracts.md).
 
 !!! tip "Consider an MCP server instead"
 
@@ -57,16 +49,16 @@ Two more groups exist — `tamtree.tools` and `tamtree.memory_stores` — and on
     credentials and its own deployment, build an **MCP server** rather than a
     plugin. It runs as your own separate process, upgrades independently, and
     cannot be broken by a Tamtree change. Scaffold one with
-    `tamtree new tool --mcp <name>`.
+    `tamtree new tool <name> --mcp`.
 
     Choose a plugin when the code genuinely has to run *inside* the engine — a
     node type, a check on every model call, or a storage backend swap.
 
----
+    And if a spec can express it at all, [the declarative
+    tier](declarative-extensions.md) beats both: it installs at runtime and works
+    on Cloud.
 
 ## Before you start
-
-Install these on your machine:
 
 | Tool | Why | Check it works |
 |---|---|---|
@@ -85,75 +77,60 @@ You do **not** need: a Tamtree source checkout, a database, Temporal, or a
 running Tamtree instance. Steps 1–4 run entirely offline once the kit is
 installed.
 
----
+## Step 1 — Install the authoring kit
 
-## Step 1 — Create your project folder
-
-This is your own repository. Put it wherever you keep code.
-
-```sh
-mkdir -p ~/code/acme-tamtree-ext
-cd ~/code/acme-tamtree-ext
-git init
-```
-
-Throughout this guide, `acme` is your company and `acme-tamtree-ext` is your
-plugin. Rename freely — but keep a prefix that is unmistakably yours, because
-plugin and implementation names must be unique across everything installed.
-
----
-
-## Step 2 — Install the authoring kit
-
-The kit is called `tamtree-plugin-sdk`. It contains everything you need to write
-and test a plugin: the interfaces you implement, the manifest format, and a test
-suite that checks your work.
-
-Create a virtual environment and install it:
+The kit is `tamtree-plugin-sdk`. It contains the interfaces you implement, the
+manifest format, and a conformance suite that checks your work.
 
 ```sh
+mkdir -p ~/code/acme-tamtree-ext && cd ~/code/acme-tamtree-ext && git init
 uv venv
 uv pip install 'tamtree-plugin-sdk[testing] @ git+https://github.com/tamtree/tamtree@main#subdirectory=packages/plugin-sdk'
 ```
+
+Throughout, `acme` is your company and `acme-tamtree-ext` is your plugin. Rename
+freely — but keep a prefix that is unmistakably yours, because plugin and
+implementation names must be unique across everything installed.
 
 !!! warning "Why the git URL?"
 
     Tamtree releases publish a **Docker image and a Helm chart**, not Python
     wheels — so `pip install tamtree-plugin-sdk` from PyPI does not work yet.
     The git URL above is the current way to get the kit. When wheels are
-    published, drop the `@ git+…` part; nothing else in this guide changes.
+    published, drop the `@ git+…` part; nothing else here changes.
 
     Pin `@main` to the **version tag matching the Tamtree you run** as soon as
     tagged releases exist (for example `@v1.4.0`), so you build against the same
     contracts your server has.
 
-This installs about 16 packages, roughly 13 MB — pydantic, httpx, pytest, and
-their dependencies. It does **not** install the Tamtree engine, server,
-database drivers, or Temporal. `tamtree-sdk` comes along automatically.
-
-Check it worked:
+This installs about 16 packages, roughly 13 MB — pydantic, httpx, pytest and
+their dependencies. It does **not** install the Tamtree engine, server, database
+drivers or Temporal. `tamtree-sdk` comes along automatically.
 
 ```sh
 uv run python -c "import tamtree_plugin_sdk as k; print(k.CONTRACTS_VERSION)"
 ```
 
-You should see a version number like `1.4.0`. Write it down — Step 3 uses it.
+You should see a version number like `1.15.0`. Step 2 uses it — or rather,
+[deliberately does not](versioning-and-compat.md#how-the-range-is-read).
 
----
+## Step 2 — Scaffold, or write the three files
 
-## Step 3 — Create the three files
-
-A plugin is three files. This example builds a guardrail that blocks any text
-containing an internal marker; adapt the shape to whichever group you chose.
-
-### 3a. The folder layout
+If you have a Tamtree install to hand, let it render the whole distribution:
 
 ```sh
-mkdir -p acme_tamtree_ext tests
-touch acme_tamtree_ext/__init__.py
+tamtree new plugin acme-tamtree-ext --family guardrails
 ```
 
-You should end up with exactly this:
+It writes `pyproject.toml` with the entry point, a `tamtree-plugin.toml` with
+minimal permissions, a stub implementing the family's Protocol with a declared
+`ExtensionManifest`, and a contract-test subclass. The [two traps that pass boot
+and fail at use](extension-contracts.md#two-mistakes-that-pass-boot-and-fail-at-use)
+are already avoided in the stub. Asking for a family that does not accept the
+code tier is refused with the capability matrix's reason.
+
+Otherwise it is three files. This example builds a guardrail that blocks any text
+containing an internal marker; adapt the shape to whichever family you chose.
 
 ```
 acme-tamtree-ext/
@@ -173,7 +150,7 @@ acme-tamtree-ext/
     reads it as a package resource. Put it in the wrong place and your plugin is
     refused at startup with a manifest error.
 
-### 3b. `acme_tamtree_ext/__init__.py`
+**`acme_tamtree_ext/__init__.py`**
 
 ```python
 from tamtree_plugin_sdk import DetectorVerdict, GuardrailContext, GuardrailDetector
@@ -195,14 +172,15 @@ DETECTORS = [AcmeSecretsDetector()]
 Three things to notice:
 
 - **You import from `tamtree_plugin_sdk`, never `tamtree_sdk`.** The kit
-  re-exports the identical objects, so your class passes Tamtree's checks.
-- **Nothing subclasses anything.** These are structural interfaces — you just
-  provide the right attributes and methods. That means a Tamtree refactor cannot
-  break your inheritance.
-- **`DETECTORS` is what you point the entry point at.** A list or a single
-  object both work.
+  re-exports the identical objects, so your class passes the registry's
+  boot-time `isinstance` checks — one dependency, no source checkout.
+- **Nothing subclasses anything.** These are structural Protocols; you provide
+  the right attributes and methods. A Tamtree refactor cannot break your
+  inheritance because there is none.
+- **`DETECTORS` is what you point the entry point at.** A list or a single object
+  both work.
 
-### 3c. `acme_tamtree_ext/tamtree-plugin.toml`
+**`acme_tamtree_ext/tamtree-plugin.toml`**
 
 ```toml
 [plugin]
@@ -220,66 +198,11 @@ permissions = []
 "tamtree.guardrails" = "acme_tamtree_ext:DETECTORS"
 ```
 
-Field by field:
+Every field, what declaring each one costs you, and every refusal it can produce:
+[Manifest and capabilities](manifest-and-capabilities.md). The one to get right
+now is `sdk = "^1.0"` — **pin low**, always.
 
-- **`kinds`** must name every family you register into, or you are refused at
-  startup. One `kind` per group: `node`, `guardrail`, `eval_judge`,
-  `credential_provider`, and so on.
-- **`permissions`** declares what your code needs: `network`, `secrets`, or
-  `filesystem`. Declare only what you actually use — a credential provider that
-  omits `secrets` is refused.
-- **`settings`** declares the deployment config you read through
-  `host.setting()` — see [Deployment configuration](#deployment-configuration).
-- **`sdk`** is the important one, explained next.
-
-### Deployment configuration
-
-Three homes, and telling them apart is most of the work:
-
-| What | Where it lives | Who sets it | Example |
-|---|---|---|---|
-| **Params** | the extension's `ExtensionManifest` | the workspace, in the studio | which project to sync |
-| **Credentials** | the credential system, encrypted | the workspace, once, bound per use | the API key |
-| **Declared settings** | `[capabilities] settings`, read from the environment | the **operator**, per deployment | your service's internal URL |
-
-A declared setting is config an *operator* sets when they deploy your plugin and
-which no tenant should have to know about. Declare the key and read it back:
-
-```toml
-[capabilities]
-settings = ["TAMTREE_PLUGIN_ACME_TAMTREE_EXT_ENDPOINT"]
-```
-
-```python
-endpoint = host.setting("TAMTREE_PLUGIN_ACME_TAMTREE_EXT_ENDPOINT") or "https://api.acme.example"
-```
-
-Declaring is what puts the key on the allowlist — an undeclared key reads as
-`None` however faithfully the operator exported it, and the declared list is
-written into the boot inventory (by name, never value) so an instance's record
-says what configures it. Three rules the manifest enforces:
-
-- **Namespace.** Every key starts with `TAMTREE_PLUGIN_<YOUR_NAME_UPPERCASED>_`
-  (non-alphanumerics become `_`). This is what stops you claiming a core key or
-  colliding with another plugin.
-- **Never secret-shaped.** A key containing `KEY`, `SECRET`, `TOKEN`,
-  `PASSWORD` or `DSN` is refused. Environment variables are readable from the
-  process, unencrypted at rest, and never decrypt-audited — a secret belongs in
-  the credential system, so declare a credential type and require it on your
-  extension's manifest instead.
-- **One owner.** Two plugins declaring one key is refused at boot naming both,
-  rather than one silently winning the other's configuration.
-
-!!! tip "Pin the contract version LOW"
-
-    `^1.0` means "any 1.x version, 1.0 or above". A server running contracts
-    1.4 accepts it, and so will 1.5, 1.9, and every future 1.x. **You upgrade
-    Tamtree without touching your plugin.**
-
-    Pin `^1.4` instead and you lock yourself out of any server running 1.3 for
-    no benefit. Always pin the lowest version whose features you actually use.
-
-### 3d. `pyproject.toml`
+**`pyproject.toml`**
 
 ```toml
 [project]
@@ -305,21 +228,60 @@ packages = ["acme_tamtree_ext"]
 asyncio_mode = "auto"
 ```
 
-Two rules:
+Two rules. The `[project.entry-points."…"]` group here and the `[entry_points]`
+block in the manifest must **agree** — the manifest is what gets validated, the
+pyproject is what gets discovered. And leave **`tamtree-plugin-sdk` unpinned** in
+`dependencies`: it is not on PyPI yet, so a constraint like `>=1.0` fails to
+resolve.
 
-- The `[project.entry-points."…"]` group here and the `[entry_points]` block in
-  the manifest must **agree**. The manifest is what gets validated; the
-  pyproject is what gets discovered.
-- **Leave `tamtree-plugin-sdk` unpinned** in `dependencies`. It is not on PyPI
-  yet, so a version constraint like `>=1.0` will fail to resolve. Unpinned, it
-  is satisfied by whatever is already installed.
+## Step 3 — Reach the platform through `registry.host`
 
----
+Anything beyond pure computation — a credential, an HTTP client, the object
+store, the usage ledger — comes from `registry.host`. This is the change that
+makes an extension useful without living inside `packages/server`.
+
+The shipped [Qdrant adapter](https://github.com/tamtree/tamtree/tree/main/plugins/tamtree-vectorstore-qdrant)
+is the real worked example. It was moved out of `packages/server` specifically to
+prove these contracts are sufficient — the existing conformance suite runs
+against it with no assertion changed:
+
+```python
+def register(registry: PluginRegistry) -> None:
+    host = registry.host
+    if host is None:                       # ephemeral registry: seed, template, local run
+        return
+    url = host.setting("TAMTREE_QDRANT_URL")
+    if not url:                            # not configured — the default, not an error
+        return
+    try:
+        import qdrant_client                # noqa: F401
+    except ImportError:                     # installed some other way, without the extra
+        return
+    registry.register(
+        GROUP_VECTOR_STORES, "qdrant",
+        QdrantAdapter(url, host.setting("TAMTREE_QDRANT_API_KEY") or None),
+        plugin="tamtree-vectorstore-qdrant",
+    )
+```
+
+**Three quiet returns, and each is load-bearing.** `tamtree seed`, template
+validation and local `tamtree run` build registries with no service behind them —
+raising there breaks commands that never touch a vector store. An unset setting is
+the normal case for most installs. And an `ImportError` at boot is a worse failure
+than an absent adapter.
+
+Note also that this registration is *conditional*, which is why it goes through a
+`register(registry)` callable in `tamtree.plugins` rather than an entry point
+naming an instance — and why the manifest declares `kinds = ["vector_store",
+"plugin"]`.
+
+The full host services table, and which permission each call needs:
+[Extension contracts](extension-contracts.md#reach-host-resources-with-registryhost).
 
 ## Step 4 — Test it, with no Tamtree running
 
 Tamtree ships a conformance suite for every interface. Subclass the one matching
-your group, tell it how to build your object, and pytest does the rest.
+your family, tell it how to build your object, and pytest does the rest.
 
 `tests/test_contract.py`:
 
@@ -348,8 +310,6 @@ async def test_blocks_internal_marker():
     assert verdict.action == "block"
 ```
 
-Run everything:
-
 ```sh
 uv pip install -e '.[testing]'
 uv run pytest tests -v
@@ -359,24 +319,37 @@ uv run pytest tests -v
 it takes about two seconds. Wrong manifest, missing method, bad parameter
 handling: all of it surfaces at this step.
 
-If you also have a full Tamtree install available, `tamtree plugin test .`
-does the same thing plus manifest validation and process isolation. It is not
-required — the CLI lives in the Tamtree server package, not in the authoring
-kit.
+This is also the step that catches what the boot check cannot. The boot-time
+`isinstance` verifies member **presence** only; a method with the wrong signature
+passes boot and fails at use. The contract subclass, plus mypy over it, is what
+verifies shape.
+
+If you also have a full Tamtree install available, `tamtree plugin test .` does
+the same thing plus manifest validation and process isolation. A bad or missing
+manifest exits non-zero before any test runs. It is not required — the CLI lives
+in the Tamtree server package, not in the authoring kit.
 
 For custom **nodes**, the kit also gives you `NodeTestKit`, which replays
 recorded HTTP request/response pairs so you can test a connector with no network
 and no credentials.
 
----
+!!! note "Writing a store adapter? Prove the isolation."
 
-## Step 5 — See it running in the Tamtree studio
+    Postgres row-level security does not reach an external service. Qdrant
+    carries tenant isolation in the collection namespace instead: one collection
+    per `(workspace, kb)`, named `tt-{workspace_id}-{kb_id}`. A caller scoped to
+    workspace B who forges A's `kb_id` addresses a collection that was never
+    created — every read `[]`, every write a no-op.
+
+    Whatever mechanism you choose, the shared `test_vectorstore_conformance.py`
+    will ask you to prove it — it is parametrized over pgvector and Qdrant with
+    no store-specific assertions, including `test_tenant_leakage_impossible`.
+
+## Step 5 — See it running in the studio
 
 Now you need a real Tamtree. Two ways; **Option A needs no source code**.
 
 ### The plugins folder (both options use this)
-
-Tamtree can load plugins from a folder at startup. Create it:
 
 ```sh
 mkdir -p ~/tamtree-plugins
@@ -384,9 +357,7 @@ ln -s ~/code/acme-tamtree-ext ~/tamtree-plugins/acme-tamtree-ext
 ```
 
 This folder is **just a folder**. Not a repo, not a package, no config file. Its
-only job is to hold one entry per plugin.
-
-The rules, exactly:
+only job is to hold one entry per plugin. The rules, exactly:
 
 - Tamtree looks at the **immediate subdirectories only** — one level deep. A
   plugin nested two levels down is invisible.
@@ -396,8 +367,13 @@ The rules, exactly:
 - Anything else — loose files, folders without a `pyproject.toml` — is **skipped
   silently**, with no warning.
 
-To turn a plugin off, delete the symlink. To turn it on, recreate it. You never
-edit a file to change what's loaded.
+To turn a plugin off, delete the symlink. You never edit a file to change what is
+loaded.
+
+`TAMTREE_DEV_PLUGINS_DIR` is a **development-only** feature: a production boot
+with it set **refuses to start**, and discovery is still gated by the
+`TAMTREE_PLUGINS_ALLOWED` allowlist (SEC-G1). The dev path must not be a way
+around the allowlist.
 
 ### Option A — Docker, no source checkout
 
@@ -415,22 +391,17 @@ USER tamtree
 
 ```sh
 docker build -f Dockerfile.dev -t tamtree:dev .
-```
-
-Build this **once**. From then on, run it with your plugins folder mounted:
-
-```sh
 docker run --rm -p 8000:8000 \
   -v ~/tamtree-plugins:/plugins \
   -e TAMTREE_DEV_PLUGINS_DIR=/plugins \
   tamtree:dev api
 ```
 
-Each code change now costs a container **restart**, not a rebuild. Rebuild only
-when you move to a new Tamtree version.
+Build the image **once**. From then on each code change costs a container
+**restart**, not a rebuild. Rebuild only when you move to a new Tamtree version.
 
-You will also need Postgres, Redis, and Temporal running — see the
-[Quickstart](quickstart.md) for the Compose setup that provides them.
+You will also need Postgres, Redis and Temporal running — see the
+[Quickstart](../quickstart.md) for the Compose setup that provides them.
 
 ### Option B — Source checkout, faster loop
 
@@ -447,17 +418,15 @@ Then, in two terminals, **both from the Tamtree folder**:
 
 ```sh
 # terminal 1 — API + studio
-cd ~/code/tamtree
 TAMTREE_DEV_PLUGINS_DIR=$HOME/tamtree-plugins make dev
 
 # terminal 2 — the worker
-cd ~/code/tamtree
 TAMTREE_DEV_PLUGINS_DIR=$HOME/tamtree-plugins make worker
 ```
 
-Restarts take a few seconds instead of twenty. Use this option when the
-container round-trip starts slowing you down, or when you want to step through
-engine code in a debugger (`tamtree worker --debug`).
+Restarts take a few seconds instead of twenty. Use this when the container
+round-trip starts slowing you down, or when you want to step through engine code
+in a debugger (`tamtree worker --debug`).
 
 !!! note "Run `make` from the Tamtree folder, not the plugins folder"
 
@@ -490,7 +459,7 @@ No line means nothing matched. Check the path and the one-level-deep rule before
 you suspect your code.
 
 You can also query the audit trail, which records every plugin loaded at every
-boot with its name, version, and a hash of its manifest:
+boot with its name, version and a hash of its manifest:
 
 ```sql
 select target_id, metadata from audit_log
@@ -505,105 +474,11 @@ folder — not your plugin folder. The worker has no auto-reload at all.
 **After every plugin edit, restart both processes.** Do not wait for a reload
 that will not come.
 
----
+## Step 6 — Ship it
 
-## Step 6 — Ship it to a real server
-
-For production you build **one image**: the official Tamtree image with your
-plugin installed on top. This file lives in *your* repo.
-
-`Dockerfile`:
-
-```dockerfile
-ARG TAMTREE_VERSION=0.1.0
-FROM ghcr.io/tamtree/tamtree:${TAMTREE_VERSION}
-
-USER root
-# The image's Python environment has no pip, so bring uv in to install.
-COPY --from=ghcr.io/astral-sh/uv:0.9.7 /uv /usr/local/bin/uv
-COPY . /src/acme-tamtree-ext
-RUN uv pip install --python /app/.venv/bin/python --no-cache /src/acme-tamtree-ext \
- && rm -rf /src /usr/local/bin/uv
-USER tamtree
-```
-
-Build it with a tag naming both halves:
-
-```sh
-docker build --build-arg TAMTREE_VERSION=0.1.0 \
-  -t registry.acme.internal/tamtree:0.1.0-acme.1 .
-```
-
-Deploy by pointing at your image instead of the official one:
-
-```yaml
-# values.yaml
-image:
-  repository: registry.acme.internal/tamtree
-  tag: "0.1.0-acme.1"
-```
-
-The image's entrypoint is inherited, so one image still serves every role
-(`api`, `worker`, `webhook`) exactly as the official one does.
-
-**This is the clean separation.** Tamtree's git history and yours never touch.
-Your version string says which Tamtree you built on and which build of your
-plugin it carries.
-
-### Locking down what can load
-
-In production, set `TAMTREE_PLUGINS_ALLOWED` to a comma-separated list of plugin
-names. Anything not listed is refused at startup before any of its code runs:
-
-```sh
-TAMTREE_PLUGINS_ALLOWED=acme-tamtree-ext
-```
-
-!!! warning "Helm has no passthrough for this yet"
-
-    The bundled Helm chart exposes no `extraEnv` field, so setting this variable
-    on Kubernetes currently needs a small chart addition or a kustomize patch on
-    the ConfigMap.
-
-Also note that `TAMTREE_DEV_PLUGINS_DIR` — the folder from Step 5 — is
-**refused outright in production**. A production server that has it set will not
-start. That is deliberate: the dev folder must never become a way around the
-allowlist.
-
----
-
-## Step 7 — Upgrading Tamtree later
-
-This is the payoff for keeping your code separate. Upgrading is three commands:
-
-```sh
-# 1. bump the base version
-docker build --build-arg TAMTREE_VERSION=0.2.0 \
-  -t registry.acme.internal/tamtree:0.2.0-acme.1 .
-
-# 2. re-run your tests against the new contracts
-uv run pytest tests
-
-# 3. deploy, and watch the startup log
-```
-
-You are protected in three ways:
-
-- **Version mismatches are caught at startup, not mid-run.** If your plugin was
-  built against contracts your server doesn't provide, it is refused with a
-  clear message. A run never fails halfway through because of a version skew.
-- **Interfaces only grow within a major version.** New optional fields and
-  methods are added; nothing is renamed or removed.
-- **Breaking changes get a grace period.** A replaced interface ships alongside
-  the old one for at least one minor release, with a deprecation warning, and
-  Tamtree accepts both during that window. You get a full release cycle to
-  migrate.
-
-**Set up a nightly CI job in your repo** that installs the kit from Tamtree's
-`main` branch and runs your tests. That turns any upstream change into a red
-build in your repo weeks before it could become a production problem.
-
----
+Building the production image, locking down what can load, publishing to PyPI,
+and rolling a new version out without dropping runs are all on
+[Publishing](publishing.md).
 
 ## Troubleshooting
 
@@ -621,19 +496,9 @@ build in your repo weeks before it could become a production problem.
 | `uv: command not found` at container startup | Official image has no installer | Use the `Dockerfile.dev` from Step 5 |
 | Server refuses to start in production | `TAMTREE_DEV_PLUGINS_DIR` is set | Unset it — it is development-only by design |
 | Two plugins, one silently missing | Name collision | Prefix your implementation names (`acme.*`) |
+| Registered fine, every lookup misses | Canonical-id family without `name` | Set `name = kind` / `name = MANIFEST.name` — see [contracts](extension-contracts.md#two-mistakes-that-pass-boot-and-fail-at-use) |
 
----
-
-## Reference
-
-### Environment variables
-
-| Variable | Where | What it does |
-|---|---|---|
-| `TAMTREE_DEV_PLUGINS_DIR` | development only | Folder of plugins to install at every startup. Refused in production. |
-| `TAMTREE_PLUGINS_ALLOWED` | any | Comma-separated allowlist. Unset means all installed plugins load. |
-
-### Rules to remember
+## Rules to remember
 
 1. The manifest goes **inside** your Python package folder.
 2. Pin the contract version **low** (`^1.0`).
@@ -645,13 +510,13 @@ build in your repo weeks before it could become a production problem.
    wrong extension point — an MCP server, a code node, or a different
    entry-point group is almost certainly the answer.
 
-### Where to go next
+## See also
 
-- [Plugins](plugins.md) — the concise reference version of this guide
-- [Authoring nodes & tools](extend/authoring-nodes.md) — details specific to nodes
-- [Building a package (end to end)](building-a-package.md) — a larger worked
-  example combining a node, an MCP tool, a workflow, and a template
-- [Cloud extensibility](cloud-extensibility.md) — what runs where on a shared
-  multi-tenant deployment
+- [Extension contracts](extension-contracts.md) — the Protocol for the family
+  you chose.
+- [Manifest and capabilities](manifest-and-capabilities.md) — every manifest
+  field and every refusal.
+- [Authoring nodes & tools](../extend/authoring-nodes.md) — details specific to
+  nodes.
 - `examples/plugins/tamtree-guardrail-example/` in the Tamtree repository — a
-  complete working plugin you can copy
+  complete working plugin you can copy.

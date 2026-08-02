@@ -11,28 +11,28 @@
       
       
       
-        <link rel="prev" href="../building-a-package/">
+        <link rel="prev" href="../packages/">
       
       
-        <link rel="next" href="../plugin-developer-guide/">
+        <link rel="next" href="../plugins/">
       
       
         
       
       
-      <link rel="icon" href="../assets/images/favicon.png">
+      <link rel="icon" href="../../assets/images/favicon.png">
       <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
     
     
       
-        <title>Building a plugin (both tiers) - Tamtree</title>
+        <title>Declarative extensions (YAML) - Tamtree</title>
       
     
     
-      <link rel="stylesheet" href="../assets/stylesheets/main.ec1eaa64.min.css">
+      <link rel="stylesheet" href="../../assets/stylesheets/main.ec1eaa64.min.css">
       
         
-        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
       
       
 
@@ -51,7 +51,7 @@
       
     
     
-    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -76,7 +76,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#building-a-plugin" class="md-skip">
+        <a href="#declarative-extensions" class="md-skip">
           Skip to content
         </a>
       
@@ -92,7 +92,7 @@
 
 <header class="md-header md-header--shadow" data-md-component="header">
   <nav class="md-header__inner md-grid" aria-label="Header">
-    <a href=".." title="Tamtree" class="md-header__button md-logo" aria-label="Tamtree" data-md-component="logo">
+    <a href="../.." title="Tamtree" class="md-header__button md-logo" aria-label="Tamtree" data-md-component="logo">
       
   
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
@@ -112,7 +112,7 @@
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              Building a plugin (both tiers)
+              Declarative extensions (YAML)
             
           </span>
         </div>
@@ -228,7 +228,7 @@
 
 <nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
   <label class="md-nav__title" for="__drawer">
-    <a href=".." title="Tamtree" class="md-nav__button md-logo" aria-label="Tamtree" data-md-component="logo">
+    <a href="../.." title="Tamtree" class="md-nav__button md-logo" aria-label="Tamtree" data-md-component="logo">
       
   
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
@@ -310,7 +310,7 @@
   
   
     <li class="md-nav__item">
-      <a href=".." class="md-nav__link">
+      <a href="../.." class="md-nav__link">
         
   
   
@@ -338,7 +338,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../quickstart/" class="md-nav__link">
+      <a href="../../quickstart/" class="md-nav__link">
         
   
   
@@ -425,7 +425,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../two-loops/" class="md-nav__link">
+      <a href="../../two-loops/" class="md-nav__link">
         
   
   
@@ -453,7 +453,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../agents/" class="md-nav__link">
+      <a href="../../agents/" class="md-nav__link">
         
   
   
@@ -481,7 +481,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../composition/" class="md-nav__link">
+      <a href="../../composition/" class="md-nav__link">
         
   
   
@@ -509,7 +509,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../shaping-data/" class="md-nav__link">
+      <a href="../../shaping-data/" class="md-nav__link">
         
   
   
@@ -537,7 +537,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../composer/" class="md-nav__link">
+      <a href="../../composer/" class="md-nav__link">
         
   
   
@@ -624,7 +624,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/" class="md-nav__link">
+      <a href="../../extend/" class="md-nav__link">
         
   
   
@@ -652,7 +652,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/api/" class="md-nav__link">
+      <a href="../../extend/api/" class="md-nav__link">
         
   
   
@@ -680,7 +680,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/client-sdks/" class="md-nav__link">
+      <a href="../../extend/client-sdks/" class="md-nav__link">
         
   
   
@@ -708,7 +708,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/cli/" class="md-nav__link">
+      <a href="../../extend/cli/" class="md-nav__link">
         
   
   
@@ -736,7 +736,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/config-as-code/" class="md-nav__link">
+      <a href="../../extend/config-as-code/" class="md-nav__link">
         
   
   
@@ -764,7 +764,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/expressions/" class="md-nav__link">
+      <a href="../../extend/expressions/" class="md-nav__link">
         
   
   
@@ -792,7 +792,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/authoring-nodes/" class="md-nav__link">
+      <a href="../../extend/authoring-nodes/" class="md-nav__link">
         
   
   
@@ -820,7 +820,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/custom-tools/" class="md-nav__link">
+      <a href="../../extend/custom-tools/" class="md-nav__link">
         
   
   
@@ -848,7 +848,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/code-first-crews/" class="md-nav__link">
+      <a href="../../extend/code-first-crews/" class="md-nav__link">
         
   
   
@@ -876,7 +876,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/testing/" class="md-nav__link">
+      <a href="../../extend/testing/" class="md-nav__link">
         
   
   
@@ -904,7 +904,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/mcp/" class="md-nav__link">
+      <a href="../../extend/mcp/" class="md-nav__link">
         
   
   
@@ -981,7 +981,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/triggers/" class="md-nav__link">
+      <a href="../../extend/triggers/" class="md-nav__link">
         
   
   
@@ -1009,7 +1009,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/triggers/polling/" class="md-nav__link">
+      <a href="../../extend/triggers/polling/" class="md-nav__link">
         
   
   
@@ -1037,7 +1037,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/triggers/webhook-responses/" class="md-nav__link">
+      <a href="../../extend/triggers/webhook-responses/" class="md-nav__link">
         
   
   
@@ -1073,7 +1073,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/approvals/" class="md-nav__link">
+      <a href="../../extend/approvals/" class="md-nav__link">
         
   
   
@@ -1101,7 +1101,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/observability/" class="md-nav__link">
+      <a href="../../extend/observability/" class="md-nav__link">
         
   
   
@@ -1129,7 +1129,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/widgets/" class="md-nav__link">
+      <a href="../../extend/widgets/" class="md-nav__link">
         
   
   
@@ -1157,7 +1157,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/workspaces-and-access/" class="md-nav__link">
+      <a href="../../extend/workspaces-and-access/" class="md-nav__link">
         
   
   
@@ -1185,7 +1185,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/end-users-and-privacy/" class="md-nav__link">
+      <a href="../../extend/end-users-and-privacy/" class="md-nav__link">
         
   
   
@@ -1213,7 +1213,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/insights-feedback-proposals/" class="md-nav__link">
+      <a href="../../extend/insights-feedback-proposals/" class="md-nav__link">
         
   
   
@@ -1302,14 +1302,70 @@
   
   
     <li class="md-nav__item">
-      <a href="../building-a-package/" class="md-nav__link">
+      <a href="../" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Building a package (end to end)
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../templates/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Template packages
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../packages/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The package journey
   
 
     
@@ -1346,7 +1402,7 @@
   <span class="md-ellipsis">
     
   
-    Building a plugin (both tiers)
+    Declarative extensions (YAML)
   
 
     
@@ -1364,7 +1420,7 @@
   <span class="md-ellipsis">
     
   
-    Building a plugin (both tiers)
+    Declarative extensions (YAML)
   
 
     
@@ -1390,10 +1446,154 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#which-tier" class="md-nav__link">
+  <a href="#the-spec" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Which tier
+        The spec
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The spec">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-operation-can-express" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What operation can express
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-is-checked-and-when" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is checked, and when
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#give-a-field-a-real-dropdown" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Give a field a real dropdown
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#see-a-response-before-you-ship-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        See a response before you ship it
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#react-to-the-vendor-a-polling-trigger" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        React to the vendor: a polling trigger
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="React to the vendor: a polling trigger">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-you-inherit-and-what-you-cannot-ask-for" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What you inherit, and what you cannot ask for
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#install-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Install it
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#changing-it-later" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changing it later
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#clashes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Clashes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#outgrowing-the-tier" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Outgrowing the tier
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#prior-art" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Prior art
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#see-also" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        See also
       
     </span>
   </a>
@@ -1416,14 +1616,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../plugin-developer-guide/" class="md-nav__link">
+      <a href="../plugins/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    How to build a plugin
+    Code plugins (Python)
   
 
     
@@ -1444,14 +1644,98 @@
   
   
     <li class="md-nav__item">
-      <a href="../plugins/" class="md-nav__link">
+      <a href="../extension-contracts/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Plugins
+    Extension contracts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manifest-and-capabilities/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Manifest and capabilities
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../versioning-and-compat/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Versioning and compatibility
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../publishing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Publishing
   
 
     
@@ -1559,7 +1843,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../contributing/" class="md-nav__link">
+      <a href="../../contributing/" class="md-nav__link">
         
   
   
@@ -1587,7 +1871,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../architecture/" class="md-nav__link">
+      <a href="../../architecture/" class="md-nav__link">
         
   
   
@@ -1674,7 +1958,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/node-types/" class="md-nav__link">
+      <a href="../../reference/node-types/" class="md-nav__link">
         
   
   
@@ -1702,7 +1986,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/expression-scope/" class="md-nav__link">
+      <a href="../../reference/expression-scope/" class="md-nav__link">
         
   
   
@@ -1730,7 +2014,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/run-events/" class="md-nav__link">
+      <a href="../../reference/run-events/" class="md-nav__link">
         
   
   
@@ -1758,7 +2042,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/schemas/" class="md-nav__link">
+      <a href="../../reference/schemas/" class="md-nav__link">
         
   
   
@@ -1786,7 +2070,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/env-vars/" class="md-nav__link">
+      <a href="../../reference/env-vars/" class="md-nav__link">
         
   
   
@@ -1814,7 +2098,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/cli/" class="md-nav__link">
+      <a href="../../reference/cli/" class="md-nav__link">
         
   
   
@@ -1901,7 +2185,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../self-hosting/" class="md-nav__link">
+      <a href="../../self-hosting/" class="md-nav__link">
         
   
   
@@ -1929,7 +2213,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/single-server/" class="md-nav__link">
+      <a href="../../ops/single-server/" class="md-nav__link">
         
   
   
@@ -1957,7 +2241,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/free-hosting/" class="md-nav__link">
+      <a href="../../ops/free-hosting/" class="md-nav__link">
         
   
   
@@ -1985,7 +2269,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/kubernetes/" class="md-nav__link">
+      <a href="../../ops/kubernetes/" class="md-nav__link">
         
   
   
@@ -2013,7 +2297,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/cloud-providers/" class="md-nav__link">
+      <a href="../../ops/cloud-providers/" class="md-nav__link">
         
   
   
@@ -2041,7 +2325,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/terraform/" class="md-nav__link">
+      <a href="../../ops/terraform/" class="md-nav__link">
         
   
   
@@ -2069,7 +2353,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/backup-restore/" class="md-nav__link">
+      <a href="../../ops/backup-restore/" class="md-nav__link">
         
   
   
@@ -2097,7 +2381,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/monitoring/" class="md-nav__link">
+      <a href="../../ops/monitoring/" class="md-nav__link">
         
   
   
@@ -2125,7 +2409,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/sizing/" class="md-nav__link">
+      <a href="../../ops/sizing/" class="md-nav__link">
         
   
   
@@ -2153,7 +2437,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/costs/" class="md-nav__link">
+      <a href="../../ops/costs/" class="md-nav__link">
         
   
   
@@ -2181,7 +2465,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/saas-reference/" class="md-nav__link">
+      <a href="../../ops/saas-reference/" class="md-nav__link">
         
   
   
@@ -2209,7 +2493,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/deployment-review/" class="md-nav__link">
+      <a href="../../ops/deployment-review/" class="md-nav__link">
         
   
   
@@ -2264,10 +2548,154 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#which-tier" class="md-nav__link">
+  <a href="#the-spec" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Which tier
+        The spec
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The spec">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-operation-can-express" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What operation can express
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-is-checked-and-when" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is checked, and when
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#give-a-field-a-real-dropdown" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Give a field a real dropdown
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#see-a-response-before-you-ship-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        See a response before you ship it
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#react-to-the-vendor-a-polling-trigger" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        React to the vendor: a polling trigger
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="React to the vendor: a polling trigger">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-you-inherit-and-what-you-cannot-ask-for" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What you inherit, and what you cannot ask for
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#install-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Install it
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#changing-it-later" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changing it later
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#clashes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Clashes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#outgrowing-the-tier" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Outgrowing the tier
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#prior-art" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Prior art
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#see-also" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        See also
       
     </span>
   </a>
@@ -2291,184 +2719,23 @@
 
 
 
-<h1 id="building-a-plugin">Building a plugin<a class="headerlink" href="#building-a-plugin" title="Permanent link">&para;</a></h1>
-<p><code>docs/building-a-package.md</code> covers <strong>template packages</strong> — flows, agents,
-policies, the things a workspace imports. This page covers <strong>extensions</strong>: new
-behaviour behind one of Tamtree's SDK contracts.</p>
-<p>There are two tiers, and choosing wrongly costs more than it looks like it
-should, so start here.</p>
-<h2 id="which-tier">Which tier<a class="headerlink" href="#which-tier" title="Permanent link">&para;</a></h2>
-<table>
-<thead>
-<tr>
-<th></th>
-<th>Declarative</th>
-<th>Code</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>You write</td>
-<td>YAML in a template package</td>
-<td>a Python class behind an SDK Protocol</td>
-</tr>
-<tr>
-<td>Installed by</td>
-<td>a workspace admin, at runtime</td>
-<td>an operator, into the image</td>
-</tr>
-<tr>
-<td>Restart</td>
-<td>no</td>
-<td>yes — discovery is boot-time</td>
-</tr>
-<tr>
-<td>Runs on Tamtree Cloud</td>
-<td>✅ it is data</td>
-<td>⛔ self-host / verified image (SEC-G1)</td>
-</tr>
-<tr>
-<td>Reach</td>
-<td>whatever the generic runtime expresses</td>
-<td>anything Python can do</td>
-</tr>
-</tbody>
-</table>
-<p><strong>Start declarative.</strong> If your extension is a REST endpoint, an auth shape, and a
-mapping from the response to records, a spec expresses it — and a spec installs
-anywhere, Cloud included, with nobody's help. Reach for the code tier when a spec
-genuinely cannot carry it: a vendor SDK, pagination the runtime does not model,
-an in-process model, index lifecycle management.</p>
-<p>Which families accept which tier is the capability matrix in
-<a href="../architecture/">§17.8</a>, and it is enforced rather than documented: <code>tamtree new
-extension --declarative --family vector_stores</code> refuses, and says why.</p>
-<hr />
-<h1 id="the-code-tier-walked-through">The code tier, walked through<a class="headerlink" href="#the-code-tier-walked-through" title="Permanent link">&para;</a></h1>
-<p>The worked example is the real one:
-<a href="https://github.com/tamtree/tamtree/tree/main/plugins/tamtree-vectorstore-qdrant"><code>plugins/tamtree-vectorstore-qdrant/</code></a>.
-It ships in the product, and it was moved out of <code>packages/server</code> specifically to
-prove these contracts are sufficient — the existing conformance suite runs against
-it with no assertion changed. Everything below is that plugin.</p>
-<h2 id="1-start-from-the-scaffold">1. Start from the scaffold<a class="headerlink" href="#1-start-from-the-scaffold" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code>tamtree<span class="w"> </span>new<span class="w"> </span>plugin<span class="w"> </span>acme-vectorstore<span class="w"> </span>--family<span class="w"> </span>vector_stores
-</code></pre></div>
-<p>It renders the whole distribution: <code>pyproject.toml</code> with the entry point, a
-<code>tamtree-plugin.toml</code> with minimal permissions, a stub implementing the family's
-Protocol with a declared <code>ExtensionManifest</code>, and a contract-test subclass. Two
-traps that pass boot and fail at use are already avoided in the stub; both are
-explained in <a href="../plugins/#the-interfaces">the interface reference</a>.</p>
-<h2 id="2-the-manifest-and-what-it-costs-you">2. The manifest, and what it costs you<a class="headerlink" href="#2-the-manifest-and-what-it-costs-you" title="Permanent link">&para;</a></h2>
-<p><code>tamtree-plugin.toml</code> lives <strong>inside the import package</strong>, not next to
-<code>pyproject.toml</code> — that is where <code>importlib.resources</code> finds it in an installed
-wheel. Qdrant's:</p>
-<div class="highlight"><pre><span></span><code><span class="k">[plugin]</span>
-<span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;tamtree-vectorstore-qdrant&quot;</span>
-<span class="n">version</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;0.1.0.dev0&quot;</span>
-<span class="n">kinds</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;vector_store&quot;</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;plugin&quot;</span><span class="p">]</span>
-
-<span class="k">[capabilities]</span>
-<span class="n">permissions</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;network&quot;</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;secrets&quot;</span><span class="p">]</span>
-
-<span class="k">[contracts]</span>
-<span class="n">sdk</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;^1.0&quot;</span>
-</code></pre></div>
-<p>Three things worth knowing, all of which refuse the boot when wrong:</p>
-<ul>
-<li><strong><code>kinds</code> must cover every group you register into.</strong> Qdrant declares two:
-  <code>vector_store</code> because that is what it is, and <code>plugin</code> because its
-  registration is <em>conditional</em> and therefore goes through a
-  <code>register(registry)</code> callable in <code>tamtree.plugins</code> rather than a family entry
-  point naming an instance.</li>
-<li><strong><code>permissions</code> are an install-time declaration, not a runtime jail.</strong> What
-  they buy is that the inventory and the marketplace listing tell the truth.
-  <code>database</code> is the exception that bites: <code>host.db()</code> refuses without it.</li>
-<li><strong>No <code>egress_allowlist</code> here, deliberately.</strong> An allowlist names hosts the
-  plugin may reach, and Qdrant's endpoint is whatever the operator configured —
-  there is no host to name at authoring time. A placeholder would look like a
-  control while permitting nothing real.</li>
-</ul>
-<h2 id="3-declare-an-extensionmanifest">3. Declare an <code>ExtensionManifest</code><a class="headerlink" href="#3-declare-an-extensionmanifest" title="Permanent link">&para;</a></h2>
-<p>The plugin manifest describes the <em>package</em>. An <code>ExtensionManifest</code> describes the
-<em>extension</em> — the fields a user fills in, the credential it needs, the copy the
-picker renders. Without one your extension appears in <code>/api/extensions</code> as a bare
-name with nowhere for its configuration to live.</p>
-<div class="highlight"><pre><span></span><code><span class="k">class</span><span class="w"> </span><span class="nc">QdrantAdapter</span><span class="p">(</span><span class="n">VectorStoreAdapterBase</span><span class="p">):</span>
-    <span class="n">name</span> <span class="o">=</span> <span class="s2">&quot;qdrant&quot;</span>
-    <span class="n">manifest</span><span class="p">:</span> <span class="n">ClassVar</span><span class="p">[</span><span class="n">ExtensionManifest</span><span class="p">]</span> <span class="o">=</span> <span class="n">ExtensionManifest</span><span class="p">(</span>
-        <span class="n">name</span><span class="o">=</span><span class="s2">&quot;qdrant&quot;</span><span class="p">,</span>                       <span class="c1"># must equal the registered name</span>
-        <span class="n">display_name</span><span class="o">=</span><span class="s2">&quot;Qdrant&quot;</span><span class="p">,</span>
-        <span class="n">group_label</span><span class="o">=</span><span class="s2">&quot;Bring your own&quot;</span><span class="p">,</span>
-        <span class="n">badges</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;local hybrid (RRF)&quot;</span><span class="p">,</span> <span class="s2">&quot;filter-grade keyword&quot;</span><span class="p">],</span>
-        <span class="n">params</span><span class="o">=</span><span class="p">[</span><span class="n">ParamField</span><span class="p">(</span><span class="n">name</span><span class="o">=</span><span class="s2">&quot;url&quot;</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">&quot;Endpoint&quot;</span><span class="p">,</span> <span class="nb">type</span><span class="o">=</span><span class="s2">&quot;string&quot;</span><span class="p">,</span> <span class="n">required</span><span class="o">=</span><span class="kc">True</span><span class="p">)],</span>
-    <span class="p">)</span>
-</code></pre></div>
-<p>Note the badges. Qdrant's keyword path is filter-grade, not BM25, and hybrid is
-fused in-process rather than natively — a user choosing a store deserves to know
-that before they index a corpus into it. A manifest that flatters the extension is
-worse than none.</p>
-<p>It is a plain class attribute, read reflectively, and <strong>not</strong> a member of the
-family Protocol: <code>runtime_checkable</code> would make it mandatory and refuse every
-implementation written before manifests existed.</p>
-<h2 id="4-reach-the-platform-through-registryhost">4. Reach the platform through <code>registry.host</code><a class="headerlink" href="#4-reach-the-platform-through-registryhost" title="Permanent link">&para;</a></h2>
-<p>This is the change that makes extraction possible at all. Before it, an adapter
-needed configuration handed to it by boot code, which meant living inside
-<code>packages/server</code>. Now it asks:</p>
-<div class="highlight"><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">register</span><span class="p">(</span><span class="n">registry</span><span class="p">:</span> <span class="n">PluginRegistry</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
-    <span class="n">host</span> <span class="o">=</span> <span class="n">registry</span><span class="o">.</span><span class="n">host</span>
-    <span class="k">if</span> <span class="n">host</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>                       <span class="c1"># ephemeral registry: seed, template, local run</span>
-        <span class="k">return</span>
-    <span class="n">url</span> <span class="o">=</span> <span class="n">host</span><span class="o">.</span><span class="n">setting</span><span class="p">(</span><span class="s2">&quot;TAMTREE_QDRANT_URL&quot;</span><span class="p">)</span>
-    <span class="k">if</span> <span class="ow">not</span> <span class="n">url</span><span class="p">:</span>                            <span class="c1"># not configured — the default, not an error</span>
-        <span class="k">return</span>
-    <span class="k">try</span><span class="p">:</span>
-        <span class="kn">import</span><span class="w"> </span><span class="nn">qdrant_client</span>                <span class="c1"># noqa: F401</span>
-    <span class="k">except</span> <span class="ne">ImportError</span><span class="p">:</span>                     <span class="c1"># installed some other way, without the extra</span>
-        <span class="k">return</span>
-    <span class="n">registry</span><span class="o">.</span><span class="n">register</span><span class="p">(</span>
-        <span class="n">GROUP_VECTOR_STORES</span><span class="p">,</span> <span class="s2">&quot;qdrant&quot;</span><span class="p">,</span>
-        <span class="n">QdrantAdapter</span><span class="p">(</span><span class="n">url</span><span class="p">,</span> <span class="n">host</span><span class="o">.</span><span class="n">setting</span><span class="p">(</span><span class="s2">&quot;TAMTREE_QDRANT_API_KEY&quot;</span><span class="p">)</span> <span class="ow">or</span> <span class="kc">None</span><span class="p">),</span>
-        <span class="n">plugin</span><span class="o">=</span><span class="s2">&quot;tamtree-vectorstore-qdrant&quot;</span><span class="p">,</span>
-    <span class="p">)</span>
-</code></pre></div>
-<p><strong>Three quiet returns, and each is load-bearing.</strong> <code>tamtree seed</code>, template
-validation and local <code>tamtree run</code> build registries with no service behind them —
-raising there breaks commands that never touch a vector store. An unset URL is the
-normal case for most installs. And an <code>ImportError</code> at boot is a worse failure
-than an absent adapter.</p>
-<p><code>host.setting()</code> reads an <strong>allowlist</strong>; anything else returns <code>None</code> rather than
-raising. See <a href="../plugins/#reach-host-resources-with-registryhost">the host services table</a>.</p>
-<h2 id="5-test-it-against-the-contract">5. Test it against the contract<a class="headerlink" href="#5-test-it-against-the-contract" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code>tamtree<span class="w"> </span>plugin<span class="w"> </span><span class="nb">test</span><span class="w"> </span>.
-</code></pre></div>
-<p>The boot-time <code>isinstance</code> check verifies member <strong>presence</strong> only — a method with
-the wrong signature passes boot and fails at use. The contract-test subclass, plus
-mypy over it, is what verifies shape. Qdrant's real acceptance is the shared
-<code>test_vectorstore_conformance.py</code>, parametrized over pgvector and Qdrant with no
-store-specific assertions, including <code>test_tenant_leakage_impossible</code>.</p>
-<p>Tenant isolation is worth dwelling on if you are writing a store adapter. Postgres
-RLS does not reach an external service, so Qdrant carries isolation in the
-collection namespace: one collection per <code>(workspace, kb)</code>, named
-<code>tt-{workspace_id}-{kb_id}</code>. A caller scoped to workspace B who forges A's <code>kb_id</code>
-addresses a collection that was never created — every read <code>[]</code>, every write a
-no-op. Whatever mechanism you choose, the conformance suite will ask you to prove
-it.</p>
-<h2 id="6-publish-it-as-an-extra">6. Publish it as an extra<a class="headerlink" href="#6-publish-it-as-an-extra" title="Permanent link">&para;</a></h2>
-<p>First-party plugins live in <a href="https://github.com/tamtree/tamtree/tree/main/plugins"><code>plugins/</code></a>,
-a sibling of <code>packages/</code>, and ship as optional extras:</p>
-<div class="highlight"><pre><span></span><code>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">&quot;tamtree-server[qdrant]&quot;</span>
-</code></pre></div>
-<p><strong>Not in the default install</strong> — that is what keeps the microkernel claim literally
-true, and import-linter Rule 7 enforces the other half: no core package may import
-anything under <code>plugins/</code>. Your own plugin publishes to PyPI instead; operators
-install it at image-build time and name it in <code>TAMTREE_PLUGINS_ALLOWED</code> (see
-<a href="../self-hosting/#installing-plugins">self-hosting</a>).</p>
-<hr />
-<h1 id="the-declarative-tier-walked-through">The declarative tier, walked through<a class="headerlink" href="#the-declarative-tier-walked-through" title="Permanent link">&para;</a></h1>
+<h1 id="declarative-extensions">Declarative extensions<a class="headerlink" href="#declarative-extensions" title="Permanent link">&para;</a></h1>
+<p><em>For: anyone integrating a REST vendor. · Assumes: you have read
+<a href="../">the decision tree</a> and a spec can carry what you need.</em></p>
+<p>A declarative extension is <strong>one YAML file</strong>: a spec interpreted by a generic
+core runtime that already ships in the image. No Python, no wheel, no restart,
+no operator — it is data, so it installs at runtime through the ordinary
+template-import pipeline and works on Tamtree Cloud exactly as it works on a
+laptop.</p>
 <div class="highlight"><pre><span></span><code>tamtree<span class="w"> </span>new<span class="w"> </span>extension<span class="w"> </span>acme-tickets<span class="w"> </span>--declarative<span class="w"> </span>--family<span class="w"> </span>knowledge_sources
 </code></pre></div>
-<p>One YAML file, no Python, installable at runtime on Cloud. The worked example is
-the <code>acme-tickets</code> knowledge source in
-<a href="https://github.com/tamtree/tamtree/tree/main/examples/packages/support-triage-suite"><code>examples/packages/support-triage-suite/</code></a>.</p>
+<p>The worked example is the <code>acme-tickets</code> knowledge source in
+<a href="https://github.com/tamtree/tamtree/tree/main/examples/packages/support-triage-suite"><code>examples/packages/support-triage-suite/</code></a>,
+which ships in the repo and is exercised by release-blocking CI.</p>
+<p>Which families accept this tier is the tier column in
+<a href="../extension-contracts/">Extension contracts</a>, and it is enforced:
+<code>tamtree new extension --declarative --family vector_stores</code> refuses and says why.</p>
+<h2 id="the-spec">The spec<a class="headerlink" href="#the-spec" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><span class="nt">apiVersion</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">tamtree.dev/v1</span>
 <span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">KnowledgeSource</span>
 <span class="nt">metadata</span><span class="p">:</span>
@@ -2491,6 +2758,35 @@ the <code>acme-tickets</code> knowledge source in
 <span class="w">    </span><span class="nt">embed_keys</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">subject</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">body</span><span class="p p-Indicator">]</span>
 <span class="w">    </span><span class="nt">metadata_keys</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">status</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">priority</span><span class="p p-Indicator">]</span>
 </code></pre></div>
+<p><code>params</code> is the <strong>same <code>ParamField</code> vocabulary</strong> a node manifest uses — see
+<a href="../manifest-and-capabilities/#params-is-the-node-vocabulary-reused">Manifest and capabilities</a>.
+One manifest shape across both tiers is what means the studio renders your form
+with no source-specific frontend code.</p>
+<h3 id="what-operation-can-express">What <code>operation</code> can express<a class="headerlink" href="#what-operation-can-express" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Block</th>
+<th>Options</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>auth</code></td>
+<td><code>header</code>, <code>query</code>, <code>basic</code> (needs <code>password_field</code>), <code>bearer</code> — with <code>credential_field</code> naming which field of the bound credential to inject</td>
+</tr>
+<tr>
+<td><code>pagination</code></td>
+<td><code>none</code>, <code>page</code>, <code>offset</code>, <code>cursor</code>. Each mode requires its parameter (<code>cursor</code> needs both <code>cursor_param</code> and <code>cursor_path</code>). <code>page_size</code> ≤ 1000, <code>max_pages</code> ≤ 50</td>
+</tr>
+<tr>
+<td><code>response</code></td>
+<td><code>json</code>, <code>jsonl</code>, <code>csv</code>, <code>text</code>, <code>bytes</code>; <code>record_path</code> is a dot path and has no meaning for <code>text</code>/<code>bytes</code></td>
+</tr>
+</tbody>
+</table>
+<p>Asking for more than the caps is <strong>refused at parse time</strong>, where you can see it,
+rather than clamped at runtime on a server you cannot inspect.</p>
 <h2 id="what-is-checked-and-when">What is checked, and when<a class="headerlink" href="#what-is-checked-and-when" title="Permanent link">&para;</a></h2>
 <p>Everything above is validated <strong>when the spec is parsed</strong>, not when it runs —
 which matters, because the alternative is a confusing runtime error on somebody
@@ -2562,6 +2858,10 @@ exactly one request. The URL goes through the same egress policy a real run
 does: a probe is a normal call, not a way around it, and a private-range address
 is refused here too. Samples are capped at five records and 16 KiB, with a
 trailing <code>"...truncated"</code> marker when the list was shortened — never silently.</p>
+<p><strong>Do this before you publish.</strong> An extension whose <code>record_path</code> was never
+verified against a live response is the single most common thing that installs
+cleanly and then does nothing — which is why a passing probe is the bar
+<a href="../publishing/#before-you-publish-probe-it">Publishing</a> sets.</p>
 <h2 id="react-to-the-vendor-a-polling-trigger">React to the vendor: a polling trigger<a class="headerlink" href="#react-to-the-vendor-a-polling-trigger" title="Permanent link">&para;</a></h2>
 <p>An action node runs when a flow reaches it. A <strong>trigger</strong> starts the flow — and
 for most integrations that is where the value is. Give a <code>Node</code> resource a
@@ -2635,15 +2935,18 @@ interval is yours, but the floor is the operator's.</p>
 <p>Test a trigger's operation with the same <strong>Test</strong> button an action node has — it
 runs one page and shows you the records. It does not fire the trigger, so testing
 never starts a run.</p>
+<p>The platform side of triggers — activation, the trigger inbox, webhook responses
+— is <a href="../../extend/triggers/">Triggers</a>.</p>
 <h2 id="install-it">Install it<a class="headerlink" href="#install-it" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code>tamtree<span class="w"> </span>template<span class="w"> </span>package<span class="w"> </span>.
-tamtree<span class="w"> </span>template<span class="w"> </span>install<span class="w"> </span>&lt;package&gt;<span class="w">      </span><span class="c1"># into any workspace</span>
+<div class="highlight"><pre><span></span><code>tamtree<span class="w"> </span>template<span class="w"> </span>package<span class="w"> </span>&lt;flow-id&gt;<span class="w"> </span>--workspace<span class="w"> </span>&lt;workspace-id&gt;<span class="w"> </span>-o<span class="w"> </span>acme.zip
+tamtree<span class="w"> </span>template<span class="w"> </span>install<span class="w"> </span>acme.zip<span class="w"> </span>--workspace<span class="w"> </span>&lt;workspace-id&gt;
 </code></pre></div>
-<p>The import pipeline secret-scans the package, installs it as a draft, asks for the
+<p>Your extension travels <strong>inside a template package</strong> — that is the carrier for
+the declarative tier, and it is why installing needs no operator. The import
+pipeline secret-scans the package, installs it as a draft, asks for the
 credential the resource declared, and gates promotion. Then the source is
 selectable when creating a KB, and the studio renders its <code>params</code> through the
-generic config form — <strong>no source-specific frontend code</strong>, which is the payoff of
-one manifest shape across both tiers.</p>
+generic config form. See <a href="../templates/">Template packages</a>.</p>
 <h2 id="changing-it-later">Changing it later<a class="headerlink" href="#changing-it-later" title="Permanent link">&para;</a></h2>
 <p>Every edit to a published spec carries a <strong>version bump</strong>. Change anything —
 the URL, the pagination mode, the record mapping — and raise <code>version</code>; the
@@ -2654,12 +2957,8 @@ installed version and the one to bump to.</p>
 quietly renumbers your file legitimizes the exact silent mutation the rule exists
 to surface. And it does not treat formatting as change — comparison is over the
 validated spec, so reordering keys or writing out a default costs you nothing.</p>
-<p>A republish with identical content at a higher version is fine. Going <em>down</em> is
-never allowed, even with identical content, because consumers record the version
-they ran against and a version that moves both ways makes that record useless.
-Recording is all it is today: a flow or an ingest run notes the version it
-resolved, but nothing pins to one — per-use pinning is a marketplace-track
-question, and recording keeps it answerable.</p>
+<p>The full rule, including why going <em>down</em> is never allowed:
+<a href="../versioning-and-compat/#declarative-extensions-the-version-bump-rule">Versioning and compatibility</a>.</p>
 <h2 id="clashes">Clashes<a class="headerlink" href="#clashes" title="Permanent link">&para;</a></h2>
 <p>A declarative extension may not shadow a code plugin of the same name: the install
 is refused with a 422 naming the plugin. Code wins because an operator-installed
@@ -2669,7 +2968,7 @@ the clash is always surfaced, never silent.</p>
 both carriers, because neither is more authoritative and a silently shadowed type
 would put a user's secret in a differently-shaped record than the form they
 filled in.)</p>
-<h2 id="outgrowing-the-declarative-tier">Outgrowing the declarative tier<a class="headerlink" href="#outgrowing-the-declarative-tier" title="Permanent link">&para;</a></h2>
+<h2 id="outgrowing-the-tier">Outgrowing the tier<a class="headerlink" href="#outgrowing-the-tier" title="Permanent link">&para;</a></h2>
 <p>A spec is the right home right up until it is not. Eject when you need something
 the generic runtime does not carry:</p>
 <ul>
@@ -2688,7 +2987,8 @@ entry point, same conformance suite — <strong>pre-filled</strong>: your <code>
 copied across with <code>tier</code> flipped to <code>code</code> and the version carried over, the
 <code>HttpOperationSpec</code> embedded as a module-level <code>SPEC</code>, and <code>fetch</code>/<code>execute</code>
 written out against it, including the record mapping spelled out in Python
-rather than interpreted. Read it, then change it.</p>
+rather than interpreted. Read it, then change it — and continue in
+<a href="../plugins/">Code plugins</a>.</p>
 <p><code>--file</code> reads the resource YAML; <code>--workspace &lt;id&gt;</code> reads an installed row.
 Both go through one renderer, so they cannot produce different packages.</p>
 <p><strong>The conversion is one-way.</strong> Nothing reads the ejected Python back into a
@@ -2703,29 +3003,25 @@ the runtime your extension was actually running under. That is what makes
 "behaviour-identical on day one" a checkable claim rather than a hope: keep it
 passing while you refactor, and change it deliberately when you change behaviour
 on purpose.</p>
-<hr />
-<h2 id="reference">Reference<a class="headerlink" href="#reference" title="Permanent link">&para;</a></h2>
-<ul>
-<li><a href="../plugins/">Plugins</a> — the author kit, <code>registry.host</code>, and the full
-  per-protocol interface reference.</li>
-<li><a href="../cloud-extensibility/">Cloud extensibility</a> — why the tier split falls where
-  it does.</li>
-<li><a href="../self-hosting/#installing-plugins">Self-hosting</a> — the operator's side.</li>
-<li><a href="../building-a-package/#shipping-a-second-version">Building a package</a> — how the
-  two tiers upgrade, and why it should shape which one you pick.</li>
-</ul>
-<h3 id="prior-art">Prior art<a class="headerlink" href="#prior-art" title="Permanent link">&para;</a></h3>
+<h2 id="prior-art">Prior art<a class="headerlink" href="#prior-art" title="Permanent link">&para;</a></h2>
 <p>The two-tier split is not novel, and the places it was taken from are worth
 reading if you are designing an extension rather than writing one:</p>
 <ul>
 <li><strong>Zapier</strong> — trigger-first, with a one-way Visual Builder → CLI conversion.
-  That conversion is the direct precedent for
-  <a href="#outgrowing-the-declarative-tier">eject</a>, and the reason it is one-way.</li>
+  That conversion is the direct precedent for <a href="#outgrowing-the-tier">eject</a>, and
+  the reason it is one-way.</li>
 <li><strong>n8n</strong> — the declarative/programmatic node split, and the community-node rule
   of <em>zero external runtime dependencies</em> that the R7 criterion adopts.</li>
 <li><strong>Airbyte</strong> — the low-code connector spec (declarative streams, pagination
   strategies, incremental sync), which is what a <code>trigger</code> cursor is a much
   smaller version of.</li>
+</ul>
+<h2 id="see-also">See also<a class="headerlink" href="#see-also" title="Permanent link">&para;</a></h2>
+<ul>
+<li><a href="../templates/">Template packages</a> — the carrier your spec ships inside.</li>
+<li><a href="../plugins/">Code plugins</a> — the other tier, and where eject lands you.</li>
+<li><a href="../cloud-extensibility/">Cloud extensibility</a> — why this tier is the only
+  extension path a Cloud tenant can take today.</li>
 </ul>
 
 
@@ -2782,10 +3078,10 @@ reading if you are designing an extension rather than writing one:</p>
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "navigation.top", "content.code.copy"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.sections", "navigation.top", "content.code.copy"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
     
     
-      <script src="../assets/javascripts/bundle.d7400e89.min.js"></script>
+      <script src="../../assets/javascripts/bundle.d7400e89.min.js"></script>
       
     
   </body>

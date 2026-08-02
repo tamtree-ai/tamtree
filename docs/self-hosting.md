@@ -295,7 +295,7 @@ again, while the newly declared plugin appears in the inventory.
 What this does **not** do: per-workspace self-service on a shared multi-tenant
 deployment. Code plugins remain a self-host / verified-image mechanism; the
 tenant-facing extension path is the declarative tier
-([Cloud extensibility](cloud-extensibility.md)).
+([Cloud extensibility](package/cloud-extensibility.md)).
 
 ## Secrets & transport
 

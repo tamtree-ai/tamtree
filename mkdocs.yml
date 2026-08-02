@@ -81,12 +81,20 @@ nav:
       - Workspaces and access: extend/workspaces-and-access.md
       - End users and privacy: extend/end-users-and-privacy.md
       - Insights, feedback and proposals: extend/insights-feedback-proposals.md
+  # One owner per subject. The five documents this replaced covered the manifest
+  # three times and the tier choice twice, with no stated division of labour —
+  # a Packager could not tell which one to start from.
   - Package:
-      - Building a package (end to end): building-a-package.md
-      - Building a plugin (both tiers): building-a-plugin.md
-      - How to build a plugin: plugin-developer-guide.md
-      - Plugins: plugins.md
-      - Cloud extensibility (what runs where): cloud-extensibility.md
+      - Overview: package/index.md
+      - Template packages: package/templates.md
+      - The package journey: package/packages.md
+      - Declarative extensions (YAML): package/declarative-extensions.md
+      - Code plugins (Python): package/plugins.md
+      - Extension contracts: package/extension-contracts.md
+      - Manifest and capabilities: package/manifest-and-capabilities.md
+      - Versioning and compatibility: package/versioning-and-compat.md
+      - Publishing: package/publishing.md
+      - Cloud extensibility (what runs where): package/cloud-extensibility.md
   - Internals:
       - Contributing: contributing.md
       - Architecture: architecture.md

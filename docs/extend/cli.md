@@ -85,7 +85,7 @@ skeleton you have to finish first.
 
 | Command | What it renders |
 |---|---|
-| `tamtree new tool <name> [--mcp] [--dir D]` | A custom-tool project. `--mcp` renders an MCP-server project — the supported path for custom tools on Tamtree Cloud (see [Cloud extensibility](../cloud-extensibility.md)). |
+| `tamtree new tool <name> [--mcp] [--dir D]` | A custom-tool project. `--mcp` renders an MCP-server project — the supported path for custom tools on Tamtree Cloud (see [Cloud extensibility](../package/cloud-extensibility.md)). |
 | `tamtree new crew <name> [--python] [--dir D]` | A code-first crew project: `pyproject.toml`, authoring code under `src/`, `tamtree.yaml`, a `dist/` for compiled YAML, and a testkit skeleton. |
 | `tamtree new plugin <name> --family FAMILY [--dir D]` | A **code-tier** extension package for one extension family, e.g. `--family knowledge_sources`. |
 | `tamtree new extension <name> --declarative --family FAMILY [--dir D]` | A **declarative-tier** (YAML) extension for one family. |

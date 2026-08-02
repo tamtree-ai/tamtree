@@ -74,4 +74,4 @@ carry scopes; calling a flow-as-tool needs the `run:flow` scope. See the
 sample tool, a pytest skeleton, and a debugger launch config. This is the
 supported path for custom tools on a hosted instance, because the server is your
 process rather than code loaded into a shared one; see
-[Cloud extensibility](../cloud-extensibility.md).
+[Cloud extensibility](../package/cloud-extensibility.md).

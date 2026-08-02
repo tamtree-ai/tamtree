@@ -24,6 +24,7 @@ and support tickets. Treat the table as append-only.
 
 from __future__ import annotations
 
+import socket
 from enum import StrEnum
 
 from pydantic import BaseModel, Field
@@ -330,6 +331,13 @@ def _code_for(exc: BaseException, *, hint: str | None) -> str | None:
         return "workflow.invalid_definition" if hint == "flow_definition" else None
 
     if isinstance(exc, TimeoutError):  # builtin/asyncio timeout
+        return "transient.network"
+
+    # A database or service that is simply not answering surfaces as a bare
+    # socket error with no driver wrapper at all — `ConnectionRefusedError`
+    # when Postgres is down, for instance. That is the textbook transient, and
+    # calling it a deterministic bug would kill runs a retry would have saved.
+    if isinstance(exc, ConnectionError | socket.gaierror):
         return "transient.network"
 
     return None

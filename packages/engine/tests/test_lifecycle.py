@@ -22,6 +22,7 @@ from tamtree_engine import (
 )
 from tamtree_engine.lifecycle import RunLifecycleStatus
 from tamtree_sdk import ExecutionContext, FlowDefinition, Item, NodeManifest, PluginRegistry
+from tamtree_sdk.errors import RunError
 from tamtree_sdk.events import RunEvent, TokenEvent
 from tamtree_sdk.groups import GROUP_NODES
 from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
@@ -260,7 +261,12 @@ async def test_failing_node_records_failed_step_and_run() -> None:
     assert raised.value.category is ApplicationErrorCategory.BENIGN
     await env.run(
         activities.finalize_run,
-        FinalizeRunInput(run=RUN, status="failed", failed_node_id="boom", error="boom"),
+        FinalizeRunInput(
+            run=RUN,
+            status="failed",
+            failed_node_id="boom",
+            error=RunError.of("workflow.invalid_definition", "boom"),
+        ),
     )
 
     assert runs.transitions == ["running", "failed"]

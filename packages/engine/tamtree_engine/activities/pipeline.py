@@ -447,13 +447,22 @@ class PipelineActivities:
         past each workspace's `trace_retention_days` window. A worker booted
         without the trace seam — the CLI local runner, the kernel smoke — has
         nothing to sweep and reports zero rather than failing the schedule."""
-        if self._ctx.traces is None:
-            return TraceRetentionResult(deleted=0)
-        deleted = await self._ctx.traces.purge_expired_events(
-            now=datetime.now(UTC),
-            max_deletes_per_workspace=inp.max_deletes_per_workspace,
-        )
-        return TraceRetentionResult(deleted=deleted)
+        now = datetime.now(UTC)
+        deleted = 0
+        if self._ctx.traces is not None:
+            deleted = await self._ctx.traces.purge_expired_events(
+                now=now, max_deletes_per_workspace=inp.max_deletes_per_workspace
+            )
+        # D-E7: the same daily tick expires `error_reports`. Their window is a
+        # deployment setting, not a per-workspace one — they are operator data
+        # about our failures, and a tenant has no say over how long we keep a
+        # traceback of our own bug.
+        reports = 0
+        if self._ctx.errors is not None:
+            reports = await self._ctx.errors.purge_expired(
+                now=now, retention_days=self._ctx.settings.error_report_retention_days
+            )
+        return TraceRetentionResult(deleted=deleted, error_reports_deleted=reports)
 
     @activity.defn
     @run_error_boundary
@@ -1978,16 +1987,27 @@ class PipelineActivities:
                 run_id=inp.run.run_id,
                 status=inp.status,
                 failed_node_id=inp.failed_node_id,
-                error=inp.error,
+                error=inp.message,
+                run_error=inp.error,
             )
         error: dict[str, str] | None = None
-        if inp.status == "failed" or (inp.status == "cancelled" and inp.error):
-            error = {"message": inp.error or "", "node_id": inp.failed_node_id or ""}
+        if inp.error is not None:
+            # T2.2: the whole classified record lands in `runs.error` jsonb —
+            # code, category, ref and coordinates, not just a sentence. The
+            # `node_id` key keeps the shape existing readers expect.
+            error = {
+                key: str(value)
+                for key, value in inp.error.model_dump(mode="json").items()
+                if value is not None
+            }
+            error["node_id"] = inp.failed_node_id or inp.error.node_id or ""
+        elif inp.status == "cancelled" and inp.cancel_reason:
+            error = {"message": inp.cancel_reason, "node_id": inp.failed_node_id or ""}
         if self._ctx.runs is not None:
             await self._ctx.runs.transition_run(
                 inp.run.workspace_id, inp.run.run_id, inp.status, error=error
             )
-        if inp.status == "cancelled" and inp.error == "budget_exceeded":
+        if inp.status == "cancelled" and inp.cancel_reason == "budget_exceeded":
             await self._audit_budget_kill(inp)
         if inp.status == "failed":
             await self._publish(
@@ -1995,8 +2015,8 @@ class PipelineActivities:
                     run_id=inp.run.run_id,
                     seq=0,
                     ts=datetime.now(UTC),
-                    error_code="NODE_ERROR",
-                    message=inp.error or "",
+                    error_code=inp.error.code if inp.error else "platform.unexpected",
+                    message=inp.message or "",
                 ),
                 workspace_id=inp.run.workspace_id,
             )
@@ -2023,7 +2043,8 @@ class PipelineActivities:
             run_id=inp.run.run_id,
             status=inp.status,
             failed_node_id=inp.failed_node_id,
-            error=inp.error,
+            error=inp.message,
+            run_error=inp.error,
         )
 
     # -- input assembly (refs-not-payloads) ---------------------------------

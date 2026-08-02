@@ -9,6 +9,7 @@ from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+from tamtree_sdk.errors import RunError
 from tamtree_sdk.items import BinaryRef
 
 __all__ = [
@@ -391,7 +392,14 @@ class RunOutput(BaseModel):
     run_id: str
     status: RunStatus
     failed_node_id: str | None = None
+    # The sentence a person reads. Node-level consumers (the on_error matrix's
+    # error item, a loop pass's `failed` port, the agent's observation of a
+    # `run_pipeline` call) all want prose, so this stays a plain string.
     error: str | None = None
+    # T2.2: the same failure, classified — carried alongside so a parent can
+    # finalize its own run row with the child's code and ref instead of
+    # re-deriving a weaker classification from the sentence.
+    run_error: "RunError | None" = None
     # P4.10b: a nested crew's final answer — the parent pipeline persists it
     # as the crew node's "main" output so downstream nodes can read it.
     answer: str | None = None
@@ -700,10 +708,27 @@ class EmitOutputInput(BaseModel):
 
 
 class FinalizeRunInput(BaseModel):
+    """Terminal bookkeeping payload (§6.2).
+
+    `error` is the classified `RunError`, not a bare sentence: it is what
+    lands in `runs.error` and rides the `run_failed` event, so the workspace
+    can say *whose* fault a failure was and an operator can resolve its ref.
+    `cancel_reason` stays a plain string — a cancel is not a classified fault
+    (`"budget_exceeded"` is the only value today).
+    """
+
     run: RunInput
     status: RunStatus
     failed_node_id: str | None = None
-    error: str | None = None
+    error: RunError | None = None
+    cancel_reason: str | None = None
+
+    @property
+    def message(self) -> str | None:
+        """The sentence to show, whichever kind of ending this is."""
+        if self.error is not None:
+            return self.error.message
+        return self.cancel_reason
 
 
 class FinalizeConversationInput(BaseModel):
@@ -1191,9 +1216,13 @@ class TraceRetentionInput(BaseModel):
 
 
 class TraceRetentionResult(BaseModel):
-    """How many expired trace rows the sweep deleted."""
+    """How many expired rows the daily retention sweep deleted."""
 
     deleted: int = 0
+    # D-E7: the same tick expires `error_reports`, whose window is a
+    # deployment setting rather than a per-workspace one (they are operator
+    # data, not tenant data — see migration 0073).
+    error_reports_deleted: int = 0
 
 
 # -- OB2-T6 §10.4 partition maintenance (tamtree-system) -------------------------

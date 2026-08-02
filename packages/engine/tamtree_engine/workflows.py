@@ -302,7 +302,7 @@ async def _fail_undispatched_run(run: RunInput, error: BaseException) -> None:
     try:
         await workflow.execute_activity_method(
             PipelineActivities.finalize_run,
-            FinalizeRunInput(run=run, status="failed", error=err.message),
+            FinalizeRunInput(run=run, status="failed", error=err),
             start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
             retry_policy=_HOUSEKEEPING_RETRY,
         )
@@ -310,6 +310,17 @@ async def _fail_undispatched_run(run: RunInput, error: BaseException) -> None:
         workflow.logger.warning(
             "could not finalize undispatched run %s (ref=%s)", run.run_id, err.ref, exc_info=True
         )
+
+
+def _child_run_error(message: str | None) -> RunError:
+    """A classified record for a child outcome that carries only prose.
+
+    Every child that reached an activity has its `RunOutput.run_error` set by
+    the boundary; this covers the ones that never did — the nesting-depth
+    guard, a staged-input contract violation, a loop that ran out of passes.
+    All of those are authoring defects, so they keep their sentence.
+    """
+    return RunError.of("workflow.invalid_definition", message or "the run failed")
 
 
 def _is_tenant_fault(error: RunError) -> bool:
@@ -510,6 +521,7 @@ class PipelineWorkflow:
                 status="failed",
                 error=err.message,
                 failed_node_id=err.node_id,
+                run_error=err,
             )
         raise error
 
@@ -519,9 +531,7 @@ class PipelineWorkflow:
         raising here would only replace one lost run with two."""
         try:
             await self._finalize(
-                FinalizeRunInput(
-                    run=inp, status="failed", failed_node_id=err.node_id, error=err.message
-                )
+                FinalizeRunInput(run=inp, status="failed", failed_node_id=err.node_id, error=err)
             )
         except Exception:
             workflow.logger.warning(
@@ -579,7 +589,7 @@ class PipelineWorkflow:
                             run=inp,
                             status="failed",
                             failed_node_id=node.id,
-                            error=_error_message(error),
+                            error=_run_error(error),
                         )
                     )
                     await _start_error_flow(
@@ -603,7 +613,7 @@ class PipelineWorkflow:
                                 run=inp,
                                 status="failed",
                                 failed_node_id=node.id,
-                                error=child.error,
+                                error=child.run_error or _child_run_error(child.error),
                             )
                         )
                         await _start_error_flow(
@@ -651,7 +661,7 @@ class PipelineWorkflow:
                                 run=inp,
                                 status="failed",
                                 failed_node_id=node.id,
-                                error=child.error,
+                                error=child.run_error or _child_run_error(child.error),
                             )
                         )
                         await _start_error_flow(
@@ -703,7 +713,7 @@ class PipelineWorkflow:
                             run=inp,
                             status="failed",
                             failed_node_id=node.id,
-                            error=outcome.error,
+                            error=outcome.run_error or _child_run_error(outcome.error),
                         )
                     )
                     await _start_error_flow(
@@ -746,7 +756,7 @@ class PipelineWorkflow:
                             run=inp,
                             status="failed",
                             failed_node_id=node.id,
-                            error=_error_message(error),
+                            error=_run_error(error),
                         )
                     )
                     await _start_error_flow(
@@ -798,7 +808,7 @@ class PipelineWorkflow:
         pipeline `finalize_run` records nothing (the parent owns the run row)
         but still returns `cancelled`, so the calling crew propagates up."""
         return await self._finalize(
-            FinalizeRunInput(run=inp, status="cancelled", error="budget_exceeded")
+            FinalizeRunInput(run=inp, status="cancelled", cancel_reason="budget_exceeded")
         )
 
     async def _run_crew_child(self, inp: RunInput, plan: WorkflowPlan, node: PlanNode) -> RunOutput:
@@ -1175,7 +1185,7 @@ class CrewWorkflow:
         run: RunInput,
         status: RunStatus,
         *,
-        error: str | None = None,
+        cancel_reason: str | None = None,
         answer: str | None = None,
         binary: dict[str, BinaryRef] | None = None,
     ) -> RunOutput:
@@ -1183,17 +1193,22 @@ class CrewWorkflow:
         parent run row and has a synthetic thread, so it records no terminal
         status or conversation pointer — it returns the outcome (with the
         final answer and any P14 T6 binary refs) for the parent pipeline to
-        persist as the node output."""
+        persist as the node output.
+
+        Only the success and cancel endings come through here; a failure goes
+        through `_fail_terminally`, which has a classified `RunError` to carry
+        (T2.2). `cancel_reason` is prose because a cancel is not a fault."""
         if inp.nested:
             return RunOutput(
                 run_id=inp.run_id,
                 status=status,
-                error=error,
+                error=cancel_reason,
                 answer=answer,
                 binary=binary or {},
             )
         output = await self._finalize(
-            FinalizeRunInput(run=run, status=status, error=error), inp.conversation_id
+            FinalizeRunInput(run=run, status=status, cancel_reason=cancel_reason),
+            inp.conversation_id,
         )
         # P6.4 per-end-user memory: on a successful chat run with a resolved
         # end user, extract durable facts into scope=user memory. This check
@@ -1279,7 +1294,7 @@ class CrewWorkflow:
             )
             try:
                 await self._finalize(
-                    FinalizeRunInput(run=run, status="failed", error=err.message),
+                    FinalizeRunInput(run=run, status="failed", error=err),
                     inp.conversation_id,
                 )
             except Exception:
@@ -1290,7 +1305,7 @@ class CrewWorkflow:
                     exc_info=True,
                 )
         if _is_tenant_fault(err):
-            return RunOutput(run_id=inp.run_id, status="failed", error=err.message)
+            return RunOutput(run_id=inp.run_id, status="failed", error=err.message, run_error=err)
         raise error
 
     async def _execute(self, inp: CrewRunInput) -> RunOutput:
@@ -1336,7 +1351,7 @@ class CrewWorkflow:
             except ActivityError as error:
                 if not inp.nested:  # nested: let the parent finalize the shared run
                     await self._finalize(
-                        FinalizeRunInput(run=run, status="failed", error=_error_message(error)),
+                        FinalizeRunInput(run=run, status="failed", error=_run_error(error)),
                         inp.conversation_id,
                     )
                     await _start_error_flow(
@@ -1352,7 +1367,7 @@ class CrewWorkflow:
             if seg.budget_exceeded:
                 # P4.9 kill-switch: cancel at the segment boundary — never
                 # start another segment once the workspace budget is spent.
-                return await self._finish(inp, run, "cancelled", error="budget_exceeded")
+                return await self._finish(inp, run, "cancelled", cancel_reason="budget_exceeded")
             if seg.kind == "final_answer":
                 answer = seg.answer
                 break
@@ -1423,7 +1438,7 @@ class CrewWorkflow:
             return {"error": plan.error}
         child = await self._run_pipeline_child(inp, plan)
         if child.status == "cancelled" and child.error == "budget_exceeded":
-            return await self._finish(inp, run, "cancelled", error="budget_exceeded")
+            return await self._finish(inp, run, "cancelled", cancel_reason="budget_exceeded")
         if child.status == "failed":
             return {"error": child.error or "pipeline call failed"}
         result: PipelineCallResult = await workflow.execute_activity_method(

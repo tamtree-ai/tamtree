@@ -66,6 +66,9 @@ class EngineSettings(BaseModel):
     # to 1 — so a breakpoint-paused activity is not timed out or retried out from
     # under the debugger. Never true in prod.
     dev_mode: bool = False
+    # D-E7 retention for `error_reports` (§10.4 daily sweep). Tracebacks can
+    # carry tenant data, so they expire rather than accumulate.
+    error_report_retention_days: int = 90
 
 
 @dataclass(frozen=True)

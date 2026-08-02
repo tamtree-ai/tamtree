@@ -126,6 +126,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_server.crypto import EnvelopeCrypto, resolve_root_key
     from tamtree_server.db import create_engine
     from tamtree_server.declarative_extensions import PostgresDeclarativeNodeGate
+    from tamtree_server.errorstore import PostgresErrorReporter
     from tamtree_server.events import RedisRunEventStream
     from tamtree_server.flowprovider import PostgresFlowProvider
     from tamtree_server.guardrail_gateway import PgGuardrailGateway
@@ -288,6 +289,9 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         object_store=object_store,
         flows=flows,
         runs=PostgresRunStore(db_engine),
+        # D-E7: where the activity error boundary files its full capture, so
+        # the `ERR-` ref on a tenant's banner resolves to a traceback.
+        errors=PostgresErrorReporter(db_engine),
         plugins=PostgresPluginGate(db_engine),
         # H6: the workspace's declarative nodes. The engine plans and dispatches
         # them like any other step; this is the seam that interprets the spec,

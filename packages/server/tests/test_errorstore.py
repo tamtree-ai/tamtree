@@ -1,0 +1,255 @@
+"""T2.2 — `error_reports` against a real Postgres.
+
+Three things only a real database can answer: that the worker role can write
+a report and *cannot* read one back, that the boundary's classifier recognizes
+the actual driver exception types (the SDK tests spoof `__module__` on
+purpose, so something has to pin the real strings), and that the retention
+sweep expires what it should.
+"""
+
+import uuid
+from datetime import UTC, datetime
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_engine import ErrorReport
+from tamtree_sdk.errors import classify
+from tamtree_server.errorstore import PostgresErrorReporter
+
+pytestmark = pytest.mark.asyncio
+
+
+def _report(**overrides: object) -> ErrorReport:
+    base: dict[str, object] = {
+        "ref": f"ERR-{uuid.uuid4().hex}",
+        "code": "platform.schema_drift",
+        "category": "platform",
+        "workspace_id": str(uuid.uuid4()),
+        "run_id": str(uuid.uuid4()),
+        "activity": "run_crew_segment",
+        "attempt": 1,
+        "exception_class": "asyncpg.exceptions.UndefinedColumnError",
+        "message": "column at.allow_autonomous does not exist",
+        "traceback": "Traceback (most recent call last):\n  ...\n",
+        "context": {"chain": ["sqlalchemy.exc.ProgrammingError"]},
+    }
+    return ErrorReport.model_validate(base | overrides)
+
+
+async def _refs(engine: AsyncEngine) -> list[str]:
+    async with engine.begin() as conn:
+        rows = (await conn.execute(text("SELECT ref FROM error_reports"))).all()
+    return [row.ref for row in rows]
+
+
+# -- the capture path ---------------------------------------------------------
+
+
+async def test_a_report_round_trips(admin_engine: AsyncEngine) -> None:
+    report = _report()
+    await PostgresErrorReporter(admin_engine).report(report)
+
+    async with admin_engine.begin() as conn:
+        row = (
+            await conn.execute(
+                text("SELECT * FROM error_reports WHERE ref = :ref"), {"ref": report.ref}
+            )
+        ).one()
+    assert row.code == "platform.schema_drift"
+    assert row.exception_class == "asyncpg.exceptions.UndefinedColumnError"
+    assert "allow_autonomous" in row.message
+    assert "Traceback" in row.traceback
+    assert row.context == {"chain": ["sqlalchemy.exc.ProgrammingError"]}
+
+
+async def test_a_redelivered_attempt_does_not_crash(admin_engine: AsyncEngine) -> None:
+    """At-least-once: the same attempt can be redelivered after its insert
+    already committed."""
+    reporter = PostgresErrorReporter(admin_engine)
+    report = _report()
+    await reporter.report(report)
+    await reporter.report(report)
+    assert (await _refs(admin_engine)).count(report.ref) == 1
+
+
+async def test_non_uuid_coordinates_do_not_lose_the_report(admin_engine: AsyncEngine) -> None:
+    """Coordinates are context, not keys. A payload whose run id is not a uuid
+    must still leave a report — dropping the column beats dropping the row."""
+    report = _report(run_id="not-a-uuid", workspace_id="also-not")
+    await PostgresErrorReporter(admin_engine).report(report)
+
+    async with admin_engine.begin() as conn:
+        row = (
+            await conn.execute(
+                text("SELECT run_id, workspace_id, message FROM error_reports WHERE ref = :ref"),
+                {"ref": report.ref},
+            )
+        ).one()
+    assert row.run_id is None
+    assert row.workspace_id is None
+    assert "allow_autonomous" in row.message
+
+
+# -- the access rule (D-E7) ---------------------------------------------------
+
+
+async def test_the_worker_role_can_write_a_report(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """The worker holds INSERT and nothing else — it writes the capture, the
+    operator reads it."""
+    report = _report()
+    await PostgresErrorReporter(engine_role_engine).report(report)
+    assert report.ref in await _refs(admin_engine)
+
+
+async def test_the_worker_role_cannot_read_a_traceback_back(
+    engine_role_engine: AsyncEngine,
+) -> None:
+    """The rows hold tenant data (the incident's traceback carried the failing
+    SQL's parameters). Capture is write-only; reads are the operator's."""
+    from sqlalchemy.exc import ProgrammingError
+
+    with pytest.raises(ProgrammingError) as raised:
+        async with engine_role_engine.begin() as conn:
+            await conn.execute(text("SELECT traceback FROM error_reports LIMIT 1"))
+    assert "permission denied" in str(raised.value).lower()
+
+
+async def test_the_api_role_has_no_access_at_all(app_engine: AsyncEngine) -> None:
+    """`tamtree_app` serves tenant requests, so it must not be able to reach a
+    traceback even by accident."""
+    from sqlalchemy.exc import ProgrammingError
+
+    with pytest.raises(ProgrammingError):
+        async with app_engine.begin() as conn:
+            await conn.execute(text("SELECT 1 FROM error_reports LIMIT 1"))
+
+
+# -- retention (§10.4) --------------------------------------------------------
+
+
+async def test_expired_reports_are_swept(admin_engine: AsyncEngine) -> None:
+    reporter = PostgresErrorReporter(admin_engine)
+    fresh, stale = _report(), _report()
+    await reporter.report(fresh)
+    await reporter.report(stale)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE error_reports SET created_at = now() - interval '120 days' WHERE ref = :ref"
+            ),
+            {"ref": stale.ref},
+        )
+
+    deleted = await reporter.purge_expired(now=datetime.now(UTC), retention_days=90)
+    assert deleted >= 1
+    refs = await _refs(admin_engine)
+    assert stale.ref not in refs
+    assert fresh.ref in refs
+
+
+async def test_a_zero_day_window_is_clamped_to_one(admin_engine: AsyncEngine) -> None:
+    """A misconfigured retention of 0 must not delete the report a support
+    ticket was opened about five minutes ago."""
+    reporter = PostgresErrorReporter(admin_engine)
+    report = _report()
+    await reporter.report(report)
+    await reporter.purge_expired(now=datetime.now(UTC), retention_days=0)
+    assert report.ref in await _refs(admin_engine)
+
+
+async def test_the_sweep_cutoff_is_absolute(admin_engine: AsyncEngine) -> None:
+    """Idempotent under retry: the cutoff is a timestamp, not a count, so a
+    replayed tick simply deletes nothing more."""
+    reporter = PostgresErrorReporter(admin_engine)
+    now = datetime.now(UTC)
+    first = await reporter.purge_expired(now=now, retention_days=90)
+    second = await reporter.purge_expired(now=now, retention_days=90)
+    assert second <= first
+
+
+# -- the classifier against the real driver types (T1.2's other half) ---------
+
+
+async def test_the_real_undefined_column_error_is_schema_drift(
+    admin_engine: AsyncEngine,
+) -> None:
+    """The SDK classifies by module-name *string* so it never imports a
+    driver. Something has to check those strings against reality; this is it —
+    the motivating incident, reproduced against Postgres."""
+    from sqlalchemy.exc import ProgrammingError
+
+    with pytest.raises(ProgrammingError) as raised:
+        async with admin_engine.begin() as conn:
+            await conn.execute(text("SELECT no_such_column FROM workspaces"))
+
+    error = classify(raised.value)
+    assert error.code == "platform.schema_drift"
+    assert error.retryable is False
+    assert "no_such_column" not in error.message
+    assert error.ref in error.message
+
+
+async def test_a_missing_table_is_also_schema_drift(admin_engine: AsyncEngine) -> None:
+    from sqlalchemy.exc import ProgrammingError
+
+    with pytest.raises(ProgrammingError) as raised:
+        async with admin_engine.begin() as conn:
+            await conn.execute(text("SELECT 1 FROM no_such_table"))
+    assert classify(raised.value).code == "platform.schema_drift"
+
+
+async def test_a_permission_error_is_ours_not_the_tenants(
+    engine_role_engine: AsyncEngine,
+) -> None:
+    """A grant we forgot is a platform bug, and retrying cannot fix it."""
+    from sqlalchemy.exc import ProgrammingError
+
+    with pytest.raises(ProgrammingError) as raised:
+        async with engine_role_engine.begin() as conn:
+            await conn.execute(text("SELECT traceback FROM error_reports LIMIT 1"))
+
+    error = classify(raised.value)
+    assert error.category == "platform"
+    assert error.retryable is False
+
+
+async def test_a_dead_connection_is_transient(admin_engine: AsyncEngine) -> None:
+    """The other side of the split: an unreachable database is worth another
+    attempt, so it must not be classified as a deterministic bug."""
+    from tamtree_server.db import create_engine
+
+    unreachable = create_engine("postgresql+asyncpg://nobody:nobody@127.0.0.1:1/none")
+    try:
+        with pytest.raises(Exception) as raised:
+            async with unreachable.begin() as conn:
+                await conn.execute(text("SELECT 1"))
+    finally:
+        await unreachable.dispose()
+
+    # A refused socket arrives as a bare `ConnectionRefusedError` with no
+    # driver wrapper at all, so `transient.network` is the honest code — what
+    # matters is that it stays retryable.
+    error = classify(raised.value)
+    assert error.retryable is True
+    assert error.code == "transient.network"
+
+
+async def test_retention_default_is_ninety_days() -> None:
+    from tamtree_engine import EngineSettings
+
+    assert EngineSettings().error_report_retention_days == 90
+
+
+async def test_a_long_traceback_is_truncated_before_it_is_stored() -> None:
+    """A runaway recursion must not be able to fill the table."""
+    from tamtree_engine.activities.boundary import _traceback_of
+
+    try:
+        raise RuntimeError("x" * 100_000)
+    except RuntimeError as exc:
+        rendered = _traceback_of(exc)
+    assert len(rendered) < 21_000
+    assert rendered.endswith("truncated …")

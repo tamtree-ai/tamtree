@@ -226,6 +226,14 @@ class ErrorReporter(Protocol):
 
     async def report(self, report: "ErrorReport") -> None: ...
 
+    async def purge_expired(self, *, now: "datetime", retention_days: int) -> int:
+        """§10.4: drop reports past the retention window, returning how many.
+
+        These rows are debugging aids containing tenant data (the motivating
+        incident's traceback carried the failing SQL's parameters), not an
+        audit log — they expire."""
+        ...
+
 
 @runtime_checkable
 class RunStore(Protocol):

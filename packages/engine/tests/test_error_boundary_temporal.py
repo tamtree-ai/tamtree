@@ -7,6 +7,7 @@ original exception in anything Temporal serializes.
 """
 
 from collections.abc import AsyncIterator, Callable
+from datetime import datetime
 from typing import Any, ClassVar
 
 import pytest
@@ -166,6 +167,9 @@ class CollectingReporter:
 
     async def report(self, report: ErrorReport) -> None:
         self.reports.append(report)
+
+    async def purge_expired(self, *, now: datetime, retention_days: int) -> int:
+        return 0
 
 
 def _runtime(runner: Any, reporter: CollectingReporter | None = None) -> RuntimeContext:

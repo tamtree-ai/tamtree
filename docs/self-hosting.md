@@ -119,6 +119,50 @@ identity** shared by the whole install.
 > requires **per-workspace** AWS credentials, attached to the model profile in
 > the encrypted credential store.
 
+## Using OpenRouter
+
+OpenRouter is a first-class model provider — one key reaching many vendors'
+models. Unlike Bedrock it needs nothing on the worker: the key lives on the
+model profile in the encrypted credential store, so it works on pooled
+multi-tenant SaaS as well as self-host.
+
+1. **Create the model profile** in Studio → Models: provider *OpenRouter*,
+   model = the `vendor/model` id exactly as [openrouter.ai/models](https://openrouter.ai/models)
+   lists it (e.g. `anthropic/claude-sonnet-4.5`, `openai/gpt-5`), key = a key
+   from your OpenRouter dashboard. The `vendor/` prefix is the part people
+   leave off; without it the call fails at OpenRouter, not at Tamtree.
+2. **Leave the server address alone** — there is no field for it, and that is
+   correct: `https://openrouter.ai/api/v1` is the endpoint and it is built in.
+3. **Test connection** on the row. It runs a one-token completion on the AI
+   worker with the stored key, so a green result means the whole wire path
+   works, not just that the profile saved.
+
+Everything downstream is unchanged, because profiles route by name: an
+OpenRouter profile can be an agent's model, a cascade step, a judge, or a
+model tier with no further setup.
+
+> **Cost tracking.** LiteLLM's built-in price book covers the commonly routed
+> `openrouter/…` models. A model it does not know reads as **0 spend** until
+> you add a row for it in Studio → Models → Pricing. Check there first if a run
+> that clearly cost money reports nothing.
+
+### Attribution on OpenRouter's leaderboards
+
+OpenRouter attributes traffic using two request headers, and LiteLLM fills them
+with **its own** project by default (`HTTP-Referer: https://litellm.ai`,
+`X-Title: liteLLM`) — so out of the box your usage credits litellm.ai publicly.
+Tamtree's Compose stack sets them to Tamtree instead; point them at your own
+site and app name with `OR_SITE_URL` / `OR_APP_NAME` on the workers:
+
+```yaml
+# deploy/docker/docker-compose.yml, the x-app-env anchor — or Helm `extraEnv`
+OR_SITE_URL: https://your-site.example
+OR_APP_NAME: Your App
+```
+
+These are attribution only; they change nothing about routing, and OpenRouter
+accepts calls without them.
+
 ## Installing plugins
 
 Tamtree has two extension tiers and they install completely differently. Getting

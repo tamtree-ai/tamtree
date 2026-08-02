@@ -55,6 +55,8 @@ import {
   NEIGHBOR_RADIUS_LABEL,
   RETRIEVER_MODES,
   RETRIEVER_MODE_LABEL,
+  DEFAULT_CRAWL_PAGES,
+  MAX_CRAWL_PAGES,
   STRATEGIES_WITH_SIZE,
   STRUCTURED_FORMAT_LABEL,
   SYNC_FREQUENCIES,
@@ -62,6 +64,7 @@ import {
   type ChunkStrategy,
   type DocumentCreate,
   type DocumentPreview,
+  type KbDocument,
   type KnowledgeBase,
   type PreviewField,
   type RetrieverMode,
@@ -69,7 +72,58 @@ import {
 } from '../lib/knowledge';
 import { cn } from '../lib/utils';
 
-const EMPTY_DOC = { url: '', text: '', filename: '' };
+const EMPTY_DOC = {
+  url: '',
+  text: '',
+  filename: '',
+  // P6.2: crawl and its DOM scoping. Kept as form strings rather than parsed
+  // values so a half-typed selector or page count round-trips unchanged — the
+  // same reason P4.2's FilterBuilder owns its rows.
+  crawl: false,
+  contentSelector: '',
+  excludeSelectors: '',
+  maxPages: String(DEFAULT_CRAWL_PAGES),
+  useSitemap: true,
+};
+
+/**
+ * P6.2: crawled pages under the crawl that found them, everything else in the
+ * order the server sent.
+ *
+ * A crawl turns one row into up to a hundred, and flat they read as unrelated
+ * documents that happen to share a domain. Nesting is done here rather than by
+ * asking the server for a tree because the list is already bounded and one
+ * pass over it is cheaper than a second endpoint.
+ *
+ * An orphan — a child whose parent is not in this page of results — stays at
+ * the top level rather than being hidden. A document nobody can see is a
+ * document nobody can delete.
+ */
+export function orderDocuments(docs: KbDocument[]): { doc: KbDocument; isChild: boolean }[] {
+  const present = new Set(docs.map((doc) => doc.id));
+  const children = new Map<string, KbDocument[]>();
+  const roots: KbDocument[] = [];
+  for (const doc of docs) {
+    const parent = doc.parent_document_id;
+    if (parent && present.has(parent)) {
+      children.set(parent, [...(children.get(parent) ?? []), doc]);
+    } else {
+      roots.push(doc);
+    }
+  }
+  return roots.flatMap((doc) => [
+    { doc, isChild: false },
+    ...(children.get(doc.id) ?? []).map((child) => ({ doc: child, isChild: true })),
+  ]);
+}
+
+/** Comma-separated selectors as the API's list, blanks dropped (P6.2). */
+function splitSelectors(value: string): string[] {
+  return value
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== '');
+}
 
 function statusClass(status: string): string {
   if (status === 'ready') return 'text-good-ink';
@@ -223,10 +277,21 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                 </tr>
               </thead>
               <tbody>
-                {docs.map((doc) => (
+                {orderDocuments(docs).map(({ doc, isChild }) => (
                   <tr key={doc.id} className="border-b border-hairline last:border-b-0">
-                    <td className="max-w-[16rem] py-3 pr-3 text-ink" title={doc.uri}>
-                      <span className="block truncate">{documentLabel(doc)}</span>
+                    <td
+                      className={cn('max-w-[16rem] py-3 pr-3 text-ink', isChild && 'pl-5')}
+                      title={doc.uri}
+                    >
+                      <span className="block truncate">
+                        {/* A crawled page sits under the crawl that found it.
+                            Indented rather than in a collapsible group: 25 rows
+                            is a list worth reading, and a group that has to be
+                            opened hides exactly the per-page status the crawl
+                            exists to give. */}
+                        {isChild && <span className="text-ink-3">↳ </span>}
+                        {documentLabel(doc)}
+                      </span>
                       {/* The uri stays visible under a real title: the title says
                           what the document is, the uri says which file it came
                           from, and a list of documents needs both. */}
@@ -246,6 +311,18 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                       {doc.status === 'error' && doc.error && (
                         <span className="block text-xs font-normal text-ink-3" title={doc.error}>
                           {doc.error}
+                        </span>
+                      )}
+                      {/* P6.2: not an error — the document is ready and
+                          searchable, it just isn't scoped the way it was set
+                          up. Shown in the status cell because that is where
+                          someone looks to find out what happened to it. */}
+                      {doc.warning && (
+                        <span
+                          className="block text-xs font-normal text-warning-ink"
+                          title={doc.warning}
+                        >
+                          {doc.warning}
                         </span>
                       )}
                     </td>
@@ -296,7 +373,28 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
 
   const payload = (): DocumentCreate => {
     const url = form.url.trim();
-    if (url !== '') return { source_kind: 'url', url };
+    if (url !== '') {
+      const selector = form.contentSelector.trim();
+      const excludes = splitSelectors(form.excludeSelectors);
+      // Omitted when blank, never sent as '' or []: the server hashes this
+      // config into the fingerprint, and "no selector" is a different claim
+      // from "an empty selector".
+      const scoping = {
+        ...(selector !== '' ? { content_selector: selector } : {}),
+        ...(excludes.length > 0 ? { exclude_selectors: excludes } : {}),
+      };
+      if (!form.crawl) return { source_kind: 'url', url, ...scoping };
+      const pages = Number(form.maxPages);
+      return {
+        source_kind: 'crawl',
+        url,
+        ...scoping,
+        max_pages: Number.isFinite(pages)
+          ? Math.max(1, Math.min(MAX_CRAWL_PAGES, Math.trunc(pages)))
+          : DEFAULT_CRAWL_PAGES,
+        use_sitemap: form.useSitemap,
+      };
+    }
     return {
       source_kind: 'upload',
       text: form.text,
@@ -317,7 +415,9 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
     setPicks({});
   };
 
-  const format = structuredFormat(form.url.trim() || form.filename.trim());
+  // A crawl indexes pages, never rows — offering the field picker because the
+  // seed URL happens to end in .json would be a dead end.
+  const format = form.crawl ? null : structuredFormat(form.url.trim() || form.filename.trim());
 
   const loadPreview = useMutation({
     mutationFn: () => previewDocument(kbId, payload()),
@@ -371,6 +471,87 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
           onChange={(event) => edit({ url: event.target.value })}
         />
       </div>
+
+      {form.url.trim() !== '' && (
+        // P6.2: only once there is a link to apply them to. Shown inline rather
+        // than behind the disclosure because "one page or the whole site" is the
+        // choice that changes what gets created, and it is not an advanced one.
+        <div className="flex flex-col gap-2 rounded border border-hairline-2 bg-surface p-3">
+          <label className="flex items-center gap-2 text-[13px] text-ink">
+            <input
+              type="checkbox"
+              checked={form.crawl}
+              onChange={(event) => edit({ crawl: event.target.checked })}
+              aria-label="Index the whole site"
+            />
+            Index the whole site, not just this page
+          </label>
+          {form.crawl && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="doc-max-pages">Most pages to index</Label>
+                <Input
+                  id="doc-max-pages"
+                  type="number"
+                  min={1}
+                  max={MAX_CRAWL_PAGES}
+                  value={form.maxPages}
+                  onChange={(event) => edit({ maxPages: event.target.value })}
+                />
+                <p className="text-[11px] text-ink-3">
+                  Each page becomes its own document, so you can see which ones worked.
+                </p>
+              </div>
+              <label className="flex items-start gap-2 text-[13px] text-ink">
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={form.useSitemap}
+                  onChange={(event) => edit({ useSitemap: event.target.checked })}
+                  aria-label="Use the site’s sitemap"
+                />
+                <span>
+                  Use the site’s sitemap
+                  <span className="block text-[11px] text-ink-3">
+                    Falls back to following links when there isn’t one.
+                  </span>
+                </span>
+              </label>
+            </div>
+          )}
+          <details className="text-[13px]">
+            <summary className="cursor-pointer text-ink-2">Advanced</summary>
+            <div className="mt-2 grid gap-3">
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="doc-content-selector">Only read content inside</Label>
+                <Input
+                  id="doc-content-selector"
+                  placeholder="main"
+                  value={form.contentSelector}
+                  onChange={(event) => edit({ contentSelector: event.target.value })}
+                />
+                <p className="text-[11px] text-ink-3">
+                  A CSS selector, e.g. <code>main</code> or <code>#docs-content</code>. Leave
+                  blank to read the whole page.
+                </p>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="doc-exclude-selectors">Ignore these parts</Label>
+                <Input
+                  id="doc-exclude-selectors"
+                  placeholder="nav, .sidebar, footer"
+                  value={form.excludeSelectors}
+                  onChange={(event) => edit({ excludeSelectors: event.target.value })}
+                />
+                <p className="text-[11px] text-ink-3">
+                  Keeps navigation and footers out of every chunk. Separate with commas.
+                </p>
+              </div>
+            </div>
+          </details>
+        </div>
+      )}
+
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="doc-text">…or paste text</Label>
         <textarea

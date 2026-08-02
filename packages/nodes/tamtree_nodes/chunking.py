@@ -62,6 +62,7 @@ __all__ = [
     "record_format",
     "records_to_pieces",
     "render_value",
+    "scope_html",
 ]
 
 #: The per-KB `chunk_strategy` vocabulary, mirrored by the migration's CHECK.
@@ -83,6 +84,7 @@ _SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+")
 _PDF_MIME = "application/pdf"
 _MARKDOWN_MIMES = ("text/markdown", "text/x-markdown")
 _HTML_MIMES = ("text/html", "application/xhtml+xml")
+_HEADING_TAGS = ("h1", "h2", "h3", "h4", "h5", "h6")
 
 
 #: Ceiling on records mapped from one document (P4.1). `parse_records` has no
@@ -261,6 +263,70 @@ def parse_blocks(data: bytes, mime_type: str) -> list[Block]:
     return [Block(text=text)] if text.strip() else []
 
 
+def is_html(mime_type: str) -> bool:
+    """Whether DOM scoping applies to this document (P6.2)."""
+    return mime_type in _HTML_MIMES
+
+
+def scope_html(
+    text: str,
+    *,
+    content_selector: str | None = None,
+    exclude_selectors: Sequence[str] = (),
+) -> tuple[str, str]:
+    """Narrow a page to the part worth indexing (D-K7), returning
+    `(html, warning)`.
+
+    A documentation site puts the same nav, sidebar and footer on every page.
+    Indexed as-is, those repeat across every chunk of every document and drown
+    the content in boilerplate that matches every query equally. `content_selector`
+    keeps only what matches; `exclude_selectors` drops what does not belong even
+    inside it.
+
+    **A selector that matches nothing falls back to the whole page and says so.**
+    Returning an empty document instead would be defensible — the user did ask
+    for `#docs-content` — but a site that renames a wrapper would silently empty
+    every document on the next sync, and an empty KB is a much worse failure than
+    a noisy one. The warning is what makes the fallback visible rather than
+    merely quiet; it rides on the document row for the UI to show.
+
+    Exclusions matching nothing are **not** warned about: `nav, .sidebar, footer`
+    is a reasonable list to apply to a whole site, and most pages will not have
+    all three. Only the positive selector — the one that decides what is kept —
+    is load-bearing enough that its failure needs saying.
+    """
+    if not content_selector and not exclude_selectors:
+        return text, ""
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(text, "html.parser")
+    warning = ""
+    if content_selector:
+        try:
+            matches = soup.select(content_selector)
+        except Exception:
+            # Selector syntax is user input arriving from a form. A bad one is
+            # the author's mistake to see, not an ingest that dies with a
+            # soupsieve stack trace in the document's error field.
+            return text, (
+                f"“{content_selector}” is not a valid selector, so the whole page was indexed."
+            )
+        if matches:
+            soup = BeautifulSoup("".join(str(match) for match in matches), "html.parser")
+        else:
+            warning = (
+                f"Nothing on the page matched “{content_selector}”, so the whole page was indexed."
+            )
+    for selector in exclude_selectors:
+        try:
+            doomed = soup.select(selector)
+        except Exception:
+            continue
+        for element in doomed:
+            element.decompose()
+    return str(soup), warning
+
+
 def extract_title(blocks: list[Block], *, uri: str = "", filename: str = "") -> str:
     """A display name for a document, best available source first (P3.3).
 
@@ -328,66 +394,56 @@ def _markdown_blocks(text: str) -> list[Block]:
 
 
 def _html_blocks(text: str) -> list[Block]:
-    """h1-h6 sectioning through the stdlib parser.
+    """h1-h6 sectioning, through BeautifulSoup since P6.2.
 
-    `html.parser` rather than BeautifulSoup because bs4 is not a dependency yet
-    — D-K7 adds it in P6.2 for DOM-scoped extraction, and this can move onto it
-    then. Until then the job here is narrow enough for the stdlib: find the
-    headings, take the text between them, drop script and style content.
+    This was written on `html.parser` because bs4 was not yet a dependency; D-K7
+    added it for DOM scoping and this moved onto it, deliberately rather than
+    for tidiness. The stdlib version tracked headings by *matching end tags*, so
+    an unclosed `<h2>` swallowed the rest of the page as heading text — rare in
+    hand-written HTML and routine in the wild, which is exactly the input a
+    crawl (P6.2) feeds it. bs4 closes the tag for us and the question stops
+    arising.
+
+    Output is unchanged for well-formed input: one block per heading section,
+    the heading text opening its own section (mirroring the markdown reader),
+    `script`/`style` dropped.
     """
-    from html.parser import HTMLParser
+    from bs4 import BeautifulSoup, Tag
+    from bs4.element import Comment, NavigableString
 
-    class _Sectioner(HTMLParser):
-        def __init__(self) -> None:
-            super().__init__(convert_charrefs=True)
-            self.blocks: list[Block] = []
-            self.path: list[str] = []
-            self._buffer: list[str] = []
-            self._heading_depth: int | None = None
-            self._heading_text: list[str] = []
-            self._skip = 0
+    soup = BeautifulSoup(text, "html.parser")
+    for noise in soup(["script", "style"]):
+        noise.decompose()
 
-        def _flush(self, at_path: list[str]) -> None:
-            body = " ".join(" ".join(self._buffer).split())
-            self._buffer.clear()
-            if body:
-                self.blocks.append(Block(text=body, headings_path=list(at_path)))
+    blocks: list[Block] = []
+    path: list[str] = []
+    buffer: list[str] = []
 
-        def handle_starttag(self, tag: str, attrs: Any) -> None:
-            if tag in ("script", "style"):
-                self._skip += 1
-                return
-            if len(tag) == 2 and tag[0] == "h" and tag[1].isdigit() and 1 <= int(tag[1]) <= 6:
-                self._flush(self.path)
-                self._heading_depth = int(tag[1])
-                self._heading_text = []
+    def flush(at_path: list[str]) -> None:
+        body = " ".join(" ".join(buffer).split())
+        buffer.clear()
+        if body:
+            blocks.append(Block(text=body, headings_path=list(at_path)))
 
-        def handle_endtag(self, tag: str) -> None:
-            if tag in ("script", "style"):
-                self._skip = max(0, self._skip - 1)
-                return
-            if self._heading_depth is not None and tag == f"h{self._heading_depth}":
-                title = " ".join(" ".join(self._heading_text).split())
-                del self.path[self._heading_depth - 1 :]
-                self.path.append(title)
-                # Mirrors the markdown reader: the heading text opens its own
-                # section rather than being discarded.
-                self._buffer.append(title)
-                self._heading_depth = None
-
-        def handle_data(self, data: str) -> None:
-            if self._skip:
-                return
-            if self._heading_depth is not None:
-                self._heading_text.append(data)
-            else:
-                self._buffer.append(data)
-
-    parser = _Sectioner()
-    parser.feed(text)
-    parser.close()
-    parser._flush(parser.path)
-    return parser.blocks
+    for node in soup.descendants:
+        element: Any = node
+        if isinstance(element, Tag) and element.name in _HEADING_TAGS:
+            flush(path)
+            depth = int(element.name[1])
+            title = " ".join(element.get_text(" ").split())
+            # A deeper heading nests under the current path; a shallower or
+            # equal one replaces everything from its own level down.
+            del path[depth - 1 :]
+            path.append(title)
+            buffer.append(title)
+        elif isinstance(element, NavigableString) and not isinstance(element, Comment):
+            # A heading's own strings are descendants too, and were already
+            # taken by `get_text` above — without this they would be counted
+            # into the section a second time.
+            if element.find_parent(_HEADING_TAGS) is None:
+                buffer.append(str(element))
+    flush(path)
+    return blocks
 
 
 def _pdf_blocks(data: bytes) -> list[Block]:

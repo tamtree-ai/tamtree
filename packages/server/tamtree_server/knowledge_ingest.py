@@ -7,6 +7,7 @@ the nodes/AI stacks (§20.2); this module composes them here in the server.
 import hashlib
 import json
 import logging
+from collections.abc import Sequence
 from decimal import Decimal
 from typing import Any
 
@@ -14,6 +15,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.models import IngestPlan, IngestResult
 from tamtree_engine.stores import ModelResolver, ObjectStore
+from tamtree_nodes.knowledge import normalize_exclude_selectors
 from tamtree_sdk import PluginRegistry
 from tamtree_sdk.extensions import SourceDocument
 from tamtree_sdk.host import HostServices
@@ -34,6 +36,9 @@ __all__ = ["EmbeddingDriftError", "PostgresKbStore", "ServerIngestor"]
 _MAX_ERROR_LEN = 500
 _MAX_STAGE_LEN = 200
 _MAX_TITLE_LEN = 300
+# P6.2: advisory notes render on a table row, so they are one sentence long by
+# design. The cap is a backstop against a selector string pasted in wholesale.
+_MAX_WARNING_LEN = 500
 # The fallback kind for a child whose emitter named none — which, post-I1, means
 # a *fetched* child: its bytes are already stored, so nothing needs to route it.
 # Deliberately served by no registered source, so it cannot be re-ingested; a
@@ -41,7 +46,9 @@ _MAX_TITLE_LEN = 300
 _CHILD_SOURCE_KIND = "child"
 
 
-def _content_hash(fetched: "list[tuple[SourceDocument, bytes]]") -> str:
+def _content_hash(
+    fetched: "list[tuple[SourceDocument, bytes]]", discovered: "Sequence[str]" = ()
+) -> str:
     """sha256 over everything this fetch produced (D-K7 change detection).
 
     The uri, the mime type and the length are folded in ahead of each body, not
@@ -50,11 +57,28 @@ def _content_hash(fetched: "list[tuple[SourceDocument, bytes]]") -> str:
     ingest will produce even though the payload is identical. The length
     delimiter is what stops two different splits of the same concatenated bytes
     hashing alike.
+
+    **`discovered` is what makes the hash meaningful for a discovery source
+    (P6.2), and leaving it out was a real trap.** A crawl fetches nothing and
+    emits children, so its `fetched` list is empty — and the hash of an empty
+    list is a constant. Every crawl after the first would have matched it and
+    skipped, so a site would have been enumerated exactly once and never again.
+    Folding in the discovered URIs makes the crawl's "content" what it actually
+    is: the set of pages the site currently has.
+
+    Only folded in when there are any, so a single-document source hashes
+    exactly as it did before this argument existed.
     """
     digest = hashlib.sha256()
     for doc, data in fetched:
         digest.update(f"{doc.uri}\0{doc.mime_type}\0{len(data)}\0".encode())
         digest.update(data)
+    if discovered:
+        # Sorted: discovery order is a property of the sitemap or the link
+        # graph, not of the site's content, and a reordering is not a change.
+        digest.update(b"\0discovered\0")
+        for uri in sorted(discovered):
+            digest.update(f"{uri}\0".encode())
     return digest.hexdigest()
 
 
@@ -84,6 +108,15 @@ def _config_fingerprint(plan: IngestPlan) -> str:
             "field_map": plan.source_config.get("field_map"),
             "title": plan.title,
             "tags": sorted(plan.tags),
+            # P6.2: narrowing the page changes the text that gets embedded, so a
+            # selector edit has to force a re-ingest exactly as a chunking change
+            # does. Normalized through the same helper the source uses, or
+            # `"nav, footer"` and `["nav", "footer"]` would hash differently
+            # while meaning the same thing.
+            "content_selector": str(plan.source_config.get("content_selector") or ""),
+            "exclude_selectors": sorted(
+                normalize_exclude_selectors(plan.source_config.get("exclude_selectors"))
+            ),
         },
         sort_keys=True,
         separators=(",", ":"),
@@ -357,6 +390,11 @@ class _IngestContext:
         self._registry = registry
         self._known_kinds: frozenset[str] | None = None
         self._block_private = block_private
+        # P6.2: every child URI this run emitted, in emit order. The ingestor
+        # reconciles the parent's children against it — a page that vanished
+        # from the sitemap must not stay in the KB answering questions — so this
+        # is the record of "what the source says exists *now*".
+        self.emitted_uris: list[str] = []
 
     async def put_object(self, data: bytes, mime_type: str) -> str:
         key = f"kb/{self.workspace_id}/{self.kb_id}/{uuid7()}"
@@ -498,6 +536,7 @@ class _IngestContext:
                     },
                 )
             ).scalar_one()
+        self.emitted_uris.append(doc.uri)
         return str(child_id)
 
 
@@ -580,8 +619,10 @@ class ServerIngestor:
             chunk_records,
             extract_title,
             field_map_from_config,
+            is_html,
             parse_blocks,
             record_format,
+            scope_html,
         )
 
         # One resolution point, two tiers behind it (D-G5): registry first, then
@@ -630,6 +671,13 @@ class ServerIngestor:
         # takes the block path exactly as it did — which is what keeps the
         # structured route additive rather than a change of behaviour.
         field_map = field_map_from_config(plan.source_config.get("field_map"))
+        # P6.2: DOM scoping, shared by `url` and by the `crawl` children that
+        # inherit it. Read from the document's own config rather than the KB's:
+        # one KB legitimately mixes a docs site with a PDF, and a selector that
+        # applies to one is meaningless on the other.
+        content_selector = str(plan.source_config.get("content_selector") or "").strip()
+        exclude_selectors = normalize_exclude_selectors(plan.source_config.get("exclude_selectors"))
+        warnings: list[str] = []
         # P6.1 (D-K7): fetch first, in full, and only then decide whether to
         # parse. The two phases used to be one loop; splitting them is what
         # makes the skip worth having, because everything expensive — prep's
@@ -660,7 +708,14 @@ class ServerIngestor:
                 raise RuntimeError(f"content {doc.content_ref!r} missing from the object store")
             fetched.append((doc, data))
 
-        content_hash = _content_hash(fetched)
+        # P6.2: reconcile the children before anything else can return early.
+        # A source that emitted any is telling us what exists *now*, so a child
+        # it did not re-emit no longer does. Runs only on a clean fetch — a
+        # discovery that raised half-way would otherwise prune the pages it had
+        # not reached yet.
+        await self._prune_children(plan, ctx.emitted_uris, adapter)
+
+        content_hash = _content_hash(fetched, ctx.emitted_uris)
         fingerprint = _config_fingerprint(plan)
         # A stored hash of `''` means "nothing recorded" — a document last
         # ingested before P6.1 — and never matches, so its next sync takes the
@@ -702,6 +757,19 @@ class ServerIngestor:
                 # `parse_document` is still there and still the thing
                 # `chunk_text` was written for — nothing was replaced, a second
                 # path was added beside it.
+                # P6.2 (D-K7): narrow the page before parsing it. Applied here
+                # rather than inside `parse_blocks` so the "matched nothing"
+                # warning has somewhere to go — a parser that returns blocks has
+                # no channel for "I did something other than what you asked".
+                if is_html(doc.mime_type) and (content_selector or exclude_selectors):
+                    scoped, warning = scope_html(
+                        data.decode("utf-8", errors="replace"),
+                        content_selector=content_selector,
+                        exclude_selectors=exclude_selectors,
+                    )
+                    data = scoped.encode("utf-8")
+                    if warning:
+                        warnings.append(warning)
                 blocks = parse_blocks(data, doc.mime_type)
                 piece_batch = chunk_document(
                     blocks,
@@ -728,6 +796,7 @@ class ServerIngestor:
             # config produce no chunks" is a real result, and re-deriving it
             # every sync would re-parse the document forever.
             await self._record_sync_state(plan, content_hash, fingerprint)
+            await self._record_warning(plan, warnings)
             return IngestResult(chunk_count=0, embed_dim=0)
 
         profile = await self._models.resolve_profile(plan.workspace_id, plan.embed_profile or None)
@@ -773,7 +842,97 @@ class ServerIngestor:
         # hash for an ingest that failed after this point would let the next
         # sync skip a document whose vectors were never stored.
         await self._record_sync_state(plan, content_hash, fingerprint)
+        await self._record_warning(plan, warnings)
         return IngestResult(chunk_count=len(chunks), embed_dim=batch.dim)
+
+    async def _record_warning(self, plan: IngestPlan, warnings: "Sequence[str]") -> None:
+        """Write (or clear) the document's advisory note (P6.2).
+
+        Always written, including when empty: a selector fixed since the last
+        sync must stop warning, and a warning that outlives its cause is worse
+        than none because it teaches people to ignore the field.
+        """
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"),
+                {"ws": plan.workspace_id},
+            )
+            await conn.execute(
+                text(
+                    "UPDATE kb_documents SET warning = :warning, updated_at = now()"
+                    " WHERE id = :doc AND workspace_id = :ws"
+                ),
+                {
+                    "warning": " ".join(warnings)[:_MAX_WARNING_LEN],
+                    "doc": plan.document_id,
+                    "ws": plan.workspace_id,
+                },
+            )
+
+    async def _prune_children(
+        self, plan: IngestPlan, emitted: "Sequence[str]", adapter: VectorStoreAdapter
+    ) -> None:
+        """Delete children this discovery run did not re-emit (D-K7).
+
+        A crawl whose sitemap dropped a page must drop the document too, or the
+        KB keeps answering from a page that no longer exists — the failure mode
+        is a confidently-cited dead link, which is worse than a gap.
+
+        Vectors go before rows: a row deleted first would leave chunks nothing
+        points at, and the KB would keep retrieving them. The reverse leaves at
+        worst an orphaned vector that the next `adapter.delete` for that document
+        clears.
+
+        Deliberately a no-op when nothing was emitted, which is every non-
+        discovery source. Prune-on-empty would be the more literal reading of
+        "reconcile", but it would mean any source that stopped emitting — a
+        transient sitemap 404 that still parsed — silently emptied its own KB.
+        A crawl that genuinely finds zero pages leaves its children in place and
+        each one then fails or 404s on its own next sync, which surfaces the
+        problem without destroying anything.
+        """
+        if not emitted:
+            return
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"),
+                {"ws": plan.workspace_id},
+            )
+            stale = (
+                await conn.execute(
+                    text(
+                        "SELECT id FROM kb_documents"
+                        " WHERE workspace_id = :ws AND kb_id = :kb"
+                        "   AND parent_document_id = :parent"
+                        "   AND uri <> ALL(:kept)"
+                    ),
+                    {
+                        "ws": plan.workspace_id,
+                        "kb": plan.kb_id,
+                        "parent": plan.document_id,
+                        "kept": list(emitted),
+                    },
+                )
+            ).all()
+        if not stale:
+            return
+        for row in stale:
+            child_id = str(row.id)
+            await adapter.delete(plan.workspace_id, plan.kb_id, document_id=child_id)
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"),
+                {"ws": plan.workspace_id},
+            )
+            await conn.execute(
+                text("DELETE FROM kb_documents WHERE workspace_id = :ws AND id = ANY(:ids)"),
+                {"ws": plan.workspace_id, "ids": [str(row.id) for row in stale]},
+            )
+        logger.info(
+            "kb ingest %s: pruned %d child document(s) no longer at the source",
+            plan.document_id,
+            len(stale),
+        )
 
     async def _record_sync_state(
         self, plan: IngestPlan, content_hash: str, fingerprint: str

@@ -100,6 +100,10 @@ export function lastSyncedLabel(iso: string | null, now: Date = new Date()): str
   return `Last synced ${Math.floor(hours / 24)}d ago`;
 }
 
+/** P6.2 (D-K7) crawl bounds, mirroring the source's own constants. */
+export const DEFAULT_CRAWL_PAGES = 25;
+export const MAX_CRAWL_PAGES = 100;
+
 export const DISTANCE_METRICS = ['cosine', 'dot', 'l2'] as const;
 export type DistanceMetric = (typeof DISTANCE_METRICS)[number];
 
@@ -215,6 +219,13 @@ export interface KbDocument {
   mime_type: string;
   status: string;
   error: string;
+  /** P6.2: the last ingest worked but not as asked — a DOM selector matched
+   *  nothing, say. Blank when there is nothing to say. Not an error: the
+   *  document is `ready` and searchable, just not scoped the way it was set up. */
+  warning: string;
+  /** P6.2: the crawl that discovered this page, or `null` for a top-level
+   *  document. The table nests children under their parent. */
+  parent_document_id: string | null;
   chunk_count: number;
   /** The declarative source-spec version this document's last ingest
    *  resolved; `null` for code-tier and built-in sources (D-H1). */
@@ -230,13 +241,20 @@ export interface FieldMap {
 }
 
 export interface DocumentCreate {
-  source_kind: 'url' | 'upload';
+  source_kind: 'url' | 'upload' | 'crawl';
   url?: string;
   text?: string;
   filename?: string;
   mime_type?: string;
   title?: string;
   tags?: string[];
+  /** P6.2 DOM scoping, for `url` and `crawl`. A crawl passes both to every page
+   *  it finds, which is what keeps a site's navigation out of every chunk. */
+  content_selector?: string;
+  exclude_selectors?: string[];
+  /** `crawl` only. */
+  max_pages?: number;
+  use_sitemap?: boolean;
   /** Present only for a CSV/JSON file the user mapped; absent indexes the file
    *  as prose, which is what every document did before P4.1. */
   field_map?: FieldMap;

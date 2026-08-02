@@ -48,6 +48,8 @@ const doc = (overrides: Partial<KbDocument>): KbDocument => ({
   status: 'ready',
   error: '',
   chunk_count: 4,
+  warning: '',
+  parent_document_id: null,
   source_version: null,
   created_at: '2026-07-08T10:00:00',
   updated_at: '2026-07-08T10:00:00',
@@ -523,5 +525,119 @@ describe('KnowledgeDetailPage', () => {
     expect(JSON.parse(String((patch[1] as RequestInit).body))).toEqual({
       sync_frequency: '6h',
     });
+  });
+
+  // -- P6.2 (D-K7): crawl and DOM scoping -------------------------------------
+
+  it('adds a whole site as a crawl, with its bounds and selectors', async () => {
+    const fetchMock = stubApi([kb({ document_count: 0, chunk_count: 0 })], []);
+    mount();
+    fireEvent.change(await screen.findByLabelText('Add from a link'), {
+      target: { value: 'https://docs.test/' },
+    });
+    fireEvent.click(await screen.findByLabelText('Index the whole site'));
+    fireEvent.change(screen.getByLabelText('Most pages to index'), { target: { value: '10' } });
+    fireEvent.change(screen.getByLabelText('Only read content inside'), {
+      target: { value: 'main' },
+    });
+    fireEvent.change(screen.getByLabelText('Ignore these parts'), {
+      target: { value: 'nav, footer' },
+    });
+    fireEvent.click(screen.getByText('Add document'));
+
+    const post = await vi.waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([u, init]) =>
+          String(u).endsWith('/documents') && (init as RequestInit)?.method === 'POST',
+      );
+      if (!call) throw new Error('no POST yet');
+      return call;
+    });
+    expect(JSON.parse(String((post[1] as RequestInit).body))).toEqual({
+      source_kind: 'crawl',
+      url: 'https://docs.test/',
+      content_selector: 'main',
+      exclude_selectors: ['nav', 'footer'],
+      max_pages: 10,
+      use_sitemap: true,
+    });
+  });
+
+  it('omits blank selectors rather than sending them empty', async () => {
+    // The server hashes this config into the fingerprint, so "no selector" and
+    // "an empty selector" must not be two different documents.
+    const fetchMock = stubApi([kb({ document_count: 0, chunk_count: 0 })], []);
+    mount();
+    fireEvent.change(await screen.findByLabelText('Add from a link'), {
+      target: { value: 'https://docs.test/page' },
+    });
+    fireEvent.click(screen.getByText('Add document'));
+
+    const post = await vi.waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([u, init]) =>
+          String(u).endsWith('/documents') && (init as RequestInit)?.method === 'POST',
+      );
+      if (!call) throw new Error('no POST yet');
+      return call;
+    });
+    expect(JSON.parse(String((post[1] as RequestInit).body))).toEqual({
+      source_kind: 'url',
+      url: 'https://docs.test/page',
+    });
+  });
+
+  it('offers the crawl options only once there is a link to apply them to', async () => {
+    stubApi([kb({ document_count: 0, chunk_count: 0 })], []);
+    mount();
+    await screen.findByLabelText('Add from a link');
+    expect(screen.queryByLabelText('Index the whole site')).toBeNull();
+  });
+
+  it('shows a scoping warning without calling the document broken', async () => {
+    stubApi(
+      [kb({})],
+      [doc({ status: 'ready', warning: 'Nothing on the page matched “#docs”.' })],
+    );
+    mount();
+    // `ready`, not `error` — the document is searchable, just not scoped the
+    // way it was set up.
+    expect(await screen.findByText('Ready')).toBeTruthy();
+    expect(screen.getByText(/Nothing on the page matched/)).toBeTruthy();
+  });
+
+  it('nests crawled pages under the crawl that found them', async () => {
+    const parent = doc({ id: 'crawl-1', source_kind: 'crawl', uri: 'https://docs.test/' });
+    const child = doc({
+      id: 'page-1',
+      uri: 'https://docs.test/a',
+      parent_document_id: 'crawl-1',
+    });
+    // Server order is newest-first, so the child can arrive before its parent —
+    // the grouping must not depend on the order it was sent in.
+    stubApi([kb({})], [child, parent]);
+    mount();
+
+    const rows = await vi.waitFor(() => {
+      const found = document.querySelectorAll('tbody tr');
+      if (found.length < 2) throw new Error('rows not rendered yet');
+      return Array.from(found);
+    });
+    expect(rows[0].textContent).toContain('https://docs.test/');
+    expect(rows[1].textContent).toContain('https://docs.test/a');
+    expect(rows[1].textContent).toContain('↳');
+  });
+
+  it('keeps an orphaned child visible at the top level', async () => {
+    // A document nobody can see is a document nobody can delete.
+    stubApi([kb({})], [doc({ id: 'page-9', parent_document_id: 'not-in-this-page' })]);
+    mount();
+    const rows = await vi.waitFor(() => {
+      const found = document.querySelectorAll('tbody tr');
+      if (found.length < 1) throw new Error('rows not rendered yet');
+      return Array.from(found);
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].textContent).not.toContain('↳');
   });
 });

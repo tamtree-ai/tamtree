@@ -12,6 +12,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import InMemoryObjectStore
 from tamtree_sdk import PluginRegistry
+from tamtree_sdk.extensions import SourceDocument
+from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES
 from tamtree_server.knowledge_ingest import (
     EmbeddingDriftError,
     PostgresKbStore,
@@ -1019,3 +1021,438 @@ async def test_documents_ingested_before_p6_1_are_never_skipped(
     assert not result.skipped
     recorded_hash, recorded_fingerprint = await _sync_state(admin_engine, doc)
     assert recorded_hash and recorded_fingerprint
+
+
+# -- P6.2 (D-K7): DOM scoping, warnings and child reconciliation ----------------
+
+_SITE_PAGE = b"""
+<html><body>
+  <nav>Home Docs Support</nav>
+  <main><h1>Refunds</h1><p>Claim a refund within thirty days of purchase.</p></main>
+  <footer>Copyright 2026 Example</footer>
+</body></html>
+"""
+
+
+async def _seed_html(admin: AsyncEngine, *, source_config: dict[str, Any]) -> tuple[str, str, str]:
+    """A KB whose single document is an HTML page with DOM-scoping config."""
+    ws, kb, doc = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    async with admin.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :s, :s)"),
+            {"id": ws, "s": f"ws-{ws[:8]}"},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile,"
+                " chunk_target_tokens, chunk_overlap_pct)"
+                " VALUES (:id, :ws, 'KB', 'fake', 800, 15)"
+            ),
+            {"id": kb, "ws": ws},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind, source_config,"
+                " uri, mime_type)"
+                " VALUES (:id, :ws, :kb, 'upload', CAST(:cfg AS jsonb),"
+                " 'https://docs.test/refunds', 'text/html')"
+            ),
+            {"id": doc, "ws": ws, "kb": kb, "cfg": json.dumps(source_config)},
+        )
+    return ws, kb, doc
+
+
+async def _chunk_texts(admin: AsyncEngine, kb_id: str) -> list[str]:
+    async with admin.connect() as conn:
+        return [
+            str(row.text)
+            for row in (
+                await conn.execute(
+                    text("SELECT text FROM kb_chunks WHERE kb_id = :kb ORDER BY ord"),
+                    {"kb": kb_id},
+                )
+            ).all()
+        ]
+
+
+async def _warning_of(admin: AsyncEngine, document_id: str) -> str:
+    async with admin.connect() as conn:
+        return str(
+            (
+                await conn.execute(
+                    text("SELECT warning FROM kb_documents WHERE id = :d"), {"d": document_id}
+                )
+            ).scalar_one()
+        )
+
+
+async def test_dom_scoping_keeps_the_page_boilerplate_out_of_the_chunks(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    ws, kb, doc = await _seed_html(
+        admin_engine,
+        source_config={
+            "content_ref": "REF",
+            "mime_type": "text/html",
+            "content_selector": "main",
+        },
+    )
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", _SITE_PAGE)
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    await ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(plan)
+
+    body = " ".join(await _chunk_texts(admin_engine, kb))
+    assert "Claim a refund within thirty days" in body
+    assert "Home Docs Support" not in body
+    assert "Copyright 2026" not in body
+    assert await _warning_of(admin_engine, doc) == ""
+
+
+async def test_a_selector_matching_nothing_indexes_the_page_and_warns_on_the_row(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """The document is `ready` and searchable — it is just not scoped the way it
+    was set up, which is exactly what `warning` exists to say and what `error`
+    would say wrongly."""
+    ws, kb, doc = await _seed_html(
+        admin_engine,
+        source_config={
+            "content_ref": "REF",
+            "mime_type": "text/html",
+            "content_selector": "#missing",
+        },
+    )
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", _SITE_PAGE)
+    kb_store = PostgresKbStore(engine_role_engine)
+    plan = await kb_store.prepare_ingest(ws, doc)
+    result = await ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(plan)
+    await kb_store.complete_ingest(ws, doc, chunk_count=result.chunk_count)
+
+    body = " ".join(await _chunk_texts(admin_engine, kb))
+    assert "Home Docs Support" in body, "fell back to the whole page"
+    warning = await _warning_of(admin_engine, doc)
+    assert "#missing" in warning
+
+    async with admin_engine.connect() as conn:
+        status = (
+            await conn.execute(
+                text("SELECT status, error FROM kb_documents WHERE id = :d"), {"d": doc}
+            )
+        ).first()
+    assert status is not None
+    assert (status.status, status.error) == ("ready", "")
+
+
+async def test_a_fixed_selector_clears_the_previous_warning(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """A warning that outlives its cause teaches people to ignore the field."""
+    ws, _kb, doc = await _seed_html(
+        admin_engine,
+        source_config={
+            "content_ref": "REF",
+            "mime_type": "text/html",
+            "content_selector": "#missing",
+        },
+    )
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", _SITE_PAGE)
+    kb_store = PostgresKbStore(engine_role_engine)
+    ingestor = ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    )
+    await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))
+    assert await _warning_of(admin_engine, doc) != ""
+
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE kb_documents SET source_config = CAST(:cfg AS jsonb) WHERE id = :d"),
+            {
+                "cfg": json.dumps(
+                    {"content_ref": "REF", "mime_type": "text/html", "content_selector": "main"}
+                ),
+                "d": doc,
+            },
+        )
+    await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))
+    assert await _warning_of(admin_engine, doc) == ""
+
+
+async def test_changing_a_selector_defeats_the_hash_skip(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """Selectors change the text that gets embedded, so they belong in the P6.1
+    config fingerprint exactly as the chunking knobs do — otherwise the next
+    sync would skip the very document whose scoping just changed."""
+    ws, _kb, doc = await _seed_html(
+        admin_engine,
+        source_config={
+            "content_ref": "REF",
+            "mime_type": "text/html",
+            "content_selector": "main",
+        },
+    )
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", _SITE_PAGE)
+    kb_store = PostgresKbStore(engine_role_engine)
+    ingestor = ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    )
+    first = await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))
+    await kb_store.complete_ingest(ws, doc, chunk_count=first.chunk_count)
+    # Ingest 2 is *not* skipped, and that is the documented title wrinkle rather
+    # than a bug: ingest 1 extracted "Refunds" and wrote it back, so this plan's
+    # `title` differs from the one the fingerprint was taken over. It converges
+    # here and stays converged — see `_config_fingerprint`.
+    second = await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))
+    assert not second.skipped
+    await kb_store.complete_ingest(ws, doc, chunk_count=second.chunk_count)
+    assert (await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))).skipped
+
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE kb_documents SET source_config = CAST(:cfg AS jsonb) WHERE id = :d"),
+            {
+                "cfg": json.dumps(
+                    {
+                        "content_ref": "REF",
+                        "mime_type": "text/html",
+                        "content_selector": "main",
+                        "exclude_selectors": ["h1"],
+                    }
+                ),
+                "d": doc,
+            },
+        )
+    assert not (await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))).skipped
+
+
+class StubDiscoverySource:
+    """A knowledge source that discovers `urls` and fetches nothing.
+
+    Stands in for the crawl at the *ingestor* level: what matters here is the
+    platform's half — child rows, reconciliation, and the content hash of a
+    fetch that produced no bytes — not how a sitemap is parsed (that is tested
+    against the real source in `packages/nodes`).
+    """
+
+    kind = "stub-discovery"
+    name = "stub-discovery"
+
+    def __init__(self, urls: list[str]) -> None:
+        self.urls = urls
+
+    async def fetch(self, config: dict[str, Any], ctx: Any) -> Any:
+        for url in self.urls:
+            await ctx.emit_child(
+                SourceDocument(uri=url, mime_type="text/html", content_ref=None, source_kind="url")
+            )
+
+        async def generate() -> Any:
+            return
+            yield
+
+        return generate()
+
+
+def _discovery_registry(engine: AsyncEngine, urls: list[str]) -> PluginRegistry:
+    configure_pgvector(engine=engine)
+    reg = PluginRegistry()
+    reg.discover()
+    # `knowledge_sources()` hands back a copy, so registering has to go through
+    # the real path — which also means the stub is checked against the
+    # `KnowledgeSource` Protocol exactly as a plugin would be.
+    reg.register(
+        GROUP_KNOWLEDGE_SOURCES, "stub-discovery", StubDiscoverySource(urls), plugin="tests"
+    )
+    return reg
+
+
+async def _seed_discovery(admin: AsyncEngine) -> tuple[str, str, str]:
+    ws, kb, doc = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    async with admin.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :s, :s)"),
+            {"id": ws, "s": f"ws-{ws[:8]}"},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile)"
+                " VALUES (:id, :ws, 'KB', 'fake')"
+            ),
+            {"id": kb, "ws": ws},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind, source_config,"
+                " uri, mime_type)"
+                " VALUES (:id, :ws, :kb, 'stub-discovery', CAST('{}' AS jsonb),"
+                " 'https://docs.test/', 'text/html')"
+            ),
+            {"id": doc, "ws": ws, "kb": kb},
+        )
+    return ws, kb, doc
+
+
+async def _child_uris(admin: AsyncEngine, parent: str) -> list[str]:
+    async with admin.connect() as conn:
+        return [
+            str(row.uri)
+            for row in (
+                await conn.execute(
+                    text("SELECT uri FROM kb_documents WHERE parent_document_id = :p ORDER BY uri"),
+                    {"p": parent},
+                )
+            ).all()
+        ]
+
+
+async def test_a_discovery_run_creates_a_child_per_url_and_no_chunks(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    ws, kb, doc = await _seed_discovery(admin_engine)
+    registry = _discovery_registry(
+        engine_role_engine, ["https://docs.test/a", "https://docs.test/b"]
+    )
+    result = await ServerIngestor(
+        engine=engine_role_engine,
+        registry=registry,
+        object_store=InMemoryObjectStore(),
+        models=FakeModels(),
+    ).ingest(await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc))
+
+    # The parent is a discovery record, not a document: zero chunks is the
+    # correct outcome, not an empty ingest.
+    assert result.chunk_count == 0
+    assert await _child_uris(admin_engine, doc) == [
+        "https://docs.test/a",
+        "https://docs.test/b",
+    ]
+    assert await _chunk_texts(admin_engine, kb) == []
+
+
+async def test_re_discovery_prunes_children_that_vanished_from_the_source(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """A page dropped from the sitemap must leave the KB, or it keeps answering
+    questions — a confidently-cited dead link is worse than a gap."""
+    ws, _kb, doc = await _seed_discovery(admin_engine)
+    store = InMemoryObjectStore()
+    kb_store = PostgresKbStore(engine_role_engine)
+
+    await ServerIngestor(
+        engine=engine_role_engine,
+        registry=_discovery_registry(
+            engine_role_engine, ["https://docs.test/a", "https://docs.test/gone"]
+        ),
+        object_store=store,
+        models=FakeModels(),
+    ).ingest(await kb_store.prepare_ingest(ws, doc))
+    assert len(await _child_uris(admin_engine, doc)) == 2
+
+    await ServerIngestor(
+        engine=engine_role_engine,
+        registry=_discovery_registry(
+            engine_role_engine, ["https://docs.test/a", "https://docs.test/new"]
+        ),
+        object_store=store,
+        models=FakeModels(),
+    ).ingest(await kb_store.prepare_ingest(ws, doc))
+
+    assert await _child_uris(admin_engine, doc) == [
+        "https://docs.test/a",
+        "https://docs.test/new",
+    ]
+
+
+async def test_a_discovery_run_is_not_skipped_by_an_empty_fetch_hash(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """The trap P6.2 had to close. A discovery source fetches nothing, so its
+    `fetched` list is empty and the hash of an empty list is a *constant* —
+    without folding the discovered URIs in, every crawl after the first would
+    have matched it and skipped, and a site would have been enumerated once and
+    never again."""
+    ws, _kb, doc = await _seed_discovery(admin_engine)
+    store = InMemoryObjectStore()
+    kb_store = PostgresKbStore(engine_role_engine)
+
+    await ServerIngestor(
+        engine=engine_role_engine,
+        registry=_discovery_registry(engine_role_engine, ["https://docs.test/a"]),
+        object_store=store,
+        models=FakeModels(),
+    ).ingest(await kb_store.prepare_ingest(ws, doc))
+
+    grown = await ServerIngestor(
+        engine=engine_role_engine,
+        registry=_discovery_registry(
+            engine_role_engine, ["https://docs.test/a", "https://docs.test/b"]
+        ),
+        object_store=store,
+        models=FakeModels(),
+    ).ingest(await kb_store.prepare_ingest(ws, doc))
+
+    assert not grown.skipped, "a changed page set must re-run discovery"
+    assert await _child_uris(admin_engine, doc) == [
+        "https://docs.test/a",
+        "https://docs.test/b",
+    ]
+
+
+async def test_an_unchanged_page_set_skips(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """The other half of the same rule: re-discovering the same URLs is a
+    no-op, so a nightly sweep over a static site costs one sitemap fetch."""
+    ws, _kb, doc = await _seed_discovery(admin_engine)
+    store = InMemoryObjectStore()
+    kb_store = PostgresKbStore(engine_role_engine)
+    for _ in range(2):
+        await ServerIngestor(
+            engine=engine_role_engine,
+            registry=_discovery_registry(engine_role_engine, ["https://docs.test/a"]),
+            object_store=store,
+            models=FakeModels(),
+        ).ingest(await kb_store.prepare_ingest(ws, doc))
+
+    again = await ServerIngestor(
+        engine=engine_role_engine,
+        registry=_discovery_registry(engine_role_engine, ["https://docs.test/a"]),
+        object_store=store,
+        models=FakeModels(),
+    ).ingest(await kb_store.prepare_ingest(ws, doc))
+    assert again.skipped
+
+
+async def test_a_source_that_emits_nothing_prunes_nothing(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """Prune-on-empty is the more literal reading of "reconcile" and the wrong
+    one: a transient sitemap 404 that still parsed would silently empty the KB.
+    A crawl that finds zero pages leaves its children alone, and each one then
+    fails on its own next sync — visible, and reversible."""
+    ws, _kb, doc = await _seed_discovery(admin_engine)
+    store = InMemoryObjectStore()
+    kb_store = PostgresKbStore(engine_role_engine)
+    await ServerIngestor(
+        engine=engine_role_engine,
+        registry=_discovery_registry(engine_role_engine, ["https://docs.test/a"]),
+        object_store=store,
+        models=FakeModels(),
+    ).ingest(await kb_store.prepare_ingest(ws, doc))
+
+    await ServerIngestor(
+        engine=engine_role_engine,
+        registry=_discovery_registry(engine_role_engine, []),
+        object_store=store,
+        models=FakeModels(),
+    ).ingest(await kb_store.prepare_ingest(ws, doc))
+
+    assert await _child_uris(admin_engine, doc) == ["https://docs.test/a"]

@@ -1148,3 +1148,109 @@ async def test_reingest_clears_change_detection_state(
             )
         ).scalar_one()
     assert stored == ""
+
+
+# -- P6.2 (D-K7): crawl documents and DOM scoping --------------------------------
+
+
+async def test_a_crawl_document_records_its_bounds_and_selectors(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    kb_id = await _create_kb(api, "Crawl KB")
+    created = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents",
+        json={
+            "source_kind": "crawl",
+            "url": "https://docs.test/",
+            "max_pages": 10,
+            "use_sitemap": False,
+            "content_selector": "main",
+            "exclude_selectors": ["nav", "footer"],
+        },
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["source_kind"] == "crawl"
+    # A crawl parent holds no bytes of its own; calling it text/plain would be a
+    # lie the record route could act on.
+    assert body["mime_type"] == "text/html"
+    assert body["parent_document_id"] is None
+
+    async with admin_engine.connect() as conn:
+        config = (
+            await conn.execute(
+                text("SELECT source_config FROM kb_documents WHERE id = :id"), {"id": body["id"]}
+            )
+        ).scalar_one()
+    stored = json.loads(config) if isinstance(config, str) else dict(config)
+    assert stored["url"] == "https://docs.test/"
+    assert stored["max_pages"] == 10
+    assert stored["use_sitemap"] is False
+    assert stored["content_selector"] == "main"
+    assert stored["exclude_selectors"] == ["nav", "footer"]
+
+
+async def test_scoping_keys_are_omitted_rather_than_written_empty(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """The config fingerprint (P6.1) hashes this dict, so `{"content_selector":
+    ""}` and no key at all must not be two different documents."""
+    kb_id = await _create_kb(api, "Bare Url KB")
+    doc = (
+        await api.post(
+            f"/api/knowledge-bases/{kb_id}/documents",
+            json={"source_kind": "url", "url": "https://docs.test/page"},
+            headers=CSRF,
+        )
+    ).json()
+    async with admin_engine.connect() as conn:
+        config = (
+            await conn.execute(
+                text("SELECT source_config FROM kb_documents WHERE id = :id"), {"id": doc["id"]}
+            )
+        ).scalar_one()
+    stored = json.loads(config) if isinstance(config, str) else dict(config)
+    assert "content_selector" not in stored
+    assert "exclude_selectors" not in stored
+
+
+async def test_a_url_document_can_carry_dom_scoping_too(api: httpx.AsyncClient) -> None:
+    """Scoping is shared between `url` and `crawl` — a single documentation page
+    has the same navigation problem a whole site does."""
+    kb_id = await _create_kb(api, "Scoped Url KB")
+    created = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents",
+        json={
+            "source_kind": "url",
+            "url": "https://docs.test/one",
+            "content_selector": "#docs-content",
+        },
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["warning"] == ""
+
+
+async def test_a_crawl_without_a_url_is_a_clean_422(api: httpx.AsyncClient) -> None:
+    kb_id = await _create_kb(api, "Crawl No Url KB")
+    refused = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents",
+        json={"source_kind": "crawl"},
+        headers=CSRF,
+    )
+    assert refused.status_code == 422, refused.text
+    assert "crawl" in refused.text
+
+
+async def test_max_pages_beyond_the_cap_is_refused_at_the_edge(api: httpx.AsyncClient) -> None:
+    """Unlike the source's own clamp, the DTO bound is a typed field — so an
+    obviously-wrong number is a validation error rather than a silent clamp the
+    user never sees."""
+    kb_id = await _create_kb(api, "Crawl Cap KB")
+    refused = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents",
+        json={"source_kind": "crawl", "url": "https://docs.test/", "max_pages": 5000},
+        headers=CSRF,
+    )
+    assert refused.status_code == 422, refused.text

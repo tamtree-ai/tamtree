@@ -2888,6 +2888,19 @@
             ],
             "title": "Content Base64"
           },
+          "content_selector": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Content Selector",
+            "type": "string"
+          },
+          "exclude_selectors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Exclude Selectors",
+            "type": "array"
+          },
           "field_map": {
             "anyOf": [
               {
@@ -2903,6 +2916,19 @@
             "title": "Filename",
             "type": "string"
           },
+          "max_pages": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Pages"
+          },
           "mime_type": {
             "default": "text/plain",
             "title": "Mime Type",
@@ -2911,7 +2937,8 @@
           "source_kind": {
             "enum": [
               "upload",
-              "url"
+              "url",
+              "crawl"
             ],
             "title": "Source Kind",
             "type": "string"
@@ -2950,6 +2977,11 @@
               }
             ],
             "title": "Url"
+          },
+          "use_sitemap": {
+            "default": true,
+            "title": "Use Sitemap",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2984,6 +3016,17 @@
           "mime_type": {
             "title": "Mime Type",
             "type": "string"
+          },
+          "parent_document_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Document Id"
           },
           "source_kind": {
             "title": "Source Kind",
@@ -3023,6 +3066,10 @@
           "uri": {
             "title": "Uri",
             "type": "string"
+          },
+          "warning": {
+            "title": "Warning",
+            "type": "string"
           }
         },
         "required": [
@@ -3036,6 +3083,8 @@
           "status",
           "error",
           "chunk_count",
+          "warning",
+          "parent_document_id",
           "source_version",
           "created_at",
           "updated_at"

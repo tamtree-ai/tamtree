@@ -25,6 +25,7 @@ from tamtree_nodes.chunking import (
     record_format,
     records_to_pieces,
     resolve_strategy,
+    scope_html,
 )
 from tamtree_nodes.knowledge import chunk_text
 
@@ -427,3 +428,82 @@ def test_too_many_records_names_the_only_fix() -> None:
     data = json.dumps([{"t": str(n)} for n in range(MAX_RECORDS + 1)]).encode()
     with pytest.raises(RecordMappingError, match="split it into smaller files"):
         chunk_records(data, response_format="json", field_map=FieldMap(embed=("t",)))
+
+
+# -- P6.2 (D-K7): DOM-scoped extraction ----------------------------------------
+
+_PAGE = """
+<html><body>
+  <nav>Home Docs Support</nav>
+  <main><h1>Refunds</h1><p>Claim within 30 days.</p></main>
+  <footer>Copyright 2026</footer>
+</body></html>
+"""
+
+
+def test_scope_html_keeps_only_the_selected_region() -> None:
+    """The whole point: a docs site repeats its nav on every page, and indexed
+    as-is that boilerplate matches every query equally."""
+    scoped, warning = scope_html(_PAGE, content_selector="main")
+    assert warning == ""
+    assert "Claim within 30 days." in scoped
+    assert "Home Docs Support" not in scoped
+    assert "Copyright 2026" not in scoped
+
+
+def test_scope_html_drops_excluded_regions() -> None:
+    scoped, warning = scope_html(_PAGE, exclude_selectors=["nav", "footer"])
+    assert warning == ""
+    assert "Claim within 30 days." in scoped
+    assert "Home Docs Support" not in scoped
+    assert "Copyright 2026" not in scoped
+
+
+def test_a_selector_matching_nothing_falls_back_to_the_whole_page_and_says_so() -> None:
+    """Returning an empty document would be the literal reading, and it would
+    mean a site renaming one wrapper silently empties every document on the next
+    sync. An empty KB is a far worse failure than a noisy one."""
+    scoped, warning = scope_html(_PAGE, content_selector="#does-not-exist")
+    assert "Claim within 30 days." in scoped
+    assert "Home Docs Support" in scoped, "fell back to the whole page"
+    assert "#does-not-exist" in warning
+
+
+def test_an_exclusion_matching_nothing_is_not_worth_warning_about() -> None:
+    """`nav, .sidebar, footer` is a sensible list to apply site-wide, and most
+    pages will not have all three. Only the positive selector is load-bearing."""
+    _scoped, warning = scope_html(_PAGE, exclude_selectors=[".nope"])
+    assert warning == ""
+
+
+def test_an_invalid_selector_indexes_the_page_and_names_the_problem() -> None:
+    """It arrives from a form, so a bad one is the author's mistake to see —
+    not an ingest that dies with a soupsieve stack trace in its error field."""
+    scoped, warning = scope_html(_PAGE, content_selector="main[")
+    assert "Claim within 30 days." in scoped
+    assert "not a valid selector" in warning
+
+
+def test_scoping_is_a_no_op_without_selectors() -> None:
+    """BC1: every document created before P6.2 has neither, and must parse
+    byte-identically."""
+    scoped, warning = scope_html(_PAGE)
+    assert (scoped, warning) == (_PAGE, "")
+
+
+def test_scoped_html_still_sections_by_heading() -> None:
+    """Scoping and parsing compose: narrowing to `main` must not cost the
+    headings P3.1 reads."""
+    scoped, _warning = scope_html(_PAGE, content_selector="main")
+    blocks = parse_blocks(scoped.encode(), "text/html")
+    assert [block.headings_path for block in blocks] == [["Refunds"]]
+
+
+def test_an_unclosed_heading_no_longer_swallows_the_page() -> None:
+    """Why `_html_blocks` moved onto bs4 in P6.2. The stdlib version tracked
+    headings by matching end tags, so this input made the whole body one
+    heading — rare in hand-written HTML and routine in the wild, which is
+    exactly what a crawl feeds it."""
+    blocks = parse_blocks(b"<h1>Title<p>Body text that belongs to the section.</p>", "text/html")
+    assert blocks, "an unclosed heading must still produce a section"
+    assert any("Body text that belongs to the section." in block.text for block in blocks)

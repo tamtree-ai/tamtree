@@ -21,6 +21,11 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_nodes.chunking import STRATEGIES
+from tamtree_nodes.knowledge import (
+    DEFAULT_CRAWL_PAGES,
+    MAX_CRAWL_PAGES,
+    normalize_exclude_selectors,
+)
 from tamtree_sdk.ids import uuid7
 from tamtree_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, DISTANCE_METRICS
 
@@ -653,8 +658,8 @@ class FieldMapIn(BaseModel):
 
 
 class DocumentCreate(BaseModel):
-    source_kind: Literal["upload", "url"]
-    url: str | None = None  # url kind
+    source_kind: Literal["upload", "url", "crawl"]
+    url: str | None = None  # url and crawl kinds
     text: str | None = None  # upload kind — inline text
     content_base64: str | None = None  # upload kind — binary
     filename: str = ""
@@ -668,6 +673,15 @@ class DocumentCreate(BaseModel):
     #: CSV/JSON(L) document. Absent — the default — indexes the file as prose,
     #: which is what every document created before P4.1 does.
     field_map: FieldMapIn | None = None
+    #: P6.2 (D-K7) DOM scoping, for `url` and `crawl`. A crawl passes both down
+    #: to every page it discovers, which is the only way a whole site can be
+    #: indexed without its navigation appearing in every chunk.
+    content_selector: str = Field(default="", max_length=300)
+    exclude_selectors: list[str] = Field(default_factory=list)
+    #: `crawl` only. Clamped rather than rejected server-side (the P2.1
+    #: convention) — every value in range is servable.
+    max_pages: int | None = Field(default=None, ge=1, le=MAX_CRAWL_PAGES)
+    use_sitemap: bool = True
 
 
 class DocumentPatch(BaseModel):
@@ -690,6 +704,16 @@ class DocumentOut(BaseModel):
     status: str
     error: str
     chunk_count: int
+    #: P6.2: an advisory note from the last ingest — the document is `ready`,
+    #: but not the way it was asked for (a DOM selector that matched nothing,
+    #: say). Empty when there is nothing to say. Distinct from `error`, which
+    #: means the document has no usable content at all.
+    warning: str
+    #: P6.2: the crawl (or other discovery source) that found this document.
+    #: `None` for a top-level one. Surfaced so the documents table can show a
+    #: site's pages under the crawl that produced them instead of as ~25
+    #: unexplained sibling rows.
+    parent_document_id: str | None
     #: P3.4 / D-H1: the declarative source-spec version this document's last
     #: ingest resolved. `None` for code-tier and built-in sources, which have
     #: no spec version to record — surfaced beside `embed_model` so "why did
@@ -718,6 +742,10 @@ def _document_out(row: object) -> DocumentOut:
         mime_type=str(r.mime_type or ""),  # type: ignore[attr-defined]
         status=str(r.status),  # type: ignore[attr-defined]
         error=str(r.error or ""),  # type: ignore[attr-defined]
+        warning=str(r.warning or ""),  # type: ignore[attr-defined]
+        parent_document_id=(
+            str(r.parent_document_id) if r.parent_document_id is not None else None  # type: ignore[attr-defined]
+        ),
         chunk_count=int(r.chunk_count),  # type: ignore[attr-defined]
         created_at=r.created_at,  # type: ignore[attr-defined]
         updated_at=r.updated_at,  # type: ignore[attr-defined]
@@ -726,7 +754,8 @@ def _document_out(row: object) -> DocumentOut:
 
 _DOC_SELECT = (
     "SELECT id, kb_id, source_kind, uri, title, tags, mime_type, status, error,"
-    " chunk_count, source_version, created_at, updated_at FROM kb_documents"
+    " warning, parent_document_id, chunk_count, source_version,"
+    " created_at, updated_at FROM kb_documents"
 )
 
 
@@ -823,12 +852,29 @@ async def list_documents(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Docume
 async def create_document(
     kb_id: str, body: DocumentCreate, ctx: WorkspaceDep, deps: DepsDep
 ) -> DocumentOut:
-    if body.source_kind == "url":
+    if body.source_kind in ("url", "crawl"):
         if not body.url:
-            raise ApiError(422, "validation_error", "url is required for a url document")
+            raise ApiError(
+                422, "validation_error", f"url is required for a {body.source_kind} document"
+            )
         source_config: dict[str, object] = {"url": body.url}
+        # P6.2: written only when set, so an absent key and an empty one stay
+        # distinguishable — the config fingerprint hashes this dict, and
+        # `{"content_selector": ""}` is not the same claim as no selector.
+        selector = body.content_selector.strip()
+        if selector:
+            source_config["content_selector"] = selector
+        excludes = normalize_exclude_selectors(body.exclude_selectors)
+        if excludes:
+            source_config["exclude_selectors"] = excludes
+        if body.source_kind == "crawl":
+            source_config["max_pages"] = body.max_pages or DEFAULT_CRAWL_PAGES
+            source_config["use_sitemap"] = body.use_sitemap
         uri = body.url
-        mime_type = body.mime_type
+        # A crawl parent holds no bytes of its own; its "document" is the set of
+        # pages it discovered, and calling that `text/plain` would be a lie the
+        # record route could act on.
+        mime_type = "text/html" if body.source_kind == "crawl" else body.mime_type
     else:  # upload — store the bytes now; ingestion reads them back by content_ref
         data = _upload_bytes(body)
         if deps.object_store is None:

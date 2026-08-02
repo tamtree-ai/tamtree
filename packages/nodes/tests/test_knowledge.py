@@ -6,9 +6,12 @@ from typing import Any
 import httpx
 import pypdf
 from tamtree_nodes.knowledge import (
+    MAX_CRAWL_PAGES,
+    CrawlKnowledgeSource,
     UploadKnowledgeSource,
     UrlKnowledgeSource,
     chunk_text,
+    normalize_exclude_selectors,
     parse_document,
 )
 from tamtree_sdk import PluginRegistry
@@ -132,3 +135,208 @@ def test_upload_declares_no_user_facing_params() -> None:
     manifest = extension_manifest_of(UploadKnowledgeSource())
     assert manifest is not None
     assert manifest.params == []
+
+
+# -- P6.2 (D-K7): crawl discovery ----------------------------------------------
+
+
+class RoutedHttpClient:
+    """A fake keyed by URL, because a crawl makes many different requests.
+
+    Anything not in the map answers 404, which is what a real site does for the
+    `robots.txt` and `sitemap.xml` most of them do not have — so the default is
+    the common case rather than a special one each test has to set up.
+    """
+
+    def __init__(self, pages: dict[str, httpx.Response]) -> None:
+        self.pages = pages
+        self.requested: list[str] = []
+
+    async def get(self, url: str) -> httpx.Response:
+        self.requested.append(str(url))
+        return self.pages.get(str(url), httpx.Response(404, content=b""))
+
+    async def aclose(self) -> None:  # pragma: no cover - never owned by the source
+        pass
+
+
+def _html(body: str) -> httpx.Response:
+    return httpx.Response(200, content=body.encode(), headers={"content-type": "text/html"})
+
+
+def _xml(body: str) -> httpx.Response:
+    return httpx.Response(200, content=body.encode(), headers={"content-type": "application/xml"})
+
+
+def _sitemap(*urls: str) -> httpx.Response:
+    entries = "".join(f"<url><loc>{url}</loc></url>" for url in urls)
+    return _xml(
+        '<?xml version="1.0"?>'
+        f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{entries}</urlset>'
+    )
+
+
+async def _crawl(pages: dict[str, httpx.Response], config: dict[str, Any]) -> FakeIngestContext:
+    source = CrawlKnowledgeSource(client=RoutedHttpClient(pages))  # type: ignore[arg-type]
+    ctx = FakeIngestContext()
+    iterator = await source.fetch(config, ctx)
+    assert [doc async for doc in iterator] == [], "a crawl parent holds no content of its own"
+    return ctx
+
+
+async def test_crawl_emits_each_sitemap_url_as_a_discovered_child() -> None:
+    """The shape I1 exists for: children with **no** content_ref, so nothing is
+    downloaded during discovery and each page keeps its own status row."""
+    ctx = await _crawl(
+        {
+            "https://docs.test/sitemap.xml": _sitemap("https://docs.test/a", "https://docs.test/b"),
+        },
+        {"url": "https://docs.test/"},
+    )
+    assert [child.uri for child in ctx.children] == ["https://docs.test/a", "https://docs.test/b"]
+    for child in ctx.children:
+        assert child.content_ref is None, "discovery must not fetch"
+        assert child.source_kind == "url", "the child is ingested as a normal page later"
+
+
+async def test_crawl_passes_its_selectors_down_to_every_page() -> None:
+    """A child is a plain `url` document, so the DOM scoping has to travel with
+    it — otherwise every page would index the site's navigation."""
+    ctx = await _crawl(
+        {"https://docs.test/sitemap.xml": _sitemap("https://docs.test/a")},
+        {
+            "url": "https://docs.test/",
+            "content_selector": "main",
+            "exclude_selectors": "nav, .sidebar",
+        },
+    )
+    config = ctx.children[0].source_config
+    assert config["url"] == "https://docs.test/a"
+    assert config["content_selector"] == "main"
+    assert config["exclude_selectors"] == ["nav", ".sidebar"]
+
+
+async def test_crawl_falls_back_to_following_links_without_a_sitemap() -> None:
+    ctx = await _crawl(
+        {
+            "https://docs.test/": _html(
+                '<a href="/a">A</a><a href="/b">B</a><a href="#top">anchor</a>'
+            ),
+            "https://docs.test/a": _html('<a href="/c">C</a>'),
+            "https://docs.test/b": _html(""),
+            "https://docs.test/c": _html(""),
+        },
+        {"url": "https://docs.test/"},
+    )
+    found = [child.uri for child in ctx.children]
+    assert found[0] == "https://docs.test/"
+    # Breadth-first: the seed's own links come before anything they link to.
+    assert found.index("https://docs.test/b") < found.index("https://docs.test/c")
+    # A fragment is the same page; following it would index one document twice.
+    assert not any("#" in uri for uri in found)
+
+
+async def test_crawl_stays_on_the_seed_site() -> None:
+    """Otherwise `max_pages` becomes a budget for indexing the internet."""
+    ctx = await _crawl(
+        {
+            "https://docs.test/": _html(
+                '<a href="https://evil.test/x">Away</a><a href="/a">Home</a>'
+            ),
+            "https://docs.test/a": _html(""),
+        },
+        {"url": "https://docs.test/", "use_sitemap": False},
+    )
+    assert all("evil.test" not in child.uri for child in ctx.children)
+
+
+async def test_crawl_honours_max_pages_and_its_cap() -> None:
+    ctx = await _crawl(
+        {
+            "https://docs.test/sitemap.xml": _sitemap(
+                *[f"https://docs.test/p{i}" for i in range(50)]
+            ),
+        },
+        {"url": "https://docs.test/", "max_pages": 3},
+    )
+    assert len(ctx.children) == 3
+
+    capped = await _crawl(
+        {
+            "https://docs.test/sitemap.xml": _sitemap(
+                *[f"https://docs.test/p{i}" for i in range(MAX_CRAWL_PAGES + 20)]
+            ),
+        },
+        # Clamped, not rejected (the P2.1 convention) — every value in range is
+        # servable, and a number box that refuses to save is hostile.
+        {"url": "https://docs.test/", "max_pages": 5000},
+    )
+    assert len(capped.children) == MAX_CRAWL_PAGES
+
+
+async def test_crawl_respects_robots_txt() -> None:
+    """It runs unattended, on a schedule, against sites the user does not own."""
+    ctx = await _crawl(
+        {
+            "https://docs.test/robots.txt": httpx.Response(
+                200, content=b"User-agent: *\nDisallow: /private\n"
+            ),
+            "https://docs.test/sitemap.xml": _sitemap(
+                "https://docs.test/public", "https://docs.test/private/secret"
+            ),
+        },
+        {"url": "https://docs.test/"},
+    )
+    assert [child.uri for child in ctx.children] == ["https://docs.test/public"]
+
+
+async def test_a_missing_robots_txt_is_no_policy_rather_than_a_refusal() -> None:
+    """Most sites have none, and reading its absence as "disallowed" would make
+    the feature useless on most of the web."""
+    ctx = await _crawl(
+        {"https://docs.test/sitemap.xml": _sitemap("https://docs.test/a")},
+        {"url": "https://docs.test/"},
+    )
+    assert [child.uri for child in ctx.children] == ["https://docs.test/a"]
+
+
+async def test_crawl_follows_one_level_of_sitemap_index() -> None:
+    index = _xml(
+        '<?xml version="1.0"?>'
+        '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        "<sitemap><loc>https://docs.test/sitemap-1.xml</loc></sitemap>"
+        "</sitemapindex>"
+    )
+    ctx = await _crawl(
+        {
+            "https://docs.test/sitemap.xml": index,
+            "https://docs.test/sitemap-1.xml": _sitemap("https://docs.test/deep"),
+        },
+        {"url": "https://docs.test/"},
+    )
+    assert [child.uri for child in ctx.children] == ["https://docs.test/deep"]
+
+
+async def test_crawl_declares_a_manifest_and_registers() -> None:
+    registry = PluginRegistry()
+    registry.discover()
+    assert "crawl" in registry.knowledge_sources()
+    manifest = extension_manifest_of(registry.knowledge_sources()["crawl"])
+    assert manifest is not None
+    assert manifest.name == "crawl"
+    assert {param.name for param in manifest.params} == {
+        "url",
+        "max_pages",
+        "use_sitemap",
+        "content_selector",
+        "exclude_selectors",
+    }
+
+
+def test_exclude_selectors_accept_a_string_or_a_list() -> None:
+    """The API sends a list; the manifest-driven form sends one comma-separated
+    string. Both mean the same thing and must hash the same (P6.1 fingerprint)."""
+    assert normalize_exclude_selectors("nav, .sidebar , footer") == ["nav", ".sidebar", "footer"]
+    assert normalize_exclude_selectors(["nav", " ", "footer"]) == ["nav", "footer"]
+    assert normalize_exclude_selectors(None) == []
+    assert normalize_exclude_selectors("") == []

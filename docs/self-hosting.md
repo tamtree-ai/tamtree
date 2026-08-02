@@ -36,6 +36,28 @@ variable at your endpoint:
 | Object store | `file://` volume (single-node) | `TAMTREE_OBJECT_STORE=s3://…` + `TAMTREE_S3_ENDPOINT_URL` |
 | Vector store | pgvector | `TAMTREE_QDRANT_URL` |
 
+### Indexing files from a mounted folder (opt-in)
+
+A knowledge base can index files from a folder on the server — but only from
+folders you name. `TAMTREE_KB_VOLUME_ROOTS` is a colon-separated list of
+absolute directories, the same shape as `PATH`:
+
+```sh
+TAMTREE_KB_VOLUME_ROOTS=/srv/knowledge:/mnt/handbooks
+```
+
+**Unset (the default), the source does not exist**: it is absent from the
+extension inventory, so the studio never offers a "server folder" option and no
+document can be created against one. Set it and the option appears — there is no
+separate feature flag to keep in step.
+
+Every path is resolved before anything is read (symlinks followed, `..`
+normalized) and must land under one of the roots; anything else is refused. The
+check is repeated for **every file the walk finds**, so a symlink planted inside
+an allowed folder cannot reach outside it. Files that escape are skipped and
+reported on the document rather than failing the sync. Mount the folder
+read-only where you can — nothing here writes to it.
+
 ### Object store and multi-node (important)
 
 The `file://` object store only works when every process shares one disk. In any

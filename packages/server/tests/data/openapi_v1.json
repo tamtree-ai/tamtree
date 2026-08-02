@@ -2916,6 +2916,12 @@
             "title": "Filename",
             "type": "string"
           },
+          "glob": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Glob",
+            "type": "string"
+          },
           "max_pages": {
             "anyOf": [
               {
@@ -2929,16 +2935,30 @@
             ],
             "title": "Max Pages"
           },
+          "mime_allowlist": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Mime Allowlist",
+            "type": "array"
+          },
           "mime_type": {
             "default": "text/plain",
             "title": "Mime Type",
+            "type": "string"
+          },
+          "path": {
+            "default": "",
+            "maxLength": 1024,
+            "title": "Path",
             "type": "string"
           },
           "source_kind": {
             "enum": [
               "upload",
               "url",
-              "crawl"
+              "crawl",
+              "local_volume"
             ],
             "title": "Source Kind",
             "type": "string"

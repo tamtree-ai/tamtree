@@ -409,6 +409,12 @@ class _IngestContext:
         # from the sitemap must not stay in the KB answering questions — so this
         # is the record of "what the source says exists *now*".
         self.emitted_uris: list[str] = []
+        # P7.1: advisory notes the source raised about its own run. Collected
+        # rather than written here, so they land in the same `_record_warning`
+        # call as the ingestor's own (a DOM selector that matched nothing) and
+        # are cleared by the same rule — one field, one writer, rewritten every
+        # ingest.
+        self.warnings: list[str] = []
 
     async def put_object(self, data: bytes, mime_type: str) -> str:
         key = f"kb/{self.workspace_id}/{self.kb_id}/{uuid7()}"
@@ -462,6 +468,17 @@ class _IngestContext:
                 self._document_id,
                 exc_info=True,
             )
+
+    def warn(self, message: str) -> None:
+        """Collect an advisory note from the source (P7.1).
+
+        Synchronous and non-raising by contract — a source calls this from the
+        middle of a walk, where an await point or a failure would be a
+        surprising cost for a note about a file it skipped.
+        """
+        text_ = message.strip()
+        if text_:
+            self.warnings.append(text_)
 
     async def _kinds_served_here(self) -> frozenset[str]:
         """Every `source_kind` this workspace can actually ingest — both tiers.
@@ -722,6 +739,13 @@ class ServerIngestor:
             if data is None:
                 raise RuntimeError(f"content {doc.content_ref!r} missing from the object store")
             fetched.append((doc, data))
+
+        # P7.1: whatever the source chose to say about its own run — files a glob
+        # walk skipped, an object a listing passed over. Merged here rather than
+        # written by the context so one `_record_warning` call owns the field,
+        # and placed first because a note about *what was fetched* reads ahead of
+        # one about how it was parsed.
+        warnings.extend(ctx.warnings)
 
         # P6.2: reconcile the children before anything else can return early.
         # A source that emitted any is telling us what exists *now*, so a child

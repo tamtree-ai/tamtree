@@ -6,6 +6,7 @@ import base64
 import json
 import uuid
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -14,8 +15,9 @@ from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import InMemoryObjectStore
+from tamtree_nodes.local_volume import LocalVolumeKnowledgeSource
 from tamtree_sdk import PluginRegistry
-from tamtree_sdk.groups import GROUP_VECTOR_STORES
+from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES, GROUP_VECTOR_STORES
 from tamtree_sdk.vectorstore import (
     AdapterCapabilities,
     Chunk,
@@ -1385,3 +1387,139 @@ async def test_the_listing_counts_active_and_failed_documents(
     # not picked it up yet would look finished.
     assert listed["active_document_count"] == 1
     assert listed["error_document_count"] == 1
+
+
+# -- P7.1 (D-K8): the server-folder source, at the API edge --------------------
+
+
+@pytest.fixture
+def volume_api_app(app_engine: AsyncEngine, tmp_path: Path) -> tuple[FastAPI, Path]:
+    """An app whose registry serves `local_volume` for one tmp root."""
+    from tamtree_server.pgvector_adapter import configure as configure_pgvector
+
+    configure_pgvector(engine=app_engine)
+    root = tmp_path / "vol"
+    root.mkdir()
+    registry = PluginRegistry()
+    registry.discover()
+    registry.register(
+        GROUP_KNOWLEDGE_SOURCES,
+        "local_volume",
+        LocalVolumeKnowledgeSource(roots=(root.resolve(),)),
+        plugin="tests",
+    )
+    app = create_app(
+        V1Deps(
+            db=app_engine,
+            registry=registry,
+            workspace_id=str(uuid.uuid4()),
+            object_store=InMemoryObjectStore(),
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret="p7-test-secret-0123456789abcdef"),
+    )
+    return app, root
+
+
+@pytest.fixture
+async def volume_api(
+    volume_api_app: tuple[FastAPI, Path],
+) -> AsyncIterator[tuple[httpx.AsyncClient, Path]]:
+    app, root = volume_api_app
+    client = await _register(app)
+    yield client, root
+    await client.aclose()
+
+
+async def test_a_server_folder_document_is_created_with_its_walk_config(
+    volume_api: tuple[httpx.AsyncClient, Path],
+) -> None:
+    api, root = volume_api
+    kb_id = await _create_kb(api, "Volume KB")
+    created = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents",
+        json={
+            "source_kind": "local_volume",
+            "path": str(root / "docs"),
+            "glob": "**/*.md",
+            "mime_allowlist": ["text/markdown"],
+        },
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    doc = created.json()
+    assert doc["source_kind"] == "local_volume"
+    assert doc["uri"] == str(root / "docs")
+
+
+async def test_a_path_outside_the_roots_is_refused_at_create(
+    volume_api: tuple[httpx.AsyncClient, Path], tmp_path: Path
+) -> None:
+    """The checkpoint's other half: the refusal lands in the form the user is
+    looking at, not half an hour later inside a sweep."""
+    api, _root = volume_api
+    kb_id = await _create_kb(api, "Escape KB")
+    resp = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents",
+        json={"source_kind": "local_volume", "path": str(tmp_path / "elsewhere")},
+        headers=CSRF,
+    )
+    assert resp.status_code == 422, resp.text
+    assert "outside the folders" in resp.text
+
+
+async def test_a_relative_path_is_refused_at_create(
+    volume_api: tuple[httpx.AsyncClient, Path],
+) -> None:
+    api, _root = volume_api
+    kb_id = await _create_kb(api, "Relative KB")
+    resp = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents",
+        json={"source_kind": "local_volume", "path": "docs/handbook"},
+        headers=CSRF,
+    )
+    assert resp.status_code == 422
+    assert "absolute" in resp.text
+
+
+async def test_a_missing_path_is_refused_at_create(
+    volume_api: tuple[httpx.AsyncClient, Path],
+) -> None:
+    api, _root = volume_api
+    kb_id = await _create_kb(api, "Pathless KB")
+    resp = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents",
+        json={"source_kind": "local_volume"},
+        headers=CSRF,
+    )
+    assert resp.status_code == 422
+    assert "path is required" in resp.text
+
+
+async def test_the_source_is_refused_where_it_is_not_enabled(api: httpx.AsyncClient) -> None:
+    """The default app has no volume roots, so the source never registered.
+    "This server does not offer that" beats a document that sits at `pending`
+    until someone reads a worker log."""
+    kb_id = await _create_kb(api, "No Volumes KB")
+    resp = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents",
+        json={"source_kind": "local_volume", "path": "/srv/docs"},
+        headers=CSRF,
+    )
+    assert resp.status_code == 422
+    assert "not enabled on this server" in resp.text
+
+
+async def test_field_mapping_is_refused_for_a_folder(
+    volume_api: tuple[httpx.AsyncClient, Path],
+) -> None:
+    """The picker previews one file; a folder's members are not known until the
+    walk runs. Refused in its own words rather than as a missing upload body."""
+    api, root = volume_api
+    kb_id = await _create_kb(api, "Preview KB")
+    resp = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents/preview",
+        json={"source_kind": "local_volume", "path": str(root)},
+        headers=CSRF,
+    )
+    assert resp.status_code == 422
+    assert "server folder" in resp.text

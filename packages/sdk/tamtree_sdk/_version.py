@@ -194,4 +194,18 @@ from typing import Final
 # TypeError at call time, which is why this is a minor bump rather than a
 # footnote. The in-tree implementation and the SDK's `FakeRetriever` were both
 # updated with it. `^1.x` pins load unchanged.
-CONTRACTS_VERSION: Final = "1.18.0"
+# 1.19.0 (knowledge-rag P7.1): additive on the source side — `IngestContext`
+# gains `warn(message)`, the channel for "I did the work, but not entirely the
+# way you asked". `local_volume` needs it (a walk that skips files resolving
+# outside the allowed roots must say so, and neither raising nor silence is
+# right), and every discovery-shaped source wants it: a bucket listing skipping
+# an archived object, a Drive export refusing a format. Messages land on
+# `kb_documents.warning`, which P6.2 added for the same purpose one layer up.
+# **Additive for sources, mandatory for contexts** — the same asymmetry D-G8
+# recorded for the v2 methods, and the honest reading: the Protocol is what a
+# source may rely on, so a context that cannot warn no longer satisfies it. The
+# server's context and the SDK's `FakeIngestContext` were both updated here; a
+# hand-rolled context double needs the method added. Synchronous and non-raising
+# by contract, so it is callable mid-walk without an await point. `^1.x` pins
+# load unchanged.
+CONTRACTS_VERSION: Final = "1.19.0"

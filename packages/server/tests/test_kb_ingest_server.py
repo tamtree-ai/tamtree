@@ -5,12 +5,14 @@ embedding profile (offline) and the NOBYPASSRLS tamtree_engine role."""
 
 import json
 import uuid
+from pathlib import Path
 from typing import Any
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import InMemoryObjectStore
+from tamtree_nodes.local_volume import LocalVolumeKnowledgeSource
 from tamtree_sdk import PluginRegistry
 from tamtree_sdk.extensions import SourceDocument
 from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES
@@ -1538,3 +1540,208 @@ async def test_a_failed_ingest_clears_the_stage_too(
 
     await kb_store.fail_ingest(ws, doc, error="something broke")
     assert await _stage_of(admin_engine, doc) == ""
+
+
+# -- P7.1 (D-K8): local_volume through the real ingest pipeline ----------------
+
+
+def _volume_registry(engine: AsyncEngine, roots: tuple[Path, ...]) -> PluginRegistry:
+    """A registry serving `local_volume` for `roots`.
+
+    Registered directly rather than through the env var so the roots are the
+    test's own tmp_path: `tamtree_server.local_volume.register` is what reads the
+    environment, and it has its own tests. What matters here is the source
+    running inside the real pipeline.
+    """
+    configure_pgvector(engine=engine)
+    reg = PluginRegistry()
+    reg.discover()
+    reg.register(
+        GROUP_KNOWLEDGE_SOURCES,
+        "local_volume",
+        LocalVolumeKnowledgeSource(roots=roots),
+        plugin="tests",
+    )
+    return reg
+
+
+async def _seed_volume(admin: AsyncEngine, source_config: dict[str, Any]) -> tuple[str, str, str]:
+    ws, kb, doc = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    async with admin.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :s, :s)"),
+            {"id": ws, "s": f"ws-{ws[:8]}"},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile)"
+                " VALUES (:id, :ws, 'KB', 'fake')"
+            ),
+            {"id": kb, "ws": ws},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind, source_config,"
+                " uri, mime_type)"
+                " VALUES (:id, :ws, :kb, 'local_volume', CAST(:cfg AS jsonb), :uri, 'text/plain')"
+            ),
+            {
+                "id": doc,
+                "ws": ws,
+                "kb": kb,
+                "cfg": json.dumps(source_config),
+                "uri": str(source_config["path"]),
+            },
+        )
+    return ws, kb, doc
+
+
+async def test_a_folder_discovers_a_child_per_file_and_holds_no_chunks(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, tmp_path: Path
+) -> None:
+    """The same shape a crawl produces, from a filesystem: per-file status rows
+    and incremental re-sync, instead of one document holding a whole tree."""
+    root = tmp_path / "vol"
+    (root / "sub").mkdir(parents=True)
+    (root / "a.md").write_text("alpha content")
+    (root / "sub" / "b.md").write_text("beta content")
+    ws, _kb, doc = await _seed_volume(admin_engine, {"path": str(root)})
+
+    result = await ServerIngestor(
+        engine=engine_role_engine,
+        registry=_volume_registry(engine_role_engine, (root.resolve(),)),
+        object_store=InMemoryObjectStore(),
+        models=FakeModels(),
+    ).ingest(await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc))
+
+    assert result.chunk_count == 0, "a folder is a discovery record, not a document"
+    assert await _child_uris(admin_engine, doc) == ["a.md", str(Path("sub") / "b.md")]
+    async with admin_engine.connect() as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT source_kind, status, source_config FROM kb_documents"
+                    " WHERE parent_document_id = :p"
+                ),
+                {"p": doc},
+            )
+        ).all()
+    for row in rows:
+        assert row.source_kind == "local_volume", "the child is read by the same source"
+        assert row.status == "pending", "discovered, not yet read"
+        assert "content_ref" not in _as_json(row.source_config), "discovery must not fetch"
+
+
+async def test_a_discovered_child_ingests_into_real_chunks(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, tmp_path: Path
+) -> None:
+    """The other half of the round trip: what discovery wrote is a plan the same
+    source can execute."""
+    root = tmp_path / "vol"
+    root.mkdir()
+    (root / "note.md").write_text(" ".join(f"word{i}" for i in range(60)))
+    ws, kb, doc = await _seed_volume(admin_engine, {"path": str(root)})
+    registry = _volume_registry(engine_role_engine, (root.resolve(),))
+    kb_store = PostgresKbStore(engine_role_engine)
+    ingestor = ServerIngestor(
+        engine=engine_role_engine,
+        registry=registry,
+        object_store=InMemoryObjectStore(),
+        models=FakeModels(),
+    )
+    await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))
+
+    async with admin_engine.connect() as conn:
+        child = (
+            await conn.execute(
+                text("SELECT id FROM kb_documents WHERE parent_document_id = :p"), {"p": doc}
+            )
+        ).scalar_one()
+
+    result = await ingestor.ingest(await kb_store.prepare_ingest(ws, str(child)))
+
+    assert result.chunk_count >= 1
+    assert result.embed_dim == 8
+    texts = await _chunk_texts(admin_engine, kb)
+    assert any("word5" in chunk for chunk in texts)
+
+
+async def test_files_escaping_the_roots_are_skipped_and_reported_on_the_parent(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, tmp_path: Path
+) -> None:
+    """P7.1's checkpoint decision, end to end: the sync completes, the escape is
+    not indexed, and `kb_documents.warning` says so — the P6.2 field carrying a
+    source's own note for the first time."""
+    root = tmp_path / "vol"
+    root.mkdir()
+    (root / "fine.md").write_text("ordinary content")
+    outside = tmp_path / "outside.md"
+    outside.write_text("secrets")
+    (root / "escape.md").symlink_to(outside)
+    ws, _kb, doc = await _seed_volume(admin_engine, {"path": str(root)})
+
+    await ServerIngestor(
+        engine=engine_role_engine,
+        registry=_volume_registry(engine_role_engine, (root.resolve(),)),
+        object_store=InMemoryObjectStore(),
+        models=FakeModels(),
+    ).ingest(await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc))
+
+    assert await _child_uris(admin_engine, doc) == ["fine.md"]
+    warning = await _warning_of(admin_engine, doc)
+    assert "outside the folders" in warning
+    assert "secrets" not in warning, "a warning must not quote what it refused to read"
+
+
+async def test_an_unchanged_folder_skips_on_the_next_sync(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, tmp_path: Path
+) -> None:
+    """P6.2's empty-fetch fix carries this: a discovery source fetches nothing,
+    so its content hash is folded from the URIs it emitted. Without that every
+    folder would re-enumerate forever, or skip forever."""
+    root = tmp_path / "vol"
+    root.mkdir()
+    (root / "a.md").write_text("alpha")
+    ws, _kb, doc = await _seed_volume(admin_engine, {"path": str(root)})
+    registry = _volume_registry(engine_role_engine, (root.resolve(),))
+    kb_store = PostgresKbStore(engine_role_engine)
+    ingestor = ServerIngestor(
+        engine=engine_role_engine,
+        registry=registry,
+        object_store=InMemoryObjectStore(),
+        models=FakeModels(),
+    )
+
+    assert (await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))).skipped is False
+    assert (await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))).skipped is True
+
+    (root / "b.md").write_text("beta")
+    assert (await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))).skipped is False
+    assert await _child_uris(admin_engine, doc) == ["a.md", "b.md"]
+
+
+async def test_a_deleted_file_prunes_its_child(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, tmp_path: Path
+) -> None:
+    """Inherited from P6.2 rather than reimplemented — reconciliation is keyed
+    off `emit_child`, so every discovery source gets it."""
+    root = tmp_path / "vol"
+    root.mkdir()
+    (root / "a.md").write_text("alpha")
+    (root / "b.md").write_text("beta")
+    ws, _kb, doc = await _seed_volume(admin_engine, {"path": str(root)})
+    registry = _volume_registry(engine_role_engine, (root.resolve(),))
+    kb_store = PostgresKbStore(engine_role_engine)
+    ingestor = ServerIngestor(
+        engine=engine_role_engine,
+        registry=registry,
+        object_store=InMemoryObjectStore(),
+        models=FakeModels(),
+    )
+    await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))
+    assert await _child_uris(admin_engine, doc) == ["a.md", "b.md"]
+
+    (root / "b.md").unlink()
+    await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))
+
+    assert await _child_uris(admin_engine, doc) == ["a.md"]

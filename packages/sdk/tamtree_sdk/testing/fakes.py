@@ -526,8 +526,9 @@ class FakeIngestContext:
     """In-memory `IngestContext` v2 (§17.8, D-G8) for exercising knowledge sources.
 
     Every v2 method is observable — `credentials` seeds what `credential()`
-    resolves, and `stages` / `children` record what the source reported and
-    emitted — so a source's use of the context is assertable without a server.
+    resolves, and `stages` / `children` / `warnings` record what the source
+    reported, emitted and skipped — so a source's use of the context is
+    assertable without a server.
     """
 
     def __init__(
@@ -544,6 +545,7 @@ class FakeIngestContext:
         self.credentials = credentials or {}
         self.stages: list[str] = []
         self.children: list[SourceDocument] = []
+        self.warnings: list[str] = []
         # What `emit_child` will accept as a `source_kind`. Empty means "do not
         # check": most source tests care about what was emitted, not about this
         # instance's plugin inventory, and a fake that demanded the inventory be
@@ -565,6 +567,9 @@ class FakeIngestContext:
 
     async def report_stage(self, stage: str) -> None:
         self.stages.append(stage)
+
+    def warn(self, message: str) -> None:
+        self.warnings.append(message)
 
     async def emit_child(self, doc: SourceDocument) -> str:
         """Idempotent on `uri` within the parent, as the server implementation is.

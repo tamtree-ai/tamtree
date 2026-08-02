@@ -68,7 +68,15 @@ const PREVIEW: DocumentPreview = {
   ],
 };
 
-function stubApi(kbs: KnowledgeBase[], docs: KbDocument[], preview: DocumentPreview = PREVIEW) {
+function stubApi(
+  kbs: KnowledgeBase[],
+  docs: KbDocument[],
+  preview: DocumentPreview = PREVIEW,
+  // P7.1: which knowledge sources the deployment's registry serves. Empty is
+  // the default because `local_volume` is absent unless an operator allowed a
+  // folder — the page's own capability check reads exactly this.
+  knowledgeSources: string[] = [],
+) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const json = (payload: unknown, status = 200) =>
@@ -87,6 +95,8 @@ function stubApi(kbs: KnowledgeBase[], docs: KbDocument[], preview: DocumentPrev
     // P5.1's embedding picker asks for these; answering them keeps the stub
     // honest about which requests the page actually makes.
     if (url.includes('/api/models')) return json({ items: [] });
+    if (url.includes('family=knowledge_sources'))
+      return json({ items: knowledgeSources.map((name) => ({ name })) });
     if (url.includes('/api/extensions')) return json({ items: [] });
     if (init?.method === 'PATCH' && url.includes('/knowledge-bases/')) return json(kbs[0]);
     if (url.endsWith('/knowledge-bases')) return json({ items: kbs });
@@ -735,5 +745,57 @@ describe('KnowledgeDetailPage', () => {
     });
     expect(rows[1].textContent).toContain('Re-ingest');
     expect(rows[1].textContent).toContain('Remove');
+  });
+
+  it('does not offer a server folder where the source is not registered', async () => {
+    // P7.1: the inventory is the capability check. A deployment with no volume
+    // roots has no such source, so there is nothing to show and nothing to
+    // disable — an option that 422s would be worse than one that is absent.
+    stubApi([kb({})], []);
+    mount();
+    await screen.findByLabelText('Add from a link');
+    expect(screen.queryByLabelText('…or a folder on this server')).toBeNull();
+  });
+
+  it('adds a server folder document when the source is registered', async () => {
+    const fetchMock = stubApi([kb({ document_count: 0, chunk_count: 0 })], [], PREVIEW, [
+      'upload',
+      'url',
+      'local_volume',
+    ]);
+    mount();
+
+    const field = await screen.findByLabelText('…or a folder on this server');
+    fireEvent.change(field, { target: { value: '/srv/knowledge/handbook' } });
+    fireEvent.change(screen.getByLabelText('Files to include (optional)'), {
+      target: { value: '**/*.md' },
+    });
+    fireEvent.click(screen.getByText('Add document'));
+
+    const post = await vi.waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([u, init]) =>
+          String(u).endsWith('/documents') && (init as RequestInit)?.method === 'POST',
+      );
+      if (!call) throw new Error('no POST yet');
+      return call;
+    });
+    const body = JSON.parse(String((post[1] as RequestInit).body));
+    expect(body).toEqual({
+      source_kind: 'local_volume',
+      path: '/srv/knowledge/handbook',
+      glob: '**/*.md',
+    });
+  });
+
+  it('does not offer the field picker for a folder', async () => {
+    // Its members are not known until the walk runs, and the server refuses the
+    // preview outright — offering it would be a dead end with a 422 at the end.
+    stubApi([kb({})], [], PREVIEW, ['local_volume']);
+    mount();
+    fireEvent.change(await screen.findByLabelText('…or a folder on this server'), {
+      target: { value: '/srv/knowledge/records.csv' },
+    });
+    expect(screen.queryByText('Choose fields')).toBeNull();
   });
 });

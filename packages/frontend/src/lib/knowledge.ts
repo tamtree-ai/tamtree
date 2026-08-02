@@ -250,7 +250,7 @@ export interface FieldMap {
 }
 
 export interface DocumentCreate {
-  source_kind: 'url' | 'upload' | 'crawl';
+  source_kind: 'url' | 'upload' | 'crawl' | 'local_volume';
   url?: string;
   text?: string;
   filename?: string;
@@ -264,6 +264,13 @@ export interface DocumentCreate {
   /** `crawl` only. */
   max_pages?: number;
   use_sitemap?: boolean;
+  /** P7.1 `local_volume` only: an absolute folder (or file) on the server, and
+   *  which files under it to index. Whether the path is readable depends on the
+   *  deployment's configured roots, so the server answers that — never the
+   *  client, which cannot see the filesystem it is naming. */
+  path?: string;
+  glob?: string;
+  mime_allowlist?: string[];
   /** Present only for a CSV/JSON file the user mapped; absent indexes the file
    *  as prose, which is what every document did before P4.1. */
   field_map?: FieldMap;

@@ -671,7 +671,7 @@ class FieldMapIn(BaseModel):
 
 
 class DocumentCreate(BaseModel):
-    source_kind: Literal["upload", "url", "crawl"]
+    source_kind: Literal["upload", "url", "crawl", "local_volume"]
     url: str | None = None  # url and crawl kinds
     text: str | None = None  # upload kind — inline text
     content_base64: str | None = None  # upload kind — binary
@@ -695,6 +695,13 @@ class DocumentCreate(BaseModel):
     #: convention) — every value in range is servable.
     max_pages: int | None = Field(default=None, ge=1, le=MAX_CRAWL_PAGES)
     use_sitemap: bool = True
+    #: P7.1 (D-K8) `local_volume` only: an absolute path on the server, and
+    #: which files under it to index. Whether the path is *readable* is not a
+    #: question this model can answer — it depends on the roots the deployment
+    #: configured — so it is checked by the source itself at create time.
+    path: str = Field(default="", max_length=1024)
+    glob: str = Field(default="", max_length=300)
+    mime_allowlist: list[str] = Field(default_factory=list)
 
 
 class DocumentPatch(BaseModel):
@@ -867,6 +874,32 @@ async def list_documents(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Docume
     return DocumentPage(items=[_document_out(row) for row in rows])
 
 
+def _validate_source_config(deps: V1Deps, kind: str, config: dict[str, object]) -> None:
+    """Let a source refuse its own configuration, at create time.
+
+    Reflective — `getattr(source, "validate_config", None)` — which is the shape
+    P6.1 used for `re_syncable` and for the same reason: a Protocol member would
+    be mandatory under `runtime_checkable` and would refuse every source written
+    before it. Core asks "can you check this?"; a source that cannot is not
+    asked, and its bad config surfaces at ingest exactly as it did before.
+
+    An unregistered kind is refused here too, which is what makes `local_volume`
+    honest on a deployment that configured no volume roots: "this server does not
+    offer that" beats a document sitting at `pending` until someone reads a
+    worker log.
+    """
+    source = deps.registry.knowledge_sources().get(kind) if deps.registry is not None else None
+    if source is None:
+        raise ApiError(422, "validation_error", f"the {kind} source is not enabled on this server")
+    validate = getattr(source, "validate_config", None)
+    if validate is None:
+        return
+    try:
+        validate(config)
+    except ValueError as exc:
+        raise ApiError(422, "validation_error", str(exc)) from exc
+
+
 @knowledge_router.post("/{kb_id}/documents", status_code=201)
 async def create_document(
     kb_id: str, body: DocumentCreate, ctx: WorkspaceDep, deps: DepsDep
@@ -894,6 +927,21 @@ async def create_document(
         # pages it discovered, and calling that `text/plain` would be a lie the
         # record route could act on.
         mime_type = "text/html" if body.source_kind == "crawl" else body.mime_type
+    elif body.source_kind == "local_volume":
+        if not body.path:
+            raise ApiError(422, "validation_error", "path is required for a server-folder document")
+        source_config = {"path": body.path}
+        if body.glob.strip():
+            source_config["glob"] = body.glob.strip()
+        allowlist = [entry.strip() for entry in body.mime_allowlist if entry.strip()]
+        if allowlist:
+            source_config["mime_allowlist"] = allowlist
+        _validate_source_config(deps, body.source_kind, source_config)
+        uri = body.path
+        # Like a crawl parent when it points at a folder, and settled by the
+        # ingest either way — a folder discovers children and holds no bytes, a
+        # single file is re-typed from its own name once read.
+        mime_type = body.mime_type
     else:  # upload — store the bytes now; ingestion reads them back by content_ref
         data = _upload_bytes(body)
         if deps.object_store is None:
@@ -999,6 +1047,17 @@ async def preview_document(
     async with _tx(deps, ctx.workspace_id) as conn:
         await _kb_exists(conn, kb_id)
 
+    if body.source_kind == "local_volume":
+        # P7.1: the field picker previews *one* file, and a server folder is a
+        # set of them whose members are not known until the walk runs. Refused
+        # in its own words rather than falling through to the upload branch,
+        # which would report a missing `text` nobody was asked for.
+        raise ApiError(
+            422,
+            "validation_error",
+            "field mapping is not available for a server folder; "
+            "point the document at a single file to map its fields",
+        )
     if body.source_kind == "url":
         if not body.url:
             raise ApiError(422, "validation_error", "url is required for a url document")

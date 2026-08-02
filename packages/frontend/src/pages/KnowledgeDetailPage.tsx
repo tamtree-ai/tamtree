@@ -29,6 +29,7 @@ import {
 } from '../components/ui/select';
 import { Slider } from '../components/ui/slider';
 import { TagInput } from '../components/ui/tag-input';
+import { listExtensions } from '../lib/extensions';
 import {
   createDocument,
   deleteDocument,
@@ -88,6 +89,10 @@ const EMPTY_DOC = {
   excludeSelectors: '',
   maxPages: String(DEFAULT_CRAWL_PAGES),
   useSitemap: true,
+  // P7.1: a folder on the server. Only reachable where the deployment
+  // configured volume roots — see `serverFolderEnabled` below.
+  path: '',
+  glob: '',
 };
 
 /**
@@ -386,7 +391,28 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
   const [preview, setPreview] = useState<DocumentPreview | null>(null);
   const [picks, setPicks] = useState<Record<string, FieldPick>>({});
 
+  // P7.1 (D-K8): the source registers only where an operator allowed a folder,
+  // so its presence in the inventory *is* the capability check — there is no
+  // second flag to keep in step, and a deployment that adds a root gets the
+  // option without a release. A failed query reads as "not offered", which is
+  // the safe way round: an option that 422s is worse than one that is absent.
+  const sources = useQuery({
+    queryKey: ['extensions', 'knowledge_sources'],
+    queryFn: () => listExtensions('knowledge_sources'),
+  });
+  const serverFolderEnabled = (sources.data?.items ?? []).some(
+    (item) => item.name === 'local_volume',
+  );
+
   const payload = (): DocumentCreate => {
+    const path = form.path.trim();
+    // First, because it is the most specific thing the form can hold: a person
+    // who typed a server path has said what they want more precisely than the
+    // empty link box says anything.
+    if (serverFolderEnabled && path !== '') {
+      const glob = form.glob.trim();
+      return { source_kind: 'local_volume', path, ...(glob !== '' ? { glob } : {}) };
+    }
     const url = form.url.trim();
     if (url !== '') {
       const selector = form.contentSelector.trim();
@@ -431,8 +457,13 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
   };
 
   // A crawl indexes pages, never rows — offering the field picker because the
-  // seed URL happens to end in .json would be a dead end.
-  const format = form.crawl ? null : structuredFormat(form.url.trim() || form.filename.trim());
+  // seed URL happens to end in .json would be a dead end. A server folder is
+  // the same case for the same reason: its members are not known until the walk
+  // runs, and the server refuses the preview outright.
+  const format =
+    form.crawl || form.path.trim() !== ''
+      ? null
+      : structuredFormat(form.url.trim() || form.filename.trim());
 
   const loadPreview = useMutation({
     mutationFn: () => previewDocument(kbId, payload()),
@@ -464,7 +495,10 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
     },
   });
 
-  const canAdd = form.url.trim() !== '' || form.text.trim() !== '';
+  const canAdd =
+    form.url.trim() !== '' ||
+    form.text.trim() !== '' ||
+    (serverFolderEnabled && form.path.trim() !== '');
   // Once the picker is open, adding with nothing to search on would quietly
   // fall back to prose and look like the picker did nothing.
   const mappingIncomplete = preview !== null && embedKeys.length === 0;
@@ -564,6 +598,38 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
               </div>
             </div>
           </details>
+        </div>
+      )}
+
+      {serverFolderEnabled && (
+        // P7.1: shown only where the source registered. An operator who never
+        // set TAMTREE_KB_VOLUME_ROOTS has no folder source, so there is nothing
+        // here to explain or to disable.
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="doc-path">…or a folder on this server</Label>
+          <Input
+            id="doc-path"
+            placeholder="/srv/knowledge/handbook"
+            value={form.path}
+            onChange={(event) => edit({ path: event.target.value })}
+          />
+          <p className="text-[11px] text-ink-3">
+            Every file in the folder becomes its own document, so you can see which ones worked.
+          </p>
+          {form.path.trim() !== '' && (
+            <div className="mt-1 flex flex-col gap-1.5">
+              <Label htmlFor="doc-glob">Files to include (optional)</Label>
+              <Input
+                id="doc-glob"
+                placeholder="**/*.md"
+                value={form.glob}
+                onChange={(event) => edit({ glob: event.target.value })}
+              />
+              <p className="text-[11px] text-ink-3">
+                Leave blank to index every text and PDF file in the folder.
+              </p>
+            </div>
+          )}
         </div>
       )}
 

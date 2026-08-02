@@ -160,6 +160,10 @@ export interface KnowledgeBase {
   /** When the sweep last ran for this KB; `null` until it first does. */
   last_synced_at: string | null;
   document_count: number;
+  /** P6.3: how many documents are still being worked on, and how many failed.
+   *  Counted server-side because the listing never loads the documents. */
+  active_document_count: number;
+  error_document_count: number;
   chunk_count: number;
   created_at: string;
   updated_at: string;
@@ -218,6 +222,11 @@ export interface KbDocument {
   tags: string[];
   mime_type: string;
   status: string;
+  /** P6.3: how far this document currently is through its ingest. Empty when
+   *  nothing is running. **Best-effort by contract** — a stale or empty value
+   *  while `status` is `ingesting` is normal, so the UI treats it as a hint and
+   *  never as the source of truth for whether work is happening. */
+  ingest_stage: string;
   error: string;
   /** P6.2: the last ingest worked but not as asked — a DOM selector matched
    *  nothing, say. Blank when there is nothing to say. Not an error: the
@@ -434,6 +443,70 @@ export function documentLabel(doc: Pick<KbDocument, 'title' | 'uri' | 'source_ki
 
 export function documentStatusLabel(status: string): string {
   return DOCUMENT_STATUS_LABEL[status] ?? status;
+}
+
+/**
+ * P6.3 (D-K6): what each ingest stage is called in plain language.
+ *
+ * Named for what is happening to the user's document, not for the pipeline
+ * phase — "Reading…" rather than "fetching", "Saving…" rather than "indexing".
+ * `discovering` is the crawl's own (P6.2): it is enumerating pages, and calling
+ * that "Reading…" would suggest it had started on the content.
+ */
+export const INGEST_STAGE_LABEL: Record<string, string> = {
+  discovering: 'Finding pages…',
+  fetching: 'Reading…',
+  parsing: 'Splitting…',
+  preparing: 'Preparing…',
+  embedding: 'Indexing…',
+  indexing: 'Saving…',
+};
+
+/**
+ * The stage to show for a document, or `''` for none.
+ *
+ * Only ever shown for a document that is actually `ingesting`. The stage is
+ * best-effort by contract — a write may be lost, and the column is not cleared
+ * until a terminal status — so trusting it on its own would leave "Embedding…"
+ * on a document that finished minutes ago. `status` is the truth; the stage
+ * only refines it.
+ */
+export function ingestStageLabel(doc: Pick<KbDocument, 'status' | 'ingest_stage'>): string {
+  if (doc.status !== 'ingesting') return '';
+  return INGEST_STAGE_LABEL[doc.ingest_stage] ?? '';
+}
+
+/** Whether anything in this list is still being worked on (P6.3). */
+export function hasActiveDocument(docs: KbDocument[] | undefined): boolean {
+  return (docs ?? []).some((doc) => doc.status === 'pending' || doc.status === 'ingesting');
+}
+
+/** How often to re-read the documents list: every 2s while work is in flight,
+ *  never once it settles. Polling rather than SSE (D-K6) — this changes a few
+ *  times per document, and a worker→API→client fanout is not worth building for
+ *  that. */
+export const DOCUMENT_POLL_MS = 2000;
+
+export function documentsRefetchInterval(docs: KbDocument[] | undefined): number | false {
+  return hasActiveDocument(docs) ? DOCUMENT_POLL_MS : false;
+}
+
+/** The listing's counterpart: poll while any KB has work in flight (P6.3). */
+export function knowledgeBasesRefetchInterval(
+  kbs: KnowledgeBase[] | undefined,
+): number | false {
+  const busy = (kbs ?? []).some((kb) => kb.active_document_count > 0);
+  return busy ? DOCUMENT_POLL_MS : false;
+}
+
+/** "3 of 12 documents processing", or `''` when nothing is running (P6.3). */
+export function ingestActivityLabel(docs: KbDocument[] | undefined): string {
+  const all = docs ?? [];
+  const active = all.filter(
+    (doc) => doc.status === 'pending' || doc.status === 'ingesting',
+  ).length;
+  if (active === 0) return '';
+  return `${active} of ${all.length} document${all.length === 1 ? '' : 's'} processing`;
 }
 
 /** Plain-language vector-store names (WS3: no raw adapter identifiers). */

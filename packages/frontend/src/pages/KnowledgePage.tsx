@@ -19,14 +19,24 @@ import {
 } from '../components/create/KnowledgeBaseFields';
 import { EntityCard } from '../components/ui/entity-card';
 import { Modal } from '../components/ui/modal';
-import { createKnowledgeBase, listKnowledgeBases } from '../lib/knowledge';
+import {
+  createKnowledgeBase,
+  knowledgeBasesRefetchInterval,
+  listKnowledgeBases,
+} from '../lib/knowledge';
 
 const FORM_ID = 'kb-form';
 
 export function KnowledgePage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const kbs = useQuery({ queryKey: ['knowledge-bases'], queryFn: listKnowledgeBases });
+  const kbs = useQuery({
+    queryKey: ['knowledge-bases'],
+    queryFn: listKnowledgeBases,
+    // P6.3 (D-K6): the listing polls only while some KB is actually ingesting,
+    // and stops as soon as they all settle — same rule as the detail page.
+    refetchInterval: (query) => knowledgeBasesRefetchInterval(query.state.data?.items),
+  });
   const [addingKb, setAddingKb] = useState(false);
   const [kbForm, setKbForm] = useState(EMPTY_KNOWLEDGE_BASE_FORM);
 
@@ -128,6 +138,23 @@ export function KnowledgePage() {
                 <>
                   <CountChip count={kb.document_count} label={kb.document_count === 1 ? 'document' : 'documents'} />
                   <CountChip count={kb.chunk_count} label={kb.chunk_count === 1 ? 'chunk' : 'chunks'} />
+                  {/* P6.3: activity leads, errors follow. A KB that is both
+                      working and holding a past failure is best described by
+                      what it is doing now — the failure is still there to see
+                      once it settles. */}
+                  {kb.active_document_count > 0 ? (
+                    <span className="inline-flex items-center gap-1 text-[11px] text-running-ink">
+                      <span className="size-1.5 animate-pulse rounded-full bg-running-ink" />
+                      Updating
+                    </span>
+                  ) : (
+                    kb.error_document_count > 0 && (
+                      <span className="inline-flex items-center gap-1 text-[11px] text-critical-ink">
+                        <span className="size-1.5 rounded-full bg-critical-ink" />
+                        {kb.error_document_count} needs attention
+                      </span>
+                    )
+                  )}
                 </>
               }
             />

@@ -211,6 +211,13 @@ class KbOut(BaseModel):
     sync_frequency: str
     last_synced_at: datetime | None
     document_count: int
+    #: P6.3 (D-K6): how many of this KB's documents are still being worked on,
+    #: and how many ended in error. Counted here rather than derived on the
+    #: client because the listing never loads the documents themselves — and a
+    #: card that cannot say "still working" sends people to the detail page to
+    #: find out.
+    active_document_count: int
+    error_document_count: int
     chunk_count: int
     created_at: datetime
     updated_at: datetime
@@ -230,6 +237,10 @@ _SELECT = (
     " k.sync_frequency, k.last_synced_at,"
     " k.created_at, k.updated_at,"
     " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id) AS document_count,"
+    " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id"
+    "    AND d.status IN ('pending', 'ingesting')) AS active_document_count,"
+    " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id"
+    "    AND d.status = 'error') AS error_document_count,"
     " (SELECT count(*) FROM kb_chunks c WHERE c.kb_id = k.id) AS chunk_count"
     " FROM knowledge_bases k"
 )
@@ -271,6 +282,8 @@ def _kb_out(row: object) -> KbOut:
         sync_frequency=str(r.sync_frequency),  # type: ignore[attr-defined]
         last_synced_at=r.last_synced_at,  # type: ignore[attr-defined]
         document_count=int(r.document_count),  # type: ignore[attr-defined]
+        active_document_count=int(r.active_document_count),  # type: ignore[attr-defined]
+        error_document_count=int(r.error_document_count),  # type: ignore[attr-defined]
         chunk_count=int(r.chunk_count),  # type: ignore[attr-defined]
         created_at=r.created_at,  # type: ignore[attr-defined]
         updated_at=r.updated_at,  # type: ignore[attr-defined]
@@ -702,6 +715,11 @@ class DocumentOut(BaseModel):
     tags: list[str]
     mime_type: str
     status: str
+    #: P6.3 (D-K6): how far a document currently is through its ingest
+    #: (`fetching|parsing|embedding|indexing`, or whatever a source reported).
+    #: Empty when nothing is running — and **best-effort by contract**, so a
+    #: stale or empty value while `status` is `ingesting` is normal, not a bug.
+    ingest_stage: str
     error: str
     chunk_count: int
     #: P6.2: an advisory note from the last ingest — the document is `ready`,
@@ -741,6 +759,7 @@ def _document_out(row: object) -> DocumentOut:
         ),
         mime_type=str(r.mime_type or ""),  # type: ignore[attr-defined]
         status=str(r.status),  # type: ignore[attr-defined]
+        ingest_stage=str(r.ingest_stage or ""),  # type: ignore[attr-defined]
         error=str(r.error or ""),  # type: ignore[attr-defined]
         warning=str(r.warning or ""),  # type: ignore[attr-defined]
         parent_document_id=(
@@ -753,7 +772,7 @@ def _document_out(row: object) -> DocumentOut:
 
 
 _DOC_SELECT = (
-    "SELECT id, kb_id, source_kind, uri, title, tags, mime_type, status, error,"
+    "SELECT id, kb_id, source_kind, uri, title, tags, mime_type, status, ingest_stage, error,"
     " warning, parent_document_id, chunk_count, source_version,"
     " created_at, updated_at FROM kb_documents"
 )

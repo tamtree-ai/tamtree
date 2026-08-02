@@ -18,6 +18,8 @@ const kb = (overrides: Partial<KnowledgeBase>): KnowledgeBase => ({
   rerank_profile: '',
   rerank_top_n: null,
   embed_model: '',
+  active_document_count: 0,
+  error_document_count: 0,
   sync_frequency: 'manual',
   last_synced_at: null,
   retriever_mode: 'hybrid',

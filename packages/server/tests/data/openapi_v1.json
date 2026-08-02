@@ -3009,6 +3009,10 @@
             "title": "Id",
             "type": "string"
           },
+          "ingest_stage": {
+            "title": "Ingest Stage",
+            "type": "string"
+          },
           "kb_id": {
             "title": "Kb Id",
             "type": "string"
@@ -3081,6 +3085,7 @@
           "tags",
           "mime_type",
           "status",
+          "ingest_stage",
           "error",
           "chunk_count",
           "warning",
@@ -6384,6 +6389,10 @@
       },
       "KbOut": {
         "properties": {
+          "active_document_count": {
+            "title": "Active Document Count",
+            "type": "integer"
+          },
           "chunk_count": {
             "title": "Chunk Count",
             "type": "integer"
@@ -6428,6 +6437,10 @@
           "embed_profile": {
             "title": "Embed Profile",
             "type": "string"
+          },
+          "error_document_count": {
+            "title": "Error Document Count",
+            "type": "integer"
           },
           "id": {
             "title": "Id",
@@ -6540,6 +6553,8 @@
           "sync_frequency",
           "last_synced_at",
           "document_count",
+          "active_document_count",
+          "error_document_count",
           "chunk_count",
           "created_at",
           "updated_at"

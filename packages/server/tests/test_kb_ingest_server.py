@@ -1456,3 +1456,85 @@ async def test_a_source_that_emits_nothing_prunes_nothing(
     ).ingest(await kb_store.prepare_ingest(ws, doc))
 
     assert await _child_uris(admin_engine, doc) == ["https://docs.test/a"]
+
+
+# -- P6.3 (D-K6): ingest stages ------------------------------------------------
+
+
+async def _stage_of(admin: AsyncEngine, document_id: str) -> str:
+    async with admin.connect() as conn:
+        return str(
+            (
+                await conn.execute(
+                    text("SELECT ingest_stage FROM kb_documents WHERE id = :d"),
+                    {"d": document_id},
+                )
+            ).scalar_one()
+        )
+
+
+async def test_ingest_records_each_stage_it_passes_through(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """The stages are what makes polling feel live (D-K6): without them the UI
+    can only say "Processing" for however long an embed takes."""
+    ws, _kb, doc = await _seed(admin_engine)
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", (" ".join(f"word{i}" for i in range(60))).encode())
+
+    seen: list[str] = []
+    ingestor = ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    )
+    original = ingestor._object_store.get_bytes
+
+    async def watched(key: str) -> bytes | None:
+        seen.append(await _stage_of(admin_engine, doc))
+        return await original(key)
+
+    ingestor._object_store.get_bytes = watched  # type: ignore[method-assign]
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    await ingestor.ingest(plan)
+
+    # Sampled at the one point the test can hook cheaply — the fetch read —
+    # which proves the *first* stage is written before any work happens.
+    assert seen == ["fetching"]
+    # And the last one written is the final phase, not a stale earlier value.
+    assert await _stage_of(admin_engine, doc) == "indexing"
+
+
+async def test_a_terminal_status_clears_the_stage(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """Written in the same statement as the status. Two statements would leave a
+    window where the row says both `ready` and `indexing`, and the polling UI
+    reads them together."""
+    ws, _kb, doc = await _seed(admin_engine)
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", b"a short document")
+    kb_store = PostgresKbStore(engine_role_engine)
+    result = await ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(await kb_store.prepare_ingest(ws, doc))
+
+    assert await _stage_of(admin_engine, doc) != ""
+    await kb_store.complete_ingest(ws, doc, chunk_count=result.chunk_count)
+    assert await _stage_of(admin_engine, doc) == ""
+
+
+async def test_a_failed_ingest_clears_the_stage_too(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """Otherwise a failed document would sit at `Failed` while still claiming to
+    be embedding."""
+    ws, _kb, doc = await _seed(admin_engine)
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", b"content")
+    kb_store = PostgresKbStore(engine_role_engine)
+    await ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(await kb_store.prepare_ingest(ws, doc))
+    assert await _stage_of(admin_engine, doc) != ""
+
+    await kb_store.fail_ingest(ws, doc, error="something broke")
+    assert await _stage_of(admin_engine, doc) == ""

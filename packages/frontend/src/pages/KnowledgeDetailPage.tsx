@@ -38,6 +38,9 @@ import {
   documentStatusLabel,
   listDocuments,
   listKnowledgeBases,
+  documentsRefetchInterval,
+  ingestActivityLabel,
+  ingestStageLabel,
   lastSyncedLabel,
   listMetadataKeys,
   previewDocument,
@@ -174,6 +177,10 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
   const documents = useQuery({
     queryKey: ['kb-documents', kb.id],
     queryFn: () => listDocuments(kb.id),
+    // P6.3 (D-K6): poll only while something is actually running, and stop the
+    // moment it settles. An always-on interval would keep a settled KB talking
+    // to the server forever for a list that cannot change on its own.
+    refetchInterval: (query) => documentsRefetchInterval(query.state.data?.items),
   });
 
   const invalidate = () => {
@@ -260,7 +267,14 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
         <div>
           <SearchPlayground kb={kb} />
 
-          <h2 className="mt-5 text-[13px] font-semibold text-ink">Documents</h2>
+          <div className="mt-5 flex items-baseline justify-between">
+            <h2 className="text-[13px] font-semibold text-ink">Documents</h2>
+            {/* P6.3: the KB-level answer to "is anything happening?", so the
+                user does not have to scan every row to find out. */}
+            {ingestActivityLabel(docs) && (
+              <span className="text-[11px] text-running-ink">{ingestActivityLabel(docs)}</span>
+            )}
+          </div>
           {documents.isLoading && <p className="mt-2 text-sm text-ink-3">Loading documents…</p>}
           {docs.length === 0 && !documents.isLoading && (
             <p className="mt-2 text-sm text-ink-3">No documents yet.</p>
@@ -307,7 +321,10 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                       />
                     </td>
                     <td className={cn('py-3 pr-3 font-medium', statusClass(doc.status))}>
-                      {documentStatusLabel(doc.status)}
+                      {/* The stage refines the status rather than replacing it:
+                          it is best-effort by contract, so a document with no
+                          stage recorded still reads as "Processing". */}
+                      {ingestStageLabel(doc) || documentStatusLabel(doc.status)}
                       {doc.status === 'error' && doc.error && (
                         <span className="block text-xs font-normal text-ink-3" title={doc.error}>
                           {doc.error}

@@ -39,6 +39,17 @@ _MAX_TITLE_LEN = 300
 # P6.2: advisory notes render on a table row, so they are one sentence long by
 # design. The cap is a backstop against a selector string pasted in wholesale.
 _MAX_WARNING_LEN = 500
+
+#: P6.3 (D-K6) ingest stages, in the order a document passes through them.
+#: The vocabulary is the platform's, not each source's: `report_stage` accepts
+#: any string (a source may say something more specific — the crawl says
+#: "discovering"), but these are the ones the built-in pipeline writes and the
+#: ones the UI has plain-language copy for. `preparing` joins between PARSING
+#: and EMBEDDING in P7.3.
+STAGE_FETCHING = "fetching"
+STAGE_PARSING = "parsing"
+STAGE_EMBEDDING = "embedding"
+STAGE_INDEXING = "indexing"
 # The fallback kind for a child whose emitter named none — which, post-I1, means
 # a *fetched* child: its bytes are already stored, so nothing needs to route it.
 # Deliberately served by no registered source, so it cannot be re-ingested; a
@@ -326,7 +337,10 @@ class PostgresKbStore:
         error: str,
         chunk_count: int | None = None,
     ) -> None:
-        assignments = "status = :status, error = :error, updated_at = now()"
+        # P6.3: a terminal status clears the stage in the same statement that
+        # sets it. Two statements would leave a window where the row says both
+        # "ready" and "embedding", and the polling UI reads them together.
+        assignments = "status = :status, error = :error, ingest_stage = '', updated_at = now()"
         params: dict[str, Any] = {
             "status": status,
             "error": error,
@@ -691,6 +705,7 @@ class ServerIngestor:
         # goes through `emit_child` (I1), where each child is its own plan with
         # its own memory.
         fetched: list[tuple[SourceDocument, bytes]] = []
+        await ctx.report_stage(STAGE_FETCHING)
         iterator = await source.fetch(plan.source_config, ctx)
         async for doc in iterator:
             # `fetch` must yield *fetched* documents: the pipeline parses and
@@ -733,6 +748,7 @@ class ServerIngestor:
                 chunk_count=plan.chunk_count, embed_dim=plan.embed_dim, skipped=True
             )
 
+        await ctx.report_stage(STAGE_PARSING)
         for doc, data in fetched:
             # P4.1: rows or prose. The record route needs a field map *and* a
             # format it recognises — a mapped document served as `text/html` is
@@ -810,10 +826,12 @@ class ServerIngestor:
         # actually reachable — until this, the code tier for embeddings existed
         # only in `packages/ai`'s own tests, and a provider the dropdown offered
         # could not have run.
+        await ctx.report_stage(STAGE_EMBEDDING)
         batch = await embed_texts(
             profile, [piece.text for piece in pieces], registry=self._registry
         )
 
+        await ctx.report_stage(STAGE_INDEXING)
         await adapter.ensure_collection(plan.workspace_id, plan.kb_id, batch.dim)
         await adapter.delete(plan.workspace_id, plan.kb_id, document_id=plan.document_id)
         chunks = [

@@ -2,7 +2,11 @@
 path (deactivation frees it), `POST /webhook/{path}` starts the published
 version through a live worker, both respond modes round-trip, inbound auth
 headers never reach the trigger items, and unknown paths get the §11.1
-envelope."""
+envelope.
+
+Plus §WS2 Respond to Webhook: a flow that runs one answers with the status,
+headers and body it authored, and one that does not keeps the historical
+envelope untouched (`test_respond_when_finished_roundtrip` is that pin)."""
 
 import asyncio
 import json
@@ -26,6 +30,15 @@ from tamtree_server.flowprovider import PostgresFlowProvider
 from tamtree_server.runstore import PostgresRunStore
 from tamtree_server.triggers import register_flow_triggers
 from tamtree_server.v1 import ApiError, V1Deps
+from tamtree_server.webhook import (
+    MAX_RESPONSE_BYTES,
+    RESPOND_NODE_TYPE,
+    RESPONSE_KEY,
+    _authored_headers,
+    _authored_response,
+    _authored_status,
+    _envelope,
+)
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 
@@ -836,3 +849,255 @@ async def test_a_crew_behind_a_webhook_row_refuses_the_fire(
     assert state is not None
     assert state["last_status"] == "refused"
     assert state["fired_count"] == 0
+
+
+# -- §WS2 Respond to Webhook -------------------------------------------------------
+
+
+def _respond_definition(path: str, **respond_params: Any) -> dict[str, Any]:
+    """A `when_finished` webhook whose second step authors the reply."""
+    return {
+        "flow_type": "pipeline",
+        "nodes": [
+            {
+                "id": "hook",
+                "type": "tamtree.webhook_trigger",
+                "position": [0.0, 0.0],
+                "params": {"path": path, "respond": "when_finished"},
+            },
+            {
+                "id": "reply",
+                "type": "tamtree.respond_to_webhook",
+                "position": [1.0, 0.0],
+                "params": respond_params,
+            },
+        ],
+        "connections": [{"from_node": "hook", "to_node": "reply"}],
+        "nodes_in_order": ["hook", "reply"],
+    }
+
+
+async def _respond_flow(api: httpx.AsyncClient, path: str, **respond_params: Any) -> dict[str, Any]:
+    created = await api.post(
+        "/api/flows",
+        json={
+            "name": f"reply {path[-6:]}",
+            "definition": _respond_definition(path, **respond_params),
+        },
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    flow: dict[str, Any] = created.json()
+    assert (await api.post(f"/api/flows/{flow['id']}/publish", headers=CSRF)).status_code == 200
+    assert (await api.post(f"/api/flows/{flow['id']}/activate", headers=CSRF)).status_code == 200
+    return flow
+
+
+def test_the_ingress_reads_the_node_by_the_same_keys_it_writes() -> None:
+    """The ingress spells the node's type and reserved key out as literals —
+    `tamtree_nodes` is a plugin the kernel does not install (I4). This is the
+    seam that keeps the two copies honest."""
+    from tamtree_nodes import RespondToWebhookNode
+    from tamtree_nodes.utility import RESPONSE_KEY as NODE_RESPONSE_KEY
+
+    assert RespondToWebhookNode.manifest.name == RESPOND_NODE_TYPE
+    assert NODE_RESPONSE_KEY == RESPONSE_KEY
+
+
+async def test_authored_json_body_is_returned_raw(api: httpx.AsyncClient) -> None:
+    """No `{"run_id", "status", "output"}` wrapper — the author's contract is
+    what the caller gets. That absence is the whole feature."""
+    path = _path()
+    await _respond_flow(
+        api,
+        path,
+        source="json",
+        status_code=201,
+        body={"order": "{{ $json['body']['order'] }}", "state": "accepted"},
+    )
+
+    response = await api.post(f"/webhook/{path}", json={"order": "A-9"})
+    assert response.status_code == 201, response.text
+    assert response.json() == {"order": "A-9", "state": "accepted"}
+    assert response.headers["content-type"] == "application/json"
+
+
+async def test_an_authored_404_is_a_real_404(api: httpx.AsyncClient) -> None:
+    path = _path()
+    await _respond_flow(api, path, source="json", status_code=404, body={"error": "unknown order"})
+
+    response = await api.post(f"/webhook/{path}", json={"order": "nope"})
+    assert response.status_code == 404
+    assert response.json() == {"error": "unknown order"}
+
+
+async def test_authored_headers_reach_the_caller(api: httpx.AsyncClient) -> None:
+    path = _path()
+    await _respond_flow(
+        api,
+        path,
+        source="text",
+        body="pong",
+        headers={"x-order-state": "shipped", "Content-Type": "text/plain; charset=utf-8"},
+    )
+
+    response = await api.post(f"/webhook/{path}", json={})
+    assert response.status_code == 200
+    assert response.text == "pong"
+    assert response.headers["x-order-state"] == "shipped"
+    assert response.headers["content-type"] == "text/plain; charset=utf-8"
+
+
+async def test_an_empty_body_answers_204_with_no_content(api: httpx.AsyncClient) -> None:
+    path = _path()
+    await _respond_flow(api, path, source="none", status_code=204)
+
+    response = await api.post(f"/webhook/{path}", json={"fire": True})
+    assert response.status_code == 204
+    assert response.content == b""
+
+
+async def test_a_crlf_in_a_header_is_dropped_not_sent(api: httpx.AsyncClient) -> None:
+    """Header names and values are flow data reaching an HTTP response: a
+    newline in either is response splitting. Refused the way `render_template`
+    refuses one, and the rest of the reply still goes out."""
+    path = _path()
+    await _respond_flow(
+        api,
+        path,
+        source="json",
+        body={"ok": True},
+        headers={
+            "x-safe": "kept",
+            "x-bad-name\r\nX-Injected": "1",
+            "x-bad-value": "one\r\nX-Also-Injected: 2",
+        },
+    )
+
+    response = await api.post(f"/webhook/{path}", json={})
+    assert response.status_code == 200, response.text
+    assert response.headers["x-safe"] == "kept"
+    assert "x-injected" not in response.headers
+    assert "x-also-injected" not in response.headers
+    assert "x-bad-value" not in response.headers
+
+
+async def test_hop_by_hop_headers_are_dropped(api: httpx.AsyncClient) -> None:
+    """The connection owns these, not the message — and `content-length` is
+    computed from the body we are about to send."""
+    path = _path()
+    await _respond_flow(
+        api,
+        path,
+        source="json",
+        body={"ok": True},
+        headers={"Connection": "close", "Transfer-Encoding": "chunked", "content-length": "99"},
+    )
+
+    response = await api.post(f"/webhook/{path}", json={})
+    assert response.status_code == 200, response.text
+    assert response.json() == {"ok": True}
+    assert "transfer-encoding" not in response.headers
+    assert response.headers["content-length"] == str(len(response.content))
+
+
+async def test_an_out_of_range_status_falls_back_to_200(api: httpx.AsyncClient) -> None:
+    path = _path()
+    await _respond_flow(api, path, source="json", status_code=999, body={"ok": True})
+
+    response = await api.post(f"/webhook/{path}", json={})
+    assert response.status_code == 200, response.text
+    assert response.json() == {"ok": True}
+
+
+async def test_a_run_that_has_not_finished_still_answers_202(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """The timeout path is unchanged by the respond node: no terminal status
+    means there is nothing to serve, so the caller gets the poll URL."""
+    path = _path()
+    flow = await _respond_flow(api, path, source="json", body={"ok": True})
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE flows SET sync_timeout_ms = 0 WHERE id = :id"), {"id": flow["id"]}
+        )
+
+    response = await api.post(f"/webhook/{path}", json={})
+    assert response.status_code == 202, response.text
+    assert response.json()["poll_url"].startswith("/v1/runs/")
+
+
+async def test_the_earliest_respond_step_wins(api: httpx.AsyncClient) -> None:
+    """Two respond steps in one run: ascending `step_index`, so the answer is
+    a rule an author can read off the canvas rather than branch order."""
+    path = _path()
+    definition = _respond_definition(path, source="json", body={"which": "first"})
+    definition["nodes"].append(
+        {
+            "id": "reply2",
+            "type": "tamtree.respond_to_webhook",
+            "position": [2.0, 0.0],
+            "params": {"source": "json", "status_code": 500, "body": {"which": "second"}},
+        }
+    )
+    definition["connections"].append({"from_node": "reply", "to_node": "reply2"})
+    definition["nodes_in_order"].append("reply2")
+    created = await api.post(
+        "/api/flows", json={"name": f"two {path[-6:]}", "definition": definition}, headers=CSRF
+    )
+    assert created.status_code == 201, created.text
+    flow = created.json()
+    assert (await api.post(f"/api/flows/{flow['id']}/publish", headers=CSRF)).status_code == 200
+    assert (await api.post(f"/api/flows/{flow['id']}/activate", headers=CSRF)).status_code == 200
+
+    response = await api.post(f"/webhook/{path}", json={})
+    assert response.status_code == 200, response.text
+    assert response.json() == {"which": "first"}
+
+
+# -- the sanitisers, at the corners an end-to-end flow cannot reach -----------------
+
+
+def test_a_malformed_document_falls_back_to_the_old_envelope() -> None:
+    """`_envelope` returning None is what preserves back-compat: every shape
+    that is not an authored response leaves the historical path alone."""
+    assert _envelope(None) is None
+    assert _envelope({}) is None
+    assert _envelope({"main": []}) is None
+    assert _envelope({"main": [{"json": {"order": 1}}]}) is None
+    assert _envelope({"main": [{"json": {RESPONSE_KEY: "not-an-object"}}]}) is None
+    assert _envelope({"main": [{"json": {RESPONSE_KEY: {"status_code": 201}}}]}) == {
+        "status_code": 201
+    }
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [(201, 201), ("404", 404), (99, 200), (600, 200), (None, 200), ("teapot", 200), (True, 200)],
+)
+def test_status_codes_are_clamped_to_the_http_range(raw: Any, expected: int) -> None:
+    assert _authored_status(raw) == expected
+
+
+def test_headers_that_cannot_go_on_the_wire_are_dropped() -> None:
+    # Latin-1 is what an ASGI server can put on the wire; anything outside it
+    # would raise inside uvicorn, where the caller learns nothing.
+    assert _authored_headers({"x-ok": "1", "x-emoji": "🚚"}) == {"x-ok": "1"}
+    assert _authored_headers("not a dict") == {}
+    assert _authored_headers({"x-num": 7}) == {"x-num": "7"}
+
+
+def test_an_oversized_authored_body_is_loud_rather_than_truncated() -> None:
+    """Half a JSON document is not a smaller answer, it is an invalid one."""
+    envelope = {"status_code": 200, "headers": {}, "body": {"blob": "x" * MAX_RESPONSE_BYTES}}
+    with pytest.raises(ApiError) as raised:
+        _authored_response(envelope, "run-1")
+    assert raised.value.status == 500
+    assert raised.value.detail["limit"] == MAX_RESPONSE_BYTES
+
+
+def test_a_bodyless_status_never_carries_content() -> None:
+    for status in (204, 304, 100):
+        response = _authored_response({"status_code": status, "body": {"ignored": True}}, "run-1")
+        assert response.status_code == status
+        assert response.body == b""

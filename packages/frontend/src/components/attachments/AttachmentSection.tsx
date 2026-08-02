@@ -93,6 +93,15 @@ export interface AttachmentSectionProps {
    * knowledge, policies never render group headers, so this never shows).
    */
   onAddToGroup?: (groupId: string) => void;
+  /**
+   * An extra per-row control, e.g. the tools section's autonomy `Switch` —
+   * passed straight through to `AttachmentRow`'s `control`. A function so it
+   * can vary (or be omitted) per item, matching `icon` above. This file stays
+   * generic (IA9): it never inspects what the control does, only where it
+   * renders. Both `page` and `compact` density share the same `rows` build,
+   * so this reaches both surfaces for free.
+   */
+  rowControl?: (item: AttachmentItem) => React.ReactNode;
 }
 
 /**
@@ -190,6 +199,7 @@ export function AttachmentSection({
   footnote,
   available,
   onAddToGroup,
+  rowControl,
 }: AttachmentSectionProps) {
   // Expanded-group ids — a group **starts collapsed**: with a dozen-plus
   // tools across several servers, showing every row on first load is the
@@ -231,6 +241,7 @@ export function AttachmentSection({
             item={item}
             icon={icon?.(item)}
             onRemove={onRemove}
+            control={rowControl?.(item)}
             density={isPage ? 'page' : undefined}
           />
         ))}

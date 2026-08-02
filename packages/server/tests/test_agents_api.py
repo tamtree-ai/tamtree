@@ -434,6 +434,156 @@ async def test_attachment_summaries_follow_attach_order(
     assert [tool["id"] for tool in listed[0]["tools"]] == [second, first]
 
 
+async def _audit_rows(
+    admin_engine: AsyncEngine, workspace_id: str, *, action: str
+) -> list[dict[str, object]]:
+    async with admin_engine.begin() as conn:
+        rows = (
+            (
+                await conn.execute(
+                    text(
+                        "SELECT target_id, metadata FROM audit_log"
+                        " WHERE workspace_id = :ws AND action = :action"
+                    ),
+                    {"ws": workspace_id, "action": action},
+                )
+            )
+            .mappings()
+            .all()
+        )
+    return [dict(row) for row in rows]
+
+
+async def test_create_with_tool_options_sets_allow_autonomous(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    client, workspace_id = api
+    granted = await _seed_tool(admin_engine, workspace_id, name="granted")
+    gated = await _seed_tool(admin_engine, workspace_id, name="gated")
+    created = await client.post(
+        "/api/agents",
+        json={
+            "name": "Autonomy",
+            "tool_ids": [granted, gated],
+            "tool_options": {granted: {"allow_autonomous": True}},
+        },
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    by_id = {tool["id"]: tool["allow_autonomous"] for tool in created.json()["tools"]}
+    assert by_id == {granted: True, gated: False}
+
+    rows = await _audit_rows(admin_engine, workspace_id, action="agent.tool_allow_autonomous")
+    assert rows == [
+        {
+            "target_id": created.json()["id"],
+            "metadata": {"tool_id": granted, "from": False, "to": True},
+        }
+    ]
+
+
+async def test_omitted_tool_options_defaults_every_tool_to_false(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    """A legacy client posting a plain `tool_ids` list (no `tool_options` key
+    at all) must never silently grant autonomy."""
+    client, workspace_id = api
+    tool = await _seed_tool(admin_engine, workspace_id)
+    created = await client.post(
+        "/api/agents", json={"name": "Legacy", "tool_ids": [tool]}, headers=CSRF
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["tools"][0]["allow_autonomous"] is False
+    assert await _audit_rows(admin_engine, workspace_id, action="agent.tool_allow_autonomous") == []
+
+
+async def test_patch_flips_switch_creates_version_and_audit_entry(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    client, workspace_id = api
+    tool = await _seed_tool(admin_engine, workspace_id)
+    agent = (
+        await client.post(
+            "/api/agents", json={"name": "Flippable", "tool_ids": [tool]}, headers=CSRF
+        )
+    ).json()
+    assert agent["tools"][0]["allow_autonomous"] is False
+
+    patched = await client.patch(
+        f"/api/agents/{agent['id']}",
+        json={"tool_options": {tool: {"allow_autonomous": True}}},
+        headers=CSRF,
+    )
+    assert patched.status_code == 200, patched.text
+    body = patched.json()
+    assert body["version"] == 2  # a real version, not an in-place mutation
+    assert body["tool_ids"] == [tool]  # tool_ids untouched, copied forward
+    assert body["tools"][0]["allow_autonomous"] is True
+
+    rows = await _audit_rows(admin_engine, workspace_id, action="agent.tool_allow_autonomous")
+    assert rows == [
+        {"target_id": agent["id"], "metadata": {"tool_id": tool, "from": False, "to": True}}
+    ]
+
+
+async def test_tool_options_omitted_on_patch_preserves_prior_flags(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    """`tool_options` not in the PATCH body copies each continuing tool's flag
+    forward from the active version -- the same "omitted = unchanged" rule
+    every other version-bearing field follows."""
+    client, workspace_id = api
+    tool = await _seed_tool(admin_engine, workspace_id)
+    agent = (
+        await client.post(
+            "/api/agents",
+            json={
+                "name": "Sticky",
+                "tool_ids": [tool],
+                "tool_options": {tool: {"allow_autonomous": True}},
+            },
+            headers=CSRF,
+        )
+    ).json()
+    # The create itself audited the initial False -> True grant.
+    before = await _audit_rows(admin_engine, workspace_id, action="agent.tool_allow_autonomous")
+    assert len(before) == 1
+
+    # Touch an unrelated version-bearing field; tool_ids/tool_options untouched.
+    patched = await client.patch(
+        f"/api/agents/{agent['id']}", json={"memory_mode": "summary"}, headers=CSRF
+    )
+    assert patched.status_code == 200, patched.text
+    body = patched.json()
+    assert body["version"] == 2
+    assert body["tools"][0]["allow_autonomous"] is True
+    # No new audit row: the flag itself did not change between these versions.
+    after = await _audit_rows(admin_engine, workspace_id, action="agent.tool_allow_autonomous")
+    assert after == before
+
+
+async def test_version_history_reflects_the_flag_at_that_version(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    client, workspace_id = api
+    tool = await _seed_tool(admin_engine, workspace_id)
+    agent = (
+        await client.post(
+            "/api/agents", json={"name": "Historical", "tool_ids": [tool]}, headers=CSRF
+        )
+    ).json()
+    await client.patch(
+        f"/api/agents/{agent['id']}",
+        json={"tool_options": {tool: {"allow_autonomous": True}}},
+        headers=CSRF,
+    )
+
+    v1 = await client.get(f"/api/agents/{agent['id']}/versions/1")
+    v2 = await client.get(f"/api/agents/{agent['id']}/versions/2")
+    assert v1.json()["tools"][0]["allow_autonomous"] is False
+    assert v2.json()["tools"][0]["allow_autonomous"] is True
+
+
 async def test_summary_reports_status_decay_after_attach(
     api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
 ) -> None:

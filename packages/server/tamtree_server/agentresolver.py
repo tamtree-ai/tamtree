@@ -39,7 +39,7 @@ _SKILLS_SQL = text(
 
 _TOOLS_SQL = text(
     "SELECT t.id, t.kind::text AS kind, t.side_effecting, t.endpoint, t.entrypoint,"
-    " t.mcp_tool_name, t.mcp_server_id"
+    " t.mcp_tool_name, t.mcp_server_id, at.allow_autonomous"
     " FROM agent_tools at JOIN tools t ON t.id = at.tool_id"
     " WHERE at.agent_version_id = :vid ORDER BY at.attach_order"
 )
@@ -126,11 +126,17 @@ def _canonical_ids(raw_ids: list[str]) -> list[str]:
 
 def _tool_spec(row: Any) -> dict[str, Any]:
     """One `tools` row -> a `ToolSpec`-shaped dict (shared by the agent-version
-    and the by-id member paths, so both stay identical field-for-field)."""
+    and the by-id member paths, so both stay identical field-for-field).
+
+    `allow_autonomous` only exists on `_TOOLS_SQL`'s row (the `agent_tools`
+    attachment column, §3.1 scoping decision) — `_TOOLS_BY_ID_SQL`'s row has
+    no such column, so `getattr` with a `False` default is what lets the
+    by-id/crew-member path share this same builder instead of raising."""
     return {
         "id": str(row.id),
         "kind": row.kind,
         "side_effecting": bool(row.side_effecting),
+        "allow_autonomous": bool(getattr(row, "allow_autonomous", False)),
         "endpoint": row.endpoint,
         "entrypoint": row.entrypoint or row.mcp_tool_name,
         "mcp_server_id": str(row.mcp_server_id) if row.mcp_server_id else None,

@@ -20,6 +20,7 @@ function toolSummary(id: string, name: string, sideEffecting: boolean) {
     mcp_server_id: null,
     mcp_server_name: null,
     kind: 'native',
+    allow_autonomous: false,
   };
 }
 

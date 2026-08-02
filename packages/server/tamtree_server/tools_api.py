@@ -204,6 +204,9 @@ class ToolOut(BaseModel):
     flow_id: str | None = None
     input_schema: dict[str, Any] = Field(default_factory=dict)
     egress_allowlist: list[str] = Field(default_factory=list)
+    # MCP's own self-reported hints (§3.2): sort/pre-select a human's bulk
+    # review, never auto-downgrade `side_effecting`. Untrusted by definition.
+    annotations: dict[str, bool] = Field(default_factory=dict)
     spec: ToolSpec
 
 
@@ -219,7 +222,7 @@ class ToolPage(BaseModel):
 _TOOL_COLUMNS = (
     "t.id, t.name, t.description, t.kind::text, t.side_effecting,"
     " t.review_status::text, t.mcp_server_id, t.endpoint, t.entrypoint,"
-    " t.mcp_tool_name, t.flow_id, t.input_schema, t.egress_allowlist,"
+    " t.mcp_tool_name, t.flow_id, t.input_schema, t.egress_allowlist, t.annotations,"
     " s.name AS mcp_server_name"
 )
 _TOOL_FROM = " FROM tools t LEFT JOIN mcp_servers s ON s.id = t.mcp_server_id"
@@ -247,6 +250,9 @@ def _tool_out(row: Any) -> ToolOut:
     schema = row["input_schema"]
     if isinstance(schema, str):
         schema = json.loads(schema)
+    annotations = row["annotations"]
+    if isinstance(annotations, str):
+        annotations = json.loads(annotations)
     return ToolOut(
         id=str(row["id"]),
         name=str(row["name"]),
@@ -261,6 +267,7 @@ def _tool_out(row: Any) -> ToolOut:
         flow_id=str(row["flow_id"]) if row.get("flow_id") else None,
         input_schema=schema if isinstance(schema, dict) else {},
         egress_allowlist=list(row["egress_allowlist"] or []),
+        annotations=annotations if isinstance(annotations, dict) else {},
         spec=_tool_spec(row),
     )
 
@@ -854,7 +861,7 @@ async def approve_mcp_tools(server_id: str, ctx: WorkspaceDep, deps: DepsDep) ->
             (
                 await conn.execute(
                     text(
-                        "SELECT id, name, description, input_schema FROM tools"
+                        "SELECT id, name, description, input_schema, annotations FROM tools"
                         " WHERE mcp_server_id = :server_id AND workspace_id = :workspace_id"
                         " AND review_status = 'pending_review'"
                     ),
@@ -868,10 +875,14 @@ async def approve_mcp_tools(server_id: str, ctx: WorkspaceDep, deps: DepsDep) ->
             schema = row["input_schema"]
             if isinstance(schema, str):
                 schema = json.loads(schema)
+            annotations = row["annotations"]
+            if isinstance(annotations, str):
+                annotations = json.loads(annotations)
             snapshot = {
                 "name": str(row["name"]),
                 "description": str(row["description"] or ""),
                 "inputSchema": schema if isinstance(schema, dict) else {},
+                "annotations": annotations if isinstance(annotations, dict) else {},
             }
             await conn.execute(
                 text(

@@ -1,5 +1,5 @@
 from collections.abc import Mapping
-from typing import Any, TypeVar, Union, cast
+from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -7,6 +7,10 @@ from attrs import field as _attrs_field
 from ..models.agent_update_memory_mode_type_0 import AgentUpdateMemoryModeType0
 from ..models.agent_update_model_tier_type_0 import AgentUpdateModelTierType0
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.agent_update_tool_options_type_0 import AgentUpdateToolOptionsType0
+
 
 T = TypeVar("T", bound="AgentUpdate")
 
@@ -27,6 +31,7 @@ class AgentUpdate:
         policy_ids (Union[None, Unset, list[str]]):
         skill_version_ids (Union[None, Unset, list[str]]):
         tool_ids (Union[None, Unset, list[str]]):
+        tool_options (Union['AgentUpdateToolOptionsType0', None, Unset]):
     """
 
     allow_general_subagents: Union[None, Unset, bool] = UNSET
@@ -41,9 +46,12 @@ class AgentUpdate:
     policy_ids: Union[None, Unset, list[str]] = UNSET
     skill_version_ids: Union[None, Unset, list[str]] = UNSET
     tool_ids: Union[None, Unset, list[str]] = UNSET
+    tool_options: Union["AgentUpdateToolOptionsType0", None, Unset] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.agent_update_tool_options_type_0 import AgentUpdateToolOptionsType0
+
         allow_general_subagents: Union[None, Unset, bool]
         if isinstance(self.allow_general_subagents, Unset):
             allow_general_subagents = UNSET
@@ -132,6 +140,14 @@ class AgentUpdate:
         else:
             tool_ids = self.tool_ids
 
+        tool_options: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.tool_options, Unset):
+            tool_options = UNSET
+        elif isinstance(self.tool_options, AgentUpdateToolOptionsType0):
+            tool_options = self.tool_options.to_dict()
+        else:
+            tool_options = self.tool_options
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -159,11 +175,15 @@ class AgentUpdate:
             field_dict["skill_version_ids"] = skill_version_ids
         if tool_ids is not UNSET:
             field_dict["tool_ids"] = tool_ids
+        if tool_options is not UNSET:
+            field_dict["tool_options"] = tool_options
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.agent_update_tool_options_type_0 import AgentUpdateToolOptionsType0
+
         d = dict(src_dict)
 
         def _parse_allow_general_subagents(data: object) -> Union[None, Unset, bool]:
@@ -322,6 +342,23 @@ class AgentUpdate:
 
         tool_ids = _parse_tool_ids(d.pop("tool_ids", UNSET))
 
+        def _parse_tool_options(data: object) -> Union["AgentUpdateToolOptionsType0", None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                tool_options_type_0 = AgentUpdateToolOptionsType0.from_dict(data)
+
+                return tool_options_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["AgentUpdateToolOptionsType0", None, Unset], data)
+
+        tool_options = _parse_tool_options(d.pop("tool_options", UNSET))
+
         agent_update = cls(
             allow_general_subagents=allow_general_subagents,
             description=description,
@@ -335,6 +372,7 @@ class AgentUpdate:
             policy_ids=policy_ids,
             skill_version_ids=skill_version_ids,
             tool_ids=tool_ids,
+            tool_options=tool_options,
         )
 
         agent_update.additional_properties = d

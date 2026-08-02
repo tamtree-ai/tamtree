@@ -3,6 +3,7 @@
 from .agent_create import AgentCreate
 from .agent_create_memory_mode import AgentCreateMemoryMode
 from .agent_create_model_tier_type_0 import AgentCreateModelTierType0
+from .agent_create_tool_options_type_0 import AgentCreateToolOptionsType0
 from .agent_insights import AgentInsights
 from .agent_knowledge_summary import AgentKnowledgeSummary
 from .agent_model_usage import AgentModelUsage
@@ -16,6 +17,7 @@ from .agent_tool_summary import AgentToolSummary
 from .agent_update import AgentUpdate
 from .agent_update_memory_mode_type_0 import AgentUpdateMemoryModeType0
 from .agent_update_model_tier_type_0 import AgentUpdateModelTierType0
+from .agent_update_tool_options_type_0 import AgentUpdateToolOptionsType0
 from .agent_usage_flow import AgentUsageFlow
 from .agent_usage_page import AgentUsagePage
 from .agent_used_by_flow import AgentUsedByFlow
@@ -383,7 +385,9 @@ from .tag_out import TagOut
 from .test_connection_result import TestConnectionResult
 from .test_connector_result import TestConnectorResult
 from .test_trace_result import TestTraceResult
+from .tool_attach_options import ToolAttachOptions
 from .tool_out import ToolOut
+from .tool_out_annotations import ToolOutAnnotations
 from .tool_out_input_schema import ToolOutInputSchema
 from .tool_page import ToolPage
 from .tool_patch import ToolPatch
@@ -430,6 +434,7 @@ __all__ = (
     "AgentCreate",
     "AgentCreateMemoryMode",
     "AgentCreateModelTierType0",
+    "AgentCreateToolOptionsType0",
     "AgentInsights",
     "AgentKnowledgeSummary",
     "AgentModelUsage",
@@ -443,6 +448,7 @@ __all__ = (
     "AgentUpdate",
     "AgentUpdateMemoryModeType0",
     "AgentUpdateModelTierType0",
+    "AgentUpdateToolOptionsType0",
     "AgentUsageFlow",
     "AgentUsagePage",
     "AgentUsedByFlow",
@@ -810,7 +816,9 @@ __all__ = (
     "TestConnectionResult",
     "TestConnectorResult",
     "TestTraceResult",
+    "ToolAttachOptions",
     "ToolOut",
+    "ToolOutAnnotations",
     "ToolOutInputSchema",
     "ToolPage",
     "ToolPatch",

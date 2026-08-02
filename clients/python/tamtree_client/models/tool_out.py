@@ -7,6 +7,7 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.tool_out_annotations import ToolOutAnnotations
     from ..models.tool_out_input_schema import ToolOutInputSchema
     from ..models.tool_spec import ToolSpec
 
@@ -25,6 +26,7 @@ class ToolOut:
         review_status (str):
         side_effecting (bool):
         spec (ToolSpec):
+        annotations (Union[Unset, ToolOutAnnotations]):
         egress_allowlist (Union[Unset, list[str]]):
         endpoint (Union[None, Unset, str]):
         entrypoint (Union[None, Unset, str]):
@@ -41,6 +43,7 @@ class ToolOut:
     review_status: str
     side_effecting: bool
     spec: "ToolSpec"
+    annotations: Union[Unset, "ToolOutAnnotations"] = UNSET
     egress_allowlist: Union[Unset, list[str]] = UNSET
     endpoint: Union[None, Unset, str] = UNSET
     entrypoint: Union[None, Unset, str] = UNSET
@@ -64,6 +67,10 @@ class ToolOut:
         side_effecting = self.side_effecting
 
         spec = self.spec.to_dict()
+
+        annotations: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.annotations, Unset):
+            annotations = self.annotations.to_dict()
 
         egress_allowlist: Union[Unset, list[str]] = UNSET
         if not isinstance(self.egress_allowlist, Unset):
@@ -116,6 +123,8 @@ class ToolOut:
                 "spec": spec,
             }
         )
+        if annotations is not UNSET:
+            field_dict["annotations"] = annotations
         if egress_allowlist is not UNSET:
             field_dict["egress_allowlist"] = egress_allowlist
         if endpoint is not UNSET:
@@ -135,6 +144,7 @@ class ToolOut:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.tool_out_annotations import ToolOutAnnotations
         from ..models.tool_out_input_schema import ToolOutInputSchema
         from ..models.tool_spec import ToolSpec
 
@@ -152,6 +162,13 @@ class ToolOut:
         side_effecting = d.pop("side_effecting")
 
         spec = ToolSpec.from_dict(d.pop("spec"))
+
+        _annotations = d.pop("annotations", UNSET)
+        annotations: Union[Unset, ToolOutAnnotations]
+        if isinstance(_annotations, Unset):
+            annotations = UNSET
+        else:
+            annotations = ToolOutAnnotations.from_dict(_annotations)
 
         egress_allowlist = cast(list[str], d.pop("egress_allowlist", UNSET))
 
@@ -215,6 +232,7 @@ class ToolOut:
             review_status=review_status,
             side_effecting=side_effecting,
             spec=spec,
+            annotations=annotations,
             egress_allowlist=egress_allowlist,
             endpoint=endpoint,
             entrypoint=entrypoint,

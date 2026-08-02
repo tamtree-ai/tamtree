@@ -104,6 +104,7 @@ async def _seed_agent(
     policy_ids: list[str],
     skill_version_ids: list[str],
     tool_ids: list[str],
+    allow_autonomous: dict[str, bool] | None = None,
 ) -> str:
     agent_id, version_id = str(uuid.uuid4()), str(uuid.uuid4())
     async with engine.begin() as conn:
@@ -131,9 +132,16 @@ async def _seed_agent(
             await conn.execute(
                 text(
                     "INSERT INTO agent_tools (id, workspace_id, agent_version_id, tool_id,"
-                    " attach_order) VALUES (:id, :ws, :vid, :tid, :o)"
+                    " attach_order, allow_autonomous) VALUES (:id, :ws, :vid, :tid, :o, :aa)"
                 ),
-                {"id": str(uuid.uuid4()), "ws": ws, "vid": version_id, "tid": tid, "o": order},
+                {
+                    "id": str(uuid.uuid4()),
+                    "ws": ws,
+                    "vid": version_id,
+                    "tid": tid,
+                    "o": order,
+                    "aa": (allow_autonomous or {}).get(tid, False),
+                },
             )
         await conn.execute(
             text("UPDATE agents SET active_version_id = :vid WHERE id = :id"),
@@ -173,11 +181,37 @@ async def test_resolve_agent_full(admin_engine: AsyncEngine) -> None:
             "id": tool,
             "kind": "native",
             "side_effecting": False,
+            "allow_autonomous": False,
             "endpoint": None,
             "entrypoint": "do.thing",
             "mcp_server_id": None,
         }
     ]
+
+
+async def test_resolve_agent_reads_allow_autonomous_from_attachment(
+    admin_engine: AsyncEngine,
+) -> None:
+    """§3.1: the flag lives on the `agent_tools` attachment row, threaded
+    through `_TOOLS_SQL` into `_tool_spec` -- only the opted-out tool carries
+    it, not every tool on the agent."""
+    ws = await _seed_workspace(admin_engine)
+    granted, gated = await _seed_tool(admin_engine, ws), await _seed_tool(admin_engine, ws)
+    agent_id = await _seed_agent(
+        admin_engine,
+        ws,
+        persona_id=None,
+        policy_ids=[],
+        skill_version_ids=[],
+        tool_ids=[granted, gated],
+        allow_autonomous={granted: True},
+    )
+
+    resolved = await PostgresAgentResolver(admin_engine).resolve_agent(ws, agent_id)
+
+    assert resolved is not None
+    by_id = {spec["id"]: spec["allow_autonomous"] for spec in resolved["tools"]}
+    assert by_id == {granted: True, gated: False}
 
 
 async def test_mandatory_policies_auto_attach(admin_engine: AsyncEngine) -> None:
@@ -263,6 +297,7 @@ async def test_resolve_tools_returns_specs_in_the_given_id_order(
         "id": second,
         "kind": "native",
         "side_effecting": False,
+        "allow_autonomous": False,
         "endpoint": None,
         "entrypoint": "do.thing",
         "mcp_server_id": None,
@@ -284,6 +319,21 @@ async def test_resolve_tools_reads_side_effecting_live(admin_engine: AsyncEngine
         )
 
     assert (await resolver.resolve_tools(ws, [tool]))[0]["side_effecting"] is True
+
+
+async def test_resolve_tools_by_id_path_always_false_and_does_not_raise(
+    admin_engine: AsyncEngine,
+) -> None:
+    """§3.1 scoping decision: `_TOOLS_BY_ID_SQL` has no `agent_tools` row to
+    read `allow_autonomous` from at all (no attachment record for a bare
+    crew-member `tool_ids` list) -- `_tool_spec`'s `getattr(..., False)` must
+    yield False rather than raising on the missing column."""
+    ws = await _seed_workspace(admin_engine)
+    tool = await _seed_tool(admin_engine, ws)
+
+    resolved = await PostgresAgentResolver(admin_engine).resolve_tools(ws, [tool])
+
+    assert resolved[0]["allow_autonomous"] is False
 
 
 async def test_resolve_tools_skips_unknown_ids(admin_engine: AsyncEngine) -> None:

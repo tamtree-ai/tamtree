@@ -1,7 +1,27 @@
 import { describe, expect, it } from 'vitest';
 
-import type { Agent } from '../../lib/agents';
-import { NONE, isAgentFormDirty, toForm, toUpdate, toggleFormId } from './agent-form';
+import type { Agent, AgentToolSummary, AgentVersionDetail } from '../../lib/agents';
+import {
+  NONE,
+  isAgentFormDirty,
+  toForm,
+  toUpdate,
+  toggleFormId,
+  versionToUpdate,
+} from './agent-form';
+
+const tool = (over: Partial<AgentToolSummary> = {}): AgentToolSummary => ({
+  id: 't1',
+  name: 'Look up orders',
+  description: '',
+  side_effecting: true,
+  review_status: 'approved',
+  mcp_server_id: null,
+  mcp_server_name: null,
+  kind: 'native',
+  allow_autonomous: false,
+  ...over,
+});
 
 const AGENT: Agent = {
   id: 'a1',
@@ -20,7 +40,10 @@ const AGENT: Agent = {
   skill_version_ids: [],
   tool_ids: ['t1', 't2'],
   knowledge_base_ids: [],
-  tools: [],
+  tools: [
+    tool({ id: 't1', allow_autonomous: true }),
+    tool({ id: 't2', name: 'Issue refunds', allow_autonomous: false }),
+  ],
   skills: [],
   knowledge: [],
   created_at: '',
@@ -57,8 +80,72 @@ describe('agent form conversions', () => {
   });
 });
 
+describe('tool_allow_autonomous (hil-gate-triage phase 3)', () => {
+  it('toForm reads the flags off the tool summaries, holding only the true entries', () => {
+    const form = toForm(AGENT);
+    expect(form.tool_allow_autonomous).toEqual({ t1: true });
+    expect(form.tool_allow_autonomous.t2).toBeUndefined();
+  });
+
+  it('toUpdate emits tool_options for every attached tool, defaulting an ungranted one to false', () => {
+    const update = toUpdate(toForm(AGENT));
+    expect(update.tool_options).toEqual({
+      t1: { allow_autonomous: true },
+      t2: { allow_autonomous: false },
+    });
+  });
+
+  it('detaching a tool drops its allow_autonomous entry', () => {
+    const form = toForm(AGENT);
+    const detached = toggleFormId(form, 'tool_ids', 't1');
+    expect(detached.tool_allow_autonomous).toEqual({});
+    expect(toUpdate(detached).tool_options).toEqual({ t2: { allow_autonomous: false } });
+  });
+
+  it('leaves other tools\' flags untouched when one tool is detached', () => {
+    const form = toForm(AGENT);
+    expect(toggleFormId(form, 'tool_ids', 't2').tool_allow_autonomous).toEqual({ t1: true });
+  });
+
+  it('versionToUpdate carries the restored version\'s own flags, not the active form\'s', () => {
+    // The active agent grants t1 and not t2; the historical version being
+    // restored has it the other way around. A restore must reproduce the
+    // *version's* grants.
+    const version: AgentVersionDetail = {
+      agent_id: 'a1',
+      version: 1,
+      created_at: '',
+      instructions: 'Older instructions.',
+      model_profile_id: null,
+      model_profile_name: null,
+      persona_id: null,
+      persona_name: null,
+      policy_ids: [],
+      allow_general_subagents: false,
+      memory_mode: 'long_term',
+      model_tier: null,
+      skill_version_ids: [],
+      tool_ids: ['t1', 't2'],
+      knowledge_base_ids: [],
+      tools: [
+        tool({ id: 't1', allow_autonomous: false }),
+        tool({ id: 't2', name: 'Issue refunds', allow_autonomous: true }),
+      ],
+      skills: [],
+      knowledge: [],
+    };
+    expect(versionToUpdate(version).tool_options).toEqual({
+      t1: { allow_autonomous: false },
+      t2: { allow_autonomous: true },
+    });
+  });
+});
+
 describe('isAgentFormDirty', () => {
   it('is clean for an untouched form', () => {
+    // AGENT grants t1 and not t2, so this also covers `tool_allow_autonomous`:
+    // `toForm` builds a fresh object every call, and comparing it by identity
+    // would leave the form permanently dirty.
     expect(isAgentFormDirty(toForm(AGENT), AGENT)).toBe(false);
   });
 
@@ -74,9 +161,29 @@ describe('isAgentFormDirty', () => {
 
   it('is clean when a toggle is undone, whatever the resulting order', () => {
     // Off-then-on reverses the list; that must not prompt "unsaved changes".
+    // Uses t2, which carries no grant — undoing a toggle on a *granted* tool
+    // is covered separately below, since re-attaching deliberately does not
+    // restore the grant it had before detaching.
+    const form = toForm(AGENT);
+    const undone = toggleFormId(toggleFormId(form, 'tool_ids', 't2'), 'tool_ids', 't2');
+    expect(undone.tool_ids).toEqual(['t1', 't2']);
+    expect(isAgentFormDirty(undone, AGENT)).toBe(false);
+  });
+
+  it('is dirty when a toggle undoes a *granted* tool — re-attaching does not restore its grant', () => {
     const form = toForm(AGENT);
     const undone = toggleFormId(toggleFormId(form, 'tool_ids', 't1'), 'tool_ids', 't1');
     expect(undone.tool_ids).toEqual(['t2', 't1']);
-    expect(isAgentFormDirty(undone, AGENT)).toBe(false);
+    expect(undone.tool_allow_autonomous.t1).toBeUndefined();
+    expect(isAgentFormDirty(undone, AGENT)).toBe(true);
+  });
+
+  it('sees a single flipped allow_autonomous flag', () => {
+    const form = toForm(AGENT);
+    const flipped = { ...form, tool_allow_autonomous: { ...form.tool_allow_autonomous, t2: true } };
+    expect(isAgentFormDirty(flipped, AGENT)).toBe(true);
+
+    const revoked = { ...form, tool_allow_autonomous: {} };
+    expect(isAgentFormDirty(revoked, AGENT)).toBe(true);
   });
 });

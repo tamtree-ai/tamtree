@@ -65,6 +65,7 @@ const AGENT: Agent = {
       mcp_server_id: 'm1',
       mcp_server_name: 'Stripe',
       kind: 'mcp_external',
+      allow_autonomous: false,
     },
   ],
   skills: [
@@ -125,13 +126,17 @@ const skill = (id: string, name: string, version: number) => ({
   updated_at: '',
 });
 
-function stubApi(insights: AgentInsights = EMPTY_INSIGHTS, usage: AgentUsageFlow[] = []) {
+function stubApi(
+  insights: AgentInsights = EMPTY_INSIGHTS,
+  usage: AgentUsageFlow[] = [],
+  agent: Agent = AGENT,
+) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    if (init?.method === 'PATCH') return Promise.resolve(body(AGENT));
+    if (init?.method === 'PATCH') return Promise.resolve(body(agent));
     if (url.startsWith('/api/agents/a1/insights')) return Promise.resolve(body(insights));
     if (url === '/api/agents/a1/usage') return Promise.resolve(body({ items: usage }));
-    if (url === '/api/agents/a1') return Promise.resolve(body(AGENT));
+    if (url === '/api/agents/a1') return Promise.resolve(body(agent));
     if (url === '/api/models')
       return Promise.resolve(
         body({
@@ -334,6 +339,63 @@ describe('AgentDetailPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect((await patchBody(fetchMock)).tool_ids).toEqual([]);
+  });
+
+  describe('per-tool autonomy switch (hil-gate-triage phase 3)', () => {
+    // Same Stripe-grouped tool set as AGENT, plus a read-only tool on the
+    // same server — the switch only ever appears on the side-effecting one.
+    const GATED_AGENT: Agent = {
+      ...AGENT,
+      tool_ids: ['t1', 't2'],
+      tools: [
+        AGENT.tools[0],
+        {
+          id: 't2',
+          name: 'Look up order',
+          description: 'Read order details.',
+          side_effecting: false,
+          review_status: 'approved',
+          mcp_server_id: 'm1',
+          mcp_server_name: 'Stripe',
+          kind: 'mcp_external',
+          allow_autonomous: false,
+        },
+      ],
+    };
+
+    it('renders the switch for a gated tool and none at all for a read-only one', async () => {
+      stubApi(EMPTY_INSIGHTS, [], GATED_AGENT);
+      mount();
+      fireEvent.click(await screen.findByRole('button', { name: /^Stripe/ }));
+      expect(
+        await screen.findByRole('switch', {
+          name: 'Let this agent use Issue refunds without asking',
+        }),
+      ).toBeTruthy();
+      expect(
+        screen.queryByRole('switch', {
+          name: 'Let this agent use Look up order without asking',
+        }),
+      ).toBeNull();
+    });
+
+    it('PATCHes tool_options with the toggled tool granted, on save', async () => {
+      const fetchMock = stubApi(EMPTY_INSIGHTS, [], GATED_AGENT);
+      mount();
+      fireEvent.click(await screen.findByRole('button', { name: /^Stripe/ }));
+      fireEvent.click(
+        await screen.findByRole('switch', {
+          name: 'Let this agent use Issue refunds without asking',
+        }),
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+      const sent = await patchBody(fetchMock);
+      expect(sent.tool_options).toEqual({
+        t1: { allow_autonomous: true },
+        t2: { allow_autonomous: false },
+      });
+    });
   });
 
   it('confirms before leaving with unsaved changes', async () => {

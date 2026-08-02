@@ -57,6 +57,7 @@ const doc = (overrides: Partial<KbDocument>): KbDocument => ({
   warning: '',
   parent_document_id: null,
   source_version: null,
+  run_id: null,
   created_at: '2026-07-08T10:00:00',
   updated_at: '2026-07-08T10:00:00',
   ...overrides,
@@ -85,6 +86,10 @@ function stubApi(
   // that is not about storage — the picker then renders no rows, which is what
   // an inventory that has not answered yet looks like.
   vectorStores: Record<string, unknown>[] = [],
+  // P9.3: what `/{kb_id}/indexing-runs` answers. Empty is the default because
+  // the page only asks when a workflow-written document is present, so every
+  // test that is not about provenance never reaches it.
+  indexingRuns: Record<string, unknown>[] = [],
 ) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -96,6 +101,7 @@ function stubApi(
         }),
       );
     if (url.endsWith('/documents/preview')) return json(preview);
+    if (url.endsWith('/indexing-runs')) return json({ items: indexingRuns });
     if (url.endsWith('/metadata-keys'))
       return json({ keys: [{ name: 'country', sample_values: ['LK', 'AU'] }] });
     if (init?.method === 'POST' && url.endsWith('/sync')) return json({ items: [] });
@@ -915,5 +921,78 @@ describe('KnowledgeDetailPage', () => {
       target: { value: '/srv/knowledge/records.csv' },
     });
     expect(screen.queryByText('Choose fields')).toBeNull();
+  });
+});
+
+describe('fed by workflow (P9.3)', () => {
+  const RUN_ID = '01980000-0000-7000-8000-0000000000ff';
+  const FLOW_ID = '01980000-0000-7000-8000-0000000000fe';
+  const workflowDoc = doc({
+    id: '01980000-0000-7000-8000-0000000000ab',
+    source_kind: 'workflow',
+    uri: 'handbook',
+    run_id: RUN_ID,
+  });
+  const indexingRun = {
+    run_id: RUN_ID,
+    flow_id: FLOW_ID,
+    flow_name: 'Nightly crawl',
+    status: 'succeeded',
+    started_at: '2026-08-03T10:00:00Z',
+    finished_at: '2026-08-03T10:00:30Z',
+    documents: 1,
+    chunks: 4,
+  };
+
+  it('names the workflows feeding the base and links into each', async () => {
+    stubApi([kb({})], [workflowDoc], PREVIEW, [], [], [indexingRun]);
+    mount();
+    const chip = await screen.findByRole('link', { name: 'Nightly crawl' });
+    expect(chip).toHaveAttribute('href', `/flows/${FLOW_ID}`);
+  });
+
+  it('lists the recent indexing runs with what each wrote', async () => {
+    stubApi([kb({})], [workflowDoc], PREVIEW, [], [], [indexingRun]);
+    mount();
+    expect(await screen.findByText('Fed by workflow')).toBeTruthy();
+    // Awaited rather than read straight after the heading: the heading renders
+    // as soon as a workflow document is present, which is *before* the runs
+    // query has answered.
+    expect(await screen.findByText('succeeded')).toBeTruthy();
+    // The run links to its own page — "which run put this here" is the question
+    // the panel exists to answer, and the answer has to be reachable.
+    const link = screen
+      .getAllByRole('link')
+      .find((node) => node.getAttribute('href') === `/runs/${RUN_ID}`);
+    expect(link).toBeTruthy();
+  });
+
+  it('shows provenance on the workflow-written document itself', async () => {
+    stubApi([kb({})], [workflowDoc], PREVIEW, [], [], [indexingRun]);
+    mount();
+    // "via <workflow> · run <short-id>" — the short id because a full uuid in a
+    // table cell is unreadable and nobody types one out.
+    expect(await screen.findByText(/via Nightly crawl/)).toBeTruthy();
+    expect(screen.getByText(`run ${RUN_ID.slice(0, 8)}`)).toBeTruthy();
+  });
+
+  it('is absent entirely when nothing came from a pipeline', async () => {
+    // Not merely empty: a KB filled by uploads should not pay for the join, and
+    // a heading claiming a workflow feeds it would read as a bug.
+    const fetchMock = stubApi([kb({})], [doc({})]);
+    mount();
+    expect(await screen.findByText('Documents')).toBeTruthy();
+    expect(screen.queryByText('Fed by workflow')).toBeNull();
+    expect(
+      fetchMock.mock.calls.some((call) => String(call[0]).endsWith('/indexing-runs')),
+    ).toBe(false);
+  });
+
+  it('says so when the runs behind the documents have aged out', async () => {
+    stubApi([kb({})], [workflowDoc], PREVIEW, [], [], []);
+    mount();
+    expect(await screen.findByText(/no longer kept/)).toBeTruthy();
+    // The document keeps its provenance line even with no run to name.
+    expect(screen.getByText(/via a workflow/)).toBeTruthy();
   });
 });

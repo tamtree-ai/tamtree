@@ -32,6 +32,7 @@ import { CodeEditor, type CodeLanguage } from './CodeEditor';
 import { CodeGenSection, useCodeGen } from './CodeGenSection';
 import { DeclarativeNodeTest } from './DeclarativeNodeTest';
 import { CodeRunSection, useCodeRun } from './CodeRunSection';
+import { isKnowledgeBound } from './knowledge-nodes';
 import { assetKindLabel, listAssets } from '../lib/assets';
 import { importSnippet, listFlowPackages, type PackageSet } from '../lib/packages';
 import { listCredentialTypes } from '../lib/credentials';
@@ -283,7 +284,8 @@ function AssetPickerRow({
   );
 }
 
-/** P9.1: "Indexes into: <knowledge base>" above the upsert node's fields.
+/** P9.1/P9.3: "Indexes into <knowledge base>" — or "Searches" — above a
+ *  KB-bound step's fields, with a link into the base.
  *
  *  Resolved from the same list the `kb_id` dropdown is fed by, so the two can
  *  never disagree, and rendered as a link because the next question after
@@ -292,28 +294,30 @@ function AssetPickerRow({
  *  Three states, all of them said plainly rather than left blank: no knowledge
  *  base chosen, one chosen that the list does not contain (deleted, or an
  *  expression this panel cannot resolve), and the ordinary case. A silent gap
- *  would read as "still loading" for as long as the author kept looking. */
-function IndexTargetNotice({ kbId }: { kbId: string | null }) {
+ *  would read as "still loading" for as long as the author kept looking — which
+ *  is exactly why the canvas card, read at a glance rather than configured,
+ *  makes the opposite choice and shows nothing until it knows. */
+function KnowledgeTargetNotice({ nodeType, kbId }: { nodeType: string; kbId: string | null }) {
   const bases = useQuery({ queryKey: ['knowledge-bases'], queryFn: listKnowledgeBases });
   const name = bases.data?.items.find((kb) => kb.id === kbId)?.name;
+  const writes = nodeType === 'tamtree.knowledge_upsert';
 
   return (
     <p className="rounded-[8px] bg-surface-2 px-3 py-2 text-[12px] text-ink-2">
       {!kbId ? (
-        'Choose a knowledge base — it decides how the text is split and which embedding model is used.'
+        writes
+          ? 'Choose a knowledge base — it decides how the text is split and which embedding model is used.'
+          : 'Choose a knowledge base to search.'
       ) : name ? (
         <>
-          Indexes into{' '}
-          <Link
-            to={`/knowledge/${kbId}`}
-            className="font-semibold text-brand hover:underline"
-          >
+          {writes ? 'Indexes into' : 'Searches'}{' '}
+          <Link to={`/knowledge/${kbId}`} className="font-semibold text-brand hover:underline">
             {name}
           </Link>
           .
         </>
       ) : bases.isPending ? (
-        'Indexes into the knowledge base below.'
+        `${writes ? 'Indexes into' : 'Searches'} the knowledge base below.`
       ) : (
         'This knowledge base is no longer in your workspace — choose another one.'
       )}
@@ -1166,11 +1170,13 @@ export function ParamPanel({
   // by it; widening this to the next node that means the same thing is one
   // membership test.
   const isKnowledgeSearch = manifest.name === 'tamtree.knowledge_search';
-  // P9.1: the upsert node names where it writes, in words, above its fields.
-  // An id in a dropdown is not an answer to "which knowledge base is this
-  // filling?", and indexing into the wrong one is expensive to notice and
-  // expensive to undo.
-  const isKnowledgeUpsert = manifest.name === 'tamtree.knowledge_upsert';
+  // P9.1/P9.3: a KB-bound step names the base it is bound to, in words, above
+  // its fields. An id in a dropdown is not an answer to "which knowledge base
+  // is this filling?", and indexing into the wrong one is expensive to notice
+  // and expensive to undo. Membership comes from the one list (D-K17), not from
+  // a name test here, so a step cannot be KB-bound on the canvas and not in the
+  // inspector.
+  const isKnowledgeBoundNode = isKnowledgeBound(manifest.name);
   const visible = manifest.params
     .filter((field) => isFieldVisible(field, values, manifest.params))
     .filter((field) => !(hasModelTier && field.name === 'model_tier'));
@@ -1227,8 +1233,11 @@ export function ParamPanel({
           />
         ))}
         {slots.length > 0 && visible.length > 0 && <hr className="border-hairline" />}
-        {isKnowledgeUpsert && (
-          <IndexTargetNotice kbId={typeof values.kb_id === 'string' ? values.kb_id : null} />
+        {isKnowledgeBoundNode && (
+          <KnowledgeTargetNotice
+            nodeType={manifest.name}
+            kbId={typeof values.kb_id === 'string' && values.kb_id ? values.kb_id : null}
+          />
         )}
         {visible.length === 0 && slots.length === 0 ? (
           <p className="text-[13px] text-ink-3">This step has nothing to configure.</p>

@@ -1637,3 +1637,200 @@ async def test_a_declarative_source_is_swept_like_any_other(
     synced = await api.post(f"/api/knowledge-bases/{kb_id}/sync", headers=CSRF)
     assert synced.status_code == 200, synced.text
     assert [item["source_kind"] for item in synced.json()["items"]] == ["acme-tickets"]
+
+
+# -- P9.3: workflow provenance -------------------------------------------------
+
+
+async def _seed_workflow_document(
+    admin: AsyncEngine,
+    kb_id: str,
+    *,
+    run_id: str,
+    flow_name: str = "Nightly crawl",
+    doc_key: str = "handbook",
+    chunk_count: int = 4,
+    status: str = "succeeded",
+) -> str:
+    """A run, its flow, and one document P9.1 would have written from it.
+
+    Written with the superuser engine for the reason `_seed_one_chunk` is: the
+    point is to reach the state a completed workflow run leaves behind, not to
+    execute one.
+    """
+    async with admin.begin() as conn:
+        workspace_id = (
+            await conn.execute(
+                text("SELECT workspace_id FROM knowledge_bases WHERE id = :id"), {"id": kb_id}
+            )
+        ).scalar_one()
+        flow_id = str(uuid.uuid4())
+        await conn.execute(
+            text(
+                "INSERT INTO flows (id, workspace_id, name, flow_type)"
+                " VALUES (:id, :ws, :name, 'pipeline')"
+            ),
+            {"id": flow_id, "ws": workspace_id, "name": flow_name},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status, trigger_type,"
+                " started_at, completed_at)"
+                " VALUES (:id, :ws, :flow, 1, CAST(:status AS run_status), 'api',"
+                " now() - interval '1 minute', now())"
+            ),
+            {"id": run_id, "ws": workspace_id, "flow": flow_id, "status": status},
+        )
+        document_id = str(uuid.uuid4())
+        await conn.execute(
+            text(
+                "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind, source_config,"
+                " uri, status, chunk_count)"
+                " VALUES (:id, :ws, :kb, 'workflow', CAST(:cfg AS jsonb), :uri, 'ready', :chunks)"
+            ),
+            {
+                "id": document_id,
+                "ws": workspace_id,
+                "kb": kb_id,
+                "cfg": json.dumps(
+                    {"doc_key": doc_key, "run_id": run_id, "workflow_id": "", "node_id": "index"}
+                ),
+                "uri": doc_key,
+                "chunks": chunk_count,
+            },
+        )
+    return document_id
+
+
+async def test_indexing_runs_names_the_flows_that_fed_the_kb(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    kb_id = await _create_kb(api, name="Fed KB")
+    run_id = str(uuid.uuid4())
+    await _seed_workflow_document(admin_engine, kb_id, run_id=run_id, chunk_count=4)
+
+    runs = await api.get(f"/api/knowledge-bases/{kb_id}/indexing-runs")
+    assert runs.status_code == 200, runs.text
+    items = runs.json()["items"]
+    assert len(items) == 1
+    assert items[0]["run_id"] == run_id
+    assert items[0]["flow_name"] == "Nightly crawl"
+    assert items[0]["status"] == "succeeded"
+    # Counted off `kb_documents`, so these are what the run put *in this base* —
+    # not what it did overall.
+    assert (items[0]["documents"], items[0]["chunks"]) == (1, 4)
+    assert items[0]["started_at"] and items[0]["finished_at"]
+
+
+async def test_indexing_runs_aggregates_a_runs_documents_into_one_row(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """One run writing ten documents is one row, not ten — the panel answers
+    "what did that run do", and a row per document would bury it."""
+    kb_id = await _create_kb(api, name="Batch KB")
+    run_id = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        workspace_id = (
+            await conn.execute(
+                text("SELECT workspace_id FROM knowledge_bases WHERE id = :id"), {"id": kb_id}
+            )
+        ).scalar_one()
+        flow_id = str(uuid.uuid4())
+        await conn.execute(
+            text(
+                "INSERT INTO flows (id, workspace_id, name, flow_type)"
+                " VALUES (:id, :ws, 'Batch', 'pipeline')"
+            ),
+            {"id": flow_id, "ws": workspace_id},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status, trigger_type,"
+                " started_at) VALUES (:id, :ws, :flow, 1, 'succeeded', 'api', now())"
+            ),
+            {"id": run_id, "ws": workspace_id, "flow": flow_id},
+        )
+        for index in range(3):
+            await conn.execute(
+                text(
+                    "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind,"
+                    " source_config, uri, status, chunk_count)"
+                    " VALUES (:id, :ws, :kb, 'workflow', CAST(:cfg AS jsonb), :uri, 'ready', 2)"
+                ),
+                {
+                    "id": str(uuid.uuid4()),
+                    "ws": workspace_id,
+                    "kb": kb_id,
+                    "cfg": json.dumps({"doc_key": f"d{index}", "run_id": run_id}),
+                    "uri": f"d{index}",
+                },
+            )
+
+    items = (await api.get(f"/api/knowledge-bases/{kb_id}/indexing-runs")).json()["items"]
+    assert len(items) == 1
+    assert (items[0]["documents"], items[0]["chunks"]) == (3, 6)
+
+
+async def test_indexing_runs_ignores_documents_from_other_sources(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """A source that happens to keep something called `run_id` in its own config
+    must not appear here — a row linking to a run id belonging to a vendor's API
+    would be worse than no row at all."""
+    kb_id = await _create_kb(api, name="Mixed KB")
+    async with admin_engine.begin() as conn:
+        workspace_id = (
+            await conn.execute(
+                text("SELECT workspace_id FROM knowledge_bases WHERE id = :id"), {"id": kb_id}
+            )
+        ).scalar_one()
+        await conn.execute(
+            text(
+                "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind, source_config,"
+                " uri, status) VALUES (:id, :ws, :kb, 'api', CAST(:cfg AS jsonb), 'tickets',"
+                " 'ready')"
+            ),
+            {
+                "id": str(uuid.uuid4()),
+                "ws": workspace_id,
+                "kb": kb_id,
+                "cfg": json.dumps({"run_id": "vendor-run-77"}),
+            },
+        )
+
+    assert (await api.get(f"/api/knowledge-bases/{kb_id}/indexing-runs")).json()["items"] == []
+
+
+async def test_a_document_carries_its_run_only_when_a_workflow_wrote_it(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """`run_id` on the DTO, lifted out of `source_config` — which is *not*
+    returned, because a source's config holds its credential binding and its
+    vendor params and a documents list has no business carrying either."""
+    kb_id = await _create_kb(api, name="Provenance KB")
+    run_id = str(uuid.uuid4())
+    await _seed_workflow_document(admin_engine, kb_id, run_id=run_id)
+    await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents",
+        json={"source_kind": "url", "url": "https://example.com/policy.txt"},
+        headers=CSRF,
+    )
+
+    items = (await api.get(f"/api/knowledge-bases/{kb_id}/documents")).json()["items"]
+    by_kind = {item["source_kind"]: item for item in items}
+    assert by_kind["workflow"]["run_id"] == run_id
+    assert by_kind["url"]["run_id"] is None
+    assert "source_config" not in by_kind["workflow"]
+
+
+async def test_indexing_runs_on_another_workspaces_kb_is_404(
+    api: httpx.AsyncClient, ws_app: FastAPI
+) -> None:
+    """BC3, and the same shape every other KB route takes: cross-workspace is a
+    404, not a 403 — a 403 would confirm the knowledge base exists."""
+    kb_id = await _create_kb(api, name="Mine")
+    other = await _register(ws_app)
+    try:
+        assert (await other.get(f"/api/knowledge-bases/{kb_id}/indexing-runs")).status_code == 404
+    finally:
+        await other.aclose()

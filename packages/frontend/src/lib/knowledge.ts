@@ -265,8 +265,27 @@ export interface KbDocument {
   /** The declarative source-spec version this document's last ingest
    *  resolved; `null` for code-tier and built-in sources (D-H1). */
   source_version: number | null;
+  /** P9.3: the pipeline run that wrote this document, for a
+   *  `source_kind: 'workflow'` one; `null` for every other source. The server
+   *  lifts it out of `source_config` rather than returning that column, so a
+   *  source's credential binding and vendor params stay off the wire. */
+  run_id: string | null;
   created_at: string;
   updated_at: string;
+}
+
+/** P9.3: one pipeline run that wrote into this knowledge base (server
+ *  `IndexingRunOut`). `documents`/`chunks` are what that run put *in this base*,
+ *  counted off `kb_documents` — not what the run did overall. */
+export interface IndexingRun {
+  run_id: string;
+  flow_id: string;
+  flow_name: string;
+  status: string;
+  started_at: string | null;
+  finished_at: string | null;
+  documents: number;
+  chunks: number;
 }
 
 /** Which record fields are searched on, and which stay as filters (P4.1). */
@@ -443,6 +462,13 @@ export const deleteKnowledgeBase = (id: string) =>
 
 export const listDocuments = (kbId: string) =>
   api<{ items: KbDocument[] }>(`/api/knowledge-bases/${kbId}/documents`);
+
+/** P9.3: the runs that fed this knowledge base, newest first (at most ten).
+ *  One request answers three views of the same join — which workflows feed it,
+ *  what the recent runs did, and when it was last indexed — because three
+ *  requests for three views of one join drift. */
+export const listIndexingRuns = (kbId: string) =>
+  api<{ items: IndexingRun[] }>(`/api/knowledge-bases/${kbId}/indexing-runs`);
 
 export const createDocument = (kbId: string, body: DocumentCreate) =>
   api<KbDocument>(`/api/knowledge-bases/${kbId}/documents`, { method: 'POST', body });

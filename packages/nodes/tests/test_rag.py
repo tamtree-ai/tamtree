@@ -518,6 +518,38 @@ async def test_chunk_falls_back_rather_than_failing_on_a_cleared_number() -> Non
     assert outputs["main"]
 
 
+def test_the_knowledge_group_is_the_canvas_vector_surface() -> None:
+    """P9.3: all three sit in the palette's **Knowledge** section, and that
+    section is the whole of what a workflow can do to a vector store (D-K17).
+
+    Worth pinning as a set rather than one by one: the claim is not "these are
+    categorized" but "these and nothing else", and the way that breaks is a
+    fourth node arriving with a `kb_id` and a category nobody thought about.
+    `Core` — where all three started — is not even in the palette's
+    `CATEGORY_ORDER`, so they sorted below every named section.
+    """
+    from tamtree_nodes import UTILITY_NODES
+
+    knowledge = {
+        node.manifest.name for node in UTILITY_NODES if node.manifest.category == "Knowledge"
+    }
+    assert knowledge == {
+        "tamtree.knowledge_search",
+        "tamtree.knowledge_upsert",
+        "tamtree.knowledge_chunk",
+        # P6.2's retrieve node reads through the same seam and binds the same
+        # way; it was already here and belongs to the group.
+        "tamtree.retrieve",
+    }
+    # Every one of them either names a knowledge base or names nothing at all.
+    # None names a model or a store, which is D-K17 made checkable.
+    for node in UTILITY_NODES:
+        if node.manifest.category != "Knowledge":
+            continue
+        names = {param.name for param in node.manifest.params}
+        assert not (names & {"embed_profile", "vector_store", "model", "collection"})
+
+
 def test_write_node_manifests() -> None:
     upsert = KnowledgeUpsertNode.manifest
     assert upsert.name == "tamtree.knowledge_upsert"

@@ -25,6 +25,7 @@ const doc = (overrides: Partial<KbDocument>): KbDocument =>
     parent_document_id: null,
     chunk_count: 3,
     source_version: null,
+    run_id: null,
     created_at: '2026-08-02T10:00:00',
     updated_at: '2026-08-02T10:00:00',
     ...overrides,

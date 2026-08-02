@@ -279,6 +279,11 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # P4.2: what the KB can be filtered on. Viewer, matching search — describing
     # the shape of what is stored is not more sensitive than searching it.
     ("GET", "/api/knowledge-bases/{kb_id}/metadata-keys"): _VIEWER,
+    # P9.3: which pipelines fed this KB and what they wrote. Viewer for the same
+    # reason the documents list is — it describes what is already in the base,
+    # and it is the answer to "why is this document here", which the people
+    # asking are as often readers as editors.
+    ("GET", "/api/knowledge-bases/{kb_id}/indexing-runs"): _VIEWER,
     ("POST", "/api/knowledge-bases/{kb_id}/documents"): _EDITOR,
     ("DELETE", "/api/knowledge-bases/{kb_id}/documents/{document_id}"): _EDITOR,
     ("PATCH", "/api/knowledge-bases/{kb_id}/documents/{document_id}"): _EDITOR,

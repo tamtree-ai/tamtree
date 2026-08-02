@@ -3208,6 +3208,17 @@
             ],
             "title": "Parent Document Id"
           },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
           "source_kind": {
             "title": "Source Kind",
             "type": "string"
@@ -3267,6 +3278,7 @@
           "warning",
           "parent_document_id",
           "source_version",
+          "run_id",
           "created_at",
           "updated_at"
         ],
@@ -6013,6 +6025,87 @@
           "policies"
         ],
         "title": "ImportResponse",
+        "type": "object"
+      },
+      "IndexingRunOut": {
+        "description": "One pipeline run that wrote into this knowledge base (P9.3).",
+        "properties": {
+          "chunks": {
+            "title": "Chunks",
+            "type": "integer"
+          },
+          "documents": {
+            "title": "Documents",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "flow_name": {
+            "title": "Flow Name",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "flow_id",
+          "flow_name",
+          "status",
+          "started_at",
+          "finished_at",
+          "documents",
+          "chunks"
+        ],
+        "title": "IndexingRunOut",
+        "type": "object"
+      },
+      "IndexingRunsOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/IndexingRunOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "IndexingRunsOut",
         "type": "object"
       },
       "InsightsSummary": {

@@ -41,6 +41,7 @@ import {
   documentLabel,
   documentStatusLabel,
   listDocuments,
+  listIndexingRuns,
   listKnowledgeBases,
   documentsRefetchInterval,
   ingestActivityLabel,
@@ -70,6 +71,7 @@ import {
   SYNC_FREQUENCY_LABEL,
   type ChunkStrategy,
   type DocumentCreate,
+  type IndexingRun,
   type DocumentPreview,
   type KbDocument,
   type KnowledgeBase,
@@ -78,6 +80,7 @@ import {
   type RetrieverMode,
   type SyncFrequency,
 } from '../lib/knowledge';
+import { formatDuration, formatTimestamp } from '../lib/format';
 import { cn } from '../lib/utils';
 
 const EMPTY_DOC = {
@@ -234,6 +237,18 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
   });
 
   const docs = documents.data?.items ?? [];
+  // P9.3: only ask when something in this base actually came from a pipeline.
+  // A KB filled by uploads would otherwise pay for a join on every visit to
+  // render nothing, and "no workflows feed this" is already visible from the
+  // absence of the panel.
+  const fedByWorkflow = docs.some((doc) => doc.source_kind === 'workflow');
+  const indexingRuns = useQuery({
+    queryKey: ['kb-indexing-runs', kb.id],
+    queryFn: () => listIndexingRuns(kb.id),
+    enabled: fedByWorkflow,
+  });
+  const runs = indexingRuns.data?.items ?? [];
+  const runById = new Map(runs.map((run) => [run.run_id, run]));
 
   return (
     <div className="p-8">
@@ -302,6 +317,8 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
         <div>
           <SearchPlayground kb={kb} />
 
+          {fedByWorkflow && <IndexingRunsPanel runs={runs} loading={indexingRuns.isLoading} />}
+
           <div className="mt-5 flex items-baseline justify-between">
             <h2 className="text-[13px] font-semibold text-ink">Documents</h2>
             {/* P6.3: the KB-level answer to "is anything happening?", so the
@@ -347,6 +364,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                       {doc.title && doc.uri && doc.title !== doc.uri && (
                         <span className="block truncate text-[11px] text-ink-3">{doc.uri}</span>
                       )}
+                      <DocumentProvenance doc={doc} run={doc.run_id ? runById.get(doc.run_id) : undefined} />
                     </td>
                     <td className="max-w-[12rem] py-3 pr-3">
                       <TagsCell
@@ -385,6 +403,123 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * P9.3: "Fed by workflow" — which pipelines write into this base, and what
+ * their recent runs put in it.
+ *
+ * The chips and the list come from one request (`listIndexingRuns`), because
+ * they are three readings of one join: the distinct flows are the chips, the
+ * rows are the runs, and the newest finish is "last indexed". Asking three
+ * times would let the three drift apart on a page that exists to explain where
+ * documents came from.
+ *
+ * A run whose flow has since been deleted never appears — the join drops it —
+ * but the document it wrote is still in the table below with its provenance,
+ * which is where "this came from a pipeline" has to survive.
+ */
+function IndexingRunsPanel({ runs, loading }: { runs: IndexingRun[]; loading: boolean }) {
+  // First appearance, not alphabetical: the list is newest-first, so the flow
+  // that indexed most recently is the one named first — which is the answer to
+  // "what is filling this?" for anyone reading it while something is running.
+  const flows = new Map(runs.map((run) => [run.flow_id, run.flow_name]));
+  const lastIndexed = runs.find((run) => run.finished_at)?.finished_at ?? null;
+
+  return (
+    <section className="mt-5">
+      <div className="flex items-baseline justify-between">
+        <h2 className="text-[13px] font-semibold text-ink">Fed by workflow</h2>
+        {lastIndexed && (
+          <span className="text-[11px] text-ink-3">
+            Last indexed {formatTimestamp(lastIndexed)}
+          </span>
+        )}
+      </div>
+
+      {loading && <p className="mt-2 text-sm text-ink-3">Loading indexing runs…</p>}
+
+      {flows.size > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {[...flows].map(([flowId, name]) => (
+            <Link
+              key={flowId}
+              to={`/flows/${flowId}`}
+              className="rounded-full bg-brand-soft-2 px-2.5 py-0.5 text-[11px] font-semibold text-brand-ink hover:underline"
+            >
+              {name}
+            </Link>
+          ))}
+        </div>
+      )}
+
+      {!loading && runs.length === 0 && (
+        // The panel only renders when a workflow-written document exists, so an
+        // empty list means the runs behind those documents are gone — aged out
+        // of retention. Said plainly, because "no runs" under a heading that
+        // claims a workflow feeds this would read as a bug.
+        <p className="mt-2 text-sm text-ink-3">
+          The runs that wrote these documents are no longer kept.
+        </p>
+      )}
+
+      {runs.length > 0 && (
+        <table className="mt-2 w-full text-left text-[12.5px]">
+          <thead>
+            <tr className="border-b border-hairline text-[11px] uppercase tracking-wide text-ink-3">
+              <th className="py-1.5 pr-3 font-semibold">Run</th>
+              <th className="py-1.5 pr-3 font-semibold">Status</th>
+              <th className="py-1.5 pr-3 font-semibold">Took</th>
+              <th className="py-1.5 pr-3 font-semibold">Docs</th>
+              <th className="py-1.5 font-semibold">Chunks</th>
+            </tr>
+          </thead>
+          <tbody>
+            {runs.map((run) => (
+              <tr key={run.run_id} className="border-b border-hairline last:border-b-0">
+                <td className="py-2 pr-3">
+                  <Link to={`/runs/${run.run_id}`} className="text-brand hover:underline">
+                    {run.started_at ? formatTimestamp(run.started_at) : 'not started'}
+                  </Link>
+                </td>
+                <td className={cn('py-2 pr-3 font-medium', statusClass(run.status))}>
+                  {run.status}
+                </td>
+                <td className="py-2 pr-3 text-ink-2">
+                  {formatDuration(
+                    run.started_at && run.finished_at
+                      ? new Date(run.finished_at).getTime() - new Date(run.started_at).getTime()
+                      : null,
+                  )}
+                </td>
+                <td className="py-2 pr-3 text-ink-2">{run.documents}</td>
+                <td className="py-2 text-ink-2">{run.chunks}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
+/** P9.3: where a workflow-written document came from, under its title.
+ *
+ *  Only for workflow documents, and only when its run is still in the list — a
+ *  short id linking to a run that no longer exists is a dead end wearing the
+ *  clothes of a link. The document is still listed either way; what it loses is
+ *  the trail, which is the honest thing for it to lose. */
+function DocumentProvenance({ doc, run }: { doc: KbDocument; run: IndexingRun | undefined }) {
+  if (doc.source_kind !== 'workflow' || !doc.run_id) return null;
+  const shortId = doc.run_id.slice(0, 8);
+  return (
+    <span className="block truncate text-[11px] text-ink-3">
+      via {run ? run.flow_name : 'a workflow'} ·{' '}
+      <Link to={`/runs/${doc.run_id}`} className="text-brand hover:underline">
+        run {shortId}
+      </Link>
+    </span>
   );
 }
 

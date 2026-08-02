@@ -59,9 +59,12 @@ def _manifest() -> NodeManifest:
             "description": (
                 "Look up your knowledge base and pass the best matches to the next step."
             ),
-            # Grouped with the AI nodes: `tamtree.crew` sits in Core, and this is
-            # the other half of the same story — one runs a crew, one feeds it.
-            "category": "Core",
+            # P9.3: the palette's **Knowledge** section, which `CATEGORY_ORDER`
+            # already ranked but nothing in this module was in. "Core" is not a
+            # listed category at all, so all three of these sorted after every
+            # named one — below Connectors, below Files & media — which is not
+            # where somebody looking for RAG looks.
+            "category": "Knowledge",
             "kind": "action",
             "inputs": [{"name": "main"}],
             "outputs": [{"name": "main"}],
@@ -428,7 +431,7 @@ def _upsert_manifest() -> NodeManifest:
                 "Add or update documents in your knowledge base, so agents and"
                 " searches can find them."
             ),
-            "category": "Core",
+            "category": "Knowledge",
             "kind": "action",
             "inputs": [{"name": "main"}],
             "outputs": [{"name": "main"}],
@@ -609,7 +612,7 @@ def _chunk_manifest() -> NodeManifest:
             "description": (
                 "Break text into pieces the size a knowledge base indexes, one item each."
             ),
-            "category": "Core",
+            "category": "Knowledge",
             "kind": "action",
             "inputs": [{"name": "main"}],
             "outputs": [{"name": "main"}],

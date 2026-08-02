@@ -78,6 +78,15 @@ export const LOAD_OPTIONS_METHODS: Record<string, LoadOptionsFn> = {
   // `load_options` spec, which exists to call a *vendor's* API.
   listKnowledgeBases: async () =>
     (await listKnowledgeBases()).items.map((kb) => ({ value: kb.id, label: kb.name })),
+  // P9.3: the P6.2 `tamtree.retrieve` node asks for `knowledge_bases`, a name
+  // nothing ever registered — so its picker sat on "Loading choices…"
+  // permanently, in the very palette group this task assembles. Registered as
+  // an alias rather than renamed in the manifest, because the manifest is a
+  // shipped node's published contract and stored flows refer to it. This does
+  // not disturb G9's reverted behaviour: an *unregistered* method still shows
+  // the loading placeholder, which is the case that revert was about.
+  knowledge_bases: async () =>
+    (await listKnowledgeBases()).items.map((kb) => ({ value: kb.id, label: kb.name })),
 };
 
 export function loadOptionsMethod(name: string | null | undefined): LoadOptionsFn | undefined {

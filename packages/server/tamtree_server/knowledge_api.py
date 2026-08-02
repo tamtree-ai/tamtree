@@ -33,6 +33,7 @@ from tamtree_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, DISTANCE_METRICS
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.declarative_extensions import resolve_knowledge_source
 from tamtree_server.kb_sync import SYNC_INTERVALS, kind_is_re_syncable
+from tamtree_server.knowledge_indexing import WORKFLOW_SOURCE_KIND
 from tamtree_server.knowledge_retrieval import (
     MAX_K,
     MAX_NEIGHBOR_RADIUS,
@@ -740,6 +741,94 @@ async def list_metadata_keys(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Me
     )
 
 
+# -- workflow provenance (P9.3) ------------------------------------------------
+
+
+#: How many recent indexing runs the KB detail page lists. A KB fed on a
+#: schedule accumulates one per tick, and the question the panel answers is "is
+#: the pipeline still working, and what did the last few do" — which a page of
+#: ten answers and a page of a hundred buries.
+_INDEXING_RUNS_LIMIT = 10
+
+
+class IndexingRunOut(BaseModel):
+    """One pipeline run that wrote into this knowledge base (P9.3)."""
+
+    run_id: str
+    flow_id: str
+    flow_name: str
+    status: str
+    started_at: datetime | None
+    finished_at: datetime | None
+    #: Documents this run wrote *into this KB*, and their chunks as they stand.
+    #: Counted off `kb_documents` rather than read out of the run's node outputs:
+    #: the outputs are refs in the object store, so answering from them would
+    #: mean a fetch per run to render a summary panel.
+    documents: int
+    chunks: int
+
+
+class IndexingRunsOut(BaseModel):
+    items: list[IndexingRunOut]
+
+
+@knowledge_router.get("/{kb_id}/indexing-runs")
+async def list_indexing_runs(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> IndexingRunsOut:
+    """The pipeline runs that fed this knowledge base, newest first (P9.3).
+
+    **A new endpoint rather than a filter on the runs API**, which the phase
+    spec asks to justify: `/api/runs` knows nothing about knowledge bases, so
+    "which runs wrote into this one" is not a question it can be asked at any
+    price. The join is the other way round — from `kb_documents` up to `runs` —
+    and doing it in the browser would mean fetching every run in the workspace
+    to discard almost all of them.
+
+    One request answers the whole panel: the "fed by workflow" chips are its
+    distinct flows, the run list is its rows, and "last indexed" is the first
+    row's `finished_at`. Three requests for three views of one join would drift.
+
+    A document whose run has since been deleted (retention) drops out rather
+    than rendering as a row that links nowhere — the document itself is still
+    listed in the documents table with its provenance, which is where "this came
+    from a workflow" needs to survive.
+    """
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _kb_exists(conn, kb_id)
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT r.id AS run_id, r.flow_id, f.name AS flow_name, r.status,"
+                    "       r.started_at, r.completed_at,"
+                    "       count(*) AS documents, coalesce(sum(d.chunk_count), 0) AS chunks"
+                    " FROM kb_documents d"
+                    " JOIN runs r ON r.id = (d.source_config->>'run_id')::uuid"
+                    " JOIN flows f ON f.id = r.flow_id"
+                    " WHERE d.kb_id = :kb AND d.source_kind = :kind"
+                    "   AND d.source_config->>'run_id' <> ''"
+                    " GROUP BY r.id, r.flow_id, f.name, r.status, r.started_at, r.completed_at"
+                    " ORDER BY r.started_at DESC NULLS LAST"
+                    f" LIMIT {_INDEXING_RUNS_LIMIT}"
+                ),
+                {"kb": kb_id, "kind": WORKFLOW_SOURCE_KIND},
+            )
+        ).all()
+    return IndexingRunsOut(
+        items=[
+            IndexingRunOut(
+                run_id=str(row.run_id),
+                flow_id=str(row.flow_id),
+                flow_name=str(row.flow_name),
+                status=str(row.status),
+                started_at=row.started_at,
+                finished_at=row.completed_at,
+                documents=int(row.documents),
+                chunks=int(row.chunks),
+            )
+            for row in rows
+        ]
+    )
+
+
 # -- documents + ingestion -----------------------------------------------------
 
 
@@ -854,6 +943,12 @@ class DocumentOut(BaseModel):
     #: no spec version to record — surfaced beside `embed_model` so "why did
     #: this document change?" has one answer shape.
     source_version: int | None
+    #: P9.3: the run that wrote this document, for a `source_kind='workflow'`
+    #: one. `None` everywhere else. Lifted out of `source_config` rather than
+    #: returning that column wholesale, because a source's config holds its
+    #: credentials binding and its vendor params and a documents *list* has no
+    #: business carrying either — this is the one key the table renders.
+    run_id: str | None
     created_at: datetime
     updated_at: datetime
 
@@ -883,14 +978,28 @@ def _document_out(row: object) -> DocumentOut:
             str(r.parent_document_id) if r.parent_document_id is not None else None  # type: ignore[attr-defined]
         ),
         chunk_count=int(r.chunk_count),  # type: ignore[attr-defined]
+        run_id=_workflow_run_id(r),
         created_at=r.created_at,  # type: ignore[attr-defined]
         updated_at=r.updated_at,  # type: ignore[attr-defined]
     )
 
 
+def _workflow_run_id(row: object) -> str | None:
+    """The run behind a workflow-written document (P9.1's `source_config`).
+
+    Only for `source_kind='workflow'`: every other source may legitimately put
+    something called `run_id` in its own config, and a row that linked to a run
+    id belonging to a vendor's API would be worse than no link at all.
+    """
+    if str(getattr(row, "source_kind", "")) != WORKFLOW_SOURCE_KIND:
+        return None
+    run_id = str(_as_json_dict(getattr(row, "source_config", None)).get("run_id") or "")
+    return run_id or None
+
+
 _DOC_SELECT = (
     "SELECT id, kb_id, source_kind, uri, title, tags, mime_type, status, ingest_stage, error,"
-    " warning, parent_document_id, chunk_count, source_version,"
+    " warning, parent_document_id, chunk_count, source_version, source_config,"
     " created_at, updated_at FROM kb_documents"
 )
 

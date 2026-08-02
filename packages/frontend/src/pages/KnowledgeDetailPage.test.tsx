@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import acmeTickets from '../components/__fixtures__/acme-tickets.extension.json';
 import type { DocumentPreview, KbDocument, KnowledgeBase } from '../lib/knowledge';
 import { KnowledgeDetailPage } from './KnowledgeDetailPage';
 
@@ -72,10 +73,12 @@ function stubApi(
   kbs: KnowledgeBase[],
   docs: KbDocument[],
   preview: DocumentPreview = PREVIEW,
-  // P7.1: which knowledge sources the deployment's registry serves. Empty is
+  // P7.1/P7.2: what `/api/extensions?family=knowledge_sources` answers. Empty is
   // the default because `local_volume` is absent unless an operator allowed a
-  // folder — the page's own capability check reads exactly this.
-  knowledgeSources: string[] = [],
+  // folder, and an extension source is absent unless one is installed — the
+  // page's own capability check reads exactly this. A bare string is a source
+  // with no manifest worth rendering; an object is the real inventory row.
+  knowledgeSources: (string | Record<string, unknown>)[] = [],
 ) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -96,7 +99,11 @@ function stubApi(
     // honest about which requests the page actually makes.
     if (url.includes('/api/models')) return json({ items: [] });
     if (url.includes('family=knowledge_sources'))
-      return json({ items: knowledgeSources.map((name) => ({ name })) });
+      return json({
+        items: knowledgeSources.map((entry) =>
+          typeof entry === 'string' ? { name: entry } : entry,
+        ),
+      });
     if (url.includes('/api/extensions')) return json({ items: [] });
     if (init?.method === 'PATCH' && url.includes('/knowledge-bases/')) return json(kbs[0]);
     if (url.endsWith('/knowledge-bases')) return json({ items: kbs });
@@ -786,6 +793,45 @@ describe('KnowledgeDetailPage', () => {
       path: '/srv/knowledge/handbook',
       glob: '**/*.md',
     });
+  });
+
+  it('renders an installed source’s own form, with no source-specific code', async () => {
+    // P7.2 (D-K9): the declarative tier's visible payoff. The fixture is
+    // generated from the shipped acme-tickets.yaml and a server test fails if
+    // the two drift, so this asserts against what `/api/extensions` really
+    // returns — not against a shape invented here.
+    const fetchMock = stubApi([kb({ document_count: 0, chunk_count: 0 })], [], PREVIEW, [
+      acmeTickets as unknown as Record<string, unknown>,
+    ]);
+    mount();
+
+    // Radix opens on keyboard as well as pointer, and keyboard is the one that
+    // works in jsdom without a pointer-capture shim.
+    fireEvent.keyDown(await screen.findByRole('combobox', { name: 'Add from a service' }), {
+      key: 'ArrowDown',
+    });
+    fireEvent.click(await screen.findByRole('option', { name: 'Acme Tickets' }));
+
+    // Both fields come from the YAML's `params:` block. Nothing in this repo
+    // knows what a "Project key" is.
+    const project = await screen.findByLabelText('Project key');
+    fireEvent.change(await screen.findByLabelText('API host'), {
+      target: { value: 'tickets.internal' },
+    });
+    fireEvent.change(project, { target: { value: 'OPS' } });
+    fireEvent.click(screen.getByText('Add document'));
+
+    const post = await vi.waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([u, init]) =>
+          String(u).endsWith('/documents') && (init as RequestInit)?.method === 'POST',
+      );
+      if (!call) throw new Error('no POST yet');
+      return call;
+    });
+    const body = JSON.parse(String((post[1] as RequestInit).body));
+    expect(body.source_kind).toBe('acme-tickets');
+    expect(body.config).toEqual({ api_host: 'tickets.internal', project: 'OPS' });
   });
 
   it('does not offer the field picker for a folder', async () => {

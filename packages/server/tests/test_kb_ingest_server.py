@@ -1745,3 +1745,254 @@ async def test_a_deleted_file_prunes_its_child(
     await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))
 
     assert await _child_uris(admin_engine, doc) == ["a.md"]
+
+
+# -- P7.2 (D-K9): a declarative API source through the real pipeline -----------
+
+_API_SPEC: dict[str, Any] = {
+    "kind": "acme-tickets",
+    "display_name": "Acme Tickets",
+    "params": [{"name": "project", "label": "Project", "type": "string", "required": True}],
+    "operation": {
+        "url": "https://api.acme.example/v2/projects/{param.project}/tickets",
+        "response": {"record_path": "data.items"},
+    },
+    "records": {
+        "id_key": "id",
+        "embed_keys": ["subject", "body"],
+        "metadata_keys": ["status"],
+        "uri_key": "html_url",
+    },
+}
+
+_TICKETS = [
+    {
+        "id": 1,
+        "subject": "Refund not received",
+        "body": "The refund was promised in five days.",
+        "status": "open",
+        "html_url": "https://acme.example/t/1",
+    },
+    {
+        "id": 2,
+        "subject": "Login loop",
+        "body": "Signing in bounces back to the form.",
+        "status": "closed",
+        "html_url": "https://acme.example/t/2",
+    },
+]
+
+
+class _ApiStubHttp:
+    """One page of records, and a record of how often it was asked for."""
+
+    def __init__(self, tickets: list[dict[str, Any]]) -> None:
+        self.tickets = tickets
+        self.calls = 0
+
+    async def request(self, *_args: Any, **_kwargs: Any) -> Any:
+        import httpx
+
+        self.calls += 1
+        return httpx.Response(200, json={"data": {"items": self.tickets}})
+
+    async def get(self, *args: Any, **kwargs: Any) -> Any:
+        return await self.request(*args, **kwargs)
+
+    async def aclose(self) -> None:
+        return None
+
+
+async def _seed_api_source(
+    admin: AsyncEngine, *, spec: dict[str, Any] | None = None
+) -> tuple[str, str, str]:
+    """A workspace with the declarative source installed and one document on it."""
+    from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES as _GROUP
+    from tamtree_server.declarative_extensions import upsert_declarative_extension
+
+    payload = spec or _API_SPEC
+    ws, kb, doc = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    async with admin.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :s, :s)"),
+            {"id": ws, "s": f"ws-{ws[:8]}"},
+        )
+        await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ws})
+        await upsert_declarative_extension(
+            conn, workspace_id=ws, family=_GROUP, name=payload["kind"], spec=payload
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile)"
+                " VALUES (:id, :ws, 'KB', 'fake')"
+            ),
+            {"id": kb, "ws": ws},
+        )
+        await conn.execute(
+            text(
+                # A title is set here so the skip converges on the *second*
+                # ingest rather than the third: an extracted title moves the
+                # config fingerprint exactly once (P6.1), which is real
+                # behaviour and not what these tests are about.
+                "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind, source_config,"
+                " uri, mime_type, title)"
+                " VALUES (:id, :ws, :kb, :kind, CAST(:cfg AS jsonb), :kind,"
+                " 'application/x-ndjson', 'Acme tickets')"
+            ),
+            {
+                "id": doc,
+                "ws": ws,
+                "kb": kb,
+                "kind": payload["kind"],
+                "cfg": json.dumps({"project": "SUP"}),
+            },
+        )
+    return ws, kb, doc
+
+
+async def test_an_api_source_indexes_its_records_as_key_value_lines(
+    engine_role_engine: AsyncEngine,
+    admin_engine: AsyncEngine,
+    registry: PluginRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P7.2: the declared `records:` block routes through P4.1's shared mapping.
+
+    The field names are in the indexed text on purpose — a bare "open" retrieves
+    for nothing, "status: open" retrieves for a question about status — and that
+    format is the one an uploaded CSV already gets. Two implementations of this
+    would be two answers to "why does the same data search differently here".
+    """
+    http = _ApiStubHttp(_TICKETS)
+    monkeypatch.setattr("tamtree_server.declarative_extensions.SafeHttpClient", lambda **_kw: http)
+    ws, kb, doc = await _seed_api_source(admin_engine)
+
+    result = await ServerIngestor(
+        engine=engine_role_engine,
+        registry=registry,
+        object_store=InMemoryObjectStore(),
+        models=FakeModels(),
+    ).ingest(await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc))
+
+    assert result.chunk_count >= 1
+    texts = await _chunk_texts(admin_engine, kb)
+    joined = "\n".join(texts)
+    assert "subject: Refund not received" in joined
+    assert "body: The refund was promised in five days." in joined
+    # metadata_keys are filterable, never embedded — the same rule the picker
+    # enforces for an uploaded file.
+    assert "status: open" not in joined
+
+    async with admin_engine.connect() as conn:
+        metadata = _as_json(
+            (
+                await conn.execute(
+                    text("SELECT metadata FROM kb_chunks WHERE kb_id = :kb ORDER BY ord LIMIT 1"),
+                    {"kb": kb},
+                )
+            ).scalar_one()
+        )
+    assert metadata["status"] == "open"
+    # id_key and uri_key ride in metadata: both are how a chunk is traced back
+    # to the record it came from.
+    assert metadata["id"] == 1
+    assert metadata["html_url"] == "https://acme.example/t/1"
+
+
+async def test_small_records_are_packed_rather_than_embedded_one_by_one(
+    engine_role_engine: AsyncEngine,
+    admin_engine: AsyncEngine,
+    registry: PluginRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One document per source is what makes packing possible. Per-record
+    documents would mean one embedding call per ticket forever."""
+    http = _ApiStubHttp(_TICKETS)
+    monkeypatch.setattr("tamtree_server.declarative_extensions.SafeHttpClient", lambda **_kw: http)
+    ws, _kb, doc = await _seed_api_source(admin_engine)
+
+    result = await ServerIngestor(
+        engine=engine_role_engine,
+        registry=registry,
+        object_store=InMemoryObjectStore(),
+        models=FakeModels(),
+    ).ingest(await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc))
+
+    # Two tickets, different `status` — records_to_pieces packs only records
+    # whose metadata matches, because a packed chunk can carry one value and a
+    # filter on the other would then miss text it contains.
+    assert result.chunk_count == 2
+    assert http.calls == 1, "one page, one request"
+
+
+async def test_unchanged_records_skip_the_re_embed(
+    engine_role_engine: AsyncEngine,
+    admin_engine: AsyncEngine,
+    registry: PluginRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Sweep-integrated change detection (6.1) over the normalized records."""
+    http = _ApiStubHttp(_TICKETS)
+    monkeypatch.setattr("tamtree_server.declarative_extensions.SafeHttpClient", lambda **_kw: http)
+    ws, _kb, doc = await _seed_api_source(admin_engine)
+    kb_store = PostgresKbStore(engine_role_engine)
+    ingestor = ServerIngestor(
+        engine=engine_role_engine,
+        registry=registry,
+        object_store=InMemoryObjectStore(),
+        models=FakeModels(),
+    )
+
+    assert (await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))).skipped is False
+    assert (await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))).skipped is True
+
+    # A vendor reordering its JSON fields is not a change — the records are
+    # serialized with sorted keys precisely so this does not re-embed.
+    http.tickets = [dict(reversed(list(ticket.items()))) for ticket in _TICKETS]
+    assert (await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))).skipped is True
+
+    http.tickets = [*_TICKETS, {"id": 3, "subject": "New", "body": "Fresh", "status": "open"}]
+    assert (await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))).skipped is False
+
+
+async def test_a_bumped_spec_version_forces_a_re_embed(
+    engine_role_engine: AsyncEngine,
+    admin_engine: AsyncEngine,
+    registry: PluginRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The trap this closes: an author rewrites `embed_keys`, bumps `version`,
+    and the vendor returns byte-identical records — so the content hash matches
+    and the skip would leave the new mapping unapplied, looking like the edit
+    did nothing."""
+    from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES as _GROUP
+    from tamtree_server.declarative_extensions import upsert_declarative_extension
+
+    http = _ApiStubHttp(_TICKETS)
+    monkeypatch.setattr("tamtree_server.declarative_extensions.SafeHttpClient", lambda **_kw: http)
+    ws, kb, doc = await _seed_api_source(admin_engine)
+    kb_store = PostgresKbStore(engine_role_engine)
+    ingestor = ServerIngestor(
+        engine=engine_role_engine,
+        registry=registry,
+        object_store=InMemoryObjectStore(),
+        models=FakeModels(),
+    )
+    await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))
+    assert (await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))).skipped is True
+
+    edited = {
+        **_API_SPEC,
+        "version": 2,
+        "records": {**_API_SPEC["records"], "embed_keys": ["body"]},
+    }
+    async with admin_engine.begin() as conn:
+        await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ws})
+        await upsert_declarative_extension(
+            conn, workspace_id=ws, family=_GROUP, name=edited["kind"], spec=edited
+        )
+
+    assert (await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))).skipped is False
+    joined = "\n".join(await _chunk_texts(admin_engine, kb))
+    assert "subject:" not in joined, "the edited mapping is what got indexed"
+    assert "body: The refund was promised in five days." in joined

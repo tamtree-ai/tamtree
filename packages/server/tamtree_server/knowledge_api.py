@@ -13,7 +13,7 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import Literal
+from typing import Any
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
@@ -30,6 +30,7 @@ from tamtree_sdk.ids import uuid7
 from tamtree_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, DISTANCE_METRICS
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.declarative_extensions import resolve_knowledge_source
 from tamtree_server.kb_sync import SYNC_INTERVALS, kind_is_re_syncable
 from tamtree_server.knowledge_retrieval import (
     MAX_K,
@@ -670,8 +671,23 @@ class FieldMapIn(BaseModel):
     metadata: list[str] = Field(default_factory=list, max_length=50)
 
 
+#: What an extension source's fetched records are stored as, echoed onto the
+#: document row. The single definition lives with the source that writes it.
+_RECORDS_MIME = "application/x-ndjson"
+
+#: The kinds this endpoint knows how to build a `source_config` for. Everything
+#: else is an *extension* kind — a declarative source (P7.2) or a plugin's — and
+#: is validated by resolving it rather than by being listed here, which is what
+#: keeps adding a source a matter of installing one (BC5).
+_BUILTIN_SOURCE_KINDS = ("upload", "url", "crawl", "local_volume")
+
+
 class DocumentCreate(BaseModel):
-    source_kind: Literal["upload", "url", "crawl", "local_volume"]
+    #: Not a `Literal` since P7.2: a declarative source's kind is whatever its
+    #: author named it, so an enum here would mean core had to ship a release
+    #: per source — precisely the coupling the declarative tier exists to remove.
+    #: Unknown kinds are refused by resolution, with a 422 naming what is served.
+    source_kind: str = Field(min_length=1, max_length=100)
     url: str | None = None  # url and crawl kinds
     text: str | None = None  # upload kind — inline text
     content_base64: str | None = None  # upload kind — binary
@@ -702,6 +718,15 @@ class DocumentCreate(BaseModel):
     path: str = Field(default="", max_length=1024)
     glob: str = Field(default="", max_length=300)
     mime_allowlist: list[str] = Field(default_factory=list)
+    #: P7.2: what an *extension* source's own params are set to — the values the
+    #: studio collected by rendering `manifest.params`. Opaque here on purpose:
+    #: core validates that the source exists and lets the source validate the
+    #: rest, because a key core recognised would be a key core had to know about.
+    config: dict[str, Any] = Field(default_factory=dict)
+    #: The credential the user bound to this document's source, for a source that
+    #: declares one. Stored in `source_config` because that is where the binding
+    #: lives; the ingest resolves it through `IngestContext.credential`.
+    credential_id: str = Field(default="", max_length=100)
 
 
 class DocumentPatch(BaseModel):
@@ -874,24 +899,38 @@ async def list_documents(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Docume
     return DocumentPage(items=[_document_out(row) for row in rows])
 
 
-def _validate_source_config(deps: V1Deps, kind: str, config: dict[str, object]) -> None:
-    """Let a source refuse its own configuration, at create time.
+async def _validate_source_config(
+    deps: V1Deps, workspace_id: str, kind: str, config: dict[str, object]
+) -> None:
+    """Resolve the source, then let it refuse its own configuration.
 
-    Reflective — `getattr(source, "validate_config", None)` — which is the shape
-    P6.1 used for `re_syncable` and for the same reason: a Protocol member would
-    be mandatory under `runtime_checkable` and would refuse every source written
-    before it. Core asks "can you check this?"; a source that cannot is not
-    asked, and its bad config surfaces at ingest exactly as it did before.
+    Through `resolve_knowledge_source`, so **both tiers answer** — a code source
+    from the registry, a declarative one from this workspace's rows — and a kind
+    neither serves is a 422 here rather than a document that sits at `pending`
+    until someone reads a worker log. That is also what makes `local_volume`
+    honest where no volume roots are configured: it never registered, so "this
+    server does not offer that" is the literal truth.
 
-    An unregistered kind is refused here too, which is what makes `local_volume`
-    honest on a deployment that configured no volume roots: "this server does not
-    offer that" beats a document sitting at `pending` until someone reads a
-    worker log.
+    The config check itself is reflective — `getattr(source, "validate_config",
+    None)` — which is the shape P6.1 used for `re_syncable` and for the same
+    reason: a Protocol member would be mandatory under `runtime_checkable` and
+    would refuse every source written before it. Core asks "can you check this?";
+    a source that cannot is not asked, and its bad config surfaces at ingest
+    exactly as it did before.
     """
-    source = deps.registry.knowledge_sources().get(kind) if deps.registry is not None else None
-    if source is None:
-        raise ApiError(422, "validation_error", f"the {kind} source is not enabled on this server")
-    validate = getattr(source, "validate_config", None)
+    try:
+        resolved = await resolve_knowledge_source(
+            deps.registry, workspace_id=workspace_id, kind=kind, engine=deps.db
+        )
+    except KeyError as exc:
+        served = sorted(deps.registry.knowledge_sources()) if deps.registry is not None else []
+        raise ApiError(
+            422,
+            "validation_error",
+            f"no source of kind {kind!r} is available on this server"
+            + (f" (available: {', '.join(served)})" if served else ""),
+        ) from exc
+    validate = getattr(resolved.source, "validate_config", None)
     if validate is None:
         return
     try:
@@ -936,12 +975,29 @@ async def create_document(
         allowlist = [entry.strip() for entry in body.mime_allowlist if entry.strip()]
         if allowlist:
             source_config["mime_allowlist"] = allowlist
-        _validate_source_config(deps, body.source_kind, source_config)
+        await _validate_source_config(deps, ctx.workspace_id, body.source_kind, source_config)
         uri = body.path
         # Like a crawl parent when it points at a folder, and settled by the
         # ingest either way — a folder discovers children and holds no bytes, a
         # single file is re-typed from its own name once read.
         mime_type = body.mime_type
+    elif body.source_kind not in _BUILTIN_SOURCE_KINDS:
+        # P7.2 (D-K9): an extension source — declarative or a plugin's. Core
+        # builds no config for it and validates none of its keys: the params are
+        # the ones its own manifest declared, and a key core recognised here
+        # would be a key core had to know about, which is the coupling BC5
+        # forbids. What core does own is that the kind resolves at all.
+        source_config = dict(body.config)
+        if body.credential_id:
+            # Plumbing rather than a param: the binding a user made, popped by
+            # the source before its operation is ever templated.
+            source_config["credential_id"] = body.credential_id
+        await _validate_source_config(deps, ctx.workspace_id, body.source_kind, source_config)
+        uri = body.source_kind
+        # Its records, once fetched. Display-only on this row — the ingest reads
+        # the mime the *source* yields — but calling a paginated API `text/plain`
+        # would misdescribe every such document in the table.
+        mime_type = _RECORDS_MIME
     else:  # upload — store the bytes now; ingestion reads them back by content_ref
         data = _upload_bytes(body)
         if deps.object_store is None:

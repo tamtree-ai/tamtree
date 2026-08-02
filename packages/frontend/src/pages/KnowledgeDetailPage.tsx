@@ -27,6 +27,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../components/ui/select';
+import { ExtensionConfigForm, type ExtensionConfigValue } from '../components/ExtensionConfigForm';
 import { Slider } from '../components/ui/slider';
 import { TagInput } from '../components/ui/tag-input';
 import { listExtensions } from '../lib/extensions';
@@ -93,7 +94,14 @@ const EMPTY_DOC = {
   // configured volume roots — see `serverFolderEnabled` below.
   path: '',
   glob: '',
+  // P7.2: the extension source chosen, by kind. Empty means none — the built-in
+  // link/paste/folder inputs then behave exactly as they did.
+  sourceKind: '',
 };
+
+/** The kinds this page builds a form for itself. Everything else in the
+ *  inventory is an extension source and renders from its own manifest. */
+const BUILTIN_SOURCE_KINDS = ['upload', 'url', 'crawl', 'local_volume'];
 
 /**
  * P6.2: crawled pages under the crawl that found them, everything else in the
@@ -390,6 +398,10 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
   const [form, setForm] = useState(EMPTY_DOC);
   const [preview, setPreview] = useState<DocumentPreview | null>(null);
   const [picks, setPicks] = useState<Record<string, FieldPick>>({});
+  const [extensionConfig, setExtensionConfig] = useState<ExtensionConfigValue>({
+    config: {},
+    credentials: {},
+  });
 
   // P7.1 (D-K8): the source registers only where an operator allowed a folder,
   // so its presence in the inventory *is* the capability check — there is no
@@ -403,8 +415,29 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
   const serverFolderEnabled = (sources.data?.items ?? []).some(
     (item) => item.name === 'local_volume',
   );
+  // P7.2 (D-K9): every source that is neither built in nor a folder — a
+  // declarative API source, or a plugin's. Listed from the inventory and
+  // configured from its own manifest, so installing one adds an option here
+  // with no frontend change at all. That is the whole payoff of the two-tier
+  // model, and it is why this is a filter rather than a list of names.
+  const extensionSources = (sources.data?.items ?? []).filter(
+    (item) => !BUILTIN_SOURCE_KINDS.includes(item.name),
+  );
+  const selectedSource = extensionSources.find((item) => item.name === form.sourceKind) ?? null;
 
   const payload = (): DocumentCreate => {
+    if (selectedSource !== null) {
+      return {
+        source_kind: selectedSource.name,
+        config: extensionConfig.config,
+        // One credential per source today, which is what the manifest's
+        // `credentials` list means in practice; the first bound one is the one
+        // the operation's `auth` block resolves.
+        ...(Object.values(extensionConfig.credentials)[0]
+          ? { credential_id: Object.values(extensionConfig.credentials)[0] }
+          : {}),
+      };
+    }
     const path = form.path.trim();
     // First, because it is the most specific thing the form can hold: a person
     // who typed a server path has said what they want more precisely than the
@@ -491,11 +524,13 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
       setForm(EMPTY_DOC);
       setPreview(null);
       setPicks({});
+      setExtensionConfig({ config: {}, credentials: {} });
       onAdded();
     },
   });
 
   const canAdd =
+    selectedSource !== null ||
     form.url.trim() !== '' ||
     form.text.trim() !== '' ||
     (serverFolderEnabled && form.path.trim() !== '');
@@ -511,6 +546,44 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
         addDoc.mutate();
       }}
     >
+      {extensionSources.length > 0 && (
+        // P7.2 (D-K9): the declarative tier's payoff, visible. The picker lists
+        // whatever is installed and the form below is rendered from that
+        // source's own manifest — there is no per-source React here, and adding
+        // a source ships none.
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="doc-source-kind">Add from a service</Label>
+          <Select
+            value={form.sourceKind || 'none'}
+            onValueChange={(value) => {
+              edit({ sourceKind: value === 'none' ? '' : value });
+              setExtensionConfig({ config: {}, credentials: {} });
+            }}
+          >
+            <SelectTrigger id="doc-source-kind" aria-label="Add from a service">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="none">None</SelectItem>
+              {extensionSources.map((item) => (
+                <SelectItem key={item.name} value={item.name}>
+                  {item.manifest.display_name || item.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {selectedSource !== null && (
+            <div className="mt-1 rounded border border-hairline-2 bg-surface p-3">
+              <ExtensionConfigForm
+                extension={selectedSource}
+                value={extensionConfig}
+                onChange={setExtensionConfig}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="doc-url">Add from a link</Label>
         <Input

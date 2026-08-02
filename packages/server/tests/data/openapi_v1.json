@@ -2877,6 +2877,11 @@
       },
       "DocumentCreate": {
         "properties": {
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
+          },
           "content_base64": {
             "anyOf": [
               {
@@ -2892,6 +2897,12 @@
             "default": "",
             "maxLength": 300,
             "title": "Content Selector",
+            "type": "string"
+          },
+          "credential_id": {
+            "default": "",
+            "maxLength": 100,
+            "title": "Credential Id",
             "type": "string"
           },
           "exclude_selectors": {
@@ -2954,12 +2965,8 @@
             "type": "string"
           },
           "source_kind": {
-            "enum": [
-              "upload",
-              "url",
-              "crawl",
-              "local_volume"
-            ],
+            "maxLength": 100,
+            "minLength": 1,
             "title": "Source Kind",
             "type": "string"
           },

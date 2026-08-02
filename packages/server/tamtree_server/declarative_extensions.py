@@ -29,7 +29,7 @@ import json
 import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -44,7 +44,15 @@ from tamtree_sdk.ids import uuid7
 from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec
 from tamtree_sdk.manifest import HttpOperationSpec, NodeManifest
 
+if TYPE_CHECKING:
+    from tamtree_nodes.chunking import FieldMap
+
 logger = logging.getLogger(__name__)
+
+#: What a declarative source's fetched records are stored as. JSONL rather than
+#: a JSON array because it is append-shaped and because `record_format` already
+#: routes this mime to the shared decoder — no new format, no new branch.
+_RECORDS_MIME = "application/x-ndjson"
 
 __all__ = [
     "DECLARATIVE_SPEC_MODELS",
@@ -169,10 +177,44 @@ class DeclarativeKnowledgeSource:
         self.name = spec.kind
         self._block_private = block_private
 
+    @property
+    def field_map(self) -> "FieldMap":
+        """The declared `records:` block as P4.1's field map (P7.2).
+
+        Read reflectively by the ingest, so the record→chunk mapping is the *one*
+        implementation shared with uploaded CSV/JSON files rather than a second
+        one living here. `id_key` and `uri_key` join the metadata: both are how a
+        retrieved chunk is traced back to the record it came from, and neither is
+        text worth embedding.
+        """
+        from tamtree_nodes.chunking import FieldMap
+
+        mapping = self.spec.records
+        metadata = [*mapping.metadata_keys, mapping.id_key]
+        if mapping.uri_key:
+            metadata.append(mapping.uri_key)
+        # `dict.fromkeys` rather than a set: a stable order keeps the chunk
+        # metadata comparable between runs, which the config fingerprint cares
+        # about.
+        return FieldMap(embed=tuple(mapping.embed_keys), metadata=tuple(dict.fromkeys(metadata)))
+
     async def fetch(
         self, config: dict[str, Any], ctx: IngestContext
     ) -> AsyncIterator[SourceDocument]:
-        """Run the operation and yield one document per record.
+        """Run the operation and yield **one** document holding every record.
+
+        One document per API source, not one per record (D-K9). Both shapes
+        produce a single `kb_document` — only `emit_child` creates rows — but the
+        difference matters three times over: a hundred one-line records become a
+        hundred embedding calls and a hundred object writes when each is its own
+        document, and the chunk text loses the field names that make a value
+        findable. Handing the records to P4.1's `records_to_pieces` instead packs
+        them, writes `"key: value"` lines, and means the mapping has exactly one
+        implementation.
+
+        The records are serialized as JSONL with **sorted keys**: that is the
+        normalization P6.1's content hash needs, so a vendor that reorders its
+        JSON fields between calls does not re-embed the whole source.
 
         A coroutine *returning* an async iterator, never an async generator —
         `KnowledgeSourceContract` awaits this call, and the generator form would
@@ -185,14 +227,27 @@ class DeclarativeKnowledgeSource:
         client = SafeHttpClient(block_private=self._block_private)
         spec = self.spec
 
+        records: list[dict[str, Any]] = []
+        try:
+            async for record in execute_operation(
+                spec.operation, params=params, credential=credential, http=client
+            ):
+                records.append(_validated_record(record, spec))
+        finally:
+            await client.aclose()
+
+        body = "\n".join(
+            json.dumps(record, sort_keys=True, default=str) for record in records
+        ).encode("utf-8")
+        content_ref = await ctx.put_object(body, _RECORDS_MIME)
+
         async def generate() -> AsyncIterator[SourceDocument]:
-            try:
-                async for record in execute_operation(
-                    spec.operation, params=params, credential=credential, http=client
-                ):
-                    yield await _record_to_document(record, spec, ctx)
-            finally:
-                await client.aclose()
+            yield SourceDocument(
+                uri=spec.kind,
+                mime_type=_RECORDS_MIME,
+                content_ref=content_ref,
+                metadata={"source_kind": spec.kind, "record_count": len(records)},
+            )
 
         return generate()
 
@@ -224,10 +279,14 @@ async def _resolve_credential(
     return await ctx.credential(credential_id)
 
 
-async def _record_to_document(
-    record: Any, spec: KnowledgeSourceSpec, ctx: IngestContext
-) -> SourceDocument:
-    """Map a fetched record onto an indexable document via `spec.records`."""
+def _validated_record(record: Any, spec: KnowledgeSourceSpec) -> dict[str, Any]:
+    """One fetched record, checked against what the spec claims about it.
+
+    Both refusals name the block to fix, because both are authoring mistakes that
+    otherwise surface as a confusing ingest failure on someone else's instance:
+    a `record_path` pointing at a list of strings, and an `id_key` naming a field
+    the vendor does not return.
+    """
     mapping = spec.records
     if not isinstance(record, dict):
         raise ValueError(
@@ -239,18 +298,7 @@ async def _record_to_document(
             f"{spec.kind}: record has no {mapping.id_key!r} field, so it cannot be "
             "identified stably across re-fetches — check `records.id_key`"
         )
-    text_parts = [str(record[key]) for key in mapping.embed_keys if record.get(key) is not None]
-    body = "\n\n".join(text_parts).encode("utf-8")
-    content_ref = await ctx.put_object(body, "text/plain")
-    metadata = {key: record[key] for key in mapping.metadata_keys if key in record}
-    metadata["record_id"] = str(record[mapping.id_key])
-    uri = str(record.get(mapping.uri_key) or "") if mapping.uri_key else ""
-    return SourceDocument(
-        uri=uri or f"{spec.kind}:{record[mapping.id_key]}",
-        mime_type="text/plain",
-        content_ref=content_ref,
-        metadata=metadata,
-    )
+    return record
 
 
 # -- storage -------------------------------------------------------------------

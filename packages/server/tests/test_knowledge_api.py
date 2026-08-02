@@ -1506,7 +1506,7 @@ async def test_the_source_is_refused_where_it_is_not_enabled(api: httpx.AsyncCli
         headers=CSRF,
     )
     assert resp.status_code == 422
-    assert "not enabled on this server" in resp.text
+    assert "no source of kind 'local_volume' is available" in resp.text
 
 
 async def test_field_mapping_is_refused_for_a_folder(
@@ -1523,3 +1523,117 @@ async def test_field_mapping_is_refused_for_a_folder(
     )
     assert resp.status_code == 422
     assert "server folder" in resp.text
+
+
+# -- P7.2 (D-K9): documents on a declarative source ----------------------------
+
+_API_SOURCE_SPEC: dict[str, Any] = {
+    "kind": "acme-tickets",
+    "display_name": "Acme Tickets",
+    "params": [{"name": "project", "label": "Project", "type": "string", "required": True}],
+    "credentials": [{"type": "api_key"}],
+    "operation": {
+        "url": "https://api.acme.example/v2/projects/{param.project}/tickets",
+        "auth": {"kind": "bearer", "credential_field": "api_key"},
+        "response": {"record_path": "data.items"},
+    },
+    "records": {"id_key": "id", "embed_keys": ["subject"], "metadata_keys": ["status"]},
+}
+
+
+async def _install_api_source(engine: AsyncEngine, kb_id: str) -> str:
+    """Install the spec into whichever workspace this KB belongs to.
+
+    Read back rather than passed in: the API's workspace comes from the
+    registered session, so the KB is the only handle a test has on it.
+    """
+    from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES
+    from tamtree_server.declarative_extensions import upsert_declarative_extension
+
+    async with engine.begin() as conn:
+        workspace_id = str(
+            (
+                await conn.execute(
+                    text("SELECT workspace_id FROM knowledge_bases WHERE id = :id"), {"id": kb_id}
+                )
+            ).scalar_one()
+        )
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        await upsert_declarative_extension(
+            conn,
+            workspace_id=workspace_id,
+            family=GROUP_KNOWLEDGE_SOURCES,
+            name=_API_SOURCE_SPEC["kind"],
+            spec=_API_SOURCE_SPEC,
+        )
+    return workspace_id
+
+
+async def test_a_document_can_be_created_on_a_declarative_source(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """The kind is not in any list core ships — it is a row this workspace
+    installed, and that is the whole point of the declarative tier."""
+    kb_id = await _create_kb(api, "Tickets KB")
+    await _install_api_source(admin_engine, kb_id)
+
+    created = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents",
+        json={
+            "source_kind": "acme-tickets",
+            "config": {"project": "SUP"},
+            "credential_id": "cred-1",
+        },
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    doc = created.json()
+    assert doc["source_kind"] == "acme-tickets"
+    assert doc["uri"] == "acme-tickets"
+
+    async with admin_engine.connect() as conn:
+        config = (
+            await conn.execute(
+                text("SELECT source_config FROM kb_documents WHERE id = :id"), {"id": doc["id"]}
+            )
+        ).scalar_one()
+    stored = json.loads(config) if isinstance(config, str) else dict(config)
+    # The source's own params, untouched, plus the credential binding as
+    # plumbing beside them.
+    assert stored == {"project": "SUP", "credential_id": "cred-1"}
+
+
+async def test_an_unknown_source_kind_is_refused_with_what_is_served(
+    api: httpx.AsyncClient,
+) -> None:
+    kb_id = await _create_kb(api, "Unknown Source KB")
+    resp = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents",
+        json={"source_kind": "not-installed", "config": {}},
+        headers=CSRF,
+    )
+    assert resp.status_code == 422, resp.text
+    assert "no source of kind 'not-installed'" in resp.text
+    # Names what *is* available, because "unknown" alone leaves the reader
+    # guessing whether they mistyped or never installed it.
+    assert "upload" in resp.text
+
+
+async def test_a_declarative_source_is_swept_like_any_other(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """`kind_is_re_syncable` resolves both tiers, so a declarative source is
+    re-fetchable without core knowing it exists — and "Sync now" offers it."""
+    kb_id = await _create_kb(api, "Swept Tickets KB")
+    await _install_api_source(admin_engine, kb_id)
+    await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents",
+        json={"source_kind": "acme-tickets", "config": {"project": "SUP"}},
+        headers=CSRF,
+    )
+
+    synced = await api.post(f"/api/knowledge-bases/{kb_id}/sync", headers=CSRF)
+    assert synced.status_code == 200, synced.text
+    assert [item["source_kind"] for item in synced.json()["items"]] == ["acme-tickets"]

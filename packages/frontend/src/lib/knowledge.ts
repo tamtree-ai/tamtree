@@ -250,7 +250,12 @@ export interface FieldMap {
 }
 
 export interface DocumentCreate {
-  source_kind: 'url' | 'upload' | 'crawl' | 'local_volume';
+  /** The four built-ins, or any *extension* source's kind (P7.2) — a
+   *  declarative source names itself, so a closed union here would mean the
+   *  frontend shipped a release per source. The union survives as
+   *  documentation and still autocompletes; `(string & {})` is what keeps it
+   *  from collapsing to plain `string`. */
+  source_kind: 'url' | 'upload' | 'crawl' | 'local_volume' | (string & {});
   url?: string;
   text?: string;
   filename?: string;
@@ -271,6 +276,11 @@ export interface DocumentCreate {
   path?: string;
   glob?: string;
   mime_allowlist?: string[];
+  /** P7.2: an extension source's own params, as its manifest declared them,
+   *  plus the credential the user bound. Opaque to the client for the same
+   *  reason it is opaque to core — the shape belongs to the source. */
+  config?: Record<string, unknown>;
+  credential_id?: string;
   /** Present only for a CSV/JSON file the user mapped; absent indexes the file
    *  as prose, which is what every document did before P4.1. */
   field_map?: FieldMap;

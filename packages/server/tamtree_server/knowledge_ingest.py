@@ -9,7 +9,7 @@ import json
 import logging
 from collections.abc import Sequence
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -28,6 +28,9 @@ from tamtree_server.declarative_extensions import (
     resolve_knowledge_source,
 )
 from tamtree_server.vectorstores import resolve_adapter
+
+if TYPE_CHECKING:
+    from tamtree_nodes.chunking import FieldMap
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +96,7 @@ def _content_hash(
     return digest.hexdigest()
 
 
-def _config_fingerprint(plan: IngestPlan) -> str:
+def _config_fingerprint(plan: IngestPlan, *, source_version: int = 1) -> str:
     """sha256 over the settings that decide what the fetched bytes become.
 
     Equal bytes plus an equal fingerprint is what licenses the skip, so
@@ -109,9 +112,19 @@ def _config_fingerprint(plan: IngestPlan) -> str:
     then on, so the fingerprint moves once and one extra full ingest follows.
     It converges immediately after: every later plan reads the same stored
     title. Prep config (P7.3) and DOM selectors (P6.2) join this dict.
+
+    **`source_version` joins it too (P7.2), but only above 1.** A declarative
+    source declares its record mapping in its spec, so an author who rewrites
+    `embed_keys` and bumps the version would otherwise fetch byte-identical
+    records, match the stored hash and skip — leaving the new mapping unapplied
+    and looking like the edit did nothing. Omitted at version 1 deliberately:
+    "first version" and "unversioned" are the same claim, and that is exactly
+    what every fingerprint written before this meant, so no existing document
+    is re-embedded for having gained the key.
     """
     payload = json.dumps(
         {
+            **({"source_version": source_version} if source_version > 1 else {}),
             "embed_profile": plan.embed_profile,
             "chunk_strategy": plan.chunk_strategy,
             "chunk_target_tokens": plan.chunk_target_tokens,
@@ -214,6 +227,20 @@ def _guard_embedding_drift(plan: IngestPlan, profile: dict[str, Any]) -> None:
         f"Embedding model changed (was {plan.embed_model}, now {resolved})."
         " Re-index this knowledge base to switch models."
     )
+
+
+def _declared_field_map(source: object) -> "FieldMap | None":
+    """The record mapping a source declares for itself, if it declares one (P7.2).
+
+    Reflective by design — see the call site. Type-checked rather than trusted:
+    a source that names the attribute something else entirely must be ignored,
+    not crash an ingest, because the whole point of asking reflectively is that
+    a source need not know the question was going to be asked.
+    """
+    from tamtree_nodes.chunking import FieldMap
+
+    declared = getattr(source, "field_map", None)
+    return declared if isinstance(declared, FieldMap) else None
 
 
 def _nameable_uri(plan: IngestPlan) -> str:
@@ -701,7 +728,17 @@ class ServerIngestor:
         # (the default, and every document created before P4.1), everything below
         # takes the block path exactly as it did — which is what keeps the
         # structured route additive rather than a change of behaviour.
-        field_map = field_map_from_config(plan.source_config.get("field_map"))
+        #
+        # P7.2: a source may *declare* one instead. A declarative API source's
+        # `records:` block is exactly this mapping, authored rather than picked,
+        # so it is read off the resolved source when the document itself names
+        # none. The document wins, because a user override must beat an author's
+        # default; read reflectively for the reason `re_syncable` and
+        # `validate_config` are — a Protocol member would be mandatory under
+        # `runtime_checkable` and would refuse every source written before it.
+        field_map = field_map_from_config(
+            plan.source_config.get("field_map")
+        ) or _declared_field_map(source)
         # P6.2: DOM scoping, shared by `url` and by the `crawl` children that
         # inherit it. Read from the document's own config rather than the KB's:
         # one KB legitimately mixes a docs site with a PDF, and a selector that
@@ -755,7 +792,7 @@ class ServerIngestor:
         await self._prune_children(plan, ctx.emitted_uris, adapter)
 
         content_hash = _content_hash(fetched, ctx.emitted_uris)
-        fingerprint = _config_fingerprint(plan)
+        fingerprint = _config_fingerprint(plan, source_version=resolved.version)
         # A stored hash of `''` means "nothing recorded" — a document last
         # ingested before P6.1 — and never matches, so its next sync takes the
         # full path once and records both. That is the whole backfill story.

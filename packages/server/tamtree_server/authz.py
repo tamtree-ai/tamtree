@@ -287,6 +287,11 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("POST", "/api/knowledge-bases/{kb_id}/documents/preview"): _EDITOR,
     ("POST", "/api/knowledge-bases/{kb_id}/documents/{document_id}/reingest"): _EDITOR,
     ("POST", "/api/knowledge-bases/{kb_id}/reindex"): _EDITOR,
+    # P6.4 "Sync now": editor, like reindex. It starts ingests and can spend
+    # on embeddings, so it is a write however cheap an unchanged run turns out.
+    ("POST", "/api/knowledge-bases/{kb_id}/sync"): _EDITOR,
+    # P6.4 "Sync now": editor, like reindex. It starts ingests and can spend
+    # on embeddings, so it is a write however cheap an unchanged run turns out.
     # P1.2 playground: POST because a query with filters does not belong in a
     # URL, but it *reads* — it writes nothing and spends only an embedding of
     # the query. Viewer, matching `GET /{kb_id}/documents`: anyone who may read

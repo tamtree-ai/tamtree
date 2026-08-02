@@ -39,7 +39,13 @@ from tamtree_sdk import PluginRegistry
 
 from tamtree_server.declarative_extensions import resolve_knowledge_source
 
-__all__ = ["RE_SYNCABLE_ATTR", "SYNC_INTERVALS", "PgKbSyncScanner", "is_re_syncable"]
+__all__ = [
+    "RE_SYNCABLE_ATTR",
+    "SYNC_INTERVALS",
+    "PgKbSyncScanner",
+    "is_re_syncable",
+    "kind_is_re_syncable",
+]
 
 logger = logging.getLogger("tamtree.kb_sync")
 
@@ -103,6 +109,29 @@ def is_re_syncable(source: object) -> bool:
     default is the common case and the declaration is the exception.
     """
     return bool(getattr(source, RE_SYNCABLE_ATTR, True))
+
+
+async def kind_is_re_syncable(
+    registry: PluginRegistry, *, workspace_id: str, kind: str, engine: AsyncEngine
+) -> bool:
+    """Resolve a `source_kind` and ask whether it can re-read its origin.
+
+    Shared by the sweep and by P6.4's "Sync now", so the button and the schedule
+    can never disagree about which documents are worth re-fetching.
+
+    A kind that no longer resolves — a plugin removed while its documents remain
+    — is *not* re-syncable rather than an error: one uninstalled source must not
+    stop the sweep for every other workspace, and the document is already
+    visibly stuck without anything here touching it.
+    """
+    try:
+        resolved = await resolve_knowledge_source(
+            registry, workspace_id=workspace_id, kind=kind, engine=engine
+        )
+    except KeyError:
+        logger.warning("kb sync: no knowledge source for kind %r, skipping", kind)
+        return False
+    return is_re_syncable(resolved.source)
 
 
 class PgKbSyncScanner:
@@ -195,16 +224,6 @@ class PgKbSyncScanner:
         return document_ids
 
     async def _resolve_syncable(self, workspace_id: str, kind: str) -> bool:
-        """Ask the source. A kind that no longer resolves — a plugin removed
-        while its documents remain — is skipped rather than raising: one
-        uninstalled source must not stop the sweep for every other workspace,
-        and the document is already visibly stuck without the sweep touching
-        it."""
-        try:
-            resolved = await resolve_knowledge_source(
-                self._registry, workspace_id=workspace_id, kind=kind, engine=self._engine
-            )
-        except KeyError:
-            logger.warning("kb sync: no knowledge source for kind %r, skipping", kind)
-            return False
-        return is_re_syncable(resolved.source)
+        return await kind_is_re_syncable(
+            self._registry, workspace_id=workspace_id, kind=kind, engine=self._engine
+        )

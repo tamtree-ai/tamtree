@@ -46,6 +46,7 @@ import {
   previewDocument,
   reindexKnowledgeBase,
   reingestDocument,
+  syncKnowledgeBase,
   structuredFormat,
   updateDocument,
   updateKnowledgeBase,
@@ -205,6 +206,10 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
     mutationFn: () => reindexKnowledgeBase(kb.id),
     onSuccess: invalidate,
   });
+  const syncNow = useMutation({
+    mutationFn: () => syncKnowledgeBase(kb.id),
+    onSuccess: invalidate,
+  });
   const removeKb = useMutation({
     mutationFn: () => deleteKnowledgeBase(kb.id),
     onSuccess: () => {
@@ -227,11 +232,24 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
           </p>
         </div>
         <div className="flex gap-2">
+          {/* P6.4: ordered by how often they are wanted and how much they
+              cost. Sync is the everyday one and is nearly free when nothing
+              changed; re-index rebuilds every vector and is the escape hatch. */}
+          <Button
+            variant="soft"
+            size="sm"
+            disabled={syncNow.isPending || docs.length === 0}
+            onClick={() => syncNow.mutate()}
+            title="Check the sources for changes and re-read anything that moved."
+          >
+            {syncNow.isPending ? 'Checking…' : 'Sync now'}
+          </Button>
           <Button
             variant="soft"
             size="sm"
             disabled={reindex.isPending || docs.length === 0}
             onClick={() => reindex.mutate()}
+            title="Re-read and re-index everything, whether it changed or not."
           >
             Re-index
           </Button>
@@ -321,27 +339,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                       />
                     </td>
                     <td className={cn('py-3 pr-3 font-medium', statusClass(doc.status))}>
-                      {/* The stage refines the status rather than replacing it:
-                          it is best-effort by contract, so a document with no
-                          stage recorded still reads as "Processing". */}
-                      {ingestStageLabel(doc) || documentStatusLabel(doc.status)}
-                      {doc.status === 'error' && doc.error && (
-                        <span className="block text-xs font-normal text-ink-3" title={doc.error}>
-                          {doc.error}
-                        </span>
-                      )}
-                      {/* P6.2: not an error — the document is ready and
-                          searchable, it just isn't scoped the way it was set
-                          up. Shown in the status cell because that is where
-                          someone looks to find out what happened to it. */}
-                      {doc.warning && (
-                        <span
-                          className="block text-xs font-normal text-warning-ink"
-                          title={doc.warning}
-                        >
-                          {doc.warning}
-                        </span>
-                      )}
+                      <DocumentStatusCell doc={doc} />
                     </td>
                     <td className="py-3 pr-3 text-ink-2">{doc.chunk_count}</td>
                     <td className="py-3 text-right">
@@ -968,6 +966,73 @@ function SplitSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void
           Changes apply the next time documents are re-ingested. Use Re-index to apply them to
           everything already here.
         </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * P6.4: the status, plus the full story behind it on demand.
+ *
+ * Error and warning text was truncated into the cell with the rest in a
+ * `title` attribute, which is invisible on touch and unreadable at length —
+ * and an ingest failure is exactly the message someone needs in full, because
+ * it usually names the fix. A disclosure rather than a floating popover: it
+ * needs no positioning, it works on a phone, and it survives the 2s poll
+ * re-rendering the row underneath it.
+ *
+ * Both can be present at once — a document that failed *this* run can still
+ * carry a warning from the last one — so neither hides the other.
+ */
+function DocumentStatusCell({ doc }: { doc: KbDocument }) {
+  const [open, setOpen] = useState(false);
+  const failure = doc.status === 'error' ? doc.error : '';
+  const detail = [failure, doc.warning].filter(Boolean).join('\n\n');
+  // The stage refines the status rather than replacing it: it is best-effort by
+  // contract, so a document with no stage recorded still reads as "Processing".
+  const label = ingestStageLabel(doc) || documentStatusLabel(doc.status);
+
+  if (!detail) return <>{label}</>;
+
+  return (
+    <div className="flex flex-col items-start gap-0.5">
+      <button
+        type="button"
+        className="text-left underline decoration-dotted underline-offset-2"
+        aria-expanded={open}
+        aria-label={`${label} — why?`}
+        onClick={() => setOpen(!open)}
+      >
+        {label}
+      </button>
+      {!open && (
+        <span
+          className={cn(
+            'block max-w-[14rem] truncate text-xs font-normal',
+            failure ? 'text-ink-3' : 'text-warning-ink',
+          )}
+        >
+          {failure || doc.warning}
+        </span>
+      )}
+      {open && (
+        <div className="mt-1 w-full rounded border border-hairline-2 bg-surface p-2">
+          {failure && (
+            <p className="whitespace-pre-wrap text-xs font-normal text-critical-ink">{failure}</p>
+          )}
+          {/* P6.2: not an error — the document is ready and searchable, it just
+              is not scoped the way it was set up. */}
+          {doc.warning && (
+            <p
+              className={cn(
+                'whitespace-pre-wrap text-xs font-normal text-warning-ink',
+                failure && 'mt-1.5',
+              )}
+            >
+              {doc.warning}
+            </p>
+          )}
+        </div>
       )}
     </div>
   );

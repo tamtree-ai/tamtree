@@ -146,4 +146,35 @@ describe('KnowledgePage', () => {
       vector_store: 'qdrant',
     });
   });
+
+  // -- P6.3: activity on the card ---------------------------------------------
+
+  it('shows a card as updating while any of its documents is running', async () => {
+    stubApi([kb({ active_document_count: 2 })], []);
+    mount();
+    expect(await screen.findByText('Updating')).toBeTruthy();
+  });
+
+  it('flags a card whose documents failed', async () => {
+    stubApi([kb({ error_document_count: 3 })], []);
+    mount();
+    expect(await screen.findByText('3 needs attention')).toBeTruthy();
+  });
+
+  it('lets activity win over a past failure', async () => {
+    // A KB that is both working and holding an old failure is best described by
+    // what it is doing now — the failure is still there to see once it settles.
+    stubApi([kb({ active_document_count: 1, error_document_count: 1 })], []);
+    mount();
+    expect(await screen.findByText('Updating')).toBeTruthy();
+    expect(screen.queryByText('1 needs attention')).toBeNull();
+  });
+
+  it('says nothing on a settled knowledge base', async () => {
+    stubApi([kb({})], []);
+    mount();
+    await screen.findByText('Handbook');
+    expect(screen.queryByText('Updating')).toBeNull();
+    expect(screen.queryByText(/needs attention/)).toBeNull();
+  });
 });

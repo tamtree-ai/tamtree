@@ -427,6 +427,17 @@ export const deleteDocument = (kbId: string, docId: string) =>
 export const reindexKnowledgeBase = (kbId: string) =>
   api<{ items: KbDocument[] }>(`/api/knowledge-bases/${kbId}/reindex`, { method: 'POST' });
 
+/**
+ * P6.4: re-fetch now, without waiting for the sweep.
+ *
+ * Distinct from `reindexKnowledgeBase`, which rebuilds the vectors. This
+ * honours the change-detection skip, so a KB whose sources have not changed
+ * costs nothing — which is what makes it safe to press repeatedly. It returns
+ * only the documents it actually started, uploads being skipped.
+ */
+export const syncKnowledgeBase = (kbId: string) =>
+  api<{ items: KbDocument[] }>(`/api/knowledge-bases/${kbId}/sync`, { method: 'POST' });
+
 /** Plain-language ingestion status badge copy (WS3: no raw enum values). */
 export const DOCUMENT_STATUS_LABEL: Record<string, string> = {
   pending: 'Queued',

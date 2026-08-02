@@ -1254,3 +1254,134 @@ async def test_max_pages_beyond_the_cap_is_refused_at_the_edge(api: httpx.AsyncC
         headers=CSRF,
     )
     assert refused.status_code == 422, refused.text
+
+
+# -- P6.4: sync now --------------------------------------------------------------
+
+
+async def test_sync_now_starts_only_the_documents_that_can_be_re_fetched(
+    api: httpx.AsyncClient,
+) -> None:
+    """An upload's bytes came from the user and sit immutable in the object
+    store, so re-fetching one could never find a change. Same rule as the sweep,
+    through the same helper, so the button and the schedule cannot disagree."""
+    kb_id = await _create_kb(api, "Sync Now KB")
+    url_doc = (
+        await api.post(
+            f"/api/knowledge-bases/{kb_id}/documents",
+            json={"source_kind": "url", "url": "https://docs.test/page"},
+            headers=CSRF,
+        )
+    ).json()
+    await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents",
+        json={"source_kind": "upload", "text": "pasted content", "filename": "notes.txt"},
+        headers=CSRF,
+    )
+
+    synced = await api.post(f"/api/knowledge-bases/{kb_id}/sync", headers=CSRF)
+    assert synced.status_code == 200, synced.text
+    # Returns what it started, not the whole list — a response containing the
+    # upload it deliberately skipped would read as though that were queued too.
+    assert [item["id"] for item in synced.json()["items"]] == [url_doc["id"]]
+
+
+async def test_sync_now_leaves_the_change_detection_state_alone(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """The difference from re-index, and the whole reason the button is safe to
+    press repeatedly: an unchanged KB completes without embedding anything."""
+    kb_id = await _create_kb(api, "Sync Cheap KB")
+    doc = (
+        await api.post(
+            f"/api/knowledge-bases/{kb_id}/documents",
+            json={"source_kind": "url", "url": "https://docs.test/unchanged"},
+            headers=CSRF,
+        )
+    ).json()
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE kb_documents SET content_hash = 'abc', config_fingerprint = 'def'"
+                " WHERE id = :id"
+            ),
+            {"id": doc["id"]},
+        )
+
+    assert (await api.post(f"/api/knowledge-bases/{kb_id}/sync", headers=CSRF)).status_code == 200
+
+    async with admin_engine.connect() as conn:
+        row = (
+            await conn.execute(
+                text("SELECT content_hash, config_fingerprint FROM kb_documents WHERE id = :id"),
+                {"id": doc["id"]},
+            )
+        ).first()
+    assert row is not None
+    assert (row.content_hash, row.config_fingerprint) == ("abc", "def")
+
+
+async def test_sync_now_skips_a_document_already_being_ingested(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """Two concurrent ingests of one document would both rewrite its chunks and
+    the loser's write would be the one that stuck — the same guard the sweep
+    applies."""
+    kb_id = await _create_kb(api, "Sync Busy KB")
+    doc = (
+        await api.post(
+            f"/api/knowledge-bases/{kb_id}/documents",
+            json={"source_kind": "url", "url": "https://docs.test/busy"},
+            headers=CSRF,
+        )
+    ).json()
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE kb_documents SET status = 'ingesting' WHERE id = :id"),
+            {"id": doc["id"]},
+        )
+
+    synced = await api.post(f"/api/knowledge-bases/{kb_id}/sync", headers=CSRF)
+    assert synced.status_code == 200, synced.text
+    assert synced.json()["items"] == []
+
+
+async def test_sync_now_on_a_missing_kb_is_404(api: httpx.AsyncClient) -> None:
+    missing = await api.post(f"/api/knowledge-bases/{uuid.uuid4()}/sync", headers=CSRF)
+    assert missing.status_code == 404
+
+
+async def test_the_listing_counts_active_and_failed_documents(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """P6.3: the cards never load the documents, so the counts come from the
+    listing query or the card cannot say "still working"."""
+    kb_id = await _create_kb(api, "Counting KB")
+    for path in ("a", "b", "c"):
+        await api.post(
+            f"/api/knowledge-bases/{kb_id}/documents",
+            json={"source_kind": "url", "url": f"https://docs.test/{path}"},
+            headers=CSRF,
+        )
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE kb_documents SET status = 'error' WHERE kb_id = :kb"
+                " AND uri = 'https://docs.test/a'"
+            ),
+            {"kb": kb_id},
+        )
+        await conn.execute(
+            text(
+                "UPDATE kb_documents SET status = 'ready' WHERE kb_id = :kb"
+                " AND uri = 'https://docs.test/b'"
+            ),
+            {"kb": kb_id},
+        )
+
+    listed = (await api.get(f"/api/knowledge-bases/{kb_id}")).json()
+    assert listed["document_count"] == 3
+    # `c` is still pending — queued counts as active, or a KB whose worker has
+    # not picked it up yet would look finished.
+    assert listed["active_document_count"] == 1
+    assert listed["error_document_count"] == 1

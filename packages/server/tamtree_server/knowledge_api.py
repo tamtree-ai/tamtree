@@ -30,7 +30,7 @@ from tamtree_sdk.ids import uuid7
 from tamtree_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, DISTANCE_METRICS
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
-from tamtree_server.kb_sync import SYNC_INTERVALS
+from tamtree_server.kb_sync import SYNC_INTERVALS, kind_is_re_syncable
 from tamtree_server.knowledge_retrieval import (
     MAX_K,
     MAX_NEIGHBOR_RADIUS,
@@ -1266,6 +1266,53 @@ async def reindex_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> DocumentPa
     for row in rows:
         await _trigger_ingest(deps, ctx.workspace_id, str(row.id))
     return DocumentPage(items=[_document_out(row) for row in rows])
+
+
+@knowledge_router.post("/{kb_id}/sync")
+async def sync_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> DocumentPage:
+    """P6.4: re-fetch this KB's documents now, without waiting for the sweep.
+
+    Two things make this cheap rather than a re-index in disguise, and both are
+    deliberate.
+
+    It **honours the D-K7 hash skip** — unlike `reindex`, it does not clear
+    `content_hash`/`config_fingerprint`. So a KB whose sources have not changed
+    completes without embedding anything, which is what makes the button safe to
+    press repeatedly. Re-index is still the way to force the work.
+
+    It **skips documents that cannot be re-fetched** — an upload has no origin to
+    re-read — using the same `kind_is_re_syncable` the sweep uses, so the button
+    and the schedule can never disagree. Documents already `ingesting` are left
+    alone for the reason the sweep leaves them: two concurrent ingests of one
+    document would both rewrite its chunks.
+    """
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _kb_exists(conn, kb_id)
+        rows = (
+            await conn.execute(
+                text(
+                    f"{_DOC_SELECT} WHERE kb_id = :kb AND status <> 'ingesting'"
+                    " ORDER BY created_at DESC"
+                ),
+                {"kb": kb_id},
+            )
+        ).all()
+
+    syncable: dict[str, bool] = {}
+    started: list[object] = []
+    for row in rows:
+        kind = str(row.source_kind)
+        if kind not in syncable:
+            syncable[kind] = await kind_is_re_syncable(
+                deps.registry, workspace_id=ctx.workspace_id, kind=kind, engine=deps.db
+            )
+        if syncable[kind]:
+            started.append(row)
+            await _trigger_ingest(deps, ctx.workspace_id, str(row.id))
+    # Returns what it started, not the whole list: the caller asked what this
+    # press did, and a response containing the uploads it deliberately skipped
+    # would read as though they were queued too.
+    return DocumentPage(items=[_document_out(row) for row in started])
 
 
 def _upload_bytes(body: DocumentCreate) -> bytes:

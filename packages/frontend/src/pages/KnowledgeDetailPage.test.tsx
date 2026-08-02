@@ -81,6 +81,7 @@ function stubApi(kbs: KnowledgeBase[], docs: KbDocument[], preview: DocumentPrev
     if (url.endsWith('/documents/preview')) return json(preview);
     if (url.endsWith('/metadata-keys'))
       return json({ keys: [{ name: 'country', sample_values: ['LK', 'AU'] }] });
+    if (init?.method === 'POST' && url.endsWith('/sync')) return json({ items: [] });
     if (init?.method === 'POST' && url.endsWith('/documents')) return json(docs[0], 201);
     if (url.includes('/documents')) return json({ items: docs });
     // P5.1's embedding picker asks for these; answering them keeps the stub
@@ -642,5 +643,97 @@ describe('KnowledgeDetailPage', () => {
     });
     expect(rows).toHaveLength(1);
     expect(rows[0].textContent).not.toContain('↳');
+  });
+
+  // -- P6.3 / P6.4: progress and operational polish ---------------------------
+
+  it('shows the ingest stage in place of the bare status while a document runs', async () => {
+    stubApi([kb({})], [doc({ status: 'ingesting', ingest_stage: 'embedding' })]);
+    mount();
+    expect(await screen.findByText('Indexing…')).toBeTruthy();
+    expect(screen.queryByText('Processing')).toBeNull();
+  });
+
+  it('falls back to the plain status for a stage it has no copy for', async () => {
+    // A source may report anything through `report_stage`; the table must never
+    // render a raw pipeline token.
+    stubApi([kb({})], [doc({ status: 'ingesting', ingest_stage: 'reticulating' })]);
+    mount();
+    expect(await screen.findByText('Processing')).toBeTruthy();
+  });
+
+  it('says how many documents are still processing', async () => {
+    stubApi(
+      [kb({})],
+      [doc({ id: 'a', status: 'ingesting' }), doc({ id: 'b', status: 'ready' })],
+    );
+    mount();
+    expect(await screen.findByText('1 of 2 documents processing')).toBeTruthy();
+  });
+
+  it('opens the full failure text on demand rather than truncating it', async () => {
+    const long =
+      'Could not fetch https://docs.test/page: the host refused the connection after 3 retries.';
+    stubApi([kb({})], [doc({ status: 'error', error: long })]);
+    mount();
+    fireEvent.click(await screen.findByLabelText('Failed — why?'));
+    expect(screen.getByText(long)).toBeTruthy();
+  });
+
+  it('shows a failure and a leftover warning together', async () => {
+    // A document that failed this run can still carry a warning from the last
+    // one, so neither hides the other.
+    stubApi(
+      [kb({})],
+      [doc({ status: 'error', error: 'Fetch failed.', warning: 'Nothing matched “#docs”.' })],
+    );
+    mount();
+    fireEvent.click(await screen.findByLabelText('Failed — why?'));
+    expect(screen.getByText('Fetch failed.')).toBeTruthy();
+    expect(screen.getByText('Nothing matched “#docs”.')).toBeTruthy();
+  });
+
+  it('syncs now without re-indexing', async () => {
+    const fetchMock = stubApi([kb({})], [doc({})]);
+    mount();
+    // The button is disabled until the documents load — a KB with nothing in it
+    // has nothing to sync — so wait for the row before pressing it.
+    await screen.findByText('https://example.com/policy.txt');
+    fireEvent.click(screen.getByText('Sync now'));
+
+    await vi.waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([u, init]) => String(u).endsWith('/sync') && (init as RequestInit)?.method === 'POST',
+      );
+      if (!call) throw new Error('no sync yet');
+      return call;
+    });
+    // The cheap button must not have triggered the expensive one.
+    expect(
+      fetchMock.mock.calls.some(([u]) => String(u).endsWith('/reindex')),
+    ).toBe(false);
+  });
+
+  it('offers re-ingest on a crawled child page too', async () => {
+    // P6.2 turned one row into many; a page that failed has to be retryable on
+    // its own, not only through its parent.
+    const parent = doc({ id: 'crawl-1', source_kind: 'crawl', uri: 'https://docs.test/' });
+    const child = doc({
+      id: 'page-1',
+      uri: 'https://docs.test/a',
+      parent_document_id: 'crawl-1',
+      status: 'error',
+      error: 'Fetch failed.',
+    });
+    stubApi([kb({})], [parent, child]);
+    mount();
+
+    const rows = await vi.waitFor(() => {
+      const found = document.querySelectorAll('tbody tr');
+      if (found.length < 2) throw new Error('rows not rendered yet');
+      return Array.from(found);
+    });
+    expect(rows[1].textContent).toContain('Re-ingest');
+    expect(rows[1].textContent).toContain('Remove');
   });
 });

@@ -355,6 +355,7 @@ def _start_debugpy(env: str, host: str = "127.0.0.1", port: int = 5678) -> None:
 def _run_worker(queues: list[str], namespace: str | None, debug: bool = False) -> None:
     import asyncio
 
+    from tamtree_engine import ALL_TASK_QUEUES
     from tamtree_engine.temporal import run_worker
 
     from tamtree_server.audit_sink import record_plugin_inventory
@@ -362,6 +363,11 @@ def _run_worker(queues: list[str], namespace: str | None, debug: bool = False) -
     from tamtree_server.settings import Settings
 
     settings = Settings()
+    # Argument validation before any boot I/O: a typo in `--queues` should say
+    # so, not surface as whatever the first network call happens to hit.
+    for queue in queues:
+        if queue not in ALL_TASK_QUEUES:
+            raise SystemExit(f"unknown task queue {queue!r}; expected one of {ALL_TASK_QUEUES}")
     if debug:
         _start_debugpy(settings.env)
     if settings.metrics_port > 0:
@@ -376,11 +382,15 @@ def _run_worker(queues: list[str], namespace: str | None, debug: bool = False) -
         # SEC-C1 boot guard: refuse to serve activities as an RLS-bypassing role
         # in prod (mirrors the API lifespan guard). Best-effort if the DB is not
         # yet reachable — the worker will fail its first activity anyway.
-        from tamtree_server.db import create_engine, require_non_superuser
+        from tamtree_server.db import check_schema_revision, create_engine, require_non_superuser
 
         guard_engine = create_engine(settings.worker_database_url())
         try:
             await require_non_superuser(guard_engine, component="worker", env=settings.env)
+            # D-E5: a worker that starts is a worker whose queries can run.
+            # Refuse the whole `platform.schema_drift` class up front rather
+            # than discovering it one failed tenant run at a time.
+            await check_schema_revision(guard_engine, component="worker", fatal=True)
         except RuntimeError:
             raise
         except Exception as exc:

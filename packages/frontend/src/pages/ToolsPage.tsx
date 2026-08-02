@@ -1014,16 +1014,16 @@ function AllToolsTable({
               onClick={() => onSelect(tool)}
               className="cursor-pointer border-b border-hairline last:border-b-0 hover:bg-surface-2"
             >
-              <td className="px-4.5 py-3">
+              <td className="px-4.5 py-3 align-top">
                 <div className="font-medium text-ink">{tool.name}</div>
                 <div className="mt-0.5 text-[12px] text-ink-3">{tool.description || 'No description'}</div>
               </td>
-              <td className="px-4.5 py-3">
-                <span className="rounded-full bg-neutral-soft px-2 py-0.5 text-[12px] font-medium text-ink-2">
+              <td className="px-4.5 py-3 align-top">
+                <span className="whitespace-nowrap rounded-full bg-neutral-soft px-2 py-0.5 text-[12px] font-medium text-ink-2">
                   {comesFrom(tool)}
                 </span>
               </td>
-              <td className="px-4.5 py-3">
+              <td className="px-4.5 py-3 align-top">
                 <ToolRiskIndicator tool={tool} />
               </td>
             </tr>

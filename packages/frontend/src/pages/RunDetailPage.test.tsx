@@ -693,4 +693,15 @@ describe('the approval banner', () => {
     expect(await screen.findByText('Support Assistant')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
   });
+
+  it('does not tell a parked run that all its steps finished', async () => {
+    // Found in a browser, on the first run that ever parked on a gate: the
+    // progress tile special-cased running/queued and failed, so `awaiting_human`
+    // fell through to the terminal wording while the gate step was still open.
+    stubApi(parkedRoutes());
+    mount();
+
+    expect(await screen.findByText('waiting on your decision')).toBeTruthy();
+    expect(screen.queryByText('all steps finished')).toBeNull();
+  });
 });

@@ -640,9 +640,11 @@ export function RunDetailPage() {
   const progressDetail =
     run.status === 'running' || run.status === 'queued'
       ? 'still working…'
-      : failedIndex >= 0
-        ? `stopped at step ${failedIndex + 1}`
-        : 'all steps finished';
+      : run.status === 'awaiting_human'
+        ? 'waiting on your decision'
+        : failedIndex >= 0
+          ? `stopped at step ${failedIndex + 1}`
+          : 'all steps finished';
 
   return (
     <div className="p-8">

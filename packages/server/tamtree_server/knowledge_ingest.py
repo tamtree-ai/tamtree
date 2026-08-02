@@ -27,7 +27,7 @@ from tamtree_server.declarative_extensions import (
     declarative_source_specs,
     resolve_knowledge_source,
 )
-from tamtree_server.vectorstores import resolve_adapter
+from tamtree_server.vector_store_connections import resolve_kb_adapter
 
 if TYPE_CHECKING:
     from tamtree_nodes.chunking import Block, FieldMap
@@ -674,23 +674,38 @@ class ServerIngestor:
         self._block_private = block_private
 
     async def _adapter(self, workspace_id: str, kb_id: str) -> VectorStoreAdapter:
-        """Resolve the KB's configured vector store (§17.5). Raises
+        """Resolve the KB's configured vector store (§17.5, D-K12). Raises
         `UnknownVectorStoreError` when the store is unregistered, which fails
-        the ingest activity (surfaced to the KB as an ingest error)."""
+        the ingest activity (surfaced to the KB as an ingest error).
+
+        P8.1: a KB may point at a per-workspace connection instead, which is
+        read and bound here rather than at boot — one worker process serves every
+        workspace, so the endpoint is a property of the KB, not of the process.
+        """
         async with self._engine.begin() as conn:
             await conn.execute(
                 text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
             )
-            store = (
+            row = (
                 await conn.execute(
                     text(
-                        "SELECT vector_store FROM knowledge_bases"
+                        "SELECT vector_store, vector_store_connection_id FROM knowledge_bases"
                         " WHERE id = :kb AND workspace_id = :ws"
                     ),
                     {"kb": kb_id, "ws": workspace_id},
                 )
-            ).scalar_one()
-        return resolve_adapter(self._registry, str(store))
+            ).one()
+            return await resolve_kb_adapter(
+                conn,
+                self._registry,
+                workspace_id=workspace_id,
+                vector_store=str(row.vector_store),
+                connection_id=(
+                    str(row.vector_store_connection_id)
+                    if row.vector_store_connection_id is not None
+                    else None
+                ),
+            )
 
     async def _record_source_version(self, plan: IngestPlan, version: int) -> None:
         """Stamp the resolved extension version onto the document (D-H1).

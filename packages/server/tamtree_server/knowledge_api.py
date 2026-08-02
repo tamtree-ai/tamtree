@@ -68,6 +68,31 @@ def _validate_store(deps: V1Deps, name: str) -> None:
         raise ApiError(422, "validation_error", str(error)) from error
 
 
+async def _validate_connection_ref(
+    deps: V1Deps, workspace_id: str, connection_id: str | None
+) -> None:
+    """Refuse a KB pointed at a connection this workspace does not have (P8.1).
+
+    The FK would refuse a nonexistent id anyway, but not a *cross-workspace* one
+    — RLS makes the row invisible rather than the reference invalid, so the
+    insert would fail with a constraint error that reads like a bug. This says
+    what is actually wrong, and says it identically for "no such connection" and
+    "someone else's", which is the same rule every other cross-tenant lookup
+    here follows.
+    """
+    if not connection_id:
+        return
+    async with _tx(deps, workspace_id) as conn:
+        found = (
+            await conn.execute(
+                text("SELECT 1 FROM vector_store_connections WHERE id = :id"),
+                {"id": connection_id},
+            )
+        ).first()
+    if found is None:
+        raise ApiError(422, "validation_error", f"connection {connection_id} not found")
+
+
 def _guard_metric_change(deps: V1Deps, vector_store: str, chunk_count: int) -> None:
     """Refuse a distance-metric change a populated KB's store cannot honour (D-K2).
 
@@ -181,6 +206,9 @@ class KbCreate(BaseModel):
     rerank_top_n: int | None = Field(default=None, ge=MIN_K, le=MAX_K)
     distance_metric: str = Field(default=DEFAULT_DISTANCE_METRIC, pattern=_METRIC_PATTERN)
     vector_store: str = "pgvector"
+    #: P8.1 (D-K12): a per-workspace connection to bring your own store. NULL —
+    #: the default — keeps `vector_store` meaning what it always did.
+    vector_store_connection_id: str | None = None
     #: P6.1 (D-K7): how often the sweep re-fetches this KB's documents.
     #: `manual` (the default) means never — the pre-P6.1 behaviour.
     sync_frequency: str = Field(default="manual", pattern=_SYNC_PATTERN)
@@ -206,6 +234,7 @@ class KbUpdate(BaseModel):
     rerank_top_n: int | None = Field(default=None, ge=MIN_K, le=MAX_K)
     distance_metric: str | None = Field(default=None, pattern=_METRIC_PATTERN)
     vector_store: str | None = None
+    vector_store_connection_id: str | None = None
     sync_frequency: str | None = Field(default=None, pattern=_SYNC_PATTERN)
     prep: PrepIn | None = None
 
@@ -229,6 +258,9 @@ class KbOut(BaseModel):
     rerank_top_n: int | None
     distance_metric: str
     vector_store: str
+    #: P8.1: the connection this KB's vectors live in, or `None` for the
+    #: built-in store — which is every KB until someone brings their own.
+    vector_store_connection_id: str | None
     #: P3.4: the `provider/model` this KB's vectors were produced with;
     #: `""` until its first successful ingest records one.
     embed_model: str
@@ -259,7 +291,8 @@ class KbPage(BaseModel):
 
 _SELECT = (
     "SELECT k.id, k.name, k.description, k.embed_profile, k.embed_dim,"
-    " k.chunk_target_tokens, k.chunk_overlap_pct, k.chunk_strategy, k.prep, k.retriever_mode,"
+    " k.chunk_target_tokens, k.chunk_overlap_pct, k.chunk_strategy, k.prep,"
+    " k.vector_store_connection_id, k.retriever_mode,"
     " k.retriever_top_k, k.retriever_min_score, k.retriever_filters,"
     " k.retriever_hybrid_alpha, k.retriever_neighbor_radius,"
     " k.rerank_profile, k.rerank_top_n,"
@@ -295,6 +328,11 @@ def _kb_out(row: object) -> KbOut:
         chunk_overlap_pct=int(r.chunk_overlap_pct),  # type: ignore[attr-defined]
         chunk_strategy=str(r.chunk_strategy),  # type: ignore[attr-defined]
         prep=_as_json_dict(r.prep),  # type: ignore[attr-defined]
+        vector_store_connection_id=(
+            str(r.vector_store_connection_id)  # type: ignore[attr-defined]
+            if r.vector_store_connection_id is not None  # type: ignore[attr-defined]
+            else None
+        ),
         retriever_mode=str(r.retriever_mode),  # type: ignore[attr-defined]
         retriever_top_k=int(r.retriever_top_k),  # type: ignore[attr-defined]
         retriever_min_score=(
@@ -338,6 +376,7 @@ async def list_kbs(ctx: WorkspaceDep, deps: DepsDep) -> KbPage:
 @knowledge_router.post("", status_code=201)
 async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
     _validate_store(deps, body.vector_store)
+    await _validate_connection_ref(deps, ctx.workspace_id, body.vector_store_connection_id)
     kb_id = str(uuid7())
     async with _tx(deps, ctx.workspace_id) as conn:
         try:
@@ -349,7 +388,8 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     " retriever_top_k, retriever_min_score, retriever_filters,"
                     " retriever_hybrid_alpha, retriever_neighbor_radius,"
                     " rerank_profile, rerank_top_n,"
-                    " distance_metric, vector_store, sync_frequency)"
+                    " distance_metric, vector_store, vector_store_connection_id,"
+                    " sync_frequency)"
                     " VALUES (:id, :workspace_id, :name, :description, :embed_profile,"
                     " :chunk_target_tokens, :chunk_overlap_pct, :chunk_strategy,"
                     " CAST(:prep AS jsonb), :retriever_mode,"
@@ -357,7 +397,8 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     " CAST(:retriever_filters AS jsonb),"
                     " :retriever_hybrid_alpha, :retriever_neighbor_radius,"
                     " :rerank_profile, :rerank_top_n,"
-                    " :distance_metric, :vector_store, :sync_frequency)"
+                    " :distance_metric, :vector_store, :vector_store_connection_id,"
+                    " :sync_frequency)"
                 ),
                 {
                     "id": kb_id,
@@ -379,6 +420,7 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     "rerank_top_n": body.rerank_top_n,
                     "distance_metric": body.distance_metric,
                     "vector_store": body.vector_store,
+                    "vector_store_connection_id": body.vector_store_connection_id,
                     "sync_frequency": body.sync_frequency,
                 },
             )
@@ -411,6 +453,12 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
             fields[nullable] = None
     if "vector_store" in fields:
         _validate_store(deps, fields["vector_store"])
+    if "vector_store_connection_id" in body.model_fields_set:
+        await _validate_connection_ref(deps, ctx.workspace_id, body.vector_store_connection_id)
+        # An explicit null is "go back to the built-in store", which
+        # `exclude_none` would otherwise drop as an omission — the same rule the
+        # nullable retrieval settings above follow.
+        fields["vector_store_connection_id"] = body.vector_store_connection_id
     async with _tx(deps, ctx.workspace_id) as conn:
         existing = (
             await conn.execute(

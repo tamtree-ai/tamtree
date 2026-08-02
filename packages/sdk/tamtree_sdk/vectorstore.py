@@ -151,6 +151,44 @@ class NeighborSearchable(Protocol):
         ...
 
 
+@runtime_checkable
+class ConnectionConfigurable(Protocol):
+    """Optional capability: build a per-connection instance of this adapter (D-K12).
+
+    A registered adapter is one object built at boot. That is right for the
+    built-in store, which has exactly one configuration, and wrong for a
+    bring-your-own store, where each workspace has its own endpoint, credential
+    and index. This is how an adapter says "I can be configured per connection"
+    and hands back an instance bound to one.
+
+    **A second Protocol rather than a member of `VectorStoreAdapter`**, for the
+    reason `NeighborSearchable` is: that Protocol is `runtime_checkable` and the
+    registry refuses anything failing it, so a new member would reject every
+    installed adapter at boot rather than being additive. Asked for with
+    `isinstance`; an adapter without it simply cannot back a connection, and the
+    API says so at write time instead of failing at search time.
+
+    `credential` is the decrypted §7 secret, or `{}` where the connection binds
+    none — a local container on a trusted network is a real deployment. `params`
+    has already been validated against this adapter's own `manifest.params`, so
+    an implementation may read its declared keys without re-checking them.
+    """
+
+    def for_connection(
+        self, *, params: dict[str, Any], credential: dict[str, str]
+    ) -> "VectorStoreAdapter":
+        """An adapter bound to one connection's configuration.
+
+        Returns a *new* instance rather than mutating: one process serves every
+        workspace on the instance, and an adapter that reconfigured itself in
+        place would answer the wrong endpoint for whichever request lost the
+        race. Cheap by contract — this runs per ingest and per search, so a
+        client with a connection pool belongs behind a cache keyed on the
+        params, not rebuilt here.
+        """
+        ...
+
+
 def rrf_fuse(
     rankings: list[list[ScoredChunk]],
     *,

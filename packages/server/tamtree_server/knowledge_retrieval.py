@@ -40,6 +40,7 @@ from tamtree_sdk.vectorstore import (
     VectorStoreAdapter,
 )
 
+from tamtree_server.vector_store_connections import resolve_kb_adapter
 from tamtree_server.vectorstores import resolve_adapter
 
 __all__ = [
@@ -134,6 +135,10 @@ class _KbConfig:
     alpha: float | None
     distance_metric: str
     vector_store: str
+    #: P8.1 (D-K12): the per-workspace connection this KB's vectors live in, or
+    #: `None` for the built-in path — which is every KB until someone brings
+    #: their own store, and is the pre-P8 behaviour exactly (BC1).
+    vector_store_connection_id: str | None
     neighbor_radius: int
     #: P5.2: the KB's re-ranking defaults. An empty profile name means "no
     #: re-ranking", which is what every KB has until someone turns it on (BC1).
@@ -211,7 +216,7 @@ class KnowledgeRetrievalService:
         reranker = self._reranker(rerank_profile) if wants_rerank else None
         fetch_k = _overfetch(effective_k) if reranker is not None else effective_k
 
-        adapter = resolve_adapter(self._registry, config.vector_store)
+        adapter = await self._adapter(workspace_id, config)
         scored = await self._dispatch(
             adapter,
             workspace_id,
@@ -435,7 +440,8 @@ class KnowledgeRetrievalService:
                     text(
                         "SELECT embed_profile, retriever_mode, retriever_top_k,"
                         " retriever_min_score, retriever_filters, retriever_hybrid_alpha,"
-                        " distance_metric, vector_store, retriever_neighbor_radius,"
+                        " distance_metric, vector_store, vector_store_connection_id,"
+                        " retriever_neighbor_radius,"
                         " rerank_profile, rerank_top_n"
                         " FROM knowledge_bases WHERE id = :kb AND workspace_id = :ws"
                     ),
@@ -457,10 +463,37 @@ class KnowledgeRetrievalService:
             ),
             distance_metric=str(row.distance_metric or DEFAULT_DISTANCE_METRIC),
             vector_store=str(row.vector_store),
+            vector_store_connection_id=(
+                str(row.vector_store_connection_id)
+                if row.vector_store_connection_id is not None
+                else None
+            ),
             neighbor_radius=_as_radius(None, row.retriever_neighbor_radius),
             rerank_profile=str(row.rerank_profile or ""),
             rerank_top_n=int(row.rerank_top_n) if row.rerank_top_n is not None else None,
         )
+
+    async def _adapter(self, workspace_id: str, config: "_KbConfig") -> VectorStoreAdapter:
+        """The KB's store, honouring a per-workspace connection (P8.1, D-K12).
+
+        The common path — no connection — resolves from the registry with no
+        database access at all, exactly as it did before P8. Only a KB that has
+        brought its own store pays for a row read, and it pays once per search
+        rather than per candidate.
+        """
+        if not config.vector_store_connection_id:
+            return resolve_adapter(self._registry, config.vector_store)
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            return await resolve_kb_adapter(
+                conn,
+                self._registry,
+                workspace_id=workspace_id,
+                vector_store=config.vector_store,
+                connection_id=config.vector_store_connection_id,
+            )
 
     async def _dispatch(
         self,

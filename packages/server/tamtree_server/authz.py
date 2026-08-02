@@ -290,6 +290,14 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # P6.4 "Sync now": editor, like reindex. It starts ingests and can spend
     # on embeddings, so it is a write however cheap an unchanged run turns out.
     ("POST", "/api/knowledge-bases/{kb_id}/sync"): _EDITOR,
+    # P8.1 (D-K12) bring-your-own vector stores. Listing is viewer — a connection
+    # holds no secret (the credential is a reference into the §7 store), and
+    # anyone who may see which knowledge bases exist may see where they are
+    # stored. Writing is editor: it points a KB's vectors at an endpoint.
+    ("GET", "/api/vector-store-connections"): _VIEWER,
+    ("POST", "/api/vector-store-connections"): _EDITOR,
+    ("PATCH", "/api/vector-store-connections/{connection_id}"): _EDITOR,
+    ("DELETE", "/api/vector-store-connections/{connection_id}"): _EDITOR,
     # P6.4 "Sync now": editor, like reindex. It starts ingests and can spend
     # on embeddings, so it is a write however cheap an unchanged run turns out.
     # P1.2 playground: POST because a query with filters does not belong in a

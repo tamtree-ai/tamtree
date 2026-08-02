@@ -37,6 +37,8 @@ __all__ = [
     "RunError",
     "TamtreeRunError",
     "category_of",
+    "classify",
+    "exception_chain",
     "new_error_ref",
     "sanitized_message",
 ]
@@ -226,3 +228,161 @@ class TamtreeRunError(Exception):
         field: str | None = None,
     ) -> TamtreeRunError:
         return cls(RunError.of(code, message, node_id=node_id, field=field))
+
+
+# -- classification ---------------------------------------------------------
+#
+# Driver exceptions are recognized by the *string* `module.ClassName`, never by
+# importing the driver: the SDK has no sqlalchemy/asyncpg/httpx dependency and
+# the engine must not grow one (§20.2). The cost is that a driver renaming a
+# class silently demotes it to `platform.unexpected` — which is safe (non-
+# retryable, operator-visible) and pinned against the real types by a server
+# test that does import them.
+
+#: Postgres "the schema is not what the code expects" errors — the incident
+#: class this taxonomy was written for. Deterministic: never retry.
+_SCHEMA_DRIFT_CLASSES = frozenset(
+    {
+        "UndefinedColumnError",
+        "UndefinedTableError",
+        "UndefinedFunctionError",
+        "UndefinedObjectError",
+        "UndefinedParameterError",
+        "InvalidColumnReferenceError",
+        "DatatypeMismatchError",
+    }
+)
+
+#: Connectivity/timeout failures: another attempt can genuinely succeed.
+_TRANSIENT_DB_CLASSES = frozenset(
+    {
+        # sqlalchemy
+        "OperationalError",
+        "InterfaceError",
+        "TimeoutError",
+        "DisconnectionError",
+        "DBAPIError",
+        # asyncpg
+        "ConnectionDoesNotExistError",
+        "ConnectionFailureError",
+        "CannotConnectNowError",
+        "TooManyConnectionsError",
+        "PostgresConnectionError",
+        "QueryCanceledError",
+        "AdminShutdownError",
+        "CrashShutdownError",
+    }
+)
+
+_DB_MODULES = ("sqlalchemy", "asyncpg", "psycopg")
+_NETWORK_MODULES = ("httpx", "aiohttp", "httpcore", "urllib3", "requests")
+
+#: httpx/aiohttp classes that mean "the far end did not answer", as opposed to
+#: an answer we did not like (a 4xx is not transient).
+_NETWORK_TRANSIENT_MARKERS = ("Timeout", "Connect", "Network", "Disconnect", "Proxy", "Read")
+
+
+def _module_root(exc: BaseException) -> str:
+    return type(exc).__module__.split(".", 1)[0]
+
+
+def exception_chain(exc: BaseException, *, limit: int = 20) -> list[BaseException]:
+    """The exception and its causes, outermost first.
+
+    Follows `__cause__` (explicit `raise … from`) and falls back to
+    `__context__` (implicit re-raise) — sqlalchemy wraps driver errors through
+    both. Bounded and cycle-guarded: a chain is untrusted input here.
+    """
+    chain: list[BaseException] = []
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and len(chain) < limit and id(current) not in seen:
+        seen.add(id(current))
+        chain.append(current)
+        current = current.__cause__ or current.__context__
+    return chain
+
+
+def _code_for(exc: BaseException, *, hint: str | None) -> str | None:
+    """The taxonomy code one link of the chain implies, or None for "no opinion"."""
+    module = _module_root(exc)
+    name = type(exc).__name__
+
+    if module in _DB_MODULES:
+        if name in _SCHEMA_DRIFT_CLASSES:
+            return "platform.schema_drift"
+        if name in _TRANSIENT_DB_CLASSES:
+            return "transient.database"
+        # A ProgrammingError/IntegrityError we did not foresee is our bug, and
+        # replaying it cannot change the outcome.
+        return "platform.unexpected"
+
+    if module in _NETWORK_MODULES:
+        if any(marker in name for marker in _NETWORK_TRANSIENT_MARKERS):
+            return "transient.network"
+        return "platform.unexpected"
+
+    # Real pydantic ValidationErrors are raised from the Rust core, so their
+    # `__module__` is `pydantic_core._pydantic_core`, not `pydantic`.
+    if module in ("pydantic", "pydantic_core") and name == "ValidationError":
+        # Only the boundary knows *what* was being parsed; a flow snapshot
+        # failing validation is the tenant's definition, anything else is ours.
+        return "workflow.invalid_definition" if hint == "flow_definition" else None
+
+    if isinstance(exc, TimeoutError):  # builtin/asyncio timeout
+        return "transient.network"
+
+    return None
+
+
+def classify(
+    exc: BaseException,
+    *,
+    ref: str | None = None,
+    node_id: str | None = None,
+    field: str | None = None,
+    attempt: int = 1,
+    hint: str | None = None,
+) -> RunError:
+    """Classify an exception raised while running tenant work.
+
+    `hint` names what the caller was doing when it raised (currently only
+    `"flow_definition"`), which is the difference between a pydantic error that
+    is the tenant's flow and one that is our model.
+
+    Anything unrecognized becomes `platform.unexpected`: non-retryable,
+    sanitized, and loud in the operator's log — the safe default, because
+    retrying an unknown deterministic bug is the failure mode this exists to
+    end.
+    """
+    handle = ref or new_error_ref()
+    chain = exception_chain(exc)
+
+    # A deliberate classification anywhere in the chain wins outright: the code
+    # that raised it knew more than any string match can.
+    for link in chain:
+        if isinstance(link, TamtreeRunError):
+            return link.error.model_copy(
+                update={
+                    "ref": link.error.ref or handle,
+                    "attempt": attempt,
+                    "node_id": link.error.node_id or node_id,
+                    "field": link.error.field or field,
+                }
+            )
+
+    # Innermost first: the driver's own error is more specific than the wrapper
+    # sqlalchemy raised around it.
+    code = UNCLASSIFIED_CODE
+    for link in reversed(chain):
+        matched = _code_for(link, hint=hint)
+        if matched is not None:
+            code = matched
+            break
+
+    category = category_of(code)
+    if category in (ErrorCategory.PLATFORM, ErrorCategory.TRANSIENT):
+        # D-E3: the original text never reaches the tenant — it goes to the
+        # error report under this ref.
+        return RunError.sanitized(code, ref=handle, node_id=node_id, attempt=attempt)
+    return RunError.of(code, str(exc), ref=handle, node_id=node_id, field=field, attempt=attempt)

@@ -30,7 +30,8 @@ from tamtree_server.declarative_extensions import (
 from tamtree_server.vectorstores import resolve_adapter
 
 if TYPE_CHECKING:
-    from tamtree_nodes.chunking import FieldMap
+    from tamtree_nodes.chunking import Block, FieldMap
+    from tamtree_nodes.prep import PrepConfig, Redactor
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,10 @@ _MAX_WARNING_LEN = 500
 #: and EMBEDDING in P7.3.
 STAGE_FETCHING = "fetching"
 STAGE_PARSING = "parsing"
+#: P7.3 (D-K14): redaction and prep, between parsing and embedding. The
+#: frontend's label for it (`INGEST_STAGE_LABEL`) was written when the stage
+#: was planned, so only this constant and its `report_stage` call were missing.
+STAGE_PREPARING = "preparing"
 STAGE_EMBEDDING = "embedding"
 STAGE_INDEXING = "indexing"
 # The fallback kind for a child whose emitter named none — which, post-I1, means
@@ -96,7 +101,9 @@ def _content_hash(
     return digest.hexdigest()
 
 
-def _config_fingerprint(plan: IngestPlan, *, source_version: int = 1) -> str:
+def _config_fingerprint(
+    plan: IngestPlan, *, source_version: int = 1, prep: "PrepConfig | None" = None
+) -> str:
     """sha256 over the settings that decide what the fetched bytes become.
 
     Equal bytes plus an equal fingerprint is what licenses the skip, so
@@ -125,6 +132,15 @@ def _config_fingerprint(plan: IngestPlan, *, source_version: int = 1) -> str:
     payload = json.dumps(
         {
             **({"source_version": source_version} if source_version > 1 else {}),
+            # P7.3: only when something is actually configured, for the reason
+            # `source_version` is only included above 1 — a document that
+            # prepares nothing must hash exactly as it did before P7.3, or every
+            # existing document re-embeds on its next sync for no gain.
+            **(
+                {"prep": prep.fingerprint_payload()}
+                if prep is not None and not prep.is_noop
+                else {}
+            ),
             "embed_profile": plan.embed_profile,
             "chunk_strategy": plan.chunk_strategy,
             "chunk_target_tokens": plan.chunk_target_tokens,
@@ -229,6 +245,37 @@ def _guard_embedding_drift(plan: IngestPlan, profile: dict[str, Any]) -> None:
     )
 
 
+#: How long a prep script may run. The Code node's own default; a prep step is
+#: a text transform, not a job, and a script that needs longer is a pipeline
+#: (P9.1) rather than an ingest setting.
+_PREP_CODE_TIMEOUT_S = 30
+
+
+def _detector_redactor(detector: Any, workspace_id: str) -> Any:
+    """Adapt a `GuardrailDetector` to a plain `str -> str` redaction call.
+
+    The detector's own contract is `check(text, ctx) -> DetectorVerdict`, which
+    is the shape the middleware wants and an awkward one to call from a walk.
+    This keeps that shape as the single implementation and gives the ingest the
+    one thing it needs — the redacted text — rather than duplicating the regexes
+    here, which D-K16 forbids in as many words.
+
+    A verdict that is not a redaction returns the text unchanged: `allow` means
+    the detector found nothing, and any other action belongs to the runtime
+    guardrail tier, which is a different decision from "clean this before we
+    store it".
+    """
+    from tamtree_sdk.extensions import GuardrailContext
+
+    async def redact_one(text: str) -> str:
+        verdict = await detector.check(
+            text, GuardrailContext(workspace_id=workspace_id, direction="in")
+        )
+        return str(verdict.redacted_text or text)
+
+    return redact_one
+
+
 def _declared_field_map(source: object) -> "FieldMap | None":
     """The record mapping a source declares for itself, if it declares one (P7.2).
 
@@ -307,7 +354,7 @@ class PostgresKbStore:
                         " d.title, d.tags, d.uri,"
                         " d.content_hash, d.config_fingerprint, d.chunk_count,"
                         " k.embed_profile, k.chunk_target_tokens, k.chunk_overlap_pct,"
-                        " k.chunk_strategy, k.embed_model, k.embed_dim"
+                        " k.chunk_strategy, k.embed_model, k.embed_dim, k.prep"
                         " FROM kb_documents d JOIN knowledge_bases k ON k.id = d.kb_id"
                         " WHERE d.id = :doc AND d.workspace_id = :ws"
                     ),
@@ -341,6 +388,7 @@ class PostgresKbStore:
             chunk_count=int(row.chunk_count or 0),
             source_kind=str(row.source_kind),
             source_config=_as_dict(row.source_config),
+            prep=_as_dict(row.prep),
         )
 
     async def complete_ingest(
@@ -682,6 +730,11 @@ class ServerIngestor:
             record_format,
             scope_html,
         )
+        from tamtree_nodes.prep import (
+            prep_config_from,
+            redact_blocks,
+            redact_metadata,
+        )
 
         # One resolution point, two tiers behind it (D-G5): registry first, then
         # this workspace's declarative rows, returning the same Protocol either
@@ -723,6 +776,10 @@ class ServerIngestor:
         # first fetched document is parsed, because that is where a title
         # can be read from the content itself.
         doc_metadata: dict[str, Any] = {}
+        # P7.3: what preparation itself has to say about the document — a
+        # summary held as an abstract, the per-kind redaction counts. Merged
+        # into the document metadata every chunk carries.
+        prepared_metadata: dict[str, Any] = {}
         title = plan.title
         # P4.1: a field map turns this document from prose into records. Absent
         # (the default, and every document created before P4.1), everything below
@@ -745,6 +802,10 @@ class ServerIngestor:
         # applies to one is meaningless on the other.
         content_selector = str(plan.source_config.get("content_selector") or "").strip()
         exclude_selectors = normalize_exclude_selectors(plan.source_config.get("exclude_selectors"))
+        # P7.3 (D-K14/D-K16): the KB's block, with this document's own override
+        # merged over it. Read before the fetch because it joins the config
+        # fingerprint, which decides whether the fetch is worth parsing at all.
+        prep = prep_config_from(plan.prep, plan.source_config.get("prep"))
         warnings: list[str] = []
         # P6.1 (D-K7): fetch first, in full, and only then decide whether to
         # parse. The two phases used to be one loop; splitting them is what
@@ -792,7 +853,7 @@ class ServerIngestor:
         await self._prune_children(plan, ctx.emitted_uris, adapter)
 
         content_hash = _content_hash(fetched, ctx.emitted_uris)
-        fingerprint = _config_fingerprint(plan, source_version=resolved.version)
+        fingerprint = _config_fingerprint(plan, source_version=resolved.version, prep=prep)
         # A stored hash of `''` means "nothing recorded" — a document last
         # ingested before P6.1 — and never matches, so its next sync takes the
         # full path once and records both. That is the whole backfill story.
@@ -810,6 +871,10 @@ class ServerIngestor:
             )
 
         await ctx.report_stage(STAGE_PARSING)
+        # P7.3: resolved once for the whole document, not per fetched part —
+        # `redact` is a deployment capability and `code` is a tier check, and
+        # both answer the same way for every part of one document.
+        redactor = self._redactor(prep, plan.workspace_id)
         for doc, data in fetched:
             # P4.1: rows or prose. The record route needs a field map *and* a
             # format it recognises — a mapped document served as `text/html` is
@@ -828,6 +893,20 @@ class ServerIngestor:
                     target_tokens=plan.chunk_target_tokens,
                     where=doc.uri or "document",
                 )
+                # P7.3: redaction applies here *after* mapping rather than
+                # before, and equivalently: `records_to_pieces` packs whole
+                # records and never splits one mid-value, so no pattern can
+                # straddle a piece boundary the way it could between chunks of
+                # prose. Metadata values are redacted too — a field map can pull
+                # an email into a filterable attribute.
+                if redactor is not None:
+                    piece_batch = [
+                        ChunkPiece(
+                            text=await redactor(piece.text),
+                            metadata=await redact_metadata(piece.metadata, redactor),
+                        )
+                        for piece in piece_batch
+                    ]
             else:
                 # P3.1: blocks rather than one flat string, so a piece can carry
                 # the heading it sits under or the page it came from.
@@ -848,6 +927,18 @@ class ServerIngestor:
                     if warning:
                         warnings.append(warning)
                 blocks = parse_blocks(data, doc.mime_type)
+                # P7.3 (D-K16): redact the *blocks*, before prep and before
+                # chunking. Before prep so a raw secret never reaches a remote
+                # summarizer or a user's script; before chunking so a value
+                # cannot survive by straddling a chunk boundary.
+                if redactor is not None:
+                    blocks = await redact_blocks(blocks, redactor)
+                if prep.mode != "none":
+                    await ctx.report_stage(STAGE_PREPARING)
+                    blocks, prep_metadata = await self._prepare(
+                        plan, prep, blocks, doc, redactor=redactor
+                    )
+                    prepared_metadata.update(prep_metadata)
                 piece_batch = chunk_document(
                     blocks,
                     strategy=plan.chunk_strategy,
@@ -865,6 +956,14 @@ class ServerIngestor:
                 )
                 doc_metadata = _document_metadata(plan, doc, title)
             pieces.extend(piece_batch)
+
+        # P7.3: what preparation produced, onto every chunk. `redactions` is
+        # counts only — never a value — so a user can see that three emails were
+        # removed without the store holding one of them.
+        doc_metadata.update(prepared_metadata)
+        if redactor is not None and redactor.counts:
+            doc_metadata["redactions"] = dict(sorted(redactor.counts.items()))
+            await self._record_redaction_event(plan, redactor)
 
         # Reingest is idempotent: replace this document's chunks wholesale.
         if not pieces:
@@ -923,6 +1022,251 @@ class ServerIngestor:
         await self._record_sync_state(plan, content_hash, fingerprint)
         await self._record_warning(plan, warnings)
         return IngestResult(chunk_count=len(chunks), embed_dim=batch.dim)
+
+    def _redactor(self, prep: "PrepConfig", workspace_id: str) -> "Redactor | None":
+        """The redaction callable for this ingest, or `None` when it is off.
+
+        The `pii` detector comes from the **registry**, not an import:
+        `tamtree-server` does not depend on `tamtree-guardrails`, and the
+        registry is the one path core resolves an extension family through —
+        the same choice `policies_api.preview_policy` makes and documents.
+
+        A deployment with no detector installed and `redact` switched on is a
+        hard failure, deliberately. The alternative is indexing the secrets the
+        user just asked to have removed and reporting success, which is the one
+        outcome nobody would accept if they could see it.
+        """
+        from tamtree_nodes.prep import Redactor
+
+        if not prep.redact:
+            return None
+        detector = self._registry.guardrails().get("pii")
+        if detector is None:
+            raise RuntimeError(
+                "this knowledge base asks for sensitive data to be redacted, but no PII "
+                "detector is installed on this deployment — install the guardrails pack "
+                "or turn redaction off"
+            )
+        return Redactor(redact_one=_detector_redactor(detector, workspace_id))
+
+    async def _record_redaction_event(self, plan: IngestPlan, redactor: "Redactor") -> None:
+        """One **unattributed** `guardrail_events` row per redacting ingest (D-K16).
+
+        Through the same gateway the middleware writes to rather than a bespoke
+        INSERT, so ingest redactions appear in the one guardrail log a reviewer
+        already reads. `run_id` is `None` — an ingest has no pipeline run, which
+        is exactly the case `GuardrailEventRecord.run_id` is optional for, and
+        the trust rollup already skips a decision with no run. P9.1's
+        `knowledge_upsert` is the attributed counterpart: it runs *inside* a run,
+        so its redactions reach `runs.trust_status` for free.
+
+        The detail is counts and kinds, never values — the same rule the
+        document metadata follows, and for the same reason: a log that quotes
+        the secret it removed has not removed it.
+
+        Best-effort: the chunks are stored and the text is already redacted by
+        the time this runs, so losing the row costs an audit entry rather than
+        the protection it records.
+        """
+        from tamtree_sdk.guardrails import GuardrailEventRecord
+
+        from tamtree_server.guardrail_gateway import PgGuardrailGateway
+
+        try:
+            await PgGuardrailGateway(self._engine).record_event(
+                GuardrailEventRecord(
+                    workspace_id=plan.workspace_id,
+                    run_id=None,
+                    step_id=f"kb-ingest:{plan.document_id}",
+                    detector="pii",
+                    direction="in",
+                    tier="inline",
+                    action="redact",
+                    detail=f"redacted {redactor.total} span(s): {redactor.summary()}",
+                )
+            )
+        except Exception:
+            logger.warning(
+                "could not record the redaction event for document %s",
+                plan.document_id,
+                exc_info=True,
+            )
+
+    async def _prepare(
+        self,
+        plan: IngestPlan,
+        prep: "PrepConfig",
+        blocks: "list[Block]",
+        doc: SourceDocument,
+        *,
+        redactor: "Redactor | None",
+    ) -> "tuple[list[Block], dict[str, Any]]":
+        """Run the prep step over a parsed document (D-K14).
+
+        Returns the blocks to chunk and whatever prep wants on the document's
+        metadata. Only the prose path calls this: a field-mapped record file has
+        no single text to condense, and summarizing one would destroy the field
+        structure the mapping exists to create.
+        """
+        from tamtree_nodes.chunking import Block
+        from tamtree_nodes.prep import redact_metadata
+
+        text_in = "\n\n".join(block.text for block in blocks if block.text)
+        if not text_in.strip():
+            return blocks, {}
+        if prep.mode == "summarize":
+            summary = await self._summarize(plan, prep, text_in)
+            if prep.output == "abstract":
+                # The full text is still chunked; the summary rides as document
+                # metadata, so every chunk of a long document carries a sentence
+                # saying what the whole thing is about.
+                return blocks, {"abstract": summary}
+            # `replace`: the summary *is* the document now. One block, because
+            # the original heading structure describes text that is no longer
+            # being indexed.
+            return [Block(text=summary)], {}
+        if prep.mode == "code":
+            prepared, extra = await self._run_code_prep(plan, prep, text_in, doc)
+            if redactor is not None:
+                # Re-redacted (D-K16): the script may have reintroduced raw
+                # values it read from metadata, and redaction is deterministic
+                # and idempotent, so running it twice costs nothing and closes
+                # the one hole a user-supplied transform could open.
+                prepared = await redactor(prepared)
+                extra = await redact_metadata(extra, redactor)
+            return [Block(text=prepared)], extra
+        return blocks, {}
+
+    async def _summarize(self, plan: IngestPlan, prep: "PrepConfig", text_in: str) -> str:
+        from tamtree_ai.summarize import summarize_document
+        from tamtree_nodes.prep import DEFAULT_SUMMARIZE_PROMPT
+
+        profile = await self._models.resolve_profile(plan.workspace_id, prep.profile or None)
+        if profile is None:
+            raise RuntimeError(f"the summarize model profile {prep.profile!r} was not found")
+        summary = await summarize_document(
+            profile, text_in, prompt=prep.prompt or DEFAULT_SUMMARIZE_PROMPT
+        )
+        await self._ledger_prep(plan, profile, summary)
+        return summary.text
+
+    async def _run_code_prep(
+        self, plan: IngestPlan, prep: "PrepConfig", text_in: str, doc: SourceDocument
+    ) -> "tuple[str, dict[str, Any]]":
+        """Run the user's script in the Code-node sandbox.
+
+        **Gated exactly as Code nodes are** (D-DI13): the same
+        `is_hosted_profile()` predicate the subprocess runtime checks, never a
+        tier name and never a second flag. Keying off the predicate means a
+        change to what hosted permits moves both at once.
+        """
+        from tamtree_nodes.runtime_base import is_hosted_profile
+        from tamtree_sdk.tools import ToolLimits, ToolSpec
+
+        if is_hosted_profile():
+            raise RuntimeError(
+                "custom code isn't available on this deployment — use a summarize step, "
+                "or a dedicated instance"
+            )
+        runtime = self._registry.tools().get("subprocess")
+        if runtime is None:
+            raise RuntimeError("custom code isn't configured on this deployment")
+        result = await runtime.execute(  # type: ignore[attr-defined]
+            ToolSpec(id=f"kb-prep:{plan.document_id}", kind="code"),
+            {
+                "language": "python",
+                "code": prep.script,
+                # One item, shaped as the spec says: `{text, metadata, mime}` in,
+                # `{text, metadata}` out. The Code node's own item shape would
+                # have made a prep script a flow script, which is a different
+                # thing to learn for a different job.
+                "items": [
+                    {
+                        "json": {
+                            "text": text_in,
+                            "metadata": dict(doc.metadata),
+                            "mime": doc.mime_type,
+                        }
+                    }
+                ],
+                "inputs": {},
+                "workspace_id": plan.workspace_id,
+            },
+            workspace_id=plan.workspace_id,
+            idempotency_key=None,
+            limits=ToolLimits(timeout_s=_PREP_CODE_TIMEOUT_S),
+        )
+        if not result.ok:
+            raise RuntimeError(f"the content preparation script failed: {result.error}")
+        items = (result.output or {}).get("items") or []
+        first = items[0] if items and isinstance(items[0], dict) else {}
+        payload = first.get("json") if isinstance(first.get("json"), dict) else first
+        prepared = payload.get("text") if isinstance(payload, dict) else None
+        if not isinstance(prepared, str):
+            raise RuntimeError(
+                "the content preparation script must return one item with a `text` string"
+            )
+        extra = payload.get("metadata") if isinstance(payload, dict) else None
+        return prepared, dict(extra) if isinstance(extra, dict) else {}
+
+    async def _ledger_prep(self, plan: IngestPlan, profile: Any, summary: Any) -> None:
+        """Spend for the summarize call (BC "Cost"), beside the embedding row.
+
+        `node_id` is `kb-prep:{document_id}` — distinct from `kb-ingest:` so the
+        two costs of one ingest stay separable, and unique per document so the
+        writers' `IS NOT DISTINCT FROM` dedupe holds across the activity's
+        retries exactly as it does for embeddings.
+        """
+        if not summary.prompt_tokens and not summary.completion_tokens:
+            return
+        provider = str(profile.get("provider") or "")
+        model = str(profile.get("model") or "")
+        try:
+            cost = await self._prep_cost(provider, model, summary)
+            async with self._engine.begin() as conn:
+                await conn.execute(
+                    text("SELECT set_config('app.workspace_id', :ws, true)"),
+                    {"ws": plan.workspace_id},
+                )
+                await conn.execute(
+                    text(
+                        "INSERT INTO usage_ledger (workspace_id, run_id, node_id,"
+                        " provider, model, tokens_in, tokens_out, cost_usd)"
+                        " SELECT :ws, NULL, :node_id, :provider, :model, :tin, :tout, :cost"
+                        " WHERE NOT EXISTS (SELECT 1 FROM usage_ledger"
+                        " WHERE run_id IS NULL AND node_id = :node_id"
+                        " AND workspace_id = :ws)"
+                    ),
+                    {
+                        "ws": plan.workspace_id,
+                        "node_id": f"kb-prep:{plan.document_id}",
+                        "provider": provider,
+                        "model": model,
+                        "tin": summary.prompt_tokens,
+                        "tout": summary.completion_tokens,
+                        "cost": cost,
+                    },
+                )
+        except Exception:
+            logger.warning(
+                "could not ledger prep spend for document %s", plan.document_id, exc_info=True
+            )
+
+    async def _prep_cost(self, provider: str, model: str, summary: Any) -> Decimal:
+        """Priced exactly as embedding spend is, but with output tokens: a
+        summarize call bills both directions, and writing 0 out would understate
+        the more expensive half."""
+        from tamtree_ai.pricing import step_cost_usd
+
+        rates = await self._models.resolve_pricing(provider, model)
+        if rates is None:
+            return Decimal(0)
+        return step_cost_usd(
+            summary.prompt_tokens,
+            summary.completion_tokens,
+            input_per_1k=rates["input_per_1k"],
+            output_per_1k=rates["output_per_1k"],
+        )
 
     async def _record_warning(self, plan: IngestPlan, warnings: "Sequence[str]") -> None:
         """Write (or clear) the document's advisory note (P6.2).

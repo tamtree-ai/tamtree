@@ -128,6 +128,19 @@ export interface MetadataKey {
   sample_values: string[];
 }
 
+/** P7.3 (D-K14/D-K16): what happens to a document between parse and chunk.
+ *  `{}` — the default — means nothing does, which is the pre-P7.3 pipeline. */
+export interface PrepConfig {
+  /** Orthogonal to `mode`: redaction with no other preparation is the common
+   *  case, not a special one. */
+  redact?: boolean;
+  mode?: 'none' | 'summarize' | 'code';
+  profile?: string;
+  prompt?: string;
+  output?: 'replace' | 'abstract';
+  script?: string;
+}
+
 export interface KnowledgeBase {
   id: string;
   name: string;
@@ -155,6 +168,8 @@ export interface KnowledgeBase {
   /** P3.4: the `provider/model` this KB's vectors were produced with; empty
    *  until its first successful ingest records one. */
   embed_model: string;
+  /** P7.3: the preparation block. Always present; `{}` is "prepare nothing". */
+  prep: PrepConfig;
   /** P6.1 (D-K7): how often the sweep re-fetches this KB's documents. */
   sync_frequency: string;
   /** When the sweep last ran for this KB; `null` until it first does. */
@@ -194,6 +209,9 @@ export interface KnowledgeBaseUpdate {
   retriever_top_k?: number;
   retriever_min_score?: number | null;
   retriever_filters?: Record<string, string | number | boolean>;
+  /** Sent whole, never merged: the card edits the block as one thing, and a
+   *  partial merge would make "clear the prompt" unexpressible. */
+  prep?: PrepConfig;
   /** Send `null` to return the KB to unweighted fusion. */
   retriever_hybrid_alpha?: number | null;
   retriever_neighbor_radius?: number;

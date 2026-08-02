@@ -6316,6 +6316,16 @@
             "title": "Name",
             "type": "string"
           },
+          "prep": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrepIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "rerank_profile": {
             "default": "",
             "title": "Rerank Profile",
@@ -6489,6 +6499,11 @@
             "title": "Name",
             "type": "string"
           },
+          "prep": {
+            "additionalProperties": true,
+            "title": "Prep",
+            "type": "object"
+          },
           "rerank_profile": {
             "title": "Rerank Profile",
             "type": "string"
@@ -6579,6 +6594,7 @@
           "embed_model",
           "sync_frequency",
           "last_synced_at",
+          "prep",
           "document_count",
           "active_document_count",
           "error_document_count",
@@ -6828,6 +6844,16 @@
               }
             ],
             "title": "Name"
+          },
+          "prep": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrepIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "rerank_profile": {
             "anyOf": [
@@ -9498,6 +9524,48 @@
           "items"
         ],
         "title": "PolicyVersionPage",
+        "type": "object"
+      },
+      "PrepIn": {
+        "additionalProperties": false,
+        "description": "P7.3 (D-K14/D-K16) the `prep` block a KB (or one source) applies between\nparse and chunk. Every field defaulted, so `{}` means \"prepare nothing\" \u2014\nwhich is what every knowledge base created before this says.",
+        "properties": {
+          "mode": {
+            "default": "none",
+            "pattern": "^(none|summarize|code)$",
+            "title": "Mode",
+            "type": "string"
+          },
+          "output": {
+            "default": "replace",
+            "pattern": "^(replace|abstract)$",
+            "title": "Output",
+            "type": "string"
+          },
+          "profile": {
+            "default": "",
+            "title": "Profile",
+            "type": "string"
+          },
+          "prompt": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Prompt",
+            "type": "string"
+          },
+          "redact": {
+            "default": false,
+            "title": "Redact",
+            "type": "boolean"
+          },
+          "script": {
+            "default": "",
+            "maxLength": 20000,
+            "title": "Script",
+            "type": "string"
+          }
+        },
+        "title": "PrepIn",
         "type": "object"
       },
       "PresetOut": {

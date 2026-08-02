@@ -72,6 +72,7 @@ import {
   type DocumentPreview,
   type KbDocument,
   type KnowledgeBase,
+  type PrepConfig,
   type PreviewField,
   type RetrieverMode,
   type SyncFrequency,
@@ -290,6 +291,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
           </div>
           <div className="mt-5">
             <SyncSettings kb={kb} onSaved={invalidate} />
+            <PrepSettings kb={kb} onSaved={invalidate} />
           </div>
 
           <AddDocumentForm kbId={kb.id} onAdded={invalidate} />
@@ -1237,6 +1239,146 @@ function SyncSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void 
           Save settings
         </Button>
         <span className="text-xs text-ink-3">{lastSyncedLabel(kb.last_synced_at)}</span>
+        {save.isError && <span className="text-xs text-critical-ink">Couldn’t save.</span>}
+        {save.isSuccess && !save.isPending && <span className="text-xs text-good-ink">Saved</span>}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * P7.3 (D-K14/D-K16) "Prepare content": what happens to a document between
+ * reading it and splitting it.
+ *
+ * Redaction is a switch of its own rather than a mode, because it is orthogonal
+ * to the rest and because it is the one setting here with a security meaning —
+ * burying it in a dropdown beside "Summarize" would make the safe choice the
+ * one you have to find.
+ */
+function PrepSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void }) {
+  const [prep, setPrep] = useState<PrepConfig>({
+    redact: kb.prep.redact ?? false,
+    mode: kb.prep.mode ?? 'none',
+    profile: kb.prep.profile ?? '',
+    prompt: kb.prep.prompt ?? '',
+    output: kb.prep.output ?? 'replace',
+    script: kb.prep.script ?? '',
+  });
+  const edit = (patch: Partial<PrepConfig>) => setPrep({ ...prep, ...patch });
+
+  const save = useMutation({
+    mutationFn: () => updateKnowledgeBase(kb.id, { prep }),
+    onSuccess: onSaved,
+  });
+
+  return (
+    <div className="rounded border border-hairline-2 bg-canvas p-4">
+      <h3 className="text-[13px] font-semibold text-ink">Prepare content</h3>
+      <p className="mt-0.5 text-xs text-ink-3">
+        Applied when a document is read, before it is split. Changes take effect the next time
+        each document is re-read.
+      </p>
+
+      <label className="mt-3 flex items-start gap-2 text-[13px] text-ink">
+        <input
+          type="checkbox"
+          className="mt-1"
+          checked={prep.redact ?? false}
+          onChange={(event) => edit({ redact: event.target.checked })}
+          aria-label="Redact sensitive data"
+        />
+        <span>
+          Redact sensitive data
+          <span className="block text-[11px] text-ink-3">
+            Removes emails, phone numbers, card numbers, keys and passwords before content is
+            stored or sent to models.
+          </span>
+        </span>
+      </label>
+
+      <div className="mt-3 flex flex-col gap-1.5">
+        <Label htmlFor={`prep-mode-${kb.id}`}>Rewrite the content</Label>
+        <Select
+          value={prep.mode ?? 'none'}
+          onValueChange={(value) => edit({ mode: value as PrepConfig['mode'] })}
+        >
+          <SelectTrigger id={`prep-mode-${kb.id}`} aria-label="Rewrite the content">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="none">Index it as it is</SelectItem>
+            <SelectItem value="summarize">Summarize with a model</SelectItem>
+            <SelectItem value="code">Custom code</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+
+      {prep.mode === 'summarize' && (
+        <div className="mt-3 grid gap-3">
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor={`prep-prompt-${kb.id}`}>What to keep</Label>
+            <textarea
+              id={`prep-prompt-${kb.id}`}
+              rows={3}
+              placeholder="Condense this document, preserving key facts, names, and numbers."
+              value={prep.prompt ?? ''}
+              onChange={(event) => edit({ prompt: event.target.value })}
+              className={cn(
+                'w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink',
+                'placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
+              )}
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor={`prep-output-${kb.id}`}>What gets searched</Label>
+            <Select
+              value={prep.output ?? 'replace'}
+              onValueChange={(value) => edit({ output: value as PrepConfig['output'] })}
+            >
+              <SelectTrigger id={`prep-output-${kb.id}`} aria-label="What gets searched">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="replace">The summary, instead of the document</SelectItem>
+                <SelectItem value="abstract">The whole document, with the summary attached</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+      )}
+
+      {prep.mode === 'code' && (
+        <div className="mt-3 flex flex-col gap-1.5">
+          <Label htmlFor={`prep-script-${kb.id}`}>Your code</Label>
+          <textarea
+            id={`prep-script-${kb.id}`}
+            rows={5}
+            spellCheck={false}
+            placeholder="items = [{'json': {'text': items[0]['json']['text'], 'metadata': {}}}]"
+            value={prep.script ?? ''}
+            onChange={(event) => edit({ script: event.target.value })}
+            className={cn(
+              'w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] font-mono text-[12px] text-ink',
+              'placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
+            )}
+          />
+          <p className="text-[11px] text-ink-3">
+            Runs in the same sandbox as the Code node, so it needs a dedicated instance on hosted
+            plans. Your code gets one item with <code>text</code>, <code>metadata</code> and{' '}
+            <code>mime</code>, and leaves one behind.
+          </p>
+        </div>
+      )}
+
+      <div className="mt-3 flex items-center gap-3">
+        <Button
+          size="sm"
+          aria-label="Save preparation settings"
+          disabled={save.isPending}
+          onClick={() => save.mutate()}
+        >
+          Save settings
+        </Button>
         {save.isError && <span className="text-xs text-critical-ink">Couldn’t save.</span>}
         {save.isSuccess && !save.isPending && <span className="text-xs text-good-ink">Saved</span>}
       </div>

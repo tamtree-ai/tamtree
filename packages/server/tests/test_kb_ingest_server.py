@@ -1996,3 +1996,365 @@ async def test_a_bumped_spec_version_forces_a_re_embed(
     joined = "\n".join(await _chunk_texts(admin_engine, kb))
     assert "subject:" not in joined, "the edited mapping is what got indexed"
     assert "body: The refund was promised in five days." in joined
+
+
+# -- P7.3 (D-K14/D-K16): redact, summarize, code ------------------------------
+
+_SECRET_DOC = (
+    "Contact billing at finance@acme.example about invoice 88.\n\n"
+    "The card on file is 4111 1111 1111 1111 and the API key is "
+    "sk_live_9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a."
+)
+
+
+async def _seed_prep(
+    admin: AsyncEngine,
+    *,
+    prep: dict[str, Any],
+    body: bytes = _SECRET_DOC.encode(),
+    mime: str = "text/markdown",
+) -> tuple[str, str, str]:
+    ws, kb, doc = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    async with admin.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :s, :s)"),
+            {"id": ws, "s": f"ws-{ws[:8]}"},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile, prep)"
+                " VALUES (:id, :ws, 'KB', 'fake', CAST(:prep AS jsonb))"
+            ),
+            {"id": kb, "ws": ws, "prep": json.dumps(prep)},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind, source_config,"
+                " uri, mime_type, title)"
+                " VALUES (:id, :ws, :kb, 'upload', CAST(:cfg AS jsonb), 'notes.md', :mime,"
+                " 'Notes')"
+            ),
+            {
+                "id": doc,
+                "ws": ws,
+                "kb": kb,
+                "mime": mime,
+                "cfg": json.dumps({"content_ref": "REF", "mime_type": mime}),
+            },
+        )
+    return ws, kb, doc
+
+
+def _prep_store(body: bytes = _SECRET_DOC.encode()) -> InMemoryObjectStore:
+    store = InMemoryObjectStore()
+
+    async def put() -> None:
+        await store.put_bytes("REF", body)
+
+    import asyncio
+
+    asyncio.get_event_loop()
+    return store
+
+
+async def _ingest_prep(
+    engine: AsyncEngine,
+    admin: AsyncEngine,
+    registry: PluginRegistry,
+    *,
+    prep: dict[str, Any],
+    body: bytes = _SECRET_DOC.encode(),
+) -> tuple[str, str, str, Any]:
+    ws, kb, doc = await _seed_prep(admin, prep=prep, body=body)
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", body)
+    result = await ServerIngestor(
+        engine=engine, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(await PostgresKbStore(engine).prepare_ingest(ws, doc))
+    return ws, kb, doc, result
+
+
+async def _chunk_metadata(admin: AsyncEngine, kb_id: str) -> dict[str, Any]:
+    async with admin.connect() as conn:
+        return _as_json(
+            (
+                await conn.execute(
+                    text("SELECT metadata FROM kb_chunks WHERE kb_id = :kb ORDER BY ord LIMIT 1"),
+                    {"kb": kb_id},
+                )
+            ).scalar_one()
+        )
+
+
+async def test_redaction_removes_secrets_before_they_are_stored(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """D-K16's whole point: the runtime guardrail already redacts at the model
+    boundary, but the secret is still *stored and embedded* — and the playground,
+    the search endpoint and chunk display have no middleware at all."""
+    _ws, kb, _doc, result = await _ingest_prep(
+        engine_role_engine, admin_engine, registry, prep={"redact": True}
+    )
+
+    assert result.chunk_count >= 1
+    stored = "\n".join(await _chunk_texts(admin_engine, kb))
+    assert "finance@acme.example" not in stored
+    assert "4111 1111 1111 1111" not in stored
+    assert "sk_live_9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a" not in stored
+    # Replaced, not deleted: the reader needs to know something was there.
+    assert "[REDACTED:email]" in stored
+    # And the surrounding text is untouched — redaction is not summarization.
+    assert "invoice 88" in stored
+
+
+async def test_redaction_records_counts_and_never_values(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    _ws, kb, _doc, _result = await _ingest_prep(
+        engine_role_engine, admin_engine, registry, prep={"redact": True}
+    )
+
+    metadata = await _chunk_metadata(admin_engine, kb)
+    redactions = metadata["redactions"]
+    assert redactions["email"] >= 1
+    # Counts only. A provenance record that quotes what it removed has not
+    # removed it.
+    assert "finance@acme.example" not in json.dumps(metadata)
+
+
+async def test_a_redacting_ingest_writes_one_unattributed_guardrail_event(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """Through the same gateway the middleware writes to, so ingest redactions
+    appear in the one guardrail log. `run_id IS NULL` — an ingest has no run,
+    which is exactly what that column is optional for."""
+    ws, _kb, _doc, _result = await _ingest_prep(
+        engine_role_engine, admin_engine, registry, prep={"redact": True}
+    )
+
+    async with admin_engine.connect() as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT run_id, detector, action, detail FROM guardrail_events"
+                    " WHERE workspace_id = CAST(:ws AS uuid)"
+                ),
+                {"ws": ws},
+            )
+        ).all()
+    assert len(rows) == 1
+    assert rows[0].run_id is None
+    assert rows[0].detector == "pii"
+    assert rows[0].action == "redact"
+    assert "email" in (rows[0].detail or "")
+    assert "finance@acme.example" not in (rows[0].detail or "")
+
+
+async def test_a_non_redacting_ingest_writes_no_guardrail_event(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    ws, _kb, _doc, _result = await _ingest_prep(engine_role_engine, admin_engine, registry, prep={})
+    async with admin_engine.connect() as conn:
+        count = (
+            await conn.execute(
+                text(
+                    "SELECT count(*) FROM guardrail_events WHERE workspace_id = CAST(:ws AS uuid)"
+                ),
+                {"ws": ws},
+            )
+        ).scalar_one()
+    assert count == 0
+
+
+async def test_summarize_replaces_the_indexed_text(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    _ws, kb, _doc, result = await _ingest_prep(
+        engine_role_engine,
+        admin_engine,
+        registry,
+        prep={"mode": "summarize", "output": "replace"},
+        body=b"# Refunds\n\nRefunds are issued within five working days of approval.",
+    )
+
+    assert result.chunk_count == 1
+    stored = "\n".join(await _chunk_texts(admin_engine, kb))
+    assert stored.startswith("Summary:"), "the summary is what got indexed"
+    assert "five working days" not in stored
+
+
+async def test_an_abstract_keeps_the_full_text_and_rides_along(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    _ws, kb, _doc, _result = await _ingest_prep(
+        engine_role_engine,
+        admin_engine,
+        registry,
+        prep={"mode": "summarize", "output": "abstract"},
+        body=b"# Refunds\n\nRefunds are issued within five working days of approval.",
+    )
+
+    stored = "\n".join(await _chunk_texts(admin_engine, kb))
+    assert "five working days" in stored, "abstract keeps the document"
+    metadata = await _chunk_metadata(admin_engine, kb)
+    assert metadata["abstract"].startswith("Summary:")
+
+
+async def test_redaction_runs_before_the_model_sees_anything(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """The ordering D-K16 exists for: a secret must not reach a remote
+    summarizer. Asserted through the fake summarizer, which echoes the first
+    line of what it was given."""
+    _ws, kb, _doc, _result = await _ingest_prep(
+        engine_role_engine,
+        admin_engine,
+        registry,
+        prep={"redact": True, "mode": "summarize", "output": "replace"},
+        body=b"finance@acme.example approved the refund.",
+    )
+
+    stored = "\n".join(await _chunk_texts(admin_engine, kb))
+    assert "finance@acme.example" not in stored
+    assert "[REDACTED:email]" in stored, "the model was handed the redacted text"
+
+
+async def test_prep_config_joins_the_fingerprint(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """Toggling redaction must force a re-embed, or the stored vectors keep the
+    secrets the user just asked to remove."""
+    ws, _kb, doc = await _seed_prep(admin_engine, prep={})
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", _SECRET_DOC.encode())
+    kb_store = PostgresKbStore(engine_role_engine)
+    ingestor = ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    )
+    await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))
+    assert (await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))).skipped is True
+
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE knowledge_bases SET prep = CAST(:p AS jsonb) WHERE workspace_id = :ws"),
+            {"p": json.dumps({"redact": True}), "ws": ws},
+        )
+
+    assert (await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))).skipped is False
+
+
+async def test_preparing_nothing_hashes_exactly_as_it_did_before(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """BC1: `prep` is only folded into the fingerprint when something is
+    configured, so no existing document re-embeds for having gained the field."""
+    from tamtree_nodes.prep import PrepConfig
+    from tamtree_server.knowledge_ingest import _config_fingerprint
+
+    ws, _kb, doc = await _seed_prep(admin_engine, prep={})
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    assert _config_fingerprint(plan) == _config_fingerprint(plan, prep=PrepConfig())
+    assert _config_fingerprint(plan) != _config_fingerprint(plan, prep=PrepConfig(redact=True))
+
+
+async def test_redaction_without_a_detector_refuses_rather_than_indexing_secrets(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one outcome nobody would accept if they could see it: redaction
+    switched on, no detector installed, secrets indexed, success reported."""
+    configure_pgvector(engine=engine_role_engine)
+    bare = PluginRegistry()
+    bare.discover()
+    # Everything else installed, the detector pack absent — which is the real
+    # shape of the deployment this guards, not an empty registry.
+    monkeypatch.setattr(bare, "guardrails", dict)
+    ws, _kb, doc = await _seed_prep(admin_engine, prep={"redact": True})
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", _SECRET_DOC.encode())
+
+    with pytest.raises(RuntimeError, match="no PII detector"):
+        await ServerIngestor(
+            engine=engine_role_engine, registry=bare, object_store=store, models=FakeModels()
+        ).ingest(await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc))
+
+
+async def test_code_prep_is_refused_where_code_nodes_are(
+    engine_role_engine: AsyncEngine,
+    admin_engine: AsyncEngine,
+    registry: PluginRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D-DI13: keyed off the *existing* Code-node predicate, never a tier name
+    and never a second flag — so a change to what hosted permits moves both."""
+    monkeypatch.setenv("TAMTREE_DEPLOYMENT_PROFILE", "hosted")
+    ws, _kb, doc = await _seed_prep(
+        admin_engine, prep={"mode": "code", "script": "items[0]['json']['text'] = 'x'"}
+    )
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", _SECRET_DOC.encode())
+
+    with pytest.raises(RuntimeError, match="custom code isn't available"):
+        await ServerIngestor(
+            engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+        ).ingest(await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc))
+
+
+async def test_code_prep_transforms_the_document(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """The script sees `{text, metadata, mime}` and returns `{text, metadata}` —
+    the shape the spec names, not the Code node's item shape. A prep script is a
+    different job from a flow script and should not be a different thing to
+    learn."""
+    script = (
+        "item = items[0]['json']\n"
+        "items = [{'json': {'text': item['text'].upper(),"
+        " 'metadata': {'prepared_by': 'script'}}}]\n"
+    )
+    _ws, kb, _doc, result = await _ingest_prep(
+        engine_role_engine,
+        admin_engine,
+        registry,
+        prep={"mode": "code", "script": script},
+        body=b"refunds take five days",
+    )
+
+    assert result.chunk_count == 1
+    stored = "\n".join(await _chunk_texts(admin_engine, kb))
+    assert stored == "REFUNDS TAKE FIVE DAYS"
+    assert (await _chunk_metadata(admin_engine, kb))["prepared_by"] == "script"
+
+
+async def test_a_failing_prep_script_fails_the_document_with_its_message(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """A prep step that silently passed the original text through would index a
+    document the user believes was transformed."""
+    with pytest.raises(RuntimeError, match="preparation script"):
+        await _ingest_prep(
+            engine_role_engine,
+            admin_engine,
+            registry,
+            prep={"mode": "code", "script": "raise ValueError('nope')"},
+            body=b"anything",
+        )
+
+
+async def test_code_prep_output_is_redacted_again(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """A script can reintroduce raw values it read from metadata. Redaction is
+    deterministic and idempotent, so re-running it costs nothing and closes the
+    one hole a user-supplied transform could open."""
+    script = "items = [{'json': {'text': 'reply to finance@acme.example', 'metadata': {}}}]\n"
+    _ws, kb, _doc, _result = await _ingest_prep(
+        engine_role_engine,
+        admin_engine,
+        registry,
+        prep={"redact": True, "mode": "code", "script": script},
+        body=b"nothing sensitive here",
+    )
+
+    stored = "\n".join(await _chunk_texts(admin_engine, kb))
+    assert "finance@acme.example" not in stored
+    assert "[REDACTED:email]" in stored

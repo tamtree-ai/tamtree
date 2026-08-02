@@ -16,7 +16,7 @@ from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -26,6 +26,7 @@ from tamtree_nodes.knowledge import (
     MAX_CRAWL_PAGES,
     normalize_exclude_selectors,
 )
+from tamtree_nodes.prep import PREP_MODES
 from tamtree_sdk.ids import uuid7
 from tamtree_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, DISTANCE_METRICS
 
@@ -138,6 +139,26 @@ async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]
 _FilterScalar = str | int | bool
 
 
+class PrepIn(BaseModel):
+    """P7.3 (D-K14/D-K16) the `prep` block a KB (or one source) applies between
+    parse and chunk. Every field defaulted, so `{}` means "prepare nothing" —
+    which is what every knowledge base created before this says."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: D-K16. Orthogonal to `mode`: redaction with `mode: none` is a perfectly
+    #: ordinary configuration, and the commonest one.
+    redact: bool = False
+    mode: str = Field(default="none", pattern=f"^({'|'.join(PREP_MODES)})$")
+    profile: str = ""
+    prompt: str = Field(default="", max_length=4000)
+    output: str = Field(default="replace", pattern="^(replace|abstract)$")
+    #: Only meaningful for `mode: code`, and only where Code nodes run at all
+    #: (D-DI13) — the ingest refuses it on a hosted pooled tenant with the same
+    #: copy the Code node uses.
+    script: str = Field(default="", max_length=20000)
+
+
 class KbCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     description: str = ""
@@ -163,6 +184,9 @@ class KbCreate(BaseModel):
     #: P6.1 (D-K7): how often the sweep re-fetches this KB's documents.
     #: `manual` (the default) means never — the pre-P6.1 behaviour.
     sync_frequency: str = Field(default="manual", pattern=_SYNC_PATTERN)
+    #: P7.3: what to do to a document before it is chunked. Absent means
+    #: nothing, which is the pre-P7.3 pipeline exactly (BC1).
+    prep: PrepIn | None = None
 
 
 class KbUpdate(BaseModel):
@@ -183,6 +207,7 @@ class KbUpdate(BaseModel):
     distance_metric: str | None = Field(default=None, pattern=_METRIC_PATTERN)
     vector_store: str | None = None
     sync_frequency: str | None = Field(default=None, pattern=_SYNC_PATTERN)
+    prep: PrepIn | None = None
 
 
 class KbOut(BaseModel):
@@ -211,6 +236,10 @@ class KbOut(BaseModel):
     #: which reads as "never" in the UI and as "most overdue" in the scan.
     sync_frequency: str
     last_synced_at: datetime | None
+    #: P7.3: the KB's preparation block. Always present, `{}` when nothing is
+    #: configured — the settings card renders from it and an absent field would
+    #: make "off" and "unknown" the same thing on the client.
+    prep: dict[str, object]
     document_count: int
     #: P6.3 (D-K6): how many of this KB's documents are still being worked on,
     #: and how many ended in error. Counted here rather than derived on the
@@ -230,7 +259,7 @@ class KbPage(BaseModel):
 
 _SELECT = (
     "SELECT k.id, k.name, k.description, k.embed_profile, k.embed_dim,"
-    " k.chunk_target_tokens, k.chunk_overlap_pct, k.chunk_strategy, k.retriever_mode,"
+    " k.chunk_target_tokens, k.chunk_overlap_pct, k.chunk_strategy, k.prep, k.retriever_mode,"
     " k.retriever_top_k, k.retriever_min_score, k.retriever_filters,"
     " k.retriever_hybrid_alpha, k.retriever_neighbor_radius,"
     " k.rerank_profile, k.rerank_top_n,"
@@ -265,6 +294,7 @@ def _kb_out(row: object) -> KbOut:
         chunk_target_tokens=int(r.chunk_target_tokens),  # type: ignore[attr-defined]
         chunk_overlap_pct=int(r.chunk_overlap_pct),  # type: ignore[attr-defined]
         chunk_strategy=str(r.chunk_strategy),  # type: ignore[attr-defined]
+        prep=_as_json_dict(r.prep),  # type: ignore[attr-defined]
         retriever_mode=str(r.retriever_mode),  # type: ignore[attr-defined]
         retriever_top_k=int(r.retriever_top_k),  # type: ignore[attr-defined]
         retriever_min_score=(
@@ -315,13 +345,14 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                 text(
                     "INSERT INTO knowledge_bases"
                     " (id, workspace_id, name, description, embed_profile,"
-                    " chunk_target_tokens, chunk_overlap_pct, chunk_strategy, retriever_mode,"
+                    " chunk_target_tokens, chunk_overlap_pct, chunk_strategy, prep, retriever_mode,"
                     " retriever_top_k, retriever_min_score, retriever_filters,"
                     " retriever_hybrid_alpha, retriever_neighbor_radius,"
                     " rerank_profile, rerank_top_n,"
                     " distance_metric, vector_store, sync_frequency)"
                     " VALUES (:id, :workspace_id, :name, :description, :embed_profile,"
-                    " :chunk_target_tokens, :chunk_overlap_pct, :chunk_strategy, :retriever_mode,"
+                    " :chunk_target_tokens, :chunk_overlap_pct, :chunk_strategy,"
+                    " CAST(:prep AS jsonb), :retriever_mode,"
                     " :retriever_top_k, :retriever_min_score,"
                     " CAST(:retriever_filters AS jsonb),"
                     " :retriever_hybrid_alpha, :retriever_neighbor_radius,"
@@ -337,6 +368,7 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     "chunk_target_tokens": body.chunk_target_tokens,
                     "chunk_overlap_pct": body.chunk_overlap_pct,
                     "chunk_strategy": body.chunk_strategy,
+                    "prep": _json(body.prep.model_dump() if body.prep is not None else {}),
                     "retriever_mode": body.retriever_mode,
                     "retriever_top_k": body.retriever_top_k,
                     "retriever_min_score": body.retriever_min_score,
@@ -415,12 +447,17 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
             # binds directly.
             if "retriever_filters" in fields:
                 fields["retriever_filters"] = json.dumps(fields["retriever_filters"])
+            # P7.3: jsonb, like the filters above. Sent whole rather than
+            # merged — the card edits the block as one thing, and a partial
+            # merge would make "clear the prompt" unexpressible.
+            if "prep" in fields:
+                fields["prep"] = json.dumps(fields["prep"])
+
+            _JSONB_FIELDS = ("retriever_filters", "prep")
 
             def _assign(key: str) -> str:
                 return (
-                    "retriever_filters = CAST(:retriever_filters AS jsonb)"
-                    if key == "retriever_filters"
-                    else f"{key} = :{key}"
+                    f"{key} = CAST(:{key} AS jsonb)" if key in _JSONB_FIELDS else f"{key} = :{key}"
                 )
 
             assignments = ", ".join(_assign(key) for key in fields)
@@ -823,6 +860,19 @@ def _clean_tags(tags: list[str]) -> list[str]:
         if cleaned and cleaned not in seen:
             seen.append(cleaned)
     return seen
+
+
+def _as_json_dict(value: object) -> dict[str, object]:
+    """A jsonb column as a mapping (str from asyncpg, or already parsed).
+    A malformed value reads as empty rather than failing the read — a settings
+    card cannot render an exception, and "nothing configured" is the right
+    fallback for a block whose whole default is nothing."""
+    if isinstance(value, str) and value:
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return {}
+    return dict(value) if isinstance(value, dict) else {}
 
 
 def _as_tags(value: object) -> list[str]:

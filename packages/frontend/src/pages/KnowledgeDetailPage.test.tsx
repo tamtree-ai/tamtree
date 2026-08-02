@@ -24,6 +24,7 @@ const kb = (overrides: Partial<KnowledgeBase>): KnowledgeBase => ({
   embed_model: '',
   active_document_count: 0,
   error_document_count: 0,
+  prep: {},
   sync_frequency: 'manual',
   last_synced_at: null,
   retriever_mode: 'hybrid',
@@ -793,6 +794,43 @@ describe('KnowledgeDetailPage', () => {
       path: '/srv/knowledge/handbook',
       glob: '**/*.md',
     });
+  });
+
+  it('saves the preparation settings, redaction first', async () => {
+    // P7.3: redaction is a switch of its own rather than a mode. It is
+    // orthogonal to the rest and it is the one setting here with a security
+    // meaning — burying it in a dropdown beside "Summarize" would make the safe
+    // choice the one you have to find.
+    const fetchMock = stubApi([kb({})], []);
+    mount();
+
+    fireEvent.click(await screen.findByLabelText('Redact sensitive data'));
+    fireEvent.click(screen.getByLabelText('Save preparation settings'));
+
+    const patch = await vi.waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([, init]) => (init as RequestInit)?.method === 'PATCH',
+      );
+      if (!call) throw new Error('no PATCH yet');
+      return call;
+    });
+    const body = JSON.parse(String((patch[1] as RequestInit).body));
+    expect(body.prep.redact).toBe(true);
+    expect(body.prep.mode).toBe('none');
+  });
+
+  it('shows the summarize fields only when summarizing', async () => {
+    stubApi([kb({})], []);
+    mount();
+    await screen.findByLabelText('Rewrite the content');
+    expect(screen.queryByLabelText('What to keep')).toBeNull();
+
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Rewrite the content' }), {
+      key: 'ArrowDown',
+    });
+    fireEvent.click(await screen.findByRole('option', { name: 'Summarize with a model' }));
+
+    expect(await screen.findByLabelText('What to keep')).toBeTruthy();
   });
 
   it('renders an installed source’s own form, with no source-specific code', async () => {

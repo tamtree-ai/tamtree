@@ -895,6 +895,11 @@ class IngestPlan(BaseModel):
     chunk_count: int = 0
     source_kind: str
     source_config: dict[str, Any] = Field(default_factory=dict)
+    #: P7.3 (D-K14/D-K16): the KB's `prep` block — redact / summarize / code.
+    #: The per-source override lives in `source_config["prep"]` and is merged
+    #: over this one at ingest. Defaulted, so a plan already in flight through
+    #: Temporal when this shipped still deserializes and prepares nothing.
+    prep: dict[str, Any] = Field(default_factory=dict)
 
 
 class IngestResult(BaseModel):

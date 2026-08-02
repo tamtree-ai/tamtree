@@ -8,11 +8,14 @@ pass-through, §6.3); its `execute()` mirrors the pass-through so the node
 also behaves sanely outside a workflow.
 """
 
+import json
 from typing import Any, ClassVar
 
 from tamtree_sdk import ExecutionContext, Item, NodeManifest
 
 __all__ = [
+    "RESPONSE_CONTENT_TYPES",
+    "RESPONSE_KEY",
     "ApprovalNode",
     "CrewNode",
     "ErrorTriggerNode",
@@ -21,6 +24,7 @@ __all__ = [
     "ManualTriggerNode",
     "MergeNode",
     "NoOpNode",
+    "RespondToWebhookNode",
     "ScheduleTriggerNode",
     "SetNode",
     "SubworkflowNode",
@@ -738,6 +742,147 @@ class LoopNode:
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         raise AssertionError("loop nodes run as child workflows, not activities")
+
+
+#: The key the respond node stamps its envelope under, and the key the webhook
+#: ingress reads back off the persisted step output. A leading underscore so it
+#: cannot collide with an author's own field, the same convention Check's
+#: `_check` and the approval gate's `_approval` follow.
+RESPONSE_KEY = "_response"
+
+#: `source` → the `content-type` the ingress sends when the author set none.
+#: `none` is absent on purpose: an empty body has no type to declare.
+RESPONSE_CONTENT_TYPES = {
+    "items": "application/json",
+    "json": "application/json",
+    "text": "text/plain; charset=utf-8",
+}
+
+
+class RespondToWebhookNode:
+    """§WS2 Respond to Webhook: the author decides what the webhook caller
+    gets back, instead of being handed whichever node happened to sort last.
+
+    A pure shaping node — it runs as an ordinary activity and the ingress reads
+    its persisted output, so there is no engine change behind it. Items pass
+    through on `main` (the run carries on after the response is decided) with
+    the envelope stamped onto the first one under `_response`.
+
+    `body`, `headers` and `status_code` resolve against the **first** input
+    item, not per item: there is exactly one HTTP response no matter how many
+    items flow through, and resolving per item would silently discard all but
+    one answer."""
+
+    name: ClassVar[str] = "tamtree.respond_to_webhook"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.respond_to_webhook",
+        display_name="Respond to Webhook",
+        description="Sets the HTTP response this run's webhook caller receives.",
+        category="Flow",
+        params=[
+            {
+                "name": "source",
+                "label": "Response body",
+                "type": "options",
+                "default": "items",
+                "options": [
+                    {"value": "items", "label": "The items reaching this step"},
+                    {"value": "json", "label": "JSON you write below"},
+                    {"value": "text", "label": "Text you write below"},
+                    {"value": "none", "label": "Empty (for a 204)"},
+                ],
+            },
+            {
+                "name": "body",
+                "label": "Body",
+                "type": "json",
+                "default": {},
+                "display_options": {"show": {"source": ["json", "text"]}},
+                "description": (
+                    "Expressions resolve here against this step's FIRST input item, "
+                    "e.g. {{ $json['order_id'] }} — one request gets one response."
+                ),
+            },
+            {
+                "name": "status_code",
+                "label": "Status code",
+                "type": "number",
+                "default": 200,
+                "description": "Any code from 100 to 599; anything else falls back to 200.",
+            },
+            {
+                "name": "headers",
+                "label": "Headers",
+                "type": "json",
+                "default": {},
+                "description": (
+                    "Extra response headers. Content-Type is set from the body kind "
+                    "unless you name it here."
+                ),
+            },
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        items = ctx.input_items()
+        first = items[0] if items else None
+        source = str(ctx.param("source", item=first) or "items")
+
+        body: Any
+        if source == "none":
+            body = None
+        elif source == "items":
+            body = [item.json_ for item in items]
+        else:
+            raw = ctx.param("body", item=first)
+            body = raw if source == "json" else _as_text(raw)
+
+        headers = ctx.param("headers", item=first) or {}
+        if not isinstance(headers, dict):
+            raise ValueError("'headers' must resolve to an object of name -> value")
+        content_type = RESPONSE_CONTENT_TYPES.get(source)
+        if content_type and not any(name.lower() == "content-type" for name in headers):
+            headers = {"content-type": content_type, **headers}
+
+        # Unset params resolve to None (§6.7 — the engine reads the stored
+        # definition, it does not fill in manifest defaults), so a hand-written
+        # flow that names no status code still gets 200 rather than a null the
+        # ingress has to guess about. Whether the number is a *legal* status is
+        # the ingress's business: the stored doc is author data crossing a
+        # trust boundary, and it clamps whatever it finds.
+        status_code = ctx.param("status_code", item=first)
+        envelope = {
+            "status_code": 200 if status_code is None else status_code,
+            "headers": {str(name): str(value) for name, value in headers.items()},
+            "body": body,
+        }
+
+        if first is not None and RESPONSE_KEY in first.json_:
+            # An upstream Respond to Webhook already decided this run's answer.
+            # The ingress takes the earliest respond step, so this one is dead —
+            # say so rather than let the author wonder why their second one had
+            # no effect. Only the linear case is detectable; two respond nodes on
+            # separate branches never meet, and the ingress's ordering rule is
+            # what makes even that deterministic.
+            ctx.logger.warning(
+                "an earlier Respond to Webhook already set this run's response; "
+                "this step's response will not be sent"
+            )
+
+        if not items:
+            return {"main": [_item({RESPONSE_KEY: envelope})]}
+        return {"main": [_item({**items[0].json_, RESPONSE_KEY: envelope}, items[0]), *items[1:]]}
+
+
+def _as_text(value: Any) -> str:
+    """`source: text` renders whatever the body param resolved to. A string is
+    already the answer; anything else is serialized rather than `repr`'d, so a
+    body left as the param's `{}` default reads as `{}` and not as Python."""
+    if isinstance(value, str):
+        return value
+    if value is None:
+        return ""
+    return json.dumps(value)
 
 
 class ErrorTriggerNode:

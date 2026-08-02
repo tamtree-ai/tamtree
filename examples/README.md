@@ -60,5 +60,24 @@ paths are covered by `packages/engine/tests/test_approval.py`. Answering a
 parked run is `POST /v1/runs/{run_id}/human` (or the Approve button on the run
 detail).
 
+## The authored webhook response
+
+`webhook-respond.flow.json` is a webhook that behaves like an API: a **Respond
+to Webhook** step names the status code, the headers and the body the caller
+gets, instead of the caller receiving whichever node happened to sort last,
+wrapped in Tamtree's own envelope. Everything in it is an ordinary expression
+over the step's first input item — there is one HTTP response however many
+items flow through, so these resolve once rather than per item.
+
+The step is deliberately **not** the last node: items pass through unchanged
+with the envelope stamped on the first one as `_response`, so the run carries
+on afterwards (here an audit step reads the code it answered with). The ingress
+serves the **earliest** respond step by `step_index`, which is what keeps a
+branching flow's answer from depending on branch order.
+
+It only reaches a caller when the trigger's Respond is set to *when finished*;
+with *right away* the caller already has its 202 and the step is dead. The
+`path` in the file is a placeholder — pick your own long, unguessable one.
+
 At P9.4 each example grows into a full template package (§17.9); the flow
 definitions stay in this format.

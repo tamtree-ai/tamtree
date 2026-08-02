@@ -34,6 +34,7 @@ from tamtree_nodes.utility import (
     ManualTriggerNode,
     MergeNode,
     NoOpNode,
+    RespondToWebhookNode,
     ScheduleTriggerNode,
     SetNode,
     SubworkflowNode,
@@ -67,6 +68,7 @@ UtilityNode = (
     | SubworkflowTriggerNode
     | ErrorTriggerNode
     | WebhookTriggerNode
+    | RespondToWebhookNode
     | ScheduleTriggerNode
     | CodeNode
     | HttpRequestNode
@@ -111,6 +113,7 @@ UTILITY_NODES: list[Any] = [
     SubworkflowTriggerNode(),
     ErrorTriggerNode(),
     WebhookTriggerNode(),
+    RespondToWebhookNode(),
     ScheduleTriggerNode(),
     CodeNode(),
     HttpRequestNode(),
@@ -142,6 +145,7 @@ __all__ = [
     "MergeNode",
     "NoOpNode",
     "PollTriggerNode",
+    "RespondToWebhookNode",
     "RetrieveNode",
     "SaveAssetNode",
     "ScheduleTriggerNode",

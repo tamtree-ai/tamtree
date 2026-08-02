@@ -23,6 +23,7 @@ import { Section } from '../components/ui/section';
 import { Skeleton } from '../components/ui/skeleton';
 import { Switch } from '../components/ui/switch';
 import { ToolRiskIndicator } from '../components/ui/tool-risk-indicator';
+import { declaresReadOnly, markReadOnlyLabel, otherSubgroupLabel, readOnlySubgroupLabel } from '../lib/tool-annotations';
 import type { Tool } from '../lib/tools';
 import { cn } from '../lib/utils';
 
@@ -101,6 +102,37 @@ function ToolRow({
   );
 }
 
+function GroupHeader({
+  label,
+  count,
+  description,
+  tone,
+}: {
+  label: string;
+  count: number;
+  description?: string;
+  tone?: 'warning';
+}) {
+  return (
+    <div
+      className={cn(
+        'flex flex-col gap-1 border-b border-hairline px-4 py-2.5',
+        tone === 'warning' ? 'bg-warning-soft/40' : 'bg-surface-2',
+      )}
+    >
+      <span
+        className={cn(
+          'text-[12px] font-semibold tracking-wide uppercase',
+          tone === 'warning' ? 'text-warning-ink' : 'text-ink-3',
+        )}
+      >
+        {label} · {count}
+      </span>
+      {description && <p className="max-w-[560px] text-[12px] text-ink-2 normal-case">{description}</p>}
+    </div>
+  );
+}
+
 function ToolGroup({
   id,
   label,
@@ -127,22 +159,7 @@ function ToolGroup({
   if (tools.length === 0) return null;
   return (
     <div id={id} className={id ? 'scroll-mt-20' : undefined}>
-      <div
-        className={cn(
-          'flex flex-col gap-1 border-b border-hairline px-4 py-2.5',
-          tone === 'warning' ? 'bg-warning-soft/40' : 'bg-surface-2',
-        )}
-      >
-        <span
-          className={cn(
-            'text-[12px] font-semibold tracking-wide uppercase',
-            tone === 'warning' ? 'text-warning-ink' : 'text-ink-3',
-          )}
-        >
-          {label} · {count}
-        </span>
-        {description && <p className="max-w-[560px] text-[12px] text-ink-2 normal-case">{description}</p>}
-      </div>
+      <GroupHeader label={label} count={count} description={description} tone={tone} />
       {tools.map((tool) => (
         <ToolRow
           key={tool.id}
@@ -153,6 +170,93 @@ function ToolGroup({
           pending={pendingToolId === tool.id}
         />
       ))}
+    </div>
+  );
+}
+
+/**
+ * "Asks a person" is the group worth sub-grouping (this phase's whole
+ * point): every MCP tool starts here, and most servers ship far more of
+ * them than the other two groups combined. Splitting on `declaresReadOnly`
+ * — a server's own, unverified hint — orders the review and pre-selects a
+ * bulk action; it never decides anything by itself (`lib/tool-annotations.ts`).
+ * Sub-headers are visually lighter than `GroupHeader` on purpose, so the
+ * three-group structure (Read-only / Asks a person / Changed) still reads
+ * as the top level. **Neither sub-header renders unless at least one tool
+ * declares read-only**: with nothing to split, "Doesn't say, or says it
+ * makes changes · 41" over the whole group tells the reader nothing they
+ * can act on. That is the common case today — annotations only arrive on a
+ * server's next sync — so an unannotated server must look exactly as it did
+ * before this phase.
+ */
+function AsksPersonGroup({
+  tools,
+  canGovern,
+  onTest,
+  onToggleReadOnly,
+  onBulkMarkReadOnly,
+  pendingToolId,
+}: {
+  tools: Tool[];
+  canGovern: boolean;
+  onTest: (tool: Tool) => void;
+  onToggleReadOnly: (tool: Tool, readOnly: boolean) => void;
+  onBulkMarkReadOnly?: (tools: Tool[]) => void;
+  pendingToolId: string | undefined;
+}) {
+  if (tools.length === 0) return null;
+
+  const readOnlyDeclared = tools.filter(declaresReadOnly);
+  const rest = tools.filter((tool) => !declaresReadOnly(tool));
+
+  return (
+    <div>
+      <GroupHeader
+        label="Asks a person"
+        count={tools.length}
+        description="Before running one of these, the agent stops and asks — on chat and webhook runs only. Editor and API runs aren't gated. Every MCP tool starts here; mark one read-only once you've checked what it does."
+      />
+      {readOnlyDeclared.length > 0 && (
+        <>
+          <div className="flex items-center justify-between gap-3 border-b border-hairline px-4 py-1.5">
+            <span className="text-[11px] font-medium text-ink-3">{readOnlySubgroupLabel(readOnlyDeclared.length)}</span>
+            {canGovern && onBulkMarkReadOnly && (
+              <Button variant="ghost" size="sm" onClick={() => onBulkMarkReadOnly(readOnlyDeclared)}>
+                {markReadOnlyLabel(readOnlyDeclared.length)}
+              </Button>
+            )}
+          </div>
+          {readOnlyDeclared.map((tool) => (
+            <ToolRow
+              key={tool.id}
+              tool={tool}
+              canGovern={canGovern}
+              onTest={onTest}
+              onToggleReadOnly={onToggleReadOnly}
+              pending={pendingToolId === tool.id}
+            />
+          ))}
+        </>
+      )}
+      {rest.length > 0 && (
+        <>
+          {readOnlyDeclared.length > 0 && (
+            <div className="border-b border-hairline px-4 py-1.5">
+              <span className="text-[11px] font-medium text-ink-3">{otherSubgroupLabel(rest.length)}</span>
+            </div>
+          )}
+          {rest.map((tool) => (
+            <ToolRow
+              key={tool.id}
+              tool={tool}
+              canGovern={canGovern}
+              onTest={onTest}
+              onToggleReadOnly={onToggleReadOnly}
+              pending={pendingToolId === tool.id}
+            />
+          ))}
+        </>
+      )}
     </div>
   );
 }
@@ -169,6 +273,11 @@ export interface McpServerToolsSectionProps {
   /** Bumped by the hero's pending-review Notice ("Review") to isolate and
    *  scroll to the "Changed — paused" group — see `CHANGED_GROUP_ANCHOR`. */
   focusChangedSignal?: number;
+  /** The "Asks a person" group's "Says it only reads data" sub-header's
+   *  bulk action — called with that sub-group's own (already
+   *  search/filter-scoped) tools. The section only ever reports the
+   *  candidates; the page owns the dialog and the writes. */
+  onBulkMarkReadOnly?: (tools: Tool[]) => void;
 }
 
 export function McpServerToolsSection({
@@ -181,6 +290,7 @@ export function McpServerToolsSection({
   onToggleReadOnly,
   pendingToolId,
   focusChangedSignal,
+  onBulkMarkReadOnly,
 }: McpServerToolsSectionProps) {
   const [search, setSearch] = useState('');
   const [risk, setRisk] = useState<RiskFilter>('all');
@@ -296,14 +406,12 @@ export function McpServerToolsSection({
               onToggleReadOnly={onToggleReadOnly}
               pendingToolId={pendingToolId}
             />
-            <ToolGroup
-              label="Asks a person"
-              count={asksTools.length}
-              description="Before running one of these, the agent stops and asks — on chat and webhook runs only. Editor and API runs aren't gated. Every MCP tool starts here; mark one read-only once you've checked what it does."
+            <AsksPersonGroup
               tools={asksTools}
               canGovern={canGovern}
               onTest={onTest}
               onToggleReadOnly={onToggleReadOnly}
+              onBulkMarkReadOnly={onBulkMarkReadOnly}
               pendingToolId={pendingToolId}
             />
             <ToolGroup

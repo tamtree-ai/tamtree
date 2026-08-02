@@ -106,6 +106,7 @@ const tool = (overrides: Partial<Tool> = {}): Tool => ({
   input_schema: {},
   egress_allowlist: [],
   spec: { id: '01980000-0000-7000-8000-000000000001', kind: 'mcp_external', side_effecting: false },
+  annotations: {},
   ...overrides,
 });
 

@@ -27,6 +27,7 @@ const tool = (over: Partial<Tool> = {}): Tool =>
     flow_id: null,
     input_schema: {},
     egress_allowlist: [],
+    annotations: {},
     ...over,
   }) as Tool;
 

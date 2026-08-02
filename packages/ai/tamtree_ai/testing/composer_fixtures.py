@@ -346,7 +346,7 @@ OP_SEQUENCES: list[tuple[str, str, list[tuple[str, dict[str, Any]]]]] = [
                 "add_node",
                 {
                     "node_type": "tamtree-nodes.slack",
-                    "params": {"text": "{{ $json.n }} orders"},
+                    "params": {"text": "{{ $json['n'] }} orders"},
                     "after_node_id": "code_1",
                 },
             ),

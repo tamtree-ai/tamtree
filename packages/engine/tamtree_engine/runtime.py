@@ -23,6 +23,7 @@ from tamtree_engine.stores import (
     EventPublisher,
     FlowProvider,
     GuardrailGateway,
+    Indexer,
     Ingestor,
     KbStore,
     KbSyncScanner,
@@ -128,3 +129,11 @@ class RuntimeContext:
     # goldens), where both raise rather than pretending the base was empty — I4:
     # the kernel must still boot with zero extensions wired.
     retriever: Retriever | None = None
+    # P9.1 (D-K11): the write half, behind `ctx.indexing()` — the
+    # `knowledge_upsert` node's only route into a knowledge base. Injected by
+    # server boot as an adapter over `KnowledgeIndexService`, which shares the
+    # chunk→embed→store tail with the built-in ingest, so a document a pipeline
+    # wrote is indistinguishable from one an upload produced. None on a worker
+    # booted without one, where the node raises rather than reporting a
+    # successful upsert that stored nothing (I4).
+    indexer: Indexer | None = None

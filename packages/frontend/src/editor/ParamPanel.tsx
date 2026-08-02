@@ -24,6 +24,7 @@ import {
   SelectValue,
 } from '../components/ui/select';
 import { FilterBuilder, type FilterMap } from '../components/knowledge/FilterBuilder';
+import { listKnowledgeBases } from '../lib/knowledge';
 import { Slider } from '../components/ui/slider';
 import { Switch } from '../components/ui/switch';
 import { cn } from '../lib/utils';
@@ -279,6 +280,44 @@ function AssetPickerRow({
         </Link>
       </p>
     </div>
+  );
+}
+
+/** P9.1: "Indexes into: <knowledge base>" above the upsert node's fields.
+ *
+ *  Resolved from the same list the `kb_id` dropdown is fed by, so the two can
+ *  never disagree, and rendered as a link because the next question after
+ *  "which one?" is always "what is in it?".
+ *
+ *  Three states, all of them said plainly rather than left blank: no knowledge
+ *  base chosen, one chosen that the list does not contain (deleted, or an
+ *  expression this panel cannot resolve), and the ordinary case. A silent gap
+ *  would read as "still loading" for as long as the author kept looking. */
+function IndexTargetNotice({ kbId }: { kbId: string | null }) {
+  const bases = useQuery({ queryKey: ['knowledge-bases'], queryFn: listKnowledgeBases });
+  const name = bases.data?.items.find((kb) => kb.id === kbId)?.name;
+
+  return (
+    <p className="rounded-[8px] bg-surface-2 px-3 py-2 text-[12px] text-ink-2">
+      {!kbId ? (
+        'Choose a knowledge base — it decides how the text is split and which embedding model is used.'
+      ) : name ? (
+        <>
+          Indexes into{' '}
+          <Link
+            to={`/knowledge/${kbId}`}
+            className="font-semibold text-brand hover:underline"
+          >
+            {name}
+          </Link>
+          .
+        </>
+      ) : bases.isPending ? (
+        'Indexes into the knowledge base below.'
+      ) : (
+        'This knowledge base is no longer in your workspace — choose another one.'
+      )}
+    </p>
   );
 }
 
@@ -1127,6 +1166,11 @@ export function ParamPanel({
   // by it; widening this to the next node that means the same thing is one
   // membership test.
   const isKnowledgeSearch = manifest.name === 'tamtree.knowledge_search';
+  // P9.1: the upsert node names where it writes, in words, above its fields.
+  // An id in a dropdown is not an answer to "which knowledge base is this
+  // filling?", and indexing into the wrong one is expensive to notice and
+  // expensive to undo.
+  const isKnowledgeUpsert = manifest.name === 'tamtree.knowledge_upsert';
   const visible = manifest.params
     .filter((field) => isFieldVisible(field, values, manifest.params))
     .filter((field) => !(hasModelTier && field.name === 'model_tier'));
@@ -1183,6 +1227,9 @@ export function ParamPanel({
           />
         ))}
         {slots.length > 0 && visible.length > 0 && <hr className="border-hairline" />}
+        {isKnowledgeUpsert && (
+          <IndexTargetNotice kbId={typeof values.kb_id === 'string' ? values.kb_id : null} />
+        )}
         {visible.length === 0 && slots.length === 0 ? (
           <p className="text-[13px] text-ink-3">This step has nothing to configure.</p>
         ) : (

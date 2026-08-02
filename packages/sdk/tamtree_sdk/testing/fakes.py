@@ -13,6 +13,7 @@ from tamtree_sdk.assets import AssetInfo, AssetSource, detect_kind
 from tamtree_sdk.events import RunEvent
 from tamtree_sdk.extensions import SourceDocument
 from tamtree_sdk.http_client import SafeHttpClient
+from tamtree_sdk.indexing import IndexedItem, IndexItem, IndexResult
 from tamtree_sdk.items import BinaryRef, Item
 from tamtree_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk
 from tamtree_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
@@ -281,6 +282,100 @@ class FakeRetriever:
         )
 
 
+class FakeIndexer:
+    """In-memory `Indexer` (§17.5, P9.1) for exercising the knowledge write nodes.
+
+    Keeps one bucket of chunk texts per (workspace, kb, doc_key) and *replaces*
+    it on every upsert, which is the one behaviour the node genuinely depends
+    on: `doc_key` idempotency is what makes a re-run of an unchanged pipeline
+    leave the knowledge base as it was, and a fake that appended would let a
+    node ship the bug it exists to prevent.
+
+    Deliberately faithful in three more places and nowhere else. An unknown
+    (workspace, kb) raises `LookupError`, mirroring the service's not-found for
+    a foreign `kb_id`. Items carrying `is_chunk` are stored as they stand while
+    plain text is "chunked" by paragraph — enough to tell the two paths apart
+    without importing the real chunker. And every call is recorded on `.calls`,
+    so a test can assert what the node *asked for*. Everything else — embedding,
+    the drift guard, prep, the ledger — belongs to the service and is tested
+    against a real database, not mimicked here.
+    """
+
+    def __init__(self, *, knowledge_bases: Sequence[tuple[str, str]] | None = None) -> None:
+        #: (workspace, kb) pairs this indexer will accept. Explicit rather than
+        #: create-on-write, so a test that mistypes a kb_id sees the same
+        #: `LookupError` a deleted knowledge base produces.
+        self.knowledge_bases = {tuple(pair) for pair in (knowledge_bases or [])}
+        #: (workspace, kb, doc_key) -> the chunk texts currently stored.
+        self.documents: dict[tuple[str, str, str], list[str]] = {}
+        self.calls: list[dict[str, Any]] = []
+
+    def seed(self, workspace_id: str, kb_id: str) -> None:
+        self.knowledge_bases.add((workspace_id, kb_id))
+
+    def chunks(self, workspace_id: str, kb_id: str, doc_key: str) -> list[str]:
+        return list(self.documents.get((workspace_id, kb_id, doc_key), []))
+
+    async def upsert(
+        self,
+        workspace_id: str,
+        kb_id: str,
+        items: list[IndexItem],
+        *,
+        run_id: str = "",
+        workflow_id: str = "",
+        node_id: str = "",
+    ) -> IndexResult:
+        self.calls.append(
+            {
+                "workspace_id": workspace_id,
+                "kb_id": kb_id,
+                "items": list(items),
+                "run_id": run_id,
+                "workflow_id": workflow_id,
+                "node_id": node_id,
+            }
+        )
+        if (workspace_id, kb_id) not in self.knowledge_bases:
+            raise LookupError(f"knowledge base {kb_id!r} not found")
+
+        # Grouped by key in first-appearance order, exactly as the service does:
+        # two items sharing a key are one document, so the second must extend
+        # the first rather than replace what it just wrote.
+        grouped: dict[str, list[IndexItem]] = {}
+        keys: list[str] = []
+        for item in items:
+            key = item.doc_key or hashlib.sha256(item.text.encode()).hexdigest()[:32]
+            if key not in grouped:
+                grouped[key] = []
+                keys.append(key)
+            grouped[key].append(item)
+
+        stored: dict[str, int] = {}
+        for key in keys:
+            texts: list[str] = []
+            for item in grouped[key]:
+                if item.is_chunk:
+                    texts.append(item.text)
+                else:
+                    texts.extend(part for part in item.text.split("\n\n") if part.strip())
+            self.documents[(workspace_id, kb_id, key)] = texts
+            stored[key] = len(texts)
+
+        results = [
+            IndexedItem(
+                doc_key=key,
+                document_id=f"{kb_id}-{key}",
+                chunk_count=stored[key],
+            )
+            for key in (
+                item.doc_key or hashlib.sha256(item.text.encode()).hexdigest()[:32]
+                for item in items
+            )
+        ]
+        return IndexResult(documents=len(keys), chunks=sum(stored.values()), items=results)
+
+
 class FakeExecutionContext:
     """In-memory `ExecutionContext` (§17.3) for exercising nodes in tests."""
 
@@ -301,6 +396,7 @@ class FakeExecutionContext:
         egress_block_private: bool = False,
         egress_allowlist: list[str] | None = None,
         retriever: "FakeRetriever | None" = None,
+        indexer: "FakeIndexer | None" = None,
         variables: dict[str, Any] | None = None,
         chunks: dict[str, list[dict[str, Any]]] | None = None,
         detectors: dict[str, dict[str, Any]] | None = None,
@@ -340,6 +436,9 @@ class FakeExecutionContext:
         # the way an unconfigured worker does rather than quietly returning
         # nothing — a node test that forgot to seed a corpus should say so.
         self._retriever = retriever
+        # P9.1: the same posture on the write side, for the same reason — an
+        # upsert that silently indexed nothing is the failure worth surfacing.
+        self._indexer = indexer
 
     def input_items(self, port: str = "main") -> list[Item]:
         return list(self._inputs.get(port, []))
@@ -348,6 +447,11 @@ class FakeExecutionContext:
         if self._retriever is None:
             raise RuntimeError("knowledge is not available in this runtime")
         return self._retriever
+
+    def indexing(self) -> "FakeIndexer":
+        if self._indexer is None:
+            raise RuntimeError("indexing is not available in this runtime")
+        return self._indexer
 
     def param(self, name: str, item: Item | None = None) -> Any:
         return self._params.get(name)

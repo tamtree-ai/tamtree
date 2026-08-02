@@ -112,6 +112,7 @@ from tamtree_engine.stores import (
     DeclarativeNodeGate,
     FlowProvider,
     GuardrailGateway,
+    Indexer,
     ModelResolver,
     ObjectStore,
     Retriever,
@@ -959,6 +960,10 @@ class PipelineActivities:
             # needs no per-run binding. None on a worker booted without one, and
             # the node then fails loudly (I4).
             retriever=self._ctx.retriever,
+            # P9.1: the write half, behind `ctx.indexing()`. Passed straight
+            # through for the same reason the retriever is — it scopes every
+            # call by workspace itself, so there is nothing to bind per run.
+            indexer=self._ctx.indexer,
             egress_block_private=self._ctx.settings.egress_block_private,
             # §6.7 `$vars`: the snapshot the workflow sent with this dispatch.
             variables=inp.variables,
@@ -2144,6 +2149,7 @@ class _NodeExecutionContext:
         credential_provider: CredentialProvider | None = None,
         assets: AssetStore | None = None,
         retriever: Retriever | None = None,
+        indexer: Indexer | None = None,
         egress_block_private: bool = False,
         egress_allowlist: list[str] | None = None,
         variables: dict[str, Any] | None = None,
@@ -2174,6 +2180,7 @@ class _NodeExecutionContext:
         self._credential_provider = credential_provider
         self._assets = assets
         self._retriever = retriever
+        self._indexer = indexer
         self._egress_block_private = egress_block_private
         self._egress_allowlist = list(egress_allowlist or [])
         self._http: SafeHttpClient | None = None
@@ -2286,6 +2293,18 @@ class _NodeExecutionContext:
                 " (no retriever is configured on this worker)"
             )
         return self._retriever
+
+    def indexing(self) -> Indexer:
+        """§17.5 knowledge-indexing seam (P9.1). Absent on a worker booted
+        without one, and raising for the mirror of `knowledge()`'s reason: an
+        upsert that quietly indexed nothing reports success, and the knowledge
+        base looks empty for reasons nobody can trace back to this step."""
+        if self._indexer is None:
+            raise RuntimeError(
+                "indexing is not available in this runtime"
+                " (no indexer is configured on this worker)"
+            )
+        return self._indexer
 
     async def emit_event(self, event: "RunEvent") -> None:
         """Live fan-out (P4.2): token deltas and node events reach the §6.10

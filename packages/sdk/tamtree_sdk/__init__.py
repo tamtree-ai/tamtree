@@ -96,6 +96,7 @@ from tamtree_sdk.hooks import (
 from tamtree_sdk.host import HostServices, ObjectStoreHandle, UsageEntry
 from tamtree_sdk.http_client import SafeHttpClient
 from tamtree_sdk.ids import uuid7
+from tamtree_sdk.indexing import IndexedItem, Indexer, IndexItem, IndexResult
 from tamtree_sdk.items import BinaryRef, Item
 from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec, RecordMapping
 from tamtree_sdk.licensing import ManifestWarning, looks_like_spdx
@@ -244,6 +245,10 @@ __all__ = [
     "HttpResponseSpec",
     "HumanMessageEvent",
     "IdempotencyStore",
+    "IndexItem",
+    "IndexResult",
+    "IndexedItem",
+    "Indexer",
     "IngestContext",
     "Item",
     "JudgeScore",

@@ -710,3 +710,44 @@ describe('knowledge search inspector (P2.2)', () => {
     expect(screen.queryByText('Add filter')).toBeNull();
   });
 });
+
+describe('knowledge upsert inspector (P9.1)', () => {
+  const KB_FIELD: ParamField = {
+    name: 'kb_id',
+    label: 'Knowledge base',
+    type: 'options',
+    required: true,
+    load_options_method: 'listKnowledgeBases',
+  };
+  const UPSERT = { name: 'tamtree.knowledge_upsert' as const };
+
+  it('names the knowledge base it writes into, and links to it', async () => {
+    // An id in a dropdown is not an answer to "which knowledge base is this
+    // filling?", and indexing into the wrong one is expensive to undo.
+    panel([KB_FIELD], { kb_id: 'kb-1' }, [], {
+      ...UPSERT,
+      knowledgeBases: [{ id: 'kb-1', name: 'Support docs' }],
+    });
+    const link = await screen.findByRole('link', { name: 'Support docs' });
+    expect(link).toHaveAttribute('href', '/knowledge/kb-1');
+  });
+
+  it('asks for a knowledge base when none is chosen, rather than showing nothing', () => {
+    panel([KB_FIELD], {}, [], { ...UPSERT, knowledgeBases: [] });
+    expect(screen.getByText(/choose a knowledge base/i)).toBeInTheDocument();
+  });
+
+  it('says so when the chosen knowledge base is gone', async () => {
+    // A silent gap would read as "still loading" for as long as anyone looked.
+    panel([KB_FIELD], { kb_id: 'kb-deleted' }, [], { ...UPSERT, knowledgeBases: [] });
+    expect(await screen.findByText(/no longer in your workspace/i)).toBeInTheDocument();
+  });
+
+  it('is absent on every other node', () => {
+    panel([KB_FIELD], { kb_id: 'kb-1' }, [], {
+      name: 'tamtree.knowledge_search',
+      knowledgeBases: [{ id: 'kb-1', name: 'Support docs' }],
+    });
+    expect(screen.queryByText(/indexes into/i)).toBeNull();
+  });
+});

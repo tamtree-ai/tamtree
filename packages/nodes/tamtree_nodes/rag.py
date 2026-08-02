@@ -1,27 +1,41 @@
-"""P2.1 (D-K10) `tamtree.knowledge_search` — retrieval as a pipeline step.
+"""P2.1 (D-K10) / P9.1 (D-K11) — knowledge as pipeline steps, both directions.
 
-Until this node existed, a knowledge base was reachable only by an *agent*
-calling the `knowledge.search` tool. That made RAG an agent feature rather than a
-platform one: a plain pipeline that wanted to look something up had no way to,
-and neither did a workflow that wanted retrieval without a model in the loop at
-all (route by what the KB says, enrich an item, check whether a document exists).
+Until these nodes existed, a knowledge base was reachable only by an *agent*
+calling the `knowledge.search` tool, and fillable only by the built-in ingest.
+That made RAG an agent feature rather than a platform one: a plain pipeline that
+wanted to look something up had no way to, and neither did a workflow that wanted
+retrieval without a model in the loop at all (route by what the KB says, enrich
+an item, check whether a document exists) — nor one that wanted to put the result
+of its own scraping and transforming *into* a knowledge base.
 
-Lives in `rag.py` rather than `knowledge.py` because that module is already taken
-by the ingest side — `parse_document`, `chunk_text` and the upload/url sources.
-Reading is a different concern from writing, and one file doing both would be the
-larger of the two mistakes.
+Lives in `rag.py` rather than `knowledge.py` because that module is the ingest
+side's — `parse_document`, `chunk_text` and the upload/url sources, which are the
+machinery of fetching documents. What is here is the *canvas-facing* surface of a
+knowledge base: three steps an author drags out of a palette. P2.1 drew the line
+as read-versus-write and P9.1 moves it, because the sharper distinction turned
+out to be who calls the code, not which direction the bytes flow.
 
-The node reaches retrieval only through `ctx.knowledge()` (§17.5), so it holds no
-database handle and cannot widen its own access: the service scopes every query
-by workspace, which is why a stale or foreign `kb_id` surfaces as a clean node
-error rather than another tenant's chunks (BC3).
+The nodes reach the knowledge stack only through `ctx.knowledge()` and
+`ctx.indexing()` (§17.5), so they hold no database handle and cannot widen their
+own access: the services scope every call by workspace, which is why a stale or
+foreign `kb_id` surfaces as a clean node error rather than another tenant's
+chunks (BC3).
+
+**These three are the complete vector surface of the canvas** (D-K17):
+`knowledge_search` reads, `knowledge_upsert` writes, `knowledge_chunk` shapes
+what gets written. Every one of them binds to a `kb_id`, and the knowledge base
+supplies both the embedding model and the store — so a workflow cannot pair one
+with the other itself, even deliberately, and what a pipeline indexes can never
+disagree with what a search reads about the vector space. A raw tier (an embed
+node, `vectorstore_upsert`/`vectorstore_query`) was specced and cut before it was
+built; do not re-add it.
 """
 
 from typing import Any, ClassVar
 
-from tamtree_sdk import ExecutionContext, Item, NodeManifest
+from tamtree_sdk import ExecutionContext, IndexItem, Item, NodeConfigurationError, NodeManifest
 
-__all__ = ["KnowledgeSearchNode"]
+__all__ = ["KnowledgeChunkNode", "KnowledgeSearchNode", "KnowledgeUpsertNode"]
 
 MIN_K = 1
 MAX_K = 50
@@ -201,10 +215,16 @@ class KnowledgeSearchNode:
             kb_id = str(ctx.param("kb_id", item) or "").strip()
             query = str(ctx.param("query", item) or "").strip()
             if not kb_id:
-                raise ValueError("Choose a knowledge base to search.")
+                # Configuration, not data: no number of retries fixes a step
+                # nobody pointed at a knowledge base, and a retryable failure
+                # would bury the message under a max-attempts error.
+                raise NodeConfigurationError("Choose a knowledge base to search.")
             if not query:
                 # Distinguished from a missing KB because the fix differs: this
                 # one is almost always an expression that resolved to nothing.
+                # Deliberately *not* a configuration error — an expression can
+                # resolve empty for one item and fine for the next, so this is
+                # data-dependent and the retry is worth having.
                 raise ValueError(
                     "The question is empty — check the expression resolves on this item."
                 )
@@ -226,7 +246,9 @@ class KnowledgeSearchNode:
                 # The service raises this for a KB outside the workspace as well
                 # as one that does not exist, and deliberately does not
                 # distinguish them (BC3) — so neither does this message.
-                raise ValueError(
+                # Configuration: a deleted knowledge base is not coming back
+                # mid-run, so retrying only delays the failure.
+                raise NodeConfigurationError(
                     f"Knowledge base {kb_id!r} was not found in this workspace."
                     " It may have been deleted."
                 ) from error
@@ -384,3 +406,344 @@ def _as_filters(value: object) -> dict[str, Any] | None:
     if isinstance(value, dict) and value:
         return {str(key): item for key, item in value.items()}
     return None
+
+
+# ---------------------------------------------------------------------------
+# P9.1 (D-K11) — the write half.
+
+
+#: `replace_document` is the only mode that ships. `append` was specced and is
+#: deliberately absent rather than hidden: a mode that adds chunks to a document
+#: instead of replacing them makes a re-run non-idempotent, which is the one
+#: property `doc_key` exists to give. It can be added when something needs it.
+UPSERT_MODE_REPLACE = "replace_document"
+
+
+def _upsert_manifest() -> NodeManifest:
+    return NodeManifest.model_validate(
+        {
+            "name": "tamtree.knowledge_upsert",
+            "display_name": "Index into knowledge",
+            "description": (
+                "Add or update documents in your knowledge base, so agents and"
+                " searches can find them."
+            ),
+            "category": "Core",
+            "kind": "action",
+            "inputs": [{"name": "main"}],
+            "outputs": [{"name": "main"}],
+            "params": [
+                {
+                    "name": "kb_id",
+                    "label": "Knowledge base",
+                    "type": "options",
+                    "required": True,
+                    # The same first-party lookup the search node uses (G9's
+                    # `LOAD_OPTIONS_METHODS`), so the two nodes offer one list.
+                    "load_options_method": "listKnowledgeBases",
+                    "description": (
+                        "Where to index. The knowledge base decides how the text is"
+                        " split and which embedding model is used."
+                    ),
+                },
+                {
+                    "name": "text",
+                    "label": "Text",
+                    "type": "string",
+                    "required": True,
+                    "default": "{{ $json['text'] }}",
+                    "description": "What to index. Usually an expression over the input item.",
+                },
+                {
+                    "name": "doc_key",
+                    "label": "Document key",
+                    "type": "string",
+                    "default": "",
+                    "description": (
+                        "A stable id for this document — re-running with the same key"
+                        " replaces it instead of adding a copy. Leave empty and the text"
+                        " itself is the key."
+                    ),
+                },
+                {
+                    "name": "metadata",
+                    "label": "Metadata",
+                    "type": "json",
+                    "default": None,
+                    "description": (
+                        "Extra attributes stored with every piece, so searches can filter"
+                        " on them. A `title` here names the document."
+                    ),
+                },
+                {
+                    "name": "mode",
+                    "label": "When the document already exists",
+                    "type": "options",
+                    "default": UPSERT_MODE_REPLACE,
+                    "options": [
+                        {"value": UPSERT_MODE_REPLACE, "label": "Replace it"},
+                    ],
+                    "description": "Re-indexing a key replaces what was stored under it.",
+                },
+            ],
+        }
+    )
+
+
+class KnowledgeUpsertNode:
+    """Indexes its input items into one knowledge base.
+
+    All the items in one step, in a single call, rather than one call per item
+    the way the search node works — because indexing *is* a batch operation: ten
+    items sharing a `doc_key` are one document, and ten separate calls would make
+    each of them replace the last. Grouping is the service's, so the node stays
+    the same shape whether an author feeds it one item or a thousand.
+    """
+
+    name: ClassVar[str] = "tamtree.knowledge_upsert"
+    manifest: ClassVar[NodeManifest] = _upsert_manifest()
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        indexer = ctx.indexing()
+        items = ctx.input_items()
+        if not items:
+            # Nothing to index is not an error — an upstream filter that matched
+            # nothing on this run is a normal Tuesday, and failing here would
+            # turn an empty result into a red run every time.
+            return {"main": []}
+
+        kb_id = ""
+        payload: list[IndexItem] = []
+        # The items that produced them, so the outcome can be attached back to
+        # the item it came from without re-resolving every expression a second
+        # time — an expression is not guaranteed to be cheap or pure.
+        sources: list[Item] = []
+        for item in items:
+            item_kb = str(ctx.param("kb_id", item) or "").strip()
+            if not item_kb:
+                raise NodeConfigurationError("Choose a knowledge base to index into.")
+            if kb_id and item_kb != kb_id:
+                # One step, one knowledge base. An expression that resolves to a
+                # different KB per item would need per-KB batching, per-KB config
+                # and a per-KB drift guard — and an author who wants that has two
+                # steps available. Refusing beats indexing the first KB silently.
+                raise NodeConfigurationError(
+                    "This step indexes into one knowledge base, but the expression"
+                    f" resolved to more than one ({kb_id!r} and {item_kb!r})."
+                    " Split it into one step per knowledge base."
+                )
+            kb_id = item_kb
+            text = str(ctx.param("text", item) or "")
+            if not text.strip():
+                # Data-dependent, not configuration: an expression can resolve
+                # empty for one item and fine for the next, which is exactly the
+                # line `NodeConfigurationError` draws. Skipped rather than fatal
+                # — a blank row in a spreadsheet must not fail the run.
+                continue
+            payload.append(
+                IndexItem(
+                    text=text,
+                    metadata=_as_metadata(ctx.param("metadata", item)),
+                    doc_key=str(ctx.param("doc_key", item) or "").strip(),
+                    # Set by `knowledge_chunk` upstream, on the item itself
+                    # rather than as a node param: whether text is pre-split is
+                    # a property of the item, and an author who mixes chunked and
+                    # unchunked items in one stream should get both handled.
+                    is_chunk=bool(item.json_.get("is_chunk")),
+                )
+            )
+            sources.append(item)
+
+        if not payload:
+            return {"main": []}
+
+        try:
+            result = await indexer.upsert(
+                ctx.workspace_id,
+                kb_id,
+                payload,
+                run_id=ctx.run_id,
+                # Provenance the KB reads back as "fed by workflow" (P9.3). The
+                # engine's `node_id` is this step, which is what makes a
+                # document traceable to the step that wrote it and not merely to
+                # the run.
+                node_id=ctx.node_id,
+            )
+        except LookupError as error:
+            raise NodeConfigurationError(
+                f"Knowledge base {kb_id!r} was not found in this workspace."
+                " It may have been deleted."
+            ) from error
+
+        # One output item per indexed item, carrying the input through: a step
+        # that swallowed its input would break every downstream expression an
+        # author had already written against it.
+        return {
+            "main": [
+                Item.model_validate(
+                    {
+                        "json": {
+                            **item.json_,
+                            "kb_id": kb_id,
+                            "document_id": outcome.document_id,
+                            "doc_key": outcome.doc_key,
+                            "chunk_count": outcome.chunk_count,
+                            # Emitted only when true, so an ordinary run produces
+                            # exactly the item shape it always has and a Filter
+                            # can select on it when it is there.
+                            **({"skipped": True} if outcome.skipped else {}),
+                        },
+                        "binary": item.binary,
+                    }
+                )
+                for item, outcome in zip(sources, result.items, strict=True)
+            ]
+        }
+
+
+def _chunk_manifest() -> NodeManifest:
+    return NodeManifest.model_validate(
+        {
+            "name": "tamtree.knowledge_chunk",
+            "display_name": "Split text",
+            "description": (
+                "Break text into pieces the size a knowledge base indexes, one item each."
+            ),
+            "category": "Core",
+            "kind": "action",
+            "inputs": [{"name": "main"}],
+            "outputs": [{"name": "main"}],
+            "params": [
+                {
+                    "name": "text",
+                    "label": "Text",
+                    "type": "string",
+                    "required": True,
+                    "default": "{{ $json['text'] }}",
+                    "description": "What to split. Usually an expression over the input item.",
+                },
+                {
+                    "name": "strategy",
+                    "label": "How to split",
+                    "type": "options",
+                    # Explicit rather than inherited: this node has no `kb_id`,
+                    # so there is no knowledge base to take a default from, and
+                    # an author who reaches for it has already decided they want
+                    # to control the split themselves.
+                    "default": "fixed",
+                    "options": [
+                        {"value": "fixed", "label": "Even pieces (by sentence)"},
+                        {"value": "heading", "label": "By heading"},
+                        {"value": "whole", "label": "Keep as one piece"},
+                    ],
+                },
+                {
+                    "name": "target_tokens",
+                    "label": "Piece size",
+                    "type": "number",
+                    "default": 800,
+                    "description": "Roughly how much text each piece should hold.",
+                },
+                {
+                    "name": "overlap_pct",
+                    "label": "Overlap",
+                    "type": "number",
+                    "default": 15,
+                    "description": (
+                        "How much of each piece repeats the end of the one before, so an"
+                        " answer split across a boundary still reads whole."
+                    ),
+                },
+            ],
+        }
+    )
+
+
+class KnowledgeChunkNode:
+    """Splits text into one item per piece, ready for `knowledge_upsert`.
+
+    A pure function of P3.1's `chunk_document` — no `ctx.indexing()`, no KB, no
+    database — which is why it is worth having as its own step: an author who
+    wants to inspect, filter or enrich the pieces before they are indexed can put
+    a step between the two, and one who does not can skip this node entirely and
+    let the upsert split the text with the knowledge base's own settings.
+
+    Output items carry `is_chunk: true`, which is what tells the upsert not to
+    split them again. That flag rides on the item rather than on a node setting
+    so a stream of already-split and not-yet-split items still does the right
+    thing for each.
+    """
+
+    name: ClassVar[str] = "tamtree.knowledge_chunk"
+    manifest: ClassVar[NodeManifest] = _chunk_manifest()
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        from tamtree_nodes.chunking import Block, chunk_document
+
+        results: list[Item] = []
+        for item in ctx.input_items():
+            text = str(ctx.param("text", item) or "")
+            if not text.strip():
+                continue
+            pieces = chunk_document(
+                [Block(text=text)],
+                strategy=str(ctx.param("strategy", item) or "fixed"),
+                target_tokens=_as_positive(ctx.param("target_tokens", item), 800),
+                overlap_pct=_as_positive(ctx.param("overlap_pct", item), 15),
+            )
+            for ordinal, piece in enumerate(pieces):
+                results.append(
+                    Item.model_validate(
+                        {
+                            "json": {
+                                **item.json_,
+                                "text": piece.text,
+                                # The chunker's own metadata (`headings_path`)
+                                # merged over the item's, so a heading split
+                                # carries where each piece came from.
+                                "metadata": {
+                                    **_as_metadata(item.json_.get("metadata")),
+                                    **piece.metadata,
+                                },
+                                "ord": ordinal,
+                                "is_chunk": True,
+                            },
+                            "binary": item.binary,
+                        }
+                    )
+                )
+        return {"main": results}
+
+
+def _as_metadata(value: object) -> dict[str, Any]:
+    """A `json` param or item field as a metadata mapping.
+
+    Empty rather than fatal for anything unparseable, matching how the search
+    node treats a broken filter: metadata is what a chunk is *described* by, so
+    losing it costs filterability on one document, while failing the run costs
+    the document itself.
+    """
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return {}
+        import json
+
+        try:
+            value = json.loads(text)
+        except ValueError:
+            return {}
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
+
+
+def _as_positive(value: object, fallback: int) -> int:
+    """A number param as a positive int, falling back rather than failing — the
+    same posture the search node's `_as_k` takes, and for the same reason: a
+    cleared number box reads as 0, and refusing to run teaches nobody anything."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return fallback
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return fallback
+    return parsed if parsed > 0 else fallback

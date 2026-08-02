@@ -21,11 +21,21 @@ from tamtree_sdk.extensions import SourceDocument
 from tamtree_sdk.host import HostServices
 from tamtree_sdk.http_client import SafeHttpClient
 from tamtree_sdk.ids import uuid7
-from tamtree_sdk.vectorstore import Chunk, VectorStoreAdapter
+from tamtree_sdk.vectorstore import VectorStoreAdapter
 
 from tamtree_server.declarative_extensions import (
     declarative_source_specs,
     resolve_knowledge_source,
+)
+
+# P9.1: the embed→store tail is shared with the workflow write path rather than
+# written twice. `EmbeddingDriftError` is re-exported here because this is where
+# it has always been imported from — moving the definition without the name
+# would have been a rename dressed up as a refactor.
+from tamtree_server.knowledge_indexing import (
+    ChunkWriter,
+    EmbeddingDriftError,
+    resolve_redactor,
 )
 from tamtree_server.vector_store_connections import resolve_kb_adapter
 
@@ -56,8 +66,9 @@ STAGE_PARSING = "parsing"
 #: frontend's label for it (`INGEST_STAGE_LABEL`) was written when the stage
 #: was planned, so only this constant and its `report_stage` call were missing.
 STAGE_PREPARING = "preparing"
-STAGE_EMBEDDING = "embedding"
-STAGE_INDEXING = "indexing"
+#: The last two — `embedding` and `indexing` — are `knowledge_indexing`'s
+#: (P9.1): the shared tail is what reaches them, so it is what reports them, and
+#: two definitions of one stage name is how the UI's copy stops matching.
 # The fallback kind for a child whose emitter named none — which, post-I1, means
 # a *fetched* child: its bytes are already stored, so nothing needs to route it.
 # Deliberately served by no registered source, so it cannot be re-ingested; a
@@ -209,71 +220,25 @@ def _as_dict(value: Any) -> dict[str, Any]:
     return {}
 
 
-class EmbeddingDriftError(RuntimeError):
-    """The KB's vectors were produced by a different model than this ingest
-    would use (P3.4).
-
-    Its own type because the message reaches the document's `error` verbatim and
-    the fix is a specific user action — re-index the knowledge base — rather
-    than anything a retry could achieve.
-    """
-
-
-def _guard_embedding_drift(plan: IngestPlan, profile: dict[str, Any]) -> None:
-    """Refuse an ingest that would mix two embedding spaces in one KB.
-
-    `embed_dim` alone has never been enough. A width change is caught anyway —
-    the adapter's width filter drops the old rows — but that is the *harmless*
-    case, loud and self-correcting. The dangerous one is two models of the same
-    width: their vectors live in unrelated spaces, so retrieval keeps working,
-    keeps returning results, and the results are noise. Nothing surfaces it
-    because nothing errors.
-
-    Silent when the KB has recorded nothing yet (a new KB, or one last ingested
-    before P3.4), so an existing knowledge base is unguarded until its next
-    successful ingest and guarded from then on — without inventing a fact about
-    vectors nobody can re-derive.
-    """
-    if not plan.embed_model:
-        return
-    resolved = f"{profile.get('provider', '')}/{profile.get('model', '')}"
-    if resolved == plan.embed_model:
-        return
-    raise EmbeddingDriftError(
-        f"Embedding model changed (was {plan.embed_model}, now {resolved})."
-        " Re-index this knowledge base to switch models."
-    )
-
-
 #: How long a prep script may run. The Code node's own default; a prep step is
 #: a text transform, not a job, and a script that needs longer is a pipeline
 #: (P9.1) rather than an ingest setting.
 _PREP_CODE_TIMEOUT_S = 30
 
 
-def _detector_redactor(detector: Any, workspace_id: str) -> Any:
-    """Adapt a `GuardrailDetector` to a plain `str -> str` redaction call.
+def _ingest_stage_reporter(ctx: "_IngestContext") -> Any:
+    """The shared tail's progress channel, wired to this document's row.
 
-    The detector's own contract is `check(text, ctx) -> DetectorVerdict`, which
-    is the shape the middleware wants and an awkward one to call from a walk.
-    This keeps that shape as the single implementation and gives the ingest the
-    one thing it needs — the redacted text — rather than duplicating the regexes
-    here, which D-K16 forbids in as many words.
-
-    A verdict that is not a redaction returns the text unchanged: `allow` means
-    the detector found nothing, and any other action belongs to the runtime
-    guardrail tier, which is a different decision from "clean this before we
-    store it".
+    The writer knows only that it moved from embedding to indexing; *where* that
+    gets recorded is the ingest pipeline's business, because a workflow write has
+    no document row being watched by a polling UI. Best-effort all the way down —
+    `report_stage` never raises (D-K6).
     """
-    from tamtree_sdk.extensions import GuardrailContext
 
-    async def redact_one(text: str) -> str:
-        verdict = await detector.check(
-            text, GuardrailContext(workspace_id=workspace_id, direction="in")
-        )
-        return str(verdict.redacted_text or text)
+    async def report(stage: str) -> None:
+        await ctx.report_stage(stage)
 
-    return redact_one
+    return report
 
 
 def _declared_field_map(source: object) -> "FieldMap | None":
@@ -672,6 +637,10 @@ class ServerIngestor:
         # posture travels here so the declarative tier gets no private-range
         # exception the code tier would have to be granted explicitly (§17.3).
         self._block_private = block_private
+        # P9.1: the embed→store tail, shared with the workflow write path. What
+        # a pipeline indexes and what an upload indexes go through the same
+        # code, which is why a KB cannot end up holding two kinds of chunk.
+        self._writer = ChunkWriter(engine=engine, registry=registry, models=models)
 
     async def _adapter(self, workspace_id: str, kb_id: str) -> VectorStoreAdapter:
         """Resolve the KB's configured vector store (§17.5, D-K12). Raises
@@ -732,7 +701,6 @@ class ServerIngestor:
             )
 
     async def ingest(self, plan: IngestPlan) -> IngestResult:
-        from tamtree_ai.embeddings import embed_texts
         from tamtree_nodes.chunking import (
             Block,
             ChunkPiece,
@@ -990,45 +958,22 @@ class ServerIngestor:
             await self._record_warning(plan, warnings)
             return IngestResult(chunk_count=0, embed_dim=0)
 
-        profile = await self._models.resolve_profile(plan.workspace_id, plan.embed_profile or None)
-        if profile is None:
-            raise RuntimeError(f"embedding profile {plan.embed_profile!r} not found")
-        # P3.4: resolve, then check, then embed. Checking before the embedding
-        # call is the point — a drifted KB must not pay for vectors it is about
-        # to refuse to store.
-        _guard_embedding_drift(plan, profile)
-        # P5.1: pass the registry so a registered in-process provider (D-G7) is
-        # actually reachable — until this, the code tier for embeddings existed
-        # only in `packages/ai`'s own tests, and a provider the dropdown offered
-        # could not have run.
-        await ctx.report_stage(STAGE_EMBEDDING)
-        batch = await embed_texts(
-            profile, [piece.text for piece in pieces], registry=self._registry
+        # P9.1: resolve → drift guard → embed → replace → stamp → ledger, all
+        # behind `ChunkWriter` and shared with the `knowledge_upsert` node. The
+        # stage reports stay here because they are this pipeline's vocabulary —
+        # a workflow write has no document row to narrate progress on.
+        stored = await self._writer.write(
+            adapter=adapter,
+            workspace_id=plan.workspace_id,
+            kb_id=plan.kb_id,
+            document_id=plan.document_id,
+            pieces=pieces,
+            doc_metadata=doc_metadata,
+            embed_profile=plan.embed_profile,
+            embed_model=plan.embed_model,
+            ledger_node_id=f"kb-ingest:{plan.document_id}",
+            report_stage=_ingest_stage_reporter(ctx),
         )
-
-        await ctx.report_stage(STAGE_INDEXING)
-        await adapter.ensure_collection(plan.workspace_id, plan.kb_id, batch.dim)
-        await adapter.delete(plan.workspace_id, plan.kb_id, document_id=plan.document_id)
-        chunks = [
-            Chunk(
-                id=str(uuid7()),
-                document_id=plan.document_id,
-                ord=ordinal,
-                text=piece.text,
-                embedding=vector,
-                # Document facts first, so a per-piece key of the same name wins
-                # — `page` and `headings_path` describe *this* piece and are the
-                # more specific claim.
-                metadata={**doc_metadata, **piece.metadata},
-            )
-            for ordinal, (piece, vector) in enumerate(zip(pieces, batch.vectors, strict=True))
-        ]
-        await adapter.upsert(plan.workspace_id, plan.kb_id, chunks)
-        # Provenance is recorded only once the vectors are actually stored: a
-        # KB that claims a model whose vectors never landed would arm the guard
-        # against the next perfectly good ingest.
-        await self._record_embedding(plan, batch)
-        await self._ledger_embedding(plan, batch)
         if title and title != plan.title:
             await self._record_title(plan, title)
         # Last, and only on the path where chunks actually landed: recording a
@@ -1036,33 +981,13 @@ class ServerIngestor:
         # sync skip a document whose vectors were never stored.
         await self._record_sync_state(plan, content_hash, fingerprint)
         await self._record_warning(plan, warnings)
-        return IngestResult(chunk_count=len(chunks), embed_dim=batch.dim)
+        return IngestResult(chunk_count=stored.chunk_count, embed_dim=stored.embed_dim)
 
     def _redactor(self, prep: "PrepConfig", workspace_id: str) -> "Redactor | None":
         """The redaction callable for this ingest, or `None` when it is off.
-
-        The `pii` detector comes from the **registry**, not an import:
-        `tamtree-server` does not depend on `tamtree-guardrails`, and the
-        registry is the one path core resolves an extension family through —
-        the same choice `policies_api.preview_policy` makes and documents.
-
-        A deployment with no detector installed and `redact` switched on is a
-        hard failure, deliberately. The alternative is indexing the secrets the
-        user just asked to have removed and reporting success, which is the one
-        outcome nobody would accept if they could see it.
-        """
-        from tamtree_nodes.prep import Redactor
-
-        if not prep.redact:
-            return None
-        detector = self._registry.guardrails().get("pii")
-        if detector is None:
-            raise RuntimeError(
-                "this knowledge base asks for sensitive data to be redacted, but no PII "
-                "detector is installed on this deployment — install the guardrails pack "
-                "or turn redaction off"
-            )
-        return Redactor(redact_one=_detector_redactor(detector, workspace_id))
+        Shared with the workflow write path since P9.1 — see `resolve_redactor`
+        for why the detector comes off the registry rather than an import."""
+        return resolve_redactor(self._registry, prep, workspace_id)
 
     async def _record_redaction_event(self, plan: IngestPlan, redactor: "Redactor") -> None:
         """One **unattributed** `guardrail_events` row per redacting ingest (D-K16).
@@ -1402,102 +1327,22 @@ class ServerIngestor:
                 },
             )
 
-    async def _record_embedding(self, plan: IngestPlan, batch: Any) -> None:
-        """Stamp the KB with what its vectors were produced by (P3.4).
-
-        `embed_dim` was already written by `ensure_collection`; this adds the
-        model, and writes both together so they cannot disagree. Guarded by
-        `embed_model = ''` so it is the *first* successful ingest that
-        establishes the pair — a later one re-stating the same values is a
-        no-op, and a later one stating different values never gets here because
-        `_guard_embedding_drift` refused it.
-
-        Not best-effort, unlike the title and the stage: this is the value the
-        drift guard reads, and a KB whose provenance silently failed to record
-        is a KB the guard cannot protect.
-        """
-        model = f"{batch.provider}/{batch.model}"
-        async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"),
-                {"ws": plan.workspace_id},
-            )
-            await conn.execute(
-                text(
-                    "UPDATE knowledge_bases SET embed_model = :model, embed_dim = :dim,"
-                    " updated_at = now()"
-                    " WHERE id = :kb AND workspace_id = :ws AND embed_model = ''"
-                ),
-                {"model": model, "dim": batch.dim, "kb": plan.kb_id, "ws": plan.workspace_id},
-            )
-
     async def _ledger_embedding(self, plan: IngestPlan, batch: Any) -> None:
         """One `usage_ledger` row per document ingest (P3.4).
 
-        Embedding tokens have been computed and discarded since P6.1, which made
-        ingestion the one model-calling path in the product that cost money and
-        reported nothing. `run_id` is NULL — ingestion has no pipeline run, which
-        is what migration 0071 relaxes the column for — and `node_id` is
+        `run_id` is NULL — ingestion has no pipeline run, which is what
+        migration 0071 relaxes the column for — and `node_id` is
         `kb-ingest:{document_id}`, unique per document, which is what makes the
         writers' `IS NOT DISTINCT FROM` dedupe guard hold across the ingest
         activity's three retries.
 
-        Best-effort: the chunks are already stored and searchable by the time
-        this runs, so losing a ledger row costs accounting accuracy, while
-        raising here would cost the user a document they can see was indexed.
-        The same bargain `host_services.ledger` already strikes.
+        Delegated to `ChunkWriter` since P9.1, and kept as a method because the
+        ledger's shape is what a caller reasons about here: an attributed
+        `kb-upsert:` row and an unattributed `kb-ingest:` one are the same
+        machinery differing in one argument.
         """
-        if not batch.tokens:
-            return
-        try:
-            cost = await self._embedding_cost(batch)
-            async with self._engine.begin() as conn:
-                await conn.execute(
-                    text("SELECT set_config('app.workspace_id', :ws, true)"),
-                    {"ws": plan.workspace_id},
-                )
-                await conn.execute(
-                    text(
-                        "INSERT INTO usage_ledger (workspace_id, run_id, node_id,"
-                        " provider, model, tokens_in, tokens_out, cost_usd)"
-                        " SELECT :ws, NULL, :node_id, :provider, :model, :tokens, 0, :cost"
-                        " WHERE NOT EXISTS (SELECT 1 FROM usage_ledger"
-                        " WHERE run_id IS NULL AND node_id = :node_id"
-                        " AND workspace_id = :ws)"
-                    ),
-                    {
-                        "ws": plan.workspace_id,
-                        "node_id": f"kb-ingest:{plan.document_id}",
-                        "provider": batch.provider,
-                        "model": batch.model,
-                        # Embedding is input-only: there are no output tokens to
-                        # bill, and writing 0 says that rather than leaving a
-                        # reader to wonder whether they went unrecorded.
-                        "tokens": batch.tokens,
-                        "cost": cost,
-                    },
-                )
-        except Exception:
-            logger.warning(
-                "could not ledger embedding spend for document %s", plan.document_id, exc_info=True
-            )
-
-    async def _embedding_cost(self, batch: Any) -> Decimal:
-        """Priced through the same `step_cost_usd` every other ledger row uses,
-        so ingest spend is comparable with run spend rather than merely present.
-        An unpriced model ledgers zero cost with its token count intact — the
-        tokens are the fact, the price is a lookup that may legitimately be
-        missing for a local or self-hosted embedder."""
-        from tamtree_ai.pricing import step_cost_usd
-
-        rates = await self._models.resolve_pricing(batch.provider, batch.model)
-        if rates is None:
-            return Decimal(0)
-        return step_cost_usd(
-            batch.tokens,
-            0,
-            input_per_1k=rates["input_per_1k"],
-            output_per_1k=rates["output_per_1k"],
+        await self._writer.ledger_embedding(
+            plan.workspace_id, batch, node_id=f"kb-ingest:{plan.document_id}", run_id=None
         )
 
     async def _record_title(self, plan: IngestPlan, title: str) -> None:

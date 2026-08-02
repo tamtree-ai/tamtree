@@ -161,6 +161,8 @@ def test_every_utility_node_declares_a_valid_manifest() -> None:
         "tamtree.http_request",
         "tamtree.media",
         "tamtree.knowledge_search",
+        "tamtree.knowledge_upsert",
+        "tamtree.knowledge_chunk",
         "tamtree.slack_post_message",
         "tamtree.github_create_issue",
         "tamtree.telegram_send_message",

@@ -25,7 +25,12 @@ from tamtree_sdk.testing.contracts import (
     VectorStoreAdapterContract,
     WorkspaceResolverContract,
 )
-from tamtree_sdk.testing.fakes import FakeExecutionContext, FakeIngestContext, FakeRetriever
+from tamtree_sdk.testing.fakes import (
+    FakeExecutionContext,
+    FakeIndexer,
+    FakeIngestContext,
+    FakeRetriever,
+)
 from tamtree_sdk.testing.node_test_kit import Cassette, FakeContext, NodeTestKit, RecordingTransport
 
 __all__ = [
@@ -39,6 +44,7 @@ __all__ = [
     "EvalJudgeContract",
     "FakeContext",
     "FakeExecutionContext",
+    "FakeIndexer",
     "FakeIngestContext",
     "FakeRetriever",
     "GuardrailDetectorContract",

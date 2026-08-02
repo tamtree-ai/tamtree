@@ -14,6 +14,7 @@ from tamtree_engine.assets import InMemoryAssetStore
 from tamtree_engine.models import RunInput, RunOutput
 from tamtree_engine.runtime import EngineSettings, RuntimeContext
 from tamtree_engine.stores import (
+    Indexer,
     InMemoryFlowProvider,
     InMemoryObjectStore,
     Retriever,
@@ -43,6 +44,7 @@ async def run_flow_locally(
     registry: PluginRegistry | None = None,
     run_id: str | None = None,
     retriever: Retriever | None = None,
+    indexer: Indexer | None = None,
 ) -> LocalRunResult:
     """Execute `definition` once and collect every node's output doc.
 
@@ -53,6 +55,10 @@ async def run_flow_locally(
     default fake would answer every question with silence. Left unset, the node
     raises — which is the honest outcome, and the caller (a test, or a CLI run
     against a seeded fake) supplies one when it means to search.
+
+    `indexer` binds `ctx.indexing()` for a flow containing a `knowledge_upsert`
+    node (P9.1), on exactly the same terms and for a sharper version of the same
+    reason: a default fake would accept every document and store it nowhere.
     """
     if registry is None:
         registry = PluginRegistry()
@@ -74,6 +80,7 @@ async def run_flow_locally(
         flows=InMemoryFlowProvider({(LOCAL_FLOW_ID, 1): definition}),
         asset_store=asset_store,
         retriever=retriever,
+        indexer=indexer,
     )
     task_queue = f"tq-local-{run_id}"
     async with create_worker(client, ctx, task_queue):

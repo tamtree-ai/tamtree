@@ -208,4 +208,20 @@ from typing import Final
 # hand-rolled context double needs the method added. Synchronous and non-raising
 # by contract, so it is callable mid-walk without an await point. `^1.x` pins
 # load unchanged.
-CONTRACTS_VERSION: Final = "1.19.0"
+# 1.20.0 (knowledge-rag P9.1): additive — the write half of knowledge.
+# `ExecutionContext.indexing()` returns an `Indexer`, with `IndexItem` /
+# `IndexedItem` / `IndexResult` as its plain-data payloads. Same consumer side
+# as 1.13.0's `run_tool` and 1.15.0's `knowledge_search`: `ExecutionContext` is
+# what the platform hands *to* a node, so plugins call this rather than
+# implement it, and both in-tree implementers (the engine's node context and
+# `FakeExecutionContext`) have it. A plugin that hand-rolled its own context
+# double instead of using `FakeExecutionContext` needs the method to satisfy
+# `isinstance` — the fifth entry to say so, and the reason the SDK ships a fake.
+# Unreachable unless the worker was booted with an indexer, so a zero-extension
+# kernel is unaffected (I4).
+# **What the seam deliberately does not offer is the point** (D-K17): it is
+# scoped to a knowledge base and has no raw counterpart — no embed step, no
+# vector-store address — so a workflow cannot pair a model with a store of its
+# own choosing, and what a pipeline writes and a search reads can never disagree
+# about the vector space. `^1.x` pins load unchanged.
+CONTRACTS_VERSION: Final = "1.20.0"

@@ -1,14 +1,15 @@
-"""P2.1 — the `knowledge_search` node runs end to end through the engine.
+"""P2.1 / P9.1 — the knowledge nodes run end to end through the engine.
 
-The node unit tests (`packages/nodes/tests/test_rag.py`) prove its parameter
-handling against a fake context. This proves the *seam*: that `RuntimeContext`
-carries a retriever, that `run_node` binds it onto the node context, and that
-`ctx.knowledge()` therefore resolves inside a real workflow — the three joints
-where a seam like this actually breaks, none of which a unit test touches.
+The node unit tests (`packages/nodes/tests/test_rag.py`) prove their parameter
+handling against a fake context. This proves the *seams*: that `RuntimeContext`
+carries a retriever and an indexer, that `run_node` binds both onto the node
+context, and that `ctx.knowledge()` / `ctx.indexing()` therefore resolve inside a
+real workflow — the joints where a seam like this actually breaks, none of which
+a unit test touches.
 
 A downstream Code node consumes the chunks, because "retrieval reaches the next
 step" is the claim P2 is making and a node whose output nothing reads has not
-demonstrated it.
+demonstrated it. The write side chains chunk → upsert for the same reason.
 """
 
 from collections.abc import AsyncIterator
@@ -16,7 +17,7 @@ from collections.abc import AsyncIterator
 import pytest
 from tamtree_engine.local import LOCAL_WORKSPACE_ID, run_flow_locally
 from tamtree_sdk import FlowDefinition, PluginRegistry
-from tamtree_sdk.testing.fakes import FakeRetriever
+from tamtree_sdk.testing.fakes import FakeIndexer, FakeRetriever
 from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
@@ -159,3 +160,86 @@ async def test_run_fails_clearly_when_no_retriever_is_bound(client: Client) -> N
         chain.append(str(error))
         error = error.__cause__
     assert any("knowledge is not available" in message for message in chain), chain
+
+
+# ---------------------------------------------------------------------------
+# P9.1 — the write seam.
+
+
+def _index_definition(text: str) -> FlowDefinition:
+    """chunk → upsert, which is the pairing P9.4's templates are built on: the
+    split node shapes the pieces and the upsert node stores them, and the
+    `is_chunk` flag is what carries the decision between the two."""
+    return FlowDefinition.model_validate(
+        {
+            "flow_type": "pipeline",
+            "nodes": [
+                {"id": "start", "type": "tamtree.manual_trigger", "position": (0.0, 0.0)},
+                {
+                    "id": "split",
+                    "type": "tamtree.knowledge_chunk",
+                    "position": (0.0, 0.0),
+                    "params": {"text": text, "strategy": "fixed", "target_tokens": 10},
+                },
+                {
+                    "id": "index",
+                    "type": "tamtree.knowledge_upsert",
+                    "position": (0.0, 0.0),
+                    "params": {"kb_id": KB, "text": "{{ $json['text'] }}", "doc_key": "handbook"},
+                },
+            ],
+            "connections": [
+                {"from_node": "start", "to_node": "split"},
+                {"from_node": "split", "to_node": "index"},
+            ],
+            "nodes_in_order": ["start", "split", "index"],
+        }
+    )
+
+
+async def test_local_run_chunks_then_indexes(client: Client) -> None:
+    indexer = FakeIndexer()
+    indexer.seed(LOCAL_WORKSPACE_ID, KB)
+    body = ". ".join(f"Sentence number {i}" for i in range(40)) + "."
+
+    result = await run_flow_locally(
+        client, _index_definition(body), registry=_registry(), indexer=indexer
+    )
+
+    assert result.output.status == "succeeded"
+    pieces = result.node_outputs["split"]["main"]
+    assert len(pieces) > 1
+    assert all(piece["json"]["is_chunk"] is True for piece in pieces)
+
+    # Every piece reached the indexer in one call, pre-split, under one key.
+    assert len(indexer.calls) == 1
+    sent = indexer.calls[0]["items"]
+    assert len(sent) == len(pieces)
+    assert all(item.is_chunk for item in sent)
+    # The seam carried the workspace and the run through, not a hardcoded id.
+    assert indexer.calls[0]["workspace_id"] == LOCAL_WORKSPACE_ID
+    assert indexer.calls[0]["run_id"]
+    assert indexer.calls[0]["node_id"] == "index"
+
+    # And the upsert's own output names where each item landed, so a later step
+    # can act on the document rather than only on the text it sent.
+    indexed = result.node_outputs["index"]["main"]
+    assert len(indexed) == len(pieces)
+    assert {item["json"]["doc_key"] for item in indexed} == {"handbook"}
+    assert all(item["json"]["document_id"] for item in indexed)
+
+
+async def test_run_fails_clearly_when_no_indexer_is_bound(client: Client) -> None:
+    """The mirror of the retriever's rule: a worker booted without indexing must
+    fail the step rather than report a successful upsert that stored nothing."""
+    from temporalio.client import WorkflowFailureError
+
+    with pytest.raises(WorkflowFailureError) as failure:
+        await run_flow_locally(client, _index_definition("Body."), registry=_registry())
+
+    chain: list[str] = []
+    error: BaseException | None = failure.value
+    while error is not None:
+        chain.append(str(error))
+        error = error.__cause__
+    assert any("indexing is not available" in message for message in chain), chain

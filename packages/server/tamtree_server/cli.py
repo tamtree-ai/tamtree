@@ -210,6 +210,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
 
     partitions = PgPartitionMaintainer(db_engine)
     from tamtree_server.kb_sync import PgKbSyncScanner
+    from tamtree_server.knowledge_indexing import EngineIndexer, KnowledgeIndexService
     from tamtree_server.knowledge_ingest import PostgresKbStore, ServerIngestor
     from tamtree_server.knowledge_retrieval import EngineRetriever, KnowledgeRetrievalService
     from tamtree_server.tool_runtime_wiring import build_tool_runtime
@@ -339,6 +340,15 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         # answer — which is the point of extracting it in P1.2.
         retriever=EngineRetriever(
             KnowledgeRetrievalService(engine=db_engine, registry=registry, models=models)
+        ),
+        # P9.1 (D-K11): the write half, behind `ctx.indexing()`. Shares
+        # `ChunkWriter` with the `ingestor` above, so a document a pipeline
+        # indexes and one an upload indexes are the same kind of document — same
+        # chunks, same vectors, same drift guard. It is also the *only* vector
+        # write a workflow can reach (D-K17): there is no seam here for naming a
+        # model or a store.
+        indexer=EngineIndexer(
+            KnowledgeIndexService(engine=db_engine, registry=registry, models=models)
         ),
     )
 

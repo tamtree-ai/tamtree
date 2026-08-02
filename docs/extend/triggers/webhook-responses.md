@@ -118,10 +118,10 @@ so a few things are enforced no matter what a flow asks for:
 - **The run fails after the Respond step ran.** The caller still gets the reply
   the flow authored. The step ran; the flow decided; a later failure does not
   retract that. The run itself is recorded as failed and shows up in
-  [Executions](observability.md) like any other.
+  [Executions](../observability.md) like any other.
 
 ## See also
 
-- [Triggers](triggers.md) — registering the path, ingress filters, health.
-- [Shaping data between steps](shaping-data.md) — building the body you want to
+- [Triggers](index.md) — registering the path, ingress filters, health.
+- [Shaping data between steps](../../shaping-data.md) — building the body you want to
   return.

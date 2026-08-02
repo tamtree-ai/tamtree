@@ -62,7 +62,7 @@ Authorization: Bearer ttk_<workspace>_<secret>
 
 Mint a key in the studio (**Settings → API keys**) or via `POST /api/keys`. Keys
 carry scopes; calling a flow-as-tool needs the `run:flow` scope. See the
-[API reference](api-reference.md).
+[API reference](api.md).
 
 !!! note
     Each call runs the flow as a normal run — it goes through the same
@@ -74,4 +74,4 @@ carry scopes; calling a flow-as-tool needs the `run:flow` scope. See the
 sample tool, a pytest skeleton, and a debugger launch config. This is the
 supported path for custom tools on a hosted instance, because the server is your
 process rather than code loaded into a shared one; see
-[Cloud extensibility](cloud-extensibility.md).
+[Cloud extensibility](../cloud-extensibility.md).

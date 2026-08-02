@@ -624,6 +624,90 @@
   
   
     <li class="md-nav__item">
+      <a href="../extend/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../extend/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../extend/client-sdks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Client SDKs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../extend/cli/" class="md-nav__link">
         
   
@@ -680,35 +764,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../api-reference/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    API reference
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../authoring-nodes/" class="md-nav__link">
+      <a href="../extend/authoring-nodes/" class="md-nav__link">
         
   
   
@@ -736,7 +792,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../mcp/" class="md-nav__link">
+      <a href="../extend/mcp/" class="md-nav__link">
         
   
   
@@ -763,15 +819,64 @@
   
   
   
-    <li class="md-nav__item">
-      <a href="../triggers/" class="md-nav__link">
+    
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
         
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_8" id="__nav_3_8_label" tabindex="0">
+            
   
   
   <span class="md-ellipsis">
     
   
     Triggers
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Triggers
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../extend/triggers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
   
 
     
@@ -792,7 +897,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../polling-triggers/" class="md-nav__link">
+      <a href="../extend/triggers/polling/" class="md-nav__link">
         
   
   
@@ -820,7 +925,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../webhook-responses/" class="md-nav__link">
+      <a href="../extend/triggers/webhook-responses/" class="md-nav__link">
         
   
   
@@ -841,6 +946,14 @@
 
               
             
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
               
                 
   
@@ -848,7 +961,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../approvals/" class="md-nav__link">
+      <a href="../extend/approvals/" class="md-nav__link">
         
   
   
@@ -876,7 +989,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../observability/" class="md-nav__link">
+      <a href="../extend/observability/" class="md-nav__link">
         
   
   
@@ -904,7 +1017,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../widgets/" class="md-nav__link">
+      <a href="../extend/widgets/" class="md-nav__link">
         
   
   
@@ -5880,7 +5993,7 @@ Case passes iff all assertions pass; suite score = pass-rate (per-case weights d
 <span class="c1">--   per-trigger `input_schema` (declared) + `last_sample` (observed) feeding the</span>
 <span class="c1">--   node-1 data pills; and an optional per-item ingress `filter` (§6.7 boolean,</span>
 <span class="c1">--   item-only scope, fail-open on error — SEC-E7, §7.1.E) on webhook + poll triggers.</span>
-<span class="c1">--   See docs/triggers.md and docs/polling-triggers.md.</span>
+<span class="c1">--   See docs/extend/triggers/index.md and docs/extend/triggers/polling.md.</span>
 <span class="n">conversations</span><span class="p">(</span><span class="n">id</span><span class="w"> </span><span class="cm">/*= LangGraph thread_id*/</span><span class="p">,</span><span class="w"> </span><span class="n">workspace_id</span><span class="p">,</span><span class="w"> </span><span class="n">flow_id</span><span class="p">,</span><span class="w"> </span><span class="n">end_user_id</span><span class="w"> </span><span class="k">NULL</span><span class="p">,</span>
 <span class="w">              </span><span class="n">current_workflow_id</span><span class="w"> </span><span class="nb">text</span><span class="w"> </span><span class="k">NULL</span><span class="p">,</span><span class="w"> </span><span class="n">title</span><span class="p">,</span><span class="w"> </span><span class="n">last_active_at</span><span class="p">)</span>
 <span class="n">runs</span><span class="p">(</span><span class="n">id</span><span class="p">,</span><span class="w"> </span><span class="n">workspace_id</span><span class="p">,</span><span class="w"> </span><span class="n">flow_id</span><span class="p">,</span><span class="w"> </span><span class="n">flow_version</span><span class="w"> </span><span class="nb">int</span><span class="w"> </span><span class="cm">/*0 = draft test run*/</span><span class="p">,</span><span class="w"> </span><span class="n">conversation_id</span><span class="w"> </span><span class="k">NULL</span><span class="p">,</span>

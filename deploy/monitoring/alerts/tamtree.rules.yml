@@ -50,7 +50,7 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "More than 10% of span-export batches are failing"
-          runbook: "docs/observability.md — check OTEL_EXPORTER_OTLP_ENDPOINT and the backend."
+          runbook: "docs/extend/observability.md — check OTEL_EXPORTER_OTLP_ENDPOINT and the backend."
 
       # REMOVED, deliberately: TamtreePartitionRunwayShort.
       #

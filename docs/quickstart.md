@@ -39,9 +39,9 @@ workspace.
 - **Start from a template** — the templates catalog installs a working flow plus
   the agents, skills and model profiles it needs, as drafts you can edit.
 - **Take the tour by hand** — [Agents](agents.md) for crews,
-  [Triggers](triggers.md) for what starts a run, [Shaping data between
+  [Triggers](extend/triggers/index.md) for what starts a run, [Shaping data between
   steps](shaping-data.md) for the expression language, and [Stopping to ask a
-  person](approvals.md) for approvals.
+  person](extend/approvals.md) for approvals.
 - **Drive it from your terminal** — `tamtree login http://localhost:8000` and
   then the [CLI](extend/cli.md).
 

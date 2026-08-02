@@ -11,28 +11,28 @@
       
       
       
-        <link rel="prev" href="../triggers/">
+        <link rel="prev" href="../polling/">
       
       
-        <link rel="next" href="../webhook-responses/">
+        <link rel="next" href="../../approvals/">
       
       
         
       
       
-      <link rel="icon" href="../assets/images/favicon.png">
+      <link rel="icon" href="../../../assets/images/favicon.png">
       <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
     
     
       
-        <title>Polling triggers - Tamtree</title>
+        <title>Answering a webhook caller - Tamtree</title>
       
     
     
-      <link rel="stylesheet" href="../assets/stylesheets/main.ec1eaa64.min.css">
+      <link rel="stylesheet" href="../../../assets/stylesheets/main.ec1eaa64.min.css">
       
         
-        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+        <link rel="stylesheet" href="../../../assets/stylesheets/palette.ab4e12ef.min.css">
       
       
 
@@ -51,7 +51,7 @@
       
     
     
-    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -76,7 +76,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#polling-triggers" class="md-skip">
+        <a href="#answering-a-webhook-caller" class="md-skip">
           Skip to content
         </a>
       
@@ -92,7 +92,7 @@
 
 <header class="md-header md-header--shadow" data-md-component="header">
   <nav class="md-header__inner md-grid" aria-label="Header">
-    <a href=".." title="Tamtree" class="md-header__button md-logo" aria-label="Tamtree" data-md-component="logo">
+    <a href="../../.." title="Tamtree" class="md-header__button md-logo" aria-label="Tamtree" data-md-component="logo">
       
   
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
@@ -112,7 +112,7 @@
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              Polling triggers
+              Answering a webhook caller
             
           </span>
         </div>
@@ -228,7 +228,7 @@
 
 <nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
   <label class="md-nav__title" for="__drawer">
-    <a href=".." title="Tamtree" class="md-nav__button md-logo" aria-label="Tamtree" data-md-component="logo">
+    <a href="../../.." title="Tamtree" class="md-nav__button md-logo" aria-label="Tamtree" data-md-component="logo">
       
   
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
@@ -310,7 +310,7 @@
   
   
     <li class="md-nav__item">
-      <a href=".." class="md-nav__link">
+      <a href="../../.." class="md-nav__link">
         
   
   
@@ -338,7 +338,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../quickstart/" class="md-nav__link">
+      <a href="../../../quickstart/" class="md-nav__link">
         
   
   
@@ -425,7 +425,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../two-loops/" class="md-nav__link">
+      <a href="../../../two-loops/" class="md-nav__link">
         
   
   
@@ -453,7 +453,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../agents/" class="md-nav__link">
+      <a href="../../../agents/" class="md-nav__link">
         
   
   
@@ -481,7 +481,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../composition/" class="md-nav__link">
+      <a href="../../../composition/" class="md-nav__link">
         
   
   
@@ -509,7 +509,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../shaping-data/" class="md-nav__link">
+      <a href="../../../shaping-data/" class="md-nav__link">
         
   
   
@@ -537,7 +537,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../composer/" class="md-nav__link">
+      <a href="../../../composer/" class="md-nav__link">
         
   
   
@@ -626,14 +626,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/cli/" class="md-nav__link">
+      <a href="../../" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    CLI reference
+    Overview
   
 
     
@@ -654,35 +654,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../extend/config-as-code/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Config as code
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../api-reference/" class="md-nav__link">
+      <a href="../../api/" class="md-nav__link">
         
   
   
@@ -710,7 +682,91 @@
   
   
     <li class="md-nav__item">
-      <a href="../authoring-nodes/" class="md-nav__link">
+      <a href="../../client-sdks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Client SDKs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../config-as-code/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Config as code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../authoring-nodes/" class="md-nav__link">
         
   
   
@@ -738,7 +794,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../mcp/" class="md-nav__link">
+      <a href="../../mcp/" class="md-nav__link">
         
   
   
@@ -763,17 +819,96 @@
                 
   
   
+    
   
   
-    <li class="md-nav__item">
-      <a href="../triggers/" class="md-nav__link">
+  
+    
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
         
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_8" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3_8" id="__nav_3_8_label" tabindex="0">
+            
   
   
   <span class="md-ellipsis">
     
   
     Triggers
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_8_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_3_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Triggers
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../polling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Polling triggers
   
 
     
@@ -810,7 +945,7 @@
   <span class="md-ellipsis">
     
   
-    Polling triggers
+    Answering a webhook caller
   
 
     
@@ -828,7 +963,7 @@
   <span class="md-ellipsis">
     
   
-    Polling triggers
+    Answering a webhook caller
   
 
     
@@ -854,10 +989,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#how-it-works" class="md-nav__link">
+  <a href="#why-the-default-is-not-enough" class="md-nav__link">
     <span class="md-ellipsis">
       
-        How it works
+        Why the default is not enough
       
     </span>
   </a>
@@ -865,10 +1000,66 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#configuration" class="md-nav__link">
+  <a href="#the-respond-to-webhook-step" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Configuration
+        The Respond to Webhook step
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The Respond to Webhook step">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#expressions-resolve-once-not-per-item" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Expressions resolve once, not per item
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#where-to-put-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where to put it
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Where to put it">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#two-respond-steps-in-one-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Two Respond steps in one run
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rules-the-platform-keeps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rules the platform keeps
       
     </span>
   </a>
@@ -876,10 +1067,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#first-activation-no-historical-backfill" class="md-nav__link">
+  <a href="#when-it-does-nothing" class="md-nav__link">
     <span class="md-ellipsis">
       
-        First activation — no historical backfill
+        When it does nothing
       
     </span>
   </a>
@@ -887,43 +1078,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#deduplication" class="md-nav__link">
+  <a href="#see-also" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Deduplication
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#per-item-mode-limits" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Per-item mode limits
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#when-a-check-fails" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        When a check fails
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#limits-and-safety" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Limits and safety
+        See also
       
     </span>
   </a>
@@ -939,29 +1097,9 @@
 
               
             
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../webhook-responses/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Answering a webhook caller
-  
-
-    
-  </span>
-  
-  
-
-      </a>
+          </ul>
+        </nav>
+      
     </li>
   
 
@@ -974,7 +1112,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../approvals/" class="md-nav__link">
+      <a href="../../approvals/" class="md-nav__link">
         
   
   
@@ -1002,7 +1140,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../observability/" class="md-nav__link">
+      <a href="../../observability/" class="md-nav__link">
         
   
   
@@ -1030,7 +1168,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../widgets/" class="md-nav__link">
+      <a href="../../widgets/" class="md-nav__link">
         
   
   
@@ -1117,7 +1255,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../building-a-package/" class="md-nav__link">
+      <a href="../../../building-a-package/" class="md-nav__link">
         
   
   
@@ -1145,7 +1283,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../building-a-plugin/" class="md-nav__link">
+      <a href="../../../building-a-plugin/" class="md-nav__link">
         
   
   
@@ -1173,7 +1311,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../plugin-developer-guide/" class="md-nav__link">
+      <a href="../../../plugin-developer-guide/" class="md-nav__link">
         
   
   
@@ -1201,7 +1339,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../plugins/" class="md-nav__link">
+      <a href="../../../plugins/" class="md-nav__link">
         
   
   
@@ -1229,7 +1367,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../cloud-extensibility/" class="md-nav__link">
+      <a href="../../../cloud-extensibility/" class="md-nav__link">
         
   
   
@@ -1316,7 +1454,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../contributing/" class="md-nav__link">
+      <a href="../../../contributing/" class="md-nav__link">
         
   
   
@@ -1344,7 +1482,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../architecture/" class="md-nav__link">
+      <a href="../../../architecture/" class="md-nav__link">
         
   
   
@@ -1431,7 +1569,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/node-types/" class="md-nav__link">
+      <a href="../../../reference/node-types/" class="md-nav__link">
         
   
   
@@ -1459,7 +1597,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/expression-scope/" class="md-nav__link">
+      <a href="../../../reference/expression-scope/" class="md-nav__link">
         
   
   
@@ -1487,7 +1625,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/run-events/" class="md-nav__link">
+      <a href="../../../reference/run-events/" class="md-nav__link">
         
   
   
@@ -1515,7 +1653,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/schemas/" class="md-nav__link">
+      <a href="../../../reference/schemas/" class="md-nav__link">
         
   
   
@@ -1543,7 +1681,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/env-vars/" class="md-nav__link">
+      <a href="../../../reference/env-vars/" class="md-nav__link">
         
   
   
@@ -1571,7 +1709,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/cli/" class="md-nav__link">
+      <a href="../../../reference/cli/" class="md-nav__link">
         
   
   
@@ -1658,7 +1796,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../self-hosting/" class="md-nav__link">
+      <a href="../../../self-hosting/" class="md-nav__link">
         
   
   
@@ -1686,7 +1824,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/single-server/" class="md-nav__link">
+      <a href="../../../ops/single-server/" class="md-nav__link">
         
   
   
@@ -1714,7 +1852,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/free-hosting/" class="md-nav__link">
+      <a href="../../../ops/free-hosting/" class="md-nav__link">
         
   
   
@@ -1742,7 +1880,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/kubernetes/" class="md-nav__link">
+      <a href="../../../ops/kubernetes/" class="md-nav__link">
         
   
   
@@ -1770,7 +1908,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/cloud-providers/" class="md-nav__link">
+      <a href="../../../ops/cloud-providers/" class="md-nav__link">
         
   
   
@@ -1798,7 +1936,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/terraform/" class="md-nav__link">
+      <a href="../../../ops/terraform/" class="md-nav__link">
         
   
   
@@ -1826,7 +1964,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/backup-restore/" class="md-nav__link">
+      <a href="../../../ops/backup-restore/" class="md-nav__link">
         
   
   
@@ -1854,7 +1992,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/monitoring/" class="md-nav__link">
+      <a href="../../../ops/monitoring/" class="md-nav__link">
         
   
   
@@ -1882,7 +2020,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/sizing/" class="md-nav__link">
+      <a href="../../../ops/sizing/" class="md-nav__link">
         
   
   
@@ -1910,7 +2048,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/costs/" class="md-nav__link">
+      <a href="../../../ops/costs/" class="md-nav__link">
         
   
   
@@ -1938,7 +2076,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/saas-reference/" class="md-nav__link">
+      <a href="../../../ops/saas-reference/" class="md-nav__link">
         
   
   
@@ -1966,7 +2104,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../ops/deployment-review/" class="md-nav__link">
+      <a href="../../../ops/deployment-review/" class="md-nav__link">
         
   
   
@@ -2021,10 +2159,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#how-it-works" class="md-nav__link">
+  <a href="#why-the-default-is-not-enough" class="md-nav__link">
     <span class="md-ellipsis">
       
-        How it works
+        Why the default is not enough
       
     </span>
   </a>
@@ -2032,10 +2170,66 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#configuration" class="md-nav__link">
+  <a href="#the-respond-to-webhook-step" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Configuration
+        The Respond to Webhook step
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The Respond to Webhook step">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#expressions-resolve-once-not-per-item" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Expressions resolve once, not per item
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#where-to-put-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where to put it
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Where to put it">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#two-respond-steps-in-one-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Two Respond steps in one run
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rules-the-platform-keeps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rules the platform keeps
       
     </span>
   </a>
@@ -2043,10 +2237,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#first-activation-no-historical-backfill" class="md-nav__link">
+  <a href="#when-it-does-nothing" class="md-nav__link">
     <span class="md-ellipsis">
       
-        First activation — no historical backfill
+        When it does nothing
       
     </span>
   </a>
@@ -2054,43 +2248,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#deduplication" class="md-nav__link">
+  <a href="#see-also" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Deduplication
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#per-item-mode-limits" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Per-item mode limits
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#when-a-check-fails" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        When a check fails
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#limits-and-safety" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Limits and safety
+        See also
       
     </span>
   </a>
@@ -2114,111 +2275,141 @@
 
 
 
-<h1 id="polling-triggers">Polling triggers<a class="headerlink" href="#polling-triggers" title="Permanent link">&para;</a></h1>
-<p>A <strong>Poll for new data</strong> trigger checks an HTTP endpoint on a schedule, works out
-which items are new since the last check, and starts one run for them. Use it to
-watch a feed, an API list endpoint, or any URL that returns JSON when the source
-can't call a webhook itself.</p>
-<p>This page covers what is specific to polling. For the trigger catalog, ingress
-filters, and the <em>Trigger activity</em> health panel, see <a href="../triggers/">Triggers</a>.</p>
-<h2 id="how-it-works">How it works<a class="headerlink" href="#how-it-works" title="Permanent link">&para;</a></h2>
-<ol>
-<li>On activation, the trigger registers a schedule that fires every
-   <em>How often to check</em> minutes.</li>
-<li>Each fire fetches the <em>Address to check</em>, selects the item list, and compares
-   it against what it has already seen.</li>
-<li>Genuinely new items start a run — either <strong>one run for all new items</strong>
-   (batch) or <strong>one run per item</strong> — with the items as the flow's trigger input.</li>
-</ol>
-<h2 id="configuration">Configuration<a class="headerlink" href="#configuration" title="Permanent link">&para;</a></h2>
+<h1 id="answering-a-webhook-caller">Answering a webhook caller<a class="headerlink" href="#answering-a-webhook-caller" title="Permanent link">&para;</a></h1>
+<p>A <strong>Webhook Trigger</strong> gives a flow a URL. What comes back out of that URL is a
+separate decision, and by default Tamtree makes it for you.</p>
+<p>The trigger's <strong>Respond</strong> field picks between two:</p>
 <table>
 <thead>
 <tr>
-<th>Field</th>
-<th>Meaning</th>
+<th>Respond</th>
+<th>The caller gets</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><strong>Address to check</strong></td>
-<td>The HTTP address fetched on each check.</td>
+<td><strong>Right away (poll for the result)</strong></td>
+<td><code>202</code> with a run id and a poll URL, immediately. The flow runs on its own time.</td>
 </tr>
 <tr>
-<td><strong>How often to check</strong></td>
-<td>Minutes between checks (subject to an instance minimum).</td>
-</tr>
-<tr>
-<td><strong>Where the items are</strong></td>
-<td>An expression selecting the list of items, e.g. <code>{{ $json['items'] }}</code>. Leave empty to treat the whole response as one item; a top-level list becomes its elements.</td>
-</tr>
-<tr>
-<td><strong>Unique field</strong></td>
-<td>The field on each item identifying "already seen" (default <code>id</code>). Items without it are keyed by a hash of their content.</td>
-</tr>
-<tr>
-<td><strong>Start a run</strong></td>
-<td><em>Once for all new items</em> (batch) or <em>Once per new item</em>.</td>
-</tr>
-<tr>
-<td><strong>Spread the check time</strong></td>
-<td>Run each check at a random moment up to N seconds after it is due (max 300). Worth setting on a popular interval.</td>
-</tr>
-<tr>
-<td><strong>Only start when</strong> (optional)</td>
-<td>A condition each item must meet to start a run, e.g. <code>{{ $json['status'] == 'open' }}</code>. See <a href="../triggers/#only-start-when-ingress-filters">ingress filters</a>.</td>
-</tr>
-<tr>
-<td><strong>Fields this trigger sends</strong> (optional)</td>
-<td>A JSON Schema describing the items, so later steps can offer their fields before the first check. Not enforced.</td>
-</tr>
-<tr>
-<td><strong>Credentials</strong> (optional)</td>
-<td>HTTP auth resolved from the credential store — API key, basic auth, or bearer token. Only credential <em>references</em> are stored on the trigger, never secrets.</td>
+<td><strong>When the flow finishes</strong></td>
+<td>Tamtree waits for the run, then answers <code>200</code> with the last step's output wrapped in <code>{"run_id", "status", "output"}</code>.</td>
 </tr>
 </tbody>
 </table>
-<div class="admonition note">
-<p class="admonition-title">Expression field access is subscript-only</p>
-<p>In <em>Where the items are</em>, reach a field with <code>{{ $json['items'] }}</code>, not
-<code>{{ $json.items }}</code>.</p>
-</div>
-<h2 id="first-activation-no-historical-backfill">First activation — no historical backfill<a class="headerlink" href="#first-activation-no-historical-backfill" title="Permanent link">&para;</a></h2>
-<p>The <strong>first</strong> successful check <em>baselines</em> the feed: it records everything
-currently there as already seen and starts <strong>nothing</strong>. Only items that appear
-<strong>after</strong> activation start runs. Activating a trigger over an endpoint that
-already lists thousands of rows will not start thousands of runs.</p>
-<h2 id="deduplication">Deduplication<a class="headerlink" href="#deduplication" title="Permanent link">&para;</a></h2>
-<p>The trigger remembers the newest <strong>5,000</strong> item keys. A feed that turns over
-faster than that window may re-run an item it had forgotten — size the <em>Unique
-field</em> and check interval accordingly. There is no cursor/high-water mark for
-generic polling; dedupe is by remembered keys.</p>
-<p>A single check that returns <strong>more than 5,000 items</strong> fails with an error
-recorded on the trigger: a response larger than the dedupe window cannot be
-tracked reliably, and processing it anyway would re-run forgotten items on
-every later check. Point <em>Where the items are</em> at a smaller (e.g. paginated
-or most-recent) listing instead.</p>
-<p>An item dropped by <em>Only start when</em> still counts as <strong>seen</strong>. It has been
-looked at and decided about, so it is not looked at again — otherwise every
-later check would re-examine every item the filter had ever rejected, for as
-long as they stayed in the feed. A consequence worth knowing: widening a filter
-does not reach back for items it previously rejected. Only items that arrive
-after the change are judged by the new condition.</p>
-<h2 id="per-item-mode-limits">Per-item mode limits<a class="headerlink" href="#per-item-mode-limits" title="Permanent link">&para;</a></h2>
-<p><em>Once per new item</em> starts at most <strong>25 runs per check</strong>; if a single check
-finds more, the overflow is folded into the 25th run so a burst never starts an
-unbounded number of runs.</p>
-<h2 id="when-a-check-fails">When a check fails<a class="headerlink" href="#when-a-check-fails" title="Permanent link">&para;</a></h2>
-<p>A failed check (unreachable address, bad credentials, oversized response) is
-retried a few times and then <strong>recorded on the trigger</strong> — it never blocks other
-triggers, other workspaces, or the studio. The next interval tries again. Error
-messages are sanitized and never echo the address or any secret.</p>
-<h2 id="limits-and-safety">Limits and safety<a class="headerlink" href="#limits-and-safety" title="Permanent link">&para;</a></h2>
+<p><em>Right away</em> is the right answer for most integrations — a delivery you accept
+and process. <em>When the flow finishes</em> is for the caller that is waiting for an
+answer: a form submission, a lookup, another system's synchronous call.</p>
+<p>That second mode is where <strong>Respond to Webhook</strong> comes in.</p>
+<h2 id="why-the-default-is-not-enough">Why the default is not enough<a class="headerlink" href="#why-the-default-is-not-enough" title="Permanent link">&para;</a></h2>
+<p>Without a Respond step, "when the flow finishes" answers with <strong>whichever step
+sorted last</strong>, inside Tamtree's own envelope. Three things follow, and all
+three hurt:</p>
 <ul>
-<li>Each workspace has a cap on how many polling triggers it may run and a minimum
-  check interval, so one busy trigger can't starve others.</li>
-<li>Responses over the configured size cap are rejected.</li>
-<li>Addresses are fetched through the same SSRF/egress policy as every other
-  outbound request.</li>
+<li>On a branching flow, "last" is decided by execution order, not by you.</li>
+<li>Every success is a <code>200</code>. A validation failure has to be smuggled into a
+  <code>200</code> body.</li>
+<li>The caller always gets Tamtree's envelope, never the JSON contract you meant
+  to publish.</li>
+</ul>
+<p>A webhook that cannot answer <code>404 {"error": "unknown order"}</code> is not an API.</p>
+<h2 id="the-respond-to-webhook-step">The Respond to Webhook step<a class="headerlink" href="#the-respond-to-webhook-step" title="Permanent link">&para;</a></h2>
+<p>Drop it anywhere in the flow. It names the whole reply:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Response body</strong></td>
+<td><em>The items reaching this step</em> (their <code>json</code> payloads, as a list), <em>JSON you write below</em>, <em>Text you write below</em>, or <em>Empty</em> — for a <code>204</code>.</td>
+</tr>
+<tr>
+<td><strong>Body</strong></td>
+<td>What to send, when you chose JSON or text. Expressions resolve here.</td>
+</tr>
+<tr>
+<td><strong>Status code</strong></td>
+<td>Any code from 100 to 599. Anything else falls back to <code>200</code>.</td>
+</tr>
+<tr>
+<td><strong>Headers</strong></td>
+<td>Extra response headers. <code>Content-Type</code> is set from the body kind unless you name it yourself.</td>
+</tr>
+</tbody>
+</table>
+<div class="highlight"><pre><span></span><code>Webhook Trigger → look the order up → If ─ found ──── → Respond 200 {order}
+                                         └ not found → Respond 404 {error}
+</code></pre></div>
+<p>The caller gets exactly that body, with exactly that status, and <strong>no envelope
+around it</strong>.</p>
+<h3 id="expressions-resolve-once-not-per-item">Expressions resolve once, not per item<a class="headerlink" href="#expressions-resolve-once-not-per-item" title="Permanent link">&para;</a></h3>
+<p><code>Body</code>, <code>Headers</code> and <code>Status code</code> resolve against the step's <strong>first</strong> input
+item. There is one HTTP response no matter how many items reach the step, and
+resolving per item would mean quietly discarding all but one answer.</p>
+<p>If you want every item in the reply, that is what <em>The items reaching this
+step</em> is for.</p>
+<h2 id="where-to-put-it">Where to put it<a class="headerlink" href="#where-to-put-it" title="Permanent link">&para;</a></h2>
+<p>Anywhere. Items pass through unchanged, so the step is not an ending — the run
+carries on after it:</p>
+<div class="highlight"><pre><span></span><code>Webhook Trigger → validate → Respond 202 → do the slow part → post to Slack
+</code></pre></div>
+<p>The caller is answered when the run finishes, and the answer is the one the
+Respond step decided rather than whatever Slack replied.</p>
+<p>Downstream steps can read what was sent: the reply travels on the first item as
+<code>_response</code>, so <code>{{ $json['_response']['status_code'] }}</code> works — the same
+underscore convention as <code>_approval</code> and <code>_check</code>.</p>
+<div class="admonition note">
+<p class="admonition-title">Answering <em>early</em> is not supported yet</p>
+<p>The Respond step decides <strong>what</strong> the caller gets, not <strong>when</strong>. The reply
+still goes out once the run reaches a terminal status. A step that answers
+the caller while the flow keeps working is a real feature and a planned one;
+it is not this.</p>
+</div>
+<h3 id="two-respond-steps-in-one-run">Two Respond steps in one run<a class="headerlink" href="#two-respond-steps-in-one-run" title="Permanent link">&para;</a></h3>
+<p>The <strong>earliest</strong> one wins — earliest by execution order, which is the one
+nearer the top of your canvas. That rule exists so a branching flow's reply
+does not depend on which branch happened to finish last. A second Respond step
+that a run actually reaches logs a warning saying it had no effect.</p>
+<h2 id="rules-the-platform-keeps">Rules the platform keeps<a class="headerlink" href="#rules-the-platform-keeps" title="Permanent link">&para;</a></h2>
+<p>A response body is data your flow produced, and it crosses into an HTTP reply,
+so a few things are enforced no matter what a flow asks for:</p>
+<ul>
+<li><strong>Header names and values may not contain newlines.</strong> A newline in a header
+  is response splitting. Such a header is dropped and logged; the rest of the
+  reply still goes out.</li>
+<li><strong>Connection-level headers are dropped</strong> — <code>Connection</code>, <code>Transfer-Encoding</code>,
+  <code>Content-Length</code>, <code>Keep-Alive</code>, <code>Upgrade</code> and friends belong to the
+  connection, and <code>Content-Length</code> is computed from what is actually sent.</li>
+<li><strong>Status codes are clamped</strong> to 100–599; anything else becomes <code>200</code>.</li>
+<li><strong>A <code>204</code> or <code>304</code> never carries a body</strong>, whatever you put in one.</li>
+<li><strong>Bodies are capped at 1 MB.</strong> Over that the caller gets a <code>500</code> naming the
+  problem, rather than half a JSON document — a truncated reply is not a
+  smaller answer, it is an invalid one.</li>
+</ul>
+<h2 id="when-it-does-nothing">When it does nothing<a class="headerlink" href="#when-it-does-nothing" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>The trigger's Respond is <em>Right away</em></strong>. The caller already has its <code>202</code>
+  and is gone; the Respond step runs and reaches nobody. The editor warns about
+  this.</li>
+<li><strong>The flow has no Webhook Trigger.</strong> Nothing reads the step. The editor warns
+  about this too.</li>
+<li><strong>The run does not finish in time.</strong> If the flow is still going when the sync
+  timeout expires, the caller gets the <code>202</code> and poll URL as usual — there is
+  no terminal result to serve yet.</li>
+<li><strong>The run fails after the Respond step ran.</strong> The caller still gets the reply
+  the flow authored. The step ran; the flow decided; a later failure does not
+  retract that. The run itself is recorded as failed and shows up in
+  <a href="../../observability/">Executions</a> like any other.</li>
+</ul>
+<h2 id="see-also">See also<a class="headerlink" href="#see-also" title="Permanent link">&para;</a></h2>
+<ul>
+<li><a href="../">Triggers</a> — registering the path, ingress filters, health.</li>
+<li><a href="../../../shaping-data/">Shaping data between steps</a> — building the body you want to
+  return.</li>
 </ul>
 
 
@@ -2275,10 +2466,10 @@ messages are sanitized and never echo the address or any secret.</p>
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "navigation.top", "content.code.copy"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": "../../..", "features": ["navigation.sections", "navigation.top", "content.code.copy"], "search": "../../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
     
     
-      <script src="../assets/javascripts/bundle.d7400e89.min.js"></script>
+      <script src="../../../assets/javascripts/bundle.d7400e89.min.js"></script>
       
     
   </body>

@@ -182,7 +182,7 @@ under `TAMTREE_ENV=prod`.
 
 - **[Config as code](config-as-code.md)** — what `pull`/`push`/`diff` move, and
   the promotion path they implement.
-- **[API reference](../api-reference.md)** — the same surface over HTTP, plus the
+- **[API reference](api.md)** — the same surface over HTTP, plus the
   generated Python and TypeScript clients.
 - **[Contributing](../contributing.md)** — the local product loop the service
   commands sit inside.

@@ -38,6 +38,10 @@ markdown_extensions:
           class: mermaid
           format: !!python/name:pymdownx.superfences.fence_code_format
   - pymdownx.highlight
+  # `=== "Python"` / `=== "TypeScript"` tab blocks, used where a page has to
+  # show the same thing in two languages without doubling its length.
+  - pymdownx.tabbed:
+      alternate_style: true
   - toc:
       permalink: true
 
@@ -56,17 +60,20 @@ nav:
       - Shaping data between steps: shaping-data.md
       - Building a workflow by describing it: composer.md
   - Extend:
+      - Overview: extend/index.md
+      - API reference: extend/api.md
+      - Client SDKs: extend/client-sdks.md
       - CLI reference: extend/cli.md
       - Config as code: extend/config-as-code.md
-      - API reference: api-reference.md
-      - Authoring nodes & tools: authoring-nodes.md
-      - MCP (client & server): mcp.md
-      - Triggers: triggers.md
-      - Polling triggers: polling-triggers.md
-      - Answering a webhook caller: webhook-responses.md
-      - Stopping to ask a person: approvals.md
-      - Watching your workflows run: observability.md
-      - Embeddable widget: widgets.md
+      - Authoring nodes & tools: extend/authoring-nodes.md
+      - MCP (client & server): extend/mcp.md
+      - Triggers:
+          - Overview: extend/triggers/index.md
+          - Polling triggers: extend/triggers/polling.md
+          - Answering a webhook caller: extend/triggers/webhook-responses.md
+      - Stopping to ask a person: extend/approvals.md
+      - Watching your workflows run: extend/observability.md
+      - Embeddable widget: extend/widgets.md
   - Package:
       - Building a package (end to end): building-a-package.md
       - Building a plugin (both tiers): building-a-plugin.md

@@ -14,7 +14,7 @@ An agent's capabilities are additive rows, not a single blob:
 
 - **Tools** — what it's allowed to *do*. Only approved tools can be
   attached; a workspace admin approves tools registered from an
-  [MCP server](mcp.md) or built in.
+  [MCP server](extend/mcp.md) or built in.
 - **Skills** — written know-how it follows. Attaching pins the exact
   **version** of the skill — a later edit to that skill does not change this
   agent until you re-attach it.
@@ -39,7 +39,7 @@ needs auth, a credential. A server with no auth (or an API key/bearer
 token) syncs its tool catalog immediately; an OAuth server opens the
 provider's consent screen in a new tab (never navigating your agent edit
 away) and syncs once you finish signing in and click **Sync**. See
-[MCP](mcp.md) for the protocol details and the rug-pull re-approval rule.
+[MCP](extend/mcp.md) for the protocol details and the rug-pull re-approval rule.
 
 ## The agent list
 
@@ -104,5 +104,5 @@ the original, and does not copy its version history.
 
 `GET/POST /api/agents`, `GET/PATCH/DELETE /api/agents/{id}`,
 `GET /api/agents/{id}/versions[/{version}]`, `GET /api/agents/{id}/usage`,
-`GET /api/agents/{id}/insights`. See the [API reference](api-reference.md)
+`GET /api/agents/{id}/insights`. See the [API reference](extend/api.md)
 for the full request/response shapes.

@@ -2,7 +2,7 @@
 
 Nodes are the building blocks of a pipeline; tools are what agents call. Both are
 authored against the SDK and ship either in-tree or as a **plugin package** (see
-[Plugins](plugins.md)).
+[Plugins](../plugins.md)).
 
 ## A node in two styles
 
@@ -73,7 +73,7 @@ contract tests — that is the conformance bar a package has to clear.
 
 In-tree launch connectors register through the `tamtree.nodes` entry point.
 Community nodes ship as pip packages with a `tamtree-plugin.toml` manifest
-(§17.8) declaring the same entry point — see [Plugins](plugins.md).
+(§17.8) declaring the same entry point — see [Plugins](../plugins.md).
 
 ## Credentials & egress
 
@@ -91,8 +91,8 @@ step JSON. Use `ctx.get_binary` / `ctx.put_binary`.
 
 ## Reference
 
-- **[Node types](reference/node-types.md)** — every built-in manifest, generated
+- **[Node types](../reference/node-types.md)** — every built-in manifest, generated
   from the registry. The best way to see what a well-formed manifest looks like
   is to read one that ships.
-- **[Expression scope](reference/expression-scope.md)** — what resolves inside a
+- **[Expression scope](../reference/expression-scope.md)** — what resolves inside a
   param's `{{ }}` before your node ever sees it.

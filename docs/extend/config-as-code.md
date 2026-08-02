@@ -143,7 +143,7 @@ That is why `diff` reports remote-only files with `!` rather than as deletions.
   `tamtree dev` watch loop that pushes on save.
 - **[Building a package](../building-a-package.md)** — the other direction:
   packaging one flow's closure for distribution, with slot binding.
-- **[API reference](../api-reference.md)** — authentication and scopes.
+- **[API reference](api.md)** — authentication and scopes.
 - **[reference/schemas.md](../reference/schemas.md)** — the JSON Schema for
   every envelope on this page, generated from the models the server validates
   against. Point your editor at `schemas/` and the YAML completes itself.

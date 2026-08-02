@@ -773,6 +773,90 @@
   
   
     <li class="md-nav__item">
+      <a href="../extend/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../extend/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../extend/client-sdks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Client SDKs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../extend/cli/" class="md-nav__link">
         
   
@@ -829,35 +913,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../api-reference/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    API reference
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../authoring-nodes/" class="md-nav__link">
+      <a href="../extend/authoring-nodes/" class="md-nav__link">
         
   
   
@@ -885,7 +941,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../mcp/" class="md-nav__link">
+      <a href="../extend/mcp/" class="md-nav__link">
         
   
   
@@ -912,15 +968,64 @@
   
   
   
-    <li class="md-nav__item">
-      <a href="../triggers/" class="md-nav__link">
+    
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
         
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_8" id="__nav_3_8_label" tabindex="0">
+            
   
   
   <span class="md-ellipsis">
     
   
     Triggers
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Triggers
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../extend/triggers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
   
 
     
@@ -941,7 +1046,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../polling-triggers/" class="md-nav__link">
+      <a href="../extend/triggers/polling/" class="md-nav__link">
         
   
   
@@ -969,7 +1074,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../webhook-responses/" class="md-nav__link">
+      <a href="../extend/triggers/webhook-responses/" class="md-nav__link">
         
   
   
@@ -990,6 +1095,14 @@
 
               
             
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
               
                 
   
@@ -997,7 +1110,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../approvals/" class="md-nav__link">
+      <a href="../extend/approvals/" class="md-nav__link">
         
   
   
@@ -1025,7 +1138,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../observability/" class="md-nav__link">
+      <a href="../extend/observability/" class="md-nav__link">
         
   
   
@@ -1053,7 +1166,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../widgets/" class="md-nav__link">
+      <a href="../extend/widgets/" class="md-nav__link">
         
   
   
@@ -2172,7 +2285,7 @@ prompt — what the agent reads before every reply.</p>
 <ul>
 <li><strong>Tools</strong> — what it's allowed to <em>do</em>. Only approved tools can be
   attached; a workspace admin approves tools registered from an
-  <a href="../mcp/">MCP server</a> or built in.</li>
+  <a href="../extend/mcp/">MCP server</a> or built in.</li>
 <li><strong>Skills</strong> — written know-how it follows. Attaching pins the exact
   <strong>version</strong> of the skill — a later edit to that skill does not change this
   agent until you re-attach it.</li>
@@ -2195,7 +2308,7 @@ needs auth, a credential. A server with no auth (or an API key/bearer
 token) syncs its tool catalog immediately; an OAuth server opens the
 provider's consent screen in a new tab (never navigating your agent edit
 away) and syncs once you finish signing in and click <strong>Sync</strong>. See
-<a href="../mcp/">MCP</a> for the protocol details and the rug-pull re-approval rule.</p>
+<a href="../extend/mcp/">MCP</a> for the protocol details and the rug-pull re-approval rule.</p>
 <h2 id="the-agent-list">The agent list<a class="headerlink" href="#the-agent-list" title="Permanent link">&para;</a></h2>
 <p>Pin an agent (from its card or row menu) to keep it at the top of the list,
 above every sort order — pins are stored per browser, not synced across
@@ -2246,7 +2359,7 @@ the original, and does not copy its version history.</p>
 <h2 id="api">API<a class="headerlink" href="#api" title="Permanent link">&para;</a></h2>
 <p><code>GET/POST /api/agents</code>, <code>GET/PATCH/DELETE /api/agents/{id}</code>,
 <code>GET /api/agents/{id}/versions[/{version}]</code>, <code>GET /api/agents/{id}/usage</code>,
-<code>GET /api/agents/{id}/insights</code>. See the <a href="../api-reference/">API reference</a>
+<code>GET /api/agents/{id}/insights</code>. See the <a href="../extend/api/">API reference</a>
 for the full request/response shapes.</p>
 
 

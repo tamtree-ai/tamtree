@@ -906,7 +906,7 @@ trigger_state(trigger_id PK REFERENCES triggers ON DELETE CASCADE, workspace_id,
 --   per-trigger `input_schema` (declared) + `last_sample` (observed) feeding the
 --   node-1 data pills; and an optional per-item ingress `filter` (§6.7 boolean,
 --   item-only scope, fail-open on error — SEC-E7, §7.1.E) on webhook + poll triggers.
---   See docs/triggers.md and docs/polling-triggers.md.
+--   See docs/extend/triggers/index.md and docs/extend/triggers/polling.md.
 conversations(id /*= LangGraph thread_id*/, workspace_id, flow_id, end_user_id NULL,
               current_workflow_id text NULL, title, last_active_at)
 runs(id, workspace_id, flow_id, flow_version int /*0 = draft test run*/, conversation_id NULL,

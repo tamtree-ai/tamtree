@@ -1,0 +1,62 @@
+# Extend Tamtree
+
+*For: Builders — you are building **on** Tamtree, not on the product itself.*
+
+Everything here assumes you have code open. If you are looking for how to do
+something in the studio, start from the [Quickstart](../quickstart.md); if you
+are shipping an extension for other people to install, you want
+[Building a package](../building-a-package.md) instead.
+
+## Four ways in
+
+| You want to… | Use | Page |
+|---|---|---|
+| Call Tamtree from your own service | the `/v1` REST + SSE API, or a generated client | [API](api.md) · [Client SDKs](client-sdks.md) |
+| Script Tamtree from a terminal or CI | the `tamtree` CLI | [CLI](cli.md) |
+| Keep a workspace in Git and review changes as diffs | `pull` / `push` / `diff` | [Config as code](config-as-code.md) |
+| Add capability Tamtree doesn't have | a node, a tool, or an MCP server | [Authoring nodes & tools](authoring-nodes.md) · [MCP](mcp.md) |
+
+These compose rather than compete. A realistic setup uses all four: flows
+authored in Git, pushed by CI, extended by one custom node, and triggered from
+your application over `/v1`.
+
+## The shape of the platform
+
+A few facts that explain most of the design decisions you will meet:
+
+- **Two surfaces, one instance.** `/v1` is the public, versioned,
+  API-key-authenticated contract. `/api/*` is the studio's own surface,
+  session-authenticated and versioned with the app. Build against `/v1`.
+- **Everything arrives as a draft.** Pushing config, installing a template, and
+  compiling a code project all land as drafts. Publishing is a separate step and
+  is blocked unless every attached eval suite passes its threshold.
+- **Secrets never travel.** Config as code moves credential *names*, never
+  credential values. Moving a workspace between instances is a re-bind, not a
+  key copy.
+- **Local is not a toy.** The Compose stack is the same engine, the same
+  validation and the same gates as a production instance, so a laptop is a full
+  development environment and `local` is just another CLI context.
+
+## What starts a run
+
+| Trigger | Page |
+|---|---|
+| An HTTP request | [Triggers](triggers/index.md), and [Answering a webhook caller](triggers/webhook-responses.md) if the caller wants a real response |
+| A schedule, or a URL that has something new | [Triggers](triggers/index.md) · [Polling triggers](triggers/polling.md) |
+| Your code, over the API | [API](api.md) |
+| Another flow, or an agent calling it as a tool | [MCP](mcp.md) |
+
+A run can also **stop and wait for a person** —
+[Stopping to ask a person](approvals.md) — and everything a run did is readable
+afterwards from [Watching your workflows run](observability.md).
+
+## Reference
+
+The [Reference](../reference/node-types.md) section is generated from the code
+and gated on drift, so it is the one place that cannot go stale:
+[node types](../reference/node-types.md),
+[expression scope](../reference/expression-scope.md),
+[run events](../reference/run-events.md),
+[resource schemas](../reference/schemas.md),
+[environment variables](../reference/env-vars.md), and the exhaustive
+[CLI](../reference/cli.md).

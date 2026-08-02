@@ -6,7 +6,7 @@ watch a feed, an API list endpoint, or any URL that returns JSON when the source
 can't call a webhook itself.
 
 This page covers what is specific to polling. For the trigger catalog, ingress
-filters, and the *Trigger activity* health panel, see [Triggers](triggers.md).
+filters, and the *Trigger activity* health panel, see [Triggers](index.md).
 
 ## How it works
 
@@ -27,7 +27,7 @@ filters, and the *Trigger activity* health panel, see [Triggers](triggers.md).
 | **Unique field** | The field on each item identifying "already seen" (default `id`). Items without it are keyed by a hash of their content. |
 | **Start a run** | *Once for all new items* (batch) or *Once per new item*. |
 | **Spread the check time** | Run each check at a random moment up to N seconds after it is due (max 300). Worth setting on a popular interval. |
-| **Only start when** (optional) | A condition each item must meet to start a run, e.g. `{{ $json['status'] == 'open' }}`. See [ingress filters](triggers.md#only-start-when-ingress-filters). |
+| **Only start when** (optional) | A condition each item must meet to start a run, e.g. `{{ $json['status'] == 'open' }}`. See [ingress filters](index.md#only-start-when-ingress-filters). |
 | **Fields this trigger sends** (optional) | A JSON Schema describing the items, so later steps can offer their fields before the first check. Not enforced. |
 | **Credentials** (optional) | HTTP auth resolved from the credential store — API key, basic auth, or bearer token. Only credential *references* are stored on the trigger, never secrets. |
 

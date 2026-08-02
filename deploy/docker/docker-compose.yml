@@ -102,7 +102,7 @@ x-app-env: &app-env
   # SEC-B2: during `tamtree keys rotate-root`, the previous root key so DEKs
   # still wrapped under it stay decryptable until re-wrapped. Empty otherwise.
   TAMTREE_ROOT_KEY_PREVIOUS: ${TAMTREE_ROOT_KEY_PREVIOUS:-}
-  # Trace export (see docs/observability.md). Off unless an exporter is named:
+  # Trace export (see docs/extend/observability.md). Off unless an exporter is named:
   # nothing leaves the machine by default (D7).
   OTEL_TRACES_EXPORTER: ${OTEL_TRACES_EXPORTER:-}
   OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}

@@ -64,5 +64,5 @@ policy) — is in
 **[CONTRIBUTING.md](https://github.com/tamtree/tamtree/blob/main/CONTRIBUTING.md)**
 at the repo root; releases are in
 **[RELEASING.md](https://github.com/tamtree/tamtree/blob/main/RELEASING.md)**.
-See also [Authoring nodes & tools](authoring-nodes.md), [Plugins](plugins.md),
+See also [Authoring nodes & tools](extend/authoring-nodes.md), [Plugins](plugins.md),
 and [Architecture](architecture.md).

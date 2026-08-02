@@ -5,7 +5,7 @@ server with Compose, or on Kubernetes with a Prometheus Operator you already
 run.
 
 **Scope: metrics and alerting.** Tracing is a separate story with its own guide
-([Watching your workflows run](../observability.md)) and its own compose file.
+([Watching your workflows run](../extend/observability.md)) and its own compose file.
 The two run side by side and answer different questions:
 
 | Question | Where to look |

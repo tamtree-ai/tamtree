@@ -622,6 +622,90 @@
   
   
     <li class="md-nav__item">
+      <a href="../../extend/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../extend/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../extend/client-sdks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Client SDKs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../extend/cli/" class="md-nav__link">
         
   
@@ -678,35 +762,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../api-reference/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    API reference
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../authoring-nodes/" class="md-nav__link">
+      <a href="../../extend/authoring-nodes/" class="md-nav__link">
         
   
   
@@ -734,7 +790,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../mcp/" class="md-nav__link">
+      <a href="../../extend/mcp/" class="md-nav__link">
         
   
   
@@ -761,15 +817,64 @@
   
   
   
-    <li class="md-nav__item">
-      <a href="../../triggers/" class="md-nav__link">
+    
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
         
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_8" id="__nav_3_8_label" tabindex="0">
+            
   
   
   <span class="md-ellipsis">
     
   
     Triggers
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Triggers
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../extend/triggers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
   
 
     
@@ -790,7 +895,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../polling-triggers/" class="md-nav__link">
+      <a href="../../extend/triggers/polling/" class="md-nav__link">
         
   
   
@@ -818,7 +923,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../webhook-responses/" class="md-nav__link">
+      <a href="../../extend/triggers/webhook-responses/" class="md-nav__link">
         
   
   
@@ -839,6 +944,14 @@
 
               
             
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
               
                 
   
@@ -846,7 +959,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../approvals/" class="md-nav__link">
+      <a href="../../extend/approvals/" class="md-nav__link">
         
   
   
@@ -874,7 +987,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../observability/" class="md-nav__link">
+      <a href="../../extend/observability/" class="md-nav__link">
         
   
   
@@ -902,7 +1015,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../widgets/" class="md-nav__link">
+      <a href="../../extend/widgets/" class="md-nav__link">
         
   
   
@@ -3079,7 +3192,7 @@ no Prometheus, no Grafana, no dashboard, no alert rule, no Postgres or Redis exp
 <code>ServiceMonitor</code>/<code>PrometheusRule</code> seam for clusters running kube-prometheus-stack.</p>
 <p><strong>Boundary with in-product observability.</strong> The observability workstream (merged <code>46f1686</code>) owns
 the <em>product</em> side: persisted run events, span hierarchy, prompt capture, the OTLP export seam, the
-run-detail UI, and <a href="../../observability/">Watching your workflows run</a> as the operator guide for
+run-detail UI, and <a href="../../extend/observability/">Watching your workflows run</a> as the operator guide for
 trace <strong>export</strong>. This review's P4 owns the <em>infra</em> side: shipping and wiring the metrics stack,
 exporters, dashboards and alert rules. That split is by agreement, not by omission — trace export
 and metrics deployment are different problems, and the observability plan explicitly left OTLP

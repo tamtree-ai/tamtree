@@ -1,5 +1,7 @@
 # API reference
 
+*For: Builders · Assumes: an instance you can reach and an API key.*
+
 Tamtree exposes a stable, versioned **`/v1`** REST + SSE API. It is generated
 from the code as an OpenAPI document, so the canonical, always-current reference
 is served by every running instance.
@@ -30,25 +32,10 @@ running surface. Export the spec from your instance to generate a client:
 curl -s https://<host>/v1/openapi.json > openapi.json
 ```
 
-## Typed clients
-
-You do not have to generate your own. Two clients are generated from that same
-committed schema, published independently, and gated in CI (`make clients-check`)
-so they cannot drift from the API:
-
-| Client | Package | Source |
-|---|---|---|
-| Python | `tamtree-client` | [`clients/python/`](https://github.com/tamtree/tamtree/tree/main/clients/python) |
-| TypeScript | `@tamtree/client` | [`clients/typescript/`](https://github.com/tamtree/tamtree/tree/main/clients/typescript) |
-
-They cover the integration path — kick off a flow, read run status, stream
-events, resume a human-in-the-loop step. Both are standalone packages, not
-Tamtree workspace members, and the generated code is never hand-edited: when the
-schema changes, regenerate the OpenAPI snapshot and rerun `make clients` in the
-same change.
-
-For terminal use rather than library use, the [CLI](extend/cli.md) speaks the
-same API.
+You do not have to generate your own, though: `tamtree-client` (Python) and
+`@tamtree/client` (TypeScript) are generated from that same schema and gated in
+CI — see **[Client SDKs](client-sdks.md)**. For terminal use rather than library
+use, the [CLI](cli.md) speaks the same API.
 
 ## Authentication
 
@@ -108,7 +95,7 @@ reworded.
 
 `GET /v1/sync/export` and `POST /v1/sync/import` move a whole workspace's config
 as YAML. Both need the `admin` scope. This is what
-[config as code](extend/config-as-code.md) is built on.
+[config as code](config-as-code.md) is built on.
 
 ## Live run streaming
 
@@ -117,4 +104,25 @@ in real time (the stream replays from event 0, closing the subscribe race). This
 is the same surface the studio and the embeddable [widget](widgets.md) consume.
 
 Every event type, its fields, and the one that is excluded from replay:
-**[Run events](reference/run-events.md)**, generated from the union itself.
+**[Run events](../reference/run-events.md)**, generated from the union itself.
+
+## Gotchas
+
+- **`202` is not an error.** A run that outlives the synchronous window returns
+  `202` with a run id; poll `GET /v1/runs/{id}` to a terminal status. Treat
+  `200` and `202` as the same success path with different follow-up.
+- **Retry with `Idempotency-Key`, always.** Without it a retried trigger starts a
+  second run. With it, the replay returns the original.
+- **Do not scrape `/api/*`.** It is the studio's surface, session-authenticated
+  and free to change with the app. If something you need is only there, that is
+  worth reporting rather than depending on.
+- **A stopped run is not a failed run.** A run waiting on a person sits in a
+  non-terminal status indefinitely; poll loops that treat "not finished" as
+  "still computing" will wait forever. See
+  [Stopping to ask a person](approvals.md).
+
+## See also
+
+- **[Client SDKs](client-sdks.md)** — the generated Python and TypeScript clients.
+- **[Run events](../reference/run-events.md)** — the SSE vocabulary.
+- **[Config as code](config-as-code.md)** — what the sync endpoints move.

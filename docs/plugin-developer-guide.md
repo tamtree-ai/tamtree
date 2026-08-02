@@ -648,7 +648,7 @@ build in your repo weeks before it could become a production problem.
 ### Where to go next
 
 - [Plugins](plugins.md) — the concise reference version of this guide
-- [Authoring nodes & tools](authoring-nodes.md) — details specific to nodes
+- [Authoring nodes & tools](extend/authoring-nodes.md) — details specific to nodes
 - [Building a package (end to end)](building-a-package.md) — a larger worked
   example combining a node, an MCP tool, a workflow, and a template
 - [Cloud extensibility](cloud-extensibility.md) — what runs where on a shared

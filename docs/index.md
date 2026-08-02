@@ -18,10 +18,10 @@ first workflow from a description.
 - **Build on Tamtree**
 
     Drive it from code. The [CLI](extend/cli.md) covers ~40 commands; the
-    [API](api-reference.md) and its generated Python/TypeScript clients cover the
+    [API](extend/api.md) and its generated Python/TypeScript clients cover the
     rest; [config as code](extend/config-as-code.md) puts a whole workspace in
-    Git. Author your own [nodes and tools](authoring-nodes.md), connect
-    [MCP servers](mcp.md), and wire up [triggers](triggers.md).
+    Git. Author your own [nodes and tools](extend/authoring-nodes.md), connect
+    [MCP servers](extend/mcp.md), and wire up [triggers](extend/triggers/index.md).
 
 - **Package and distribute**
 

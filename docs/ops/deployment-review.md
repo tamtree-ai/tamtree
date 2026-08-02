@@ -143,7 +143,7 @@ no Prometheus, no Grafana, no dashboard, no alert rule, no Postgres or Redis exp
 
 **Boundary with in-product observability.** The observability workstream (merged `46f1686`) owns
 the *product* side: persisted run events, span hierarchy, prompt capture, the OTLP export seam, the
-run-detail UI, and [Watching your workflows run](../observability.md) as the operator guide for
+run-detail UI, and [Watching your workflows run](../extend/observability.md) as the operator guide for
 trace **export**. This review's P4 owns the *infra* side: shipping and wiring the metrics stack,
 exporters, dashboards and alert rules. That split is by agreement, not by omission — trace export
 and metrics deployment are different problems, and the observability plan explicitly left OTLP

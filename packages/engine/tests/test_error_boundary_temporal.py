@@ -6,6 +6,7 @@ The motivating incident replayed: a crew segment whose activity raises the
 original exception in anything Temporal serializes.
 """
 
+import logging
 from collections.abc import AsyncIterator, Callable
 from datetime import datetime
 from typing import Any, ClassVar
@@ -454,3 +455,43 @@ async def test_a_failing_finalize_is_logged_not_looped(client: Client) -> None:
     # The original fault surfaces; the finalize failure does not replace it.
     with pytest.raises(WorkflowFailureError):
         await _execute_pipeline(client, ctx, "run-plan-3")
+
+
+# -- T2.3: what the operator actually sees in the worker log ------------------
+
+
+async def test_a_failed_run_is_one_warning_line_not_three_tracebacks(
+    client: Client, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The incident's actual symptom. Before T2.3 this produced three
+    ~100-line tracebacks (one per attempt) and read as "the worker is
+    broken"; it is now a single structured line naming the run."""
+    from tamtree_engine.worklog import install_worker_log_hygiene
+
+    install_worker_log_hygiene()
+    caplog.set_level(logging.WARNING)
+    # A reporter is wired, as on a real worker. Without one the boundary's G3
+    # fallback deliberately dumps the whole payload to the log instead — which
+    # is the *other* thing that must never go missing, and is asserted
+    # separately in `test_error_boundary.py`.
+    with pytest.raises(WorkflowFailureError):
+        await _execute(
+            client, _runtime(DriftingRunner(), CollectingReporter()), _run("run-drift-log")
+        )
+
+    warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    ours = [r for r in warnings if "run activity failed" in r.getMessage()]
+    assert len(ours) == 1, [r.getMessage() for r in warnings]
+
+    line = ours[0].getMessage()
+    assert "code=platform.schema_drift" in line
+    assert "category=platform" in line
+    assert "ref=ERR-" in line
+    assert "run=run-drift-log" in line
+    assert "attempt=1" in line
+
+    # And nothing at WARNING carries the traceback temporalio would have
+    # printed — the whole point of the demotion.
+    for record in warnings:
+        assert "allow_autonomous" not in record.getMessage()
+        assert record.exc_info is None or record.levelno < logging.WARNING

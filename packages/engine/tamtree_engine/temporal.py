@@ -56,6 +56,7 @@ with workflow.unsafe.imports_passed_through():
         SkillScanWorkflow,
         TraceRetentionWorkflow,
     )
+    from tamtree_engine.worklog import install_worker_log_hygiene
 
 # tamtree packages are deterministic from workflow code (the kernel does no
 # I/O at import time); without this the sandbox re-validates their whole
@@ -320,6 +321,11 @@ def create_worker(
 async def run_worker(ctx: RuntimeContext) -> None:
     """`tamtree worker` entry: serve every configured task queue until
     cancelled."""
+    # T2.3: one structured line per classified failure instead of temporalio's
+    # full traceback per attempt, and run coordinates on every line an activity
+    # emits. Installed here rather than in the CLI so an embedded worker (the
+    # local runner, the tests) gets the same log shape.
+    install_worker_log_hygiene()
     client = await connect(ctx.settings.temporal_address, ctx.settings.namespace)
     workers = [create_worker(client, ctx, queue) for queue in ctx.settings.task_queues]
     async with asyncio.TaskGroup() as group:

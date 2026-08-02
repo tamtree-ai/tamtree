@@ -34,6 +34,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from tamtree_engine.models import ErrorReport
+from tamtree_engine.worklog import bind_run_context
 
 __all__ = [
     "BOUNDARY_ATTR",
@@ -185,21 +186,32 @@ def run_error_boundary[**P, R](
     def decorate(inner: Callable[P, Awaitable[R]]) -> Callable[P, Awaitable[R]]:
         @functools.wraps(inner)
         async def bounded(*args: P.args, **kwargs: P.kwargs) -> R:
-            try:
-                return await inner(*args, **kwargs)
-            except ApplicationError:
-                # Already typed — a boot check, a deliberate business failure,
-                # or a nested boundary. Re-typing it would lose that intent.
-                raise
-            except asyncio.CancelledError:
-                # Temporal's own control flow (cancellation, heartbeat-carried
-                # cancel, worker shutdown). Never a tenant fault.
-                raise
-            except Exception as exc:
-                self = args[0] if args else None
-                payload = args[1] if len(args) > 1 else None
-                await _fail(self, payload, exc, hint=hint)
-                raise  # unreachable: _fail always raises
+            self = args[0] if args else None
+            payload = args[1] if len(args) > 1 else None
+            activity_name, attempt = _activity_facts()
+            # T2.3: bind the coordinates for the whole activity, not just for
+            # the boundary's own line — the lines an activity emits on its way
+            # to failing are usually the ones that explain it.
+            with bind_run_context(
+                workspace=_coordinate(payload, "workspace_id"),
+                run=_coordinate(payload, "run_id"),
+                activity=activity_name,
+            ):
+                try:
+                    return await inner(*args, **kwargs)
+                except ApplicationError:
+                    # Already typed — a boot check, a deliberate business
+                    # failure, or a nested boundary. Re-typing it would lose
+                    # that intent.
+                    raise
+                except asyncio.CancelledError:
+                    # Temporal's own control flow (cancellation,
+                    # heartbeat-carried cancel, worker shutdown). Never a
+                    # tenant fault.
+                    raise
+                except Exception as exc:
+                    await _fail(self, payload, exc, hint=hint, attempt=attempt)
+                    raise  # unreachable: _fail always raises
 
         setattr(bounded, BOUNDARY_ATTR, True)
         return bounded
@@ -207,9 +219,11 @@ def run_error_boundary[**P, R](
     return decorate if fn is None else decorate(fn)
 
 
-async def _fail(self: Any, payload: object, exc: Exception, *, hint: str | None) -> None:
+async def _fail(
+    self: Any, payload: object, exc: Exception, *, hint: str | None, attempt: int = 1
+) -> None:
     """Classify, capture, log once, and re-raise typed. Never returns."""
-    activity_name, attempt = _activity_facts()
+    activity_name, _ = _activity_facts()
     workspace_id = _coordinate(payload, "workspace_id")
     run_id = _coordinate(payload, "run_id")
     node_id = _coordinate(payload, "node_id")

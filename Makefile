@@ -148,6 +148,12 @@ schemas: ## DP-B/B6: regenerate JSON Schema for every §17.10 resource kind into
 schemas-check: schemas ## fail if the committed schemas/ are stale (CI determinism gate)
 	git diff --exit-code schemas/
 
+docs-reference: ## regenerate docs/reference/ from the code it describes (manifests, expression allowlists, settings, RunEvent, schemas, CLI)
+	uv run python scripts/gen_docs_reference.py
+
+docs-check: docs-reference ## fail if the committed docs/reference/ are stale (CI determinism gate)
+	git diff --exit-code docs/reference/
+
 plugins-recycle: ## O2/H12: install the declared plugin set into running processes (self-host)
 	@echo "== 1/4 render the build input from the declared plugin set =========="
 	$(PLUGIN_CLI) plugin export-requirements > $(PLUGIN_REQUIREMENTS)

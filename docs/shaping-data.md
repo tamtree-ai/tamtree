@@ -113,3 +113,10 @@ durable: the run survives a restart of everything and resumes on time.
 `examples/data-shaping.flow.json` in the repository runs the whole chain — a
 Set Fields step emitting one item with five orders, then Split Out → Sort →
 Aggregate — and `examples/data-shaping.golden.json` is exactly what it produces.
+
+## Reference
+
+- **[Expression scope](reference/expression-scope.md)** — exactly what a `{{ }}`
+  expression can see and call, generated from the evaluator's own allowlists.
+- **[Node types](reference/node-types.md)** — every parameter on Split Out,
+  Aggregate, Sort and the rest, generated from their manifests.

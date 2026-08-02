@@ -38,7 +38,10 @@ tamtree context ls
 | [Running the services](#running-the-services) | `api` · `webhook` · `worker` · `all` |
 | [Instance operations](#instance-operations) | `db upgrade` · `db provision-roles` · `seed` · `keys rotate-root` · `keys rotate-dek` · `plugin export-requirements` · `plugin rollout` |
 
-`tamtree <command> --help` prints the authoritative options for any command.
+`tamtree <command> --help` prints the authoritative options for any command, and
+**[reference/cli.md](../reference/cli.md)** is the same tree generated from the
+parser — every flag, every default. This page is the one organised by what you
+are trying to do.
 
 ---
 
@@ -183,3 +186,4 @@ under `TAMTREE_ENV=prod`.
   generated Python and TypeScript clients.
 - **[Contributing](../contributing.md)** — the local product loop the service
   commands sit inside.
+- **[reference/cli.md](../reference/cli.md)** — the exhaustive generated list.

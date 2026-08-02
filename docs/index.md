@@ -43,8 +43,14 @@ first workflow from a description.
     [self-host production guide](self-hosting.md) and the
     [operations set](ops/single-server.md) take it from there — Compose, Helm,
     Terraform, backups, monitoring, sizing and cost.
+    [Environment variables](reference/env-vars.md) is the complete inventory.
 
 </div>
+
+**Looking for exact values?** Everything under
+[Reference](reference/node-types.md) — node types, expression scope, run events,
+resource schemas, environment variables, CLI — is generated from the code and
+gated on drift, so it is the one part of these docs that cannot go stale.
 
 ## How it fits together
 

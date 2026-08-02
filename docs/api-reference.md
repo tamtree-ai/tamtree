@@ -112,7 +112,9 @@ as YAML. Both need the `admin` scope. This is what
 
 ## Live run streaming
 
-Runs and conversations emit `§17.4` lifecycle events over SSE; subscribe to
-follow a run in real time (the stream replays from event 0, closing the
-subscribe race). This is the same surface the studio and the embeddable
-[widget](widgets.md) consume.
+Runs and conversations emit lifecycle events over SSE; subscribe to follow a run
+in real time (the stream replays from event 0, closing the subscribe race). This
+is the same surface the studio and the embeddable [widget](widgets.md) consume.
+
+Every event type, its fields, and the one that is excluded from replay:
+**[Run events](reference/run-events.md)**, generated from the union itself.

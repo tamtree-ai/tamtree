@@ -125,6 +125,21 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv run --with mkdocs-material mkdocs build --strict
 
+  docs-reference:
+    name: generated docs/reference/ is committed + current
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      # Needs the full package set: the generator walks the plugin registry for
+      # node manifests, so a partial sync would silently emit a shorter page.
+      - run: uv sync --all-extras
+      # Regenerate the six reference pages from the code they describe and fail
+      # if the committed docs/reference/ is stale. Same discipline as the
+      # clients and schemas gates, for the same reason — a hand-written
+      # reference page is exactly what went three weeks stale before this.
+      - run: make docs-check
+
   # ---- P10.4 deployment jobs -------------------------------------------------
   # Build the production image once and share it (as a tarball artifact) with
   # the Compose smoke, kind/Helm smoke, and trivy scan below.

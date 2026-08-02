@@ -2094,7 +2094,14 @@ def _run_all() -> int:
     return _Supervisor(_all_services()).run()
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
+    """The whole `tamtree` argparse tree.
+
+    Separate from `main` so it can be *inspected* rather than only executed:
+    `scripts/gen_docs_reference.py` walks it to generate
+    `docs/reference/cli.md`, which is what keeps the published CLI reference
+    from drifting away from the parser. Tests can also parse argv without
+    running a command."""
     parser = argparse.ArgumentParser(prog="tamtree")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -2385,7 +2392,11 @@ def main(argv: list[str] | None = None) -> int:
         "--interval", type=float, default=3.0, help="seconds between polls (default 3)"
     )
 
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     if args.command == "api":
         _run_api(args.host, args.port, args.reload)
     elif args.command == "webhook":

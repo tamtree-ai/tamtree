@@ -88,3 +88,11 @@ Community nodes ship as pip packages with a `tamtree-plugin.toml` manifest
 
 Items carry named `BinaryRef`s; bytes live in the object store, never inline in
 step JSON. Use `ctx.get_binary` / `ctx.put_binary`.
+
+## Reference
+
+- **[Node types](reference/node-types.md)** — every built-in manifest, generated
+  from the registry. The best way to see what a well-formed manifest looks like
+  is to read one that ships.
+- **[Expression scope](reference/expression-scope.md)** — what resolves inside a
+  param's `{{ }}` before your node ever sees it.

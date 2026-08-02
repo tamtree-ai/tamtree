@@ -140,8 +140,56 @@ _INGEST_HEARTBEAT = timedelta(seconds=90)
 
 _CONTINUE_AS_NEW_TURNS = 40  # §6.4: Continue-As-New threshold (fixed)
 
+# T2.4 — what `maximum_attempts` now means.
+#
+# Since T1.3, a non-retryable `ApplicationError` short-circuits Temporal's
+# retries whatever the policy says, and every deterministic classification is
+# non-retryable. So an attempt budget is no longer "how many times to repeat
+# any failure" — it is "how many times to repeat a `transient.*` one", which
+# is what these numbers were always trying to express.
+#
+# Worth recording because the plan for this task assumed the opposite: these
+# policies were said to specify "only `maximum_attempts`" and therefore to hot-
+# retry. They do not. `RetryPolicy(maximum_attempts=N)` already carries
+# temporalio's defaults of a 1 s initial interval and a 2.0 backoff
+# coefficient, so the backoff the plan wanted to add has been there all along.
+# The one thing genuinely missing was a ceiling: with no `maximum_interval`,
+# raising an attempt budget later would stretch the wait without bound.
+_RETRY_CEILING = timedelta(seconds=30)
+
+#: DB/network-dominated work: retry a `transient.*` a handful of times with
+#: backoff. The default for anything that mostly talks to Postgres.
+_TRANSIENT_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=1),
+    backoff_coefficient=2.0,
+    maximum_interval=_RETRY_CEILING,
+    maximum_attempts=5,
+)
+
+#: One crew segment. Safe to retry because the harness resumes from its last
+#: `TenantCheckpointer` checkpoint (§6.4.1) rather than replaying the turn —
+#: and after T1.3 only a `transient.*` gets here at all, which is what makes
+#: three attempts a reasonable budget instead of three identical failures.
+_SEGMENT_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=1),
+    backoff_coefficient=2.0,
+    maximum_interval=_RETRY_CEILING,
+    maximum_attempts=3,
+)
+
+#: A polling trigger's fetch reaches a tenant's own endpoint, so it backs off
+#: further before giving up and recording a fail-soft health error (I8).
+_POLL_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=2),
+    backoff_coefficient=2.0,
+    maximum_interval=_RETRY_CEILING,
+    maximum_attempts=3,
+)
+
 _HOUSEKEEPING_TIMEOUT = timedelta(seconds=30)
-_HOUSEKEEPING_RETRY = RetryPolicy(maximum_attempts=5)
+# Housekeeping is exactly that shape — a short transaction against the run
+# tables — so it takes the transient policy unchanged.
+_HOUSEKEEPING_RETRY = _TRANSIENT_RETRY
 # T9.2 GC sweeps the whole `ws/` listing (bounded by `max_deletes` deletes, but
 # the listing itself can be large), so it gets a roomier start-to-close than the
 # per-workspace housekeeping calls.
@@ -416,7 +464,7 @@ class PollFireWorkflow:
                 PipelineActivities.execute_poll,
                 inp,
                 start_to_close_timeout=timedelta(minutes=5),
-                retry_policy=RetryPolicy(maximum_attempts=3),
+                retry_policy=_POLL_RETRY,
             )
         except ActivityError as error:
             # Bounded retries exhausted: record the sanitized error and complete
@@ -543,7 +591,7 @@ class PipelineWorkflow:
             PipelineActivities.load_execution_plan,
             inp,
             start_to_close_timeout=timedelta(seconds=30),
-            retry_policy=RetryPolicy(maximum_attempts=5),
+            retry_policy=_TRANSIENT_RETRY,  # a plan load is a DB read
         )
         # Pinned upstream outputs arrive pre-completed (P3.4): their docs are
         # already persisted, so downstream nodes read them like any other.
@@ -1321,7 +1369,7 @@ class CrewWorkflow:
             CrewActivities.load_crew,
             inp,
             start_to_close_timeout=timedelta(seconds=30),
-            retry_policy=RetryPolicy(maximum_attempts=5),
+            retry_policy=_TRANSIENT_RETRY,  # a crew load is a DB read
         )
         turns, resume = inp.start_turns, inp.resume_value  # set on Continue-As-New
         answer: str | None = None
@@ -1346,7 +1394,7 @@ class CrewWorkflow:
                     ),
                     start_to_close_timeout=timedelta(minutes=30),
                     heartbeat_timeout=timedelta(seconds=90),
-                    retry_policy=RetryPolicy(maximum_attempts=3),  # safe: checkpoint-resume (§5.1)
+                    retry_policy=_SEGMENT_RETRY,
                 )
             except ActivityError as error:
                 if not inp.nested:  # nested: let the parent finalize the shared run

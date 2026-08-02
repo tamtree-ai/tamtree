@@ -23,12 +23,27 @@ docker compose up -d      # studio at http://localhost:8000
 
 `docker compose up` starts four long-running containers (Postgres, Redis,
 Temporal, and one `tamtree all` container that supervises the api + webhook +
-workers) plus two one-shot init jobs (`migrate` applies the database schema;
-`temporal-namespaces` creates the two namespaces). Migrations run as a job —
-never at app boot.
+workers) plus three one-shot init jobs: `temporal-namespaces` creates the two
+namespaces, `migrate` applies the database schema, and `provision-roles` gives
+the non-owner runtime roles a login so the api and workers connect as them.
+Migrations run as a job — never at app boot.
 
 Open **http://localhost:8000**, register the first account, and you have a
 workspace.
+
+## What to do next
+
+- **Describe a workflow and let the composer build it** — the fastest path from
+  nothing to a running flow. See [Building a workflow by describing
+  it](composer.md).
+- **Start from a template** — the templates catalog installs a working flow plus
+  the agents, skills and model profiles it needs, as drafts you can edit.
+- **Take the tour by hand** — [Agents](agents.md) for crews,
+  [Triggers](triggers.md) for what starts a run, [Shaping data between
+  steps](shaping-data.md) for the expression language, and [Stopping to ask a
+  person](approvals.md) for approvals.
+- **Drive it from your terminal** — `tamtree login http://localhost:8000` and
+  then the [CLI](extend/cli.md).
 
 ## Optional profiles
 
@@ -36,7 +51,8 @@ Additive Compose profiles turn on extra backends:
 
 ```sh
 docker compose --profile local-ai up -d   # Ollama, pre-wired as a local model backend
-docker compose --profile qdrant  up -d     # Qdrant as the vector store (else pgvector)
+docker compose --profile qdrant  up -d    # Qdrant as the vector store (else pgvector)
+docker compose --profile minio   up -d    # MinIO as an S3-compatible object store
 ```
 
 ## Bring your own services
@@ -58,6 +74,8 @@ docker compose -f docker-compose.yml -f docker-compose.scale.yml \
 ```
 
 !!! note "Single host only"
-    The Compose object store is a shared local volume (`file://`), which only
-    works when every process can see the same disk. Multi-**node** deployment
-    needs an S3-compatible object store — that's the [Helm path](self-hosting.md).
+    The default Compose object store is a shared local volume (`file://`), which
+    only works when every process can see the same disk. Multi-**node**
+    deployment needs an S3-compatible object store — either the `minio` profile
+    above or a managed bucket, and in practice the
+    [Helm path](self-hosting.md).

@@ -7,11 +7,25 @@ authored against the SDK and ship either in-tree or as a **plugin package** (see
 ## A node in two styles
 
 - **Programmatic** — a Python class implementing `execute(ctx) -> outputs`. This
-  is the path every launch connector uses.
+  is the path every launch connector uses, and the only path when the node needs
+  real logic.
 - **Declarative** — an `http` operation spec on the manifest (URL/method/body
-  templates with `{param}` / `{credential.field}` placeholders) run by a generic
-  HTTP executor. The manifest field is frozen in the schema now; the generic
-  executor lands in a later release.
+  templates with `{param}` / `{credential.field}` placeholders) run by a shared
+  generic HTTP executor. **Both halves ship**: the same executor backs
+  declarative knowledge sources and declarative nodes on the canvas, so a
+  straightforward REST integration needs no Python at all. It handles HTTP,
+  pagination and record shapes; anything beyond that is the programmatic path.
+
+Scaffold either one rather than starting from a blank directory:
+
+```sh
+tamtree new plugin acme-tickets --family nodes            # code tier
+tamtree new extension acme-tickets --declarative --family nodes   # YAML tier
+tamtree new tool orders-mcp --mcp                          # an MCP tool server
+```
+
+A declarative extension is not a dead end: `tamtree extension eject` converts one
+into a code-tier plugin project when it outgrows the spec. It is one-way.
 
 Every node carries a **`NodeManifest`** (§17.2) that drives the editor's
 parameter panel: display name, description, typed params, inputs/outputs.
@@ -33,12 +47,27 @@ class UppercaseNode:
                          for item in ctx.input_items("main")]}
 ```
 
-## Test it with NodeTestKit
+## Test it
 
-`NodeTestKit` is an in-process harness with recorded request/response cassettes —
-a connector contract test is about ten lines. Test the node in isolation before
-any flow uses it; the same kit is re-exported from `tamtree_plugin_sdk.testing`
-for out-of-tree plugins.
+`tamtree_testkit` runs a compiled flow on an ephemeral in-memory engine with a
+scripted model — **no API keys and no running stack**, so a node's test is
+ordinary pytest:
+
+```python
+from tamtree_testkit import run_flow
+
+def test_uppercase():
+    result = run_flow("dist/flows/greet.yaml")
+    assert result.ok
+    assert result.output("uppercase")[0]["greeting"] == "HI"
+```
+
+`fake_model` scripts chat turns (including tool calls) for any agent node in the
+flow, which is what keeps a suite deterministic and free in CI. A
+`tamtree_instance` pytest fixture hands back the same runner as an object.
+
+For a whole plugin, `tamtree plugin test` validates the manifest and runs the SDK
+contract tests — that is the conformance bar a package has to clear.
 
 ## Registering a node
 

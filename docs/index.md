@@ -6,19 +6,43 @@ lead that plans and delegates to member subagents) — and run them durably on
 [Temporal](https://temporal.io), with every risky action routed through a
 human-in-the-loop inbox and every publish gated on evals.
 
-## Where to start
+These are the **developer docs**: contracts, extension points, and how to run
+the thing. If you only want to build workflows in the app, start with the
+[Quickstart](quickstart.md) and then use the studio — the composer will build a
+first workflow from a description.
+
+## Pick your path
 
 <div class="grid cards" markdown>
 
-- **[Quickstart](quickstart.md)** — `docker compose up` to a running studio in
-  under five minutes.
-- **[Self-host production guide](self-hosting.md)** — Compose scale-out, the
-  Helm chart, external managed services, and the Temporal dev-vs-prod boundary.
-- **[Authoring nodes & tools](authoring-nodes.md)** and **[Plugins](plugins.md)**
-  — extend Tamtree with your own connectors, guardrails, and judges.
-- **[MCP](mcp.md)** — connect external MCP servers, or publish your flows as MCP
-  tools.
-- **[API reference](api-reference.md)** — the `/v1` REST + SSE surface.
+- **Build on Tamtree**
+
+    Drive it from code. The [CLI](extend/cli.md) covers ~40 commands; the
+    [API](api-reference.md) and its generated Python/TypeScript clients cover the
+    rest; [config as code](extend/config-as-code.md) puts a whole workspace in
+    Git. Author your own [nodes and tools](authoring-nodes.md), connect
+    [MCP servers](mcp.md), and wire up [triggers](triggers.md).
+
+- **Package and distribute**
+
+    Ship something other people install. Start with
+    [Building a package](building-a-package.md), then the two extension tiers in
+    [Building a plugin](building-a-plugin.md) and the
+    [plugin developer guide](plugin-developer-guide.md). What runs where on a
+    hosted instance is in [Cloud extensibility](cloud-extensibility.md).
+
+- **Work on Tamtree itself**
+
+    [Contributing](contributing.md) has the local product loop and the gates.
+    [Architecture](architecture.md) is the authoritative behaviour spec —
+    decisions, workstreams, and every normative contract.
+
+- **Run it**
+
+    [Quickstart](quickstart.md) gets a studio up in under five minutes; the
+    [self-host production guide](self-hosting.md) and the
+    [operations set](ops/single-server.md) take it from there — Compose, Helm,
+    Terraform, backups, monitoring, sizing and cost.
 
 </div>
 
@@ -34,7 +58,11 @@ human-in-the-loop inbox and every publish gated on evals.
 - **Safe by construction.** Skills and imported content are quarantined until
   scanned; publishing is blocked unless every attached eval suite passes its
   threshold; mandatory workspace policies can't be overridden below the
-  workspace level.
+  workspace level; MCP tools must be re-reviewed when a server changes them.
+- **Two tiers of extension.** Simple integrations are declarative YAML executed
+  by a shared HTTP runtime; anything that needs real code ships as a Python
+  plugin package. Both register through the same entry points and the same
+  manifest.
 
 See the **[Architecture](architecture.md)** page for the full decision record
 and workstream map.

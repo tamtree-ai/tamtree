@@ -4,6 +4,8 @@ from typing import Any, TypeVar, Union, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="AgentToolSummary")
 
 
@@ -19,6 +21,7 @@ class AgentToolSummary:
         name (str):
         review_status (str):
         side_effecting (bool):
+        allow_autonomous (Union[Unset, bool]):  Default: False.
     """
 
     description: str
@@ -29,6 +32,7 @@ class AgentToolSummary:
     name: str
     review_status: str
     side_effecting: bool
+    allow_autonomous: Union[Unset, bool] = False
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -50,6 +54,8 @@ class AgentToolSummary:
 
         side_effecting = self.side_effecting
 
+        allow_autonomous = self.allow_autonomous
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -64,6 +70,8 @@ class AgentToolSummary:
                 "side_effecting": side_effecting,
             }
         )
+        if allow_autonomous is not UNSET:
+            field_dict["allow_autonomous"] = allow_autonomous
 
         return field_dict
 
@@ -96,6 +104,8 @@ class AgentToolSummary:
 
         side_effecting = d.pop("side_effecting")
 
+        allow_autonomous = d.pop("allow_autonomous", UNSET)
+
         agent_tool_summary = cls(
             description=description,
             id=id,
@@ -105,6 +115,7 @@ class AgentToolSummary:
             name=name,
             review_status=review_status,
             side_effecting=side_effecting,
+            allow_autonomous=allow_autonomous,
         )
 
         agent_tool_summary.additional_properties = d

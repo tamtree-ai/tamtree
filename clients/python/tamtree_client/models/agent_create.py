@@ -1,5 +1,5 @@
 from collections.abc import Mapping
-from typing import Any, TypeVar, Union, cast
+from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -7,6 +7,10 @@ from attrs import field as _attrs_field
 from ..models.agent_create_memory_mode import AgentCreateMemoryMode
 from ..models.agent_create_model_tier_type_0 import AgentCreateModelTierType0
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.agent_create_tool_options_type_0 import AgentCreateToolOptionsType0
+
 
 T = TypeVar("T", bound="AgentCreate")
 
@@ -27,6 +31,7 @@ class AgentCreate:
         policy_ids (Union[Unset, list[str]]):
         skill_version_ids (Union[Unset, list[str]]):
         tool_ids (Union[Unset, list[str]]):
+        tool_options (Union['AgentCreateToolOptionsType0', None, Unset]):
     """
 
     name: str
@@ -41,9 +46,12 @@ class AgentCreate:
     policy_ids: Union[Unset, list[str]] = UNSET
     skill_version_ids: Union[Unset, list[str]] = UNSET
     tool_ids: Union[Unset, list[str]] = UNSET
+    tool_options: Union["AgentCreateToolOptionsType0", None, Unset] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.agent_create_tool_options_type_0 import AgentCreateToolOptionsType0
+
         name = self.name
 
         allow_general_subagents = self.allow_general_subagents
@@ -96,6 +104,14 @@ class AgentCreate:
         if not isinstance(self.tool_ids, Unset):
             tool_ids = self.tool_ids
 
+        tool_options: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.tool_options, Unset):
+            tool_options = UNSET
+        elif isinstance(self.tool_options, AgentCreateToolOptionsType0):
+            tool_options = self.tool_options.to_dict()
+        else:
+            tool_options = self.tool_options
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -125,11 +141,15 @@ class AgentCreate:
             field_dict["skill_version_ids"] = skill_version_ids
         if tool_ids is not UNSET:
             field_dict["tool_ids"] = tool_ids
+        if tool_options is not UNSET:
+            field_dict["tool_options"] = tool_options
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.agent_create_tool_options_type_0 import AgentCreateToolOptionsType0
+
         d = dict(src_dict)
         name = d.pop("name")
 
@@ -196,6 +216,23 @@ class AgentCreate:
 
         tool_ids = cast(list[str], d.pop("tool_ids", UNSET))
 
+        def _parse_tool_options(data: object) -> Union["AgentCreateToolOptionsType0", None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                tool_options_type_0 = AgentCreateToolOptionsType0.from_dict(data)
+
+                return tool_options_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["AgentCreateToolOptionsType0", None, Unset], data)
+
+        tool_options = _parse_tool_options(d.pop("tool_options", UNSET))
+
         agent_create = cls(
             name=name,
             allow_general_subagents=allow_general_subagents,
@@ -209,6 +246,7 @@ class AgentCreate:
             policy_ids=policy_ids,
             skill_version_ids=skill_version_ids,
             tool_ids=tool_ids,
+            tool_options=tool_options,
         )
 
         agent_create.additional_properties = d

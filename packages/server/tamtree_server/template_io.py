@@ -1183,6 +1183,7 @@ async def _install_template_package(
                 agent.metadata.name, spec, "skills", result.skill_versions, "skill"
             ),
             tool_ids=[],  # tools are environment-bound; the importer reconnects
+            tool_allow_autonomous={},  # nothing attached yet, so nothing to opt out
             knowledge_base_ids=_agent_refs(
                 agent.metadata.name,
                 spec,

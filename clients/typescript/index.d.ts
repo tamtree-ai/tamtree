@@ -622,6 +622,10 @@ export interface components {
             skill_version_ids?: string[];
             /** Tool Ids */
             tool_ids?: string[];
+            /** Tool Options */
+            tool_options?: {
+                [key: string]: components["schemas"]["ToolAttachOptions"];
+            } | null;
         };
         /** AgentInsights */
         AgentInsights: {
@@ -779,6 +783,11 @@ export interface components {
         };
         /** AgentToolSummary */
         AgentToolSummary: {
+            /**
+             * Allow Autonomous
+             * @default false
+             */
+            allow_autonomous: boolean;
             /** Description */
             description: string;
             /** Id */
@@ -822,6 +831,10 @@ export interface components {
             skill_version_ids?: string[] | null;
             /** Tool Ids */
             tool_ids?: string[] | null;
+            /** Tool Options */
+            tool_options?: {
+                [key: string]: components["schemas"]["ToolAttachOptions"];
+            } | null;
         };
         /** AgentUsageFlow */
         AgentUsageFlow: {
@@ -4792,6 +4805,14 @@ export interface components {
             reason?: string | null;
             /** Sent */
             sent: boolean;
+        };
+        /** ToolAttachOptions */
+        ToolAttachOptions: {
+            /**
+             * Allow Autonomous
+             * @default false
+             */
+            allow_autonomous: boolean;
         };
         /** ToolOut */
         ToolOut: {

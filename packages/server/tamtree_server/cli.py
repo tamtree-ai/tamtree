@@ -210,6 +210,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
 
     partitions = PgPartitionMaintainer(db_engine)
     from tamtree_server.knowledge_ingest import PostgresKbStore, ServerIngestor
+    from tamtree_server.knowledge_search import PgRetriever
     from tamtree_server.tool_runtime_wiring import build_tool_runtime
 
     tool_runtime = build_tool_runtime(
@@ -315,6 +316,10 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
             models=models,
             block_private=settings.egress_block_private_effective(),
         ),
+        # P6.2 `ctx.knowledge_search` for `tamtree.retrieve` — the same search
+        # the managed `knowledge.search` tool runs for an agent, so a node and
+        # an agent can never see one knowledge base differently.
+        retriever=PgRetriever(engine=db_engine, registry=registry, models=models),
         guardrails=guardrails,
         evals=evals,
         promotions=promotions,

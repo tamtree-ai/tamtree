@@ -10,16 +10,27 @@ Execution sequencing runs over *data* edges only (ports of type `main` /
 `error`); `ai_*` ports are cluster attachments (WS5), not sequence edges.
 """
 
-from collections.abc import Mapping
+import json
+import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
-from tamtree_sdk import Connection, FlowDefinition, NodeInstance, NodeManifest, PortSpec
+from tamtree_sdk import (
+    Connection,
+    FlowDefinition,
+    NodeInstance,
+    NodeManifest,
+    PortSpec,
+    VariableSpec,
+)
 
 __all__ = [
     "ExecutionPlan",
     "FlowValidationError",
     "StepOutcome",
     "ValidationIssue",
+    "coerce_variable",
+    "coerce_variable_updates",
     "compute_execution_order",
     "data_edges",
     "partial_run_nodes",
@@ -42,6 +53,29 @@ _CREW_NO_LEAD = "add an Agent to this crew — a crew runs its lead agent"
 _CREW_SECOND_LEAD = "a crew has one lead — remove or merge this second Agent"
 _CREW_TRIGGER = "crews start from conversations (chat, API), not triggers — remove this step"
 _CREW_DEAD_STEP = "this step will never run — a crew runs its lead agent, not steps"
+
+# Phase 6 workflow variables (§6.7 `$vars`). Like the crew lead types above, the
+# writer's node *type* is caller-supplied policy so the kernel imports no
+# concrete node package (§20.2 rule 4) — and for the same reason the param it
+# writes through is named here as a string rather than read off a manifest,
+# which has no vocabulary for "the keys of this object are variable names".
+DEFAULT_VARIABLE_WRITER_TYPES = frozenset({"tamtree.set_variable"})
+_VARIABLE_ASSIGNMENTS_PARAM = "assignments"
+
+# §WS2 Loop, same caller-supplied-policy shape as the two sets above. A loop
+# runs its body under a `{node}:{k}.` step prefix (D-L5), and `MAX_NESTING_DEPTH`
+# counts dots in that prefix — so a loop node whose *own* id carried a dot or a
+# colon would forge a nesting level and slip the depth guard. The frontend's
+# generated ids already match this; the rule fences hand-authored JSON.
+DEFAULT_LOOP_TYPES = frozenset({"tamtree.loop"})
+_LOOP_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+# `json` is deliberately absent: it is the escape hatch for a list, an object or
+# anything else that survived JSON parsing, so there is nothing to check.
+_VARIABLE_TYPES: dict[str, tuple[type, ...]] = {
+    "string": (str,),
+    "number": (int, float),
+    "boolean": (bool,),
+}
 
 
 @dataclass(frozen=True)
@@ -240,6 +274,173 @@ def compute_execution_order(
     return order
 
 
+def _variable_type_matches(declared: str, value: object) -> bool:
+    expected = _VARIABLE_TYPES.get(declared)
+    if expected is None:  # "json" — anything goes
+        return True
+    # A bool is an int in Python and would sail through a `number` declaration;
+    # a flag stored in a counter is exactly the confusion this check is for.
+    if declared == "number" and isinstance(value, bool):
+        return False
+    return isinstance(value, expected)
+
+
+def coerce_variable(name: str, declared: str, value: object) -> object:
+    """One variable write, checked against its declared type (§6.7).
+
+    Coercing rather than merely checking, because the value usually arrives
+    from an expression over runtime data and JSON is careless about which side
+    of the string boundary a number sits on: `{{ $json.count }}` over an API
+    that answers `"42"` is the ordinary case, not the exotic one. What is
+    *not* coerced is anything ambiguous — a non-numeric string is an error, not
+    a zero, and truthiness never stands in for a boolean.
+
+    Raises `ValueError`; the caller turns that into the step's failure."""
+    if declared == "json" or value is None:
+        return value  # json takes anything; None is "unset", legal for every type
+    if declared == "string":
+        return value if isinstance(value, str) else _json_text(value)
+    if declared == "number":
+        if isinstance(value, bool):  # a bool is an int in Python; refuse the confusion
+            raise ValueError(f"variable {name!r} is declared as number but got a boolean")
+        if isinstance(value, int | float):
+            return value
+        if isinstance(value, str):
+            try:
+                return float(value) if ("." in value or "e" in value.lower()) else int(value)
+            except ValueError:
+                raise ValueError(
+                    f"variable {name!r} is declared as number but got {value!r}"
+                ) from None
+        raise ValueError(f"variable {name!r} is declared as number but got {type(value).__name__}")
+    if declared == "boolean":
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str) and value.strip().lower() in ("true", "false"):
+            return value.strip().lower() == "true"
+        raise ValueError(f"variable {name!r} is declared as boolean but got {value!r}")
+    return value
+
+
+def _json_text(value: object) -> str:
+    """A string variable's view of a non-string value. Lists and objects go
+    through JSON so the result is re-readable, not Python's `repr`."""
+    if isinstance(value, list | dict):
+        return json.dumps(value, sort_keys=True)
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def coerce_variable_updates(
+    specs: Sequence[VariableSpec], updates: Mapping[str, object]
+) -> dict[str, object]:
+    """Every write a step reported, checked against the flow's declarations.
+
+    Runs in the activity rather than in the writing node, because the
+    declarations live on the `FlowDefinition` and a node only ever sees its own
+    params — and because the write seam is deliberately generic (D-V4), so this
+    covers whatever writes next as well as `Set Variable`."""
+    declared = {spec.name: spec.type for spec in specs}
+    checked: dict[str, object] = {}
+    for name, value in updates.items():
+        if name not in declared:
+            known = ", ".join(sorted(declared)) or "none"
+            raise ValueError(f"variable {name!r} is not declared on this flow (declared: {known})")
+        checked[name] = coerce_variable(name, declared[name], value)
+    return checked
+
+
+def _check_variables(
+    definition: FlowDefinition, writer_types: frozenset[str]
+) -> list[ValidationIssue]:
+    """§6.7 `$vars`: declarations are consistent, and every write names one.
+
+    Undeclared writes fail here — at save, in the editor — rather than
+    resolving to nothing at 3am (D-V7). The read side is a lint in the editor
+    instead: a `{{ $vars.typo }}` that blocked publishing would make a flow
+    unsaveable mid-edit, and it already has a defined runtime meaning (`None`).
+
+    The identifier shape of a name is enforced by `VariableSpec` itself, so a
+    definition cannot reach here carrying one; duplicates and defaults cannot
+    be, because neither is visible to a single spec."""
+    issues: list[ValidationIssue] = []
+    declared: dict[str, str] = {}
+    for spec in definition.variables:
+        if spec.name in declared:
+            issues.append(ValidationIssue(f"variable {spec.name!r} is declared twice"))
+            continue
+        declared[spec.name] = spec.type
+        if spec.default is not None and not _variable_type_matches(spec.type, spec.default):
+            issues.append(
+                ValidationIssue(
+                    f"variable {spec.name!r} is declared as {spec.type} but its default "
+                    f"is {type(spec.default).__name__}"
+                )
+            )
+
+    for node in definition.nodes:
+        if node.type not in writer_types:
+            continue
+        assignments = node.params.get(_VARIABLE_ASSIGNMENTS_PARAM)
+        if not isinstance(assignments, dict):
+            continue  # shape is the node's own business; only names are ours
+        for name in assignments:
+            if name not in declared:
+                known = ", ".join(sorted(declared)) or "none yet"
+                issues.append(
+                    ValidationIssue(
+                        f"variable {name!r} is not declared on this flow "
+                        f"(declared: {known}) — add it in the flow's variables",
+                        node_id=node.id,
+                    )
+                )
+    return issues
+
+
+def _check_loops(definition: FlowDefinition, loop_types: frozenset[str]) -> list[ValidationIssue]:
+    """§WS2 Loop: the three things a loop node must have before it can run.
+
+    Publication of the body flow is *not* checked here — `load_execution_plan`
+    resolves it at run time exactly as Run Sub-workflow does, and duplicating
+    that would make a flow unsaveable while its body is still a draft."""
+    issues: list[ValidationIssue] = []
+    for node in definition.nodes:
+        if node.type not in loop_types:
+            continue
+        if not _LOOP_ID_RE.match(node.id):
+            issues.append(
+                ValidationIssue(
+                    "a loop step's id may use only letters, numbers, '-' and '_'",
+                    node_id=node.id,
+                )
+            )
+        if not str(node.params.get("flow_id") or "").strip():
+            issues.append(
+                ValidationIssue("pick the flow this loop runs each pass", node_id=node.id)
+            )
+        mode = str(node.params.get("mode") or "for_each")
+        if mode == "while":
+            if not str(node.params.get("condition") or "").strip():
+                issues.append(
+                    ValidationIssue(
+                        "a loop that repeats while a condition holds needs that condition",
+                        node_id=node.id,
+                    )
+                )
+        else:
+            raw = node.params.get("batch_size", 1)
+            try:
+                batch_size = int(float(raw)) if raw not in (None, "") else 1
+            except (TypeError, ValueError):
+                batch_size = 0
+            if batch_size < 1:
+                issues.append(
+                    ValidationIssue("a loop must take at least one item per pass", node_id=node.id)
+                )
+    return issues
+
+
 def _check_crew(
     definition: FlowDefinition,
     manifests: Mapping[str, NodeManifest],
@@ -279,12 +480,17 @@ def validate_flow(
     manifests: Mapping[str, NodeManifest],
     *,
     crew_lead_types: frozenset[str] = DEFAULT_CREW_LEAD_TYPES,
+    variable_writer_types: frozenset[str] = DEFAULT_VARIABLE_WRITER_TYPES,
+    loop_types: frozenset[str] = DEFAULT_LOOP_TYPES,
 ) -> None:
     """The §17.10 validation function. Collects every defect, then raises one
     FlowValidationError whose issues each carry node id + reason. A `crew` flow
     additionally gets the WS5 crew topology rules (`_check_crew`); a `pipeline`
     is validated exactly as before (`tamtree.agent` as a single-call step and
-    `tamtree.crew` as a step both stay legal)."""
+    `tamtree.crew` as a step both stay legal). Both flow types get the §6.7
+    variable rules (`_check_variables`) — a crew declares none today, and an
+    empty list has nothing to say — and the §WS2 Loop rules (`_check_loops`),
+    which say nothing about a flow carrying no loop."""
     issues: list[ValidationIssue] = []
 
     seen: set[str] = set()
@@ -333,6 +539,9 @@ def validate_flow(
             compute_execution_order(definition, manifests)
         except FlowValidationError as error:
             issues.extend(error.issues)
+
+    issues.extend(_check_variables(definition, variable_writer_types))
+    issues.extend(_check_loops(definition, loop_types))
 
     if definition.flow_type == "crew":
         issues.extend(_check_crew(definition, manifests, crew_lead_types))

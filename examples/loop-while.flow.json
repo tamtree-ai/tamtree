@@ -1,0 +1,39 @@
+{
+  "api_version": "tamtree.dev/v1",
+  "flow_type": "pipeline",
+  "nodes": [
+    {
+      "id": "start",
+      "type": "tamtree.manual_trigger",
+      "position": [0.0, 0.0]
+    },
+    {
+      "id": "revisions",
+      "type": "tamtree.loop",
+      "position": [200.0, 0.0],
+      "params": {
+        "flow_id": "loop-body",
+        "mode": "while",
+        "condition": "{{ $json['draft_ready'] != 'YES' }}",
+        "max_iterations": 5,
+        "on_max_iterations": "fail"
+      }
+    },
+    {
+      "id": "publish",
+      "type": "tamtree.set",
+      "position": [400.0, 0.0],
+      "params": {
+        "keep_only_set": true,
+        "fields": {
+          "summary": "ready after {{ $json['round'] }} rounds"
+        }
+      }
+    }
+  ],
+  "connections": [
+    { "from_node": "start", "to_node": "revisions" },
+    { "from_node": "revisions", "to_node": "publish" }
+  ],
+  "nodes_in_order": ["start", "revisions", "publish"]
+}

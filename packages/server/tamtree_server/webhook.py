@@ -8,8 +8,14 @@ stripped — and starts the *published* flow version (§6.2).
 Respond modes (per the trigger node's `respond` param):
 - `immediately` — 202 with the run id and a poll URL.
 - `when_finished` — wait up to the flow's `sync_timeout_ms` for a terminal
-  status and answer with the last step's output; fall back to 202 + poll
-  URL on timeout.
+  status and answer with the run's output; fall back to 202 + poll URL on
+  timeout.
+
+A `when_finished` flow that ran a **Respond to Webhook** step gets the response
+that step authored — its status code, its headers, its body, with no Tamtree
+envelope around it (§WS2). A flow that ran none keeps the historical answer
+byte for byte: `{"run_id", "status", "output"}` over the last step with an
+output. Live integrations depend on that, so it is not negotiable.
 """
 
 import asyncio
@@ -43,6 +49,46 @@ webhook_router = APIRouter()
 # Inbound credentials never become run data (P3.2 build rule): callers
 # authenticate the *webhook*, not the flow's downstream steps.
 STRIPPED_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization", "x-api-key"})
+
+# §WS2 Respond to Webhook: the node's type key, and the key it stamps its
+# `{status_code, headers, body}` envelope under on its first output item.
+#
+# Literals rather than an import from `tamtree_nodes`, deliberately, and for the
+# same reason the engine spells `APPROVAL_NODE_TYPES` out: the node lives in a
+# plugin distribution the kernel does not depend on, and `make kernel-smoke`
+# (I4) boots this server with zero plugins installed. `test_webhook.py` asserts
+# both against the node itself, so the two cannot drift in silence.
+RESPOND_NODE_TYPE = "tamtree.respond_to_webhook"
+RESPONSE_KEY = "_response"
+
+# Headers an author may not set on the response. The RFC 9110 hop-by-hop set
+# belongs to the connection, not to the message, and `content-length` is
+# computed from the body we are about to send — letting either through would
+# let a flow desynchronise the framing of its own reply.
+HOP_BY_HOP_HEADERS = frozenset(
+    {
+        "connection",
+        "content-length",
+        "keep-alive",
+        "proxy-authenticate",
+        "proxy-authorization",
+        "te",
+        "trailer",
+        "trailers",
+        "transfer-encoding",
+        "upgrade",
+    }
+)
+
+# Status codes that must not carry a body (RFC 9110 §6.4.1, §15.3.5, §15.4.5).
+# A flow that asks for a 204 with content gets the 204 without it.
+BODYLESS_STATUSES = frozenset({204, 304})
+
+# What a serialized authored body may weigh. The ingress had no response cap at
+# all before this — nothing else here reads a step output back to the caller —
+# so this is a new number rather than a borrowed one, and 1 MB is generous for
+# an API reply while keeping a runaway Aggregate out of a synchronous response.
+MAX_RESPONSE_BYTES = 1024 * 1024
 
 
 def _redacted_sample(item: dict[str, Any]) -> dict[str, Any]:
@@ -101,6 +147,98 @@ def _accepted(run_id: str, status: str) -> JSONResponse:
     return JSONResponse(
         {"run_id": run_id, "status": status, "poll_url": f"/v1/runs/{run_id}"},
         status_code=202,
+    )
+
+
+def _envelope(doc: Any) -> dict[str, Any] | None:
+    """The `_response` a Respond to Webhook step stamped on its first `main`
+    item, or None if the persisted document does not carry one. None means
+    "nothing was authored" and the caller falls back to the historical
+    envelope — a malformed document must never cost a live integration its
+    reply."""
+    if not isinstance(doc, dict):
+        return None
+    items = doc.get("main")
+    if not isinstance(items, list) or not items:
+        return None
+    first = items[0]
+    payload = first.get("json") if isinstance(first, dict) else None
+    envelope = payload.get(RESPONSE_KEY) if isinstance(payload, dict) else None
+    return envelope if isinstance(envelope, dict) else None
+
+
+def _authored_status(raw: Any) -> int:
+    """100..599, or 200. Clamped rather than trusted: `status_code` is an
+    expression an author wrote, so it can resolve to anything at all, and a
+    number outside the HTTP range would fail deep inside the ASGI server where
+    the caller learns nothing."""
+    if isinstance(raw, bool) or not isinstance(raw, int | float | str):
+        return 200
+    try:
+        code = int(raw)
+    except (TypeError, ValueError):
+        return 200
+    return code if 100 <= code <= 599 else 200
+
+
+def _authored_headers(raw: Any) -> dict[str, str]:
+    """The author's headers, minus the ones that must not cross this boundary.
+
+    Header names and values are flow data reaching an HTTP response, so a CR or
+    LF in either is response splitting — refused here the way `render_template`
+    refuses a newline in a rendered header. Dropped and logged rather than
+    failing the whole reply: the caller still gets the status and body the flow
+    decided, and the author gets a line naming the header."""
+    headers: dict[str, str] = {}
+    if not isinstance(raw, dict):
+        return headers
+    for key, value in raw.items():
+        name, text_value = str(key), str(value)
+        if any(char in name or char in text_value for char in "\r\n"):
+            logger.warning("webhook response header %r dropped: it contains a newline", name)
+            continue
+        if name.lower() in HOP_BY_HOP_HEADERS:
+            logger.warning("webhook response header %r dropped: the connection owns it", name)
+            continue
+        try:  # latin-1 is what an ASGI server can put on the wire
+            f"{name}{text_value}".encode("latin-1")
+        except UnicodeEncodeError:
+            logger.warning("webhook response header %r dropped: it is not latin-1", name)
+            continue
+        headers[name] = text_value
+    return headers
+
+
+def _authored_response(envelope: dict[str, Any], run_id: str) -> Response:
+    """The §WS2 authored reply: the flow's own status, headers and body, with
+    no Tamtree envelope around them. That absence is the whole point — a
+    webhook that cannot answer `404 {"error": "unknown order"}` is not an
+    API."""
+    status = _authored_status(envelope.get("status_code"))
+    headers = _authored_headers(envelope.get("headers"))
+    body = envelope.get("body")
+    if body is None or status in BODYLESS_STATUSES or status < 200:
+        return Response(status_code=status, headers=headers)
+    content = body.encode("utf-8") if isinstance(body, str) else json.dumps(body).encode("utf-8")
+    if len(content) > MAX_RESPONSE_BYTES:
+        # Loud, not truncated: half a JSON document is not a smaller answer,
+        # it is an invalid one, and falling back to the old envelope would
+        # hand the caller a different contract without telling anybody.
+        raise ApiError(
+            500,
+            "internal",
+            "the flow's authored response is too large to return synchronously",
+            detail={"run_id": run_id, "bytes": len(content), "limit": MAX_RESPONSE_BYTES},
+        )
+    # The node sets a content-type from the body kind, so this only fires for a
+    # hand-written definition; an explicit header always wins (Starlette's
+    # `init_headers` skips `media_type` when the dict already names one).
+    typed = any(name.lower() == "content-type" for name in headers)
+    return Response(
+        content=content,
+        status_code=status,
+        headers=headers,
+        media_type=None if typed else "application/json",
     )
 
 
@@ -382,6 +520,20 @@ async def receive_webhook(path: str, request: Request, deps: DepsDep) -> Respons
                 text("SELECT status, error FROM runs WHERE id = :id"), {"id": run_id}
             )
         ).first()
+        # §WS2: the EARLIEST respond step wins, not the last. A flow may reach
+        # two of them on two branches, and "whichever sorted last" is exactly
+        # the coin flip this node exists to remove — ascending step_index is a
+        # rule an author can predict from the canvas.
+        authored = (
+            await conn.execute(
+                text(
+                    "SELECT output_ref FROM run_steps WHERE run_id = :id"
+                    " AND node_type = :node_type AND output_ref IS NOT NULL"
+                    " ORDER BY step_index ASC LIMIT 1"
+                ),
+                {"id": run_id, "node_type": RESPOND_NODE_TYPE},
+            )
+        ).first()
         last_step = (
             await conn.execute(
                 text(
@@ -392,7 +544,17 @@ async def receive_webhook(path: str, request: Request, deps: DepsDep) -> Respons
             )
         ).first()
     if not finished or run is None:
+        # Unchanged by the respond node: the run has not reached a terminal
+        # status, so there is nothing to serve yet even if the step already ran.
         return _accepted(run_id, str(run.status) if run is not None else "queued")
+    if authored is not None and authored.output_ref:
+        envelope = _envelope(await deps.object_store.get_json(str(authored.output_ref)))
+        if envelope is not None:
+            # Ahead of the status check on purpose. The step ran, so the flow
+            # decided its answer; a node that failed *after* that does not
+            # retract it, and turning the author's 201 into a 500 would make
+            # the response depend on work the caller was never waiting for.
+            return _authored_response(envelope, run_id)
     if str(run.status) != "succeeded":
         raise ApiError(
             500,

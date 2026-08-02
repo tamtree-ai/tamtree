@@ -62,6 +62,12 @@ def scope(**overrides: Any) -> ExpressionScope:
     return dataclasses.replace(BASE_SCOPE, **overrides)
 
 
+def raises_expr_error_with(expression: str, variables: dict[str, Any]) -> ExpressionError:
+    with pytest.raises(ExpressionError) as excinfo:
+        evaluate(expression, scope(variables=variables))
+    return excinfo.value
+
+
 def raises_expr_error(expression: str) -> ExpressionError:
     with pytest.raises(ExpressionError) as excinfo:
         evaluate(expression, scope())
@@ -412,3 +418,65 @@ class TestDeterminismAndScope:
         )
         value = evaluate('$binary["doc"]["storage_key"]', scope(item=item))
         assert value == "ws/w/binary/b1"
+
+
+class TestWorkflowVariables:
+    """§6.7 `$vars` — the run's declared, run-scoped state (Phase 6).
+
+    Access is **subscript**, exactly as for `$json`: this evaluator exposes a
+    wrapped mapping's declared methods as attributes and nothing else, so
+    `$vars["draft_ready"]` reads a variable and `$vars.draft_ready` is an
+    error naming the attribute it could not find. Same rule everywhere, and
+    the reason the docs say so out loud."""
+
+    def test_reads_a_variable(self) -> None:
+        assert evaluate('$vars["draft_ready"]', scope(variables={"draft_ready": "YES"})) == "YES"
+        assert evaluate('$vars["retries"]', scope(variables={"retries": 3})) == 3
+
+    def test_walks_into_a_json_variable(self) -> None:
+        vars_ = {"config": {"retry": {"limit": 5}, "tags": ["a", "b"]}}
+        assert evaluate('$vars["config"]["retry"]["limit"]', scope(variables=vars_)) == 5
+        assert evaluate('$vars["config"]["tags"][1]', scope(variables=vars_)) == "b"
+
+    def test_missing_variable_is_none_not_an_error(self) -> None:
+        # §6.7's standing rule: missing keys resolve to None to keep authoring
+        # forgiving. A declared-but-unwritten variable reads as its default,
+        # because the run seeds the dict from the declarations.
+        assert evaluate('$vars["nothing"]', scope(variables={"something": 1})) is None
+        assert evaluate('$vars["nothing"]', scope()) is None
+
+    def test_dotted_access_is_an_error_like_every_other_mapping(self) -> None:
+        error = raises_expr_error_with("$vars.draft_ready", {"draft_ready": "YES"})
+        assert "draft_ready" in str(error)
+
+    def test_the_mapping_methods_are_available(self) -> None:
+        vars_ = {"a": 1, "b": 2}
+        assert evaluate('$vars.get("a")', scope(variables=vars_)) == 1
+        assert evaluate("sorted($vars.keys())", scope(variables=vars_)) == ["a", "b"]
+
+    def test_is_usable_in_a_condition(self) -> None:
+        # The while-recipe's condition shape, which is the point of Phase 6.
+        assert evaluate('$vars["draft_ready"] != "YES"', scope(variables={"draft_ready": "NO"}))
+        assert evaluate('$vars["count"] + 1', scope(variables={"count": 4})) == 5
+
+    @pytest.mark.parametrize(
+        "expression",
+        [
+            '$vars["x"] = 1',
+            '($vars["x"] := 1)',
+            "$vars.__class__",
+            "$vars.items.__globals__",
+        ],
+    )
+    def test_stays_read_only_and_unreachable(self, expression: str) -> None:
+        # The allowlist has no assignment form and the wrapper exposes no
+        # dunders, so none of these can parse or resolve. Asserted anyway: if
+        # the allowlist is ever loosened, this is the test that fails first.
+        with pytest.raises(ExpressionError):
+            evaluate(expression, scope(variables={"x": 0}))
+
+    def test_interpolates_into_a_string_parameter(self) -> None:
+        resolved = resolve_string(
+            'draft is {{ $vars["draft_ready"] }}', scope(variables={"draft_ready": "NO"})
+        )
+        assert resolved == "draft is NO"

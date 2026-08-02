@@ -54,8 +54,11 @@ import {
   crewLeadAgentLint,
   crewReferenceLint,
   crewLint,
+  loopLint,
   memberCapabilityLint,
   pipelineLint,
+  respondLint,
+  variableLint,
   CREW_LEAD_TYPES,
   type FlowLintIssue,
 } from './flow-lint';
@@ -676,6 +679,15 @@ function FlowCanvasInner({
     ];
   }, [definition.flow_type, lintNodes]);
 
+  /* §6.7 variables: a read of something undeclared, and a declared variable
+     nothing ever sets. Both warnings — the engine blocks the undeclared *write*
+     at save, but a read has a defined runtime meaning (nothing) and blocking on
+     it would make a flow unsaveable half way through renaming a variable. */
+  const variableIssues = useMemo(
+    () => variableLint(definition.variables, lintNodes),
+    [definition.variables, lintNodes],
+  );
+
   /* A pipeline step whose `agent_id` is no longer published (Phase 2 task 2.3).
      Warning severity — the run fails on it, but blocking Publish would strand
      the rest of the draft behind an agent the author may not own. Same
@@ -726,6 +738,19 @@ function FlowCanvasInner({
       ),
     [definition.flow_type, lintNodes, flowCatalog.data],
   );
+
+  /* Phase 7 task 7.5: a Loop step whose while-condition reads nothing from the
+     pass (so its length was decided before it started), or whose body is the
+     flow being edited (self-recursion dies at the depth guard on level 3).
+     Warnings both — `validate_flow` owns the unambiguous defects, and a loop
+     pointed at a body still being written is a reasonable half-finished state. */
+  const loopIssues = useMemo(() => loopLint(lintNodes, flowId), [lintNodes, flowId]);
+
+  /* Phase 5 task 5.3: a Respond to Webhook step nothing will ever read — no
+     Webhook Trigger in the flow, or one that answers its caller right away.
+     Warnings: the step is legal and runs green, so the only sign of trouble is
+     a caller quietly getting Tamtree's envelope instead of the flow's answer. */
+  const respondIssues = useMemo(() => respondLint(lintNodes), [lintNodes]);
 
   /* The lead's own dangling-agent rule, the counterpart to the member one
      below. Error, not warning: the harness resolves the lead's agent with the
@@ -778,8 +803,21 @@ function FlowCanvasInner({
       ...crewRefIssues,
       ...crewLeadIssues,
       ...memberIssues,
+      ...variableIssues,
+      ...loopIssues,
+      ...respondIssues,
     ],
-    [topologyIssues, agentRefIssues, agentToolIssues, crewRefIssues, crewLeadIssues, memberIssues],
+    [
+      topologyIssues,
+      agentRefIssues,
+      agentToolIssues,
+      crewRefIssues,
+      crewLeadIssues,
+      memberIssues,
+      variableIssues,
+      loopIssues,
+      respondIssues,
+    ],
   );
 
   /* First issue wins per node: topology errors are prepended, so a lead with a

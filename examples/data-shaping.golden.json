@@ -1,0 +1,188 @@
+{
+  "node_outputs": {
+    "by_region": {
+      "main": [
+        {
+          "binary": null,
+          "json": {
+            "how_many": 2,
+            "largest": 90,
+            "orders": [
+              {
+                "amount": 90,
+                "id": "a4",
+                "region": "apac"
+              },
+              {
+                "amount": 40,
+                "id": "a2",
+                "region": "apac"
+              }
+            ],
+            "region": "apac",
+            "total": 130
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "how_many": 3,
+            "largest": 275,
+            "orders": [
+              {
+                "amount": 275,
+                "id": "a3",
+                "region": "emea"
+              },
+              {
+                "amount": 120,
+                "id": "a1",
+                "region": "emea"
+              },
+              {
+                "amount": 60,
+                "id": "a5",
+                "region": "emea"
+              }
+            ],
+            "region": "emea",
+            "total": 455
+          }
+        }
+      ]
+    },
+    "orders": {
+      "main": [
+        {
+          "binary": null,
+          "json": {
+            "rows": [
+              {
+                "amount": 120,
+                "id": "a1",
+                "region": "emea"
+              },
+              {
+                "amount": 40,
+                "id": "a2",
+                "region": "apac"
+              },
+              {
+                "amount": 275,
+                "id": "a3",
+                "region": "emea"
+              },
+              {
+                "amount": 90,
+                "id": "a4",
+                "region": "apac"
+              },
+              {
+                "amount": 60,
+                "id": "a5",
+                "region": "emea"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "ranked": {
+      "main": [
+        {
+          "binary": null,
+          "json": {
+            "amount": 90,
+            "id": "a4",
+            "region": "apac"
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "amount": 40,
+            "id": "a2",
+            "region": "apac"
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "amount": 275,
+            "id": "a3",
+            "region": "emea"
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "amount": 120,
+            "id": "a1",
+            "region": "emea"
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "amount": 60,
+            "id": "a5",
+            "region": "emea"
+          }
+        }
+      ]
+    },
+    "split": {
+      "main": [
+        {
+          "binary": null,
+          "json": {
+            "amount": 120,
+            "id": "a1",
+            "region": "emea"
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "amount": 40,
+            "id": "a2",
+            "region": "apac"
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "amount": 275,
+            "id": "a3",
+            "region": "emea"
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "amount": 90,
+            "id": "a4",
+            "region": "apac"
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "amount": 60,
+            "id": "a5",
+            "region": "emea"
+          }
+        }
+      ]
+    },
+    "start": {
+      "main": [
+        {
+          "binary": null,
+          "json": {}
+        }
+      ]
+    }
+  },
+  "status": "succeeded"
+}

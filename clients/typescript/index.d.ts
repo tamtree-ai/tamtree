@@ -325,6 +325,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/runs/{run_id}/human": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Run Decision
+         * @description Answer a pipeline run parked on an approval gate.
+         *
+         *     The crew path for this is `POST /v1/conversations/{id}/message` — a
+         *     pipeline has no conversation to hang a reply off, so the decision is
+         *     addressed to the run itself. Everything below it is the same mechanism:
+         *     the same `human_input` signal, the same `HumanMessage` payload, so the
+         *     cross-run approval inbox (§16, post-v1) has one thing to build on.
+         *
+         *     409, never a silent no-op, when the run is not parked: an approval that
+         *     arrives after someone else answered, or after the gate timed out, must
+         *     tell the caller so rather than accepting a decision that changed nothing.
+         *     Two reviewers racing is the expected case, not an edge case.
+         */
+        post: operations["post_run_decision_v1_runs__run_id__human_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/runs/{run_id}/replay": {
         parameters: {
             query?: never;
@@ -2037,6 +2068,8 @@ export interface components {
                 [key: string]: components["schemas"]["Item"][];
             };
             settings?: components["schemas"]["FlowSettings"];
+            /** Variables */
+            variables?: components["schemas"]["VariableSpec"][];
         };
         /**
          * FlowOrganizationPut
@@ -4236,6 +4269,27 @@ export interface components {
             /** Profile Names */
             profile_names: string[];
         };
+        /**
+         * RunDecisionIn
+         * @description One answer to a run parked on a §6.8 approval gate. `node_id` names the
+         *     gate being answered — carried so a client that raced a resume is answering
+         *     something it can still identify, and so the audit row says *what* was
+         *     approved rather than only that something was.
+         */
+        RunDecisionIn: {
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "approve" | "reject";
+            /**
+             * Message
+             * @default
+             */
+            message: string;
+            /** Node Id */
+            node_id: string;
+        };
         /** RunDetail */
         RunDetail: {
             run: components["schemas"]["RunOut"];
@@ -5079,6 +5133,31 @@ export interface components {
             /** Error Type */
             type: string;
         };
+        /**
+         * VariableSpec
+         * @description One run-scoped variable a flow declares (§6.7 `$vars`).
+         *
+         *     Declared here rather than sprung into being by whoever writes first, so a
+         *     typo fails in the editor instead of resolving to `None` at 3am, and so the
+         *     editor can offer the names before any of them has ever been written.
+         *
+         *     The type vocabulary is `ParamType`'s, deliberately — a flow author already
+         *     knows those four words from every node's config, and `json` is the escape
+         *     hatch for a list or an object.
+         */
+        VariableSpec: {
+            /** Default */
+            default?: unknown;
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "string" | "number" | "boolean" | "json";
+        };
         /** VectorStoreOut */
         VectorStoreOut: {
             /** Name */
@@ -5816,6 +5895,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FeedbackOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_run_decision_v1_runs__run_id__human_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunDecisionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageAccepted"];
                 };
             };
             /** @description Validation Error */

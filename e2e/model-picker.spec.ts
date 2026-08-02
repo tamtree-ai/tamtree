@@ -1,7 +1,7 @@
 /**
  * P10.18 — the unified model picker round-trips through the stored definition.
  *
- * Add an LLM Chat step, pick a routing tier from the grouped Model picker,
+ * Add a Chat step, pick a routing tier from the grouped Model picker,
  * save, reload the editor, and the selection is still there (i.e. the picker
  * wrote `model_tier` and cleared `model_profile` into the draft, and renders
  * the pair back correctly). Fixture: `tamtree seed --dev` (same as journey).
@@ -23,10 +23,11 @@ test('model picker selection persists across save and reload', async ({ page }) 
   await page.getByRole('button', { name: 'New workflow' }).click();
   await page.waitForURL('**/flows/*/edit');
 
-  // add LLM Chat via palette search + click-to-add, then select it
-  await page.getByLabel('Search steps').fill('llm chat');
-  await page.getByRole('button', { name: 'LLM Chat' }).click();
-  const llmNode = page.locator('.react-flow__node', { hasText: 'LLM Chat' });
+  // add Chat via palette search + click-to-add, then select it (display name is
+  // "Chat"; the type key is still tamtree.llm_chat)
+  await page.getByLabel('Search steps').fill('chat');
+  await page.getByRole('button', { name: 'Chat' }).click();
+  const llmNode = page.locator('.react-flow__node', { hasText: 'Chat' });
   await expect(llmNode).toBeVisible();
   await llmNode.click();
 
@@ -46,6 +47,6 @@ test('model picker selection persists across save and reload', async ({ page }) 
   await page.reload();
 
   // the stored pair renders back: tier still selected on the same node
-  await page.locator('.react-flow__node', { hasText: 'LLM Chat' }).click();
+  await page.locator('.react-flow__node', { hasText: 'Chat' }).click();
   await expect(page.getByRole('combobox', { name: 'Model' })).toContainText('Fast');
 });

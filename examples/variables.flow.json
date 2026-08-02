@@ -1,0 +1,82 @@
+{
+  "api_version": "tamtree.dev/v1",
+  "flow_type": "pipeline",
+  "variables": [
+    {
+      "name": "counter",
+      "type": "number",
+      "default": 0,
+      "description": "How many records this run has handled."
+    },
+    {
+      "name": "draft_ready",
+      "type": "string",
+      "default": "NO",
+      "description": "The while-condition flag: the run stops when this reads YES."
+    }
+  ],
+  "nodes": [
+    {
+      "id": "start",
+      "type": "tamtree.manual_trigger",
+      "position": [0.0, 0.0]
+    },
+    {
+      "id": "review",
+      "type": "tamtree.set",
+      "position": [200.0, 0.0],
+      "params": {
+        "keep_only_set": true,
+        "fields": {"approved": "YES", "records": 3}
+      }
+    },
+    {
+      "id": "remember",
+      "type": "tamtree.set_variable",
+      "position": [400.0, 0.0],
+      "params": {
+        "assignments": {
+          "counter": "{{ $json['records'] }}",
+          "draft_ready": "{{ $json['approved'] }}"
+        }
+      }
+    },
+    {
+      "id": "report",
+      "type": "tamtree.set",
+      "position": [600.0, 0.0],
+      "params": {
+        "keep_only_set": true,
+        "fields": {
+          "handled": "{{ $vars['counter'] }}",
+          "summary": "draft is {{ $vars['draft_ready'] }} after {{ $vars['counter'] }} records"
+        }
+      }
+    },
+    {
+      "id": "finished",
+      "type": "tamtree.if",
+      "position": [800.0, 0.0],
+      "params": {"condition": "{{ $vars['draft_ready'] == 'YES' }}"}
+    },
+    {
+      "id": "done",
+      "type": "tamtree.noop",
+      "position": [1000.0, -80.0]
+    },
+    {
+      "id": "keep_going",
+      "type": "tamtree.noop",
+      "position": [1000.0, 80.0]
+    }
+  ],
+  "connections": [
+    {"from_node": "start", "to_node": "review"},
+    {"from_node": "review", "to_node": "remember"},
+    {"from_node": "remember", "to_node": "report"},
+    {"from_node": "report", "to_node": "finished"},
+    {"from_node": "finished", "from_port": "true", "to_node": "done"},
+    {"from_node": "finished", "from_port": "false", "to_node": "keep_going"}
+  ],
+  "nodes_in_order": ["start", "review", "remember", "report", "finished", "done", "keep_going"]
+}

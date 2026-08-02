@@ -8,7 +8,7 @@ step; what you pick decides when runs happen and what data the first step sees.
 | Trigger | Starts a run when | Notes |
 |---|---|---|
 | **Manual Trigger** | You run the flow from the editor, the CLI, or the API | The default for a new flow. Never registered — it has nothing to activate. |
-| **Webhook Trigger** | An HTTP request hits `/webhook/<path>` | The one public, unauthenticated surface. Keep the path long and unguessable. |
+| **Webhook Trigger** | An HTTP request hits `/webhook/<path>` | The one public, unauthenticated surface. Keep the path long and unguessable. See [Answering a webhook caller](webhook-responses.md) for what goes back. |
 | **Schedule Trigger** | A cron expression comes round | See [Schedule policies](#schedule-policies). |
 | **Poll for new data** | A URL you name has something new | See [Polling triggers](polling-triggers.md) for the dedupe and no-backfill rules. |
 | **Sub-workflow Trigger** | Another flow runs this one as a step | Its *Expected input* schema **is** enforced — see [Describing what a trigger sends](#describing-what-a-trigger-sends). |

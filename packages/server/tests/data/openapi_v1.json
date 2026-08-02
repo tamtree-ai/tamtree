@@ -4029,6 +4029,13 @@
           },
           "settings": {
             "$ref": "#/components/schemas/FlowSettings"
+          },
+          "variables": {
+            "items": {
+              "$ref": "#/components/schemas/VariableSpec"
+            },
+            "title": "Variables",
+            "type": "array"
           }
         },
         "required": [
@@ -9460,6 +9467,34 @@
         "title": "RoutingRuleUpsert",
         "type": "object"
       },
+      "RunDecisionIn": {
+        "description": "One answer to a run parked on a \u00a76.8 approval gate. `node_id` names the\ngate being answered \u2014 carried so a client that raced a resume is answering\nsomething it can still identify, and so the audit row says *what* was\napproved rather than only that something was.",
+        "properties": {
+          "decision": {
+            "enum": [
+              "approve",
+              "reject"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "message": {
+            "default": "",
+            "title": "Message",
+            "type": "string"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_id",
+          "decision"
+        ],
+        "title": "RunDecisionIn",
+        "type": "object"
+      },
       "RunDetail": {
         "properties": {
           "run": {
@@ -11631,6 +11666,47 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "VariableSpec": {
+        "additionalProperties": false,
+        "description": "One run-scoped variable a flow declares (\u00a76.7 `$vars`).\n\nDeclared here rather than sprung into being by whoever writes first, so a\ntypo fails in the editor instead of resolving to `None` at 3am, and so the\neditor can offer the names before any of them has ever been written.\n\nThe type vocabulary is `ParamType`'s, deliberately \u2014 a flow author already\nknows those four words from every node's config, and `json` is the escape\nhatch for a list or an object.",
+        "properties": {
+          "default": {
+            "title": "Default"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "title": "Name",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "string",
+              "number",
+              "boolean",
+              "json"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "type"
+        ],
+        "title": "VariableSpec",
+        "type": "object"
+      },
       "VectorStoreOut": {
         "properties": {
           "name": {
@@ -12850,6 +12926,56 @@
           }
         },
         "summary": "Create Feedback"
+      }
+    },
+    "/v1/runs/{run_id}/human": {
+      "post": {
+        "description": "Answer a pipeline run parked on an approval gate.\n\nThe crew path for this is `POST /v1/conversations/{id}/message` \u2014 a\npipeline has no conversation to hang a reply off, so the decision is\naddressed to the run itself. Everything below it is the same mechanism:\nthe same `human_input` signal, the same `HumanMessage` payload, so the\ncross-run approval inbox (\u00a716, post-v1) has one thing to build on.\n\n409, never a silent no-op, when the run is not parked: an approval that\narrives after someone else answered, or after the gate timed out, must\ntell the caller so rather than accepting a decision that changed nothing.\nTwo reviewers racing is the expected case, not an edge case.",
+        "operationId": "post_run_decision_v1_runs__run_id__human_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunDecisionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Run Decision"
       }
     },
     "/v1/runs/{run_id}/replay": {

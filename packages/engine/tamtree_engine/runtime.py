@@ -31,6 +31,7 @@ from tamtree_engine.stores import (
     PartitionMaintainer,
     PluginGate,
     PromotionGateway,
+    Retriever,
     RunStore,
     SegmentRunner,
     SkillScanGateway,
@@ -100,6 +101,12 @@ class RuntimeContext:
     declarative_nodes: DeclarativeNodeGate | None = None
     knowledge: KbStore | None = None  # KB ingest lifecycle writer (P6.1)
     ingestor: Ingestor | None = None  # KB ingest pipeline seam (P6.1)
+    # P6.2 retrieval for pipeline nodes (`ctx.knowledge_search`) — the read side
+    # of the same knowledge bases `ingestor` writes, running the same code the
+    # managed `knowledge.search` tool runs for an agent. None ⇒ the node fails
+    # loudly with "this worker has no knowledge backend configured" (I4: the
+    # kernel must still boot with zero extensions wired).
+    retriever: Retriever | None = None
     guardrails: GuardrailGateway | None = None  # WS4 rules/judge/event log (P7.1)
     evals: EvalGateway | None = None  # WS4 eval plan/case-run/score seam (P7.4)
     promotions: PromotionGateway | None = None  # WS4 promotion-gate finalize seam (P7.5)

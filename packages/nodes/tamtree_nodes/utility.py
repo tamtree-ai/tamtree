@@ -8,11 +8,15 @@ pass-through, §6.3); its `execute()` mirrors the pass-through so the node
 also behaves sanely outside a workflow.
 """
 
+import json
 from typing import Any, ClassVar
 
 from tamtree_sdk import ExecutionContext, Item, NodeManifest
 
 __all__ = [
+    "RESPONSE_CONTENT_TYPES",
+    "RESPONSE_KEY",
+    "ApprovalNode",
     "CrewNode",
     "ErrorTriggerNode",
     "FilterNode",
@@ -20,6 +24,7 @@ __all__ = [
     "ManualTriggerNode",
     "MergeNode",
     "NoOpNode",
+    "RespondToWebhookNode",
     "ScheduleTriggerNode",
     "SetNode",
     "SubworkflowNode",
@@ -36,7 +41,12 @@ def _manifest(**overrides: Any) -> NodeManifest:
     base: dict[str, Any] = {
         "display_name": "",
         "description": "",
-        "category": "Core",
+        # Palette section (display only — `category` is never persisted in a
+        # FlowDefinition, a run_steps row or a port contract). "Flow" is the
+        # fallback because an uncategorised utility usually turns out to be an
+        # escape hatch out of the graph; every call site below still passes its
+        # own, so the palette never silently depends on this.
+        "category": "Flow",
         "kind": "action",
         "inputs": [{"name": "main"}],
         "outputs": [{"name": "main"}],
@@ -109,6 +119,7 @@ class ManualTriggerNode:
         name="tamtree.manual_trigger",
         display_name="Manual Trigger",
         description="Starts the flow when you run it from the editor or CLI.",
+        category="Triggers",
         kind="trigger",
         inputs=[],
         params=[_payload_schema_param()],
@@ -133,6 +144,7 @@ class WebhookTriggerNode:
         name="tamtree.webhook_trigger",
         display_name="Webhook Trigger",
         description="Starts the flow when an HTTP request hits its URL.",
+        category="Triggers",
         kind="trigger",
         inputs=[],
         params=[
@@ -195,6 +207,7 @@ class ScheduleTriggerNode:
         name="tamtree.schedule_trigger",
         display_name="Schedule Trigger",
         description="Starts the flow on a repeating schedule.",
+        category="Triggers",
         kind="trigger",
         inputs=[],
         params=[
@@ -261,6 +274,7 @@ class NoOpNode:
         name="tamtree.noop",
         display_name="No Operation",
         description="Passes items through unchanged.",
+        category="Logic",
     )
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
@@ -273,6 +287,7 @@ class SetNode:
         name="tamtree.set",
         display_name="Set Fields",
         description="Sets or edits fields on every item; values may use expressions.",
+        category="Data",
         params=[
             {
                 "name": "fields",
@@ -309,6 +324,7 @@ class IfNode:
         name="tamtree.if",
         display_name="If",
         description="Routes each item to the true or false branch.",
+        category="Logic",
         outputs=[{"name": "true"}, {"name": "false"}],
         params=[{"name": "condition", "label": "Condition", "type": "string", "required": True}],
     )
@@ -330,6 +346,7 @@ class SwitchNode:
             "Routes each item to the output whose case matches the value; "
             "items matching no case are dropped."
         ),
+        category="Logic",
         outputs=[{"name": str(index)} for index in range(SWITCH_PORTS)],
         params=[
             {"name": "value", "label": "Value", "type": "string", "required": True},
@@ -363,6 +380,7 @@ class MergeNode:
         name="tamtree.merge",
         display_name="Merge",
         description="Combines two branches into one stream of items.",
+        category="Logic",
         inputs=[{"name": "main"}, {"name": "secondary"}],
         params=[
             {
@@ -385,12 +403,83 @@ class FilterNode:
         name="tamtree.filter",
         display_name="Filter",
         description="Keeps only the items whose condition is true.",
+        category="Logic",
         params=[{"name": "condition", "label": "Condition", "type": "string", "required": True}],
     )
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         kept = [item for item in ctx.input_items() if ctx.param("condition", item=item)]
         return {"main": kept}
+
+
+class ApprovalNode:
+    """Registered as `tamtree.approval` — the reserved type the engine parks
+    on until a person decides (§6.8 in a pipeline, not only in a crew).
+
+    The run transitions to `awaiting_human`, the workflow waits on the same
+    `human_input` signal a crew parks on, and the decision routes the step's
+    items to `approved` or `rejected`. Two named ports rather than the `error`
+    port on purpose: a rejection is a business outcome ("the draft was not good
+    enough"), not a node failure, and routing it through `error` would entangle
+    it with `on_error`/`retry_on_fail`. `execute()` never runs (the workflow
+    intercepts the "approval" role), but fails loudly if it somehow does."""
+
+    name: ClassVar[str] = "tamtree.approval"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.approval",
+        display_name="Approval",
+        description="Pauses the run until someone approves or rejects, then continues.",
+        category="Human",
+        outputs=[{"name": "approved"}, {"name": "rejected"}],
+        params=[
+            {
+                "name": "title",
+                "label": "Headline",
+                "type": "string",
+                "default": "Approval needed",
+                "description": "What the reviewer sees first, e.g. 'Send this refund?'.",
+            },
+            {
+                "name": "message",
+                "label": "Context for the reviewer",
+                "type": "string",
+                "default": "",
+                "description": (
+                    "What they need in order to decide. Expressions resolve here against "
+                    "this step's first input item, e.g. {{ $json['amount'] }}."
+                ),
+            },
+            {
+                "name": "timeout_s",
+                "label": "Wait for",
+                "type": "number",
+                "default": 86400,
+                "description": (
+                    "Seconds to wait for a decision; 0 waits forever. Like the Wait step's "
+                    "delay this reads the stored value — {{ }} expressions do not resolve "
+                    "here, so it cannot depend on upstream data."
+                ),
+            },
+            {
+                "name": "on_timeout",
+                "label": "If nobody answers",
+                "type": "options",
+                "default": "reject",
+                "options": [
+                    {"value": "reject", "label": "Reject"},
+                    {"value": "approve", "label": "Approve"},
+                ],
+                "description": (
+                    "An approval gate is never auto-approved by default: silence rejects. "
+                    "Approve exists only as a deliberate choice — pick it and you are "
+                    "saying nobody's answer means yes."
+                ),
+            },
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        raise AssertionError("approval nodes park in the workflow, not in an activity")
 
 
 class WaitNode:
@@ -401,8 +490,40 @@ class WaitNode:
     manifest: ClassVar[NodeManifest] = _manifest(
         name="tamtree.wait",
         display_name="Wait",
-        description="Pauses the flow for a duration, then passes items through.",
-        params=[{"name": "seconds", "label": "Seconds", "type": "number", "default": 0}],
+        description="Pauses the flow for a duration or until a moment, then passes items through.",
+        category="Logic",
+        params=[
+            {
+                "name": "mode",
+                "label": "Wait",
+                "type": "options",
+                "default": "duration",
+                "options": [
+                    {"value": "duration", "label": "For a duration"},
+                    {"value": "until", "label": "Until a moment"},
+                ],
+            },
+            {
+                "name": "seconds",
+                "label": "Seconds",
+                "type": "number",
+                "default": 0,
+                "display_options": {"show": {"mode": ["duration"]}},
+            },
+            {
+                "name": "until",
+                "label": "Until",
+                "type": "string",
+                "default": "",
+                "display_options": {"show": {"mode": ["until"]}},
+                "description": (
+                    "An ISO-8601 moment, e.g. 2026-08-01T09:00:00Z; no zone is read as "
+                    "UTC. A moment already past does not wait. Like Seconds, this reads "
+                    "the stored value — {{ }} expressions do not resolve here, so the "
+                    "delay cannot depend on upstream data."
+                ),
+            },
+        ],
     )
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
@@ -423,6 +544,7 @@ class CrewNode:
         name="tamtree.crew",
         display_name="Crew",
         description="Runs a whole crew as one step; its final answer becomes this step's output.",
+        category="Flow",
         params=[
             {
                 "name": "crew_flow_id",
@@ -457,6 +579,7 @@ class SubworkflowTriggerNode:
         name="tamtree.subworkflow_trigger",
         display_name="Sub-workflow Trigger",
         description="Starts the flow when another flow runs it as a step.",
+        category="Triggers",
         kind="trigger",
         inputs=[],
         params=[
@@ -490,6 +613,7 @@ class SubworkflowNode:
         name="tamtree.subworkflow",
         display_name="Run Sub-workflow",
         description="Runs another flow as one step; its output becomes this step's output.",
+        category="Flow",
         params=[
             {
                 "name": "flow_id",
@@ -508,6 +632,259 @@ class SubworkflowNode:
         raise AssertionError("sub-workflow nodes run as child workflows, not activities")
 
 
+class LoopNode:
+    """Registered as `tamtree.loop` — the reserved type the engine runs as a
+    *repeated* child `PipelineWorkflow` (§WS2 Loop), not as an activity. The
+    loop body is a separate published pipeline carrying a Sub-workflow
+    Trigger, run once per pass; the graph itself stays acyclic, so branch
+    pruning, `nodes_in_order` and every determinism golden are untouched.
+
+    Two modes share the machinery. `for_each` hands the body one batch of this
+    step's input items per pass and concatenates every pass's output;
+    `while` feeds each pass's output back in as the next pass's input and
+    emits only the last one, repeating while the condition holds. `execute()`
+    never runs (the workflow intercepts the "loop" role), but fails loudly if
+    it somehow does."""
+
+    name: ClassVar[str] = "tamtree.loop"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.loop",
+        display_name="Loop",
+        description=(
+            "Runs another flow repeatedly — once per batch of input items, "
+            "or again and again until a condition stops being true."
+        ),
+        category="Flow",
+        outputs=[{"name": "main"}, {"name": "failed"}],
+        params=[
+            {
+                "name": "flow_id",
+                "label": "Loop body",
+                "type": "string",
+                "required": True,
+                "description": (
+                    "The published flow to run each pass; it must start with a "
+                    "Sub-workflow Trigger."
+                ),
+            },
+            {
+                "name": "mode",
+                "label": "Repeat",
+                "type": "options",
+                "default": "for_each",
+                "options": [
+                    {"value": "for_each", "label": "Once per batch of items"},
+                    {"value": "while", "label": "While a condition holds"},
+                ],
+            },
+            {
+                "name": "batch_size",
+                "label": "Items per pass",
+                "type": "number",
+                "default": 1,
+                "display_options": {"show": {"mode": ["for_each"]}},
+                "description": "How many input items each pass of the body receives.",
+            },
+            {
+                "name": "condition",
+                "label": "Repeat while",
+                "type": "string",
+                "default": "",
+                "display_options": {"show": {"mode": ["while"]}},
+                "description": (
+                    "Checked AFTER each pass, so the body always runs at least once; "
+                    "the loop repeats while this is truthy. It reads the pass's output "
+                    "($json is the first output item) and the run's variables ($vars, "
+                    "read-only and unchanging for the whole loop — the signal that stops "
+                    "the loop has to come out of the body). Fields are read by subscript, "
+                    "e.g. {{ $json['draft_ready'] != \"YES\" }}."
+                ),
+            },
+            {
+                "name": "max_iterations",
+                "label": "Maximum passes",
+                "type": "number",
+                "default": 25,
+                "description": "Safety cap on how many times the body runs (1 to 500).",
+            },
+            {
+                "name": "on_max_iterations",
+                "label": "When the cap is reached",
+                "type": "options",
+                "default": "fail",
+                "options": [
+                    {"value": "fail", "label": "Fail the run"},
+                    {"value": "continue", "label": "Carry on with the last output"},
+                ],
+                "display_options": {"show": {"mode": ["while"]}},
+                "description": (
+                    "Fail says the condition never came true and that is a defect; "
+                    'carry on is the deliberate "at most N rounds" pattern.'
+                ),
+            },
+            {
+                "name": "on_item_error",
+                "label": "When a pass fails",
+                "type": "options",
+                "default": "stop",
+                "options": [
+                    {"value": "stop", "label": "Stop the loop"},
+                    {"value": "skip", "label": "Skip that batch and carry on"},
+                ],
+                "display_options": {"show": {"mode": ["for_each"]}},
+                "description": (
+                    "Skip sends one error item to the 'failed' output and moves to the "
+                    "next batch, so one bad item does not lose the other ninety-nine."
+                ),
+            },
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        raise AssertionError("loop nodes run as child workflows, not activities")
+
+
+#: The key the respond node stamps its envelope under, and the key the webhook
+#: ingress reads back off the persisted step output. A leading underscore so it
+#: cannot collide with an author's own field, the same convention Check's
+#: `_check` and the approval gate's `_approval` follow.
+RESPONSE_KEY = "_response"
+
+#: `source` → the `content-type` the ingress sends when the author set none.
+#: `none` is absent on purpose: an empty body has no type to declare.
+RESPONSE_CONTENT_TYPES = {
+    "items": "application/json",
+    "json": "application/json",
+    "text": "text/plain; charset=utf-8",
+}
+
+
+class RespondToWebhookNode:
+    """§WS2 Respond to Webhook: the author decides what the webhook caller
+    gets back, instead of being handed whichever node happened to sort last.
+
+    A pure shaping node — it runs as an ordinary activity and the ingress reads
+    its persisted output, so there is no engine change behind it. Items pass
+    through on `main` (the run carries on after the response is decided) with
+    the envelope stamped onto the first one under `_response`.
+
+    `body`, `headers` and `status_code` resolve against the **first** input
+    item, not per item: there is exactly one HTTP response no matter how many
+    items flow through, and resolving per item would silently discard all but
+    one answer."""
+
+    name: ClassVar[str] = "tamtree.respond_to_webhook"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.respond_to_webhook",
+        display_name="Respond to Webhook",
+        description="Sets the HTTP response this run's webhook caller receives.",
+        category="Flow",
+        params=[
+            {
+                "name": "source",
+                "label": "Response body",
+                "type": "options",
+                "default": "items",
+                "options": [
+                    {"value": "items", "label": "The items reaching this step"},
+                    {"value": "json", "label": "JSON you write below"},
+                    {"value": "text", "label": "Text you write below"},
+                    {"value": "none", "label": "Empty (for a 204)"},
+                ],
+            },
+            {
+                "name": "body",
+                "label": "Body",
+                "type": "json",
+                "default": {},
+                "display_options": {"show": {"source": ["json", "text"]}},
+                "description": (
+                    "Expressions resolve here against this step's FIRST input item, "
+                    "e.g. {{ $json['order_id'] }} — one request gets one response."
+                ),
+            },
+            {
+                "name": "status_code",
+                "label": "Status code",
+                "type": "number",
+                "default": 200,
+                "description": "Any code from 100 to 599; anything else falls back to 200.",
+            },
+            {
+                "name": "headers",
+                "label": "Headers",
+                "type": "json",
+                "default": {},
+                "description": (
+                    "Extra response headers. Content-Type is set from the body kind "
+                    "unless you name it here."
+                ),
+            },
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        items = ctx.input_items()
+        first = items[0] if items else None
+        source = str(ctx.param("source", item=first) or "items")
+
+        body: Any
+        if source == "none":
+            body = None
+        elif source == "items":
+            body = [item.json_ for item in items]
+        else:
+            raw = ctx.param("body", item=first)
+            body = raw if source == "json" else _as_text(raw)
+
+        headers = ctx.param("headers", item=first) or {}
+        if not isinstance(headers, dict):
+            raise ValueError("'headers' must resolve to an object of name -> value")
+        content_type = RESPONSE_CONTENT_TYPES.get(source)
+        if content_type and not any(name.lower() == "content-type" for name in headers):
+            headers = {"content-type": content_type, **headers}
+
+        # Unset params resolve to None (§6.7 — the engine reads the stored
+        # definition, it does not fill in manifest defaults), so a hand-written
+        # flow that names no status code still gets 200 rather than a null the
+        # ingress has to guess about. Whether the number is a *legal* status is
+        # the ingress's business: the stored doc is author data crossing a
+        # trust boundary, and it clamps whatever it finds.
+        status_code = ctx.param("status_code", item=first)
+        envelope = {
+            "status_code": 200 if status_code is None else status_code,
+            "headers": {str(name): str(value) for name, value in headers.items()},
+            "body": body,
+        }
+
+        if first is not None and RESPONSE_KEY in first.json_:
+            # An upstream Respond to Webhook already decided this run's answer.
+            # The ingress takes the earliest respond step, so this one is dead —
+            # say so rather than let the author wonder why their second one had
+            # no effect. Only the linear case is detectable; two respond nodes on
+            # separate branches never meet, and the ingress's ordering rule is
+            # what makes even that deterministic.
+            ctx.logger.warning(
+                "an earlier Respond to Webhook already set this run's response; "
+                "this step's response will not be sent"
+            )
+
+        if not items:
+            return {"main": [_item({RESPONSE_KEY: envelope})]}
+        return {"main": [_item({**items[0].json_, RESPONSE_KEY: envelope}, items[0]), *items[1:]]}
+
+
+def _as_text(value: Any) -> str:
+    """`source: text` renders whatever the body param resolved to. A string is
+    already the answer; anything else is serialized rather than `repr`'d, so a
+    body left as the param's `{}` default reads as `{}` and not as Python."""
+    if isinstance(value, str):
+        return value
+    if value is None:
+        return ""
+    return json.dumps(value)
+
+
 class ErrorTriggerNode:
     """P9.2 error workflows: the entry node of an error-handler pipeline.
     When a flow that names this pipeline in its settings fails, the engine
@@ -519,6 +896,7 @@ class ErrorTriggerNode:
         name="tamtree.error_trigger",
         display_name="Error Trigger",
         description="Starts the flow when another flow fails and names this one as its handler.",
+        category="Triggers",
         kind="trigger",
         inputs=[],
     )

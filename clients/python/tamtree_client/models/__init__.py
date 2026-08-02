@@ -329,6 +329,8 @@ from .rollout_out import RolloutOut
 from .routing_rule_out import RoutingRuleOut
 from .routing_rule_page import RoutingRulePage
 from .routing_rule_upsert import RoutingRuleUpsert
+from .run_decision_in import RunDecisionIn
+from .run_decision_in_decision import RunDecisionInDecision
 from .run_detail import RunDetail
 from .run_event_out import RunEventOut
 from .run_event_out_payload import RunEventOutPayload
@@ -402,6 +404,8 @@ from .trigger_health_page import TriggerHealthPage
 from .usage_summary_out import UsageSummaryOut
 from .validation_error import ValidationError
 from .validation_error_context import ValidationErrorContext
+from .variable_spec import VariableSpec
+from .variable_spec_type import VariableSpecType
 from .vector_store_out import VectorStoreOut
 from .vector_store_page import VectorStorePage
 from .widget_config_out import WidgetConfigOut
@@ -752,6 +756,8 @@ __all__ = (
     "RoutingRuleOut",
     "RoutingRulePage",
     "RoutingRuleUpsert",
+    "RunDecisionIn",
+    "RunDecisionInDecision",
     "RunDetail",
     "RunEventOut",
     "RunEventOutPayload",
@@ -825,6 +831,8 @@ __all__ = (
     "UsageSummaryOut",
     "ValidationError",
     "ValidationErrorContext",
+    "VariableSpec",
+    "VariableSpecType",
     "VectorStoreOut",
     "VectorStorePage",
     "WidgetConfigOut",

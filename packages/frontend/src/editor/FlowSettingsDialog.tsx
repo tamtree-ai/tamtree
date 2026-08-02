@@ -19,7 +19,7 @@ import { fieldClass } from '../components/ui/input';
 import { Modal } from '../components/ui/modal';
 import { listFlows } from '../lib/flows';
 import { oppositeKind, type ConversionEligibility } from './conversion';
-import type { FlowSettings } from './types';
+import type { FlowSettings, VariableSpec } from './types';
 
 type FlowKind = 'pipeline' | 'crew';
 
@@ -43,21 +43,27 @@ export interface FlowConversion {
 export function FlowSettingsDialog({
   flowId,
   settings,
+  variables,
   onClose,
   onSave,
   conversion,
 }: {
   flowId: string;
   settings: FlowSettings | undefined;
+  /** §6.7 `$vars` declarations; undefined for a draft saved before Phase 6. */
+  variables?: VariableSpec[];
   onClose: () => void;
-  onSave: (settings: FlowSettings) => void;
+  onSave: (settings: FlowSettings, variables: VariableSpec[]) => void;
   conversion?: FlowConversion;
 }) {
   const [errorFlowId, setErrorFlowId] = useState(settings?.error_flow_id ?? '');
+  const [rows, setRows] = useState<VariableSpec[]>(variables ?? []);
   const flows = useQuery({ queryKey: ['flows'], queryFn: () => listFlows() });
   const handlers = (flows.data?.items ?? []).filter(
     (flow) => flow.flow_type === 'pipeline' && flow.id !== flowId,
   );
+  const problems = rows.map((row, index) => variableProblem(row, rows, index));
+  const canSave = problems.every((problem) => problem === null);
 
   return (
     <Modal
@@ -71,7 +77,11 @@ export function FlowSettingsDialog({
           <Button variant="ghost" size="sm" onClick={onClose}>
             Cancel
           </Button>
-          <Button size="sm" onClick={() => onSave({ error_flow_id: errorFlowId || null })}>
+          <Button
+            size="sm"
+            disabled={!canSave}
+            onClick={() => onSave({ error_flow_id: errorFlowId || null }, rows)}
+          >
             Save
           </Button>
         </>
@@ -104,10 +114,144 @@ export function FlowSettingsDialog({
           </p>
         </div>
 
+        <VariablesSection rows={rows} problems={problems} onChange={setRows} />
+
         {conversion && <ConversionSection conversion={conversion} />}
       </div>
     </Modal>
   );
+}
+
+/** §6.7: a variable name must be identifier-shaped (the expression language
+ *  addresses it by that name) and unique. Mirrors `VariableSpec`'s own pattern
+ *  and `validate_flow`'s duplicate check, so the editor says it first. */
+const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+export function variableProblem(
+  row: VariableSpec,
+  rows: readonly VariableSpec[],
+  index: number,
+): string | null {
+  if (!row.name.trim()) return 'Name this variable';
+  if (!VARIABLE_NAME.test(row.name))
+    return 'Letters, numbers and underscores only, not starting with a number';
+  if (rows.some((other, i) => i !== index && other.name === row.name))
+    return 'Another variable already has this name';
+  return null;
+}
+
+const VARIABLE_TYPES: VariableSpec['type'][] = ['string', 'number', 'boolean', 'json'];
+
+function VariablesSection({
+  rows,
+  problems,
+  onChange,
+}: {
+  rows: VariableSpec[];
+  problems: (string | null)[];
+  onChange: (rows: VariableSpec[]) => void;
+}) {
+  const update = (index: number, patch: Partial<VariableSpec>) =>
+    onChange(rows.map((row, i) => (i === index ? { ...row, ...patch } : row)));
+
+  return (
+    <div className="border-t border-hairline pt-4">
+      <p className="mb-1 text-[12.5px] font-semibold text-ink-2">Variables</p>
+      <p className="mb-2.5 text-[12px] text-ink-3">
+        Values a run carries between steps. A <strong>Set Variable</strong> step updates one; any
+        step reads it with <code>{"{{ $vars['name'] }}"}</code>. They last for one run.
+      </p>
+
+      {rows.length === 0 && (
+        <p className="mb-2.5 text-[12px] text-ink-3">This flow has no variables yet.</p>
+      )}
+
+      <div className="space-y-2">
+        {rows.map((row, index) => (
+          <div key={index} className="rounded border border-hairline bg-surface-2 p-2.5">
+            <div className="flex gap-2">
+              <input
+                aria-label={`Variable ${index + 1} name`}
+                className={fieldClass}
+                placeholder="draft_ready"
+                value={row.name}
+                onChange={(event) => update(index, { name: event.target.value })}
+              />
+              <select
+                aria-label={`Variable ${index + 1} type`}
+                className={fieldClass}
+                style={{ maxWidth: 120 }}
+                value={row.type}
+                onChange={(event) =>
+                  update(index, { type: event.target.value as VariableSpec['type'] })
+                }
+              >
+                {VARIABLE_TYPES.map((type) => (
+                  <option key={type} value={type}>
+                    {type}
+                  </option>
+                ))}
+              </select>
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label={`Remove variable ${index + 1}`}
+                onClick={() => onChange(rows.filter((_, i) => i !== index))}
+              >
+                Remove
+              </Button>
+            </div>
+            <input
+              aria-label={`Variable ${index + 1} starting value`}
+              className={`${fieldClass} mt-2`}
+              placeholder="Starting value (optional)"
+              value={startingValueText(row.default)}
+              onChange={(event) =>
+                update(index, { default: parseStartingValue(event.target.value, row.type) })
+              }
+            />
+            {problems[index] && (
+              <p className="mt-1 text-[12px] text-warning-ink">{problems[index]}</p>
+            )}
+          </div>
+        ))}
+      </div>
+
+      <Button
+        variant="secondary"
+        size="sm"
+        className="mt-2.5"
+        onClick={() => onChange([...rows, { name: '', type: 'string', default: null }])}
+      >
+        Add variable
+      </Button>
+    </div>
+  );
+}
+
+/** The starting value as text for the input. A `json` variable shows its JSON
+ *  so an object or a list can be typed at all; everything else shows plainly. */
+function startingValueText(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  return typeof value === 'string' ? value : JSON.stringify(value);
+}
+
+/** Text back to a stored default, in the shape the declared type promises. The
+ *  engine checks this too (a mismatch is a save-time error), so parsing here is
+ *  what stops an author being told off for typing `3` into a number. */
+function parseStartingValue(text: string, type: VariableSpec['type']): unknown {
+  if (!text.trim()) return null; // empty means unset, which reads as nothing
+  if (type === 'string') return text;
+  if (type === 'number') {
+    const parsed = Number(text);
+    return Number.isFinite(parsed) ? parsed : text; // let the engine name the problem
+  }
+  if (type === 'boolean') return text.trim().toLowerCase() === 'true';
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return text; // mid-edit JSON: keep the keystrokes, fail at save if still broken
+  }
 }
 
 const article = (noun: string) => (/^[aeiou]/i.test(noun) ? 'an' : 'a');

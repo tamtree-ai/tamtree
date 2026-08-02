@@ -28,12 +28,26 @@ import { cn } from '../../lib/utils';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 
 /** A field is visible unless a `display_options.show` clause excludes it: for
- *  each named sibling param, the current value must be one of the listed
- *  values (a missing controller value never satisfies the clause). */
-export function isFieldVisible(field: ParamField, values: Record<string, unknown>): boolean {
+ *  each named sibling param, the current value must be one of the listed values.
+ *
+ *  Pass `siblings` wherever the whole field list is at hand, so a controller the
+ *  stored params never mention falls back to its **manifest default**. Defaults
+ *  are only written into `params` when a node is dropped (`newNodeInstance`), so
+ *  without this a manifest that gains a controller field hides the fields it
+ *  gates on every node saved before it existed — which is what a Wait step
+ *  stored as `{seconds: 3600}` looks like once Wait grows a `mode`. A controller
+ *  with neither a stored value nor a default still never satisfies the clause. */
+export function isFieldVisible(
+  field: ParamField,
+  values: Record<string, unknown>,
+  siblings: readonly ParamField[] = [],
+): boolean {
   const show = field.display_options?.show;
   if (!show) return true;
-  return Object.entries(show).every(([name, allowed]) => allowed.includes(values[name]));
+  return Object.entries(show).every(([name, allowed]) => {
+    const current = values[name] ?? siblings.find((sibling) => sibling.name === name)?.default;
+    return allowed.includes(current);
+  });
 }
 
 /** JSON params hold real objects in `NodeInstance.params` (§17.10) — parse

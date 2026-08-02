@@ -16,7 +16,7 @@ import {
   memberToolIds,
 } from './member-capabilities';
 import type { MemberRecord } from './members-projection';
-import type { FlowDefinition, NodeManifest } from './types';
+import type { FlowDefinition, NodeManifest, VariableSpec } from './types';
 
 export interface FlowLintIssue {
   /** The node the issue anchors to, or null for a flow-level issue. */
@@ -420,4 +420,194 @@ export function crewLintDefinition(
     })),
     leadTypes,
   );
+}
+
+/** The node types that write variables — the editor's mirror of graph.py's
+ *  `DEFAULT_VARIABLE_WRITER_TYPES`. */
+export const VARIABLE_WRITER_TYPES: ReadonlySet<string> = new Set(['tamtree.set_variable']);
+
+/** Plain-language copy for the §6.7 workflow-variable rules. */
+export const VARIABLE_LINT_COPY = {
+  unknownRead: (name: string) =>
+    `this reads $vars['${name}'], which this flow does not declare — it will be empty at run time`,
+  neverWritten: (name: string) =>
+    `nothing sets '${name}' and it has no starting value — it will be empty for the whole run`,
+} as const;
+
+/** Every `$vars['name']` / `$vars["name"]` a value mentions, at any depth.
+ *  Deliberately a scan, not a parse: the editor is chipping a hint, and a
+ *  regex that misses an exotic spelling under-warns rather than lying. */
+export function variableReads(value: unknown): string[] {
+  if (typeof value === 'string') {
+    return [...value.matchAll(/\$vars\[\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]\s*\]/g)].map(
+      (match) => match[1],
+    );
+  }
+  if (Array.isArray(value)) return value.flatMap(variableReads);
+  if (value && typeof value === 'object') return Object.values(value).flatMap(variableReads);
+  return [];
+}
+
+/**
+ * §6.7 variables, both directions — and both are **warnings**, deliberately.
+ *
+ * The engine already refuses an undeclared *write* at save (D-V7), because a
+ * write that lands nowhere is unambiguously a mistake. A *read* has a defined
+ * runtime meaning (missing resolves to nothing, §6.7) and blocking on it would
+ * make a flow unsaveable mid-edit — halfway through renaming a variable, every
+ * step that mentions it would be an error. So the read side warns and the run
+ * still works, which is the CP-CC1 repair-path principle again.
+ */
+export function variableLint(
+  declared: readonly VariableSpec[] | undefined,
+  nodes: LintNode[],
+  writerTypes: ReadonlySet<string> = VARIABLE_WRITER_TYPES,
+): FlowLintIssue[] {
+  const specs = declared ?? [];
+  if (specs.length === 0 && nodes.every((node) => !writerTypes.has(node.type))) {
+    return []; // a flow that never asked for variables hears nothing about them
+  }
+  const names = new Set(specs.map((spec) => spec.name));
+  const issues: FlowLintIssue[] = [];
+
+  const written = new Set<string>();
+  for (const node of nodes) {
+    for (const name of new Set(variableReads(node.params))) {
+      if (!names.has(name)) {
+        issues.push({
+          nodeId: node.id,
+          message: VARIABLE_LINT_COPY.unknownRead(name),
+          severity: 'warning',
+        });
+      }
+    }
+    if (!writerTypes.has(node.type)) continue;
+    const assignments = node.params?.assignments;
+    if (assignments && typeof assignments === 'object' && !Array.isArray(assignments)) {
+      for (const name of Object.keys(assignments)) written.add(name);
+    }
+  }
+
+  for (const spec of specs) {
+    if (!written.has(spec.name) && (spec.default === null || spec.default === undefined)) {
+      issues.push({
+        nodeId: null,
+        message: VARIABLE_LINT_COPY.neverWritten(spec.name),
+        severity: 'warning',
+      });
+    }
+  }
+  return issues;
+}
+
+/** The §WS2 respond node, and the trigger whose caller it answers. */
+export const RESPOND_TYPES: ReadonlySet<string> = new Set(['tamtree.respond_to_webhook']);
+export const WEBHOOK_TRIGGER_TYPES: ReadonlySet<string> = new Set(['tamtree.webhook_trigger']);
+
+/** Plain-language copy for the Respond to Webhook rules. */
+export const RESPOND_LINT_COPY = {
+  noWebhook: "nothing reads this step — a response is only sent to a Webhook Trigger's caller",
+  respondsRightAway:
+    'this response is never sent — the Webhook Trigger answers right away; set its' +
+    " Respond to 'When the flow finishes'",
+} as const;
+
+/**
+ * §WS2 Respond to Webhook, the two ways a perfectly valid step reaches nobody.
+ *
+ * Both are **warnings**, and neither has a `graph.py` counterpart. The node is
+ * legal anywhere — it runs, it shapes an item, it passes items through — so
+ * `validate_flow` has nothing to object to, and the ingress simply never looks
+ * for its output. That silence is the problem: an author sees a step that ran
+ * green in the run detail and a caller that got Tamtree's envelope anyway.
+ *
+ * Blocking Publish would be wrong for the usual repair-path reason (CP-CC1) and
+ * for a sharper one: switching the trigger to *when finished* changes the
+ * contract every existing caller of that URL is coded against, so "add the
+ * Respond step first, flip the trigger when the new response is ready" is a
+ * reasonable order to work in — and the second rule would block the whole draft
+ * in the middle of it.
+ *
+ * A trigger with no `respond` param answers right away: that is the manifest
+ * default and the ingress reads it the same way (`config.get("respond") or
+ * "immediately"`).
+ */
+export function respondLint(
+  nodes: LintNode[],
+  respondTypes: ReadonlySet<string> = RESPOND_TYPES,
+  webhookTriggerTypes: ReadonlySet<string> = WEBHOOK_TRIGGER_TYPES,
+): FlowLintIssue[] {
+  const responders = nodes.filter((node) => respondTypes.has(node.type));
+  if (responders.length === 0) return [];
+  const triggers = nodes.filter((node) => webhookTriggerTypes.has(node.type));
+  const message =
+    triggers.length === 0
+      ? RESPOND_LINT_COPY.noWebhook
+      : triggers.some((trigger) => trigger.params?.respond === 'when_finished')
+        ? null
+        : RESPOND_LINT_COPY.respondsRightAway;
+  if (message === null) return [];
+  return responders.map((node) => ({ nodeId: node.id, message, severity: 'warning' as const }));
+}
+
+/** The node types that run a body flow repeatedly — the editor's mirror of
+ *  graph.py's `DEFAULT_LOOP_TYPES`. */
+export const LOOP_TYPES: ReadonlySet<string> = new Set(['tamtree.loop']);
+
+/** Plain-language copy for the §WS2 Loop rules. */
+export const LOOP_LINT_COPY = {
+  constantCondition:
+    "this loop's condition reads nothing from the pass — it will either stop after one" +
+    ' pass or run until the maximum',
+  selfReference:
+    'this loop runs the flow it is in — nesting stops at three levels, so it will fail part way',
+} as const;
+
+/**
+ * §WS2 Loop, the two things the engine cannot tell an author in time.
+ *
+ * Both are **warnings**. `validate_flow` already blocks the unambiguous
+ * defects — no body flow, a `while` with no condition, a batch of nothing — and
+ * these two are judgement calls a run would survive: a constant condition still
+ * terminates at the cap, and a self-referencing loop still runs its first two
+ * levels. Blocking Publish on either would strand unrelated fixes in the draft
+ * (CP-CC1's repair path), and a loop pointed at a body the author is still
+ * writing is a perfectly reasonable half-finished state.
+ *
+ * The self-reference rule needs the id of the flow being edited; pass `null`
+ * for an unsaved draft, which references nothing yet.
+ */
+export function loopLint(
+  nodes: LintNode[],
+  currentFlowId: string | null | undefined,
+  loopTypes: ReadonlySet<string> = LOOP_TYPES,
+): FlowLintIssue[] {
+  const issues: FlowLintIssue[] = [];
+  for (const node of nodes) {
+    if (!loopTypes.has(node.type)) continue;
+    const warn = (message: string) =>
+      issues.push({ nodeId: node.id, message, severity: 'warning' });
+    const params = node.params ?? {};
+    if (params.mode === 'while') {
+      const condition = typeof params.condition === 'string' ? params.condition : '';
+      // A condition that mentions neither the pass's output nor the run's
+      // variables cannot change between passes, so the loop's length was
+      // decided before it started. Scanned, not parsed — the same forgiving
+      // approach `variableReads` takes, for the same reason.
+      if (condition.trim() && !/\$json|\$vars/.test(condition)) {
+        warn(LOOP_LINT_COPY.constantCondition);
+      }
+    }
+    const bodyId = params.flow_id;
+    if (
+      currentFlowId &&
+      typeof bodyId === 'string' &&
+      bodyId.toLowerCase() === currentFlowId.toLowerCase()
+    ) {
+      // Self-recursion dies at the depth guard on pass 1 of nesting level 3.
+      // Telling the author now beats telling them at 3am.
+      warn(LOOP_LINT_COPY.selfReference);
+    }
+  }
+  return issues;
 }

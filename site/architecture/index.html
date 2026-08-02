@@ -559,6 +559,118 @@
   
   
     <li class="md-nav__item">
+      <a href="../webhook-responses/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Answering a webhook caller
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../shaping-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shaping data between steps
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../composition/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How your workflows work together
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../approvals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Stopping to ask a person
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../observability/" class="md-nav__link">
         
   
@@ -4380,7 +4492,9 @@ visual editor → <code>{{ }}</code> expressions → code nodes (sandboxed Pytho
 <h3 id="67-expression-language-normative-spec">6.7 Expression language (normative spec)<a class="headerlink" href="#67-expression-language-normative-spec" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>Syntax:</strong> <code>{{ expr }}</code> inside any string parameter. If the entire parameter is a single expression, the result keeps its native type (list/dict/number/bool); otherwise results are stringified and interpolated.</li>
-<li><strong>Variables:</strong> <code>$json</code> (current item's json), <code>$binary</code> (current item's binary refs), <code>$item</code> (0-based index), <code>$node("Name")</code> → object with <code>.json</code> (first output item of that node) and <code>.items</code> (all), <code>$now</code> (timezone-aware UTC datetime), <code>$today</code> (date), <code>$env("KEY")</code> (only keys allowlisted via <code>TAMTREE_EXPR_ENV_ALLOWLIST</code>), <code>$workflow</code> (<code>.id</code>, <code>.name</code>), <code>$execution</code> (<code>.id</code>), <code>$params</code> (this node's already-resolved params).</li>
+<li><strong>Variables:</strong> <code>$json</code> (current item's json), <code>$binary</code> (current item's binary refs), <code>$item</code> (0-based index), <code>$node("Name")</code> → object with <code>.json</code> (first output item of that node) and <code>.items</code> (all), <code>$now</code> (timezone-aware UTC datetime), <code>$today</code> (date), <code>$env("KEY")</code> (only keys allowlisted via <code>TAMTREE_EXPR_ENV_ALLOWLIST</code>), <code>$workflow</code> (<code>.id</code>, <code>.name</code>), <code>$execution</code> (<code>.id</code>), <code>$params</code> (this node's already-resolved params), <code>$vars</code> (the run's workflow variables — declared on <code>FlowDefinition.variables</code>, seeded from their defaults at run start, updated by <code>Set Variable</code>).</li>
+<li><strong><code>$vars</code> access is subscript</strong>, like every other mapping in this language: <code>{{ $vars["draft_ready"] }}</code>, never <code>{{ $vars.draft_ready }}</code> (attribute access on a wrapped mapping reaches only its whitelisted methods, so the dotted form raises).</li>
+<li><strong><code>$vars</code> scope and lifetime (normative):</strong> one pipeline run. The snapshot an activity resolves against is fixed when that activity is <strong>dispatched</strong>, so a retried attempt sees exactly what the first attempt saw and <code>{{ $vars['n'] + 1 }}</code> is idempotent. A write becomes visible to the <strong>next</strong> node — never to the node that wrote it, nor to any node already run. A step that fails writes nothing. Children (<code>Run Sub-workflow</code>, <code>Crew</code>, and every pass of a <code>Loop</code> body) get their <strong>own</strong> scope from their own declarations, and neither inherit nor write back — which is why a loop's stop signal must travel on the loop-carried item, not in a variable. <code>$vars</code> is read-only in expressions by construction: the allowlist has no assignment form.</li>
 <li><strong>Allowed AST nodes:</strong> constants, names (whitelist above), attribute access <strong>on wrapper objects only</strong>, subscripts, unary/binary arithmetic (<code>+ - * / // % **</code>), comparisons, boolean ops, conditional expressions (<code>a if c else b</code>), calls to whitelisted functions/methods.</li>
 <li><strong>Whitelisted functions:</strong> <code>len min max sum abs round sorted str int float bool list dict</code>. <strong>Whitelisted methods:</strong> str: <code>upper lower strip split join replace startswith endswith title</code>; dict: <code>get keys values items</code>; list: <code>index count</code>.</li>
 <li><strong>Forbidden (must raise <code>ExpressionError</code>):</strong> any dunder access, <code>import</code>, lambdas, comprehensions, assignment/walrus, f-strings inside expressions, attribute access reaching Python internals, names outside the whitelist. Implementation: parse with <code>ast.parse(mode="eval")</code>, walk and reject unknown node types <strong>by allowlist</strong> (never blocklist), evaluate over wrapper objects that expose only safe views.</li>

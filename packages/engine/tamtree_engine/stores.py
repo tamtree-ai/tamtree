@@ -464,6 +464,33 @@ class ModelResolver(Protocol):
 
 
 @runtime_checkable
+class Retriever(Protocol):
+    """P6.2 retrieval seam for pipeline nodes. Implemented in the server (it
+    owns `knowledge_bases`, the embedder and the `VectorStoreAdapter`
+    resolution) so the engine never imports the AI or vectorstore stacks
+    (§20.2 rule 4). Chunks come back as plain dicts, the way `ModelResolver`
+    returns plain profile dicts — and the *same* dicts the managed
+    `knowledge.search` tool hands an agent, from the same code, so a node and
+    an agent can never see one knowledge base differently.
+
+    `k`/`mode`/`min_score`/`filters` are per-call overrides of the KB's own
+    retriever config (P6.7): None means "use the knowledge base's setting",
+    and `filters` merges over the KB's rather than replacing them."""
+
+    async def search(
+        self,
+        workspace_id: str,
+        kb_id: str,
+        query: str,
+        *,
+        k: int | None = None,
+        mode: str | None = None,
+        min_score: float | None = None,
+        filters: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]: ...
+
+
+@runtime_checkable
 class SegmentRunner(Protocol):
     """Where `run_crew_segment` runs the deepagents harness (§6.4/§5.1).
     The implementation lives in `packages/ai` (§20.2 rule 3 keeps

@@ -55,6 +55,25 @@ class Connection(BaseModel):
     to_port: str = "main"  # port names per NodeManifest PortSpecs (§17.2)
 
 
+class VariableSpec(BaseModel):
+    """One run-scoped variable a flow declares (§6.7 `$vars`).
+
+    Declared here rather than sprung into being by whoever writes first, so a
+    typo fails in the editor instead of resolving to `None` at 3am, and so the
+    editor can offer the names before any of them has ever been written.
+
+    The type vocabulary is `ParamType`'s, deliberately — a flow author already
+    knows those four words from every node's config, and `json` is the escape
+    hatch for a list or an object."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    type: Literal["string", "number", "boolean", "json"]
+    default: Any = None
+    description: str | None = None
+
+
 class FlowDefinition(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -68,3 +87,7 @@ class FlowDefinition(BaseModel):
     pinned_data: dict[str, list[Item]] = Field(default_factory=dict)  # draft only
     # Appended in-major per §20.3: absent in stored definitions ⇒ defaults.
     settings: FlowSettings = Field(default_factory=FlowSettings)
+    # Run-scoped state (§6.7 `$vars`): the run seeds these from their defaults
+    # and `Set Variable` updates them as it goes. One run's lifetime — a child
+    # sub-workflow or crew gets its own scope from its own declarations (D-V6).
+    variables: list[VariableSpec] = Field(default_factory=list)

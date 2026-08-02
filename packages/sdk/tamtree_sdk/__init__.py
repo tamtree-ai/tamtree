@@ -58,6 +58,7 @@ from tamtree_sdk.flowdef import (
     FlowSettings,
     NodeInstance,
     NodeSettings,
+    VariableSpec,
 )
 from tamtree_sdk.groups import (
     ENTRY_POINT_GROUPS,
@@ -297,6 +298,7 @@ __all__ = [
     "ToolSpec",
     "UsageEntry",
     "UsageEvent",
+    "VariableSpec",
     "VectorStoreAdapter",
     "VectorStoreAdapterBase",
     "WorkspaceContext",

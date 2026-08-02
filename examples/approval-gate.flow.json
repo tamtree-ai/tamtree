@@ -1,0 +1,62 @@
+{
+  "api_version": "tamtree.dev/v1",
+  "flow_type": "pipeline",
+  "nodes": [
+    {
+      "id": "start",
+      "type": "tamtree.manual_trigger",
+      "position": [0.0, 0.0]
+    },
+    {
+      "id": "refund",
+      "type": "tamtree.set",
+      "position": [200.0, 0.0],
+      "params": {
+        "keep_only_set": true,
+        "fields": {
+          "customer": "ada@example.com",
+          "amount": "240",
+          "reason": "duplicate charge"
+        }
+      }
+    },
+    {
+      "id": "gate",
+      "type": "tamtree.approval",
+      "position": [400.0, 0.0],
+      "params": {
+        "title": "Refund {{ $json['amount'] }} to {{ $json['customer'] }}?",
+        "message": "Reason given: {{ $json['reason'] }}. Approving sends the money tonight.",
+        "timeout_s": 86400,
+        "on_timeout": "reject"
+      }
+    },
+    {
+      "id": "pay",
+      "type": "tamtree.set",
+      "position": [600.0, -80.0],
+      "params": {
+        "fields": {
+          "outcome": "refunded {{ $json['amount'] }}, cleared by {{ $json['_approval']['decided_by'] }}"
+        }
+      }
+    },
+    {
+      "id": "decline",
+      "type": "tamtree.set",
+      "position": [600.0, 80.0],
+      "params": {
+        "fields": {
+          "outcome": "not refunded — {{ $json['_approval']['message'] }}"
+        }
+      }
+    }
+  ],
+  "connections": [
+    { "from_node": "start", "to_node": "refund" },
+    { "from_node": "refund", "to_node": "gate" },
+    { "from_node": "gate", "from_port": "approved", "to_node": "pay" },
+    { "from_node": "gate", "from_port": "rejected", "to_node": "decline" }
+  ],
+  "nodes_in_order": ["start", "refund", "gate", "pay", "decline"]
+}

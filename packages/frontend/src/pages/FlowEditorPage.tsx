@@ -27,7 +27,12 @@ import {
 import { blockingLint, type FlowLintIssue } from '../editor/flow-lint';
 import { applyRunEvent, newRunProgress, type RunProgress } from '../editor/run';
 import { runAffordance } from '../editor/run-affordance';
-import type { FlowDefinition, FlowSettings, NodeManifest } from '../editor/types';
+import type {
+  FlowDefinition,
+  FlowSettings,
+  NodeManifest,
+  VariableSpec,
+} from '../editor/types';
 import { useRunStream } from '../hooks/useRunStream';
 import { createAgent, deleteAgent } from '../lib/agents';
 import { api, ApiError, runTriggerErrorMessage } from '../lib/api';
@@ -161,9 +166,9 @@ export function FlowEditorPage() {
   }, [isManagedByCode, save]);
 
   const onSaveSettings = useCallback(
-    (settings: FlowSettings) => {
+    (settings: FlowSettings, variables: VariableSpec[]) => {
       const base = draft.current ?? flowQuery.data?.definition;
-      if (base) draft.current = { ...base, settings };
+      if (base) draft.current = { ...base, settings, variables };
       setSettingsOpen(false);
       save.mutate(flowQuery.data?.managed_by === 'code');
     },
@@ -450,6 +455,7 @@ export function FlowEditorPage() {
         <FlowSettingsDialog
           flowId={id}
           settings={(draft.current ?? editorDefinition)?.settings}
+          variables={(draft.current ?? editorDefinition)?.variables}
           onClose={() => setSettingsOpen(false)}
           onSave={onSaveSettings}
           conversion={{

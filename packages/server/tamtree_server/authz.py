@@ -367,6 +367,10 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # OB-T2/OB-D2: prompt visibility equals step-output visibility.
     ("GET", "/api/runs/{run_id}/events/{seq}/payload"): _VIEWER,
     ("GET", "/api/runs/{run_id}/nodes/{node_id}/output"): _VIEWER,
+    # Approving is an operational act on a run, not a config change: the same
+    # rung as answering a crew's chat, and for the same reason — a viewer reads
+    # what happened, an editor decides what happens next.
+    ("POST", "/api/runs/{run_id}/human"): _EDITOR,
     ("GET", "/api/runs/{run_id}/steps"): _VIEWER,
     ("GET", "/api/runs/{run_id}/stream"): _VIEWER,
     # -- skills (P4.8) ----------------------------------------------------------

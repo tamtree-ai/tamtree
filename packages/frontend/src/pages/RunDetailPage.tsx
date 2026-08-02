@@ -26,7 +26,7 @@ import { Modal } from '../components/ui/modal';
 import { KIND_TILE } from '../editor/tiles';
 import type { NodeManifest } from '../editor/types';
 import { useRunStream } from '../hooks/useRunStream';
-import { api } from '../lib/api';
+import { ApiError, api } from '../lib/api';
 import { listEvalSuites, seedCaseFromRun } from '../lib/evals';
 import { listRunTraceLinks } from '../lib/observability';
 import {
@@ -34,6 +34,7 @@ import {
   getRun,
   getRunEvents,
   getRunSteps,
+  postRunDecision,
   type RunEventOut,
   type StepOut,
   type StudioRun,
@@ -280,6 +281,108 @@ function SuggestFixDialog({
   );
 }
 
+/** What a parked run is asking, read off the §17.4 `awaiting_human` frame. */
+export interface PendingApproval {
+  nodeId: string;
+  title: string;
+  message: string;
+}
+
+/**
+ * The gate a run is currently parked on, or null.
+ *
+ * Read from the persisted trace rather than held in component state, so the
+ * banner survives a reload — a run can sit here for a day, and whoever
+ * eventually opens the page was almost certainly not watching the stream when
+ * it parked. The last frame wins: a flow with two gates parks on each in turn.
+ */
+export function pendingApproval(
+  run: Pick<StudioRun, 'status'>,
+  events: RunEventOut[],
+): PendingApproval | null {
+  if (run.status !== 'awaiting_human') return null;
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const { event, payload } = events[i];
+    if (event !== 'awaiting_human' || payload.kind !== 'approval') continue;
+    const detail = (payload.payload ?? {}) as Record<string, unknown>;
+    const nodeId = typeof detail.node_id === 'string' ? detail.node_id : '';
+    if (!nodeId) continue; // a crew's gate — answered through its conversation
+    return {
+      nodeId,
+      title: typeof payload.prompt === 'string' ? payload.prompt : 'Approval needed',
+      message: typeof detail.message === 'string' ? detail.message : '',
+    };
+  }
+  return null;
+}
+
+/**
+ * The parked-run banner: what is being asked, and the two buttons that answer
+ * it. A 409 is the expected case, not an edge case — two reviewers open the
+ * same run — so it reads as "someone already answered" and refetches rather
+ * than offering a retry of a decision that no longer applies.
+ */
+function ApprovalBanner({
+  runId,
+  pending,
+  onAnswered,
+}: {
+  runId: string;
+  pending: PendingApproval;
+  onAnswered: () => void;
+}) {
+  const [note, setNote] = useState('');
+  const decide = useMutation({
+    mutationFn: (decision: 'approve' | 'reject') =>
+      postRunDecision(runId, { node_id: pending.nodeId, decision, message: note }),
+    onSettled: onAnswered,
+  });
+  const raced = decide.error instanceof ApiError && decide.error.status === 409;
+
+  return (
+    <div className="mt-6 rounded border border-warning-ink/25 bg-warning-soft p-4.5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-[14.5px] font-[650] text-warning-ink">{pending.title}</h2>
+          <p className="mt-1 text-[12.5px] text-ink-2">
+            {pending.message || 'This run is waiting for you before it goes any further.'}
+          </p>
+          <p className="mt-1 font-mono text-[11.5px] text-ink-3">{pending.nodeId}</p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={decide.isPending}
+            onClick={() => decide.mutate('reject')}
+          >
+            Reject
+          </Button>
+          <Button size="sm" disabled={decide.isPending} onClick={() => decide.mutate('approve')}>
+            {decide.isPending ? 'Sending…' : 'Approve'}
+          </Button>
+        </div>
+      </div>
+      <input
+        className={cn(fieldClass, 'mt-3')}
+        placeholder="Add a note (optional) — it travels with the decision"
+        value={note}
+        disabled={decide.isPending}
+        onChange={(event) => setNote(event.target.value)}
+      />
+      {decide.isError && (
+        <p className="mt-2 text-[12.5px] text-critical-ink">
+          {raced
+            ? 'Someone already answered this — refreshing.'
+            : decide.error instanceof Error
+              ? decide.error.message
+              : 'Couldn’t send that decision.'}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function Stat({ k, v, d }: { k: string; v: string; d: string }) {
   return (
     <div className="rounded border border-hairline bg-surface p-4 shadow-card">
@@ -452,6 +555,15 @@ export function RunDetailPage() {
     if (terminal) void refetchSteps();
   }, [terminal, refetchSteps]);
 
+  // OB-T6: one fetch per run, sliced per step in the panel. Pre-feature runs
+  // and runs with no agent steps simply come back empty — never an error.
+  const traceQuery = useQuery({
+    queryKey: ['run-events', id],
+    queryFn: () => getRunEvents(id),
+    refetchInterval: terminal ? false : POLL_MS * 3,
+  });
+  const refetchTrace = traceQuery.refetch;
+
   const onStreamEvent = useCallback(
     (data: unknown) => {
       const name =
@@ -463,11 +575,16 @@ export function RunDetailPage() {
       if (STEP_EVENTS.has(name)) {
         void refetchSteps();
         if (name === 'run_complete' || name === 'run_failed') void refetchRun();
+      } else if (name === 'awaiting_human' || name === 'human_message') {
+        // The gate parked or was answered: the run row's status and the trace
+        // frame the banner is built from both moved.
+        void refetchRun();
+        void refetchTrace();
       } else if (name === 'usage') {
         void refetchRun();
       }
     },
-    [refetchSteps, refetchRun],
+    [refetchSteps, refetchRun, refetchTrace],
   );
 
   useRunStream(terminal ? null : id, {
@@ -478,14 +595,6 @@ export function RunDetailPage() {
     },
     onError: () => setStreamFailed(true),
     enabled: !terminal && !streamFailed,
-  });
-
-  // OB-T6: one fetch per run, sliced per step in the panel. Pre-feature runs
-  // and runs with no agent steps simply come back empty — never an error.
-  const traceQuery = useQuery({
-    queryKey: ['run-events', id],
-    queryFn: () => getRunEvents(id),
-    refetchInterval: terminal ? false : POLL_MS * 3,
   });
 
   // OB2-T14: empty unless this workspace exports to a platform whose trace page
@@ -523,6 +632,7 @@ export function RunDetailPage() {
   const usage = runUsage(run, steps);
   const traceEvents = traceQuery.data?.items ?? [];
   const traceLinks = Array.isArray(traceLinksQuery.data) ? traceLinksQuery.data : [];
+  const pending = pendingApproval(run, traceEvents);
   const stepLabel = (step: StepOut) =>
     manifests.get(step.node_type)?.display_name ?? step.node_type;
   const selected = (picked && steps.find((step) => step.node_id === picked)) || autoPickStep(steps);
@@ -530,9 +640,11 @@ export function RunDetailPage() {
   const progressDetail =
     run.status === 'running' || run.status === 'queued'
       ? 'still working…'
-      : failedIndex >= 0
-        ? `stopped at step ${failedIndex + 1}`
-        : 'all steps finished';
+      : run.status === 'awaiting_human'
+        ? 'waiting on your decision'
+        : failedIndex >= 0
+          ? `stopped at step ${failedIndex + 1}`
+          : 'all steps finished';
 
   return (
     <div className="p-8">
@@ -592,6 +704,18 @@ export function RunDetailPage() {
         />
         <Stat k="Version" v={run.flow_version === 0 ? 'Draft' : `v${run.flow_version}`} d="what this run executed" />
       </div>
+
+      {pending && (
+        <ApprovalBanner
+          runId={run.id}
+          pending={pending}
+          onAnswered={() => {
+            void refetchRun();
+            void refetchSteps();
+            void refetchTrace();
+          }}
+        />
+      )}
 
       {steps.length > 0 && (
         <div className="mt-6 rounded border border-hairline bg-surface shadow-card">

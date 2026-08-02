@@ -1,0 +1,84 @@
+{
+  "api_version": "tamtree.dev/v1",
+  "flow_type": "pipeline",
+  "nodes": [
+    {
+      "id": "start",
+      "type": "tamtree.manual_trigger",
+      "position": [0.0, 0.0]
+    },
+    {
+      "id": "question",
+      "type": "tamtree.set",
+      "position": [200.0, 0.0],
+      "params": {
+        "keep_only_set": true,
+        "fields": {
+          "question": "How long does a refund take, and what do I need?"
+        }
+      }
+    },
+    {
+      "id": "passages",
+      "type": "tamtree.retrieve",
+      "position": [400.0, 0.0],
+      "params": {
+        "kb_id": "00000000-0000-0000-0000-0000000000kb",
+        "query": "{{ $json['question'] }}",
+        "top_k": 4,
+        "mode": "",
+        "min_score": 0,
+        "output": "chunks_on_item"
+      }
+    },
+    {
+      "id": "answer",
+      "type": "tamtree.llm_chat",
+      "position": [600.0, 0.0],
+      "params": {
+        "system_prompt": "Answer only from the passages you are given. If they do not cover the question, say so.",
+        "prompt": "Question: {{ $json['question'] }}\n\nPassages: {{ $json['chunks'] }}"
+      }
+    },
+    {
+      "id": "screen",
+      "type": "tamtree.check",
+      "position": [800.0, 0.0],
+      "params": {
+        "detector": "pii",
+        "field": "text",
+        "direction": "out",
+        "on_fail": "route"
+      }
+    },
+    {
+      "id": "reply",
+      "type": "tamtree.set",
+      "position": [1000.0, -80.0],
+      "params": {
+        "fields": {
+          "outcome": "sent: {{ $json['text'] }}"
+        }
+      }
+    },
+    {
+      "id": "review",
+      "type": "tamtree.set",
+      "position": [1000.0, 80.0],
+      "params": {
+        "fields": {
+          "outcome": "held for review — the {{ $json['_check']['detector'] }} check said {{ $json['_check']['action'] }}"
+        }
+      }
+    }
+  ],
+  "connections": [
+    { "from_node": "start", "to_node": "question" },
+    { "from_node": "question", "to_node": "passages" },
+    { "from_node": "passages", "to_node": "answer" },
+    { "from_node": "answer", "to_node": "screen" },
+    { "from_node": "screen", "from_port": "main", "to_node": "reply" },
+    { "from_node": "screen", "from_port": "failed", "to_node": "review" }
+  ],
+  "nodes_in_order": ["start", "question", "passages", "answer", "screen", "reply", "review"]
+}

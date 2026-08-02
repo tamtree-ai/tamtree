@@ -993,7 +993,7 @@ export function ParamPanel({
   // CN2: the Code node's `input_data` collection renders as key/value rows.
   const isCodeNode = manifest.name === 'tamtree.code';
   const visible = manifest.params
-    .filter((field) => isFieldVisible(field, values))
+    .filter((field) => isFieldVisible(field, values, manifest.params))
     .filter((field) => !(hasModelTier && field.name === 'model_tier'));
   const slots = manifest.credentials ?? [];
 

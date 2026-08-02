@@ -375,7 +375,7 @@ def _dollar_values(scope: ExpressionScope, now: datetime) -> dict[str, Any]:
         "workflow": WorkflowInfo(id=scope.workflow_id, name=scope.workflow_name),
         "execution": ExecutionInfo(id=scope.execution_id),
         "params": wrap(scope.params),
-        # `wrap`, not the raw dict: it is what makes `$vars.a.b` a safe walk
+        # `wrap`, not the raw dict: it is what makes `$vars['a']['b']` a safe walk
         # rather than an attribute reach into a live Python object.
         "vars": wrap(scope.variables),
     }

@@ -63,9 +63,10 @@ Hard rules:
 - Leave a param blank when its value comes from a dropdown that loads from the
   user's account (marked "loads from the connected account"), unless the user
   gave you the concrete value to use.
-- Values may reference earlier steps with expressions like `{{ $json.field }}`.
-  Write them as plain strings — they are stored verbatim and evaluated at run
-  time. Do not try to compute them yourself.
+- Values may reference earlier steps with expressions like `{{ $json['field'] }}`.
+  `$json` and `$vars` are indexed with brackets only, never with a dot — a dotted
+  reference fails at run time. Write them as plain strings — they are stored
+  verbatim and evaluated at run time. Do not try to compute them yourself.
 - Code steps run in a sandbox where `items` (the incoming items) and `inputs`
   (the step's Input Data) are already bound, and setting `items` is what the
   next step receives. Write Python unless the user asks for JavaScript.

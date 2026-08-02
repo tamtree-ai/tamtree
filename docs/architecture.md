@@ -1687,9 +1687,9 @@ spec:
     - {id: trigger,  type: tamtree-nodes.webhook, type_version: 1,
        params: {path: whk_gh}, position: [0, 0]}
     - {id: filter,   type: tamtree-nodes.if, type_version: 1,
-       params: {condition: "{{ $json.action == 'opened' }}"}, position: [220, 0]}
+       params: {condition: "{{ $json['action'] == 'opened' }}"}, position: [220, 0]}
     - {id: notify,   type: tamtree-nodes.slack, type_version: 1,
-       params: {channel: "#alerts", text: "New issue: {{ $json.issue.title }}"},
+       params: {channel: "#alerts", text: "New issue: {{ $json['issue']['title'] }}"},
        position: [440, 0], credentials: {slack_api: notifications},
        settings: {retry_on_fail: true, max_retries: 3}}
   connections:

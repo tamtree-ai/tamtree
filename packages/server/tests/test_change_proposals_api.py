@@ -51,7 +51,7 @@ PIPELINE_DEFINITION: dict[str, Any] = {
             "id": "chat",
             "type": "tamtree.llm_chat",
             "position": [1.0, 0.0],
-            "params": {"prompt": "Summarize: {{ $json.text }}", "system_prompt": "Be brief."},
+            "params": {"prompt": "Summarize: {{ $json['text'] }}", "system_prompt": "Be brief."},
         },
     ],
     "connections": [{"from_node": "start", "to_node": "chat"}],
@@ -329,7 +329,7 @@ async def test_pipeline_node_param_fix(
     draft = await _draft(admin_engine, flow_id)
     chat = next(node for node in draft["nodes"] if node["id"] == "chat")
     assert chat["params"]["system_prompt"] == "Be brief and never speculate."
-    assert chat["params"]["prompt"] == "Summarize: {{ $json.text }}"
+    assert chat["params"]["prompt"] == "Summarize: {{ $json['text'] }}"
 
     # A non-string / undeclared param is not an instruction surface.
     bad = await client.post(

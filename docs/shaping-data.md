@@ -116,6 +116,8 @@ Aggregate — and `examples/data-shaping.golden.json` is exactly what it produce
 
 ## Reference
 
+- **[Expressions](extend/expressions.md)** — the guide to `{{ }}`: types, the
+  `["key"]` rule, and what each `$` namespace holds.
 - **[Expression scope](reference/expression-scope.md)** — exactly what a `{{ }}`
   expression can see and call, generated from the evaluator's own allowlists.
 - **[Node types](reference/node-types.md)** — every parameter on Split Out,

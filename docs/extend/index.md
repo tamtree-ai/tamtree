@@ -14,7 +14,8 @@ are shipping an extension for other people to install, you want
 | Call Tamtree from your own service | the `/v1` REST + SSE API, or a generated client | [API](api.md) · [Client SDKs](client-sdks.md) |
 | Script Tamtree from a terminal or CI | the `tamtree` CLI | [CLI](cli.md) |
 | Keep a workspace in Git and review changes as diffs | `pull` / `push` / `diff` | [Config as code](config-as-code.md) |
-| Add capability Tamtree doesn't have | a node, a tool, or an MCP server | [Authoring nodes & tools](authoring-nodes.md) · [MCP](mcp.md) |
+| Add capability Tamtree doesn't have | a node, a tool, or an MCP server | [Authoring nodes & tools](authoring-nodes.md) · [Custom tools](custom-tools.md) · [MCP](mcp.md) |
+| Write flows in Python instead of the editor | the authoring SDK | [Code-first flows and crews](code-first-crews.md) |
 
 These compose rather than compete. A realistic setup uses all four: flows
 authored in Git, pushed by CI, extended by one custom node, and triggered from
@@ -49,6 +50,14 @@ A few facts that explain most of the design decisions you will meet:
 A run can also **stop and wait for a person** —
 [Stopping to ask a person](approvals.md) — and everything a run did is readable
 afterwards from [Watching your workflows run](observability.md).
+
+## Two things worth reading early
+
+- **[Expressions](expressions.md)** — `{{ }}` is in every parameter of every
+  step, and one rule about it (`["key"]`, not `.key`) accounts for most of the
+  time people lose.
+- **[Testing your work](testing.md)** — flows are testable with no stack, no
+  keys and no cost. Knowing that changes how you build them.
 
 ## Reference
 

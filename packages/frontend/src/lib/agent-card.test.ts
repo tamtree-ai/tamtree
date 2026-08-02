@@ -40,6 +40,7 @@ function makeTool(overrides: Partial<AgentToolSummary> = {}): AgentToolSummary {
     mcp_server_id: null,
     mcp_server_name: null,
     kind: 'native',
+    allow_autonomous: false,
     ...overrides,
   };
 }

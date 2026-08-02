@@ -46,6 +46,11 @@ export interface AttachmentItem {
   groupId?: string;
   /** Label for `groupId`'s cluster heading, e.g. a server's name or "Built-in". */
   groupLabel?: string;
+  /** Gate-bearing (hil-gate-triage phase 3): true for a side-effecting tool,
+   *  which is the only kind that can carry an autonomy switch. A read-only
+   *  row leaves this unset so its `AttachmentSection` renders no switch at
+   *  all — see `withAutonomy` and `AgentConfigSections`' `rowControl`. */
+  gated?: boolean;
 }
 
 /**
@@ -77,13 +82,23 @@ export function toolSource(tool: {
   return KIND_SOURCE[tool.kind] ?? tool.kind;
 }
 
+/** The badge a granted side-effecting tool shows. One constant, because
+ *  `toolBadge` and `withAutonomy` both reach for it and the two must never
+ *  say different things about the same state. */
+const AUTONOMOUS_BADGE: AttachmentBadge = { label: 'Runs without asking', tone: 'warning' };
+
 /**
  * The single badge a tool row shows. Status decay outranks risk: a suspended
- * tool will not run at all, so saying "asks for approval" would be a lie.
+ * tool will not run at all, so saying "asks for approval" would be a lie —
+ * which is also why the `allow_autonomous` grant (hil-gate-triage phase 3) is
+ * checked only after both decay branches: a grant on a suspended or
+ * needs-review tool still won't run, so the decay copy must keep winning.
  */
 export function toolBadge(tool: {
   side_effecting: boolean;
   review_status: string;
+  /** The per-attachment opt-out — only meaningful when `side_effecting`. */
+  allow_autonomous?: boolean;
 }): AttachmentBadge {
   if (tool.review_status === 'suspended') {
     return { label: 'Suspended — won’t run', tone: 'critical' };
@@ -91,6 +106,7 @@ export function toolBadge(tool: {
   if (tool.review_status === 'pending_review') {
     return { label: 'Changed — needs review', tone: 'critical' };
   }
+  if (tool.side_effecting && tool.allow_autonomous) return AUTONOMOUS_BADGE;
   if (tool.side_effecting) return { label: '✋ Approval required', tone: 'warning' };
   return { label: 'Read-only', tone: 'neutral' };
 }
@@ -107,7 +123,12 @@ export function toolItem(tool: AgentToolSummary | Tool): AttachmentItem {
     name: tool.name,
     detail: tool.description || (tool.side_effecting ? 'Acts on your systems' : 'Reads only'),
     source: toolSource(tool),
+    // Deliberately built from `side_effecting`/`review_status` only, never a
+    // loaded `allow_autonomous` — the badge must track the *form's* live
+    // grant, not the summary from before the last save. `withAutonomy` below
+    // is what layers that on; see `AgentConfigSections`' `toolRows` mapping.
     badge: toolBadge(tool),
+    gated: tool.side_effecting,
     groupId: tool.mcp_server_id ?? BUILT_IN_ITEM_GROUP,
     groupLabel: tool.mcp_server_name ?? 'Built-in',
     facts: [
@@ -120,6 +141,33 @@ export function toolItem(tool: AgentToolSummary | Tool): AttachmentItem {
       },
       { label: 'Status', value: tool.review_status.replace('_', ' ') },
     ],
+  };
+}
+
+/**
+ * Layer the agent form's *live* `allow_autonomous` state onto an already-built
+ * tool row (hil-gate-triage phase 3) — the badge and the popover's "Risk" fact
+ * must reflect what the user just toggled, not the summary from the last
+ * load, or the badge would stay stale until Save.
+ *
+ * A row whose badge already reads as status decay (`critical` tone: suspended
+ * or needs-review) is returned unchanged — decay keeps outranking a grant,
+ * same order `toolBadge` itself uses. A read-only row (`gated` unset) is also
+ * returned unchanged: it was never gated, so a grant means nothing on it.
+ */
+export function withAutonomy(item: AttachmentItem, allowAutonomous: boolean): AttachmentItem {
+  if (!item.gated || !allowAutonomous || item.badge?.tone === 'critical') return item;
+  return {
+    ...item,
+    badge: AUTONOMOUS_BADGE,
+    facts: item.facts?.map((fact) =>
+      fact.label === 'Risk'
+        ? {
+            ...fact,
+            value: 'Performs a real action — you have allowed this agent to run it without asking',
+          }
+        : fact,
+    ),
   };
 }
 

@@ -44,6 +44,7 @@ export function AttachmentRow({
   item,
   icon,
   onRemove,
+  control,
   /** `page` sits flush inside a borderless `RowList` box (C4); `compact` keeps
    *  the original flush-left spacing inside the drawer's padded card. */
   density = 'compact',
@@ -54,6 +55,13 @@ export function AttachmentRow({
   icon?: React.ReactNode;
   /** Omit to render the row read-only (no remove control). */
   onRemove?: (id: string) => void;
+  /**
+   * An extra per-row control (e.g. the tools section's autonomy `Switch`),
+   * rendered before the remove button so `X` stays the row's last, most
+   * destructive control. This file stays generic (IA9) — it renders whatever
+   * node the caller passes and knows nothing about what it does.
+   */
+  control?: React.ReactNode;
   density?: 'page' | 'compact';
 }) {
   return (
@@ -93,16 +101,21 @@ export function AttachmentRow({
         )
       }
       actions={
-        onRemove && (
-          <button
-            type="button"
-            aria-label={`Remove ${item.name}`}
-            title="Remove — applies when you save"
-            onClick={() => onRemove(item.id)}
-            className="shrink-0 rounded p-1 text-ink-3 hover:bg-neutral-soft hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+        (control || onRemove) && (
+          <div className="flex shrink-0 items-center gap-2">
+            {control}
+            {onRemove && (
+              <button
+                type="button"
+                aria-label={`Remove ${item.name}`}
+                title="Remove — applies when you save"
+                onClick={() => onRemove(item.id)}
+                className="shrink-0 rounded p-1 text-ink-3 hover:bg-neutral-soft hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
         )
       }
     />

@@ -38,6 +38,7 @@ import {
   skillBadge,
   skillItem,
   toolItem,
+  withAutonomy,
   type AttachmentItem,
 } from './attachment-items';
 import { catalogPickerAdapter } from './catalog-picker';
@@ -140,10 +141,13 @@ export function AgentConfigSections({
      never cleared, so leaving it on top kept a just-saved attachment on the
      picker's version of itself until a full reload. */
   const lookup = (saved: AttachmentItem[]) => new Map([...picked, ...itemLookup(saved)]);
+  // `withAutonomy` layers live form state onto each row: a just-toggled switch
+  // must show "Runs without asking" immediately, before Save (hil-gate-triage
+  // phase 3) — the loaded `agent.tools` summary alone would stay stale.
   const toolRows = buildAttachmentItems(
     form.tool_ids,
     lookup((agent?.tools ?? []).map(toolItem)),
-  );
+  ).map((item) => withAutonomy(item, Boolean(form.tool_allow_autonomous[item.id])));
   const skillRows = buildAttachmentItems(
     form.skill_version_ids,
     lookup((agent?.skills ?? []).map(skillItem)),
@@ -253,6 +257,28 @@ export function AgentConfigSections({
         onRemove={toggle('tool_ids')}
         icon={toolIcon}
         headingIcon={Wrench}
+        rowControl={(item) =>
+          item.gated ? (
+            <Switch
+              checked={Boolean(form.tool_allow_autonomous[item.id])}
+              onCheckedChange={(checked) => {
+                const next = { ...form.tool_allow_autonomous };
+                if (checked) next[item.id] = true;
+                else delete next[item.id];
+                set('tool_allow_autonomous', next);
+              }}
+              aria-label={`Let this agent use ${item.name} without asking`}
+              title="Applies when you save"
+            />
+          ) : undefined
+        }
+        footnote={
+          <span>
+            A switch lets this agent use that tool without stopping to ask — on chat and webhook
+            runs only. Read-only tools are never gated, so they have no switch. Changes apply when
+            you save.
+          </span>
+        }
       />
 
       <AttachmentSection

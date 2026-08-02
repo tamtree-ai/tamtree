@@ -25,6 +25,7 @@ from tamtree_engine.lifecycle import RunLifecycleStatus
 from tamtree_engine.models import ErrorReport
 from tamtree_engine.temporal import create_worker
 from tamtree_sdk import FlowDefinition, NodeManifest, PluginRegistry
+from tamtree_sdk.errors import TamtreeRunError
 from tamtree_sdk.groups import GROUP_NODES
 from temporalio.client import Client, WorkflowFailureError
 from temporalio.contrib.pydantic import pydantic_data_converter
@@ -306,29 +307,146 @@ async def test_the_worker_keeps_serving_other_runs(client: Client) -> None:
     assert healthy.attempts == 1
 
 
-async def test_a_tenant_fault_also_fails_once_and_keeps_its_detail(client: Client) -> None:
-    """The other half of the taxonomy: a flow with no Agent root is the
-    tenant's to fix, so the message keeps its domain detail."""
-
-    class NoRootProvider(InMemoryFlowProvider):
-        pass
-
-    ctx = _runtime(HealthyRunner())
+def _no_root_runtime() -> RuntimeContext:
+    """A crew flow with no Agent root — the tenant's defect, raised from
+    `load_crew`, the activity the inner segment handler never covered."""
+    base = _runtime(HealthyRunner())
     empty = FlowDefinition.model_validate(
         {"flow_type": "crew", "nodes": [], "connections": [], "nodes_in_order": []}
     )
+    return RuntimeContext(
+        registry=base.registry,
+        settings=base.settings,
+        object_store=base.object_store,
+        flows=InMemoryFlowProvider({("flow-crew", 1): empty}),
+        runs=SpyRunStore(),
+        crew=base.crew,
+    )
+
+
+async def test_a_tenant_fault_completes_the_workflow_with_a_failed_output(
+    client: Client,
+) -> None:
+    """D-E9: a tenant's broken config is a business outcome, not a workflow
+    bug. The workflow *completes*, so "workflow failed" in the Temporal
+    namespace stays a pure operator signal."""
+    output = await _execute(client, _no_root_runtime(), _run("run-noroot-1"))
+    assert output.status == "failed"
+    assert "no Agent root node" in str(output.error)
+
+
+async def test_the_load_crew_gap_is_closed(client: Client) -> None:
+    """G2: before T2.1, a `load_crew` failure had no finalize anywhere — the
+    run row sat non-terminal forever with nothing in the workspace."""
+    ctx = _no_root_runtime()
+    await _execute(client, ctx, _run("run-noroot-2"))
+
+    store = ctx.runs
+    assert isinstance(store, SpyRunStore)
+    terminal = [t for t in store.transitions if t[1] == "failed"]
+    assert terminal, store.transitions
+    assert "no Agent root node" in str(terminal[-1][2])
+
+
+async def test_a_platform_fault_still_fails_the_workflow(client: Client) -> None:
+    """The other side of D-E9: our faults keep failing the workflow, which is
+    what makes the failure metric alertable."""
+    with pytest.raises(WorkflowFailureError) as raised:
+        await _execute(client, _runtime(DriftingRunner()), _run("run-drift-7"))
+    assert isinstance(raised.value.cause, ActivityError)
+    assert _application_cause(raised.value).type == "platform.schema_drift"
+
+
+# -- T2.1: the pipeline's own outer catch-all ---------------------------------
+
+
+class BrokenFlowProvider(InMemoryFlowProvider):
+    """A flow source that fails the way the plan load would."""
+
+    def __init__(self, error: Exception) -> None:
+        super().__init__({})
+        self._error = error
+
+    async def load(self, workspace_id: str, flow_id: str, flow_version: int) -> FlowDefinition:
+        raise self._error
+
+
+def _pipeline_runtime(error: Exception) -> RuntimeContext:
+    base = _runtime(HealthyRunner())
+    return RuntimeContext(
+        registry=base.registry,
+        settings=base.settings,
+        object_store=base.object_store,
+        flows=BrokenFlowProvider(error),
+        runs=SpyRunStore(),
+    )
+
+
+async def _execute_pipeline(client: Client, ctx: RuntimeContext, run_id: str) -> Any:
+    from tamtree_engine import PipelineWorkflow, RunInput
+
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        return await client.execute_workflow(
+            PipelineWorkflow.run,
+            RunInput(run_id=run_id, flow_id="flow-1", flow_version=1, workspace_id=WS),
+            id=f"wf-{run_id}",
+            task_queue=TQ_DEFAULT,
+        )
+
+
+async def test_a_plan_load_failure_still_terminalizes_the_pipeline_run(client: Client) -> None:
+    """G2 for the pipeline: `load_execution_plan` sits outside every per-node
+    handler, so before T2.1 a failure there left the run row non-terminal."""
+    ctx = _pipeline_runtime(RuntimeError("plan store unreachable"))
+    with pytest.raises(WorkflowFailureError):
+        await _execute_pipeline(client, ctx, "run-plan-1")
+
+    store = ctx.runs
+    assert isinstance(store, SpyRunStore)
+    terminal = [t for t in store.transitions if t[1] == "failed"]
+    assert terminal, store.transitions
+    assert "ERR-" in str(terminal[-1][2])
+    assert "plan store unreachable" not in str(terminal[-1][2])
+
+
+async def test_a_tenant_plan_fault_completes_the_pipeline_workflow(client: Client) -> None:
+    """D-E9 on the pipeline path: an unpublished sub-flow is the tenant's to
+    fix, so the workflow completes with a failed `RunOutput`."""
+    ctx = _pipeline_runtime(
+        TamtreeRunError.of("resource.flow_unpublished", "publish flow 'flow-1' first")
+    )
+    output = await _execute_pipeline(client, ctx, "run-plan-2")
+    assert output.status == "failed"
+    assert output.error == "publish flow 'flow-1' first"
+
+    store = ctx.runs
+    assert isinstance(store, SpyRunStore)
+    assert [t for t in store.transitions if t[1] == "failed"]
+
+
+async def test_a_failing_finalize_is_logged_not_looped(client: Client) -> None:
+    """If finalize is itself what broke, raising again would replace one lost
+    run with two. The §10.4 sweep is the reconciler of last resort."""
+
+    class UnwritableStore(SpyRunStore):
+        async def transition_run(
+            self,
+            workspace_id: str,
+            run_id: str,
+            status: RunLifecycleStatus,
+            *,
+            error: dict[str, str] | None = None,
+        ) -> None:
+            raise RuntimeError("runs table unreachable")
+
+    ctx = _pipeline_runtime(RuntimeError("plan store unreachable"))
     ctx = RuntimeContext(
         registry=ctx.registry,
         settings=ctx.settings,
         object_store=ctx.object_store,
-        flows=NoRootProvider({("flow-crew", 1): empty}),
-        runs=SpyRunStore(),
-        crew=ctx.crew,
+        flows=ctx.flows,
+        runs=UnwritableStore(),
     )
-    with pytest.raises(WorkflowFailureError) as raised:
-        await _execute(client, ctx, _run("run-noroot-1"))
-
-    cause = _application_cause(raised.value)
-    assert cause.type == "workflow.missing_agent_root"
-    assert "no Agent root node" in str(cause.message)
-    assert isinstance(raised.value.cause, ActivityError)
+    # The original fault surfaces; the finalize failure does not replace it.
+    with pytest.raises(WorkflowFailureError):
+        await _execute_pipeline(client, ctx, "run-plan-3")

@@ -25,6 +25,7 @@ const kb = (overrides: Partial<KnowledgeBase>): KnowledgeBase => ({
   active_document_count: 0,
   error_document_count: 0,
   prep: {},
+  vector_store_connection_id: null,
   sync_frequency: 'manual',
   last_synced_at: null,
   retriever_mode: 'hybrid',
@@ -80,6 +81,10 @@ function stubApi(
   // page's own capability check reads exactly this. A bare string is a source
   // with no manifest worth rendering; an object is the real inventory row.
   knowledgeSources: (string | Record<string, unknown>)[] = [],
+  // P8.2: what `family=vector_stores` answers. Empty is fine for every test
+  // that is not about storage — the picker then renders no rows, which is what
+  // an inventory that has not answered yet looks like.
+  vectorStores: Record<string, unknown>[] = [],
 ) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -99,6 +104,8 @@ function stubApi(
     // P5.1's embedding picker asks for these; answering them keeps the stub
     // honest about which requests the page actually makes.
     if (url.includes('/api/models')) return json({ items: [] });
+    if (url.includes('family=vector_stores')) return json({ items: vectorStores });
+    if (url.includes('/api/vector-store-connections')) return json({ items: [] });
     if (url.includes('family=knowledge_sources'))
       return json({
         items: knowledgeSources.map((entry) =>
@@ -138,10 +145,37 @@ describe('KnowledgeDetailPage', () => {
     expect(screen.getByText('https://example.com/policy.txt')).toBeTruthy();
   });
 
-  it('shows a knowledge base’s storage with a friendly label', async () => {
-    stubApi([kb({ vector_store: 'qdrant' })], []);
+  it('names the store the way the store names itself', async () => {
+    // P8.2 (D-K12): read from the inventory's manifest, not from a map of
+    // vendor names in `src/`. The store below is fictional on purpose — the old
+    // test passed because someone had typed "Qdrant" into the frontend.
+    stubApi([kb({ vector_store: 'novel-store' })], [], PREVIEW, [], [
+      {
+        name: 'novel-store',
+        family: 'vector_stores',
+        tier: 'code',
+        declared: true,
+        plugin: null,
+        enabled: true,
+        capabilities: { native_hybrid: false, native_keyword: false },
+        manifest: {
+          name: 'novel-store',
+          display_name: 'Novel Store',
+          description: '',
+          icon: null,
+          tier: 'code',
+          group_label: 'Bring your own',
+          badges: [],
+          params: [],
+          credentials: [],
+          supports_probe: false,
+          docs_url: null,
+        },
+      },
+    ]);
     mount();
-    expect(await screen.findByText(/Storage: Qdrant/)).toBeTruthy();
+    expect(await screen.findByText(/Storage:/)).toBeTruthy();
+    expect(await screen.findByText('Novel Store')).toBeTruthy();
   });
 
   it('adds a url document through the form', async () => {

@@ -165,6 +165,9 @@ export interface KnowledgeBase {
   rerank_top_n: number | null;
   distance_metric: string;
   vector_store: string;
+  /** P8.1 (D-K12): the connection these vectors live in, or `null` for the
+   *  built-in store — which is every knowledge base until someone brings one. */
+  vector_store_connection_id: string | null;
   /** P3.4: the `provider/model` this KB's vectors were produced with; empty
    *  until its first successful ingest records one. */
   embed_model: string;
@@ -193,6 +196,7 @@ export interface KnowledgeBaseCreate {
   retriever_hybrid_alpha?: number | null;
   distance_metric?: string;
   vector_store?: string;
+  vector_store_connection_id?: string | null;
   sync_frequency?: string;
 }
 
@@ -212,6 +216,10 @@ export interface KnowledgeBaseUpdate {
   /** Sent whole, never merged: the card edits the block as one thing, and a
    *  partial merge would make "clear the prompt" unexpressible. */
   prep?: PrepConfig;
+  /** P8.2 (D-K12): where the vectors live. Repointing a populated knowledge
+   *  base needs a re-index — the old vectors stay where they were. */
+  vector_store?: string;
+  vector_store_connection_id?: string | null;
   /** Send `null` to return the KB to unweighted fusion. */
   retriever_hybrid_alpha?: number | null;
   retriever_neighbor_radius?: number;
@@ -397,6 +405,9 @@ export interface SearchUsedConfig {
   /** Whether a second pass actually reordered these — `false` covers both "not
    *  asked for" and "asked for and could not run". */
   reranked: boolean;
+  /** P8.2: `"dense-only"` when hybrid was asked for and the store cannot do
+   *  keyword search. `null` means the search ran as configured. */
+  degraded: string | null;
 }
 
 export interface KnowledgeSearchResult {
@@ -555,12 +566,15 @@ export function ingestActivityLabel(docs: KbDocument[] | undefined): string {
   return `${active} of ${all.length} document${all.length === 1 ? '' : 's'} processing`;
 }
 
-/** Plain-language vector-store names (WS3: no raw adapter identifiers). */
-export const VECTOR_STORE_LABEL: Record<string, string> = {
-  pgvector: 'Built-in (pgvector)',
-  qdrant: 'Qdrant',
-};
-
+/**
+ * P8.2 (D-K12): store names come from the extension inventory, not from here.
+ *
+ * This used to be a two-entry map of vendor names — the frontend half of the
+ * failure BC5 describes, since adding a store meant editing it. `storeLabel` in
+ * `lib/vectorStores.ts` reads the manifest instead; the raw name is the
+ * fallback, because an adapter that declares no manifest still has to render as
+ * something and its own name is the only honest answer.
+ */
 export function vectorStoreLabel(name: string): string {
-  return VECTOR_STORE_LABEL[name] ?? name;
+  return name;
 }

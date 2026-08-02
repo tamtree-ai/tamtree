@@ -31,6 +31,8 @@ import { ExtensionConfigForm, type ExtensionConfigValue } from '../components/Ex
 import { Slider } from '../components/ui/slider';
 import { TagInput } from '../components/ui/tag-input';
 import { listExtensions } from '../lib/extensions';
+import { listVectorStoreConnections, storeLabel } from '../lib/vectorStores';
+import { StoragePicker, type StorageChoice } from '../components/knowledge/StoragePicker';
 import {
   createDocument,
   deleteDocument,
@@ -52,7 +54,6 @@ import {
   structuredFormat,
   updateDocument,
   updateKnowledgeBase,
-  vectorStoreLabel,
   CHUNK_STRATEGIES,
   CHUNK_STRATEGY_HINT,
   CHUNK_STRATEGY_LABEL,
@@ -242,7 +243,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
           <h1 className="font-display text-xl font-semibold text-ink">{kb.name}</h1>
           {kb.description && <p className="mt-1 text-sm text-ink-3">{kb.description}</p>}
           <p className="mt-1 text-xs text-ink-3">
-            Retrieval: {kb.retriever_mode} · Storage: {vectorStoreLabel(kb.vector_store)}
+            Retrieval: {kb.retriever_mode} · Storage: <StorageName kb={kb} />
           </p>
         </div>
         <div className="flex gap-2">
@@ -292,6 +293,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
           <div className="mt-5">
             <SyncSettings kb={kb} onSaved={invalidate} />
             <PrepSettings kb={kb} onSaved={invalidate} />
+            <StorageSettings kb={kb} onSaved={invalidate} />
           </div>
 
           <AddDocumentForm kbId={kb.id} onAdded={invalidate} />
@@ -1239,6 +1241,81 @@ function SyncSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void 
           Save settings
         </Button>
         <span className="text-xs text-ink-3">{lastSyncedLabel(kb.last_synced_at)}</span>
+        {save.isError && <span className="text-xs text-critical-ink">Couldn’t save.</span>}
+        {save.isSuccess && !save.isPending && <span className="text-xs text-good-ink">Saved</span>}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * P8.2: the store's name as *it* calls itself, read from the inventory.
+ *
+ * A component rather than a helper because the answer needs a query — which is
+ * the honest shape: the frontend cannot know what a store is called without
+ * asking, and the alternative was the two-entry vendor map this replaced.
+ */
+function StorageName({ kb }: { kb: KnowledgeBase }) {
+  const stores = useQuery({
+    queryKey: ['extensions', 'vector_stores'],
+    queryFn: () => listExtensions('vector_stores'),
+  });
+  const connections = useQuery({
+    queryKey: ['vector-store-connections'],
+    queryFn: listVectorStoreConnections,
+  });
+  const extension = (stores.data?.items ?? []).find((item) => item.name === kb.vector_store);
+  const connection = (connections.data?.items ?? []).find(
+    (row) => row.id === kb.vector_store_connection_id,
+  );
+  // The connection's own name wins where there is one: "Team store" is what the
+  // user called it, and it is the thing they would go and change.
+  return <>{connection?.name ?? storeLabel(extension, kb.vector_store)}</>;
+}
+
+/**
+ * P8.2 (D-K12) "Where these vectors live".
+ *
+ * Repointing a populated knowledge base is a re-index, not a setting — the
+ * vectors are in the old store — so the card says so rather than pretending the
+ * change is free.
+ */
+function StorageSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void }) {
+  const [choice, setChoice] = useState<StorageChoice>({
+    vector_store: kb.vector_store,
+    vector_store_connection_id: kb.vector_store_connection_id,
+  });
+  const save = useMutation({
+    mutationFn: () => updateKnowledgeBase(kb.id, choice),
+    onSuccess: onSaved,
+  });
+  const moved =
+    choice.vector_store !== kb.vector_store ||
+    choice.vector_store_connection_id !== kb.vector_store_connection_id;
+
+  return (
+    <div className="rounded border border-hairline-2 bg-canvas p-4">
+      <h3 className="text-[13px] font-semibold text-ink">Where these vectors live</h3>
+      <p className="mt-0.5 text-xs text-ink-3">
+        Every option here comes from what this deployment has installed.
+      </p>
+      <div className="mt-3">
+        <StoragePicker value={choice} onChange={setChoice} idPrefix={`kb-${kb.id}`} />
+      </div>
+      {moved && kb.chunk_count > 0 && (
+        <p className="mt-3 text-[11px] text-ink-2">
+          The existing vectors stay in the old store. Re-index after saving to move them.
+        </p>
+      )}
+      <div className="mt-3 flex items-center gap-3">
+        <Button
+          size="sm"
+          aria-label="Save storage settings"
+          disabled={!moved || save.isPending}
+          onClick={() => save.mutate()}
+        >
+          Save settings
+        </Button>
         {save.isError && <span className="text-xs text-critical-ink">Couldn’t save.</span>}
         {save.isSuccess && !save.isPending && <span className="text-xs text-good-ink">Saved</span>}
       </div>

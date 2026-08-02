@@ -22,6 +22,7 @@ const kb = (overrides: Partial<KnowledgeBase>): KnowledgeBase => ({
   active_document_count: 0,
   error_document_count: 0,
   prep: {},
+  vector_store_connection_id: null,
   sync_frequency: 'manual',
   last_synced_at: null,
   retriever_mode: 'hybrid',
@@ -58,6 +59,66 @@ function stubApi(kbs: KnowledgeBase[], docs: KbDocument[]) {
     // P5.1's embedding picker asks for these; answering them keeps the stub
     // honest about which requests the page actually makes.
     if (url.includes('/api/models')) return json({ items: [] });
+    // P8.2: the storage picker renders from this and from nothing else. The
+    // second store is deliberately fictional — a test naming a real vendor
+    // would pass for the wrong reason the day someone special-cased it.
+    if (url.includes('family=vector_stores'))
+      return json({
+        items: [
+          {
+            name: 'pgvector',
+            family: 'vector_stores',
+            tier: 'code',
+            declared: true,
+            plugin: null,
+            enabled: true,
+            capabilities: { native_hybrid: true, native_keyword: true },
+            manifest: {
+              name: 'pgvector',
+              display_name: 'Built-in storage',
+              description: 'Stored in this app’s own database.',
+              icon: null,
+              tier: 'code',
+              group_label: 'Built-in',
+              badges: ['in your database'],
+              params: [],
+              credentials: [],
+              supports_probe: false,
+              docs_url: null,
+            },
+          },
+          {
+            name: 'novel-store',
+            family: 'vector_stores',
+            tier: 'code',
+            declared: true,
+            plugin: 'tamtree-vectorstore-novel',
+            enabled: true,
+            capabilities: { native_hybrid: false, native_keyword: false },
+            manifest: {
+              name: 'novel-store',
+              display_name: 'Novel Store',
+              description: 'A store that exists only in this test.',
+              icon: null,
+              tier: 'code',
+              group_label: 'Bring your own',
+              badges: [],
+              params: [
+                {
+                  name: 'endpoint',
+                  label: 'Endpoint',
+                  type: 'string',
+                  required: true,
+                },
+              ],
+              credentials: [],
+              supports_probe: false,
+              docs_url: null,
+            },
+          },
+        ],
+      });
+    if (url.includes('/api/vector-store-connections')) return json({ items: [] });
     if (url.includes('/api/extensions')) return json({ items: [] });
     if (url.endsWith('/vector-stores')) return json({ items: VECTOR_STORES });
     if (init?.method === 'POST' && url.endsWith('/knowledge-bases')) return json(kbs[0], 201);
@@ -105,30 +166,49 @@ describe('KnowledgePage', () => {
     );
   });
 
-  it('offers the available storage options with plain-language names', async () => {
+  it('builds the storage sections from each manifest’s own group label', async () => {
+    // P8.2 (D-K12): the payoff test. Neither store below is named anywhere in
+    // `src/` — the sections, the labels and the badges all come from the
+    // inventory, so installing an adapter adds a working option with no
+    // frontend change.
     stubApi([], []);
     mount();
     fireEvent.click(await screen.findByText('New knowledge base'));
-    expect(await screen.findByRole('option', { name: 'Built-in (pgvector)' })).toBeTruthy();
-    expect(screen.getByRole('option', { name: 'Qdrant' })).toBeTruthy();
+
+    expect(await screen.findByText('Built-in')).toBeTruthy();
+    expect(screen.getByText('Bring your own')).toBeTruthy();
+    expect(screen.getByText('Built-in storage')).toBeTruthy();
+    expect(screen.getByText('Novel Store')).toBeTruthy();
   });
 
-  it('defaults the storage choice to pgvector', async () => {
+  it('derives capability badges from what each store declares', async () => {
     stubApi([], []);
     mount();
     fireEvent.click(await screen.findByText('New knowledge base'));
-    await screen.findByRole('option', { name: 'Built-in (pgvector)' });
-    const select = screen.getByLabelText('Storage') as HTMLSelectElement;
-    expect(select.value).toBe('pgvector');
+    await screen.findByText('Novel Store');
+
+    // Phrased as what the user gets, not as the flag's name — and the
+    // meaning-only badge is what tells someone their hybrid search will not
+    // be hybrid there.
+    expect(screen.getByText('meaning + keywords')).toBeTruthy();
+    expect(screen.getByText('meaning-only search')).toBeTruthy();
+    expect(screen.getByText('in your database')).toBeTruthy();
   });
 
-  it('sends the selected vector store when creating a knowledge base', async () => {
+  it('defaults to the built-in store', async () => {
+    stubApi([], []);
+    mount();
+    fireEvent.click(await screen.findByText('New knowledge base'));
+    const builtIn = (await screen.findByText('Built-in storage')).closest('button');
+    expect(builtIn?.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('sends the chosen store when creating a knowledge base', async () => {
     const fetchMock = stubApi([kb({})], []);
     mount();
     fireEvent.click(await screen.findByText('New knowledge base'));
-    await screen.findByRole('option', { name: 'Qdrant' });
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Support docs' } });
-    fireEvent.change(screen.getByLabelText('Storage'), { target: { value: 'qdrant' } });
+    fireEvent.click((await screen.findByText('Novel Store')).closest('button')!);
     fireEvent.click(screen.getByText('Create'));
 
     const post = await vi.waitFor(() => {
@@ -140,12 +220,8 @@ describe('KnowledgePage', () => {
       return call;
     });
     const body = JSON.parse(String((post[1] as RequestInit).body));
-    expect(body).toEqual({
-      name: 'Support docs',
-      description: '',
-      embed_profile: '',
-      vector_store: 'qdrant',
-    });
+    expect(body.vector_store).toBe('novel-store');
+    expect(body.vector_store_connection_id).toBeNull();
   });
 
   // -- P6.3: activity on the card ---------------------------------------------

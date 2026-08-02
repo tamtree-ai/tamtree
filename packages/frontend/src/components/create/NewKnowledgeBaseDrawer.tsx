@@ -39,6 +39,7 @@ export function NewKnowledgeBaseDrawer({
         description: form.description.trim(),
         embed_profile: form.embedProfile.trim(),
         vector_store: form.vectorStore,
+        vector_store_connection_id: form.vectorStoreConnectionId,
       }),
     onSuccess: (kb) => {
       setForm(EMPTY_KNOWLEDGE_BASE_FORM);

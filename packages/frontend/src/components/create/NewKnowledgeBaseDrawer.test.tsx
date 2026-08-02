@@ -21,6 +21,7 @@ const kb = (overrides: Partial<KnowledgeBase>): KnowledgeBase => ({
   active_document_count: 0,
   error_document_count: 0,
   prep: {},
+  vector_store_connection_id: null,
   sync_frequency: 'manual',
   last_synced_at: null,
   retriever_mode: 'hybrid',

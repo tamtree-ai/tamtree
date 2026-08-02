@@ -1,0 +1,89 @@
+/**
+ * P8.2 (D-K12) storage, as the extension inventory describes it.
+ *
+ * There is **no list of vendors in this file**, and that is the point. Which
+ * stores exist, what each is called, what it asks for and what it can do all
+ * come from `GET /api/extensions?family=vector_stores` — so installing an
+ * adapter adds a working option to every storage picker with no frontend
+ * change. `VECTOR_STORE_LABEL`, which hardcoded two names, is what this
+ * replaces.
+ */
+
+import { api } from './api';
+import type { Extension } from './extensions';
+
+/** A per-workspace connection to a store somebody brought (P8.1). */
+export interface VectorStoreConnection {
+  id: string;
+  name: string;
+  provider: string;
+  credential_id: string | null;
+  /** Whatever the adapter's manifest declared. Opaque here, as it is in core. */
+  params: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface VectorStoreConnectionCreate {
+  name: string;
+  provider: string;
+  credential_id?: string | null;
+  params?: Record<string, unknown>;
+}
+
+export const listVectorStoreConnections = () =>
+  api<{ items: VectorStoreConnection[] }>('/api/vector-store-connections');
+
+export const createVectorStoreConnection = (body: VectorStoreConnectionCreate) =>
+  api<VectorStoreConnection>('/api/vector-store-connections', { method: 'POST', body });
+
+export const deleteVectorStoreConnection = (id: string) =>
+  api<void>(`/api/vector-store-connections/${id}`, { method: 'DELETE' });
+
+/** What a store declares about itself, as the picker reads it. */
+export interface StoreCapabilities {
+  native_hybrid?: boolean;
+  native_keyword?: boolean;
+}
+
+export function storeCapabilities(extension: Extension): StoreCapabilities {
+  return (extension.capabilities ?? {}) as StoreCapabilities;
+}
+
+/**
+ * The label for one store — its manifest's, falling back to its own name.
+ *
+ * The fallback matters: an adapter that declares no manifest still has to
+ * render as *something*, and its registered name is the only honest answer.
+ * Inventing a prettier one here would mean guessing on a vendor's behalf.
+ */
+export function storeLabel(extension: Extension | undefined, name: string): string {
+  return extension?.manifest.display_name || name;
+}
+
+/**
+ * The badges a picker row shows, derived from declared capabilities.
+ *
+ * Phrased as what the user gets rather than what the adapter implements —
+ * "meaning + keywords" is a search behaviour, `native_keyword` is a field on a
+ * dataclass. Manifest-declared badges come first because a vendor knows things
+ * about itself the capability flags cannot express (where it runs, what it
+ * costs), and these two are appended rather than replacing them.
+ */
+export function storeBadges(extension: Extension): string[] {
+  const capabilities = storeCapabilities(extension);
+  const declared = extension.manifest.badges ?? [];
+  const derived = capabilities.native_keyword
+    ? ['meaning + keywords']
+    : ['meaning-only search'];
+  return [...declared, ...derived];
+}
+
+/** Copy for the one degradation the platform applies on the user's behalf. */
+export const DEGRADED_NOTICE: Record<string, string> = {
+  'dense-only': "This store doesn't support keyword search — hybrid runs as meaning-only here.",
+};
+
+export function degradedNotice(degraded: string | null | undefined): string {
+  return degraded ? (DEGRADED_NOTICE[degraded] ?? '') : '';
+}

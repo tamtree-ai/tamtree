@@ -52,6 +52,7 @@ export function KnowledgePage() {
         description: kbForm.description.trim(),
         embed_profile: kbForm.embedProfile.trim(),
         vector_store: kbForm.vectorStore,
+        vector_store_connection_id: kbForm.vectorStoreConnectionId,
       }),
     onSuccess: (kb) => {
       closeCreate();

@@ -38,6 +38,7 @@ const kb = (overrides: Partial<KnowledgeBase> = {}): KnowledgeBase => ({
   active_document_count: 0,
   error_document_count: 0,
   prep: {},
+  vector_store_connection_id: null,
   sync_frequency: 'manual',
   last_synced_at: null,
   retriever_mode: 'hybrid',
@@ -79,6 +80,7 @@ const result = (overrides: Partial<KnowledgeSearchResult> = {}): KnowledgeSearch
     vector_store: 'pgvector',
     neighbor_radius: 0,
     reranked: false,
+    degraded: null,
   },
   ...overrides,
 });
@@ -267,6 +269,7 @@ describe('SearchPlayground', () => {
           vector_store: 'pgvector',
           neighbor_radius: 0,
           reranked: false,
+          degraded: null,
         },
       }),
     );
@@ -372,6 +375,7 @@ describe('SearchPlayground', () => {
           vector_store: 'pgvector',
           neighbor_radius: 0,
           reranked: true,
+          degraded: null,
         },
       }),
     );
@@ -411,6 +415,7 @@ describe('SearchPlayground', () => {
           vector_store: 'pgvector',
           neighbor_radius: 1,
           reranked: false,
+          degraded: null,
         },
       }),
     );
@@ -424,5 +429,18 @@ describe('SearchPlayground', () => {
     expect(screen.queryByText('0% match')).toBeNull();
     // And the numbering counts matches only, so the one hit is still "1.".
     expect(screen.getByText(/^1\./)).toBeInTheDocument();
+  });
+
+  it('says so when hybrid ran as meaning-only', async () => {
+    // P8.2 (D-K12): keyed off the store's declared capability, so it holds for
+    // adapters that do not exist yet. Silent degradation reads as a ranking
+    // problem rather than a storage one, and people debug the wrong thing.
+    searchMock.mockResolvedValueOnce(
+      result({ used: { ...result().used, degraded: 'dense-only' } }),
+    );
+    renderPlayground();
+    await runSearch();
+
+    expect(await screen.findByText(/doesn.t support keyword search/i)).toBeTruthy();
   });
 });

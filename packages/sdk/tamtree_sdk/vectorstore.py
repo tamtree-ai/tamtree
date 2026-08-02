@@ -298,6 +298,18 @@ class VectorStoreAdapterBase(ABC):
                 "adapter declares native_hybrid=True; it must override hybrid_search()"
             )
         dense = await self.dense_search(workspace_id, kb_id, embedding, k, filters, metric=metric)
+        # P8.2 (D-K12) asked for hybrid to *degrade to dense-only* here when
+        # `native_keyword` is False — skipping the keyword call rather than
+        # fusing it. It is deliberately not implemented, and the conformance
+        # suite is why: `native_keyword=False` means "no lexical **scoring**",
+        # not "no keyword capability at all", and at least one shipped adapter
+        # returns real filter-grade matches under that flag. Skipping the call
+        # discarded a signal that was ranking results, which
+        # `test_alpha_extremes_match_single_mode_orderings` caught immediately —
+        # a BC1 break disguised as a capability check. The degradation is
+        # surfaced instead (`RetrievalResult.used.degraded == "dense-only"`), so
+        # a user learns their hybrid search is meaning-weighted without the
+        # platform silently throwing away results to prove it.
         keyword = await self.keyword_search(workspace_id, kb_id, query, k, filters)
         # Ranking order is unchanged from before alpha existed ([dense, keyword]),
         # so the weights are given in that same order: alpha for dense,

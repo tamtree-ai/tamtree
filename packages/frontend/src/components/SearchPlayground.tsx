@@ -37,6 +37,7 @@ import {
   type SearchUsedConfig,
 } from '../lib/knowledge';
 import { cn } from '../lib/utils';
+import { degradedNotice } from '../lib/vectorStores';
 import { FilterBuilder, type FilterMap } from './knowledge/FilterBuilder';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -180,7 +181,17 @@ function ChunkMeta({ metadata }: { metadata: Record<string, unknown> }) {
 }
 
 function UsedSummary({ used }: { used: SearchUsedConfig }) {
+  // P8.2 (D-K12): the one degradation the platform applies on the user's
+  // behalf. Said out loud, because a hybrid search that quietly ran as
+  // dense-only looks like a ranking problem rather than a storage capability.
+  const degraded = degradedNotice(used.degraded);
   return (
+    <>
+    {degraded !== '' && (
+      <p className="mt-2 rounded border border-hairline-2 bg-surface px-2 py-1 text-[11.5px] text-ink-2">
+        {degraded}
+      </p>
+    )}
     <p className="mt-2 text-[11.5px] text-ink-3">
       Searched with {RETRIEVER_MODE_LABEL[used.mode as RetrieverMode] ?? used.mode} · top {used.k} ·{' '}
       {distanceMetricLabel(used.distance_metric)}
@@ -191,6 +202,7 @@ function UsedSummary({ used }: { used: SearchUsedConfig }) {
       {used.reranked && ' · re-ranked'}
       {used.embed_profile && ` · ${used.embed_profile}`}
     </p>
+    </>
   );
 }
 

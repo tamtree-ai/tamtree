@@ -5,9 +5,8 @@
  * submit button references it via `form={formId}`.
  */
 
-import { useQuery } from '@tanstack/react-query';
 
-import { listVectorStores, vectorStoreLabel } from '../../lib/knowledge';
+import { StoragePicker } from '../knowledge/StoragePicker';
 import { EmbeddingProfileSelect, WORKSPACE_DEFAULT } from '../knowledge/EmbeddingProfileSelect';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
@@ -17,13 +16,19 @@ export interface KnowledgeBaseFormState {
   description: string;
   embedProfile: string;
   vectorStore: string;
+  /** P8.1: the connection chosen, or null for the built-in store. */
+  vectorStoreConnectionId: string | null;
 }
 
 export const EMPTY_KNOWLEDGE_BASE_FORM: KnowledgeBaseFormState = {
   name: '',
   description: '',
   embedProfile: '',
+  // The built-in store, named the way the server names it. Not read from the
+  // inventory: a default has to exist before the inventory has answered, and
+  // this is the one the server would have used anyway.
   vectorStore: 'pgvector',
+  vectorStoreConnectionId: null,
 };
 
 export function knowledgeBaseFormCanSave(form: KnowledgeBaseFormState): boolean {
@@ -43,8 +48,6 @@ export function KnowledgeBaseFields({
   onSubmit: () => void;
   error?: string | null;
 }) {
-  const stores = useQuery({ queryKey: ['vector-stores'], queryFn: listVectorStores });
-
   return (
     <form
       id={formId}
@@ -81,18 +84,24 @@ export function KnowledgeBaseFields({
         </div>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor={`${formId}-store`}>Storage</Label>
-          <select
-            id={`${formId}-store`}
-            className="rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
-            value={form.vectorStore}
-            onChange={(event) => onChange({ ...form, vectorStore: event.target.value })}
-          >
-            {(stores.data?.items ?? []).map((store) => (
-              <option key={store.name} value={store.name}>
-                {vectorStoreLabel(store.name)}
-              </option>
-            ))}
-          </select>
+          {/* P8.2 (D-K12): rendered from the extension inventory, so a store
+              installed as a plugin appears here with no change to this file.
+              The <select> it replaces read from a two-entry map of vendor
+              names — the frontend half of what BC5 forbids. */}
+          <StoragePicker
+            value={{
+              vector_store: form.vectorStore,
+              vector_store_connection_id: form.vectorStoreConnectionId ?? null,
+            }}
+            onChange={(next) =>
+              onChange({
+                ...form,
+                vectorStore: next.vector_store,
+                vectorStoreConnectionId: next.vector_store_connection_id,
+              })
+            }
+            idPrefix={formId}
+          />
         </div>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor={`${formId}-desc`}>Description</Label>

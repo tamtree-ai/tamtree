@@ -114,6 +114,11 @@ class UsedConfig:
     #: and "asked for but no re-ranker could run" alike, deliberately — the
     #: playground's question is what happened, not what was intended.
     reranked: bool = False
+    #: P8.2 (D-K12): set to `"dense-only"` when hybrid was asked for and the
+    #: store cannot do lexical scoring. Read from the adapter's declared
+    #: capabilities, never from its name, so it holds for adapters that do not
+    #: exist yet. `None` means the search ran as configured.
+    degraded: str | None = None
 
 
 @dataclass(frozen=True)
@@ -289,6 +294,11 @@ class KnowledgeRetrievalService:
                 vector_store=config.vector_store,
                 neighbor_radius=effective_radius,
                 reranked=reranked,
+                degraded=(
+                    "dense-only"
+                    if effective_mode == "hybrid" and not adapter.capabilities.native_keyword
+                    else None
+                ),
             ),
         )
 

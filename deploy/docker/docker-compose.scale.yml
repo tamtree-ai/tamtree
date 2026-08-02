@@ -31,6 +31,10 @@ x-app-env: &app-env
   TAMTREE_TEMPORAL_NAMESPACE_RUNS: tamtree-runs
   TAMTREE_TEMPORAL_NAMESPACE_SYSTEM: tamtree-system
   TAMTREE_OBJECT_STORE: file:///data/objects
+  # OpenRouter attribution — see the base file's anchor for why this has a
+  # default rather than inheriting LiteLLM's (which credits litellm.ai).
+  OR_SITE_URL: ${OR_SITE_URL:-https://tamtree.dev}
+  OR_APP_NAME: ${OR_APP_NAME:-Tamtree}
   TAMTREE_QDRANT_URL: ${TAMTREE_QDRANT_URL:-}
   TAMTREE_PUBLIC_URL: ${TAMTREE_PUBLIC_URL:-http://localhost:8000}
   TAMTREE_ROOT_KEY: ${TAMTREE_ROOT_KEY:?set TAMTREE_ROOT_KEY in deploy/docker/.env (see .env.example)}

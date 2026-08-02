@@ -8,15 +8,18 @@
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
+import { PROVIDERS, providerFor } from '../../lib/model-providers';
 import type { ModelProfile, ModelProfileCreate } from '../../lib/models';
 
-export const PROVIDERS = [
-  { value: 'anthropic', label: 'Anthropic', needsKey: true },
-  { value: 'openai', label: 'OpenAI', needsKey: true },
-  { value: 'bedrock', label: 'Bedrock (AWS)', needsKey: false },
-  { value: 'ollama', label: 'Ollama (local)', needsKey: false },
-  { value: 'fake', label: 'FakeModel (dev)', needsKey: false },
-] as const;
+/** Per-provider hint for the free-text Model field — the id format differs
+ * enough between providers that one generic example misleads. OpenRouter is
+ * the one users reliably get wrong: it wants the `vendor/model` id, not the
+ * bare model name. */
+const MODEL_PLACEHOLDERS: Record<string, string> = {
+  bedrock: 'e.g. us.anthropic.claude-sonnet-4-5-20250929-v1:0',
+  openrouter: 'e.g. anthropic/claude-sonnet-4.5 — vendor/model, from openrouter.ai/models',
+};
+const DEFAULT_MODEL_PLACEHOLDER = 'e.g. claude-sonnet-5';
 
 export const EMPTY_MODEL_PROFILE_FORM = {
   name: '',
@@ -109,11 +112,9 @@ export function ModelProfileFields({
    *  never sets this. */
   editingName?: string;
 }) {
-  const provider = PROVIDERS.find((entry) => entry.value === form.provider);
+  const provider = providerFor(form.provider);
   const isBedrock = form.provider === 'bedrock';
-  const modelPlaceholder = isBedrock
-    ? 'e.g. us.anthropic.claude-sonnet-4-5-20250929-v1:0'
-    : 'e.g. claude-sonnet-5';
+  const modelPlaceholder = MODEL_PLACEHOLDERS[form.provider] ?? DEFAULT_MODEL_PLACEHOLDER;
 
   return (
     <form

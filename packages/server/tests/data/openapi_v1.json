@@ -10886,6 +10886,13 @@
       },
       "ToolOut": {
         "properties": {
+          "annotations": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "title": "Annotations",
+            "type": "object"
+          },
           "description": {
             "title": "Description",
             "type": "string"

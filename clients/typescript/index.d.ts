@@ -4795,6 +4795,10 @@ export interface components {
         };
         /** ToolOut */
         ToolOut: {
+            /** Annotations */
+            annotations?: {
+                [key: string]: boolean;
+            };
             /** Description */
             description: string;
             /** Egress Allowlist */

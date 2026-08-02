@@ -15,6 +15,18 @@ __all__ = ["sync_mcp_server"]
 
 
 def _snapshots_equal(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    """`left` is the stored `approved_snapshot`, `right` a freshly-built one.
+
+    Tolerant of exactly one shape difference: a stored snapshot from before
+    annotations existed has no `annotations` key at all. That must compare
+    equal to a fresh snapshot whose `annotations` is empty — otherwise adding
+    the key flips every already-synced tool to `pending_review` on the next
+    sync (a self-inflicted outage across the whole workspace's MCP tools).
+    A stored `{}` still mismatches a fresh non-empty `annotations`, same as
+    any other genuine content change.
+    """
+    if "annotations" not in left:
+        left = {**left, "annotations": {}}
     return json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
 
 
@@ -64,6 +76,7 @@ async def sync_mcp_server(
                 text(
                     "UPDATE tools SET name = :name, description = :description,"
                     " input_schema = CAST(:schema AS jsonb), endpoint = :endpoint,"
+                    " annotations = CAST(:annotations AS jsonb),"
                     " review_status = CAST(:review AS tool_review_status),"
                     " updated_at = now()"
                     " WHERE id = :id"
@@ -74,6 +87,7 @@ async def sync_mcp_server(
                     "description": str(remote_tool.get("description") or ""),
                     "schema": json.dumps(remote_tool.get("inputSchema") or {}),
                     "endpoint": url,
+                    "annotations": json.dumps(snapshot["annotations"]),
                     "review": review_status,
                 },
             )
@@ -86,11 +100,12 @@ async def sync_mcp_server(
                 "INSERT INTO tools ("
                 " id, workspace_id, name, description, kind, mcp_server_id,"
                 " mcp_tool_name, side_effecting, endpoint, entrypoint,"
-                " input_schema, approved_snapshot, review_status"
+                " input_schema, annotations, approved_snapshot, review_status"
                 ") VALUES ("
                 " :id, :workspace_id, :name, :description, 'mcp_external', :server_id,"
                 " :mcp_tool_name, true, :endpoint, :entrypoint,"
-                " CAST(:schema AS jsonb), CAST(:snapshot AS jsonb), 'approved'"
+                " CAST(:schema AS jsonb), CAST(:annotations AS jsonb),"
+                " CAST(:snapshot AS jsonb), 'approved'"
                 ")"
             ),
             {
@@ -103,6 +118,7 @@ async def sync_mcp_server(
                 "endpoint": url,
                 "entrypoint": name,
                 "schema": json.dumps(remote_tool.get("inputSchema") or {}),
+                "annotations": json.dumps(snapshot["annotations"]),
                 "snapshot": json.dumps(snapshot),
             },
         )
@@ -133,3 +149,4 @@ class _RemoteToolAdapter:
         self.name = payload.get("name")
         self.description = payload.get("description")
         self.inputSchema = payload.get("inputSchema")
+        self.annotations = payload.get("annotations")

@@ -382,6 +382,7 @@ from .test_connection_result import TestConnectionResult
 from .test_connector_result import TestConnectorResult
 from .test_trace_result import TestTraceResult
 from .tool_out import ToolOut
+from .tool_out_annotations import ToolOutAnnotations
 from .tool_out_input_schema import ToolOutInputSchema
 from .tool_page import ToolPage
 from .tool_patch import ToolPatch
@@ -805,6 +806,7 @@ __all__ = (
     "TestConnectorResult",
     "TestTraceResult",
     "ToolOut",
+    "ToolOutAnnotations",
     "ToolOutInputSchema",
     "ToolPage",
     "ToolPatch",

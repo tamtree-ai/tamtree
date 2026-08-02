@@ -1,5 +1,8 @@
 # Stopping to ask a person
 
+*For: everyone building flows; the API half is for Builders · Assumes:
+[Expressions](expressions.md) for the `{{ }}` in a gate's headline.*
+
 Some steps should not happen because a workflow decided they should. Sending a
 refund, posting to a customer channel, filing a ticket against a real account —
 these are the ones a team wants to see before they go out, at least until they
@@ -120,3 +123,23 @@ to do.
 
 Both park on the same signal and carry the same payload, which is what will let
 a single cross-run approval inbox serve them together later.
+
+### Turning the tool-call gate off, per tool
+
+The agent-side gate is not all-or-nothing. Each tool attached to an agent
+carries **`allow_autonomous`**, off by default: switch "run without asking" on
+for that agent's use of that tool and its calls stop parking. It is scoped to
+the attachment, so the same tool can be unattended on one agent and gated on
+another.
+
+This is deliberately the opposite shape from trusting a tool globally. Reviewing
+a tool once should be cheap; deciding an agent may act with it unattended should
+be a separate, explicit decision — see [MCP](mcp.md#approvals-per-tool).
+
+## See also
+
+- **[API reference](api.md)** — auth for `POST /v1/runs/{id}/human`.
+- **[MCP (client & server)](mcp.md)** — the agent-side gate, tool review, and
+  per-tool autonomy.
+- **[Expressions](expressions.md)** — what resolves in a gate's headline, and
+  what does not.

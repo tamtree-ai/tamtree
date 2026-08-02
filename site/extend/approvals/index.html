@@ -1215,6 +1215,34 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Where this fits">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#turning-the-tool-call-gate-off-per-tool" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Turning the tool-call gate off, per tool
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#see-also" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        See also
+      
+    </span>
+  </a>
+  
 </li>
       
     </ul>
@@ -1269,6 +1297,90 @@
     
   
     Embeddable widget
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../workspaces-and-access/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Workspaces and access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../end-users-and-privacy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    End users and privacy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../insights-feedback-proposals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Insights, feedback and proposals
   
 
     
@@ -2332,6 +2444,34 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Where this fits">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#turning-the-tool-call-gate-off-per-tool" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Turning the tool-call gate off, per tool
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#see-also" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        See also
+      
+    </span>
+  </a>
+  
 </li>
       
     </ul>
@@ -2352,6 +2492,8 @@
 
 
 <h1 id="stopping-to-ask-a-person">Stopping to ask a person<a class="headerlink" href="#stopping-to-ask-a-person" title="Permanent link">&para;</a></h1>
+<p><em>For: everyone building flows; the API half is for Builders · Assumes:
+<a href="../expressions/">Expressions</a> for the <code>{{ }}</code> in a gate's headline.</em></p>
 <p>Some steps should not happen because a workflow decided they should. Sending a
 refund, posting to a customer channel, filing a ticket against a real account —
 these are the ones a team wants to see before they go out, at least until they
@@ -2458,6 +2600,23 @@ agent decided to do, and the Approval step protects what a workflow was built
 to do.</p>
 <p>Both park on the same signal and carry the same payload, which is what will let
 a single cross-run approval inbox serve them together later.</p>
+<h3 id="turning-the-tool-call-gate-off-per-tool">Turning the tool-call gate off, per tool<a class="headerlink" href="#turning-the-tool-call-gate-off-per-tool" title="Permanent link">&para;</a></h3>
+<p>The agent-side gate is not all-or-nothing. Each tool attached to an agent
+carries <strong><code>allow_autonomous</code></strong>, off by default: switch "run without asking" on
+for that agent's use of that tool and its calls stop parking. It is scoped to
+the attachment, so the same tool can be unattended on one agent and gated on
+another.</p>
+<p>This is deliberately the opposite shape from trusting a tool globally. Reviewing
+a tool once should be cheap; deciding an agent may act with it unattended should
+be a separate, explicit decision — see <a href="../mcp/#approvals-per-tool">MCP</a>.</p>
+<h2 id="see-also">See also<a class="headerlink" href="#see-also" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong><a href="../api/">API reference</a></strong> — auth for <code>POST /v1/runs/{id}/human</code>.</li>
+<li><strong><a href="../mcp/">MCP (client &amp; server)</a></strong> — the agent-side gate, tool review, and
+  per-tool autonomy.</li>
+<li><strong><a href="../expressions/">Expressions</a></strong> — what resolves in a gate's headline, and
+  what does not.</li>
+</ul>
 
 
 

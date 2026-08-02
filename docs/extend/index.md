@@ -51,6 +51,14 @@ A run can also **stop and wait for a person** —
 [Stopping to ask a person](approvals.md) — and everything a run did is readable
 afterwards from [Watching your workflows run](observability.md).
 
+## The platform around your flows
+
+| Subject | Page |
+|---|---|
+| Who is allowed to do what, and how tenancy is enforced | [Workspaces and access](workspaces-and-access.md) |
+| The people your workflows serve, and deleting one on request | [End users and privacy](end-users-and-privacy.md) |
+| What ran, what a person thought of it, and turning that into a fix | [Insights, feedback and proposals](insights-feedback-proposals.md) |
+
 ## Two things worth reading early
 
 - **[Expressions](expressions.md)** — `{{ }}` is in every parameter of every

@@ -78,6 +78,9 @@ nav:
       - Stopping to ask a person: extend/approvals.md
       - Watching your workflows run: extend/observability.md
       - Embeddable widget: extend/widgets.md
+      - Workspaces and access: extend/workspaces-and-access.md
+      - End users and privacy: extend/end-users-and-privacy.md
+      - Insights, feedback and proposals: extend/insights-feedback-proposals.md
   - Package:
       - Building a package (end to end): building-a-package.md
       - Building a plugin (both tiers): building-a-plugin.md

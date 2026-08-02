@@ -399,7 +399,13 @@ All activities are `async def`, live in `packages/engine/tamtree_engine/activiti
 - **Ports & items.** A node receives `inputs: dict[port_name, list[Item]]` and returns `outputs: dict[port_name, list[Item]]`. Default data port is `"main"`. Routing nodes (If/Switch) return items on named ports (`"true"/"false"`, `"0".."3"`); downstream nodes connected to an un-emitted port are pruned (`plan.should_run`).
 - **Parameter resolution.** Parameters are stored with raw `{{ }}` expressions. The SDK resolves them: `ctx.param(name)` resolves against the **first** input item; `ctx.param(name, item=i)` per-item. Declarative HTTP connectors execute their operation **once per input item** with per-item resolution; programmatic nodes choose their own iteration.
 - **Error handling per node** (settings on the node instance): `retry_on_fail` (bool, `max_retries` ≤ 5, exponential backoff base 2 s) → maps to the activity's RetryPolicy; then `on_error: stop | continue | error_output`. `continue` emits `{json: {"error": {...}}}` on `"main"`; `error_output` routes the same item to the node's `"error"` port. Default: `stop`.
-- **Wait node** = `workflow.sleep()` durable timer (duration or until-timestamp). Never an in-process sleep.
+- **Wait node** = `workflow.sleep()` durable timer. Two modes: `seconds` (duration) and `until` (an absolute timestamp — an already-past `until` elapses immediately rather than erroring). Never an in-process sleep.
+- **Loop node** (`main`, `failed`) runs a **body sub-flow** by `flow_id`, in one of two modes. `for_each` batches the input items by `batch_size` and runs the body once per batch; `while` re-runs the body until `condition` (a §6.7 boolean) goes false. Both are bounded by `max_iterations` with an explicit `on_max_iterations` outcome, because an unbounded do-while inside a durable workflow is an unbounded history. Per-item failures route by `on_item_error`. **A loop body gets its own `$vars` scope** and neither inherits nor writes back (§6.7), which is why a stop signal must travel on the loop-carried item rather than in a variable.
+- **Approval node** (`approved`, `rejected`) parks the run on the §6.8 HiL inbox with a `title`/`message`, resuming on the reviewer's decision. `timeout_s` with an explicit `on_timeout` outcome keeps an unanswered gate from parking a run forever.
+- **Check node** (`main`, `failed`) runs one WS4 detector over a field in a chosen `direction`, routing items that fail to the **`failed` port — a normal port, not `error`**. The distinction is deliberate: an item carrying PII is a business outcome someone wants to *handle* (redact it, send it to review), not a node failure, and putting it on `error` would entangle it with `on_error` and `retry_on_fail`.
+- **Data-shaping nodes.** `Split Out` explodes a list-valued field into one item per element; `Aggregate` collapses items into one (optionally grouped by a field); `Sort` orders items by a key list under a total order that ranks missing/null, bool, numeric, string, then everything else — so a mixed-type column sorts deterministically instead of raising.
+- **Set Variable** writes the run's `$vars` (§6.7). A write is visible to the **next** node, never to the node that wrote it; a step that fails writes nothing.
+- **Respond to Webhook** supplies the response body, status and headers for a `when_finished` webhook trigger (§18.2).
 - **Code node** runs user Python/JS through `ToolRuntime` (subprocess sandbox v1): CPU/mem/time-limited, no network unless enabled, receives `items` JSON on stdin, returns items JSON on stdout. Non-zero exit or invalid JSON = node error. Exact rlimit/namespace/isolation spec: **SEC-D1** (§17.6); trust-boundary rule for hosted multi-tenant deployments: **SEC-D3** (§7.1).
 - **Binary data.** Items carry named `BinaryRef`s (§17.1); bytes live in the object store under `ws/{workspace_id}/binary/{id}`; nodes use `ctx.get_binary/put_binary`. Nothing binary ever inlines into `run_steps` JSON.
 
@@ -590,6 +596,8 @@ Six features fetch user-supplied URLs from inside the deployment (HTTP Request n
   *Accept:* upload an `.html` file through the widget; fetching its ref returns attachment disposition and non-HTML content type.
 - **SEC-E6 — Security headers.** Studio + API responses: `Strict-Transport-Security` (prod), `X-Content-Type-Options: nosniff`, and CSP for the SPA: `default-src 'self'; connect-src 'self'; frame-ancestors 'none'; object-src 'none'` (no `unsafe-inline` scripts — Vite builds comply). Widget script is exempt (it runs on customer origins by design).
   *Accept:* header snapshot test on `/` and `/api/*`; SPA loads under the CSP in Playwright with zero violations.
+- **SEC-E7 — Ingress-filter sandbox (Triggers v1.1 TR10b).** A trigger's optional per-item `filter` is a §6.7 boolean expression run against **untrusted** external items at ingress (webhook request / poll feed item). It evaluates in an **item-only scope** — `$json` is the item and nothing else is bound, so `$node(...)` and any cross-item or cross-tenant reference resolve to nothing — through the same allowlist-walked evaluator every expression uses (no `__import__`, `eval`, `open`, dunder traversal). It **fails open**: an expression error passes the item and records a sanitized message on `trigger_state.last_error`, never silently discarding a tenant's events, and the error text carries no URL, secret or item payload.
+  *Accept:* a filter referencing `$node` or attempting sandbox escape is refused by the evaluator and recorded, not resolved; a raising filter fires the item (fail-open) with a recorded error; the scope test asserts the item-only binding.
 
 #### 7.1.F AI-surface security (tools, prompts, MCP)
 
@@ -658,7 +666,23 @@ Principle: **the moat is hosted convenience and enterprise management, not agent
 Graph model — the canonical **`FlowDefinition`** schema (§17.10; node instances, connections, stored execution order, JSONB) + validation (topology, cycles, port types) · items data model (§17.1) · expression sandbox (§6.7) · `PipelineWorkflow`/`CrewWorkflow` + activity catalog (§6.3–6.5) · partial execution + pinned data (editor "run from node X": pinned upstream outputs stored on the draft, injected as pre-completed `StepResult`s) · `conversations` index + thread routing (§6.9) · versioning: `flows.draft_definition` is mutable; **publish** copies it into an immutable `flow_versions` row and moves `active_version_id` (promotion gate checked here, WS4); runs pin `{flow_id, flow_version}`.
 
 ### WS2 — Connectors & tools (`packages/nodes`, `packages/sdk`)
-Two authoring styles: **programmatic** (Python class implementing `execute(ctx) -> outputs`) — the v1.0 path used by all launch connectors — and **declarative** (`HttpOperationSpec` → generic HTTP executor: URL/method/query/body templates with `{param.x}` / `{credential.y}` placeholders, auth injection, pagination, record extraction, per-item execution) — **the spec and its executor now ship (§17.3)**, pulled forward from v1.1 because a declarative extension is the only kind a Cloud tenant can install (§17.8), so OC3 stopped being an authoring convenience and became the Cloud extension path. The ~10 launch connectors remain programmatic; declarative nodes now reach the *palette* too (H6 — a workspace's `Node`-family rows appear there and execute through the same generic runtime), so the tier serves knowledge sources, canvas nodes and polling triggers (H8) rather than only ingest. Manifests (§17.2) drive the editor param panel. Credential types: API key/basic/bearer/**OAuth2** (managed redirect + auto-refresh + mock-IdP tests; callback path `/api/oauth/callback/{credential_id}`). `NodeTestKit`: in-process harness with recorded request/response cassettes — a connector contract test is ~10 lines. **MCP client** (external MCP servers registered by URL; their tools appear in the agent tool picker; registration controls + rug-pull detection per SEC-F4, §7.1) and **MCP server** (published flows exposed as MCP tools at `/v1/mcp`). Community nodes as pip packages via `tamtree.nodes` entry points with a `tamtree-plugin.toml` manifest (§17.8). **Launch connectors (curated):** HTTP Request, Webhook, Slack, Gmail/SMTP, Google Sheets, GitHub, Postgres, S3, Telegram, Notion — plus utility nodes: If, Switch, Merge, Loop, Split, Set/Edit Fields, Code, **Wait (durable timer)**, Filter, Aggregate, Execute Sub-workflow, Respond to Webhook.
+Two authoring styles: **programmatic** (Python class implementing `execute(ctx) -> outputs`) — the v1.0 path used by all launch connectors — and **declarative** (`HttpOperationSpec` → generic HTTP executor: URL/method/query/body templates with `{param.x}` / `{credential.y}` placeholders, auth injection, pagination, record extraction, per-item execution) — **the spec and its executor now ship (§17.3)**, pulled forward from v1.1 because a declarative extension is the only kind a Cloud tenant can install (§17.8), so OC3 stopped being an authoring convenience and became the Cloud extension path. The ~10 launch connectors remain programmatic; declarative nodes now reach the *palette* too (H6 — a workspace's `Node`-family rows appear there and execute through the same generic runtime), so the tier serves knowledge sources, canvas nodes and polling triggers (H8) rather than only ingest. Manifests (§17.2) drive the editor param panel. Credential types: API key/basic/bearer/**OAuth2** (managed redirect + auto-refresh + mock-IdP tests; callback path `/api/oauth/callback/{credential_id}`). `NodeTestKit`: in-process harness with recorded request/response cassettes — a connector contract test is ~10 lines. **MCP client** (external MCP servers registered by URL in `mcp_servers`; their tools appear in the agent tool picker; registration controls + rug-pull detection per SEC-F4, §7.1) and **MCP server** (published flows exposed as MCP tools at `/v1/mcp`). A server's credential link is `ON DELETE SET NULL` **by design** — deleting a credential degrades the server to unauthenticated rather than cascading it away — so `mcp_servers.expects_auth` carries the one bit that distinguishes a genuinely public server from one that *lost* its credential: it flips true when a credential is attached and false only on a deliberate unlink, leaving a deleted credential detectable rather than silently reported as "public" (migration 0070; `changes/2026-08-02-mcp-credential-linking/`). Community nodes as pip packages via `tamtree.nodes` entry points with a `tamtree-plugin.toml` manifest (§17.8).
+
+**The built-in palette (40 nodes, normative catalogue).** Ordered by the nine first-party categories of `CATEGORY_ORDER` (`packages/frontend/src/editor/palette-mode.ts`) — a learner's ladder (*what starts a flow → what does the work → how it branches → how it ships*), deliberately not alphabetical. Categories not named there — plugin and declarative-extension nodes — append afterwards in alphabetical order, so a third-party category can never displace a core section.
+
+| Category | Nodes |
+|---|---|
+| **Triggers** | Manual Trigger, Webhook Trigger, Schedule Trigger, Poll for new data, Sub-workflow Trigger, Error Trigger |
+| **AI** | *(reserved slot — agent composition currently surfaces as `Crew` under Flow plus the `ai_*` sub-node ports of §17.2; no first-party node declares this category yet)* |
+| **Knowledge** | Search Knowledge |
+| **Logic** | If, Switch, Merge, Filter, Wait, No Operation |
+| **Data** | Set Fields, Set Variable, Split Out, Aggregate, Sort |
+| **Human** | Approval, Check |
+| **Connectors** | Slack — Post message, Gmail — Send email, Google Sheets — Append row, GitHub — Create issue, Postgres — Run query, Telegram — Send message, Notion — Create page, S3 — Get object / Put object / List objects |
+| **Files & media** | Save Asset, Load Asset, List Assets, Media |
+| **Flow** | Code, HTTP Request, Crew, Loop, Run Sub-workflow, Respond to Webhook |
+
+The launch utility set was completed and the palette re-taxonomised by the **workflow-nodes** subproject (phases 1–7, merged `e64846a`, `archive/05-2026-07-28-workflow-nodes/`), which added **Split Out, Aggregate, Sort** (data shaping), **Loop** (for-each batching and do-while over a body sub-flow), **Approval** (a human gate inside a pipeline), **Check** (the trust layer reachable from a pipeline), **Search Knowledge** (retrieval without a crew), **Set Variable** (`$vars`, §6.7), **Respond to Webhook**, and `Wait` **mode: `until`** — and emptied the former ~20-item `Core` bucket into the nine categories above. **`CONTRACTS_VERSION` 1.13.0 → 1.15.0; no migration at any phase.**
 
 ### WS3 — AI & personalization (`packages/ai`)
 
@@ -821,6 +845,8 @@ snake_case; plural table names; PK `id uuid` (UUIDv7); `created_at/updated_at ti
 
 *Validation:* a grants test connects as each role and asserts a write to a non-owned table fails at the DB layer; the app role's full admission matrix (positive *and* denied) is exercised as `tamtree_app` in `test_app_role_admission_grants.py`, and the worker's runtime writes as `tamtree_engine` in `test_worker_role_runtime_grants.py`, because the rest of the suite connects as the schema owner, where a missing grant is invisible. Adding a table without an ownership row fails a CI schema-inventory check (§19.4).
 
+**Migration head.** The ledger runs to **`0070_mcp_server_expects_auth`** (70 revisions). §10.2 below specifies the *core* tables column-by-column; feature tables introduced by later revisions are specified where their behavior is — `trigger_state` in §10.2's trigger note, `declarative_extensions` and `plugin_set` in §17.8/§17.10, `mcp_servers` in WS2, `promotion_gates` in WS4. Cite the revision that introduced a table when its behavior is normative, so a reader can date a claim against the schema.
+
 ### 10.2 Core tables (column-level, normative)
 
 ```sql
@@ -848,8 +874,23 @@ flows(id, workspace_id, name, folder_id NULL, flow_type flow_kind /*pipeline|cre
       sync_timeout_ms int DEFAULT 60000, is_active bool DEFAULT false)
 flow_versions(id, flow_id, version int, definition jsonb, status version_status /*published|archived*/,
               eval_score numeric NULL, published_by, published_at, UNIQUE(flow_id, version))
-triggers(id, workspace_id, flow_id, type trigger_kind /*api|webhook|schedule|chat*/,
+triggers(id, workspace_id, flow_id, type trigger_kind /*api|webhook|schedule|chat;
+         +error (P9.2, migration 0032); +polling (Triggers v1.1 wave 1, migration 0041)*/,
          config jsonb, enabled bool, temporal_schedule_id text NULL)
+-- Triggers v1.1 wave 1 (shipped): `polling` adds
+trigger_state(trigger_id PK REFERENCES triggers ON DELETE CASCADE, workspace_id,
+              cursor jsonb, seen_keys text[], last_fire_at, last_status, last_error,
+              last_sample jsonb, fired_count bigint, filtered_count bigint, updated_at)
+--   Durable dedupe + per-trigger health for *every* trigger kind, not just polling
+--   (migration 0041; 0042 grants the app role UPDATE for the webhook-ingress health
+--   write). Poll fires run on tq-io; `Poll for new data` node + credential-ref auth;
+--   TR10c webhook idempotency-header redelivery. Phase 2 (TR10a/b/e): schedule
+--   overlap/catchup/jitter policy params (jitter also on poll); trigger health via
+--   GET /api/flows/{id}/triggers + the editor status dot/panel; an optional
+--   per-trigger `input_schema` (declared) + `last_sample` (observed) feeding the
+--   node-1 data pills; and an optional per-item ingress `filter` (§6.7 boolean,
+--   item-only scope, fail-open on error — SEC-E7, §7.1.E) on webhook + poll triggers.
+--   See docs/triggers.md and docs/polling-triggers.md.
 conversations(id /*= LangGraph thread_id*/, workspace_id, flow_id, end_user_id NULL,
               current_workflow_id text NULL, title, last_active_at)
 runs(id, workspace_id, flow_id, flow_version int /*0 = draft test run*/, conversation_id NULL,
@@ -1158,6 +1199,8 @@ class NodeManifest(BaseModel):
     credentials: list[CredentialRequirement] = []
     http: HttpOperationSpec | None = None              # declarative connectors (WS2)
 ```
+
+**`CONTRACTS_VERSION` (`tamtree_sdk._version`) is the semver a plugin compiles against** — the `[contracts] sdk` value in its `tamtree-plugin.toml`, and a mismatch is refused at boot with a clear error (§17.8, P0.6). It moves when this section's shapes move: **currently `1.15.0`**, raised from 1.13.0 by the workflow-nodes set (WS2), which added node shapes without requiring a migration. Additive changes take the minor; anything a compiled plugin could observe as a break takes the major.
 
 ### 17.3 Execution context (what a programmatic node sees)
 

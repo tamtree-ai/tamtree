@@ -4,6 +4,7 @@ boot so `KbIngestWorkflow` can run them as activities — the engine stays free 
 the nodes/AI stacks (§20.2); this module composes them here in the server.
 """
 
+import hashlib
 import json
 import logging
 from decimal import Decimal
@@ -38,6 +39,57 @@ _MAX_TITLE_LEN = 300
 # Deliberately served by no registered source, so it cannot be re-ingested; a
 # child that must be is the case `SourceDocument.source_kind` exists for.
 _CHILD_SOURCE_KIND = "child"
+
+
+def _content_hash(fetched: "list[tuple[SourceDocument, bytes]]") -> str:
+    """sha256 over everything this fetch produced (D-K7 change detection).
+
+    The uri, the mime type and the length are folded in ahead of each body, not
+    just the bytes: a source that renames a document, or starts serving the
+    same bytes as `text/html` instead of `text/plain`, has changed what the
+    ingest will produce even though the payload is identical. The length
+    delimiter is what stops two different splits of the same concatenated bytes
+    hashing alike.
+    """
+    digest = hashlib.sha256()
+    for doc, data in fetched:
+        digest.update(f"{doc.uri}\0{doc.mime_type}\0{len(data)}\0".encode())
+        digest.update(data)
+    return digest.hexdigest()
+
+
+def _config_fingerprint(plan: IngestPlan) -> str:
+    """sha256 over the settings that decide what the fetched bytes become.
+
+    Equal bytes plus an equal fingerprint is what licenses the skip, so
+    everything that would change a chunk — its text *or* the metadata copied
+    onto it — has to be in here. Hence `title` and `tags` alongside the
+    chunking knobs: P3.3 copies both onto every chunk, so a tag edit that did
+    not move this hash would be silently discarded by the very re-ingest the
+    user triggered to apply it.
+
+    `title` has one wrinkle worth stating, because it looks like a bug on the
+    second sync and is not. A document whose title was *extracted* rather than
+    author-set has `title=""` on its first ingest and the extracted value from
+    then on, so the fingerprint moves once and one extra full ingest follows.
+    It converges immediately after: every later plan reads the same stored
+    title. Prep config (P7.3) and DOM selectors (P6.2) join this dict.
+    """
+    payload = json.dumps(
+        {
+            "embed_profile": plan.embed_profile,
+            "chunk_strategy": plan.chunk_strategy,
+            "chunk_target_tokens": plan.chunk_target_tokens,
+            "chunk_overlap_pct": plan.chunk_overlap_pct,
+            "field_map": plan.source_config.get("field_map"),
+            "title": plan.title,
+            "tags": sorted(plan.tags),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    return hashlib.sha256(payload.encode()).hexdigest()
 
 
 def _child_source_config(doc: SourceDocument) -> dict[str, Any]:
@@ -182,6 +234,7 @@ class PostgresKbStore:
                     text(
                         "SELECT d.kb_id, d.source_kind, d.source_config,"
                         " d.title, d.tags, d.uri,"
+                        " d.content_hash, d.config_fingerprint, d.chunk_count,"
                         " k.embed_profile, k.chunk_target_tokens, k.chunk_overlap_pct,"
                         " k.chunk_strategy, k.embed_model, k.embed_dim"
                         " FROM kb_documents d JOIN knowledge_bases k ON k.id = d.kb_id"
@@ -212,6 +265,9 @@ class PostgresKbStore:
             uri=str(row.uri or ""),
             embed_model=str(row.embed_model or ""),
             embed_dim=int(row.embed_dim or 0),
+            content_hash=str(row.content_hash or ""),
+            config_fingerprint=str(row.config_fingerprint or ""),
+            chunk_count=int(row.chunk_count or 0),
             source_kind=str(row.source_kind),
             source_config=_as_dict(row.source_config),
         )
@@ -574,6 +630,19 @@ class ServerIngestor:
         # takes the block path exactly as it did — which is what keeps the
         # structured route additive rather than a change of behaviour.
         field_map = field_map_from_config(plan.source_config.get("field_map"))
+        # P6.1 (D-K7): fetch first, in full, and only then decide whether to
+        # parse. The two phases used to be one loop; splitting them is what
+        # makes the skip worth having, because everything expensive — prep's
+        # LLM call (P7.3), embedding, the upsert — sits *after* the parse. A
+        # check placed at the end of a combined loop would have saved the
+        # embedding and still paid for the summarize.
+        #
+        # The cost is that the fetched bodies are held together rather than one
+        # at a time. Bounded in practice: `parse_blocks` caps a document at
+        # 25 MB, most sources yield exactly one, and multi-document discovery
+        # goes through `emit_child` (I1), where each child is its own plan with
+        # its own memory.
+        fetched: list[tuple[SourceDocument, bytes]] = []
         iterator = await source.fetch(plan.source_config, ctx)
         async for doc in iterator:
             # `fetch` must yield *fetched* documents: the pipeline parses and
@@ -589,6 +658,27 @@ class ServerIngestor:
             data = await self._object_store.get_bytes(doc.content_ref)
             if data is None:
                 raise RuntimeError(f"content {doc.content_ref!r} missing from the object store")
+            fetched.append((doc, data))
+
+        content_hash = _content_hash(fetched)
+        fingerprint = _config_fingerprint(plan)
+        # A stored hash of `''` means "nothing recorded" — a document last
+        # ingested before P6.1 — and never matches, so its next sync takes the
+        # full path once and records both. That is the whole backfill story.
+        if plan.content_hash and (plan.content_hash, plan.config_fingerprint) == (
+            content_hash,
+            fingerprint,
+        ):
+            logger.info(
+                "kb ingest %s: content and config unchanged, keeping %d chunks",
+                plan.document_id,
+                plan.chunk_count,
+            )
+            return IngestResult(
+                chunk_count=plan.chunk_count, embed_dim=plan.embed_dim, skipped=True
+            )
+
+        for doc, data in fetched:
             # P4.1: rows or prose. The record route needs a field map *and* a
             # format it recognises — a mapped document served as `text/html` is
             # not silently reinterpreted, it just takes the prose path, because
@@ -634,6 +724,10 @@ class ServerIngestor:
         # Reingest is idempotent: replace this document's chunks wholesale.
         if not pieces:
             await adapter.delete(plan.workspace_id, plan.kb_id, document_id=plan.document_id)
+            # Recorded even though nothing was indexed: "these bytes under this
+            # config produce no chunks" is a real result, and re-deriving it
+            # every sync would re-parse the document forever.
+            await self._record_sync_state(plan, content_hash, fingerprint)
             return IngestResult(chunk_count=0, embed_dim=0)
 
         profile = await self._models.resolve_profile(plan.workspace_id, plan.embed_profile or None)
@@ -675,7 +769,41 @@ class ServerIngestor:
         await self._ledger_embedding(plan, batch)
         if title and title != plan.title:
             await self._record_title(plan, title)
+        # Last, and only on the path where chunks actually landed: recording a
+        # hash for an ingest that failed after this point would let the next
+        # sync skip a document whose vectors were never stored.
+        await self._record_sync_state(plan, content_hash, fingerprint)
         return IngestResult(chunk_count=len(chunks), embed_dim=batch.dim)
+
+    async def _record_sync_state(
+        self, plan: IngestPlan, content_hash: str, fingerprint: str
+    ) -> None:
+        """Store what this ingest fetched and under what config (D-K7), so the
+        next sweep can skip an unchanged document before parsing it.
+
+        Not best-effort: these two values are what the skip is decided on, so a
+        silent failure here would cost a full re-ingest every sync rather than
+        corrupting anything — but it would do so invisibly, which is worse than
+        raising and retrying the activity.
+        """
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"),
+                {"ws": plan.workspace_id},
+            )
+            await conn.execute(
+                text(
+                    "UPDATE kb_documents SET content_hash = :hash,"
+                    " config_fingerprint = :fingerprint, updated_at = now()"
+                    " WHERE id = :doc AND workspace_id = :ws"
+                ),
+                {
+                    "hash": content_hash,
+                    "fingerprint": fingerprint,
+                    "doc": plan.document_id,
+                    "ws": plan.workspace_id,
+                },
+            )
 
     async def _record_embedding(self, plan: IngestPlan, batch: Any) -> None:
         """Stamp the KB with what its vectors were produced by (P3.4).

@@ -826,3 +826,196 @@ async def test_a_field_map_on_a_file_that_is_not_records_takes_the_prose_path(
     assert any("Claim within 30 days." in body for body in texts)
     assert not any(body.startswith("name: ") for body in texts)
     assert doc
+
+
+# -- P6.1 (D-K7) change detection ---------------------------------------------
+
+
+class CountingModels(FakeModels):
+    """`FakeModels` that records how often a profile was resolved.
+
+    Resolution happens immediately before `embed_texts`, on the one path the
+    skip is meant to avoid, so counting it is a proxy for "did this ingest
+    embed anything" that needs no hook into the AI package.
+    """
+
+    def __init__(self) -> None:
+        self.resolved = 0
+
+    async def resolve_profile(
+        self, workspace_id: str, name: str | None = None
+    ) -> dict[str, Any] | None:
+        self.resolved += 1
+        return await super().resolve_profile(workspace_id, name)
+
+
+async def _sync_state(admin: AsyncEngine, doc: str) -> tuple[str, str]:
+    async with admin.connect() as conn:
+        row = (
+            await conn.execute(
+                text("SELECT content_hash, config_fingerprint FROM kb_documents WHERE id = :d"),
+                {"d": doc},
+            )
+        ).first()
+    assert row is not None
+    return str(row.content_hash), str(row.config_fingerprint)
+
+
+async def test_unchanged_bytes_and_config_skip_the_whole_pipeline(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """The point of D-K7: a scheduled sync over a document nobody touched must
+    not pay to embed it again. The chunks stay exactly where they were."""
+    ws, kb, doc = await _seed(admin_engine)
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", (" ".join(f"word{i}" for i in range(100))).encode())
+    models = CountingModels()
+    ingestor = ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=models
+    )
+    kb_store = PostgresKbStore(engine_role_engine)
+
+    first = await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))
+    assert not first.skipped
+    assert models.resolved == 1
+    # `KbIngestWorkflow` runs this straight after `run_ingest`, and it is what
+    # puts the count on the row. A skipped ingest reports that stored count back
+    # rather than recomputing one, so the test has to follow the same sequence.
+    await kb_store.complete_ingest(ws, doc, chunk_count=first.chunk_count)
+    stored_hash, stored_fingerprint = await _sync_state(admin_engine, doc)
+    assert stored_hash and stored_fingerprint
+
+    # A fresh plan — the second sweep re-reads the row, which is where the
+    # recorded hash comes from.
+    second = await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))
+    assert second.skipped
+    assert second.chunk_count == first.chunk_count
+    assert models.resolved == 1, "a skipped ingest must not resolve a profile or embed"
+
+    async with admin_engine.connect() as conn:
+        total = (
+            await conn.execute(
+                text("SELECT count(*) FROM kb_chunks WHERE document_id = :d"), {"d": doc}
+            )
+        ).scalar_one()
+    assert total == first.chunk_count
+    assert (stored_hash, stored_fingerprint) == await _sync_state(admin_engine, doc)
+    assert kb
+
+
+async def test_changed_bytes_take_the_full_path(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    ws, _kb, doc = await _seed(admin_engine)
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", (" ".join(f"word{i}" for i in range(100))).encode())
+    models = CountingModels()
+    ingestor = ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=models
+    )
+    kb_store = PostgresKbStore(engine_role_engine)
+
+    await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))
+    before_hash, _ = await _sync_state(admin_engine, doc)
+
+    await store.put_bytes("REF", (" ".join(f"other{i}" for i in range(120))).encode())
+    second = await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))
+
+    assert not second.skipped
+    assert models.resolved == 2
+    after_hash, _ = await _sync_state(admin_engine, doc)
+    assert after_hash != before_hash
+
+
+async def test_changed_config_takes_the_full_path_on_identical_bytes(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """The fingerprint is the half that catches a settings change: the bytes
+    are byte-identical, but the chunks they produce would not be."""
+    ws, kb, doc = await _seed(admin_engine)
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", (" ".join(f"word{i}" for i in range(100))).encode())
+    models = CountingModels()
+    ingestor = ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=models
+    )
+    kb_store = PostgresKbStore(engine_role_engine)
+
+    await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))
+    _, before_fingerprint = await _sync_state(admin_engine, doc)
+
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE knowledge_bases SET chunk_target_tokens = 15 WHERE id = :kb"),
+            {"kb": kb},
+        )
+    second = await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))
+
+    assert not second.skipped
+    assert models.resolved == 2
+    _, after_fingerprint = await _sync_state(admin_engine, doc)
+    assert after_fingerprint != before_fingerprint
+
+
+async def test_a_tag_edit_is_not_swallowed_by_the_skip(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """P3.3 copies tags onto every chunk, so tags are part of what the bytes
+    *become* and belong in the fingerprint. Left out, a re-ingest triggered to
+    apply a tag edit would be skipped and the edit silently discarded."""
+    ws, kb, doc = await _seed(admin_engine)
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", (" ".join(f"word{i}" for i in range(60))).encode())
+    ingestor = ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    )
+    kb_store = PostgresKbStore(engine_role_engine)
+    await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))
+
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE kb_documents SET tags = CAST(:tags AS jsonb) WHERE id = :d"),
+            {"tags": '["policy"]', "d": doc},
+        )
+    second = await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))
+    assert not second.skipped
+
+    async with admin_engine.connect() as conn:
+        metadata = [
+            _as_json(row.metadata)
+            for row in (
+                await conn.execute(
+                    text("SELECT metadata FROM kb_chunks WHERE kb_id = :kb"), {"kb": kb}
+                )
+            ).all()
+        ]
+    assert metadata and all(entry.get("tags") == ["policy"] for entry in metadata)
+
+
+async def test_documents_ingested_before_p6_1_are_never_skipped(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """An empty stored hash means "nothing recorded", not "hash of nothing" —
+    so a document that predates this release re-ingests once and records both
+    values, which is the whole backfill story."""
+    ws, _kb, doc = await _seed(admin_engine)
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", (" ".join(f"word{i}" for i in range(40))).encode())
+    ingestor = ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    )
+    kb_store = PostgresKbStore(engine_role_engine)
+    await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))
+
+    # Wind the row back to how P6.1 finds a pre-existing document.
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE kb_documents SET content_hash = '', config_fingerprint = '' WHERE id = :d"
+            ),
+            {"d": doc},
+        )
+    result = await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))
+    assert not result.skipped
+    recorded_hash, recorded_fingerprint = await _sync_state(admin_engine, doc)
+    assert recorded_hash and recorded_fingerprint

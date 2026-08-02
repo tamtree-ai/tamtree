@@ -6315,6 +6315,12 @@
             "title": "Retriever Top K",
             "type": "integer"
           },
+          "sync_frequency": {
+            "default": "manual",
+            "pattern": "^(manual|6h|daily|weekly)$",
+            "title": "Sync Frequency",
+            "type": "string"
+          },
           "vector_store": {
             "default": "pgvector",
             "title": "Vector Store",
@@ -6378,6 +6384,18 @@
             "title": "Id",
             "type": "string"
           },
+          "last_synced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Synced At"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -6436,6 +6454,10 @@
             "title": "Retriever Top K",
             "type": "integer"
           },
+          "sync_frequency": {
+            "title": "Sync Frequency",
+            "type": "string"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -6466,6 +6488,8 @@
           "distance_metric",
           "vector_store",
           "embed_model",
+          "sync_frequency",
+          "last_synced_at",
           "document_count",
           "chunk_count",
           "created_at",
@@ -6824,6 +6848,18 @@
               }
             ],
             "title": "Retriever Top K"
+          },
+          "sync_frequency": {
+            "anyOf": [
+              {
+                "pattern": "^(manual|6h|daily|weekly)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sync Frequency"
           },
           "vector_store": {
             "anyOf": [

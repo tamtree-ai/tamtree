@@ -64,6 +64,42 @@ export const NEIGHBOR_RADIUS_LABEL: Record<number, string> = {
   2: 'Two pieces either side',
 };
 
+/**
+ * How often the scheduled sweep re-fetches a KB's documents (D-K7). Phrased as
+ * a cadence the user chooses, not as the interval the scan computes — and
+ * "Manually" leads because it is the default and the pre-P6.1 behaviour.
+ */
+export const SYNC_FREQUENCIES = ['manual', '6h', 'daily', 'weekly'] as const;
+export type SyncFrequency = (typeof SYNC_FREQUENCIES)[number];
+
+export const SYNC_FREQUENCY_LABEL: Record<SyncFrequency, string> = {
+  manual: 'Manually',
+  '6h': 'Every 6 hours',
+  daily: 'Daily',
+  weekly: 'Weekly',
+};
+
+export function syncFrequencyLabel(frequency: string): string {
+  return SYNC_FREQUENCY_LABEL[frequency as SyncFrequency] ?? frequency;
+}
+
+/**
+ * "Last synced 2h ago", or a plain "Never" before the first sweep. Deliberately
+ * coarse: the sweep ticks every 30 minutes, so a to-the-minute reading would
+ * imply a precision the schedule does not have.
+ */
+export function lastSyncedLabel(iso: string | null, now: Date = new Date()): string {
+  if (!iso) return 'Never synced';
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return 'Never synced';
+  const minutes = Math.max(0, Math.floor((now.getTime() - then) / 60000));
+  if (minutes < 1) return 'Last synced just now';
+  if (minutes < 60) return `Last synced ${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `Last synced ${hours}h ago`;
+  return `Last synced ${Math.floor(hours / 24)}d ago`;
+}
+
 export const DISTANCE_METRICS = ['cosine', 'dot', 'l2'] as const;
 export type DistanceMetric = (typeof DISTANCE_METRICS)[number];
 
@@ -115,6 +151,10 @@ export interface KnowledgeBase {
   /** P3.4: the `provider/model` this KB's vectors were produced with; empty
    *  until its first successful ingest records one. */
   embed_model: string;
+  /** P6.1 (D-K7): how often the sweep re-fetches this KB's documents. */
+  sync_frequency: string;
+  /** When the sweep last ran for this KB; `null` until it first does. */
+  last_synced_at: string | null;
   document_count: number;
   chunk_count: number;
   created_at: string;
@@ -130,6 +170,7 @@ export interface KnowledgeBaseCreate {
   retriever_hybrid_alpha?: number | null;
   distance_metric?: string;
   vector_store?: string;
+  sync_frequency?: string;
 }
 
 /** Editable retrieval settings (P6.7). Omitted fields are left unchanged. */
@@ -152,6 +193,8 @@ export interface KnowledgeBaseUpdate {
   /** Send `null` to fall back to the KB's own results-per-search. */
   rerank_top_n?: number | null;
   distance_metric?: string;
+  /** Sync settings. Takes effect from the next sweep tick, not immediately. */
+  sync_frequency?: string;
 }
 
 export interface VectorStoreOption {

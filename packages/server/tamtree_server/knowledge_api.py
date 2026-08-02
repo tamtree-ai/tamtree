@@ -25,6 +25,7 @@ from tamtree_sdk.ids import uuid7
 from tamtree_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, DISTANCE_METRICS
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.kb_sync import SYNC_INTERVALS
 from tamtree_server.knowledge_retrieval import (
     MAX_K,
     MAX_NEIGHBOR_RADIUS,
@@ -45,6 +46,10 @@ _METRIC_PATTERN = f"^({'|'.join(DISTANCE_METRICS)})$"
 # P3.1 (D-K3). Sourced from the chunker rather than restated, so the DTO,
 # the module and migration 0070's CHECK cannot drift apart.
 _STRATEGY_PATTERN = f"^({'|'.join(STRATEGIES)})$"
+# P6.1 (D-K7). `manual` is not in `SYNC_INTERVALS` — it is the absence of a
+# period, not one of them — so it is added here rather than living in a second
+# list the sweep would have to agree with.
+_SYNC_PATTERN = f"^(manual|{'|'.join(SYNC_INTERVALS)})$"
 
 
 def _validate_store(deps: V1Deps, name: str) -> None:
@@ -149,6 +154,9 @@ class KbCreate(BaseModel):
     rerank_top_n: int | None = Field(default=None, ge=MIN_K, le=MAX_K)
     distance_metric: str = Field(default=DEFAULT_DISTANCE_METRIC, pattern=_METRIC_PATTERN)
     vector_store: str = "pgvector"
+    #: P6.1 (D-K7): how often the sweep re-fetches this KB's documents.
+    #: `manual` (the default) means never — the pre-P6.1 behaviour.
+    sync_frequency: str = Field(default="manual", pattern=_SYNC_PATTERN)
 
 
 class KbUpdate(BaseModel):
@@ -168,6 +176,7 @@ class KbUpdate(BaseModel):
     rerank_top_n: int | None = Field(default=None, ge=MIN_K, le=MAX_K)
     distance_metric: str | None = Field(default=None, pattern=_METRIC_PATTERN)
     vector_store: str | None = None
+    sync_frequency: str | None = Field(default=None, pattern=_SYNC_PATTERN)
 
 
 class KbOut(BaseModel):
@@ -192,6 +201,10 @@ class KbOut(BaseModel):
     #: P3.4: the `provider/model` this KB's vectors were produced with;
     #: `""` until its first successful ingest records one.
     embed_model: str
+    #: P6.1 (D-K7). `last_synced_at` is None until the first sweep stamps it,
+    #: which reads as "never" in the UI and as "most overdue" in the scan.
+    sync_frequency: str
+    last_synced_at: datetime | None
     document_count: int
     chunk_count: int
     created_at: datetime
@@ -209,6 +222,7 @@ _SELECT = (
     " k.retriever_hybrid_alpha, k.retriever_neighbor_radius,"
     " k.rerank_profile, k.rerank_top_n,"
     " k.distance_metric, k.vector_store, k.embed_model,"
+    " k.sync_frequency, k.last_synced_at,"
     " k.created_at, k.updated_at,"
     " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id) AS document_count,"
     " (SELECT count(*) FROM kb_chunks c WHERE c.kb_id = k.id) AS chunk_count"
@@ -249,6 +263,8 @@ def _kb_out(row: object) -> KbOut:
         distance_metric=str(r.distance_metric),  # type: ignore[attr-defined]
         vector_store=str(r.vector_store),  # type: ignore[attr-defined]
         embed_model=str(r.embed_model or ""),  # type: ignore[attr-defined]
+        sync_frequency=str(r.sync_frequency),  # type: ignore[attr-defined]
+        last_synced_at=r.last_synced_at,  # type: ignore[attr-defined]
         document_count=int(r.document_count),  # type: ignore[attr-defined]
         chunk_count=int(r.chunk_count),  # type: ignore[attr-defined]
         created_at=r.created_at,  # type: ignore[attr-defined]
@@ -284,14 +300,14 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     " retriever_top_k, retriever_min_score, retriever_filters,"
                     " retriever_hybrid_alpha, retriever_neighbor_radius,"
                     " rerank_profile, rerank_top_n,"
-                    " distance_metric, vector_store)"
+                    " distance_metric, vector_store, sync_frequency)"
                     " VALUES (:id, :workspace_id, :name, :description, :embed_profile,"
                     " :chunk_target_tokens, :chunk_overlap_pct, :chunk_strategy, :retriever_mode,"
                     " :retriever_top_k, :retriever_min_score,"
                     " CAST(:retriever_filters AS jsonb),"
                     " :retriever_hybrid_alpha, :retriever_neighbor_radius,"
                     " :rerank_profile, :rerank_top_n,"
-                    " :distance_metric, :vector_store)"
+                    " :distance_metric, :vector_store, :sync_frequency)"
                 ),
                 {
                     "id": kb_id,
@@ -312,6 +328,7 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     "rerank_top_n": body.rerank_top_n,
                     "distance_metric": body.distance_metric,
                     "vector_store": body.vector_store,
+                    "sync_frequency": body.sync_frequency,
                 },
             )
         except IntegrityError as error:
@@ -1113,6 +1130,16 @@ async def reingest_document(
         ).first()
         if row is None:
             raise ApiError(404, "not_found", f"document {document_id} not found")
+        # P6.1: same reasoning as `reindex_kb` — an explicit re-ingest must do
+        # the work, so it clears the D-K7 change-detection state rather than
+        # being skipped by it.
+        await conn.execute(
+            text(
+                "UPDATE kb_documents SET content_hash = '', config_fingerprint = ''"
+                " WHERE id = :id AND kb_id = :kb"
+            ),
+            {"id": document_id, "kb": kb_id},
+        )
     await _trigger_ingest(deps, ctx.workspace_id, document_id)
     return _document_out(row)
 
@@ -1150,6 +1177,19 @@ async def reindex_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> DocumentPa
             text(
                 "UPDATE knowledge_bases SET embed_model = '', embed_dim = 0,"
                 " updated_at = now() WHERE id = :kb"
+            ),
+            {"kb": kb_id},
+        )
+        # P6.1: clear the change-detection state as well, or D-K7's skip turns
+        # this into a no-op for every document whose bytes and settings are
+        # unchanged. Re-index means *rebuild the vectors*; the skip exists to
+        # make scheduled syncs cheap, not to overrule a user who asked for the
+        # work. Without this the guard-clearing above would also never be
+        # undone, leaving the KB permanently unprovenanced.
+        await conn.execute(
+            text(
+                "UPDATE kb_documents SET content_hash = '', config_fingerprint = ''"
+                " WHERE kb_id = :kb"
             ),
             {"kb": kb_id},
         )

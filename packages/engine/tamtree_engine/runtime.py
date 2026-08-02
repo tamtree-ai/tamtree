@@ -25,6 +25,7 @@ from tamtree_engine.stores import (
     GuardrailGateway,
     Ingestor,
     KbStore,
+    KbSyncScanner,
     ModelResolver,
     ObjectStore,
     OutputDeliverer,
@@ -101,6 +102,11 @@ class RuntimeContext:
     declarative_nodes: DeclarativeNodeGate | None = None
     knowledge: KbStore | None = None  # KB ingest lifecycle writer (P6.1)
     ingestor: Ingestor | None = None  # KB ingest pipeline seam (P6.1)
+    # P6.1 (D-K7) scheduled re-sync scan. Separate from `knowledge` because it
+    # reads across workspaces for the tamtree-system sweep rather than acting on
+    # one document. None ⇒ the sweep reports zero, exactly like the partition and
+    # retention ticks on a worker booted without their seams.
+    kb_sync: KbSyncScanner | None = None
     guardrails: GuardrailGateway | None = None  # WS4 rules/judge/event log (P7.1)
     evals: EvalGateway | None = None  # WS4 eval plan/case-run/score seam (P7.4)
     promotions: PromotionGateway | None = None  # WS4 promotion-gate finalize seam (P7.5)

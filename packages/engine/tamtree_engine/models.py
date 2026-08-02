@@ -883,6 +883,16 @@ class IngestPlan(BaseModel):
     #: before provenance was tracked — and the guard stays quiet for those.
     embed_model: str = ""
     embed_dim: int = 0
+    #: P6.1 (D-K7) change detection: what the *last* successful ingest of this
+    #: document fetched and under what settings. `""` on both means "nothing
+    #: recorded" — a document last ingested before P6.1 — and the skip is
+    #: simply never taken for it, so it re-ingests once and records them.
+    content_hash: str = ""
+    config_fingerprint: str = ""
+    #: How many chunks that last ingest produced. Carried so a skipped ingest
+    #: can report the count it is leaving in place rather than reporting 0,
+    #: which `complete_ingest` would write over the document's real total.
+    chunk_count: int = 0
     source_kind: str
     source_config: dict[str, Any] = Field(default_factory=dict)
 
@@ -890,6 +900,11 @@ class IngestPlan(BaseModel):
 class IngestResult(BaseModel):
     chunk_count: int
     embed_dim: int
+    #: P6.1: this ingest matched the stored content hash *and* config
+    #: fingerprint, so parse/chunk/embed/upsert were skipped and the existing
+    #: chunks stand. The document still completes as `ready` — surfaced so the
+    #: sweep can say how much of its work was a no-op.
+    skipped: bool = False
 
 
 class KbIngestComplete(BaseModel):
@@ -902,6 +917,52 @@ class KbIngestFail(BaseModel):
     workspace_id: str
     document_id: str
     error: str
+
+
+# -- P6.1 (D-K7) scheduled re-sync sweep (tamtree-system) ----------------------
+
+
+class KbSyncDueKb(BaseModel):
+    """One knowledge base the sweep found due, and the documents under it worth
+    re-fetching.
+
+    Documents are named individually rather than re-derived in the stamping
+    activity because the two run at different moments: the scan decides what
+    was due *then*, and a document created between scan and stamp belongs to
+    the next tick, not this one."""
+
+    workspace_id: str
+    kb_id: str
+    document_ids: list[str] = Field(default_factory=list)
+
+
+class KbSyncScan(BaseModel):
+    """What one scan found. Empty on a steady-state box where every KB is
+    `manual` — the expected result on most installations."""
+
+    kbs: list[KbSyncDueKb] = Field(default_factory=list)
+
+
+class KbSyncSweepInput(BaseModel):
+    """`KbSyncSweepWorkflow` argument (tamtree-system, P6.1).
+
+    `max_kbs` bounds a tick at the *knowledge base* rather than the document,
+    so a capped tick never stamps a KB whose documents it only half-enqueued.
+    The overflow is not lost: `last_synced_at` is untouched for a KB this tick
+    did not reach, so it stays due and sorts ahead of the others on the next
+    one (most-overdue-first)."""
+
+    max_kbs: int = Field(default=50, gt=0)
+
+
+class KbSyncSweepResult(BaseModel):
+    """How much this tick actually enqueued. `documents` counts ingests
+    *started*, not ingests that did work — most of them hit P6.1's hash skip
+    and finish without embedding anything, which is the point of the design
+    rather than a shortfall."""
+
+    knowledge_bases: int = 0
+    documents: int = 0
 
 
 # -- §20.3 workflow composer (tamtree-system) ----------------------------------

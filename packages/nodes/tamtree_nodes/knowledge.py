@@ -37,6 +37,13 @@ class UploadKnowledgeSource:
 
     kind: ClassVar[str] = "upload"
     name: ClassVar[str] = "upload"
+    # P6.1 (D-K7): the one source the scheduled sweep skips. Its bytes came from
+    # the user and sit in the object store, so a "re-fetch" re-reads the same
+    # immutable object and could never detect a change — work with no possible
+    # outcome. Every other source defaults to re-syncable
+    # (`tamtree_server.kb_sync.is_re_syncable`), which is what lets a new source
+    # be swept without touching core.
+    re_syncable: ClassVar[bool] = False
     # §17.8: the first declared knowledge-source manifests, so the KB source
     # picker renders from the manifest instead of a hardcoded list. `upload`
     # takes no user-typed configuration — `content_ref` and `mime_type` are

@@ -1020,3 +1020,131 @@ async def test_metadata_keys_do_not_leak_across_workspaces(
     finally:
         await owner.aclose()
         await other.aclose()
+
+
+# -- P6.1 (D-K7): sync settings -------------------------------------------------
+
+
+async def test_sync_frequency_defaults_to_manual_and_roundtrips(api: httpx.AsyncClient) -> None:
+    """`manual` is the default because P6.1 must not start re-fetching the
+    documents of every KB that already existed (BC1)."""
+    created = (
+        await api.post(
+            "/api/knowledge-bases",
+            json={"name": "Sync KB", "embed_profile": "fake"},
+            headers=CSRF,
+        )
+    ).json()
+    assert created["sync_frequency"] == "manual"
+    assert created["last_synced_at"] is None
+
+    patched = await api.patch(
+        f"/api/knowledge-bases/{created['id']}",
+        json={"sync_frequency": "daily"},
+        headers=CSRF,
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["sync_frequency"] == "daily"
+    # Choosing a cadence is not itself a sync — the stamp is the sweep's to write.
+    assert patched.json()["last_synced_at"] is None
+
+
+async def test_sync_frequency_can_be_set_at_create(api: httpx.AsyncClient) -> None:
+    created = await api.post(
+        "/api/knowledge-bases",
+        json={"name": "Six Hourly KB", "embed_profile": "fake", "sync_frequency": "6h"},
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["sync_frequency"] == "6h"
+
+
+async def test_an_unknown_sync_frequency_is_a_clean_422(api: httpx.AsyncClient) -> None:
+    """The set is closed and platform-owned, so an unrecognised cadence is a
+    validation error rather than a value the sweep would silently never match."""
+    bad_create = await api.post(
+        "/api/knowledge-bases",
+        json={"name": "Hourly KB", "embed_profile": "fake", "sync_frequency": "hourly"},
+        headers=CSRF,
+    )
+    assert bad_create.status_code == 422, bad_create.text
+
+    kb_id = await _create_kb(api, "Patch Frequency KB")
+    bad_patch = await api.patch(
+        f"/api/knowledge-bases/{kb_id}", json={"sync_frequency": "hourly"}, headers=CSRF
+    )
+    assert bad_patch.status_code == 422, bad_patch.text
+
+
+async def test_reindex_clears_change_detection_state(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """Re-index means rebuild. The D-K7 skip exists to make *scheduled* syncs
+    cheap, and must not overrule a user who asked for the work — so the stored
+    hash and fingerprint are cleared, or every unchanged document would no-op."""
+    kb_id = await _create_kb(api, "Reindex Clears KB")
+    doc = (
+        await api.post(
+            f"/api/knowledge-bases/{kb_id}/documents",
+            json={"source_kind": "url", "url": "https://example.com/b.txt"},
+            headers=CSRF,
+        )
+    ).json()
+
+    async def _state() -> tuple[str, str]:
+        async with admin_engine.connect() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT content_hash, config_fingerprint FROM kb_documents WHERE id = :id"
+                    ),
+                    {"id": doc["id"]},
+                )
+            ).first()
+        assert row is not None
+        return str(row.content_hash), str(row.config_fingerprint)
+
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE kb_documents SET content_hash = 'abc', config_fingerprint = 'def'"
+                " WHERE id = :id"
+            ),
+            {"id": doc["id"]},
+        )
+    assert await _state() == ("abc", "def")
+
+    reindexed = await api.post(f"/api/knowledge-bases/{kb_id}/reindex", headers=CSRF)
+    assert reindexed.status_code == 200, reindexed.text
+    assert await _state() == ("", "")
+
+
+async def test_reingest_clears_change_detection_state(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    kb_id = await _create_kb(api, "Reingest Clears KB")
+    doc = (
+        await api.post(
+            f"/api/knowledge-bases/{kb_id}/documents",
+            json={"source_kind": "url", "url": "https://example.com/c.txt"},
+            headers=CSRF,
+        )
+    ).json()
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE kb_documents SET content_hash = 'abc' WHERE id = :id"),
+            {"id": doc["id"]},
+        )
+
+    reingested = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents/{doc['id']}/reingest", headers=CSRF
+    )
+    assert reingested.status_code == 200, reingested.text
+
+    async with admin_engine.connect() as conn:
+        stored = (
+            await conn.execute(
+                text("SELECT content_hash FROM kb_documents WHERE id = :id"), {"id": doc["id"]}
+            )
+        ).scalar_one()
+    assert stored == ""

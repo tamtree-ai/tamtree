@@ -209,6 +209,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_server.partitions import PgPartitionMaintainer
 
     partitions = PgPartitionMaintainer(db_engine)
+    from tamtree_server.kb_sync import PgKbSyncScanner
     from tamtree_server.knowledge_ingest import PostgresKbStore, ServerIngestor
     from tamtree_server.knowledge_retrieval import EngineRetriever, KnowledgeRetrievalService
     from tamtree_server.tool_runtime_wiring import build_tool_runtime
@@ -309,6 +310,10 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         tool_runtime=tool_runtime,
         composer=composer,
         knowledge=PostgresKbStore(db_engine),
+        # P6.1 (D-K7): the 30-minute re-sync scan. Takes the registry as well
+        # as the engine because re-syncability is asked of each document's
+        # registered source rather than matched against a list of kinds.
+        kb_sync=PgKbSyncScanner(db_engine, registry),
         ingestor=ServerIngestor(
             engine=db_engine,
             registry=registry,

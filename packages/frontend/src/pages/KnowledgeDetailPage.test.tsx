@@ -21,6 +21,8 @@ const kb = (overrides: Partial<KnowledgeBase>): KnowledgeBase => ({
   rerank_profile: '',
   rerank_top_n: null,
   embed_model: '',
+  sync_frequency: 'manual',
+  last_synced_at: null,
   retriever_mode: 'hybrid',
   retriever_top_k: 5,
   retriever_min_score: null,
@@ -488,5 +490,38 @@ describe('KnowledgeDetailPage', () => {
     stubApi([], []);
     mount();
     expect(await screen.findByText(/doesn’t exist/)).toBeTruthy();
+  });
+
+  // -- P6.1 (D-K7): sync settings ---------------------------------------------
+
+  it('shows “Never synced” until the sweep has run, then how long ago', async () => {
+    stubApi([kb({ sync_frequency: 'daily' })], []);
+    mount();
+    expect(await screen.findByText('Never synced')).toBeTruthy();
+  });
+
+  it('saves a chosen sync cadence', async () => {
+    const fetchMock = stubApi([kb({})], []);
+    mount();
+
+    // The card starts on the KB's own value, so Save is inert until it moves —
+    // otherwise the button would offer to write back what is already stored.
+    const save = await screen.findByLabelText('Save sync settings');
+    expect((save as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(await screen.findByLabelText('Check for changes'));
+    fireEvent.click(await screen.findByText('Every 6 hours'));
+    fireEvent.click(screen.getByLabelText('Save sync settings'));
+
+    const patch = await vi.waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([, init]) => (init as RequestInit)?.method === 'PATCH',
+      );
+      if (!call) throw new Error('no PATCH yet');
+      return call;
+    });
+    expect(JSON.parse(String((patch[1] as RequestInit).body))).toEqual({
+      sync_frequency: '6h',
+    });
   });
 });

@@ -38,6 +38,7 @@ import {
   documentStatusLabel,
   listDocuments,
   listKnowledgeBases,
+  lastSyncedLabel,
   listMetadataKeys,
   previewDocument,
   reindexKnowledgeBase,
@@ -56,12 +57,15 @@ import {
   RETRIEVER_MODE_LABEL,
   STRATEGIES_WITH_SIZE,
   STRUCTURED_FORMAT_LABEL,
+  SYNC_FREQUENCIES,
+  SYNC_FREQUENCY_LABEL,
   type ChunkStrategy,
   type DocumentCreate,
   type DocumentPreview,
   type KnowledgeBase,
   type PreviewField,
   type RetrieverMode,
+  type SyncFrequency,
 } from '../lib/knowledge';
 import { cn } from '../lib/utils';
 
@@ -191,6 +195,9 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
           </div>
           <div className="mt-5">
             <SplitSettings kb={kb} onSaved={invalidate} />
+          </div>
+          <div className="mt-5">
+            <SyncSettings kb={kb} onSaved={invalidate} />
           </div>
 
           <AddDocumentForm kbId={kb.id} onAdded={invalidate} />
@@ -764,6 +771,73 @@ function SplitSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void
           everything already here.
         </p>
       )}
+    </div>
+  );
+}
+
+/**
+ * P6.1 (D-K7) sync settings — its own card for the same reason splitting got
+ * one: it takes effect at a different time from everything above it. Retrieval
+ * settings apply to the next search and splitting applies on the next
+ * re-ingest; this applies on the next sweep tick, which is something the user
+ * neither triggers nor watches, so the card says when that is.
+ *
+ * Uploaded files are deliberately called out. They are the one source the
+ * sweep skips — their bytes came from the user and have no origin to re-read —
+ * and a KB of nothing but uploads would otherwise show a frequency that
+ * silently does nothing.
+ */
+function SyncSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void }) {
+  const [frequency, setFrequency] = useState(kb.sync_frequency as SyncFrequency);
+
+  const save = useMutation({
+    mutationFn: () => updateKnowledgeBase(kb.id, { sync_frequency: frequency }),
+    onSuccess: onSaved,
+  });
+
+  return (
+    <div className="rounded border border-hairline-2 bg-canvas p-4">
+      <h3 className="text-[13px] font-semibold text-ink">Keeping documents up to date</h3>
+      <p className="mt-0.5 text-xs text-ink-3">
+        Documents that came from a web page or another system can be fetched again on a
+        schedule. Uploaded files are left alone — there is nowhere to re-read them from.
+      </p>
+      <div className="mt-3 flex flex-col gap-1.5">
+        <Label htmlFor={`sync-frequency-${kb.id}`}>Check for changes</Label>
+        <Select
+          value={frequency}
+          onValueChange={(value) => setFrequency(value as SyncFrequency)}
+        >
+          <SelectTrigger id={`sync-frequency-${kb.id}`} aria-label="Check for changes">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {SYNC_FREQUENCIES.map((value) => (
+              <SelectItem key={value} value={value}>
+                {SYNC_FREQUENCY_LABEL[value]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <p className="text-[11px] text-ink-3">
+          {frequency === 'manual'
+            ? 'Documents are only re-read when you ask for it.'
+            : 'Unchanged documents are left as they are, so a check costs nothing.'}
+        </p>
+      </div>
+      <div className="mt-3 flex items-center gap-3">
+        <Button
+          size="sm"
+          aria-label="Save sync settings"
+          disabled={frequency === kb.sync_frequency || save.isPending}
+          onClick={() => save.mutate()}
+        >
+          Save settings
+        </Button>
+        <span className="text-xs text-ink-3">{lastSyncedLabel(kb.last_synced_at)}</span>
+        {save.isError && <span className="text-xs text-critical-ink">Couldn’t save.</span>}
+        {save.isSuccess && !save.isPending && <span className="text-xs text-good-ink">Saved</span>}
+      </div>
     </div>
   );
 }

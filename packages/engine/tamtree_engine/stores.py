@@ -12,7 +12,7 @@ import contextlib
 import json
 import re
 import shutil
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
@@ -40,6 +40,7 @@ if TYPE_CHECKING:
         GuardrailDriftTarget,
         IngestPlan,
         IngestResult,
+        KbSyncDueKb,
         OnlineEvalTarget,
         OnlineJudgeOutcome,
         OnlineRollupResult,
@@ -66,6 +67,7 @@ __all__ = [
     "InMemoryObjectStore",
     "Ingestor",
     "KbStore",
+    "KbSyncScanner",
     "ModelResolver",
     "ObjectStore",
     "ObjectStoreTenantError",
@@ -838,6 +840,42 @@ class PartitionMaintainer(Protocol):
     created, so a steady-state tick reports 0."""
 
     async def ensure_partitions(self, *, now: "datetime", months_ahead: int) -> int: ...
+
+
+@runtime_checkable
+class KbSyncScanner(Protocol):
+    """P6.1 (D-K7) scheduled-re-sync seam: which knowledge bases are due for a
+    re-sync, and which of their documents can actually be re-fetched.
+
+    Split from `KbStore` because it is swept work rather than per-document
+    lifecycle, and it answers across *all* workspaces — the sweep runs in
+    `tamtree-system` with no tenant in scope, so this is the one knowledge seam
+    whose methods do not take a `workspace_id`. Every row it returns carries
+    the workspace it belongs to, and everything downstream re-scopes per
+    document.
+
+    **Re-syncability is the implementation's question, not this Protocol's.**
+    A source is re-syncable when it can re-read its origin, which is a property
+    of the registered `KnowledgeSource` — so the implementation resolves it
+    rather than the sweep matching on a list of kinds. That is what lets a
+    `connectors/` source be swept with no change to the engine (BC5).
+    """
+
+    async def scan_due(self, *, now: "datetime", limit: int) -> list["KbSyncDueKb"]:
+        """Knowledge bases whose sync period has elapsed, most overdue first,
+        each with the documents worth re-fetching. Bounded by `limit` KBs so a
+        tick's size is predictable; the remainder stay due for the next one."""
+        ...
+
+    async def mark_synced(self, *, now: "datetime", kbs: "Sequence[KbSyncDueKb]") -> int:
+        """Stamp `last_synced_at`, returning how many rows were stamped.
+
+        Called *after* the ingests are enqueued, deliberately: a sweep that
+        died between the two re-enqueues the same documents next tick, and the
+        content-hash skip makes that nearly free. Stamping first would instead
+        lose a period's worth of freshness silently, which is the failure worth
+        avoiding."""
+        ...
 
 
 class InMemoryFlowProvider:

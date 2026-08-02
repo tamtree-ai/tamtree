@@ -50,6 +50,10 @@ from .code_test_in_sample_items_type_0_item import CodeTestInSampleItemsType0Ite
 from .code_test_out import CodeTestOut
 from .code_test_out_items_type_0_item import CodeTestOutItemsType0Item
 from .component_state_out import ComponentStateOut
+from .composer_chat_turn import ComposerChatTurn
+from .composer_chat_turn_role import ComposerChatTurnRole
+from .composer_message_in import ComposerMessageIn
+from .composer_turn_accepted import ComposerTurnAccepted
 from .connection import Connection
 from .connector_body import ConnectorBody
 from .connector_body_options import ConnectorBodyOptions
@@ -208,6 +212,7 @@ from .mcp_server_create import McpServerCreate
 from .mcp_server_create_auth import McpServerCreateAuth
 from .mcp_server_create_auth_type import McpServerCreateAuthType
 from .mcp_server_out import McpServerOut
+from .mcp_server_out_auth_status import McpServerOutAuthStatus
 from .mcp_server_page import McpServerPage
 from .mcp_server_patch import McpServerPatch
 from .mcp_server_rollup import McpServerRollup
@@ -468,6 +473,10 @@ __all__ = (
     "CodeTestOut",
     "CodeTestOutItemsType0Item",
     "ComponentStateOut",
+    "ComposerChatTurn",
+    "ComposerChatTurnRole",
+    "ComposerMessageIn",
+    "ComposerTurnAccepted",
     "Connection",
     "ConnectorBody",
     "ConnectorBodyOptions",
@@ -626,6 +635,7 @@ __all__ = (
     "McpServerCreateAuth",
     "McpServerCreateAuthType",
     "McpServerOut",
+    "McpServerOutAuthStatus",
     "McpServerPage",
     "McpServerPatch",
     "McpServerRollup",

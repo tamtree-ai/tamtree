@@ -4,9 +4,12 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router';
 
+import { ApiError } from '../lib/api';
 import { Button } from '../components/ui/button';
+import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import {
@@ -17,6 +20,7 @@ import {
   SelectValue,
 } from '../components/ui/select';
 import { SlidePanel } from '../components/ui/slide-panel';
+import { useToast } from '../components/ui/toast';
 import {
   createCredential,
   deleteCredential,
@@ -24,10 +28,13 @@ import {
   listCredentials,
   oauthAuthorizeUrl,
   testCredential,
+  updateCredential,
+  type Credential,
   type CredentialTypeSpec,
   type TestConnectionResult,
 } from '../lib/credentials';
 import { guardedClose } from '../lib/guarded-close';
+import { cn } from '../lib/utils';
 
 const EMPTY_DATA: Record<string, string> = {};
 
@@ -40,6 +47,9 @@ function oauthStatusLabel(status: string | null | undefined): string {
 
 export function CredentialsPage() {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const [searchParams] = useSearchParams();
+  const highlightId = searchParams.get('id');
   const credentials = useQuery({ queryKey: ['credentials'], queryFn: listCredentials });
   const types = useQuery({ queryKey: ['credential-types'], queryFn: listCredentialTypes });
   const [adding, setAdding] = useState(false);
@@ -47,11 +57,27 @@ export function CredentialsPage() {
   const [name, setName] = useState('');
   const [data, setData] = useState(EMPTY_DATA);
   const [testResults, setTestResults] = useState<Record<string, TestConnectionResult>>({});
+  const [rotating, setRotating] = useState<Credential | null>(null);
+  const [rotateData, setRotateData] = useState(EMPTY_DATA);
+  const [deleteConflict, setDeleteConflict] = useState<{ id: string; name: string; message: string } | null>(
+    null,
+  );
 
   const selectedType: CredentialTypeSpec | undefined = useMemo(
     () => types.data?.items.find((entry) => entry.type === type),
     [type, types.data?.items],
   );
+  const rotatingType: CredentialTypeSpec | undefined = useMemo(
+    () => types.data?.items.find((entry) => entry.type === rotating?.type),
+    [rotating, types.data?.items],
+  );
+
+  useEffect(() => {
+    if (!highlightId || !credentials.data) return;
+    document
+      .getElementById(`credential-row-${highlightId}`)
+      ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [highlightId, credentials.data]);
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['credentials'] });
@@ -70,9 +96,32 @@ export function CredentialsPage() {
     },
   });
 
+  const rotate = useMutation({
+    mutationFn: () => updateCredential(rotating!.id, { data: rotateData }),
+    onSuccess: () => {
+      setRotating(null);
+      setRotateData(EMPTY_DATA);
+      invalidate();
+      toast('Key rotated — every linked server keeps its connection.', 'success');
+    },
+  });
+
+  // `force` re-runs the same delete after the caller has seen the 409's
+  // dependent-server list and chosen to unlink them anyway.
   const remove = useMutation({
-    mutationFn: (id: string) => deleteCredential(id),
-    onSuccess: invalidate,
+    mutationFn: ({ id, force }: { id: string; force?: boolean }) => deleteCredential(id, force),
+    onSuccess: (_result, variables) => {
+      invalidate();
+      if (deleteConflict?.id === variables.id) setDeleteConflict(null);
+    },
+    onError: (error, variables) => {
+      if (error instanceof ApiError && error.status === 409) {
+        const row = credentials.data?.items.find((entry) => entry.id === variables.id);
+        setDeleteConflict({ id: variables.id, name: row?.name ?? 'this credential', message: error.message });
+        return;
+      }
+      toast('Couldn’t delete that credential. Try again.', 'error');
+    },
   });
 
   const test = useMutation({
@@ -233,7 +282,14 @@ export function CredentialsPage() {
                   row.type === 'oauth2' &&
                   (row.oauth_status === 'pending' || row.oauth_status === 'expired');
                 return (
-                  <tr key={row.id} className="border-b border-hairline last:border-0">
+                  <tr
+                    key={row.id}
+                    id={`credential-row-${row.id}`}
+                    className={cn(
+                      'border-b border-hairline last:border-0',
+                      row.id === highlightId && 'bg-brand/10',
+                    )}
+                  >
                     <td className="px-4 py-3 font-medium text-ink">{row.name}</td>
                     <td className="px-4 py-3 text-ink-2">{row.type}</td>
                     <td className="px-4 py-3 text-ink-2">
@@ -267,7 +323,17 @@ export function CredentialsPage() {
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={() => remove.mutate(row.id)}
+                          onClick={() => {
+                            setRotating(row);
+                            setRotateData(EMPTY_DATA);
+                          }}
+                        >
+                          Rotate key
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => remove.mutate({ id: row.id })}
                           disabled={remove.isPending}
                         >
                           Remove
@@ -281,6 +347,92 @@ export function CredentialsPage() {
           </table>
         </div>
       )}
+
+      <SlidePanel
+        isOpen={rotating !== null}
+        onClose={() => {
+          setRotating(null);
+          setRotateData(EMPTY_DATA);
+        }}
+        title="Rotate key"
+        subtitle={
+          rotating && (
+            <>
+              Replaces the secret for <strong className="font-semibold text-ink-2">{rotating.name}</strong> in
+              place — every server still linked to it keeps working with no relink needed.
+            </>
+          )
+        }
+        footer={
+          <>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setRotating(null);
+                setRotateData(EMPTY_DATA);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="rotate-form"
+              disabled={
+                !rotatingType?.fields
+                  .filter((field) => field.required)
+                  .every((field) => (rotateData[field.name] ?? '').trim() !== '') || rotate.isPending
+              }
+            >
+              {rotate.isPending ? 'Rotating…' : 'Save new key'}
+            </Button>
+          </>
+        }
+      >
+        {rotatingType ? (
+          <form
+            id="rotate-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              rotate.mutate();
+            }}
+          >
+            <div className="grid gap-4">
+              {rotatingType.fields.map((field) => (
+                <div key={field.name} className="flex flex-col gap-1.5">
+                  <Label htmlFor={`rotate-${field.name}`}>{field.label}</Label>
+                  <Input
+                    id={`rotate-${field.name}`}
+                    type={field.secret ? 'password' : 'text'}
+                    placeholder={field.placeholder ?? undefined}
+                    value={rotateData[field.name] ?? ''}
+                    onChange={(event) =>
+                      setRotateData((prev) => ({ ...prev, [field.name]: event.target.value }))
+                    }
+                  />
+                </div>
+              ))}
+            </div>
+            {rotate.isError && (
+              <p className="mt-3 text-sm text-critical-ink">
+                {rotate.error instanceof Error ? rotate.error.message : 'Something went wrong.'}
+              </p>
+            )}
+          </form>
+        ) : (
+          <p className="text-sm text-ink-3">Loading…</p>
+        )}
+      </SlidePanel>
+
+      <ConfirmDialog
+        isOpen={deleteConflict !== null}
+        onClose={() => setDeleteConflict(null)}
+        onConfirm={() => deleteConflict && remove.mutate({ id: deleteConflict.id, force: true })}
+        title={`Can’t delete “${deleteConflict?.name}” yet`}
+        description={deleteConflict?.message}
+        confirmLabel="Delete anyway"
+        danger
+        isConfirming={remove.isPending}
+      />
     </div>
   );
 }

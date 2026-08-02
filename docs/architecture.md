@@ -1719,6 +1719,13 @@ spec:
 
 ### 18.1 Environment variables (all prefixed `TAMTREE_`; standard aliases accepted where noted)
 
+**Sources, highest first.** `<VAR>_FILE` (the Compose `secrets:` half, §7) → the
+process environment → a `.env` in the `tamtree` command's working directory
+(`cli.run`; bare-metal dev, see `.env.example`) → the default below. A `.env`
+therefore only ever fills in what nothing else set, and cannot override a
+Compose `environment:`, a Helm Secret or a `*_FILE` mount. It is read by the
+console script, not by `Settings`, so it never reaches the test suite.
+
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `TAMTREE_DATABASE_URL` (alias `DATABASE_URL`) | compose-internal PG | App DB (asyncpg URL) |

@@ -45,7 +45,7 @@ from tamtree_server.code_egress_api import code_egress_router
 from tamtree_server.composer_api import composer_router
 from tamtree_server.credentials import configure as configure_credentials
 from tamtree_server.credentials_api import credentials_router
-from tamtree_server.crypto import EnvelopeCrypto, resolve_root_key
+from tamtree_server.crypto import CredentialDecryptionError, EnvelopeCrypto, resolve_root_key
 from tamtree_server.db import create_engine, ensure_default_workspace, require_non_superuser
 from tamtree_server.endusers_api import endusers_router
 from tamtree_server.extensions_api import extensions_router
@@ -529,6 +529,16 @@ def create_app(
     @app.exception_handler(RequestValidationError)
     async def validation_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
         return ApiError(422, "validation_error", "invalid request", detail=exc.errors()).response()
+
+    @app.exception_handler(CredentialDecryptionError)
+    async def credential_decryption_handler(
+        request: Request, exc: CredentialDecryptionError
+    ) -> JSONResponse:
+        # Handled once here rather than at each of the ~5 call sites that reach
+        # the credential store. 409: the request is well-formed, it conflicts
+        # with the state of the stored secret. The message names the operator
+        # action; it carries no plaintext, so SEC-H2 prod hygiene is unaffected.
+        return ApiError(409, "credential_undecryptable", str(exc)).response()
 
     @app.exception_handler(StarletteHTTPException)
     async def http_error_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:

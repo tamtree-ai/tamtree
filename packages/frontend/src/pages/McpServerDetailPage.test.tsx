@@ -50,6 +50,7 @@ const server = (overrides: Partial<McpServer> = {}): McpServer => ({
   tool_count: 2,
   auth_type: 'none',
   credential_id: null,
+  auth_status: 'public',
   created_at: '2026-07-07T10:00:00',
   updated_at: '2026-07-07T10:00:00',
   ...overrides,
@@ -107,6 +108,8 @@ function stubApi({
   rollupData,
   role = 'admin',
   serverStatus = 200,
+  credentials = [],
+  syncOk = true,
 }: {
   serverData?: McpServer;
   tools?: Tool[];
@@ -114,6 +117,8 @@ function stubApi({
   rollupData?: McpServerRollup;
   role?: string;
   serverStatus?: number;
+  credentials?: { id: string; name: string; type: string }[];
+  syncOk?: boolean;
 }) {
   const json = (body: unknown, status = 200) =>
     Promise.resolve(
@@ -133,8 +138,20 @@ function stubApi({
     if (url.includes('/api/mcp-servers/rollup')) {
       return json(rollupData ?? rollup(serverData ? [rollupItem({ tool_count: serverData.tool_count })] : []));
     }
+    if (url.match(/\/api\/mcp-servers\/[^/]+\/sync$/) && init?.method === 'POST') {
+      return syncOk
+        ? json({ created: 0, updated: 0, pending_review: 0, total: 0 })
+        : json({ code: 'internal', message: 'sync failed' }, 500);
+    }
     if (url.match(/\/api\/mcp-servers\/[^/]+$/) && init?.method === 'PATCH') {
-      const body = JSON.parse(String(init.body)) as { description: string };
+      const body = JSON.parse(String(init.body)) as { description?: string; credential_id?: string | null };
+      if ('credential_id' in body) {
+        return json({
+          ...(serverData ?? server()),
+          credential_id: body.credential_id,
+          auth_status: body.credential_id ? 'linked' : 'public',
+        });
+      }
       return json({ ...(serverData ?? server()), description: body.description });
     }
     if (url.match(/\/api\/mcp-servers\/[^/]+$/) && init?.method === 'DELETE') {
@@ -149,6 +166,9 @@ function stubApi({
       return json({ ...(target ?? tool()), side_effecting: body.side_effecting });
     }
     if (url.includes('/api/tools')) return json({ items: tools, total: tools.length });
+    if (url.startsWith('/api/credentials')) {
+      return json({ items: credentials.map((c) => ({ ...c, has_secret: true, created_at: '', updated_at: '' })) });
+    }
     return json({ items: [] });
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -349,6 +369,88 @@ describe('McpServerDetailPage', () => {
       });
       mount();
       expect(await screen.findByText('12')).toBeTruthy();
+    });
+  });
+
+  describe('credential linking', () => {
+    it('warns when the server lost its credential and jumps to Authentication', async () => {
+      const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {});
+      stubApi({ serverData: server({ credential_id: null, auth_status: 'unlinked', auth_type: 'bearer' }) });
+      mount();
+      expect(
+        await screen.findByText('This server lost its credential and is making unauthenticated calls.'),
+      ).toBeTruthy();
+      expect(screen.getByText('Lost its credential — see Authentication.')).toBeTruthy();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Link a credential' }));
+      expect(scrollSpy).toHaveBeenCalled();
+      scrollSpy.mockRestore();
+    });
+
+    it('links a credential from the Authentication section and triggers a sync', async () => {
+      const fetchMock = stubApi({
+        serverData: server({ credential_id: null, auth_status: 'unlinked', auth_type: 'bearer' }),
+        credentials: [{ id: 'cred-1', name: 'Fal.ai API Key', type: 'bearer' }],
+      });
+      mount();
+      const trigger = await screen.findByRole('combobox', { name: 'Credential' });
+      fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+      fireEvent.click(await screen.findByRole('option', { name: 'Fal.ai API Key (bearer)' }));
+
+      await waitFor(() =>
+        expect(
+          fetchMock.mock.calls.some((call: unknown[]) => {
+            const init = call[1] as RequestInit | undefined;
+            return (
+              String(call[0]).match(/\/api\/mcp-servers\/[^/]+$/) &&
+              init?.method === 'PATCH' &&
+              JSON.parse(String(init.body)).credential_id === 'cred-1'
+            );
+          }),
+        ).toBe(true),
+      );
+      await waitFor(() =>
+        expect(
+          fetchMock.mock.calls.some((call: unknown[]) => {
+            const init = call[1] as RequestInit | undefined;
+            return String(call[0]).endsWith('/sync') && init?.method === 'POST';
+          }),
+        ).toBe(true),
+      );
+      expect(await screen.findByText('Credential linked and synced.')).toBeTruthy();
+    });
+
+    it('confirms the link even when the follow-up sync fails', async () => {
+      stubApi({
+        serverData: server({ credential_id: null, auth_status: 'unlinked', auth_type: 'bearer' }),
+        credentials: [{ id: 'cred-1', name: 'Fal.ai API Key', type: 'bearer' }],
+        syncOk: false,
+      });
+      mount();
+      const trigger = await screen.findByRole('combobox', { name: 'Credential' });
+      fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+      fireEvent.click(await screen.findByRole('option', { name: 'Fal.ai API Key (bearer)' }));
+
+      expect(
+        await screen.findByText('Credential linked, but the sync failed — try Sync from the header.'),
+      ).toBeTruthy();
+    });
+
+    it('hides the credential picker for a non-governing role', async () => {
+      stubApi({
+        serverData: server({ auth_type: 'bearer', credential_id: null, auth_status: 'unlinked' }),
+        role: 'member',
+      });
+      mount();
+      await screen.findByText('CRM tools');
+      expect(screen.queryByRole('combobox', { name: 'Credential' })).toBeNull();
+    });
+
+    it('deep-links "Manage in Credentials" to the linked credential’s row', async () => {
+      stubApi({ serverData: server({ credential_id: 'cred-9', auth_status: 'linked', auth_type: 'bearer' }) });
+      mount();
+      const link = await screen.findByRole('link', { name: 'Manage in Credentials' });
+      expect(link.getAttribute('href')).toBe('/credentials?id=cred-9');
     });
   });
 

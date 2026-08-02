@@ -19,6 +19,9 @@ dependencies = [
     "prometheus-client>=0.21",
     "pydantic-settings>=2.14.2",
     "pyjwt>=2.10",
+    # `.env` loading in the `tamtree` console script (cli.run). Already present
+    # transitively via pydantic-settings; declared because cli.py imports it.
+    "python-dotenv>=1.0",
     # FastAPI multipart form parsing (asset uploads, /api/assets)
     "python-multipart>=0.0.18",
     "pyyaml>=6.0",
@@ -40,7 +43,7 @@ qdrant = ["tamtree-vectorstore-qdrant"]
 s3 = ["boto3>=1.35"]
 
 [project.scripts]
-tamtree = "tamtree_server.cli:main"
+tamtree = "tamtree_server.cli:run"
 
 [project.entry-points."tamtree.plugins"]
 server-credentials = "tamtree_server.credentials:register"

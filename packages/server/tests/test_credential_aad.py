@@ -2,20 +2,26 @@
 bound to its ``{workspace_id}:{credential_id}`` via GCM associated data, so it is
 non-transferable to another credential/tenant even under a shared DEK. Legacy
 ``0x01`` blobs written before SEC-B1 still open, and ``rotate_dek`` upgrades them
-to the ``0x02`` AAD-bound layout."""
+to the ``0x02`` AAD-bound layout.
+
+The property here is that the blob **does not open**; the exception type is
+`CredentialDecryptionError` rather than `cryptography`'s `InvalidTag` because a
+blob no live key opens is not separable from the outside — a credential whose
+DEK is gone looks identical — and answering that with a bare 500 is what this
+suite's sibling, `test_credential_undecryptable`, exists to prevent."""
 
 from __future__ import annotations
 
 import uuid
 
 import pytest
-from cryptography.exceptions import InvalidTag
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_sdk.ids import uuid7
 from tamtree_server.crypto import (
     _VERSION_AAD,
     _VERSION_LEGACY,
+    CredentialDecryptionError,
     EnvelopeCrypto,
     credential_aad,
 )
@@ -53,10 +59,10 @@ async def test_blob_is_non_transferable_across_credentials(app_engine: AsyncEngi
             == '{"api_key":"secret"}'
         )
         # The same DEK, a different credential id — the AAD binding rejects it.
-        with pytest.raises(InvalidTag):
+        with pytest.raises(CredentialDecryptionError):
             await crypto.decrypt(conn, workspace_id, blob, aad=credential_aad(workspace_id, cred_b))
         # Presenting a 0x02 blob with no aad (as if it were legacy) also fails.
-        with pytest.raises(InvalidTag):
+        with pytest.raises(CredentialDecryptionError):
             await crypto.decrypt(conn, workspace_id, blob)
 
 
@@ -117,7 +123,7 @@ async def test_rotate_dek_upgrades_legacy_rows_to_aad(app_engine: AsyncEngine) -
         # ...and it now opens only under its own row identity.
         own_aad = credential_aad(workspace_id, cred_id)
         assert await crypto.decrypt(conn, workspace_id, blob, aad=own_aad) == '{"api_key":"old"}'
-        with pytest.raises(InvalidTag):
+        with pytest.raises(CredentialDecryptionError):
             await crypto.decrypt(
                 conn, workspace_id, blob, aad=credential_aad(workspace_id, str(uuid7()))
             )

@@ -109,11 +109,16 @@ class McpServerOut(BaseModel):
     name: str
     url: str
     status: str
+    description: str = ""
     last_sync_at: datetime | None
     last_error: str | None
     tool_count: int = 0
     auth_type: str = "none"
     credential_id: str | None = None
+    # Derived from (credential_id, expects_auth) -- see `_auth_status`. Lets the
+    # studio tell a genuinely public server from one whose credential was
+    # deleted out from under it, which a NULL `credential_id` alone cannot.
+    auth_status: Literal["linked", "unlinked", "public"] = "public"
     # Present only right after registering an OAuth2 server: the studio redirects
     # the browser here to complete sign-in, then re-syncs.
     authorize_url: str | None = None
@@ -125,14 +130,45 @@ class McpServerPage(BaseModel):
     items: list[McpServerOut]
 
 
+class McpServerUsageAgent(BaseModel):
+    agent_id: str
+    name: str
+
+
+class McpServerUsagePage(BaseModel):
+    items: list[McpServerUsageAgent]
+
+
+class McpServerPatch(BaseModel):
+    # Both fields are optional and read via `model_fields_set` (the
+    # `AgentPatch.description` precedent), because omitted and explicit-null
+    # mean different things here: omitting `credential_id` leaves the link
+    # alone, while sending `null` deliberately unlinks it (this server is
+    # public now). Linking a credential must not force the caller to resend
+    # the hero lede, hence `description` losing its required status.
+    description: str | None = Field(default=None, max_length=500)
+    credential_id: str | None = None
+
+
 # One projection for every place that returns an McpServerOut. `auth_type` comes
 # from the linked credential's type ('none' when the server is public).
 _MCP_SERVER_SELECT = (
-    "SELECT s.id, s.name, s.url, s.status::text, s.last_sync_at, s.last_error,"
-    " s.created_at, s.updated_at, s.credential_id, c.type::text AS auth_type,"
+    "SELECT s.id, s.name, s.url, s.status::text, s.description, s.last_sync_at,"
+    " s.last_error, s.created_at, s.updated_at, s.credential_id, s.expects_auth,"
+    " c.type::text AS auth_type,"
     " (SELECT count(*) FROM tools t WHERE t.mcp_server_id = s.id) AS tool_count"
     " FROM mcp_servers s LEFT JOIN credentials c ON c.id = s.credential_id"
 )
+
+
+def _auth_status(row: Any) -> Literal["linked", "unlinked", "public"]:
+    """A NULL `credential_id` is ambiguous on its own -- `0070`'s `expects_auth`
+    is what separates "public" from "lost its credential" (that migration
+    carries the full rationale). `unlinked` is the one state worth warning
+    about: the server is silently making unauthenticated calls."""
+    if row["credential_id"]:
+        return "linked"
+    return "unlinked" if row["expects_auth"] else "public"
 
 
 def _mcp_server_out(row: Any, *, authorize_url: str | None = None) -> McpServerOut:
@@ -141,11 +177,13 @@ def _mcp_server_out(row: Any, *, authorize_url: str | None = None) -> McpServerO
         name=str(row["name"]),
         url=str(row["url"]),
         status=str(row["status"]),
+        description=str(row["description"] or ""),
         last_sync_at=row["last_sync_at"],
         last_error=row["last_error"],
         tool_count=int(row["tool_count"]),
         auth_type=str(row["auth_type"]) if row["auth_type"] else "none",
         credential_id=str(row["credential_id"]) if row["credential_id"] else None,
+        auth_status=_auth_status(row),
         authorize_url=authorize_url,
         created_at=row["created_at"],
         updated_at=row["updated_at"],
@@ -455,6 +493,228 @@ async def list_mcp_servers(ctx: WorkspaceDep, deps: DepsDep) -> McpServerPage:
     return McpServerPage(items=[_mcp_server_out(row) for row in rows])
 
 
+class McpServerRollupItem(BaseModel):
+    server_id: str
+    tool_count: int
+    needs_review_count: int
+    side_effecting_count: int
+    agents_using: int
+    # P0 spike (`handover.md`, 2026-08-01): GREEN — `run_events.payload->>
+    # 'target'` is the tool's id verbatim for every `act_type='tool'` event,
+    # so this join needs no new table.
+    calls: int
+    calls_by_day: list[int]  # `days` buckets, UTC, oldest -> newest, zero-filled
+    last_call_at: datetime | None
+
+
+class McpServerRollupTotals(BaseModel):
+    servers_total: int
+    servers_healthy: int
+    servers_attention: int  # error | pending_review | never synced | stale 30d+
+    tools_total: int  # MCP-sourced tools only
+    needs_review_total: int
+    calls: int
+
+
+class McpServerRollup(BaseModel):
+    window_days: int
+    totals: McpServerRollupTotals
+    items: list[McpServerRollupItem]
+
+
+_ROLLUP_SERVERS_TOTALS = (
+    "SELECT count(*) AS servers_total,"
+    " count(*) filter (where status = 'healthy') AS servers_healthy,"
+    " count(*) filter (where status != 'healthy' OR last_sync_at IS NULL"
+    "   OR last_sync_at < now() - interval '30 days') AS servers_attention"
+    " FROM mcp_servers WHERE workspace_id = :ws"
+)
+
+_ROLLUP_TOOLS_TOTALS = (
+    "SELECT count(*) AS tools_total,"
+    " count(*) filter (where review_status != 'approved') AS needs_review_total"
+    " FROM tools WHERE workspace_id = :ws AND mcp_server_id IS NOT NULL"
+)
+
+# One row per server (LEFT JOIN from the full `mcp_servers` set), zero by
+# default -- a server with no tools synced yet still gets a row.
+_ROLLUP_TOOL_COUNTS = (
+    "SELECT s.id AS server_id, COALESCE(tc.tool_count, 0) AS tool_count,"
+    " COALESCE(tc.needs_review_count, 0) AS needs_review_count,"
+    " COALESCE(tc.side_effecting_count, 0) AS side_effecting_count"
+    " FROM mcp_servers s"
+    " LEFT JOIN ("
+    "   SELECT mcp_server_id, count(*) AS tool_count,"
+    "   count(*) filter (where review_status != 'approved') AS needs_review_count,"
+    "   count(*) filter (where side_effecting) AS side_effecting_count"
+    "   FROM tools WHERE workspace_id = :ws AND mcp_server_id IS NOT NULL"
+    "   GROUP BY mcp_server_id"
+    " ) tc ON tc.mcp_server_id = s.id"
+    " WHERE s.workspace_id = :ws"
+)
+
+# D-AI26-style ACTIVE-graph scan, mirroring `agents_api.py`'s
+# `_REFERENCED_BY_FLOWS`: distinct agents whose *active* version attaches a
+# tool of this server.
+_ROLLUP_AGENTS_USING = (
+    "SELECT t.mcp_server_id AS server_id, count(DISTINCT a.id) AS agents_using"
+    " FROM agents a"
+    " JOIN agent_tools at ON at.agent_version_id = a.active_version_id"
+    " JOIN tools t ON t.id = at.tool_id"
+    " WHERE a.workspace_id = :ws AND t.mcp_server_id IS NOT NULL"
+    " GROUP BY t.mcp_server_id"
+)
+
+# `act.target` is the tool's id for every `act_type='tool'` event (P0 spike,
+# GREEN) -- but it is whatever string the model asked to call, so an
+# unrecognised/hallucinated call can land a non-uuid target (`nodes.py:
+# _call_tool` emits the `act` event before checking whether the name resolved
+# to a tool). The uuid-shaped filter drops those rows *before* the cast, so
+# one bad call can't 500 the whole rollup.
+_UUID_TARGET = (
+    "payload->>'target' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'"
+)
+_ACTS_CTE = (
+    "acts AS ("
+    "  SELECT (payload->>'target')::uuid AS tool_id, created_at"
+    "  FROM run_events"
+    "  WHERE workspace_id = :ws AND event = 'act' AND payload->>'act_type' = 'tool'"
+    f"    AND {_UUID_TARGET}"
+    "    AND created_at >= now() - make_interval(days => :days)"
+    ")"
+)
+
+_ROLLUP_CALLS_TOTALS = (
+    f"WITH {_ACTS_CTE}"
+    " SELECT t.mcp_server_id AS server_id, count(*) AS calls, max(a.created_at) AS last_call_at"
+    " FROM acts a JOIN tools t ON t.id = a.tool_id"
+    " WHERE t.mcp_server_id IS NOT NULL"
+    " GROUP BY t.mcp_server_id"
+)
+
+# Every server x every day in the window, zero-filled -- a shorter array
+# would silently shift the client's sparkline (mirrors `_ROLLUP_RUNS_BY_DAY`).
+_ROLLUP_CALLS_BY_DAY = (
+    f"WITH {_ACTS_CTE},"
+    " server_acts AS ("
+    "   SELECT t.mcp_server_id, (a.created_at AT TIME ZONE 'UTC')::date AS day, count(*) AS calls"
+    "   FROM acts a JOIN tools t ON t.id = a.tool_id"
+    "   WHERE t.mcp_server_id IS NOT NULL"
+    "   GROUP BY t.mcp_server_id, day"
+    " ), day_series AS ("
+    "   SELECT generate_series("
+    "     (now() AT TIME ZONE 'UTC')::date - (:days - 1),"
+    "     (now() AT TIME ZONE 'UTC')::date,"
+    "     interval '1 day'"
+    "   )::date AS day"
+    " )"
+    " SELECT s.id AS server_id, d.day, COALESCE(sa.calls, 0) AS calls"
+    " FROM mcp_servers s"
+    " CROSS JOIN day_series d"
+    " LEFT JOIN server_acts sa ON sa.mcp_server_id = s.id AND sa.day = d.day"
+    " WHERE s.workspace_id = :ws"
+    " ORDER BY s.id, d.day"
+)
+
+
+# Registered ahead of `/{server_id}` below -- Starlette matches routes in
+# registration order, and `/{server_id}` would otherwise swallow `/rollup` as
+# server_id="rollup" (same trap `agents_api.py:get_agents_rollup` documents).
+@tools_router.get("/mcp-servers/rollup")
+async def get_mcp_servers_rollup(
+    ctx: WorkspaceDep, deps: DepsDep, days: int = Query(7, ge=1, le=90)
+) -> McpServerRollup:
+    params = {"ws": ctx.workspace_id, "days": days}
+    async with _tx(deps, ctx.workspace_id) as conn:
+        servers_totals = (await conn.execute(text(_ROLLUP_SERVERS_TOTALS), params)).one()
+        tools_totals = (await conn.execute(text(_ROLLUP_TOOLS_TOTALS), params)).one()
+        tool_count_rows = (await conn.execute(text(_ROLLUP_TOOL_COUNTS), params)).all()
+        agents_using_rows = (await conn.execute(text(_ROLLUP_AGENTS_USING), params)).all()
+        calls_rows = (await conn.execute(text(_ROLLUP_CALLS_TOTALS), params)).all()
+        day_rows = (await conn.execute(text(_ROLLUP_CALLS_BY_DAY), params)).all()
+
+    agents_using_by_id = {str(row.server_id): int(row.agents_using) for row in agents_using_rows}
+    calls_by_id = {str(row.server_id): (int(row.calls), row.last_call_at) for row in calls_rows}
+    calls_by_day: dict[str, list[int]] = {}
+    for row in day_rows:
+        calls_by_day.setdefault(str(row.server_id), []).append(int(row.calls))
+
+    items = [
+        McpServerRollupItem(
+            server_id=str(row.server_id),
+            tool_count=int(row.tool_count),
+            needs_review_count=int(row.needs_review_count),
+            side_effecting_count=int(row.side_effecting_count),
+            agents_using=agents_using_by_id.get(str(row.server_id), 0),
+            calls=calls_by_id.get(str(row.server_id), (0, None))[0],
+            calls_by_day=calls_by_day.get(str(row.server_id), [0] * days),
+            last_call_at=calls_by_id.get(str(row.server_id), (0, None))[1],
+        )
+        for row in tool_count_rows
+    ]
+    return McpServerRollup(
+        window_days=days,
+        totals=McpServerRollupTotals(
+            servers_total=int(servers_totals.servers_total),
+            servers_healthy=int(servers_totals.servers_healthy),
+            servers_attention=int(servers_totals.servers_attention),
+            tools_total=int(tools_totals.tools_total),
+            needs_review_total=int(tools_totals.needs_review_total),
+            calls=sum(item.calls for item in items),
+        ),
+        items=items,
+    )
+
+
+@tools_router.get("/mcp-servers/{server_id}")
+async def get_mcp_server(server_id: str, ctx: WorkspaceDep, deps: DepsDep) -> McpServerOut:
+    _check_uuid(server_id, "server_id")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = (
+            (
+                await conn.execute(
+                    text(_MCP_SERVER_SELECT + " WHERE s.id = :id AND s.workspace_id = :ws"),
+                    {"id": server_id, "ws": ctx.workspace_id},
+                )
+            )
+            .mappings()
+            .first()
+        )
+    if row is None:
+        raise ApiError(404, "not_found", "MCP server not found")
+    return _mcp_server_out(row)
+
+
+# Distinct agents whose *active* version attaches a tool of this server —
+# same active-graph rule as `agents_api.py:get_agent_usage` (drafts don't
+# count as live usage). The detail-page rail's "Used by" list; the rollup's
+# `agents_using` is the count-only sibling of this same join.
+_SERVER_USAGE_SELECT = (
+    "SELECT DISTINCT a.id AS agent_id, a.name"
+    " FROM agents a"
+    " JOIN agent_tools at ON at.agent_version_id = a.active_version_id"
+    " JOIN tools t ON t.id = at.tool_id"
+    " WHERE a.workspace_id = :ws AND t.mcp_server_id = :server_id"
+    " ORDER BY a.name"
+)
+
+
+@tools_router.get("/mcp-servers/{server_id}/usage")
+async def get_mcp_server_usage(
+    server_id: str, ctx: WorkspaceDep, deps: DepsDep
+) -> McpServerUsagePage:
+    _check_uuid(server_id, "server_id")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        rows = (
+            await conn.execute(
+                text(_SERVER_USAGE_SELECT), {"ws": ctx.workspace_id, "server_id": server_id}
+            )
+        ).all()
+    return McpServerUsagePage(
+        items=[McpServerUsageAgent(agent_id=str(row.agent_id), name=str(row.name)) for row in rows]
+    )
+
+
 @tools_router.post("/mcp-servers", status_code=201)
 async def create_mcp_server(
     body: McpServerCreate, ctx: WorkspaceDep, deps: DepsDep
@@ -498,8 +758,9 @@ async def create_mcp_server(
 
         await conn.execute(
             text(
-                "INSERT INTO mcp_servers (id, workspace_id, name, url, credential_id)"
-                " VALUES (:id, :workspace_id, :name, :url, :credential_id)"
+                "INSERT INTO mcp_servers"
+                " (id, workspace_id, name, url, credential_id, expects_auth)"
+                " VALUES (:id, :workspace_id, :name, :url, :credential_id, :expects_auth)"
             ),
             {
                 "id": server_id,
@@ -507,6 +768,9 @@ async def create_mcp_server(
                 "name": body.name.strip(),
                 "url": url,
                 "credential_id": credential_id,
+                # Recorded at birth so that if this credential is later deleted
+                # the server reports `unlinked`, not `public` (migration 0070).
+                "expects_auth": body.auth_type != "none",
             },
         )
         if not defer_sync:
@@ -636,3 +900,79 @@ async def delete_mcp_server(server_id: str, ctx: WorkspaceDep, deps: DepsDep) ->
         )
         if result.rowcount == 0:
             raise ApiError(404, "not_found", "MCP server not found")
+
+
+@tools_router.patch("/mcp-servers/{server_id}")
+async def update_mcp_server(
+    server_id: str, body: McpServerPatch, ctx: WorkspaceDep, deps: DepsDep
+) -> McpServerOut:
+    """The detail page's inline-editable description, and the credential link.
+    Admin only, same footing as every other MCP-server mutation (SEC-F4).
+
+    Relinking exists because `0016`'s `ON DELETE SET NULL` means deleting a
+    credential silently unlinks every server using it, and until now *nothing*
+    could put the link back -- the only recovery was disconnect + reconnect,
+    which discards the server's synced tools and their approval state.
+
+    Both fields are keyed on `model_fields_set` so an omitted key leaves its
+    column alone; see `McpServerPatch`."""
+    _check_uuid(server_id, "server_id")
+    _require_role(ctx, _ADMIN_ROLES)
+    fields = body.model_fields_set
+    assignments = ["updated_at = now()"]
+    params: dict[str, Any] = {"id": server_id, "workspace_id": ctx.workspace_id}
+
+    if "description" in fields:
+        assignments.append("description = :description")
+        # `null` is not a way to clear this column -- `0069` made it NOT NULL
+        # DEFAULT '' precisely so the frontend has one falsy check, not two.
+        params["description"] = body.description or ""
+
+    if "credential_id" in fields:
+        if body.credential_id is not None:
+            _check_uuid(body.credential_id, "credential_id")
+        assignments.append("credential_id = :credential_id")
+        params["credential_id"] = body.credential_id
+        # Linking says "this server has auth"; an explicit unlink says "this
+        # server is public now". A credential *deleted* out from under the
+        # server takes neither branch, so `expects_auth` stays true and the
+        # server reads `unlinked` rather than silently claiming to be public.
+        assignments.append("expects_auth = :expects_auth")
+        params["expects_auth"] = body.credential_id is not None
+
+    async with _tx(deps, ctx.workspace_id) as conn:
+        if body.credential_id is not None and "credential_id" in fields:
+            # Scoped to the workspace: a credential from another tenant must
+            # 404 rather than link (RLS would hide the row from the read side
+            # anyway, leaving a link that resolves to no auth headers at all).
+            owned = (
+                await conn.execute(
+                    text(
+                        "SELECT 1 FROM credentials WHERE id = :id AND workspace_id = :workspace_id"
+                    ),
+                    {"id": body.credential_id, "workspace_id": ctx.workspace_id},
+                )
+            ).first()
+            if owned is None:
+                raise ApiError(404, "not_found", "credential not found")
+
+        result = await conn.execute(
+            text(
+                f"UPDATE mcp_servers SET {', '.join(assignments)}"
+                " WHERE id = :id AND workspace_id = :workspace_id"
+            ),
+            params,
+        )
+        if result.rowcount == 0:
+            raise ApiError(404, "not_found", "MCP server not found")
+        row = (
+            (
+                await conn.execute(
+                    text(_MCP_SERVER_SELECT + " WHERE s.id = :id"),
+                    {"id": server_id},
+                )
+            )
+            .mappings()
+            .one()
+        )
+    return _mcp_server_out(row)

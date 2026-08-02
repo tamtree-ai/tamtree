@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { ToastProvider } from '../components/ui/toast';
 import type { Credential, CredentialTypeSpec } from '../lib/credentials';
 import { CredentialsPage } from './CredentialsPage';
 
@@ -76,13 +77,15 @@ function stubApi(items: Credential[]) {
   return fetchMock;
 }
 
-function mount() {
+function mount(initialEntries: string[] = ['/credentials']) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/credentials']}>
-        <CredentialsPage />
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={initialEntries}>
+          <CredentialsPage />
+        </MemoryRouter>
+      </ToastProvider>
     </QueryClientProvider>,
   );
 }
@@ -159,6 +162,62 @@ describe('CredentialsPage', () => {
     mount();
     fireEvent.click(screen.getByRole('button', { name: 'Add credential' }));
     expect(await screen.findByText('Secret token')).toBeInTheDocument();
+  });
+
+  it('surfaces a 409 delete conflict with the dependent servers, and force-deletes on confirm', async () => {
+    const conflictMessage =
+      '2 MCP servers use this credential (Fal.AI, Other) and would lose access. Rotate the key instead, or delete with force=true.';
+    const json = (body: unknown, status = 200) =>
+      Promise.resolve(
+        new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }),
+      );
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/types')) return json({ items: types });
+      if (init?.method === 'DELETE') {
+        if (url.includes('force=true')) return Promise.resolve(new Response(null, { status: 204 }));
+        return json({ error: { code: 'conflict', message: conflictMessage } }, 409);
+      }
+      return json({ items: [credential({})] });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
+
+    expect(await screen.findByText(conflictMessage)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete anyway' }));
+
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some((call: unknown[]) => String(call[0]).includes('force=true'))).toBe(
+        true,
+      ),
+    );
+  });
+
+  it('rotates a key in place via the Rotate key drawer', async () => {
+    const fetchMock = stubApi([credential({})]);
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Rotate key' }));
+    fireEvent.change(await screen.findByLabelText('API key'), { target: { value: 'sk-new' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save new key' }));
+
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some((call: unknown[]) => {
+          const init = call[1] as RequestInit | undefined;
+          return String(call[0]).endsWith(credential({}).id) && init?.method === 'PUT';
+        }),
+      ).toBe(true),
+    );
+  });
+
+  it('scrolls to and highlights the credential named by ?id=', async () => {
+    const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {});
+    stubApi([credential({ id: 'cred-target' }), credential({ id: 'cred-other', name: 'Other' })]);
+    mount(['/credentials?id=cred-target']);
+    await screen.findByText('Stripe');
+    await waitFor(() => expect(scrollSpy).toHaveBeenCalled());
+    scrollSpy.mockRestore();
   });
 
   it('surfaces a create failure in the form', async () => {

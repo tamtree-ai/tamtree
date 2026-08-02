@@ -7,6 +7,7 @@ prompt says what the agent needs to be safe (catalog only, no credentials, no
 JavaScript).
 """
 
+import re
 from typing import Any, cast
 
 from langchain_core.messages import AIMessage
@@ -881,9 +882,24 @@ def test_the_prompt_states_the_rules_that_keep_the_composer_safe() -> None:
     prompt = _prompt()
 
     assert "Never fill in credentials" in prompt
-    assert "{{ $json.field }}" in prompt
+    assert "{{ $json['field'] }}" in prompt
     assert "Write Python unless the user asks for JavaScript" in prompt
     assert "You do not run, save or publish anything" in prompt
+
+
+def test_no_expression_example_teaches_the_dotted_form() -> None:
+    """`$json`/`$vars` are subscript-only — the engine's wrappers refuse
+    attribute access, so `{{ $json.field }}` raises at run time. The model
+    copies these examples verbatim, so one dotted example authors broken flows
+    on every canvas it touches. Pinned here so a future prompt edit cannot
+    reintroduce it (including in the code guide, injected only on a code turn).
+    """
+    dotted = re.compile(r"\$(json|vars)\.[A-Za-z_]")
+
+    for prompt in (_prompt(), _prompt(user_message="add a code step")):
+        assert dotted.search(prompt) is None
+
+    assert CODE_NODE_GUIDE in _prompt(user_message="add a code step")
 
 
 # -- the code-node guide (§20.3 phase 4 §1) ----------------------------------

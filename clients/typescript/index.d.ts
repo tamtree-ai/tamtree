@@ -325,6 +325,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/runs/{run_id}/human": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Run Decision
+         * @description Answer a pipeline run parked on an approval gate.
+         *
+         *     The crew path for this is `POST /v1/conversations/{id}/message` — a
+         *     pipeline has no conversation to hang a reply off, so the decision is
+         *     addressed to the run itself. Everything below it is the same mechanism:
+         *     the same `human_input` signal, the same `HumanMessage` payload, so the
+         *     cross-run approval inbox (§16, post-v1) has one thing to build on.
+         *
+         *     409, never a silent no-op, when the run is not parked: an approval that
+         *     arrives after someone else answered, or after the gate timed out, must
+         *     tell the caller so rather than accepting a decision that changed nothing.
+         *     Two reviewers racing is the expected case, not an edge case.
+         */
+        post: operations["post_run_decision_v1_runs__run_id__human_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/runs/{run_id}/replay": {
         parameters: {
             query?: never;
@@ -1275,6 +1306,43 @@ export interface components {
             /** Set Hash */
             set_hash: string | null;
         };
+        /** ComposerChatTurn */
+        ComposerChatTurn: {
+            /** Content */
+            content: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "user" | "assistant";
+        };
+        /**
+         * ComposerMessageIn
+         * @description One composer message plus the editor state it was sent against.
+         *
+         *     `definition` is the client's *draft* as it stands, parsed but deliberately
+         *     not `validate_flow`'d: a draft mid-edit legitimately carries advisory gaps
+         *     (an unconnected credential, a param the user has not filled in yet), and
+         *     refusing to compose against one would make the panel useless exactly when
+         *     it is most wanted. The structural rules are enforced per edit by
+         *     `ComposerDraft` on the worker instead.
+         */
+        ComposerMessageIn: {
+            /** Content */
+            content: string;
+            definition: components["schemas"]["FlowDefinition"];
+            /** Messages */
+            messages?: components["schemas"]["ComposerChatTurn"][];
+            /** Model Profile Id */
+            model_profile_id?: string | null;
+            /** Selected Node Id */
+            selected_node_id?: string | null;
+        };
+        /** ComposerTurnAccepted */
+        ComposerTurnAccepted: {
+            /** Turn Id */
+            turn_id: string;
+        };
         /** Connection */
         Connection: {
             /** From Node */
@@ -1555,6 +1623,7 @@ export interface components {
         DocumentCreate: {
             /** Content Base64 */
             content_base64?: string | null;
+            field_map?: components["schemas"]["FieldMapIn"] | null;
             /**
              * Filename
              * @default
@@ -1570,8 +1639,15 @@ export interface components {
              * @enum {string}
              */
             source_kind: "upload" | "url";
+            /** Tags */
+            tags?: string[];
             /** Text */
             text?: string | null;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
             /** Url */
             url?: string | null;
         };
@@ -1594,8 +1670,14 @@ export interface components {
             mime_type: string;
             /** Source Kind */
             source_kind: string;
+            /** Source Version */
+            source_version: number | null;
             /** Status */
             status: string;
+            /** Tags */
+            tags: string[];
+            /** Title */
+            title: string;
             /**
              * Updated At
              * Format: date-time
@@ -1608,6 +1690,27 @@ export interface components {
         DocumentPage: {
             /** Items */
             items: components["schemas"]["DocumentOut"][];
+        };
+        /**
+         * DocumentPatch
+         * @description Editable document fields (P3.3). Omitted fields are left unchanged;
+         *     an empty `title` is a real value meaning "go back to the extracted
+         *     one on the next ingest", so it is not treated as an omission.
+         */
+        DocumentPatch: {
+            /** Tags */
+            tags?: string[] | null;
+            /** Title */
+            title?: string | null;
+        };
+        /** DocumentPreview */
+        DocumentPreview: {
+            /** Fields */
+            fields: components["schemas"]["FieldPreview"][];
+            /** Format */
+            format: string;
+            /** Record Count Estimate */
+            record_count_estimate: number;
         };
         /** EgressPolicyBody */
         EgressPolicyBody: {
@@ -1970,6 +2073,30 @@ export interface components {
             /** Items */
             items: components["schemas"]["FeedbackListOut"][];
         };
+        /**
+         * FieldMapIn
+         * @description Which record fields to search on, and which to keep as filters (P4.1).
+         *
+         *     Both lists are the user's own picks from the preview endpoint's field list,
+         *     so nothing is validated against a schema here — the file is the schema, and
+         *     a key that has since disappeared from it simply contributes nothing to the
+         *     records that lack it.
+         */
+        FieldMapIn: {
+            /** Embed */
+            embed?: string[];
+            /** Metadata */
+            metadata?: string[];
+        };
+        /** FieldPreview */
+        FieldPreview: {
+            /** Name */
+            name: string;
+            /** Sample Values */
+            sample_values: string[];
+            /** Type Guess */
+            type_guess: string;
+        };
         /** FlowCreate */
         FlowCreate: {
             definition: components["schemas"]["FlowDefinition"];
@@ -2000,6 +2127,8 @@ export interface components {
                 [key: string]: components["schemas"]["Item"][];
             };
             settings?: components["schemas"]["FlowSettings"];
+            /** Variables */
+            variables?: components["schemas"]["VariableSpec"][];
         };
         /**
          * FlowOrganizationPut
@@ -2853,6 +2982,11 @@ export interface components {
              */
             chunk_overlap_pct: number;
             /**
+             * Chunk Strategy
+             * @default auto
+             */
+            chunk_strategy: string;
+            /**
              * Chunk Target Tokens
              * @default 800
              */
@@ -2863,16 +2997,30 @@ export interface components {
              */
             description: string;
             /**
+             * Distance Metric
+             * @default cosine
+             */
+            distance_metric: string;
+            /**
              * Embed Profile
              * @default
              */
             embed_profile: string;
             /** Name */
             name: string;
+            /**
+             * Rerank Profile
+             * @default
+             */
+            rerank_profile: string;
+            /** Rerank Top N */
+            rerank_top_n?: number | null;
             /** Retriever Filters */
             retriever_filters?: {
                 [key: string]: string | number | boolean;
             };
+            /** Retriever Hybrid Alpha */
+            retriever_hybrid_alpha?: number | null;
             /** Retriever Min Score */
             retriever_min_score?: number | null;
             /**
@@ -2880,6 +3028,11 @@ export interface components {
              * @default hybrid
              */
             retriever_mode: string;
+            /**
+             * Retriever Neighbor Radius
+             * @default 0
+             */
+            retriever_neighbor_radius: number;
             /**
              * Retriever Top K
              * @default 5
@@ -2897,6 +3050,8 @@ export interface components {
             chunk_count: number;
             /** Chunk Overlap Pct */
             chunk_overlap_pct: number;
+            /** Chunk Strategy */
+            chunk_strategy: string;
             /** Chunk Target Tokens */
             chunk_target_tokens: number;
             /**
@@ -2906,24 +3061,36 @@ export interface components {
             created_at: string;
             /** Description */
             description: string;
+            /** Distance Metric */
+            distance_metric: string;
             /** Document Count */
             document_count: number;
             /** Embed Dim */
             embed_dim: number;
+            /** Embed Model */
+            embed_model: string;
             /** Embed Profile */
             embed_profile: string;
             /** Id */
             id: string;
             /** Name */
             name: string;
+            /** Rerank Profile */
+            rerank_profile: string;
+            /** Rerank Top N */
+            rerank_top_n: number | null;
             /** Retriever Filters */
             retriever_filters: {
                 [key: string]: unknown;
             };
+            /** Retriever Hybrid Alpha */
+            retriever_hybrid_alpha: number | null;
             /** Retriever Min Score */
             retriever_min_score: number | null;
             /** Retriever Mode */
             retriever_mode: string;
+            /** Retriever Neighbor Radius */
+            retriever_neighbor_radius: number;
             /** Retriever Top K */
             retriever_top_k: number;
             /**
@@ -2939,26 +3106,70 @@ export interface components {
             /** Items */
             items: components["schemas"]["KbOut"][];
         };
+        /** KbSearchRequest */
+        KbSearchRequest: {
+            /** Alpha */
+            alpha?: number | null;
+            /**
+             * Explain
+             * @default false
+             */
+            explain: boolean;
+            /** Filters */
+            filters?: {
+                [key: string]: string | number | boolean;
+            } | null;
+            /** K */
+            k?: number | null;
+            /** Mode */
+            mode?: string | null;
+            /** Neighbor Radius */
+            neighbor_radius?: number | null;
+            /** Query */
+            query: string;
+            /** Rerank */
+            rerank?: boolean | null;
+            /** Threshold */
+            threshold?: number | null;
+        };
+        /** KbSearchResponse */
+        KbSearchResponse: {
+            /** Chunks */
+            chunks: components["schemas"]["SearchChunkOut"][];
+            used: components["schemas"]["UsedConfigOut"];
+        };
         /** KbUpdate */
         KbUpdate: {
             /** Chunk Overlap Pct */
             chunk_overlap_pct?: number | null;
+            /** Chunk Strategy */
+            chunk_strategy?: string | null;
             /** Chunk Target Tokens */
             chunk_target_tokens?: number | null;
             /** Description */
             description?: string | null;
+            /** Distance Metric */
+            distance_metric?: string | null;
             /** Embed Profile */
             embed_profile?: string | null;
             /** Name */
             name?: string | null;
+            /** Rerank Profile */
+            rerank_profile?: string | null;
+            /** Rerank Top N */
+            rerank_top_n?: number | null;
             /** Retriever Filters */
             retriever_filters?: {
                 [key: string]: string | number | boolean;
             } | null;
+            /** Retriever Hybrid Alpha */
+            retriever_hybrid_alpha?: number | null;
             /** Retriever Min Score */
             retriever_min_score?: number | null;
             /** Retriever Mode */
             retriever_mode?: string | null;
+            /** Retriever Neighbor Radius */
+            retriever_neighbor_radius?: number | null;
             /** Retriever Top K */
             retriever_top_k?: number | null;
             /** Vector Store */
@@ -3091,6 +3302,12 @@ export interface components {
         /** McpServerOut */
         McpServerOut: {
             /**
+             * Auth Status
+             * @default public
+             * @enum {string}
+             */
+            auth_status: "linked" | "unlinked" | "public";
+            /**
              * Auth Type
              * @default none
              */
@@ -3104,6 +3321,11 @@ export interface components {
             created_at: string;
             /** Credential Id */
             credential_id?: string | null;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
             /** Id */
             id: string;
             /** Last Error */
@@ -3131,6 +3353,67 @@ export interface components {
         McpServerPage: {
             /** Items */
             items: components["schemas"]["McpServerOut"][];
+        };
+        /** McpServerPatch */
+        McpServerPatch: {
+            /** Credential Id */
+            credential_id?: string | null;
+            /** Description */
+            description?: string | null;
+        };
+        /** McpServerRollup */
+        McpServerRollup: {
+            /** Items */
+            items: components["schemas"]["McpServerRollupItem"][];
+            totals: components["schemas"]["McpServerRollupTotals"];
+            /** Window Days */
+            window_days: number;
+        };
+        /** McpServerRollupItem */
+        McpServerRollupItem: {
+            /** Agents Using */
+            agents_using: number;
+            /** Calls */
+            calls: number;
+            /** Calls By Day */
+            calls_by_day: number[];
+            /** Last Call At */
+            last_call_at: string | null;
+            /** Needs Review Count */
+            needs_review_count: number;
+            /** Server Id */
+            server_id: string;
+            /** Side Effecting Count */
+            side_effecting_count: number;
+            /** Tool Count */
+            tool_count: number;
+        };
+        /** McpServerRollupTotals */
+        McpServerRollupTotals: {
+            /** Calls */
+            calls: number;
+            /** Needs Review Total */
+            needs_review_total: number;
+            /** Servers Attention */
+            servers_attention: number;
+            /** Servers Healthy */
+            servers_healthy: number;
+            /** Servers Total */
+            servers_total: number;
+            /** Tools Total */
+            tools_total: number;
+        };
+        /** McpServerUsageAgent */
+        McpServerUsageAgent: {
+            /** Agent Id */
+            agent_id: string;
+            /** Name */
+            name: string;
+        };
+        /** McpServerUsagePage */
+        McpServerUsagePage: {
+            /** Items */
+            items: components["schemas"]["McpServerUsageAgent"][];
         };
         /** MeCapabilities */
         MeCapabilities: {
@@ -3263,6 +3546,18 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /** MetadataKeyOut */
+        MetadataKeyOut: {
+            /** Name */
+            name: string;
+            /** Sample Values */
+            sample_values: string[];
+        };
+        /** MetadataKeysOut */
+        MetadataKeysOut: {
+            /** Keys */
+            keys: components["schemas"]["MetadataKeyOut"][];
+        };
         /** ModelPricingOut */
         ModelPricingOut: {
             /** Id */
@@ -3306,6 +3601,11 @@ export interface components {
              * @default false
              */
             is_default: boolean;
+            /**
+             * Modality
+             * @default chat
+             */
+            modality: string;
             /** Model */
             model: string;
             /** Name */
@@ -3333,6 +3633,8 @@ export interface components {
             id: string;
             /** Is Default */
             is_default: boolean;
+            /** Modality */
+            modality: string;
             /** Model */
             model: string;
             /** Name */
@@ -3371,6 +3673,8 @@ export interface components {
             } | null;
             /** Is Default */
             is_default?: boolean | null;
+            /** Modality */
+            modality?: string | null;
             /** Model */
             model?: string | null;
             /** Name */
@@ -3625,7 +3929,7 @@ export interface components {
              * Type
              * @enum {string}
              */
-            type: "string" | "number" | "boolean" | "options" | "multi_options" | "json" | "code" | "credential" | "agent_reference" | "notice" | "collection";
+            type: "string" | "number" | "boolean" | "options" | "multi_options" | "json" | "code" | "credential" | "agent_reference" | "crew_reference" | "notice" | "collection";
         };
         /** ParamOption */
         ParamOption: {
@@ -4127,6 +4431,27 @@ export interface components {
             /** Profile Names */
             profile_names: string[];
         };
+        /**
+         * RunDecisionIn
+         * @description One answer to a run parked on a §6.8 approval gate. `node_id` names the
+         *     gate being answered — carried so a client that raced a resume is answering
+         *     something it can still identify, and so the audit row says *what* was
+         *     approved rather than only that something was.
+         */
+        RunDecisionIn: {
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "approve" | "reject";
+            /**
+             * Message
+             * @default
+             */
+            message: string;
+            /** Node Id */
+            node_id: string;
+        };
         /** RunDetail */
         RunDetail: {
             run: components["schemas"]["RunOut"];
@@ -4228,6 +4553,34 @@ export interface components {
             detail: string;
             /** Rule */
             rule: string;
+        };
+        /** SearchChunkOut */
+        SearchChunkOut: {
+            /** Dense Rank */
+            dense_rank: number | null;
+            /** Document Id */
+            document_id: string;
+            /** Document Title */
+            document_title: string;
+            /** Id */
+            id: string;
+            /**
+             * Is Context
+             * @default false
+             */
+            is_context: boolean;
+            /** Keyword Rank */
+            keyword_rank: number | null;
+            /** Metadata */
+            metadata: {
+                [key: string]: unknown;
+            };
+            /** Ord */
+            ord: number;
+            /** Score */
+            score: number;
+            /** Text */
+            text: string;
         };
         /**
          * SecuritySummary
@@ -4643,15 +4996,6 @@ export interface components {
             /** Name */
             name: string;
         };
-        /** TestConnectionResult */
-        TestConnectionResult: {
-            /** Latency Ms */
-            latency_ms: number;
-            /** Message */
-            message: string;
-            /** Ok */
-            ok: boolean;
-        };
         /**
          * TestConnectorResult
          * @description `not_loaded` is not a failure: config reaches each process within a
@@ -4738,6 +5082,10 @@ export interface components {
              * @default false
              */
             allow_autonomous: boolean;
+            /** Config */
+            config?: {
+                [key: string]: unknown;
+            };
             /** Endpoint */
             endpoint?: string | null;
             /** Entrypoint */
@@ -4957,6 +5305,31 @@ export interface components {
             /** Tokens Out */
             tokens_out: number;
         };
+        /** UsedConfigOut */
+        UsedConfigOut: {
+            /** Alpha */
+            alpha: number | null;
+            /** Distance Metric */
+            distance_metric: string;
+            /** Embed Profile */
+            embed_profile: string;
+            /** K */
+            k: number;
+            /** Mode */
+            mode: string;
+            /**
+             * Neighbor Radius
+             * @default 0
+             */
+            neighbor_radius: number;
+            /**
+             * Reranked
+             * @default false
+             */
+            reranked: boolean;
+            /** Vector Store */
+            vector_store: string;
+        };
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -4969,6 +5342,31 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /**
+         * VariableSpec
+         * @description One run-scoped variable a flow declares (§6.7 `$vars`).
+         *
+         *     Declared here rather than sprung into being by whoever writes first, so a
+         *     typo fails in the editor instead of resolving to `None` at 3am, and so the
+         *     editor can offer the names before any of them has ever been written.
+         *
+         *     The type vocabulary is `ParamType`'s, deliberately — a flow author already
+         *     knows those four words from every node's config, and `json` is the escape
+         *     hatch for a list or an object.
+         */
+        VariableSpec: {
+            /** Default */
+            default?: unknown;
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "string" | "number" | "boolean" | "json";
         };
         /** VectorStoreOut */
         VectorStoreOut: {
@@ -5153,6 +5551,26 @@ export interface components {
             max_concurrent_runs?: number | null;
             /** Name */
             name?: string | null;
+        };
+        /** TestConnectionResult */
+        tamtree_ai__models__TestConnectionResult: {
+            /** Dim */
+            dim?: number | null;
+            /** Latency Ms */
+            latency_ms: number;
+            /** Message */
+            message: string;
+            /** Ok */
+            ok: boolean;
+        };
+        /** TestConnectionResult */
+        tamtree_server__credentials_api__TestConnectionResult: {
+            /** Latency Ms */
+            latency_ms: number;
+            /** Message */
+            message: string;
+            /** Ok */
+            ok: boolean;
         };
     };
     responses: never;
@@ -5707,6 +6125,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FeedbackOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_run_decision_v1_runs__run_id__human_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunDecisionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageAccepted"];
                 };
             };
             /** @description Validation Error */

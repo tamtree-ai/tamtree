@@ -406,7 +406,9 @@ All activities are `async def`, live in `packages/engine/tamtree_engine/activiti
 ### 6.7 Expression language (normative spec)
 
 - **Syntax:** `{{ expr }}` inside any string parameter. If the entire parameter is a single expression, the result keeps its native type (list/dict/number/bool); otherwise results are stringified and interpolated.
-- **Variables:** `$json` (current item's json), `$binary` (current item's binary refs), `$item` (0-based index), `$node("Name")` → object with `.json` (first output item of that node) and `.items` (all), `$now` (timezone-aware UTC datetime), `$today` (date), `$env("KEY")` (only keys allowlisted via `TAMTREE_EXPR_ENV_ALLOWLIST`), `$workflow` (`.id`, `.name`), `$execution` (`.id`), `$params` (this node's already-resolved params).
+- **Variables:** `$json` (current item's json), `$binary` (current item's binary refs), `$item` (0-based index), `$node("Name")` → object with `.json` (first output item of that node) and `.items` (all), `$now` (timezone-aware UTC datetime), `$today` (date), `$env("KEY")` (only keys allowlisted via `TAMTREE_EXPR_ENV_ALLOWLIST`), `$workflow` (`.id`, `.name`), `$execution` (`.id`), `$params` (this node's already-resolved params), `$vars` (the run's workflow variables — declared on `FlowDefinition.variables`, seeded from their defaults at run start, updated by `Set Variable`).
+- **`$vars` access is subscript**, like every other mapping in this language: `{{ $vars["draft_ready"] }}`, never `{{ $vars.draft_ready }}` (attribute access on a wrapped mapping reaches only its whitelisted methods, so the dotted form raises).
+- **`$vars` scope and lifetime (normative):** one pipeline run. The snapshot an activity resolves against is fixed when that activity is **dispatched**, so a retried attempt sees exactly what the first attempt saw and `{{ $vars['n'] + 1 }}` is idempotent. A write becomes visible to the **next** node — never to the node that wrote it, nor to any node already run. A step that fails writes nothing. Children (`Run Sub-workflow`, `Crew`, and every pass of a `Loop` body) get their **own** scope from their own declarations, and neither inherit nor write back — which is why a loop's stop signal must travel on the loop-carried item, not in a variable. `$vars` is read-only in expressions by construction: the allowlist has no assignment form.
 - **Allowed AST nodes:** constants, names (whitelist above), attribute access **on wrapper objects only**, subscripts, unary/binary arithmetic (`+ - * / // % **`), comparisons, boolean ops, conditional expressions (`a if c else b`), calls to whitelisted functions/methods.
 - **Whitelisted functions:** `len min max sum abs round sorted str int float bool list dict`. **Whitelisted methods:** str: `upper lower strip split join replace startswith endswith title`; dict: `get keys values items`; list: `index count`.
 - **Forbidden (must raise `ExpressionError`):** any dunder access, `import`, lambdas, comprehensions, assignment/walrus, f-strings inside expressions, attribute access reaching Python internals, names outside the whitelist. Implementation: parse with `ast.parse(mode="eval")`, walk and reject unknown node types **by allowlist** (never blocklist), evaluate over wrapper objects that expose only safe views.
@@ -1685,9 +1687,9 @@ spec:
     - {id: trigger,  type: tamtree-nodes.webhook, type_version: 1,
        params: {path: whk_gh}, position: [0, 0]}
     - {id: filter,   type: tamtree-nodes.if, type_version: 1,
-       params: {condition: "{{ $json.action == 'opened' }}"}, position: [220, 0]}
+       params: {condition: "{{ $json['action'] == 'opened' }}"}, position: [220, 0]}
     - {id: notify,   type: tamtree-nodes.slack, type_version: 1,
-       params: {channel: "#alerts", text: "New issue: {{ $json.issue.title }}"},
+       params: {channel: "#alerts", text: "New issue: {{ $json['issue']['title'] }}"},
        position: [440, 0], credentials: {slack_api: notifications},
        settings: {retry_on_fail: true, max_retries: 3}}
   connections:
@@ -1718,6 +1720,13 @@ spec:
 ## 18. Configuration Reference
 
 ### 18.1 Environment variables (all prefixed `TAMTREE_`; standard aliases accepted where noted)
+
+**Sources, highest first.** `<VAR>_FILE` (the Compose `secrets:` half, §7) → the
+process environment → a `.env` in the `tamtree` command's working directory
+(`cli.run`; bare-metal dev, see `.env.example`) → the default below. A `.env`
+therefore only ever fills in what nothing else set, and cannot override a
+Compose `environment:`, a Helm Secret or a `*_FILE` mount. It is read by the
+console script, not by `Settings`, so it never reaches the test suite.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|

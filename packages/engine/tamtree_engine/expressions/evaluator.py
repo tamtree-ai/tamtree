@@ -33,7 +33,19 @@ __all__ = ["ExpressionScope", "evaluate"]
 
 _DOLLAR_PREFIX = "_TT_DOLLAR_"
 _DOLLAR_NAMES = frozenset(
-    {"json", "binary", "item", "node", "now", "today", "env", "workflow", "execution", "params"}
+    {
+        "json",
+        "binary",
+        "item",
+        "node",
+        "now",
+        "today",
+        "env",
+        "workflow",
+        "execution",
+        "params",
+        "vars",
+    }
 )
 _IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
@@ -159,6 +171,10 @@ class ExpressionScope:
     workflow_name: str = ""
     execution_id: str = ""
     params: Mapping[str, Any] = field(default_factory=dict)
+    # §6.7 `$vars`: the run's variable snapshot, fixed when the activity was
+    # dispatched. Read-only here by construction — the evaluator's allowlist
+    # has no assignment form, and writes go through `ctx.set_variable`.
+    variables: Mapping[str, Any] = field(default_factory=dict)
     env: Mapping[str, str] = field(default_factory=dict)
     env_allowlist: frozenset[str] = frozenset()
     now: datetime | None = None  # fixed clock for tests; None -> UTC wall clock
@@ -359,6 +375,9 @@ def _dollar_values(scope: ExpressionScope, now: datetime) -> dict[str, Any]:
         "workflow": WorkflowInfo(id=scope.workflow_id, name=scope.workflow_name),
         "execution": ExecutionInfo(id=scope.execution_id),
         "params": wrap(scope.params),
+        # `wrap`, not the raw dict: it is what makes `$vars['a']['b']` a safe walk
+        # rather than an attribute reach into a live Python object.
+        "vars": wrap(scope.variables),
     }
 
 

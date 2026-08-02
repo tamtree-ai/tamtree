@@ -474,6 +474,17 @@ class ModelResolver(Protocol):
         ...
 
 
+# `Retriever` was declared here through P6.2. It moved to `tamtree_sdk.retrieval`
+# in P2.1 (imported and re-exported at the top of this module) and is not
+# redeclared: `ExecutionContext.knowledge()` has to name it, the SDK may not
+# import the engine, and two protocols over one knowledge base is exactly the
+# divergence D-K10 exists to prevent. The SDK's is a superset — `threshold`
+# spells what this one called `min_score`, and `alpha` / `neighbor_radius` /
+# `rerank` / `explain` are new — and it returns a `RetrievalPayload` rather than
+# bare dicts. `ctx.knowledge_search` still hands nodes plain dicts, by flattening
+# that payload in `activities/pipeline.py`.
+
+
 @runtime_checkable
 class SegmentRunner(Protocol):
     """Where `run_crew_segment` runs the deepagents harness (§6.4/§5.1).

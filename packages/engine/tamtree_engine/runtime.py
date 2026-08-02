@@ -112,9 +112,13 @@ class RuntimeContext:
     # always sets `asset_db`) is unaffected and a misconfigured prod worker still
     # fails loudly rather than silently dropping writes.
     asset_store: AssetStore | None = None
-    # P2.1 (D-K10): the knowledge-retrieval seam `ctx.knowledge()` hands to the
-    # `knowledge_search` node. Injected by server boot as an adapter over
-    # `KnowledgeRetrievalService`; None on a worker booted without one (the CLI
-    # local runner, goldens), where `knowledge()` raises rather than pretending
-    # the knowledge base was empty.
+    # P2.1 (D-K10): the one knowledge-retrieval seam, reached two ways — as the
+    # `Retriever` itself through `ctx.knowledge()` (the `knowledge_search` node),
+    # and flattened to plain dicts through `ctx.knowledge_search()` (P6.2's
+    # `tamtree.retrieve`). Injected by server boot as an adapter over
+    # `KnowledgeRetrievalService`, the same service the agent tool and the search
+    # endpoint go through, so no two callers can see one knowledge base
+    # differently. None on a worker booted without one (the CLI local runner,
+    # goldens), where both raise rather than pretending the base was empty — I4:
+    # the kernel must still boot with zero extensions wired.
     retriever: Retriever | None = None

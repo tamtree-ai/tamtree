@@ -4,20 +4,24 @@ engine prunes them per §6.3)."""
 
 from typing import Any
 
+import pytest
 from tamtree_nodes import (
     UTILITY_NODES,
+    ApprovalNode,
     CrewNode,
     FilterNode,
     IfNode,
     ManualTriggerNode,
     MergeNode,
     NoOpNode,
+    RespondToWebhookNode,
     SetNode,
     SwitchNode,
     WaitNode,
     WebhookTriggerNode,
 )
 from tamtree_nodes.testing import NodeTestContext
+from tamtree_nodes.utility import RESPONSE_KEY
 from tamtree_sdk import Item
 
 
@@ -142,8 +146,14 @@ def test_every_utility_node_declares_a_valid_manifest() -> None:
         "tamtree.switch",
         "tamtree.merge",
         "tamtree.filter",
+        "tamtree.split_out",
+        "tamtree.aggregate",
+        "tamtree.sort",
+        "tamtree.set_variable",
         "tamtree.wait",
+        "tamtree.approval",
         "tamtree.crew",
+        "tamtree.loop",
         "tamtree.subworkflow",
         "tamtree.subworkflow_trigger",
         "tamtree.error_trigger",
@@ -164,9 +174,31 @@ def test_every_utility_node_declares_a_valid_manifest() -> None:
         "tamtree.save_asset",
         "tamtree.load_asset",
         "tamtree.list_assets",
+        "tamtree.retrieve",
+        "tamtree.check",
+        "tamtree.respond_to_webhook",
     }
     for node in UTILITY_NODES:
         assert node.name == node.manifest.name  # registry registers by this attr
+
+
+async def test_an_approval_node_never_runs_as_an_activity() -> None:
+    """Like Crew and Loop: the workflow intercepts the role before an activity
+    is dispatched, so reaching `execute` at all means the interception broke."""
+    with pytest.raises(AssertionError):
+        await ApprovalNode().execute(NodeTestContext(inputs={"main": _items({"n": 1})}))
+
+
+def test_an_approval_gate_is_never_auto_approved_by_default() -> None:
+    """§6.8's rule, pinned where an author meets it: silence rejects, and
+    approving on silence is a choice someone has to make on purpose."""
+    params = {param.name: param for param in ApprovalNode.manifest.params}
+    assert params["on_timeout"].default == "reject"
+    options = params["on_timeout"].options or []
+    assert [option.value for option in options] == ["reject", "approve"]
+    # Two decision ports, not the error port: a rejection is a business
+    # outcome, not a node failure, and must not meet the on_error matrix.
+    assert [port.name for port in ApprovalNode.manifest.outputs] == ["approved", "rejected"]
 
 
 def test_crew_node_takes_a_crew_reference_under_the_same_param_key() -> None:
@@ -178,3 +210,93 @@ def test_crew_node_takes_a_crew_reference_under_the_same_param_key() -> None:
     assert param.name == "crew_flow_id"
     assert param.type == "crew_reference"
     assert param.required is True
+
+
+# -- Phase 5: Respond to Webhook ---------------------------------------------------
+
+
+async def _respond(
+    items: list[Item], **params: Any
+) -> tuple[dict[str, list[Item]], dict[str, Any]]:
+    """Run the node and hand back both its ports and the stamped envelope."""
+    ctx = NodeTestContext(inputs={"main": items}, params=params)
+    outputs = await RespondToWebhookNode().execute(ctx)
+    envelope: dict[str, Any] = outputs["main"][0].json_[RESPONSE_KEY]
+    return outputs, envelope
+
+
+async def test_respond_defaults_to_the_items_reaching_it() -> None:
+    outputs, envelope = await _respond(_items({"order": 7}, {"order": 8}))
+    assert envelope["body"] == [{"order": 7}, {"order": 8}]
+    assert envelope["status_code"] == 200
+    assert envelope["headers"]["content-type"] == "application/json"
+    # Pass-through: every item survives, and only the first carries the stamp.
+    assert [item.json_.get("order") for item in outputs["main"]] == [7, 8]
+    assert RESPONSE_KEY not in outputs["main"][1].json_
+
+
+async def test_respond_with_authored_json_ignores_the_items() -> None:
+    _, envelope = await _respond(
+        _items({"internal": "secret"}),
+        source="json",
+        body={"ok": True, "id": "abc"},
+        status_code=201,
+    )
+    assert envelope["body"] == {"ok": True, "id": "abc"}
+    assert envelope["status_code"] == 201
+
+
+async def test_respond_with_text_renders_a_string_body() -> None:
+    _, envelope = await _respond(_items({"a": 1}), source="text", body="thanks")
+    assert envelope["body"] == "thanks"
+    assert envelope["headers"]["content-type"] == "text/plain; charset=utf-8"
+    # A body left as the param's `{}` default serializes rather than repr'ing.
+    _, defaulted = await _respond(_items({"a": 1}), source="text", body={"a": 1})
+    assert defaulted["body"] == '{"a": 1}'
+
+
+async def test_respond_with_no_body_declares_no_content_type() -> None:
+    _, envelope = await _respond(_items({"a": 1}), source="none", status_code=204)
+    assert envelope["body"] is None
+    assert envelope["status_code"] == 204
+    assert envelope["headers"] == {}  # an empty body has no type to declare
+
+
+async def test_authored_content_type_wins_over_the_source_default() -> None:
+    _, envelope = await _respond(
+        _items({"a": 1}),
+        source="json",
+        body={"a": 1},
+        headers={"Content-Type": "application/vnd.acme+json", "x-request-id": "r1"},
+    )
+    assert envelope["headers"]["Content-Type"] == "application/vnd.acme+json"
+    assert "content-type" not in envelope["headers"]
+    assert envelope["headers"]["x-request-id"] == "r1"
+
+
+async def test_a_second_respond_node_warns_that_it_is_dead(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The ingress takes the earliest respond step, so a downstream one never
+    reaches the caller. Detectable because the first one's stamp travels with
+    the item — say so instead of leaving the author guessing."""
+    first, _ = await _respond(_items({"order": 7}), source="json", body={"first": True})
+    with caplog.at_level("WARNING", logger="tamtree.testing"):
+        _, envelope = await _respond(first["main"], source="json", body={"second": True})
+    assert envelope["body"] == {"second": True}  # it still stamps its own
+    assert "already set this run's response" in caplog.text
+
+
+async def test_respond_with_no_items_still_authors_a_response() -> None:
+    outputs, envelope = await _respond([], source="json", body={"empty": True}, status_code=404)
+    assert envelope == {
+        "status_code": 404,
+        "headers": {"content-type": "application/json"},
+        "body": {"empty": True},
+    }
+    assert len(outputs["main"]) == 1
+
+
+async def test_respond_refuses_headers_that_are_not_an_object() -> None:
+    with pytest.raises(ValueError, match="'headers' must resolve to an object"):
+        await _respond(_items({"a": 1}), headers=["content-type", "application/json"])

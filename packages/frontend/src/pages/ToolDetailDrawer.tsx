@@ -10,34 +10,12 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
+import { ParamTable } from '../components/ui/param-table';
 import { SlidePanel } from '../components/ui/slide-panel';
 import { Switch } from '../components/ui/switch';
 import { comesFrom } from '../lib/tool-display';
+import { readSchemaProps } from '../lib/tool-schema';
 import { setToolRisk, testTool, type Tool, type ToolTestResult } from '../lib/tools';
-
-/** A single JSON-schema property, read defensively (schemas come from arbitrary
- *  MCP servers, so nothing is guaranteed). */
-interface SchemaProp {
-  name: string;
-  type: string;
-  description: string;
-  required: boolean;
-}
-
-function readSchemaProps(schema: Record<string, unknown>): SchemaProp[] {
-  const properties = schema.properties;
-  if (properties === null || typeof properties !== 'object') return [];
-  const required = Array.isArray(schema.required) ? (schema.required as unknown[]) : [];
-  return Object.entries(properties as Record<string, unknown>).map(([name, raw]) => {
-    const prop = (raw ?? {}) as { type?: unknown; description?: unknown };
-    return {
-      name,
-      type: typeof prop.type === 'string' ? prop.type : 'any',
-      description: typeof prop.description === 'string' ? prop.description : '',
-      required: required.includes(name),
-    };
-  });
-}
 
 function Pill({ tone, children }: { tone: 'good' | 'warning' | 'critical' | 'neutral'; children: React.ReactNode }) {
   const cls = {
@@ -184,26 +162,9 @@ export function ToolDetailDrawer({
       {/* Parameters */}
       <section className="mt-6">
         <h3 className="text-[12px] font-semibold uppercase tracking-wide text-ink-3">Parameters</h3>
-        {props.length === 0 ? (
-          <p className="mt-2 text-[13px] text-ink-3">
-            No parameters described. Agents call this tool with a free-form input.
-          </p>
-        ) : (
-          <ul className="mt-2 divide-y divide-hairline border-t border-hairline">
-            {props.map((prop) => (
-              <li key={prop.name} className="py-2">
-                <div className="flex items-center gap-2">
-                  <code className="font-mono text-[13px] text-ink">{prop.name}</code>
-                  <span className="text-[11px] text-ink-3">{prop.type}</span>
-                  {prop.required && <Pill tone="neutral">required</Pill>}
-                </div>
-                {prop.description && (
-                  <p className="mt-0.5 text-[12px] text-ink-3">{prop.description}</p>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
+        <div className="mt-2">
+          <ParamTable schema={tool.input_schema} />
+        </div>
       </section>
 
       {/* Governance (admins only) */}

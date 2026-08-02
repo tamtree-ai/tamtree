@@ -717,7 +717,10 @@ class LlmChatNode:
     name: ClassVar[str] = "tamtree.llm_chat"
     manifest: ClassVar[NodeManifest] = _manifest(
         name="tamtree.llm_chat",
-        display_name="LLM Chat",
+        # Display-only rename (Phase 2, task 2.3). The type key `tamtree.llm_chat`
+        # is written into every saved FlowDefinition, every `run_steps.node_type`
+        # row and every golden — it does not move (I1).
+        display_name="Chat",
         description="Sends a prompt to a model and outputs the reply, streaming tokens live.",
         params=[
             _PROFILE_PARAM,

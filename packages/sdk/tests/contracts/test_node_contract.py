@@ -2,6 +2,7 @@
 
 from typing import ClassVar
 
+import pytest
 from tamtree_sdk import ExecutionContext, Item, Node, NodeManifest, PortSpec
 from tamtree_sdk.testing import FakeExecutionContext, NodeContract
 
@@ -37,6 +38,67 @@ async def test_fake_context_satisfies_execution_context_protocol() -> None:
 
 def test_echo_node_satisfies_node_protocol() -> None:
     assert isinstance(EchoNode(), Node)
+
+
+async def test_fake_context_searches_knowledge() -> None:
+    """§17.3 P6.2: ranked chunks as plain dicts, `k`/`min_score` applied, and a
+    KB that does not resolve raising rather than yielding nothing — a silent
+    empty list would look exactly like a knowledge base with no matches."""
+    ctx = FakeExecutionContext(
+        chunks={
+            "kb1": [
+                {"id": "c1", "text": "alpha", "score": 0.9, "document_id": "d1", "ord": 0},
+                {"id": "c2", "text": "beta", "score": 0.4, "document_id": "d1", "ord": 1},
+            ],
+            "kb_empty": [],
+        }
+    )
+    hits = await ctx.knowledge_search("kb1", "what is alpha?")
+    assert [hit["id"] for hit in hits] == ["c1", "c2"]
+    assert set(hits[0]) == {"id", "text", "score", "document_id", "ord"}
+
+    assert [hit["id"] for hit in await ctx.knowledge_search("kb1", "q", k=1)] == ["c1"]
+    assert [hit["id"] for hit in await ctx.knowledge_search("kb1", "q", min_score=0.5)] == ["c1"]
+    assert await ctx.knowledge_search("kb_empty", "q") == []  # no hits is not an error
+
+    assert ctx.searches[0]["query"] == "what is alpha?"
+    with pytest.raises(KeyError):
+        await ctx.knowledge_search("gone", "q")
+
+
+async def test_fake_context_runs_one_detector() -> None:
+    """§17.3 WS4: one detector, one verdict dict — always the full shape, so a
+    node reads `redacted_text` and `detector_error` without probing for keys.
+    An unregistered name raises: a check that silently never runs is worse than
+    a loud authoring error."""
+    ctx = FakeExecutionContext(
+        detectors={
+            "pii": {"action": "redact", "detail": "email", "redacted_text": "[redacted]"},
+            "flaky": {"action": "allow", "detector_error": True, "confidence": 0.0},
+            "clean": {},
+        }
+    )
+    verdict = await ctx.check("pii", "mail me at a@b.com")
+    assert verdict == {
+        "action": "redact",
+        "detail": "email",
+        "redacted_text": "[redacted]",
+        "confidence": 1.0,
+        "detector_error": False,
+    }
+    # Fail-open: a crashing detector is an allow that says so, never a block.
+    assert await ctx.check("flaky", "hi") == {
+        "action": "allow",
+        "detail": None,
+        "redacted_text": None,
+        "confidence": 0.0,
+        "detector_error": True,
+    }
+    assert (await ctx.check("clean", "hi"))["action"] == "allow"
+    assert ctx.checks[0] == {"detector": "pii", "text": "mail me at a@b.com", "direction": "out"}
+
+    with pytest.raises(ValueError, match="unknown detector 'nope'"):
+        await ctx.check("nope", "hi")
 
 
 async def test_fake_context_resolves_agents_and_skill_versions() -> None:

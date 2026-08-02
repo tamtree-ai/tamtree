@@ -124,7 +124,32 @@ from typing import Final
 # `ParamType` gains `"crew_reference"`, the Crew step's published-crew picker —
 # the same shape of widening as 1.4.0's `ToolSpec.kind += "curated"`, and
 # backward-compatible for the same reason: existing plugins never emit it.
-# 1.14.0 (knowledge-rag P1.1): additive — retrieval tuning reaches the adapter
+# 1.14.0 (workflow-nodes Phase 6): additive — run-scoped workflow variables.
+# `FlowDefinition.variables: list[VariableSpec]` defaults to empty, so every
+# stored definition still loads and a flow declaring none behaves identically.
+# `ExecutionContext.variables()` and `.set_variable(name, value)` are new
+# Protocol members, on the same consumer side as 1.13.0's `run_tool`:
+# `ExecutionContext` is what the platform hands *to* a node, so plugins call it
+# rather than implement it, and both in-tree implementers (the engine's node
+# context and `FakeExecutionContext`) have them. A plugin that hand-rolled its
+# own context double instead of using `FakeExecutionContext` needs both methods
+# to satisfy `isinstance`; nothing else changes for `^1.x`. The expression scope
+# gains `$vars`, which widens what an author may write rather than what a plugin
+# must provide.
+# 1.15.0 (workflow-nodes Phase 3): additive — the trust and knowledge layers
+# become reachable from a pipeline, not only from a crew.
+# `ExecutionContext.knowledge_search(kb_id, query, ...)` returns ranked chunks
+# as plain dicts, and `ExecutionContext.check(detector, text, ...)` runs one
+# registered guardrail detector and returns its verdict as a plain dict. Both
+# sit on the same consumer side as 1.14.0's `variables()`: `ExecutionContext` is
+# what the platform hands *to* a node, so plugins call these rather than
+# implement them, and both in-tree implementers (the engine's node context and
+# `FakeExecutionContext`) have them. A plugin that hand-rolled its own context
+# double instead of using `FakeExecutionContext` needs both methods to satisfy
+# `isinstance`; nothing else changes for `^1.x`. Neither is reachable unless the
+# worker was booted with a retriever / with detectors installed, so a
+# zero-extension kernel is unaffected (I4).
+# 1.16.0 (knowledge-rag P1.1): additive — retrieval tuning reaches the adapter
 # contract. `rrf_fuse` gains `weights`, `hybrid_search` gains `alpha` / `explain`
 # / `metric`, `dense_search` gains `metric`, `ScoredChunk` gains `debug` and
 # `AdapterCapabilities` gains `fixed_metric`. Every one is keyword-only with a
@@ -137,12 +162,15 @@ from typing import Final
 # entirely and stay conformant — `fixed_metric` exists precisely so a store that
 # cannot honour `metric` can say so instead of pretending. Every in-tree adapter
 # was updated with this bump. `^1.x` pins load unchanged.
-# (Authored as "1.13.0" while agent-in-pipeline was in flight and had claimed the
-# same number; renumbered when the two branches merged. That merge is also where
-# `ExecutionContext` ends up carrying two new consumer-side members from two
-# branches — `knowledge()` from here, `run_tool` from 1.13.0 — so that entry's
-# caveat about a hand-rolled context double now covers both.)
-# 1.15.0 (knowledge-rag P2.3): additive — `ToolSpec.config: dict[str, Any] = {}`,
+# (Renumbered twice as parallel branches landed ahead of it: authored as "1.13.0"
+# while agent-in-pipeline held that number, then moved to 1.16.0 when
+# workflow-nodes took 1.14.0 and 1.15.0. Those merges are also where
+# `ExecutionContext` ends up carrying four new consumer-side members from three
+# branches — `knowledge()` from here, `run_tool` from 1.13.0, `variables()` /
+# `set_variable()` from 1.14.0 and `knowledge_search()` / `check()` from 1.15.0 —
+# so each entry's caveat about a hand-rolled context double compounds with the
+# others.)
+# 1.17.0 (knowledge-rag P2.3): additive — `ToolSpec.config: dict[str, Any] = {}`,
 # per-attachment configuration a `ToolRuntime` reads at execute time. It exists
 # because attaching knowledge bases to an agent has to *scope* what the managed
 # `knowledge.search` tool may reach, and the per-call `input` cannot carry that:
@@ -153,12 +181,12 @@ from typing import Final
 # ignores it behaves exactly as it does today — which is deliberately what an
 # empty allowlist means (a directly attached catalog tool still reaches every
 # knowledge base in its workspace). `^1.x` pins load unchanged.
-# 1.16.0 (knowledge-rag P5.2): additive — `Retriever.search(rerank=...)` and
+# 1.18.0 (knowledge-rag P5.2): additive — `Retriever.search(rerank=...)` and
 # `RetrievalUsed.reranked`, the optional second pass over retrieved chunks.
 # Both default to the pre-P5.2 behaviour: `rerank=None` inherits the knowledge
 # base's own setting, which is off unless someone configured a rerank profile,
 # and `reranked=False` is what every payload said implicitly before.
-# The same shape as 1.14.0's adapter widening, and the same caveat: **core
+# The same shape as 1.16.0's adapter widening, and the same caveat: **core
 # passes the new keyword argument**, so an out-of-tree `Retriever` must widen
 # its `search` signature to accept it (it may then ignore it and stay
 # conformant). `runtime_checkable` isinstance checks attribute *presence*, not
@@ -166,4 +194,4 @@ from typing import Final
 # TypeError at call time, which is why this is a minor bump rather than a
 # footnote. The in-tree implementation and the SDK's `FakeRetriever` were both
 # updated with it. `^1.x` pins load unchanged.
-CONTRACTS_VERSION: Final = "1.16.0"
+CONTRACTS_VERSION: Final = "1.18.0"

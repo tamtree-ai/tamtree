@@ -303,7 +303,11 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("DELETE", "/api/assets/{asset_id}"): _EDITOR,
     # -- MCP servers (P5.5) — supply-chain controls are admin (SEC-F4) --------
     ("GET", "/api/mcp-servers"): _VIEWER,
+    ("GET", "/api/mcp-servers/rollup"): _VIEWER,
+    ("GET", "/api/mcp-servers/{server_id}"): _VIEWER,
+    ("GET", "/api/mcp-servers/{server_id}/usage"): _VIEWER,
     ("POST", "/api/mcp-servers"): _ADMIN,
+    ("PATCH", "/api/mcp-servers/{server_id}"): _ADMIN,
     ("DELETE", "/api/mcp-servers/{server_id}"): _ADMIN,
     ("POST", "/api/mcp-servers/{server_id}/approve"): _ADMIN,
     ("POST", "/api/mcp-servers/{server_id}/sync"): _ADMIN,
@@ -377,6 +381,10 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # OB-T2/OB-D2: prompt visibility equals step-output visibility.
     ("GET", "/api/runs/{run_id}/events/{seq}/payload"): _VIEWER,
     ("GET", "/api/runs/{run_id}/nodes/{node_id}/output"): _VIEWER,
+    # Approving is an operational act on a run, not a config change: the same
+    # rung as answering a crew's chat, and for the same reason — a viewer reads
+    # what happened, an editor decides what happens next.
+    ("POST", "/api/runs/{run_id}/human"): _EDITOR,
     ("GET", "/api/runs/{run_id}/steps"): _VIEWER,
     ("GET", "/api/runs/{run_id}/stream"): _VIEWER,
     # -- skills (P4.8) ----------------------------------------------------------

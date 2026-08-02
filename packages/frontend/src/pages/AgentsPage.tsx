@@ -273,6 +273,7 @@ function AgentCard({
   return (
     <EntityCard
       to={`/agents/${agent.id}`}
+      tone={tone}
       leading={<AgentInitialTile agent={agent} />}
       title={agent.name}
       badge={<Identifier>v{agent.version}</Identifier>}
@@ -362,7 +363,7 @@ function AgentsTable({
             >
               <td className="px-4.5 py-3 font-medium text-ink">
                 <div className="flex items-center gap-2.5">
-                  <AgentInitialTile agent={agent} className="h-7 w-7 rounded-[7px] text-[12px]" />
+                  <AgentInitialTile agent={agent} size="sm" />
                   <span className="truncate">{agent.name}</span>
                   {pinned.has(agent.id) && (
                     <>

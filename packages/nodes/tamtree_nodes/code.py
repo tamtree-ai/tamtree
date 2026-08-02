@@ -814,6 +814,7 @@ class CodeNode:
             "incoming items) and `inputs` (your Input Data values). Set `items` "
             "to what the next step should receive."
         ),
+        category="Flow",
         params=[
             {
                 "name": "language",

@@ -1128,7 +1128,7 @@ export function ParamPanel({
   // membership test.
   const isKnowledgeSearch = manifest.name === 'tamtree.knowledge_search';
   const visible = manifest.params
-    .filter((field) => isFieldVisible(field, values))
+    .filter((field) => isFieldVisible(field, values, manifest.params))
     .filter((field) => !(hasModelTier && field.name === 'model_tier'));
   const slots = manifest.credentials ?? [];
 

@@ -8,10 +8,16 @@ import {
   crewLeadAgentLint,
   crewLint,
   crewReferenceLint,
+  loopLint,
+  LOOP_LINT_COPY,
   memberCapabilityLint,
   MEMBER_LINT_COPY,
   pipelineLint,
   PIPELINE_LINT_COPY,
+  respondLint,
+  RESPOND_LINT_COPY,
+  variableLint,
+  VARIABLE_LINT_COPY,
   type LintNode,
 } from './flow-lint';
 import type { MemberRecord } from './members-projection';
@@ -492,5 +498,191 @@ describe('blockingLint', () => {
       CREW_LINT_COPY.noLead,
       'y',
     ]);
+  });
+});
+
+describe('variableLint (§6.7)', () => {
+  const setVar = (id: string, assignments: Record<string, unknown>): LintNode => ({
+    id,
+    type: 'tamtree.set_variable',
+    kind: 'action',
+    params: { assignments },
+  });
+  const reader = (id: string, text: string): LintNode => ({
+    id,
+    type: 'tamtree.set',
+    kind: 'action',
+    params: { fields: { note: text } },
+  });
+
+  it('says nothing about a flow that never asked for variables', () => {
+    expect(variableLint(undefined, [reader('a', 'plain text')])).toEqual([]);
+    expect(variableLint([], [reader('a', 'plain text')])).toEqual([]);
+  });
+
+  it('warns on a read of something undeclared, naming the step', () => {
+    const issues = variableLint(
+      [{ name: 'draft_ready', type: 'string', default: 'NO' }],
+      [reader('note', "{{ $vars['draft_redy'] }}")],
+    );
+    expect(issues).toEqual([
+      {
+        nodeId: 'note',
+        message: VARIABLE_LINT_COPY.unknownRead('draft_redy'),
+        severity: 'warning',
+      },
+    ]);
+  });
+
+  it('is a warning, never a blocker — renaming a variable must stay saveable', () => {
+    const issues = variableLint(
+      [{ name: 'renamed', type: 'string', default: 'x' }],
+      [reader('note', "{{ $vars['old_name'] }}")],
+    );
+    expect(blockingLint(issues)).toEqual([]);
+  });
+
+  it('accepts a declared read, in either quote style, at any depth', () => {
+    const issues = variableLint(
+      [{ name: 'flag', type: 'string', default: 'NO' }],
+      [
+        {
+          id: 'deep',
+          type: 'tamtree.set',
+          kind: 'action',
+          params: { fields: { a: "{{ $vars['flag'] }}", b: ['{{ $vars["flag"] }}'] } },
+        },
+      ],
+    );
+    expect(issues).toEqual([]);
+  });
+
+  it('warns once per step for a name read twice', () => {
+    const issues = variableLint(
+      [],
+      [
+        setVar('w', { flag: 'x' }), // makes the flow variable-aware
+        reader('note', "{{ $vars['ghost'] }} and again {{ $vars['ghost'] }}"),
+      ],
+    );
+    const reads = issues.filter((issue) => issue.nodeId === 'note');
+    expect(reads).toHaveLength(1);
+  });
+
+  it('warns about a declared variable nothing sets and nothing seeds', () => {
+    const issues = variableLint([{ name: 'orphan', type: 'string', default: null }], []);
+    expect(issues).toEqual([
+      { nodeId: null, message: VARIABLE_LINT_COPY.neverWritten('orphan'), severity: 'warning' },
+    ]);
+  });
+
+  it('says nothing when the variable has a starting value, or something writes it', () => {
+    expect(variableLint([{ name: 'seeded', type: 'string', default: 'NO' }], [])).toEqual([]);
+    expect(
+      variableLint(
+        [{ name: 'written', type: 'string', default: null }],
+        [setVar('w', { written: 'YES' })],
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe('loopLint (§WS2 Loop)', () => {
+  function loop(id: string, params: Record<string, unknown>): LintNode {
+    return { id, type: 'tamtree.loop', kind: 'action', params: { flow_id: 'flow-body', ...params } };
+  }
+
+  it('says nothing about a flow with no loop in it', () => {
+    expect(loopLint([n('a', 'tamtree.set', 'action')], 'flow-1')).toEqual([]);
+  });
+
+  it('accepts a while-condition that reads the pass or the run', () => {
+    expect(
+      loopLint([loop('lp', { mode: 'while', condition: "{{ $json['done'] != 'YES' }}" })], 'flow-1'),
+    ).toEqual([]);
+    expect(
+      loopLint([loop('lp', { mode: 'while', condition: "{{ $vars['rounds'] > 0 }}" })], 'flow-1'),
+    ).toEqual([]);
+  });
+
+  it('warns when a while-condition can never change between passes', () => {
+    const issues = loopLint([loop('lp', { mode: 'while', condition: '{{ 1 == 1 }}' })], 'flow-1');
+    expect(issues).toEqual([
+      { nodeId: 'lp', message: LOOP_LINT_COPY.constantCondition, severity: 'warning' },
+    ]);
+    expect(blockingLint(issues)).toEqual([]);
+  });
+
+  it('leaves an empty condition to the server — one chip per mistake', () => {
+    // `validate_flow` rejects a while with no condition outright, so warning
+    // here too would double-report a defect the author already cannot save.
+    expect(loopLint([loop('lp', { mode: 'while', condition: '  ' })], 'flow-1')).toEqual([]);
+  });
+
+  it('ignores the condition of a for_each loop, which never reads one', () => {
+    expect(loopLint([loop('lp', { mode: 'for_each', condition: '{{ 1 }}' })], 'flow-1')).toEqual([]);
+  });
+
+  it('warns when a loop runs the flow it lives in', () => {
+    const issues = loopLint([loop('lp', { flow_id: 'flow-1' })], 'flow-1');
+    expect(issues).toEqual([
+      { nodeId: 'lp', message: LOOP_LINT_COPY.selfReference, severity: 'warning' },
+    ]);
+    // Case-insensitively, the way every other reference rule compares ids.
+    expect(loopLint([loop('lp', { flow_id: 'FLOW-1' })], 'flow-1')).toHaveLength(1);
+  });
+
+  it('says nothing about self-reference on an unsaved draft', () => {
+    expect(loopLint([loop('lp', { flow_id: 'flow-1' })], null)).toEqual([]);
+  });
+});
+
+describe('respondLint (§WS2 Respond to Webhook)', () => {
+  function respond(id: string): LintNode {
+    return { id, type: 'tamtree.respond_to_webhook', kind: 'action', params: {} };
+  }
+  function hook(respond?: string): LintNode {
+    return {
+      id: 'hook',
+      type: 'tamtree.webhook_trigger',
+      kind: 'trigger',
+      params: { path: 'abc', ...(respond === undefined ? {} : { respond }) },
+    };
+  }
+
+  it('says nothing about a flow with no respond step in it', () => {
+    expect(respondLint([hook('immediately'), n('a', 'tamtree.set', 'action')])).toEqual([]);
+  });
+
+  it('accepts a respond step behind a trigger that waits for the flow', () => {
+    expect(respondLint([hook('when_finished'), respond('r')])).toEqual([]);
+  });
+
+  it('warns when there is no webhook trigger to answer', () => {
+    const issues = respondLint([TRIGGER(), respond('r')]);
+    expect(issues).toEqual([
+      { nodeId: 'r', message: RESPOND_LINT_COPY.noWebhook, severity: 'warning' },
+    ]);
+    expect(blockingLint(issues)).toEqual([]);
+  });
+
+  it('warns when the trigger has already answered its caller', () => {
+    const issues = respondLint([hook('immediately'), respond('r')]);
+    expect(issues).toEqual([
+      { nodeId: 'r', message: RESPOND_LINT_COPY.respondsRightAway, severity: 'warning' },
+    ]);
+    expect(blockingLint(issues)).toEqual([]);
+  });
+
+  it('treats an unset Respond as answering right away, like the ingress does', () => {
+    // `config.get("respond") or "immediately"` — a definition saved before the
+    // param existed carries no value, and the caller still gets its 202.
+    expect(respondLint([hook(), respond('r')])).toEqual([
+      { nodeId: 'r', message: RESPOND_LINT_COPY.respondsRightAway, severity: 'warning' },
+    ]);
+  });
+
+  it('chips every respond step, since each one is separately dead', () => {
+    expect(respondLint([hook('immediately'), respond('r1'), respond('r2')])).toHaveLength(2);
   });
 });

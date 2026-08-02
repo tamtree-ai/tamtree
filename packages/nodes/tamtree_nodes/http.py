@@ -35,6 +35,7 @@ class HttpRequestNode:
         name="tamtree.http_request",
         display_name="HTTP Request",
         description="Calls a URL once per input item and outputs the response.",
+        category="Flow",
         params=[
             {
                 "name": "method",

@@ -50,6 +50,10 @@ from .code_test_in_sample_items_type_0_item import CodeTestInSampleItemsType0Ite
 from .code_test_out import CodeTestOut
 from .code_test_out_items_type_0_item import CodeTestOutItemsType0Item
 from .component_state_out import ComponentStateOut
+from .composer_chat_turn import ComposerChatTurn
+from .composer_chat_turn_role import ComposerChatTurnRole
+from .composer_message_in import ComposerMessageIn
+from .composer_turn_accepted import ComposerTurnAccepted
 from .connection import Connection
 from .connector_body import ConnectorBody
 from .connector_body_options import ConnectorBodyOptions
@@ -76,6 +80,8 @@ from .document_create import DocumentCreate
 from .document_create_source_kind import DocumentCreateSourceKind
 from .document_out import DocumentOut
 from .document_page import DocumentPage
+from .document_patch import DocumentPatch
+from .document_preview import DocumentPreview
 from .egress_policy_body import EgressPolicyBody
 from .egress_policy_out import EgressPolicyOut
 from .end_user_merge import EndUserMerge
@@ -106,6 +112,8 @@ from .feedback_create import FeedbackCreate
 from .feedback_list_out import FeedbackListOut
 from .feedback_out import FeedbackOut
 from .feedback_page import FeedbackPage
+from .field_map_in import FieldMapIn
+from .field_preview import FieldPreview
 from .flow_create import FlowCreate
 from .flow_definition import FlowDefinition
 from .flow_definition_flow_type import FlowDefinitionFlowType
@@ -195,6 +203,9 @@ from .kb_create_retriever_filters import KbCreateRetrieverFilters
 from .kb_out import KbOut
 from .kb_out_retriever_filters import KbOutRetrieverFilters
 from .kb_page import KbPage
+from .kb_search_request import KbSearchRequest
+from .kb_search_request_filters_type_0 import KbSearchRequestFiltersType0
+from .kb_search_response import KbSearchResponse
 from .kb_update import KbUpdate
 from .kb_update_retriever_filters_type_0 import KbUpdateRetrieverFiltersType0
 from .key_create import KeyCreate
@@ -208,7 +219,14 @@ from .mcp_server_create import McpServerCreate
 from .mcp_server_create_auth import McpServerCreateAuth
 from .mcp_server_create_auth_type import McpServerCreateAuthType
 from .mcp_server_out import McpServerOut
+from .mcp_server_out_auth_status import McpServerOutAuthStatus
 from .mcp_server_page import McpServerPage
+from .mcp_server_patch import McpServerPatch
+from .mcp_server_rollup import McpServerRollup
+from .mcp_server_rollup_item import McpServerRollupItem
+from .mcp_server_rollup_totals import McpServerRollupTotals
+from .mcp_server_usage_agent import McpServerUsageAgent
+from .mcp_server_usage_page import McpServerUsagePage
 from .me_capabilities import MeCapabilities
 from .me_out import MeOut
 from .member_add import MemberAdd
@@ -227,6 +245,8 @@ from .message_accepted import MessageAccepted
 from .message_in import MessageIn
 from .message_in_decision_type_0 import MessageInDecisionType0
 from .message_in_edited_args_type_0 import MessageInEditedArgsType0
+from .metadata_key_out import MetadataKeyOut
+from .metadata_keys_out import MetadataKeysOut
 from .model_pricing_out import ModelPricingOut
 from .model_pricing_page import ModelPricingPage
 from .model_pricing_update import ModelPricingUpdate
@@ -318,6 +338,8 @@ from .rollout_out import RolloutOut
 from .routing_rule_out import RoutingRuleOut
 from .routing_rule_page import RoutingRulePage
 from .routing_rule_upsert import RoutingRuleUpsert
+from .run_decision_in import RunDecisionIn
+from .run_decision_in_decision import RunDecisionInDecision
 from .run_detail import RunDetail
 from .run_event_out import RunEventOut
 from .run_event_out_payload import RunEventOutPayload
@@ -329,6 +351,8 @@ from .run_out import RunOut
 from .run_out_error_type_0 import RunOutErrorType0
 from .run_page import RunPage
 from .scan_finding_out import ScanFindingOut
+from .search_chunk_out import SearchChunkOut
+from .search_chunk_out_metadata import SearchChunkOutMetadata
 from .security_summary import SecuritySummary
 from .seed_from_run import SeedFromRun
 from .seeded_case_out import SeededCaseOut
@@ -375,6 +399,7 @@ from .tool_out_input_schema import ToolOutInputSchema
 from .tool_page import ToolPage
 from .tool_patch import ToolPatch
 from .tool_spec import ToolSpec
+from .tool_spec_config import ToolSpecConfig
 from .tool_spec_kind import ToolSpecKind
 from .tool_test_request import ToolTestRequest
 from .tool_test_request_input import ToolTestRequestInput
@@ -389,8 +414,11 @@ from .trigger_attention_page import TriggerAttentionPage
 from .trigger_health_out import TriggerHealthOut
 from .trigger_health_page import TriggerHealthPage
 from .usage_summary_out import UsageSummaryOut
+from .used_config_out import UsedConfigOut
 from .validation_error import ValidationError
 from .validation_error_context import ValidationErrorContext
+from .variable_spec import VariableSpec
+from .variable_spec_type import VariableSpecType
 from .vector_store_out import VectorStoreOut
 from .vector_store_page import VectorStorePage
 from .widget_config_out import WidgetConfigOut
@@ -462,6 +490,10 @@ __all__ = (
     "CodeTestOut",
     "CodeTestOutItemsType0Item",
     "ComponentStateOut",
+    "ComposerChatTurn",
+    "ComposerChatTurnRole",
+    "ComposerMessageIn",
+    "ComposerTurnAccepted",
     "Connection",
     "ConnectorBody",
     "ConnectorBodyOptions",
@@ -488,6 +520,8 @@ __all__ = (
     "DocumentCreateSourceKind",
     "DocumentOut",
     "DocumentPage",
+    "DocumentPatch",
+    "DocumentPreview",
     "EgressPolicyBody",
     "EgressPolicyOut",
     "EndUserMerge",
@@ -518,6 +552,8 @@ __all__ = (
     "FeedbackListOut",
     "FeedbackOut",
     "FeedbackPage",
+    "FieldMapIn",
+    "FieldPreview",
     "FlowCreate",
     "FlowDefinition",
     "FlowDefinitionFlowType",
@@ -607,6 +643,9 @@ __all__ = (
     "KbOut",
     "KbOutRetrieverFilters",
     "KbPage",
+    "KbSearchRequest",
+    "KbSearchRequestFiltersType0",
+    "KbSearchResponse",
     "KbUpdate",
     "KbUpdateRetrieverFiltersType0",
     "KeyCreate",
@@ -620,7 +659,14 @@ __all__ = (
     "McpServerCreateAuth",
     "McpServerCreateAuthType",
     "McpServerOut",
+    "McpServerOutAuthStatus",
     "McpServerPage",
+    "McpServerPatch",
+    "McpServerRollup",
+    "McpServerRollupItem",
+    "McpServerRollupTotals",
+    "McpServerUsageAgent",
+    "McpServerUsagePage",
     "MeCapabilities",
     "MemberAdd",
     "MemberAddRole",
@@ -639,6 +685,8 @@ __all__ = (
     "MessageIn",
     "MessageInDecisionType0",
     "MessageInEditedArgsType0",
+    "MetadataKeyOut",
+    "MetadataKeysOut",
     "ModelPricingOut",
     "ModelPricingPage",
     "ModelPricingUpdate",
@@ -730,6 +778,8 @@ __all__ = (
     "RoutingRuleOut",
     "RoutingRulePage",
     "RoutingRuleUpsert",
+    "RunDecisionIn",
+    "RunDecisionInDecision",
     "RunDetail",
     "RunEventOut",
     "RunEventOutPayload",
@@ -741,6 +791,8 @@ __all__ = (
     "RunOutErrorType0",
     "RunPage",
     "ScanFindingOut",
+    "SearchChunkOut",
+    "SearchChunkOutMetadata",
     "SecuritySummary",
     "SeededCaseOut",
     "SeedFromRun",
@@ -787,6 +839,7 @@ __all__ = (
     "ToolPage",
     "ToolPatch",
     "ToolSpec",
+    "ToolSpecConfig",
     "ToolSpecKind",
     "ToolTestRequest",
     "ToolTestRequestInput",
@@ -801,8 +854,11 @@ __all__ = (
     "TriggerHealthOut",
     "TriggerHealthPage",
     "UsageSummaryOut",
+    "UsedConfigOut",
     "ValidationError",
     "ValidationErrorContext",
+    "VariableSpec",
+    "VariableSpecType",
     "VectorStoreOut",
     "VectorStorePage",
     "WidgetConfigOut",

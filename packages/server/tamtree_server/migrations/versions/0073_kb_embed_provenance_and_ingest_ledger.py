@@ -49,8 +49,8 @@ statement and new rows land in partitions that already exist.
 
 from alembic import op
 
-revision = "0071"
-down_revision = "0070"
+revision = "0073"
+down_revision = "0072"
 branch_labels = None
 depends_on = None
 

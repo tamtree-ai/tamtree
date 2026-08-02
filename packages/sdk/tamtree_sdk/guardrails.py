@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field
 from tamtree_sdk.extensions import GuardrailContext, GuardrailDetector
 
 __all__ = [
+    "DEFAULT_DETECTOR_TIMEOUT_S",
     "GuardrailDecision",
     "GuardrailEventRecord",
     "GuardrailOutcome",
@@ -57,7 +58,10 @@ _TERMINAL_ACTIONS = frozenset(
     {"block", "regenerate", "escalate_to_human", "retract_and_regenerate"}
 )
 
-_DEFAULT_TIMEOUT_S = 5.0
+# The inline tier's per-detector budget. Public because the pipeline node
+# context (`ctx.check`) runs one detector outside the runner and must apply
+# the same budget — a detector that is slow for a crew is slow for a node.
+DEFAULT_DETECTOR_TIMEOUT_S = 5.0
 
 
 class GuardrailRule(BaseModel):
@@ -184,7 +188,7 @@ class GuardrailRunner:
         detectors: Mapping[str, GuardrailDetector],
         rules: Sequence[GuardrailRule] = (),
         *,
-        timeout_s: float = _DEFAULT_TIMEOUT_S,
+        timeout_s: float = DEFAULT_DETECTOR_TIMEOUT_S,
     ) -> None:
         self._detectors = dict(detectors)
         self._rules = {rule.detector: rule for rule in rules}

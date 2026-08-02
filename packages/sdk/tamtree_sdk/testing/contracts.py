@@ -716,3 +716,13 @@ class NodeContract:
         assert set(output) <= declared
         for items in output.values():
             assert all(isinstance(item, Item) for item in items)
+
+    def test_context_carries_run_variables(self) -> None:
+        """§6.7: every context a node runs against answers `variables()` and
+        takes `set_variable`, so a node reads or writes run state without
+        asking which implementation it was handed. The write is buffered, not
+        applied — reading it back inside the same step must not find it."""
+        ctx = self.make_context()
+        assert isinstance(ctx.variables(), dict)
+        ctx.set_variable("_contract_probe", 1)
+        assert "_contract_probe" not in ctx.variables()

@@ -513,7 +513,13 @@ export function AppShell() {
   }, []);
 
   return (
-    <div className="flex h-screen">
+    // overflow-hidden: the shell is exactly one viewport tall and owns every
+    // scrollbar (sidebar, main) itself. Without it, an absolutely-positioned
+    // descendant that escapes its own scroll container (see the `aside` note
+    // below) can stretch the *document's* scroll height — then a wheel over
+    // the header, which isn't a scroll container, drags the whole shell
+    // off-screen instead of doing nothing.
+    <div className="flex h-screen overflow-hidden">
       {/* F2: the app's first tab stop. Invisible until focused, then pinned
        * top-left over everything else — lets a keyboard/screen-reader user
        * jump straight past the sidebar's ~20 links to the page content. */}
@@ -523,7 +529,11 @@ export function AppShell() {
       >
         Skip to main content
       </a>
-      <aside className="flex w-(--sidebar-w) shrink-0 flex-col overflow-y-auto border-r border-hairline bg-surface px-3 pt-[18px] pb-6">
+      {/* relative: makes the sidebar the containing block for its own
+       * absolutely-positioned descendants (Tailwind's `sr-only` is one). A
+       * static aside leaves them anchored to #root (`position: relative` in
+       * index.css), where its own overflow-y-auto can't clip them. */}
+      <aside className="relative flex w-(--sidebar-w) shrink-0 flex-col overflow-y-auto border-r border-hairline bg-surface px-3 pt-[18px] pb-6">
         <WorkspaceSwitcher />
         <nav className="flex-1" aria-label="Primary">
           {NAV_GROUPS.map((group) => (
@@ -635,7 +645,11 @@ export function AppShell() {
             Help
           </a>
         </header>
-        <main id="main-content" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto outline-none">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="relative min-h-0 flex-1 overflow-y-auto outline-none"
+        >
           <PageHeaderContext.Provider value={setPageHeader}>
             <AskDrawerContext.Provider value={openAsk}>
               <LeaveGuardContext.Provider value={setLeaveGuard}>

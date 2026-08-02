@@ -4185,6 +4185,13 @@
           },
           "settings": {
             "$ref": "#/components/schemas/FlowSettings"
+          },
+          "variables": {
+            "items": {
+              "$ref": "#/components/schemas/VariableSpec"
+            },
+            "title": "Variables",
+            "type": "array"
           }
         },
         "required": [
@@ -7212,6 +7219,16 @@
       },
       "McpServerOut": {
         "properties": {
+          "auth_status": {
+            "default": "public",
+            "enum": [
+              "linked",
+              "unlinked",
+              "public"
+            ],
+            "title": "Auth Status",
+            "type": "string"
+          },
           "auth_type": {
             "default": "none",
             "title": "Auth Type",
@@ -7243,6 +7260,11 @@
               }
             ],
             "title": "Credential Id"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
           },
           "id": {
             "title": "Id",
@@ -7321,6 +7343,191 @@
           "items"
         ],
         "title": "McpServerPage",
+        "type": "object"
+      },
+      "McpServerPatch": {
+        "properties": {
+          "credential_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          }
+        },
+        "title": "McpServerPatch",
+        "type": "object"
+      },
+      "McpServerRollup": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/McpServerRollupItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/McpServerRollupTotals"
+          },
+          "window_days": {
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "window_days",
+          "totals",
+          "items"
+        ],
+        "title": "McpServerRollup",
+        "type": "object"
+      },
+      "McpServerRollupItem": {
+        "properties": {
+          "agents_using": {
+            "title": "Agents Using",
+            "type": "integer"
+          },
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "calls_by_day": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Calls By Day",
+            "type": "array"
+          },
+          "last_call_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Call At"
+          },
+          "needs_review_count": {
+            "title": "Needs Review Count",
+            "type": "integer"
+          },
+          "server_id": {
+            "title": "Server Id",
+            "type": "string"
+          },
+          "side_effecting_count": {
+            "title": "Side Effecting Count",
+            "type": "integer"
+          },
+          "tool_count": {
+            "title": "Tool Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "server_id",
+          "tool_count",
+          "needs_review_count",
+          "side_effecting_count",
+          "agents_using",
+          "calls",
+          "calls_by_day",
+          "last_call_at"
+        ],
+        "title": "McpServerRollupItem",
+        "type": "object"
+      },
+      "McpServerRollupTotals": {
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "needs_review_total": {
+            "title": "Needs Review Total",
+            "type": "integer"
+          },
+          "servers_attention": {
+            "title": "Servers Attention",
+            "type": "integer"
+          },
+          "servers_healthy": {
+            "title": "Servers Healthy",
+            "type": "integer"
+          },
+          "servers_total": {
+            "title": "Servers Total",
+            "type": "integer"
+          },
+          "tools_total": {
+            "title": "Tools Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "servers_total",
+          "servers_healthy",
+          "servers_attention",
+          "tools_total",
+          "needs_review_total",
+          "calls"
+        ],
+        "title": "McpServerRollupTotals",
+        "type": "object"
+      },
+      "McpServerUsageAgent": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "name"
+        ],
+        "title": "McpServerUsageAgent",
+        "type": "object"
+      },
+      "McpServerUsagePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/McpServerUsageAgent"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "McpServerUsagePage",
         "type": "object"
       },
       "MeCapabilities": {
@@ -9786,6 +9993,34 @@
         "title": "RoutingRuleUpsert",
         "type": "object"
       },
+      "RunDecisionIn": {
+        "description": "One answer to a run parked on a \u00a76.8 approval gate. `node_id` names the\ngate being answered \u2014 carried so a client that raced a resume is answering\nsomething it can still identify, and so the audit row says *what* was\napproved rather than only that something was.",
+        "properties": {
+          "decision": {
+            "enum": [
+              "approve",
+              "reject"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "message": {
+            "default": "",
+            "title": "Message",
+            "type": "string"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_id",
+          "decision"
+        ],
+        "title": "RunDecisionIn",
+        "type": "object"
+      },
       "RunDetail": {
         "properties": {
           "run": {
@@ -12067,6 +12302,47 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "VariableSpec": {
+        "additionalProperties": false,
+        "description": "One run-scoped variable a flow declares (\u00a76.7 `$vars`).\n\nDeclared here rather than sprung into being by whoever writes first, so a\ntypo fails in the editor instead of resolving to `None` at 3am, and so the\neditor can offer the names before any of them has ever been written.\n\nThe type vocabulary is `ParamType`'s, deliberately \u2014 a flow author already\nknows those four words from every node's config, and `json` is the escape\nhatch for a list or an object.",
+        "properties": {
+          "default": {
+            "title": "Default"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "title": "Name",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "string",
+              "number",
+              "boolean",
+              "json"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "type"
+        ],
+        "title": "VariableSpec",
+        "type": "object"
+      },
       "VectorStoreOut": {
         "properties": {
           "name": {
@@ -13343,6 +13619,56 @@
           }
         },
         "summary": "Create Feedback"
+      }
+    },
+    "/v1/runs/{run_id}/human": {
+      "post": {
+        "description": "Answer a pipeline run parked on an approval gate.\n\nThe crew path for this is `POST /v1/conversations/{id}/message` \u2014 a\npipeline has no conversation to hang a reply off, so the decision is\naddressed to the run itself. Everything below it is the same mechanism:\nthe same `human_input` signal, the same `HumanMessage` payload, so the\ncross-run approval inbox (\u00a716, post-v1) has one thing to build on.\n\n409, never a silent no-op, when the run is not parked: an approval that\narrives after someone else answered, or after the gate timed out, must\ntell the caller so rather than accepting a decision that changed nothing.\nTwo reviewers racing is the expected case, not an edge case.",
+        "operationId": "post_run_decision_v1_runs__run_id__human_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunDecisionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Run Decision"
       }
     },
     "/v1/runs/{run_id}/replay": {

@@ -26,6 +26,7 @@ class ModelProfileUpdate:
             api_key (Union[None, Unset, str]):
             aws_credential (Union['ModelProfileUpdateAwsCredentialType0', None, Unset]):
             is_default (Union[None, Unset, bool]):
+            modality (Union[None, Unset, str]):
             model (Union[None, Unset, str]):
             name (Union[None, Unset, str]):
             params (Union['ModelProfileUpdateParamsType0', None, Unset]):
@@ -35,6 +36,7 @@ class ModelProfileUpdate:
     api_key: Union[None, Unset, str] = UNSET
     aws_credential: Union["ModelProfileUpdateAwsCredentialType0", None, Unset] = UNSET
     is_default: Union[None, Unset, bool] = UNSET
+    modality: Union[None, Unset, str] = UNSET
     model: Union[None, Unset, str] = UNSET
     name: Union[None, Unset, str] = UNSET
     params: Union["ModelProfileUpdateParamsType0", None, Unset] = UNSET
@@ -64,6 +66,12 @@ class ModelProfileUpdate:
             is_default = UNSET
         else:
             is_default = self.is_default
+
+        modality: Union[None, Unset, str]
+        if isinstance(self.modality, Unset):
+            modality = UNSET
+        else:
+            modality = self.modality
 
         model: Union[None, Unset, str]
         if isinstance(self.model, Unset):
@@ -100,6 +108,8 @@ class ModelProfileUpdate:
             field_dict["aws_credential"] = aws_credential
         if is_default is not UNSET:
             field_dict["is_default"] = is_default
+        if modality is not UNSET:
+            field_dict["modality"] = modality
         if model is not UNSET:
             field_dict["model"] = model
         if name is not UNSET:
@@ -153,6 +163,15 @@ class ModelProfileUpdate:
 
         is_default = _parse_is_default(d.pop("is_default", UNSET))
 
+        def _parse_modality(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        modality = _parse_modality(d.pop("modality", UNSET))
+
         def _parse_model(data: object) -> Union[None, Unset, str]:
             if data is None:
                 return data
@@ -201,6 +220,7 @@ class ModelProfileUpdate:
             api_key=api_key,
             aws_credential=aws_credential,
             is_default=is_default,
+            modality=modality,
             model=model,
             name=name,
             params=params,

@@ -6,6 +6,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
+from ..models.mcp_server_out_auth_status import McpServerOutAuthStatus
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="McpServerOut")
@@ -23,9 +24,11 @@ class McpServerOut:
         status (str):
         updated_at (datetime.datetime):
         url (str):
+        auth_status (Union[Unset, McpServerOutAuthStatus]):  Default: McpServerOutAuthStatus.PUBLIC.
         auth_type (Union[Unset, str]):  Default: 'none'.
         authorize_url (Union[None, Unset, str]):
         credential_id (Union[None, Unset, str]):
+        description (Union[Unset, str]):  Default: ''.
         tool_count (Union[Unset, int]):  Default: 0.
     """
 
@@ -37,9 +40,11 @@ class McpServerOut:
     status: str
     updated_at: datetime.datetime
     url: str
+    auth_status: Union[Unset, McpServerOutAuthStatus] = McpServerOutAuthStatus.PUBLIC
     auth_type: Union[Unset, str] = "none"
     authorize_url: Union[None, Unset, str] = UNSET
     credential_id: Union[None, Unset, str] = UNSET
+    description: Union[Unset, str] = ""
     tool_count: Union[Unset, int] = 0
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -65,6 +70,10 @@ class McpServerOut:
 
         url = self.url
 
+        auth_status: Union[Unset, str] = UNSET
+        if not isinstance(self.auth_status, Unset):
+            auth_status = self.auth_status.value
+
         auth_type = self.auth_type
 
         authorize_url: Union[None, Unset, str]
@@ -78,6 +87,8 @@ class McpServerOut:
             credential_id = UNSET
         else:
             credential_id = self.credential_id
+
+        description = self.description
 
         tool_count = self.tool_count
 
@@ -95,12 +106,16 @@ class McpServerOut:
                 "url": url,
             }
         )
+        if auth_status is not UNSET:
+            field_dict["auth_status"] = auth_status
         if auth_type is not UNSET:
             field_dict["auth_type"] = auth_type
         if authorize_url is not UNSET:
             field_dict["authorize_url"] = authorize_url
         if credential_id is not UNSET:
             field_dict["credential_id"] = credential_id
+        if description is not UNSET:
+            field_dict["description"] = description
         if tool_count is not UNSET:
             field_dict["tool_count"] = tool_count
 
@@ -143,6 +158,13 @@ class McpServerOut:
 
         url = d.pop("url")
 
+        _auth_status = d.pop("auth_status", UNSET)
+        auth_status: Union[Unset, McpServerOutAuthStatus]
+        if isinstance(_auth_status, Unset):
+            auth_status = UNSET
+        else:
+            auth_status = McpServerOutAuthStatus(_auth_status)
+
         auth_type = d.pop("auth_type", UNSET)
 
         def _parse_authorize_url(data: object) -> Union[None, Unset, str]:
@@ -163,6 +185,8 @@ class McpServerOut:
 
         credential_id = _parse_credential_id(d.pop("credential_id", UNSET))
 
+        description = d.pop("description", UNSET)
+
         tool_count = d.pop("tool_count", UNSET)
 
         mcp_server_out = cls(
@@ -174,9 +198,11 @@ class McpServerOut:
             status=status,
             updated_at=updated_at,
             url=url,
+            auth_status=auth_status,
             auth_type=auth_type,
             authorize_url=authorize_url,
             credential_id=credential_id,
+            description=description,
             tool_count=tool_count,
         )
 

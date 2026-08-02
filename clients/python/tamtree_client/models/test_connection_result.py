@@ -1,8 +1,10 @@
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import Any, TypeVar, Union, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
+
+from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="TestConnectionResult")
 
@@ -14,11 +16,13 @@ class TestConnectionResult:
         latency_ms (int):
         message (str):
         ok (bool):
+        dim (Union[None, Unset, int]):
     """
 
     latency_ms: int
     message: str
     ok: bool
+    dim: Union[None, Unset, int] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -27,6 +31,12 @@ class TestConnectionResult:
         message = self.message
 
         ok = self.ok
+
+        dim: Union[None, Unset, int]
+        if isinstance(self.dim, Unset):
+            dim = UNSET
+        else:
+            dim = self.dim
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -37,6 +47,8 @@ class TestConnectionResult:
                 "ok": ok,
             }
         )
+        if dim is not UNSET:
+            field_dict["dim"] = dim
 
         return field_dict
 
@@ -49,10 +61,20 @@ class TestConnectionResult:
 
         ok = d.pop("ok")
 
+        def _parse_dim(data: object) -> Union[None, Unset, int]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, int], data)
+
+        dim = _parse_dim(d.pop("dim", UNSET))
+
         test_connection_result = cls(
             latency_ms=latency_ms,
             message=message,
             ok=ok,
+            dim=dim,
         )
 
         test_connection_result.additional_properties = d

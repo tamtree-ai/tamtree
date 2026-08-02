@@ -28,6 +28,24 @@ idempotent, and it refuses to run under `TAMTREE_ENV=prod`. The Playwright
 journey (`make journey`, with a worker running via `uv run tamtree worker`)
 signs in with the same seeded user.
 
+### Set a root key before you store any credential
+
+```sh
+cp .env.example .env
+printf 'TAMTREE_ROOT_KEY=%s\n' "$(openssl rand -base64 32)" >> .env
+```
+
+The `tamtree` command loads a working-directory `.env`, so this reaches the API,
+both workers, and every CLI subcommand. Real environment variables always win
+over it, which is why deployments (Compose `environment:`, a Helm Secret,
+`TAMTREE_ROOT_KEY_FILE`) are unaffected by whatever is in yours.
+
+Skip it and `TAMTREE_ROOT_KEY` is unset, so the boot generates an **ephemeral**
+key — it logs "stored credentials will not survive a restart", and it means it.
+Every restart, including every `--reload` from saving a Python file, permanently
+strands every credential in your dev database, and the api and worker hold
+different keys from each other in the meantime.
+
 `make dev` runs everything from source: edit Python under `packages/` and
 uvicorn reloads; edit the frontend and Vite hot-reloads. The Vite dev server
 proxies `/api` to the API. Backing services (Postgres+pgvector, Redis,

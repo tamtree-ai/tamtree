@@ -13,11 +13,13 @@ from tamtree_sdk.items import BinaryRef
 
 __all__ = [
     "MAX_NESTING_DEPTH",
+    "ApprovalPark",
     "AsyncGuardrailInput",
     "AttachmentRef",
     "CodePackageResolveFail",
     "CodePackageResolveInput",
     "CodePackageResolveResult",
+    "CollectLoopIterationInput",
     "CollectPipelineCallInput",
     "ComposerTurnFail",
     "ComposerTurnInput",
@@ -32,8 +34,10 @@ __all__ = [
     "EvalPlan",
     "EvalRunInput",
     "EvalRunOutput",
+    "EvaluateLoopConditionInput",
     "FinalizeConversationInput",
     "FinalizeEvalRunInput",
+    "FinalizeLoopOutputInput",
     "FinalizeRunInput",
     "GuardrailDriftInput",
     "GuardrailDriftResult",
@@ -48,9 +52,13 @@ __all__ = [
     "KbIngestComplete",
     "KbIngestFail",
     "KbIngestInput",
+    "LoopCollected",
+    "LoopFailure",
+    "LoopStage",
     "NodeRole",
     "NodeStepInput",
     "OnError",
+    "ParkForApprovalInput",
     "PersistCrewNodeOutputInput",
     "PersistErrorOutputInput",
     "PersistSubflowNodeOutputInput",
@@ -65,6 +73,7 @@ __all__ = [
     "PrivacyEraseInput",
     "PublishedFlow",
     "RecordPollErrorInput",
+    "ResumeFromApprovalInput",
     "ResumeValue",
     "RunInput",
     "RunOutput",
@@ -75,6 +84,7 @@ __all__ = [
     "SkillScanFail",
     "SkillScanInput",
     "SkillScanResult",
+    "StageLoopIterationInput",
     "StageSubflowInput",
     "StepRecord",
     "StepResult",
@@ -86,7 +96,7 @@ __all__ = [
 
 RunStatus = Literal["succeeded", "failed", "cancelled"]
 OnError = Literal["stop", "continue", "error_output"]
-NodeRole = Literal["standard", "agent", "crew", "subflow", "wait"]
+NodeRole = Literal["standard", "agent", "approval", "crew", "subflow", "loop", "wait"]
 SegmentKind = Literal["final_answer", "awaiting_human", "turn_budget", "pipeline_call"]
 
 # P4.10: nesting levels a run may compose (pipeline → crew → pipeline → …).
@@ -266,6 +276,12 @@ class HumanMessage(BaseModel):
     # P8.7 (WS6): append-only, back-compat — older payloads have no field and
     # deserialize to []. Only the widget message surface sets it today.
     attachments: list[AttachmentRef] = Field(default_factory=list)
+    # Phase 4 approval gate: who decided, as the API's audit principal names
+    # them. Append-only and unused by the crew path — a pipeline gate stamps it
+    # onto the items it passes through, because "approved" without "by whom" is
+    # not an audit trail. Never trusted from the signal alone: the route sets it
+    # from the authenticated caller, never from the request body.
+    decided_by: str = ""
 
     def resume_payload(self) -> str | dict[str, Any]:
         """What the harness resumes the graph with (§6.8): the reply text
@@ -362,6 +378,12 @@ class StepResult(BaseModel):
     # workspace over an enabled budget — the workflow cancels at the next
     # step boundary instead of dispatching further activities.
     budget_exceeded: bool = False
+    # §6.7 `$vars` (D-V4): what this step wrote through `ctx.set_variable`,
+    # buffered during `execute()` and lifted here on success only — the
+    # workflow merges it into the run's variables. Same shape as the usage
+    # buffer it copies: the node records, the activity collects, the workflow
+    # consumes. Empty for every node that writes none, which is all but one.
+    variable_updates: dict[str, Any] = Field(default_factory=dict)
 
 
 class RunOutput(BaseModel):
@@ -380,6 +402,10 @@ class RunOutput(BaseModel):
 class NodeStepInput(BaseModel):
     run: RunInput
     node_id: str
+    # §6.7 `$vars`: the run's variables as of this dispatch. Travelling in the
+    # *input* is what makes a retry idempotent (D-V5) — a second attempt of
+    # `{{ $vars['n'] + 1 }}` resolves against the same snapshot as the first.
+    variables: dict[str, Any] = Field(default_factory=dict)
 
 
 class AsyncGuardrailInput(BaseModel):
@@ -453,6 +479,131 @@ class PersistSubflowNodeOutputInput(BaseModel):
     node_id: str
     flow_id: str
     flow_version: int
+
+
+class StageLoopIterationInput(BaseModel):
+    """§WS2 Loop: stage pass `iteration` of a loop node. `for_each` slices the
+    node's own input items into the pass's batch; `while` carries the previous
+    pass's collected output forward as this pass's input. Either way the items
+    are checked against the body trigger's `input_schema` and written as the
+    child's trigger doc under the pass's `{node}:{k}.` prefix."""
+
+    run: RunInput
+    node_id: str
+    flow_id: str
+    flow_version: int
+    iteration: int
+    mode: str
+    batch_size: int
+
+
+class LoopStage(BaseModel):
+    """`stage_loop_iteration` outcome. `error` names a contract violation, so
+    the node fails through its on_error matrix without starting the child;
+    `exhausted` means `for_each` ran out of input items — the loop stops
+    cleanly, which is not a failure."""
+
+    error: str | None = None
+    exhausted: bool = False
+
+
+class CollectLoopIterationInput(BaseModel):
+    """§WS2 Loop: after pass `iteration`'s child completes, persist its result
+    under the pseudo-node id `{node}:{k}` — the same "last node in stored order
+    with a main output" rule sub-workflows use. No StepRecord is written for
+    the loop node here; `finalize_loop_output` writes the one record that
+    stands for the whole loop."""
+
+    run: RunInput
+    node_id: str
+    flow_id: str
+    flow_version: int
+    iteration: int
+
+
+class LoopCollected(BaseModel):
+    """What a collected pass produced, for the workflow's history."""
+
+    items_count: int = 0
+    output_ref: str = ""
+
+
+class EvaluateLoopConditionInput(BaseModel):
+    """§WS2 Loop, D-L4: resolve a `while` loop's condition in an activity —
+    workflow code has no evaluator. The scope is the pass's output (`$json` =
+    its first item) plus the run's variable snapshot (`$vars`), which the
+    workflow passes in because it is the only holder of the live dict."""
+
+    run: RunInput
+    node_id: str
+    iteration: int
+    condition: str
+    variables: dict[str, Any] = Field(default_factory=dict)
+
+
+class LoopFailure(BaseModel):
+    """One `for_each` pass that failed under `on_item_error: skip`."""
+
+    iteration: int
+    error: str
+
+
+class FinalizeLoopOutputInput(BaseModel):
+    """§WS2 Loop: assemble the loop node's own output doc from the passes that
+    ran and record its single step. `for_each` concatenates every pass's items
+    in order; `while` takes the last pass only (the loop is a fold). Each entry
+    in `failures` becomes one item on the `failed` port."""
+
+    run: RunInput
+    node_id: str
+    mode: str
+    iterations: int
+    failures: list[LoopFailure] = Field(default_factory=list)
+
+
+class ParkForApprovalInput(BaseModel):
+    """Phase 4 approval gate: park the run at `node_id` and tell anyone
+    watching. The activity transitions the run to `awaiting_human` through the
+    §6.2 validator, writes the node's `running` step row, and publishes the
+    §17.4 `awaiting_human` event carrying the resolved headline and context —
+    resolved *here*, because an activity has the evaluator and the step's input
+    items and workflow code has neither.
+
+    `workflow_id` rides along so the event names the execution a decision must
+    be signalled to; `variables` is the run's `$vars` snapshot, the same one
+    every other step's expressions resolve against."""
+
+    run: RunInput
+    node_id: str
+    workflow_id: str = ""
+    variables: dict[str, Any] = Field(default_factory=dict)
+
+
+class ApprovalPark(BaseModel):
+    """What the park recorded, for the workflow's history and for the resume
+    step record — the reviewer sees the resolved strings, so the resume must
+    write back the same ones the park published."""
+
+    title: str = ""
+    message: str = ""
+
+
+class ResumeFromApprovalInput(BaseModel):
+    """Phase 4 approval gate: the decision came in (or the wait timed out) —
+    transition the run back to `running`, persist the node's output document on
+    the decided port, and record the completed step.
+
+    The items pass through unchanged apart from `_approval` on each one (the
+    same underscore convention `_check` uses), so a downstream step reads the
+    data it would have read without the gate and can still see who cleared it."""
+
+    run: RunInput
+    node_id: str
+    decision: str  # "approve" | "reject"
+    message: str = ""
+    decided_by: str = ""
+    title: str = ""
+    timed_out: bool = False
 
 
 class ErrorRunInput(BaseModel):
@@ -598,6 +749,9 @@ class PlanNode(BaseModel):
     type: str
     role: NodeRole = "standard"
     wait_seconds: float = 0.0
+    # §6.6's second Wait shape: an ISO-8601 moment, already normalised to UTC by
+    # the activity. Set only in `until` mode, and it wins over `wait_seconds`.
+    wait_until: str = ""
     timeout_s: int | None = None
     retry_on_fail: bool = False
     max_retries: int = 3
@@ -614,6 +768,28 @@ class PlanNode(BaseModel):
     subflow_flow_id: str | None = None
     subflow_flow_version: int | None = None
     subflow_task_queue: str | None = None
+    # §WS2 Loop: the body flow, pinned exactly as the sub-workflow group is —
+    # the loop branch starts one child `PipelineWorkflow` per pass from these.
+    # The knobs travel with the plan because the workflow decides how many
+    # passes to run, and it may not read params (they are activity-side).
+    loop_flow_id: str | None = None
+    loop_flow_version: int | None = None
+    loop_task_queue: str | None = None
+    loop_mode: str = "for_each"
+    # The raw `{{ }}` string, resolved per pass in an activity (D-L4): workflow
+    # code cannot evaluate expressions, and a condition that could not read the
+    # pass's output would be useless.
+    loop_condition: str = ""
+    loop_batch_size: int = 1
+    loop_max_iterations: int = 25  # clamped 1..500 by `load_execution_plan`
+    loop_on_max_iterations: str = "fail"
+    loop_on_item_error: str = "stop"
+    # Phase 4 approval gate: only the two knobs the *workflow* acts on. The
+    # headline and the reviewer's context stay activity-side, where they can
+    # resolve their `{{ }}` expressions against the step's input — the workflow
+    # never reads them, so carrying them here would only freeze them unresolved.
+    approval_timeout_s: float = 86400.0  # 0 ⇒ wait forever
+    approval_on_timeout: str = "reject"
 
 
 class PlanEdge(BaseModel):
@@ -644,6 +820,10 @@ class WorkflowPlan(BaseModel):
     # this field, so scheduling stays deterministic). Append-only, default False:
     # replayed histories without it take the prod path unchanged.
     dev_mode: bool = False
+    # §6.7 `$vars`: the flow's declared variables as name -> default, so the
+    # workflow seeds the run's state without a second load. A dict, not the
+    # specs: the workflow only ever needs the starting values.
+    variable_defaults: dict[str, Any] = Field(default_factory=dict)
 
     def should_run(self, node_id: str, results: Mapping[str, StepResult]) -> bool:
         """A node runs when any incoming data edge's source emitted items on

@@ -61,8 +61,13 @@ export const createCredential = (body: CredentialCreate) =>
 export const updateCredential = (id: string, body: CredentialUpdate) =>
   api<Credential>(`/api/credentials/${id}`, { method: 'PUT', body });
 
-export const deleteCredential = (id: string) =>
-  api<void>(`/api/credentials/${id}`, { method: 'DELETE' });
+/**
+ * Rejects with a 409 when MCP servers still use this credential — the message
+ * names them. Pass `force` to delete anyway, which unlinks every one of those
+ * servers and leaves them making unauthenticated calls.
+ */
+export const deleteCredential = (id: string, force = false) =>
+  api<void>(`/api/credentials/${id}${force ? '?force=true' : ''}`, { method: 'DELETE' });
 
 export const testCredential = (id: string) =>
   api<TestConnectionResult>(`/api/credentials/${id}/test`, { method: 'POST' });

@@ -33,6 +33,7 @@ class PollTriggerNode:
         name="tamtree.poll_trigger",
         display_name="Poll for new data",
         description="Checks an address on a schedule and starts the flow for anything new.",
+        category="Triggers",
         kind="trigger",
         inputs=[],
         # Optional HTTP auth via the §7 store — the flow supplies the credential

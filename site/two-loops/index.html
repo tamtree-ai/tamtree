@@ -557,6 +557,118 @@
   
   
     <li class="md-nav__item">
+      <a href="../webhook-responses/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Answering a webhook caller
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../shaping-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shaping data between steps
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../composition/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How your workflows work together
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../approvals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Stopping to ask a person
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../observability/" class="md-nav__link">
         
   
@@ -1520,20 +1632,26 @@ observability that a hand-wired canvas cycle would not have.</p>
 <p><strong>Iterate over a list — works today, no loop construct at all.</strong> The engine is
 item-based: every node runs once per input item. <code>Trigger → Split Out → action
 → Aggregate</code> <em>is</em> the for-each; fan-out is the default, not a feature.</p>
-<p><strong>Bounded iteration — the Loop node</strong> <em>(roadmap)</em>. A reserved node that runs a
-body sub-flow repeatedly in workflow code — once per batch of items (with
-per-pass error isolation: pass 7 of 100 failing routes one item to a <code>failed</code>
-port instead of aborting the step), or while a condition on the pass's output
-stays true, capped by <code>max_iterations</code>. Iteration lives in the runtime, where
-durable execution wants it; the canvas stays acyclic.</p>
-<p><strong>A full state machine — the trampoline recipe</strong> <em>(roadmap: Loop + workflow
-variables)</em>. The classic encoding of any finite state machine is a state value,
-a loop, and a switch:</p>
-<div class="highlight"><pre><span></span><code>Loop (while: {{ $json.state != &quot;done&quot; }})
-  body: Switch on {{ $json.state }}
+<p><strong>Bounded iteration — the Loop node.</strong> A reserved node that runs a body
+sub-flow repeatedly in workflow code — once per batch of items (with per-pass
+error isolation: pass 7 of 100 failing routes one item to a <code>failed</code> port
+instead of aborting the step), or while a condition on the pass's output stays
+true, capped by <code>max_iterations</code>. Iteration lives in the runtime, where durable
+execution wants it; the canvas stays acyclic. The body is a separate published
+flow that starts with a Sub-workflow Trigger; <code>examples/loop-while.flow.json</code>
+and <code>examples/loop-body.flow.json</code> are the pair.</p>
+<p><strong>A full state machine — the trampoline recipe</strong> (Loop + workflow variables).
+The classic encoding of any finite state machine is a state value, a loop, and
+a switch:</p>
+<div class="highlight"><pre><span></span><code>Loop (while: {{ $json[&#39;state&#39;] != &quot;done&quot; }})
+  body: Switch on {{ $json[&#39;state&#39;] }}
         → one branch per state
         → each branch ends with Set Fields writing the next state
 </code></pre></div>
+<p>The state travels on the item, not in a variable: a <code>Set Variable</code> inside the
+body writes the <em>body's</em> own scope, and the parent's <code>$vars</code> stay read-only and
+frozen for the whole loop. (Fields are read by subscript — <code>$json['state']</code>,
+never <code>$json.state</code>, which is true of every expression in Tamtree.)</p>
 <p>That is a bounded FSM interpreter built from ordinary primitives — with
 everything the DAG contract guarantees intact: save-time validation, an
 iteration cap instead of a hung run, one inspectable output per pass,
@@ -1542,6 +1660,10 @@ deterministic replay.</p>
 requires judgment rather than a switchable condition, the router <em>is</em> an agent:
 use a crew, and give it pipelines as tools. The agent-first answer to "I need a
 smarter graph" is "you need an agent in the graph."</p>
+<p>Each of these puts one machine inside the other, which is the subject of its own
+page: <a href="../composition/">Composition</a> covers the three seams — a crew as a node, a
+pipeline as an agent's tool, one workflow calling another — and how to pick
+between them.</p>
 <h2 id="could-tamtree-ever-ship-langgraph-style-graphs">Could Tamtree ever ship LangGraph-style graphs?<a class="headerlink" href="#could-tamtree-ever-ship-langgraph-style-graphs" title="Permanent link">&para;</a></h2>
 <p>The architecture keeps the door open without paying for it today: <code>flow_type</code>
 is a discriminator (<code>pipeline | crew</code>), so a third machine type — cyclic

@@ -321,6 +321,42 @@ describe('display_options gating', () => {
   it('isFieldVisible: no display_options means always visible', () => {
     expect(isFieldVisible({ name: 'x', label: 'X', type: 'string' }, {})).toBe(true);
   });
+
+  it('falls back to the controller default for params saved before it existed', () => {
+    // A Wait step stored as {seconds: 3600} predates Wait's `mode` param.
+    // Without the default fallback its Seconds field vanishes from the panel.
+    const wait: ParamField[] = [
+      {
+        name: 'mode',
+        label: 'Wait',
+        type: 'options',
+        default: 'duration',
+        options: [
+          { value: 'duration', label: 'For a duration' },
+          { value: 'until', label: 'Until a moment' },
+        ],
+      },
+      {
+        name: 'seconds',
+        label: 'Seconds',
+        type: 'number',
+        display_options: { show: { mode: ['duration'] } },
+      },
+      {
+        name: 'until',
+        label: 'Until',
+        type: 'string',
+        display_options: { show: { mode: ['until'] } },
+      },
+    ];
+    panel(wait, { seconds: 3600 });
+    expect(screen.getByText('Seconds')).toBeInTheDocument();
+    expect(screen.queryByText('Until')).not.toBeInTheDocument();
+    // A controller with neither a stored value nor a default still gates.
+    expect(isFieldVisible(wait[1], {}, [{ name: 'mode', label: 'Wait', type: 'options' }])).toBe(
+      false,
+    );
+  });
 });
 
 describe('json param commit', () => {
@@ -331,7 +367,7 @@ describe('json param commit', () => {
 
   it('keeps invalid JSON and expressions as the raw string', () => {
     expect(parseJsonParam('{"mid-edit":')).toBe('{"mid-edit":');
-    expect(parseJsonParam('{{ $json.total }}')).toBe('{{ $json.total }}');
+    expect(parseJsonParam('{{ $json["total"] }}')).toBe('{{ $json["total"] }}');
   });
 
   it('commits the edited JSON on blur', () => {

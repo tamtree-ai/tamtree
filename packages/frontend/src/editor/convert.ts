@@ -169,6 +169,10 @@ export function graphToFlow(
     nodes_in_order: computeNodesInOrder(nodes, edges, previous.nodes_in_order),
     ...(pins.length > 0 ? { pinned_data: Object.fromEntries(pins) } : {}),
     ...(previous.settings ? { settings: previous.settings } : {}),
+    // Flow-level state the canvas does not own, carried forward explicitly:
+    // this function rebuilds the definition from the graph, so anything not
+    // named here is deleted by the next node drag.
+    ...(previous.variables ? { variables: previous.variables } : {}),
   };
 }
 

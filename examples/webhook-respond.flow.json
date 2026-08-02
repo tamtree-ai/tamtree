@@ -1,0 +1,60 @@
+{
+  "api_version": "tamtree.dev/v1",
+  "flow_type": "pipeline",
+  "nodes": [
+    {
+      "id": "hook",
+      "type": "tamtree.webhook_trigger",
+      "position": [0.0, 0.0],
+      "params": {
+        "path": "orders_example_replace_me",
+        "respond": "when_finished"
+      }
+    },
+    {
+      "id": "lookup",
+      "type": "tamtree.set",
+      "position": [200.0, 0.0],
+      "params": {
+        "keep_only_set": true,
+        "fields": {
+          "order_id": "A-1042",
+          "state": "shipped",
+          "carrier": "Royal Mail"
+        }
+      }
+    },
+    {
+      "id": "reply",
+      "type": "tamtree.respond_to_webhook",
+      "position": [400.0, 0.0],
+      "params": {
+        "source": "json",
+        "status_code": 200,
+        "headers": {
+          "x-order-state": "{{ $json['state'] }}"
+        },
+        "body": {
+          "order": "{{ $json['order_id'] }}",
+          "shipped_with": "{{ $json['carrier'] }}"
+        }
+      }
+    },
+    {
+      "id": "audit",
+      "type": "tamtree.set",
+      "position": [600.0, 0.0],
+      "params": {
+        "fields": {
+          "logged": "responded {{ $json['_response']['status_code'] }}"
+        }
+      }
+    }
+  ],
+  "connections": [
+    { "from_node": "hook", "to_node": "lookup" },
+    { "from_node": "lookup", "to_node": "reply" },
+    { "from_node": "reply", "to_node": "audit" }
+  ],
+  "nodes_in_order": ["hook", "lookup", "reply", "audit"]
+}

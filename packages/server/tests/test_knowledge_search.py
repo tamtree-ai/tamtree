@@ -15,6 +15,7 @@ from tamtree_sdk import PluginRegistry
 from tamtree_sdk.tools import ToolLimits, ToolSpec
 from tamtree_sdk.vectorstore import Chunk
 from tamtree_server.knowledge_ingest import PostgresKbStore, ServerIngestor
+from tamtree_server.knowledge_retrieval import EngineRetriever, KnowledgeRetrievalService
 from tamtree_server.knowledge_search import ENTRYPOINT, KnowledgeSearchRuntime
 from tamtree_server.pgvector_adapter import PgVectorAdapter
 from tamtree_server.pgvector_adapter import configure as configure_pgvector
@@ -408,3 +409,104 @@ async def test_a_chunk_with_no_metadata_returns_the_pre_p43_shape(
     )
     assert result.ok and result.output is not None
     assert "metadata" not in result.output["chunks"][0]
+
+
+# -- Phase 3 DoD (D-K10): the node seam and the agent tool are one search ------
+
+
+async def test_the_node_seam_and_the_agent_tool_return_the_same_chunks(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """`ctx.knowledge_search` (a pipeline node) and the managed
+    `knowledge.search` tool (an agent) are the same search, so a `Retrieve` node
+    and an agent holding the tool can never see one knowledge base differently.
+    Pinned because the two used to be one implementation and one copy of it,
+    which is exactly how retrieval quietly diverges.
+
+    Since P2.1 the shared thing is `KnowledgeRetrievalService`, reached here
+    through `EngineRetriever` — the seam the node context calls and then
+    flattens to plain dicts. The flattening is reproduced here rather than
+    imported, because the property under test is that both callers *rank the
+    same chunks the same way*, not that one module's helper agrees with itself.
+
+    The `Retrieve` node depends on `id` being here: it emits `chunk_ids`, which
+    is what the async groundedness judge harvests from a step's output.
+    """
+    ws, kb = await _seed_and_ingest(admin_engine, engine_role_engine, registry)
+    seam = EngineRetriever(
+        KnowledgeRetrievalService(engine=engine_role_engine, registry=registry, models=FakeModels())
+    )
+    runtime = _runtime(engine_role_engine, registry)
+
+    payload = await seam.search(ws, kb, "banana", k=3)
+    tool = await runtime.execute(
+        _SPEC,
+        {"kb_id": kb, "query": "banana", "k": 3},
+        workspace_id=ws,
+        idempotency_key=None,
+        limits=_LIMITS,
+    )
+
+    assert tool.ok, tool.error
+    assert tool.output is not None
+    from_node = [
+        {
+            "id": chunk.id,
+            "text": chunk.text,
+            "score": chunk.score,
+            "document_id": chunk.document_id,
+            "ord": chunk.ord,
+            "metadata": dict(chunk.metadata),
+        }
+        for chunk in payload.chunks
+        if not chunk.is_context
+    ]
+    assert from_node, "the seeded KB must retrieve the banana chunk"
+    assert set(from_node[0]) == {"id", "text", "score", "document_id", "ord", "metadata"}
+    # Same chunks, same order, same scores. Not dict equality: P4.3 lets the
+    # tool omit `metadata` when a chunk carries none, and that divergence in the
+    # agent-facing envelope is deliberate — the ranking is what must not differ.
+    assert (
+        [chunk["id"] for chunk in from_node]
+        == [chunk["id"] for chunk in tool.output["chunks"]]
+        == tool.output["chunk_ids"]
+    )
+    assert [chunk["score"] for chunk in from_node] == [
+        chunk["score"] for chunk in tool.output["chunks"]
+    ]
+
+
+async def test_the_node_seam_raises_for_a_kb_that_does_not_resolve(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """The two callers differ in exactly one place, deliberately: the tool folds
+    a failure into a `ToolResult` an agent reads and retries, while the seam
+    raises so the step fails and the author sees it. `EngineRetriever` re-raises
+    as a plain `LookupError` so a node — which cannot import the server — can
+    still catch it."""
+    ws, _ = await _seed_and_ingest(admin_engine, engine_role_engine, registry)
+    seam = EngineRetriever(
+        KnowledgeRetrievalService(engine=engine_role_engine, registry=registry, models=FakeModels())
+    )
+
+    with pytest.raises(LookupError, match="not found"):
+        await seam.search(ws, str(uuid.uuid4()), "banana")
+
+
+async def test_per_call_overrides_fall_back_to_the_kb_settings(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """None means "use the knowledge base's setting" on the seam, which is what
+    lets `Retrieve` expose 0 / "" in the editor as "leave it to the KB". The
+    seam spells the score floor `threshold`; `ctx.knowledge_search` still
+    publishes it to nodes as `min_score`."""
+    ws, kb = await _seed_labeled_kb(admin_engine, engine_role_engine, top_k=2)
+    seam = EngineRetriever(
+        KnowledgeRetrievalService(engine=engine_role_engine, registry=registry, models=FakeModels())
+    )
+
+    kb_default = await seam.search(ws, kb, "annual")
+    assert len(kb_default.chunks) == 2  # the KB's retriever_top_k, not a seam default
+
+    assert len((await seam.search(ws, kb, "annual", k=1)).chunks) == 1
+    assert (await seam.search(ws, kb, "annual", threshold=999.0)).chunks == []

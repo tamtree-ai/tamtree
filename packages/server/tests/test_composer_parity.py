@@ -165,7 +165,7 @@ async def test_a_whole_scripted_turn_ends_at_an_engine_valid_definition() -> Non
                     "add_node",
                     {
                         "node_type": "tamtree-nodes.slack",
-                        "params": {"text": "{{ $json.n }} orders"},
+                        "params": {"text": "{{ $json['n'] }} orders"},
                         "after_node_id": "code_1",
                     },
                 ),

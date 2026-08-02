@@ -67,27 +67,3 @@ export function agentAttentionTone(agent: Agent): 'neutral' | 'warning' {
   const skillQuarantined = agent.skills.some((s) => s.scan_status === 'quarantined');
   return toolNeedsAttention || skillQuarantined ? 'warning' : 'neutral';
 }
-
-const grapheme = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-
-function firstGraphemes(text: string, count: number): string {
-  const segments = Array.from(grapheme.segment(text), (s) => s.segment);
-  return segments.slice(0, count).join('');
-}
-
-/**
- * Task 7.3: up to two characters — the first letters of the first two words,
- * or the first two graphemes of a single word. `Intl.Segmenter` (not
- * `name[0]`/`Array.from(name)`) so a surrogate pair or a combined emoji
- * never gets torn in half.
- */
-export function agentInitial(agent: Agent): string {
-  const name = agent.name.trim();
-  if (!name) return '?';
-  const words = name.split(/\s+/).filter(Boolean);
-  const monogram =
-    words.length >= 2
-      ? firstGraphemes(words[0], 1) + firstGraphemes(words[1], 1)
-      : firstGraphemes(words[0], 2);
-  return monogram.toUpperCase();
-}

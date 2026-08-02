@@ -4,7 +4,7 @@
     "flow_type": "pipeline",
     "nodes": [
       {"id": "trigger", "type": "test.trigger", "position": [0, 0]},
-      {"id": "route", "type": "test.if", "params": {"condition": "{{ $json.ok }}"}, "position": [220, 0]},
+      {"id": "route", "type": "test.if", "params": {"condition": "{{ $json['ok'] }}"}, "position": [220, 0]},
       {"id": "yes", "type": "test.set", "position": [440, -80]},
       {"id": "no", "type": "test.set", "position": [440, 80]},
       {"id": "join", "type": "test.set", "position": [660, 0]}

@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from ..models.flow_definition_pinned_data import FlowDefinitionPinnedData
     from ..models.flow_settings import FlowSettings
     from ..models.node_instance import NodeInstance
+    from ..models.variable_spec import VariableSpec
 
 
 T = TypeVar("T", bound="FlowDefinition")
@@ -30,6 +31,7 @@ class FlowDefinition:
             invoke with the error payload when a top-level run of this flow fails
             (P9.2 error workflows); the payload arrives at that flow's Error Trigger
             node. An error run never dispatches a further error run (no cascades).
+        variables (Union[Unset, list['VariableSpec']]):
     """
 
     connections: list["Connection"]
@@ -39,6 +41,7 @@ class FlowDefinition:
     api_version: Union[Literal["tamtree.dev/v1"], Unset] = "tamtree.dev/v1"
     pinned_data: Union[Unset, "FlowDefinitionPinnedData"] = UNSET
     settings: Union[Unset, "FlowSettings"] = UNSET
+    variables: Union[Unset, list["VariableSpec"]] = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         connections = []
@@ -65,6 +68,13 @@ class FlowDefinition:
         if not isinstance(self.settings, Unset):
             settings = self.settings.to_dict()
 
+        variables: Union[Unset, list[dict[str, Any]]] = UNSET
+        if not isinstance(self.variables, Unset):
+            variables = []
+            for variables_item_data in self.variables:
+                variables_item = variables_item_data.to_dict()
+                variables.append(variables_item)
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -81,6 +91,8 @@ class FlowDefinition:
             field_dict["pinned_data"] = pinned_data
         if settings is not UNSET:
             field_dict["settings"] = settings
+        if variables is not UNSET:
+            field_dict["variables"] = variables
 
         return field_dict
 
@@ -90,6 +102,7 @@ class FlowDefinition:
         from ..models.flow_definition_pinned_data import FlowDefinitionPinnedData
         from ..models.flow_settings import FlowSettings
         from ..models.node_instance import NodeInstance
+        from ..models.variable_spec import VariableSpec
 
         d = dict(src_dict)
         connections = []
@@ -128,6 +141,13 @@ class FlowDefinition:
         else:
             settings = FlowSettings.from_dict(_settings)
 
+        variables = []
+        _variables = d.pop("variables", UNSET)
+        for variables_item_data in _variables or []:
+            variables_item = VariableSpec.from_dict(variables_item_data)
+
+            variables.append(variables_item)
+
         flow_definition = cls(
             connections=connections,
             flow_type=flow_type,
@@ -136,6 +156,7 @@ class FlowDefinition:
             api_version=api_version,
             pinned_data=pinned_data,
             settings=settings,
+            variables=variables,
         )
 
         return flow_definition

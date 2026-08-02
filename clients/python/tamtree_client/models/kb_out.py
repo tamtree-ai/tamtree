@@ -19,17 +19,24 @@ class KbOut:
     Attributes:
         chunk_count (int):
         chunk_overlap_pct (int):
+        chunk_strategy (str):
         chunk_target_tokens (int):
         created_at (datetime.datetime):
         description (str):
+        distance_metric (str):
         document_count (int):
         embed_dim (int):
+        embed_model (str):
         embed_profile (str):
         id (str):
         name (str):
+        rerank_profile (str):
+        rerank_top_n (Union[None, int]):
         retriever_filters (KbOutRetrieverFilters):
+        retriever_hybrid_alpha (Union[None, float]):
         retriever_min_score (Union[None, float]):
         retriever_mode (str):
+        retriever_neighbor_radius (int):
         retriever_top_k (int):
         updated_at (datetime.datetime):
         vector_store (str):
@@ -37,17 +44,24 @@ class KbOut:
 
     chunk_count: int
     chunk_overlap_pct: int
+    chunk_strategy: str
     chunk_target_tokens: int
     created_at: datetime.datetime
     description: str
+    distance_metric: str
     document_count: int
     embed_dim: int
+    embed_model: str
     embed_profile: str
     id: str
     name: str
+    rerank_profile: str
+    rerank_top_n: Union[None, int]
     retriever_filters: "KbOutRetrieverFilters"
+    retriever_hybrid_alpha: Union[None, float]
     retriever_min_score: Union[None, float]
     retriever_mode: str
+    retriever_neighbor_radius: int
     retriever_top_k: int
     updated_at: datetime.datetime
     vector_store: str
@@ -58,15 +72,21 @@ class KbOut:
 
         chunk_overlap_pct = self.chunk_overlap_pct
 
+        chunk_strategy = self.chunk_strategy
+
         chunk_target_tokens = self.chunk_target_tokens
 
         created_at = self.created_at.isoformat()
 
         description = self.description
 
+        distance_metric = self.distance_metric
+
         document_count = self.document_count
 
         embed_dim = self.embed_dim
+
+        embed_model = self.embed_model
 
         embed_profile = self.embed_profile
 
@@ -74,12 +94,22 @@ class KbOut:
 
         name = self.name
 
+        rerank_profile = self.rerank_profile
+
+        rerank_top_n: Union[None, int]
+        rerank_top_n = self.rerank_top_n
+
         retriever_filters = self.retriever_filters.to_dict()
+
+        retriever_hybrid_alpha: Union[None, float]
+        retriever_hybrid_alpha = self.retriever_hybrid_alpha
 
         retriever_min_score: Union[None, float]
         retriever_min_score = self.retriever_min_score
 
         retriever_mode = self.retriever_mode
+
+        retriever_neighbor_radius = self.retriever_neighbor_radius
 
         retriever_top_k = self.retriever_top_k
 
@@ -93,17 +123,24 @@ class KbOut:
             {
                 "chunk_count": chunk_count,
                 "chunk_overlap_pct": chunk_overlap_pct,
+                "chunk_strategy": chunk_strategy,
                 "chunk_target_tokens": chunk_target_tokens,
                 "created_at": created_at,
                 "description": description,
+                "distance_metric": distance_metric,
                 "document_count": document_count,
                 "embed_dim": embed_dim,
+                "embed_model": embed_model,
                 "embed_profile": embed_profile,
                 "id": id,
                 "name": name,
+                "rerank_profile": rerank_profile,
+                "rerank_top_n": rerank_top_n,
                 "retriever_filters": retriever_filters,
+                "retriever_hybrid_alpha": retriever_hybrid_alpha,
                 "retriever_min_score": retriever_min_score,
                 "retriever_mode": retriever_mode,
+                "retriever_neighbor_radius": retriever_neighbor_radius,
                 "retriever_top_k": retriever_top_k,
                 "updated_at": updated_at,
                 "vector_store": vector_store,
@@ -121,15 +158,21 @@ class KbOut:
 
         chunk_overlap_pct = d.pop("chunk_overlap_pct")
 
+        chunk_strategy = d.pop("chunk_strategy")
+
         chunk_target_tokens = d.pop("chunk_target_tokens")
 
         created_at = isoparse(d.pop("created_at"))
 
         description = d.pop("description")
 
+        distance_metric = d.pop("distance_metric")
+
         document_count = d.pop("document_count")
 
         embed_dim = d.pop("embed_dim")
+
+        embed_model = d.pop("embed_model")
 
         embed_profile = d.pop("embed_profile")
 
@@ -137,7 +180,23 @@ class KbOut:
 
         name = d.pop("name")
 
+        rerank_profile = d.pop("rerank_profile")
+
+        def _parse_rerank_top_n(data: object) -> Union[None, int]:
+            if data is None:
+                return data
+            return cast(Union[None, int], data)
+
+        rerank_top_n = _parse_rerank_top_n(d.pop("rerank_top_n"))
+
         retriever_filters = KbOutRetrieverFilters.from_dict(d.pop("retriever_filters"))
+
+        def _parse_retriever_hybrid_alpha(data: object) -> Union[None, float]:
+            if data is None:
+                return data
+            return cast(Union[None, float], data)
+
+        retriever_hybrid_alpha = _parse_retriever_hybrid_alpha(d.pop("retriever_hybrid_alpha"))
 
         def _parse_retriever_min_score(data: object) -> Union[None, float]:
             if data is None:
@@ -148,6 +207,8 @@ class KbOut:
 
         retriever_mode = d.pop("retriever_mode")
 
+        retriever_neighbor_radius = d.pop("retriever_neighbor_radius")
+
         retriever_top_k = d.pop("retriever_top_k")
 
         updated_at = isoparse(d.pop("updated_at"))
@@ -157,17 +218,24 @@ class KbOut:
         kb_out = cls(
             chunk_count=chunk_count,
             chunk_overlap_pct=chunk_overlap_pct,
+            chunk_strategy=chunk_strategy,
             chunk_target_tokens=chunk_target_tokens,
             created_at=created_at,
             description=description,
+            distance_metric=distance_metric,
             document_count=document_count,
             embed_dim=embed_dim,
+            embed_model=embed_model,
             embed_profile=embed_profile,
             id=id,
             name=name,
+            rerank_profile=rerank_profile,
+            rerank_top_n=rerank_top_n,
             retriever_filters=retriever_filters,
+            retriever_hybrid_alpha=retriever_hybrid_alpha,
             retriever_min_score=retriever_min_score,
             retriever_mode=retriever_mode,
+            retriever_neighbor_radius=retriever_neighbor_radius,
             retriever_top_k=retriever_top_k,
             updated_at=updated_at,
             vector_store=vector_store,

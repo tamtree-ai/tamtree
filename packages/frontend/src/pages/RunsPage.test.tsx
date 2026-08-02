@@ -124,10 +124,10 @@ describe('RunsPage', () => {
     });
     mount();
 
-    expect(await screen.findByText('1 workflow isn’t triggering')).toBeTruthy();
+    expect(await screen.findByText('Needs your attention')).toBeTruthy();
     // The failing trigger's flow + sanitized reason are shown, linking to its editor.
     expect(screen.getByText('Order feed')).toBeTruthy();
-    expect(screen.getByText('the endpoint could not be reached')).toBeTruthy();
+    expect(screen.getByText(/the endpoint could not be reached/)).toBeTruthy();
     const link = screen.getByText('Order feed').closest('a');
     expect(link?.getAttribute('href')).toBe('/flows/flow-9/edit');
   });
@@ -136,7 +136,7 @@ describe('RunsPage', () => {
     stubApi({ runs: [run({})], attention: [] });
     mount();
     expect(await screen.findByText('Support Assistant')).toBeTruthy();
-    expect(screen.queryByText(/isn’t triggering|aren’t triggering/)).toBeNull();
+    expect(screen.queryByText('Needs your attention')).toBeNull();
   });
 });
 

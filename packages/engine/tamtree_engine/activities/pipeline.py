@@ -5,14 +5,15 @@ implementations resolve exclusively through `RuntimeContext.registry`
 deterministic per-(run, node) keys so retries stay idempotent.
 """
 
+import asyncio
 import contextlib
 import json
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import httpx
 import jsonschema
@@ -25,16 +26,17 @@ from tamtree_sdk import (
     NodeConfigurationError,
     NodeInstance,
     NodeManifest,
-    Retriever,
 )
 from tamtree_sdk.events import (
+    AwaitingHumanEvent,
     RunCompleteEvent,
     RunFailedEvent,
     StepCompleteEvent,
     StepStartEvent,
     TokenEvent,
 )
-from tamtree_sdk.extensions import CredentialProvider
+from tamtree_sdk.extensions import CredentialProvider, GuardrailContext, GuardrailDetector
+from tamtree_sdk.guardrails import DEFAULT_DETECTOR_TIMEOUT_S, GuardrailEventRecord
 from tamtree_sdk.http_client import (
     ResponseTooLargeError,
     SafeHttpClient,
@@ -55,21 +57,29 @@ from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 
 from tamtree_engine.activities.guardrails import StepGuard, build_step_guard
 from tamtree_engine.assets import DbAssetStore
-from tamtree_engine.expressions import ExpressionScope, resolve
+from tamtree_engine.expressions import ExpressionError, ExpressionScope, resolve, resolve_string
 from tamtree_engine.graph import (
     DEFAULT_CREW_LEAD_TYPES,
     ExecutionPlan,
+    coerce_variable_updates,
     data_edges,
     partial_run_nodes,
 )
 from tamtree_engine.models import (
+    ApprovalPark,
     BinaryGcInput,
     BinaryGcResult,
+    CollectLoopIterationInput,
     EmitOutputInput,
     ErrorRunInput,
+    EvaluateLoopConditionInput,
+    FinalizeLoopOutputInput,
     FinalizeRunInput,
+    LoopCollected,
+    LoopStage,
     NodeRole,
     NodeStepInput,
+    ParkForApprovalInput,
     PartitionMaintenanceInput,
     PartitionMaintenanceResult,
     PersistCrewNodeOutputInput,
@@ -81,9 +91,11 @@ from tamtree_engine.models import (
     PolledTrigger,
     PollFireInput,
     RecordPollErrorInput,
+    ResumeFromApprovalInput,
     RunInput,
     RunOutput,
     ScheduleFireInput,
+    StageLoopIterationInput,
     StageSubflowInput,
     StepRecord,
     StepResult,
@@ -99,8 +111,10 @@ from tamtree_engine.stores import (
     AgentSource,
     DeclarativeNodeGate,
     FlowProvider,
+    GuardrailGateway,
     ModelResolver,
     ObjectStore,
+    Retriever,
     SkillSource,
     WorkspaceObjectStore,
     draft_definition_key,
@@ -115,7 +129,9 @@ if TYPE_CHECKING:
     from tamtree_sdk.events import RunEvent
 
 __all__ = [
+    "APPROVAL_NODE_TYPES",
     "CREW_NODE_TYPES",
+    "LOOP_NODE_TYPES",
     "SUBFLOW_NODE_TYPES",
     "SUBWORKFLOW_TRIGGER_TYPES",
     "WAIT_NODE_TYPES",
@@ -129,6 +145,22 @@ __all__ = [
 WAIT_NODE_TYPES = frozenset({"tamtree.wait"})
 CREW_NODE_TYPES = frozenset({"tamtree.crew"})
 SUBFLOW_NODE_TYPES = frozenset({"tamtree.subworkflow"})
+# §WS2 Loop: the same child-pipeline machinery, run once per pass. Reserved for
+# the same reason — the workflow, not an activity, decides how many times.
+LOOP_NODE_TYPES = frozenset({"tamtree.loop"})
+# §6.8 in a pipeline: the run parks on a person's decision. Reserved for the
+# same reason Wait is — the workflow, not an activity, holds the park, because
+# only workflow code can wait durably for a signal at zero compute.
+APPROVAL_NODE_TYPES = frozenset({"tamtree.approval"})
+# How long a gate waits by default when the author leaves the field empty. The
+# manifest carries the same number; this is the parse-side floor for a stored
+# definition that predates the param or has it blank.
+DEFAULT_APPROVAL_TIMEOUT_S = 86400.0
+# D-L7: a pass costs roughly a dozen history events (stage, child, collect, and
+# in `while` mode a condition), so 500 passes stays comfortably inside
+# Temporal's limits and `PipelineWorkflow` still never needs Continue-As-New.
+MAX_LOOP_ITERATIONS = 500
+MAX_LOOP_BATCH_SIZE = 1000
 # The trigger a callable sub-workflow must carry (P9.2): it receives the
 # parent's staged items and declares the `input_schema` contract.
 SUBWORKFLOW_TRIGGER_TYPES = frozenset({"tamtree.subworkflow_trigger"})
@@ -163,6 +195,10 @@ def _node_role(node: NodeInstance, manifest: NodeManifest) -> NodeRole:
         return "crew"
     if node.type in SUBFLOW_NODE_TYPES:
         return "subflow"
+    if node.type in LOOP_NODE_TYPES:
+        return "loop"
+    if node.type in APPROVAL_NODE_TYPES:
+        return "approval"
     if manifest.kind == "ai_root":
         return "agent"
     return "standard"
@@ -205,6 +241,118 @@ def _wait_seconds(node: NodeInstance) -> float:
             f"wait node {node.id!r} has a non-numeric 'seconds' param: {raw!r}",
             non_retryable=True,
         ) from error
+
+
+def _wait_until(node: NodeInstance) -> str:
+    """The Wait node's target moment as a UTC ISO-8601 string, or "" for a
+    duration wait.
+
+    Parsed here rather than in the workflow because a bad timestamp is a
+    configuration error the author must see once, non-retryably — and because
+    workflow code cannot be trusted with `fromisoformat`'s locale-free but
+    version-sensitive edges."""
+    if node.params.get("mode") != "until":
+        return ""
+    raw = node.params.get("until", "")
+    text = str(raw).strip()
+    if not text:
+        raise ApplicationError(
+            f"wait node {node.id!r} is set to wait until a moment but has no 'until' param",
+            non_retryable=True,
+        )
+    try:
+        target = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError as error:
+        raise ApplicationError(
+            f"wait node {node.id!r} has an unreadable 'until' param: {raw!r} "
+            "(expected an ISO-8601 moment, e.g. 2026-08-01T09:00:00Z)",
+            non_retryable=True,
+        ) from error
+    if target.tzinfo is None:
+        target = target.replace(tzinfo=UTC)  # a naive moment is read as UTC
+    return target.astimezone(UTC).isoformat()
+
+
+def _loop_mode(node: NodeInstance) -> str:
+    mode = str(node.params.get("mode") or "for_each")
+    if mode not in {"for_each", "while"}:
+        raise ApplicationError(
+            f"loop node {node.id!r} has an unknown mode {mode!r} (expected 'for_each' or 'while')",
+            non_retryable=True,
+        )
+    if mode == "while" and not str(node.params.get("condition") or "").strip():
+        raise ApplicationError(
+            f"loop node {node.id!r} repeats while a condition holds but has no condition",
+            non_retryable=True,
+        )
+    return mode
+
+
+def _loop_choice(node: NodeInstance, param: str, allowed: tuple[str, ...]) -> str:
+    raw = node.params.get(param)
+    value = allowed[0] if raw is None or raw == "" else str(raw)
+    if value not in allowed:
+        raise ApplicationError(
+            f"loop node {node.id!r} has an unknown {param!r}: {raw!r}"
+            f" (expected one of {', '.join(allowed)})",
+            non_retryable=True,
+        )
+    return value
+
+
+def _loop_int(node: NodeInstance, param: str, default: int, low: int, high: int) -> int:
+    """A loop's numeric knob, read once at plan time and clamped into range
+    (D-L7). Clamping rather than rejecting is deliberate: the bounds exist to
+    keep workflow history finite, and an author who typed 10000 meant "a lot",
+    not "fail my run"."""
+    raw = node.params.get(param, default)
+    if raw is None or raw == "":
+        return default
+    try:
+        value = int(float(raw))
+    except (TypeError, ValueError) as error:
+        raise ApplicationError(
+            f"loop node {node.id!r} has a non-numeric {param!r} param: {raw!r}",
+            non_retryable=True,
+        ) from error
+    return max(low, min(high, value))
+
+
+def _approval_timeout_s(node: NodeInstance) -> float:
+    """How long an approval gate waits, read once at plan time. Negative is
+    read as 0 — "wait forever" — rather than rejected: a negative duration has
+    no other sensible reading, and failing the run over it would punish a typo
+    with a dead flow."""
+    raw = node.params.get("timeout_s", DEFAULT_APPROVAL_TIMEOUT_S)
+    if raw is None or raw == "":
+        return DEFAULT_APPROVAL_TIMEOUT_S
+    try:
+        return max(0.0, float(raw))
+    except (TypeError, ValueError) as error:
+        raise ApplicationError(
+            f"approval node {node.id!r} has a non-numeric 'timeout_s' param: {raw!r}",
+            non_retryable=True,
+        ) from error
+
+
+def _approval_on_timeout(node: NodeInstance) -> str:
+    raw = node.params.get("on_timeout")
+    value = "reject" if raw is None or raw == "" else str(raw)
+    if value not in {"reject", "approve"}:
+        raise ApplicationError(
+            f"approval node {node.id!r} has an unknown 'on_timeout': {raw!r}"
+            " (expected 'reject' or 'approve')",
+            non_retryable=True,
+        )
+    return value
+
+
+def _loop_batch_size(node: NodeInstance) -> int:
+    return _loop_int(node, "batch_size", 1, 1, MAX_LOOP_BATCH_SIZE)
+
+
+def _loop_max_iterations(node: NodeInstance) -> int:
+    return _loop_int(node, "max_iterations", 25, 1, MAX_LOOP_ITERATIONS)
 
 
 def _poll_batches(items: list[dict[str, Any]], fire_mode: str) -> list[list[dict[str, Any]]]:
@@ -592,6 +740,11 @@ class PipelineActivities:
             precompleted=precompleted,
             error_flow_id=definition.settings.error_flow_id,
             dev_mode=self._ctx.settings.dev_mode,  # DP-C/C7: debugger-friendly timeouts
+            # §6.7 `$vars`: starting values, so the workflow seeds its state
+            # without loading the definition a second time. A variable declared
+            # without a default starts as None, which is what an unwritten
+            # variable reads as anyway.
+            variable_defaults={spec.name: spec.default for spec in definition.variables},
         )
 
     async def _plan_node(
@@ -619,6 +772,7 @@ class PipelineActivities:
             )
         crew_flow_id = crew_flow_version = crew_task_queue = None
         subflow_flow_id = subflow_flow_version = subflow_task_queue = None
+        loop_flow_id = loop_flow_version = loop_task_queue = None
         if role == "crew":
             ref = node.params.get("crew_flow_id")
             if not ref:
@@ -651,11 +805,29 @@ class PipelineActivities:
             subflow_flow_id = str(ref)
             subflow_flow_version = published.version
             subflow_task_queue = published.task_queue
+        if role == "loop":
+            ref = node.params.get("flow_id")
+            if not ref:
+                raise ApplicationError(
+                    f"loop node {node.id!r} has no flow_id param — pick the flow to run each pass",
+                    non_retryable=True,
+                )
+            published = await self._flows().resolve_published(run.workspace_id, str(ref))
+            if published is None:
+                raise ApplicationError(
+                    f"loop node {node.id!r} references flow {ref!r}, which has no"
+                    " published version",
+                    non_retryable=True,
+                )
+            loop_flow_id = str(ref)
+            loop_flow_version = published.version
+            loop_task_queue = published.task_queue
         return PlanNode(
             id=node.id,
             type=node.type,
             role=role,
             wait_seconds=_wait_seconds(node) if node.type in WAIT_NODE_TYPES else 0.0,
+            wait_until=_wait_until(node) if node.type in WAIT_NODE_TYPES else "",
             timeout_s=node.settings.timeout_s,
             retry_on_fail=node.settings.retry_on_fail,
             max_retries=node.settings.max_retries,
@@ -666,6 +838,25 @@ class PipelineActivities:
             subflow_flow_id=subflow_flow_id,
             subflow_flow_version=subflow_flow_version,
             subflow_task_queue=subflow_task_queue,
+            loop_flow_id=loop_flow_id,
+            loop_flow_version=loop_flow_version,
+            loop_task_queue=loop_task_queue,
+            loop_mode=_loop_mode(node) if role == "loop" else "for_each",
+            loop_condition=str(node.params.get("condition") or "") if role == "loop" else "",
+            loop_batch_size=_loop_batch_size(node) if role == "loop" else 1,
+            loop_max_iterations=_loop_max_iterations(node) if role == "loop" else 25,
+            loop_on_max_iterations=(
+                _loop_choice(node, "on_max_iterations", ("fail", "continue"))
+                if role == "loop"
+                else "fail"
+            ),
+            loop_on_item_error=(
+                _loop_choice(node, "on_item_error", ("stop", "skip")) if role == "loop" else "stop"
+            ),
+            approval_timeout_s=(
+                _approval_timeout_s(node) if role == "approval" else DEFAULT_APPROVAL_TIMEOUT_S
+            ),
+            approval_on_timeout=_approval_on_timeout(node) if role == "approval" else "reject",
         )
 
     @activity.defn
@@ -762,11 +953,19 @@ class PipelineActivities:
             # the node can never reach another tenant's library; None when the
             # worker has no DB handle (in-memory/dev boots).
             assets=self._asset_store(ws_store, inp.run),
-            # P2.1: the `knowledge_search` node's retrieval seam. Passed
-            # straight through — it is already workspace-scoped per call, so
-            # unlike the asset store it needs no per-run binding.
+            # P2.1 / P6.2: the one retrieval seam, behind both `ctx.knowledge()`
+            # and `ctx.knowledge_search()`. Passed straight through — it is
+            # already workspace-scoped per call, so unlike the asset store it
+            # needs no per-run binding. None on a worker booted without one, and
+            # the node then fails loudly (I4).
             retriever=self._ctx.retriever,
             egress_block_private=self._ctx.settings.egress_block_private,
+            # §6.7 `$vars`: the snapshot the workflow sent with this dispatch.
+            variables=inp.variables,
+            # WS4: the detectors a `Check` node names, reaching the same
+            # backends a crew reaches. Empty on a worker booted without them.
+            detectors=self._ctx.registry.guardrails(),
+            guardrails=self._ctx.guardrails,
         )
         step_index = definition.nodes_in_order.index(inp.node_id)
         started = time.monotonic()
@@ -802,6 +1001,14 @@ class PipelineActivities:
             if guard is not None:
                 outputs = await guard.check_outputs(
                     outputs, regenerate=lambda: impl.execute(exec_ctx)
+                )
+            # §6.7 `$vars`: check what the step wrote against the flow's
+            # declarations, inside the failure envelope — a variable written
+            # with the wrong type fails the step like any other node error,
+            # rather than poisoning the run's state for everything downstream.
+            if exec_ctx.variable_updates:
+                exec_ctx.variable_updates = coerce_variable_updates(
+                    definition.variables, exec_ctx.variable_updates
                 )
         except Exception as error:
             duration_ms = int((time.monotonic() - started) * 1000)
@@ -915,6 +1122,10 @@ class PipelineActivities:
             cost_usd=float(usage.cost_usd),
             emitted_ports=sorted(port for port, items in outputs.items() if items),
             budget_exceeded=await self._budget_exceeded(inp.run.workspace_id),
+            # §6.7 `$vars`: only a succeeded step reports its writes. Every
+            # failure path returns or raises before here, which is what makes
+            # "a failed node writes nothing" true by construction (D-V4).
+            variable_updates=exec_ctx.variable_updates,
         )
 
     @activity.defn
@@ -1353,6 +1564,344 @@ class PipelineActivities:
             budget_exceeded=await self._budget_exceeded(inp.run.workspace_id),
         )
 
+    def _loop_pass_id(self, node_id: str, iteration: int) -> str:
+        """The pseudo-node id a pass's output is stored under. A colon, never a
+        dot (D-L5): `MAX_NESTING_DEPTH` counts dots in a step prefix, so a
+        500-pass loop must still charge exactly one nesting level."""
+        return f"{node_id}:{iteration}"
+
+    async def _loop_pass_items(self, run: RunInput, node_id: str, iteration: int) -> list[Item]:
+        doc = await self._store().get_json(
+            self._output_key(run, self._loop_pass_id(node_id, iteration))
+        )
+        if not isinstance(doc, dict):
+            return []
+        return [Item.model_validate(raw) for raw in doc.get("main", [])]
+
+    @activity.defn
+    async def stage_loop_iteration(self, inp: StageLoopIterationInput) -> LoopStage:
+        """§WS2 Loop: assemble and stage one pass's input.
+
+        `for_each` slices the loop node's own input items — re-loaded every
+        pass rather than carried through history, which is both cheaper and
+        deterministic, since output docs are immutable once written. An empty
+        slice means the items ran out: `exhausted`, not an error.
+
+        `while` feeds pass k-1's collected output in as pass k's input (the
+        loop-carried value); pass 0 starts from the node's own inputs like
+        `for_each` does.
+
+        Either way the batch is checked against the body trigger's
+        `input_schema` before the child starts, so a contract violation fails
+        the node through its on_error matrix with nothing half-run."""
+        child = await self._flows().load(inp.run.workspace_id, inp.flow_id, inp.flow_version)
+        if child.flow_type != "pipeline":
+            return LoopStage(error=f"flow {inp.flow_id!r} is a crew — a loop body must be a flow")
+        trigger = next(
+            (node for node in child.nodes if node.type in SUBWORKFLOW_TRIGGER_TYPES), None
+        )
+        if trigger is None:
+            return LoopStage(
+                error=(
+                    f"flow {inp.flow_id!r} has no Sub-workflow Trigger, so it cannot"
+                    " run as a loop body"
+                )
+            )
+        if inp.mode == "while" and inp.iteration > 0:
+            items = await self._loop_pass_items(inp.run, inp.node_id, inp.iteration - 1)
+        else:
+            definition = await self._definition(inp.run)
+            manifests = await self._manifests(inp.run.workspace_id)
+            items = (await self._load_inputs(inp.run, definition, manifests, inp.node_id)).get(
+                "main", []
+            )
+            if inp.mode == "for_each":
+                start = inp.iteration * inp.batch_size
+                items = items[start : start + inp.batch_size]
+                if not items:
+                    return LoopStage(exhausted=True)
+        error = _check_input_contract(trigger.params.get("input_schema"), items)
+        if error is not None:
+            return LoopStage(error=error)
+        prefix = f"{inp.run.step_prefix}{self._loop_pass_id(inp.node_id, inp.iteration)}."
+        await self._store().put_json(
+            nested_trigger_input_key(inp.run.workspace_id, inp.run.run_id, prefix),
+            {"main": [item.model_dump(mode="json", by_alias=True) for item in items]},
+        )
+        return LoopStage()
+
+    @activity.defn
+    async def collect_loop_iteration(self, inp: CollectLoopIterationInput) -> LoopCollected:
+        """§WS2 Loop: persist one finished pass under its `{node}:{k}` pseudo
+        id, by the same "last node in stored order with a main output" rule
+        `persist_subflow_node_output` uses. No StepRecord is written here — the
+        loop node gets exactly one, in `finalize_loop_output`, so a 200-pass
+        loop is one step in the run's timeline and not two hundred (the passes'
+        own inner steps are already there, prefixed)."""
+        prefix = f"{inp.run.step_prefix}{self._loop_pass_id(inp.node_id, inp.iteration)}."
+        child = await self._flows().load(inp.run.workspace_id, inp.flow_id, inp.flow_version)
+        output: list[Any] = []
+        for node_id in reversed(child.nodes_in_order):
+            doc = await self._store().get_json(
+                step_output_key(inp.run.workspace_id, inp.run.run_id, prefix + node_id)
+            )
+            if isinstance(doc, dict) and doc.get("main"):
+                output = list(doc["main"])
+                break
+        ref = self._output_key(inp.run, self._loop_pass_id(inp.node_id, inp.iteration))
+        await self._store().put_json(ref, {"main": output})
+        return LoopCollected(items_count=len(output), output_ref=ref)
+
+    @activity.defn
+    async def evaluate_loop_condition(self, inp: EvaluateLoopConditionInput) -> bool:
+        """§WS2 Loop, D-L4: does a `while` loop go round again?
+
+        Resolved here and not in workflow code, which has no evaluator — the
+        Phase 6 D-V3 trap. The scope is deliberately narrow: `$json` is the
+        first item the pass emitted (an empty item when it emitted none) and
+        `$vars` is the run's snapshot, so the only thing that can change
+        between passes is what the body produced. A malformed expression is an
+        authoring error, not a runtime condition, so it fails non-retryably
+        naming the node rather than burning the retry budget."""
+        items = await self._loop_pass_items(inp.run, inp.node_id, inp.iteration)
+        scope = ExpressionScope(
+            item=items[0] if items else Item(),
+            workflow_id=inp.run.flow_id,
+            execution_id=inp.run.run_id,
+            variables=inp.variables,
+        )
+        try:
+            # `resolve_string`, not `evaluate`: the stored param is a `{{ }}`
+            # expression exactly as If and Filter take one, so an author writes
+            # the same thing here as everywhere else on the canvas.
+            return bool(resolve_string(inp.condition, scope))
+        except ExpressionError as error:
+            raise ApplicationError(
+                f"loop node {inp.node_id!r} has a condition that could not be read: {error}",
+                non_retryable=True,
+            ) from error
+
+    @activity.defn
+    async def finalize_loop_output(self, inp: FinalizeLoopOutputInput) -> StepResult:
+        """§WS2 Loop: the passes are done — assemble the loop node's own output
+        doc and record its single step.
+
+        `for_each` concatenates every pass's items in iteration order;
+        `while` takes the last pass only, because the loop is a fold and
+        concatenating would emit the loop-carried value once per round. Zero
+        items on "main" emits nothing, so a loop over an empty list prunes its
+        downstream exactly as an empty node output does anywhere else."""
+        main: list[Any] = []
+        if inp.mode == "while":
+            if inp.iterations > 0:
+                doc = await self._store().get_json(
+                    self._output_key(inp.run, self._loop_pass_id(inp.node_id, inp.iterations - 1))
+                )
+                main = list(doc["main"]) if isinstance(doc, dict) else []
+        else:
+            skipped = {failure.iteration for failure in inp.failures}
+            for iteration in range(inp.iterations):
+                if iteration in skipped:
+                    continue
+                doc = await self._store().get_json(
+                    self._output_key(inp.run, self._loop_pass_id(inp.node_id, iteration))
+                )
+                if isinstance(doc, dict):
+                    main.extend(doc.get("main", []))
+        failed: list[Any] = []
+        for failure in inp.failures:
+            # The batch that failed, read back off the doc that was staged for
+            # it — an author looking at the `failed` port needs to see *which*
+            # items bounced, not only that something did.
+            staged = await self._store().get_json(
+                nested_trigger_input_key(
+                    inp.run.workspace_id,
+                    inp.run.run_id,
+                    f"{inp.run.step_prefix}{self._loop_pass_id(inp.node_id, failure.iteration)}.",
+                )
+            )
+            batch = staged.get("main", []) if isinstance(staged, dict) else []
+            failed.append(
+                {
+                    "json": {
+                        "error": failure.error,
+                        "iteration": failure.iteration,
+                        "items": [raw.get("json") for raw in batch],
+                    },
+                    "binary": None,
+                }
+            )
+        ref = self._output_key(inp.run, inp.node_id)
+        await self._store().put_json(ref, {"main": main, "failed": failed})
+        definition = await self._definition(inp.run)
+        await self._record_step(
+            StepRecord(
+                run_id=inp.run.run_id,
+                workspace_id=inp.run.workspace_id,
+                node_id=self._step_id(inp.run, inp.node_id),
+                node_type="tamtree.loop",
+                step_index=definition.nodes_in_order.index(inp.node_id),
+                status="succeeded",
+                output_ref=ref,
+            )
+        )
+        return StepResult(
+            step_id=inp.node_id,
+            status="succeeded",
+            output_ref=ref,
+            items_count=len(main),
+            emitted_ports=(["main"] if main else []) + (["failed"] if failed else []),
+            budget_exceeded=await self._budget_exceeded(inp.run.workspace_id),
+        )
+
+    # -- §6.8 approval gate (Phase 4) ---------------------------------------
+
+    def _approval_text(
+        self, node: NodeInstance, param: str, fallback: str, scope: ExpressionScope
+    ) -> str:
+        """One of the gate's two author-written strings, with its `{{ }}`
+        resolved. Unlike Wait's delay these run in an activity, so they *can*
+        read the step's input — which is the whole point: "Approve the £{{
+        $json['amount'] }} refund?" is the difference between a gate someone
+        can decide and one they have to go and look up."""
+        raw = node.params.get(param)
+        if raw is None or str(raw).strip() == "":
+            return fallback
+        try:
+            resolved = resolve_string(str(raw), scope)
+        except ExpressionError as error:
+            raise ApplicationError(
+                f"approval node {node.id!r} has a {param!r} that could not be read: {error}",
+                non_retryable=True,
+            ) from error
+        return "" if resolved is None else str(resolved)
+
+    @activity.defn
+    async def park_for_approval(self, inp: ParkForApprovalInput) -> ApprovalPark:
+        """§6.8 in a pipeline: hold the run open for a person.
+
+        Writes the run's `awaiting_human` status through the §6.2 validator,
+        records the node's `running` step row so the gate is visible in the
+        timeline while it waits, and publishes the §17.4 `awaiting_human` event
+        the run detail renders its banner from. The workflow does the waiting;
+        this only makes the wait legible."""
+        if inp.run.nested:
+            # A decision is signalled to one workflow, addressed by the run id
+            # (`run-{run_id}`). A sub-workflow or loop-body child is a different
+            # execution under the same run, which that address cannot reach — so
+            # a gate down there would park until its timeout with no way for
+            # anyone to answer it. Refusing is the honest failure.
+            raise ApplicationError(
+                f"approval node {inp.node_id!r} runs inside a sub-workflow or loop body;"
+                " an approval can only be answered in the flow the run started from",
+                non_retryable=True,
+            )
+        definition = await self._definition(inp.run)
+        node = next(n for n in definition.nodes if n.id == inp.node_id)
+        manifests = await self._manifests(inp.run.workspace_id)
+        items = (await self._load_inputs(inp.run, definition, manifests, inp.node_id)).get(
+            "main", []
+        )
+        scope = ExpressionScope(
+            item=items[0] if items else Item(),
+            workflow_id=inp.run.flow_id,
+            execution_id=inp.run.run_id,
+            params=node.params,
+            variables=inp.variables,
+        )
+        title = self._approval_text(node, "title", "Approval needed", scope)
+        message = self._approval_text(node, "message", "", scope)
+        if self._ctx.runs is not None:
+            await self._ctx.runs.transition_run(
+                inp.run.workspace_id, inp.run.run_id, "awaiting_human"
+            )
+        await self._record_step(
+            StepRecord(
+                run_id=inp.run.run_id,
+                workspace_id=inp.run.workspace_id,
+                node_id=self._step_id(inp.run, inp.node_id),
+                node_type=node.type,
+                step_index=definition.nodes_in_order.index(inp.node_id),
+                status="running",
+            )
+        )
+        await self._publish(
+            AwaitingHumanEvent(
+                run_id=inp.run.run_id,
+                seq=0,
+                ts=datetime.now(UTC),
+                kind="approval",
+                prompt=title,
+                # `node_id` is what a decision must name; `workflow_id` is the
+                # execution it must be signalled to. Both ride the payload
+                # rather than new event fields — the type is shared with the
+                # crew surface, which needs neither.
+                payload={
+                    "node_id": inp.node_id,
+                    "step_id": self._step_id(inp.run, inp.node_id),
+                    "message": message,
+                    "workflow_id": inp.workflow_id,
+                    "items_count": len(items),
+                },
+            ),
+            workspace_id=inp.run.workspace_id,
+        )
+        return ApprovalPark(title=title, message=message)
+
+    @activity.defn
+    async def resume_from_approval(self, inp: ResumeFromApprovalInput) -> StepResult:
+        """§6.8 in a pipeline: the decision landed — put the run back to
+        `running` and persist the gate's output.
+
+        The items go out unchanged on `approved` or `rejected`, each carrying
+        `_approval` (the same underscore convention the check node uses): a
+        downstream step reads exactly the data it would have read without the
+        gate, and can still say who cleared it. Only one port is written, so the
+        other branch prunes by the same rule If and Switch rely on."""
+        port = "approved" if inp.decision == "approve" else "rejected"
+        definition = await self._definition(inp.run)
+        node = next(n for n in definition.nodes if n.id == inp.node_id)
+        manifests = await self._manifests(inp.run.workspace_id)
+        items = (await self._load_inputs(inp.run, definition, manifests, inp.node_id)).get(
+            "main", []
+        )
+        stamp = {
+            "decision": inp.decision,
+            "message": inp.message,
+            "decided_by": inp.decided_by,
+            "decided_at": datetime.now(UTC).isoformat(),
+            "timed_out": inp.timed_out,
+            "title": inp.title,
+        }
+        serialized: list[dict[str, Any]] = []
+        for item in items:
+            raw = item.model_dump(mode="json", by_alias=True)
+            raw["json"] = dict(raw.get("json") or {}) | {"_approval": stamp}
+            serialized.append(raw)
+        ref = self._output_key(inp.run, inp.node_id)
+        await self._store().put_json(ref, {port: serialized})
+        if self._ctx.runs is not None:
+            await self._ctx.runs.transition_run(inp.run.workspace_id, inp.run.run_id, "running")
+        await self._record_step(
+            StepRecord(
+                run_id=inp.run.run_id,
+                workspace_id=inp.run.workspace_id,
+                node_id=self._step_id(inp.run, inp.node_id),
+                node_type=node.type,
+                step_index=definition.nodes_in_order.index(inp.node_id),
+                status="succeeded",
+                output_ref=ref,
+            )
+        )
+        return StepResult(
+            step_id=inp.node_id,
+            status="succeeded",
+            output_ref=ref,
+            items_count=len(serialized),
+            emitted_ports=[port] if serialized else [],
+            budget_exceeded=await self._budget_exceeded(inp.run.workspace_id),
+        )
+
     @activity.defn
     async def create_error_run(self, inp: ErrorRunInput) -> TriggeredRun | None:
         """P9.2 error workflows: create the handler run for a failed
@@ -1597,6 +2146,9 @@ class _NodeExecutionContext:
         retriever: Retriever | None = None,
         egress_block_private: bool = False,
         egress_allowlist: list[str] | None = None,
+        variables: dict[str, Any] | None = None,
+        detectors: "Mapping[str, GuardrailDetector] | None" = None,
+        guardrails: "GuardrailGateway | None" = None,
     ) -> None:
         self.run_id = run.run_id
         self.node_id = node.id
@@ -1604,6 +2156,11 @@ class _NodeExecutionContext:
         self.logger = logging.getLogger(f"tamtree.run.{run.run_id}.{node.id}")
         self.events: list[RunEvent] = []
         self.usage: list[dict[str, Any]] = []  # §17.3 report_usage records (P4.9)
+        # §6.7 `$vars` (D-V4): `variable_updates` is the write buffer this step
+        # fills through `set_variable`; `_variables` is the read-only snapshot
+        # expressions resolve against, fixed at dispatch (D-V5).
+        self.variable_updates: dict[str, Any] = {}
+        self._variables = dict(variables or {})
         self._run = run
         self._node = node
         self._inputs = inputs
@@ -1620,6 +2177,13 @@ class _NodeExecutionContext:
         self._egress_block_private = egress_block_private
         self._egress_allowlist = list(egress_allowlist or [])
         self._http: SafeHttpClient | None = None
+        # WS4: the detectors a `Check` node names. They arrive through
+        # `RuntimeContext.registry` only — this module knows no detector names
+        # (§6.5). The read side of knowledge is `self._retriever`, bound above.
+        self._detectors = dict(detectors or {})
+        self._guardrails = guardrails
+        self._judge_fn: Any | None = None
+        self._judge_resolved = False
 
     def input_items(self, port: str = "main") -> list[Item]:
         return list(self._inputs.get(port, []))
@@ -1645,6 +2209,7 @@ class _NodeExecutionContext:
             workflow_id=self._run.flow_id,
             execution_id=self._run.run_id,
             params=self._node.params,
+            variables=self._variables,
         )
         return resolve(self._node.params.get(name), scope)
 
@@ -1745,6 +2310,24 @@ class _NodeExecutionContext:
             }
         )
 
+    def variables(self) -> dict[str, Any]:
+        """§17.3: this run's workflow variables as of this step's dispatch.
+
+        A copy, and a snapshot: writes made during this step are not in it.
+        Reading your own write back would make a value depend on where in the
+        node it was read, which is the confusion `$vars` exists to remove — a
+        variable changes between steps, never inside one."""
+        return dict(self._variables)
+
+    def set_variable(self, name: str, value: Any) -> None:
+        """§17.3: buffer a workflow-variable write for the rest of the run.
+
+        Sync, like `report_usage`, and for the same reason: `_execute_step`
+        collects the buffer and the workflow applies it only when the step
+        succeeded, so a node that raises half way through never leaves the run
+        holding a partial update (D-V4)."""
+        self.variable_updates[name] = value
+
     async def model_profile(self, name: str | None = None) -> dict[str, Any]:
         if self._models is None:
             raise NotImplementedError("worker booted without a model resolver")
@@ -1784,6 +2367,164 @@ class _NodeExecutionContext:
         if self._skills is None:
             raise RuntimeError("skill source is not configured on this worker")
         return await self._skills.resolve_skills(self.workspace_id, list(skill_version_ids))
+
+    async def knowledge_search(
+        self,
+        kb_id: str,
+        query: str,
+        *,
+        k: int | None = None,
+        mode: str | None = None,
+        min_score: float | None = None,
+        filters: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        """P6.2 retrieval for a pipeline node, bound to this run's workspace so
+        a node can never search another tenant's knowledge base. Same service,
+        and so the same ranked chunks, the managed `knowledge.search` tool gives
+        an agent and `ctx.knowledge()` gives the `knowledge_search` node.
+
+        Two translations sit here rather than in the seam, because P2.1 (D-K10)
+        left one `Retriever` and this is the older of its two callers:
+
+        - `min_score` is this method's name for what the seam spells
+          `threshold`. Both mean the KB's `retriever_min_score` overridden per
+          call; the argument keeps its name because it is the published node
+          contract (§17.3, contracts 1.15.0).
+        - The seam returns a `RetrievalPayload` — chunks plus the config the
+          search actually resolved to. This flattens it back to the plain dicts
+          this method has always returned, dropping `used` and the neighbour
+          chunks the payload may carry, which no caller here asks for. A node
+          wanting either reaches `ctx.knowledge()` instead.
+        """
+        if self._retriever is None:
+            raise RuntimeError(
+                "this worker has no knowledge backend configured, so this step "
+                "cannot search a knowledge base"
+            )
+        payload = await self._retriever.search(
+            self.workspace_id,
+            kb_id,
+            query,
+            k=k,
+            mode=mode,
+            threshold=min_score,
+            filters=filters,
+        )
+        return [
+            {
+                "id": chunk.id,
+                "text": chunk.text,
+                "score": chunk.score,
+                "document_id": chunk.document_id,
+                "ord": chunk.ord,
+                "metadata": dict(chunk.metadata),
+            }
+            for chunk in payload.chunks
+            if not chunk.is_context
+        ]
+
+    async def check(
+        self,
+        detector: str,
+        text: str,
+        *,
+        direction: Literal["in", "out"] = "out",
+        config: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """WS4 single-detector check for a pipeline node.
+
+        Deliberately *not* a `GuardrailRunner` pass: the runner fans a text
+        through every detector of a tier and folds workspace rules over the
+        verdicts, which is right for the tiers that run without anyone asking.
+        Here the node's own params are the policy — it named one detector — so
+        the rule table would silently retarget a check the author wrote.
+
+        Fail-open on a crash or a timeout (`detector_error: True`), under the
+        same per-detector budget the inline tier applies: diverging would mean
+        one detector failure blocks a pipeline but not a crew. An unregistered
+        name raises instead, because that is an authoring mistake and a check
+        that silently never runs is the worse failure."""
+        registered = self._detectors or {}
+        found = registered.get(detector)
+        if found is None:
+            raise NodeConfigurationError(
+                f"unknown guardrail detector {detector!r}; this workspace has "
+                f"{', '.join(sorted(registered)) or 'none'} installed"
+            )
+        guard_ctx = GuardrailContext(
+            workspace_id=self.workspace_id,
+            direction=direction,
+            run_id=self.run_id,
+            step_id=self.node_id,
+            config=dict(config or {}),
+            judge=await self._judge(),
+        )
+        try:
+            async with asyncio.timeout(DEFAULT_DETECTOR_TIMEOUT_S):
+                verdict = await found.check(text, guard_ctx)
+        except Exception as error:
+            result = {
+                "action": "allow",
+                "detail": f"detector error ({type(error).__name__}): {error}",
+                "redacted_text": None,
+                "confidence": 0.0,
+                "detector_error": True,
+            }
+        else:
+            result = {
+                "action": verdict.action,
+                "detail": verdict.detail,
+                "redacted_text": verdict.redacted_text,
+                "confidence": verdict.confidence,
+                "detector_error": False,
+            }
+        await self._record_check(detector, direction, result)
+        return result
+
+    async def _judge(self) -> Any | None:
+        """The workspace's judge callable, resolved once per step. Judge-tier
+        detectors need it; a workspace with no `guardrail_model_profile` set
+        yields None and those detectors fail open by their own contract."""
+        if self._guardrails is None:
+            return None
+        if not self._judge_resolved:
+            self._judge_fn = await self._guardrails.judge(self.workspace_id)
+            self._judge_resolved = True
+        return self._judge_fn
+
+    async def _record_check(
+        self, detector: str, direction: Literal["in", "out"], result: dict[str, Any]
+    ) -> None:
+        """A node's verdict is a workspace guardrail observation, so it lands in
+        `guardrail_events` like any other — same writer, same record shape.
+
+        Clean allows are skipped, exactly as `StepGuard` skips them: a Check
+        node runs once per *item*, so recording every pass would write a row
+        per item of every batch and bury the decisions someone needs to find.
+        A detail-carrying allow (a low-confidence hit, a detector error) is not
+        clean and is recorded."""
+        if self._guardrails is None:
+            return
+        if result["action"] == "allow" and result["detail"] is None:
+            return
+        await self._guardrails.record_event(
+            GuardrailEventRecord(
+                workspace_id=self.workspace_id,
+                run_id=self.run_id,
+                step_id=self.node_id,
+                # OB2-T7: a Check node runs inside the step, so the run's own
+                # coordinates are the decision's attribution — as for StepGuard.
+                flow_id=self._run.flow_id,
+                flow_version=self._run.flow_version,
+                detector=detector,
+                direction=direction,
+                tier="inline",
+                action=result["action"],
+                detail=result["detail"],
+                confidence=result["confidence"],
+                detector_error=result["detector_error"],
+            )
+        )
 
     async def run_tool(self, tool: ToolSpec, input: dict[str, Any]) -> ToolResult:
         """§17.6 tool execution for a node, through the same `ToolRuntime` the

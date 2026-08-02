@@ -19,18 +19,23 @@ from tamtree_nodes.connectors.launch import (
     SlackPostMessageNode,
     TelegramSendMessageNode,
 )
+from tamtree_nodes.data import AggregateNode, SetVariableNode, SortNode, SplitOutNode
 from tamtree_nodes.http import HttpRequestNode
+from tamtree_nodes.knowledge_node import CheckNode, RetrieveNode
 from tamtree_nodes.media import MediaNode
 from tamtree_nodes.rag import KnowledgeSearchNode
 from tamtree_nodes.triggers import PollTriggerNode
 from tamtree_nodes.utility import (
+    ApprovalNode,
     CrewNode,
     ErrorTriggerNode,
     FilterNode,
     IfNode,
+    LoopNode,
     ManualTriggerNode,
     MergeNode,
     NoOpNode,
+    RespondToWebhookNode,
     ScheduleTriggerNode,
     SetNode,
     SubworkflowNode,
@@ -50,12 +55,21 @@ UtilityNode = (
     | SwitchNode
     | MergeNode
     | FilterNode
+    | AggregateNode
+    | SetVariableNode
+    | SortNode
+    | SplitOutNode
+    | RetrieveNode
+    | CheckNode
     | WaitNode
+    | ApprovalNode
     | CrewNode
+    | LoopNode
     | SubworkflowNode
     | SubworkflowTriggerNode
     | ErrorTriggerNode
     | WebhookTriggerNode
+    | RespondToWebhookNode
     | ScheduleTriggerNode
     | CodeNode
     | HttpRequestNode
@@ -87,12 +101,21 @@ UTILITY_NODES: list[Any] = [
     SwitchNode(),
     MergeNode(),
     FilterNode(),
+    AggregateNode(),
+    SetVariableNode(),
+    SortNode(),
+    SplitOutNode(),
+    RetrieveNode(),
+    CheckNode(),
     WaitNode(),
+    ApprovalNode(),
     CrewNode(),
+    LoopNode(),
     SubworkflowNode(),
     SubworkflowTriggerNode(),
     ErrorTriggerNode(),
     WebhookTriggerNode(),
+    RespondToWebhookNode(),
     ScheduleTriggerNode(),
     CodeNode(),
     HttpRequestNode(),
@@ -108,6 +131,9 @@ UTILITY_NODES: list[Any] = [
 __all__ = [
     "CONNECTOR_NODES",
     "UTILITY_NODES",
+    "AggregateNode",
+    "ApprovalNode",
+    "CheckNode",
     "CodeNode",
     "CrewNode",
     "ErrorTriggerNode",
@@ -117,14 +143,20 @@ __all__ = [
     "KnowledgeSearchNode",
     "ListAssetsNode",
     "LoadAssetNode",
+    "LoopNode",
     "ManualTriggerNode",
     "MediaNode",
     "MergeNode",
     "NoOpNode",
     "PollTriggerNode",
+    "RespondToWebhookNode",
+    "RetrieveNode",
     "SaveAssetNode",
     "ScheduleTriggerNode",
     "SetNode",
+    "SetVariableNode",
+    "SortNode",
+    "SplitOutNode",
     "SubprocessToolRuntime",
     "SubworkflowNode",
     "SubworkflowTriggerNode",

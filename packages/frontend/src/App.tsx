@@ -1,6 +1,6 @@
 /**
  * WS5 route map: /login /dashboard /flows /flows/{id}/edit /runs /runs/{id}
- * /agents /agents/{id} /tools /models /skills /skills/{id} /personas /trust
+ * /agents /agents/{id} /tools /tools/servers/{id} /models /skills /skills/{id} /personas /trust
  * /trust/policies/{id} /knowledge /evals /budgets /settings/* — everything
  * except /login and /register
  * sits behind the session gate inside the studio shell. `/policies`,
@@ -11,6 +11,10 @@
 import { Navigate, Route, Routes } from 'react-router';
 
 import { AppShell } from './layouts/AppShell';
+// Side-effect import: fills the `load_options_method` registry the param
+// panel's dynamic dropdowns read. Here rather than in `main.tsx` so a test
+// that mounts `App` gets the same dropdowns the app has.
+import './lib/load-options';
 import { RequireSession } from './lib/session';
 import { AgentDetailPage } from './pages/AgentDetailPage';
 import { AgentsPage } from './pages/AgentsPage';
@@ -25,6 +29,7 @@ import { FlowsPage } from './pages/FlowsPage';
 import { LoginPage } from './pages/LoginPage';
 import { KnowledgeDetailPage } from './pages/KnowledgeDetailPage';
 import { KnowledgePage } from './pages/KnowledgePage';
+import { McpServerDetailPage } from './pages/McpServerDetailPage';
 import { MemoriesPage } from './pages/MemoriesPage';
 import { ModelsPage } from './pages/ModelsPage';
 import { ObservabilityPage } from './pages/ObservabilityPage';
@@ -63,6 +68,7 @@ export function App() {
           <Route path="/agents" element={<AgentsPage />} />
           <Route path="/agents/:id" element={<AgentDetailPage />} />
           <Route path="/tools" element={<ToolsPage />} />
+          <Route path="/tools/servers/:id" element={<McpServerDetailPage />} />
           <Route path="/plugins" element={<PluginsPage />} />
           <Route path="/models" element={<ModelsPage />} />
           <Route path="/routing" element={<RoutingPage />} />

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  CATEGORY_ORDER,
   crewLeadNode,
   groupByCategory,
   paletteEntries,
@@ -31,7 +32,9 @@ const AGENT = manifest({
 });
 const LLM_CHAT = manifest({
   name: 'tamtree.llm_chat',
-  display_name: 'LLM Chat',
+  // Display-only rename (Task 2.3). The type key is untouched, which is the
+  // whole point of it — everything else here keys on `tamtree.llm_chat`.
+  display_name: 'Chat',
   category: 'AI',
   kind: 'ai_root',
 });
@@ -86,6 +89,35 @@ const nodeItems = (items: PaletteItem[]) =>
   items.filter((i): i is PaletteNodeItem => i.itemKind === 'node');
 const actionItems = (items: PaletteItem[]) =>
   items.filter((i): i is PaletteActionItem => i.itemKind === 'action');
+
+describe('groupByCategory — the taught category order (Task 2.4)', () => {
+  /* One manifest per first-party category, deliberately fed in reverse order so
+     an accidental "insertion order" or "alphabetical" implementation cannot
+     pass. */
+  const oneEach = [...CATEGORY_ORDER]
+    .reverse()
+    .map((category, index) => manifest({ name: `tamtree.n${index}`, category }));
+
+  it('sections follow CATEGORY_ORDER, not the alphabet', () => {
+    const order = groupByCategory(oneEach).map(([category]) => category);
+    expect(order).toEqual([...CATEGORY_ORDER]);
+    // The point of the phase: a new author meets Triggers first, not "AI".
+    expect(order[0]).toBe('Triggers');
+    expect(order).not.toEqual([...CATEGORY_ORDER].sort((a, b) => a.localeCompare(b)));
+  });
+
+  it('an unknown category sorts after every known one', () => {
+    // A plugin (or a declarative node) can never displace a core section.
+    const withPlugins = [
+      manifest({ name: 'tamtree-acme.zap', category: 'Acme' }),
+      manifest({ name: 'tamtree.custom', category: 'Custom' }),
+      ...oneEach,
+      manifest({ name: 'tamtree-byo.thing', category: 'Bring your own' }),
+    ];
+    const order = groupByCategory(withPlugins).map(([category]) => category);
+    expect(order).toEqual([...CATEGORY_ORDER, 'Acme', 'Bring your own', 'Custom']);
+  });
+});
 
 describe('paletteEntries — pipeline parity (IC3)', () => {
   it('reproduces groupByCategory exactly, item for item, minus the crew lead', () => {

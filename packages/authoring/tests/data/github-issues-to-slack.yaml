@@ -25,7 +25,7 @@ spec:
     type: tamtree.if
     type_version: 1
     params:
-      condition: '{{ $json.action == ''opened'' }}'
+      condition: '{{ $json[''action''] == ''opened'' }}'
     position:
     - 220.0
     - 0.0
@@ -40,7 +40,7 @@ spec:
     type_version: 1
     params:
       channel: '#alerts'
-      text: 'New issue: {{ $json.issue.title }}'
+      text: 'New issue: {{ $json[''issue''][''title''] }}'
     position:
     - 440.0
     - 0.0
@@ -67,3 +67,4 @@ spec:
   pinned_data: {}
   settings:
     error_flow_id: null
+  variables: []

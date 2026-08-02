@@ -6,7 +6,7 @@ for user-supplied URLs is prohibited anywhere in the tree (§19.4).
 """
 
 import logging
-from typing import TYPE_CHECKING, Any, ClassVar, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, runtime_checkable
 
 import httpx
 
@@ -75,6 +75,20 @@ class ExecutionContext(Protocol):
     # `usage_ledger` row — usage must reach the ledger even when the event
     # stream is disabled, so it never rides `emit_event`.
 
+    def variables(self) -> dict[str, Any]: ...
+
+    def set_variable(self, name: str, value: Any) -> None: ...
+
+    # §6.7 workflow variables: the run's declared, run-scoped state, which
+    # expressions read as `$vars`. `variables()` is the snapshot fixed when this
+    # step was *dispatched* — a retried attempt sees exactly what the first one
+    # saw, which is what makes `{{ $vars['n'] + 1 }}` idempotent under
+    # at-least-once execution. `set_variable` buffers a write the way
+    # `report_usage` buffers a cost: the engine collects it and the workflow
+    # applies it only when the step succeeded, so a node that raises half way
+    # through leaves no partial state behind. The write is visible to the next
+    # node, never to this one.
+
     async def model_profile(self, name: str | None = None) -> dict[str, Any]: ...
 
     # One `model_profiles` row as a plain dict (id/name/provider/model/params/
@@ -118,6 +132,49 @@ class ExecutionContext(Protocol):
     # short (a missing id yields no row) — the caller matches ids to rows, gates
     # on `scan_status` and parses the SKILL.md body, because the document format
     # belongs to the AI layer, not to this seam.
+
+    async def knowledge_search(
+        self,
+        kb_id: str,
+        query: str,
+        *,
+        k: int | None = None,
+        mode: str | None = None,
+        min_score: float | None = None,
+        filters: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]: ...
+
+    # P6.2 retrieval for pipeline nodes. Returns ranked chunks as plain dicts
+    # ({"id", "text", "score", "document_id", "ord", "metadata"}) — the same
+    # shape, from the same code, the managed `knowledge.search` tool returns to
+    # an agent, so a node and an agent never see a knowledge base differently.
+    # `k`/`mode`/`min_score`/`filters` fall back to the knowledge base's own
+    # retriever settings; `filters` merges over the KB's (per-call keys win).
+    # `mode` is the KB vocabulary — "hybrid" | "dense" | "keyword". Raises when
+    # the KB does not resolve or no retriever is wired; an empty result is an
+    # empty list, not an error. A dict (not a typed model) for the same reason
+    # `model_profile` is one — the sdk stays free of the vectorstore layer.
+
+    async def check(
+        self,
+        detector: str,
+        text: str,
+        *,
+        direction: Literal["in", "out"] = "out",
+        config: dict[str, Any] | None = None,
+    ) -> dict[str, Any]: ...
+
+    # WS4 single-detector check for pipeline nodes. Runs one registered
+    # detector and returns its verdict as a plain dict:
+    # {"action": "allow"|"redact"|"block"|"regenerate"|"escalate_to_human",
+    #  "detail": str|None, "redacted_text": str|None, "confidence": float,
+    #  "detector_error": bool}. A crashing or timing-out detector yields action
+    # "allow" with detector_error True (fail-open, the same policy the inline
+    # tier applies) — the node decides what to do with that. An unregistered
+    # detector name is an authoring mistake, not a runtime condition, so it
+    # raises rather than failing open. Workspace guardrail *rules* do not apply
+    # here: the node's own params are the policy, and the rule table exists to
+    # configure the tiers that run without a node asking.
 
 
 class NodeConfigurationError(ValueError):

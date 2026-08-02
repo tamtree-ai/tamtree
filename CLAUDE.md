@@ -17,7 +17,14 @@ The **Tamtree product codebase** (bootstrapped at P0.1 per decision D8).
 uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest
 uv run lint-imports                                      # §20.2 rules
 pnpm lint && pnpm typecheck && pnpm test && pnpm build   # when JS is touched
+make schemas-check && make clients-check                 # when contracts move
 ```
+
+`schemas-check`/`clients-check` are CI gates that nothing else runs locally, so a
+break in them survives until CI says so — one stayed red across two phases of the
+workflow-nodes branch. Run them whenever a `FlowDefinition` field, a `/v1` schema
+or an API route changes: the generated clients and the OpenAPI snapshot are
+committed artifacts and drift silently.
 
 ## Commit conventions
 

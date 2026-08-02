@@ -164,6 +164,96 @@ describe('ModelsPage', () => {
     });
   });
 
+  it('labels an OpenRouter profile in the table, not the raw provider id', async () => {
+    // `PROVIDERS` is duplicated (form + lib/models); a one-file edit shows
+    // `openrouter` here instead of the label.
+    stubApi([
+      profile({
+        id: 'or1',
+        name: 'Router',
+        provider: 'openrouter',
+        model: 'anthropic/claude-sonnet-4.5',
+        has_credential: true,
+      }),
+    ]);
+    mount();
+    expect(await screen.findByText('OpenRouter · anthropic/claude-sonnet-4.5')).toBeTruthy();
+  });
+
+  it('creates an OpenRouter profile with a key and a vendor/model id', async () => {
+    Element.prototype.hasPointerCapture = () => false;
+    Element.prototype.releasePointerCapture = () => {};
+    Element.prototype.scrollIntoView = () => {};
+
+    const fetchMock = stubApi([]);
+    mount();
+    fireEvent.click(await screen.findByText('Add model'));
+
+    fireEvent.pointerDown(screen.getByLabelText('Provider'), { button: 0, pointerType: 'mouse' });
+    fireEvent.click(await screen.findByRole('option', { name: 'OpenRouter' }));
+
+    // A keyed gateway: API key, and no Server address input to fill in (LiteLLM
+    // knows OpenRouter's endpoint).
+    expect(screen.getByLabelText('API key')).toBeTruthy();
+    expect(screen.queryByLabelText('Server address (optional)')).toBeNull();
+    expect((screen.getByLabelText('Model') as HTMLInputElement).placeholder).toContain(
+      'anthropic/claude-sonnet-4.5',
+    );
+
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Router' } });
+    fireEvent.change(screen.getByLabelText('Model'), {
+      target: { value: 'anthropic/claude-sonnet-4.5' },
+    });
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'sk-or-secret' } });
+    fireEvent.click(screen.getByText('Save model'));
+    await screen.findByText('Add model'); // form closes after the save resolves
+
+    const post = fetchMock.mock.calls.find(([, init]) => (init as RequestInit)?.method === 'POST');
+    const body = JSON.parse(String((post![1] as RequestInit).body));
+    expect(body).toEqual({
+      name: 'Router',
+      provider: 'openrouter',
+      model: 'anthropic/claude-sonnet-4.5',
+      params: {},
+      api_key: 'sk-or-secret',
+    });
+    // No baked-in endpoint: LiteLLM's default `https://openrouter.ai/api/v1`.
+    expect(body.params.base_url).toBeUndefined();
+  });
+
+  it('edits an OpenRouter profile, keeping the saved key and posting no base_url', async () => {
+    const fetchMock = stubApi([
+      profile({
+        id: 'or1',
+        name: 'Router',
+        provider: 'openrouter',
+        model: 'anthropic/claude-sonnet-4.5',
+        has_credential: true,
+      }),
+    ]);
+    mount();
+
+    fireEvent.click(await screen.findByText('Edit'));
+    // The roundtrip matches on `provider`, so a keyed gateway reopens keyed.
+    expect(screen.getByLabelText('API key')).toBeTruthy();
+    expect(screen.queryByLabelText('Server address (optional)')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Model'), {
+      target: { value: 'openai/gpt-5' },
+    });
+    fireEvent.click(screen.getByText('Save changes'));
+    await screen.findByText('Add model');
+
+    const put = fetchMock.mock.calls.find(([, init]) => (init as RequestInit)?.method === 'PUT');
+    const body = JSON.parse(String((put![1] as RequestInit).body));
+    expect(body).toEqual({
+      name: 'Router',
+      provider: 'openrouter',
+      model: 'openai/gpt-5',
+      params: {},
+    });
+    expect(body.api_key).toBeUndefined(); // blank key field → stored key kept
+  });
+
   it('edits a profile through the row Edit action, keeping the saved key', async () => {
     const fetchMock = stubApi([
       profile({

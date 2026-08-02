@@ -66,6 +66,7 @@ export interface ModelPricing {
 export const PROVIDERS = [
   { value: 'anthropic', label: 'Anthropic' },
   { value: 'openai', label: 'OpenAI' },
+  { value: 'openrouter', label: 'OpenRouter' },
   { value: 'bedrock', label: 'Bedrock (AWS)' },
   { value: 'ollama', label: 'Ollama (local)' },
   { value: 'fake', label: 'FakeModel (dev)' },

@@ -358,7 +358,7 @@ describe('json param commit', () => {
 
   it('keeps invalid JSON and expressions as the raw string', () => {
     expect(parseJsonParam('{"mid-edit":')).toBe('{"mid-edit":');
-    expect(parseJsonParam('{{ $json.total }}')).toBe('{{ $json.total }}');
+    expect(parseJsonParam('{{ $json["total"] }}')).toBe('{{ $json["total"] }}');
   });
 
   it('commits the edited JSON on blur', () => {

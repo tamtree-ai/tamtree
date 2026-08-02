@@ -290,7 +290,7 @@ def coerce_variable(name: str, declared: str, value: object) -> object:
 
     Coercing rather than merely checking, because the value usually arrives
     from an expression over runtime data and JSON is careless about which side
-    of the string boundary a number sits on: `{{ $json.count }}` over an API
+    of the string boundary a number sits on: `{{ $json['count'] }}` over an API
     that answers `"42"` is the ordinary case, not the exotic one. What is
     *not* coerced is anything ambiguous — a non-numeric string is an error, not
     a zero, and truthiness never stands in for a boolean.
@@ -358,7 +358,7 @@ def _check_variables(
 
     Undeclared writes fail here — at save, in the editor — rather than
     resolving to nothing at 3am (D-V7). The read side is a lint in the editor
-    instead: a `{{ $vars.typo }}` that blocked publishing would make a flow
+    instead: a `{{ $vars['typo'] }}` that blocked publishing would make a flow
     unsaveable mid-edit, and it already has a defined runtime meaning (`None`).
 
     The identifier shape of a name is enforced by `VariableSpec` itself, so a

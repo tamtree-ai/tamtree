@@ -4,7 +4,7 @@
     "flow_type": "pipeline",
     "nodes": [
       {"id": "trigger", "type": "test.trigger", "position": [0, 0]},
-      {"id": "set", "type": "test.set", "params": {"value": "{{ $json.x }}"}, "position": [220, 0]},
+      {"id": "set", "type": "test.set", "params": {"value": "{{ $json['x'] }}"}, "position": [220, 0]},
       {"id": "notify", "type": "test.slack", "params": {"channel": "#alerts"}, "position": [440, 0], "credentials": {"slack_api": "notifications"}}
     ],
     "connections": [

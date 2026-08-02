@@ -404,7 +404,7 @@ class NodeStepInput(BaseModel):
     node_id: str
     # §6.7 `$vars`: the run's variables as of this dispatch. Travelling in the
     # *input* is what makes a retry idempotent (D-V5) — a second attempt of
-    # `{{ $vars.n + 1 }}` resolves against the same snapshot as the first.
+    # `{{ $vars['n'] + 1 }}` resolves against the same snapshot as the first.
     variables: dict[str, Any] = Field(default_factory=dict)
 
 

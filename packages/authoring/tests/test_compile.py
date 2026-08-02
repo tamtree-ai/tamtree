@@ -22,14 +22,14 @@ def _github_issues_to_slack() -> Pipeline:
     flow = Pipeline("github-issues-to-slack")
     trigger = flow.add(node("tamtree.webhook_trigger", name="trigger", path="whk_gh"))
     filter_ = flow.add(
-        node("tamtree.if", name="filter", condition="{{ $json.action == 'opened' }}")
+        node("tamtree.if", name="filter", condition="{{ $json['action'] == 'opened' }}")
     )
     notify = flow.add(
         node(
             "tamtree.slack_post_message",
             name="notify",
             channel="#alerts",
-            text="New issue: {{ $json.issue.title }}",
+            text="New issue: {{ $json['issue']['title'] }}",
             credentials={"slack_api": "notifications"},
             settings={"retry_on_fail": True, "max_retries": 3},
         )

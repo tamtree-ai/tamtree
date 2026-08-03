@@ -660,7 +660,7 @@ class LoopNode:
             {
                 "name": "flow_id",
                 "label": "Loop body",
-                "type": "string",
+                "type": "loop_body_reference",
                 "required": True,
                 "description": (
                     "The published flow to run each pass; it must start with a "

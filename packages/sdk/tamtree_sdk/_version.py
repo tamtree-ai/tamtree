@@ -242,4 +242,8 @@ from typing import Final
 # keyword to an older hand-rolled double is a TypeError at call time. The
 # in-tree implementations and the SDK's `FakeRetriever` were both updated.
 # `^1.x` pins load unchanged.
-CONTRACTS_VERSION: Final = "1.21.0"
+# 1.22.0 (workflow-nodes, loop-body picker): additive — `ParamType` gains
+# `"loop_body_reference"`, the Loop node's published-pipeline picker for
+# `flow_id`. Same shape of widening as 1.13.0's `"crew_reference"` and
+# backward-compatible for the same reason: existing plugins never emit it.
+CONTRACTS_VERSION: Final = "1.22.0"

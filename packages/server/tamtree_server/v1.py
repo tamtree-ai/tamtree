@@ -45,6 +45,7 @@ from tamtree_engine import (
     ObjectStore,
     PipelineWorkflow,
     RunInput,
+    ValidationIssue,
     draft_definition_key,
     partial_run_nodes,
     run_options_key,
@@ -81,6 +82,7 @@ except ModuleNotFoundError:  # kernel-only boot (§20.1) — no `mcp` SDK instal
 
 __all__ = [
     "ApiError",
+    "FlowValidationApiError",
     "V1Deps",
     "route_conversation_message",
     "router",
@@ -116,6 +118,44 @@ class ApiError(Exception):
     def response(self) -> JSONResponse:
         return JSONResponse(
             {"error": {"code": self.code, "message": self.message, "detail": self.detail}},
+            status_code=self.status,
+        )
+
+
+class FlowValidationApiError(ApiError):
+    """The 422 a rejected flow definition gets, in the §6.14 error language (T4.1).
+
+    The §11.1 envelope is unchanged — `code`/`message`/`detail` are what every
+    existing client already reads, and `detail` stays the list of human strings
+    the CLI prints and `FlowsPage` joins. What is added is `issues`: one RFC 9457
+    Problem Details object per defect, carrying the taxonomy code, the category
+    that says whose fault it is, and the node/field coordinates the editor
+    highlights (T4.3).
+
+    Adding rather than replacing is the point. A flow that fails publish and a
+    flow that fails at 3am now speak one vocabulary, without a client having to
+    be updated to keep reading the errors it reads today.
+    """
+
+    def __init__(self, issues: list[ValidationIssue]) -> None:
+        super().__init__(
+            422,
+            "validation_error",
+            "flow definition is invalid",
+            detail=[str(issue) for issue in issues],
+        )
+        self.issues = issues
+
+    def response(self) -> JSONResponse:
+        return JSONResponse(
+            {
+                "error": {
+                    "code": self.code,
+                    "message": self.message,
+                    "detail": self.detail,
+                    "issues": [issue.to_error_record().problem_details() for issue in self.issues],
+                }
+            },
             status_code=self.status,
         )
 
@@ -381,12 +421,7 @@ def _validate_definition(
     try:
         validate_flow(definition, manifests)
     except FlowValidationError as error:
-        raise ApiError(
-            422,
-            "validation_error",
-            "flow definition is invalid",
-            detail=[str(issue) for issue in error.issues],
-        ) from error
+        raise FlowValidationApiError(error.issues) from error
 
 
 async def validate_definition_for_workspace(

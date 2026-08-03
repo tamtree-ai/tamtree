@@ -136,6 +136,23 @@ class ErrorRecord(BaseModel):
     node_id: str | None = None  # workflow coordinates when known — lets the
     field: str | None = None  # editor highlight the failing node/param
 
+    def problem_details(self) -> dict[str, object]:
+        """RFC 9457 Problem Details view for HTTP consumers: `code` becomes the
+        `type` URN and `message` the `detail`. Publish-time validation issues
+        and run failures render through the same method, which is what makes a
+        422 from the publish gate and a failed run one language (T4.1)."""
+        problem: dict[str, object] = {
+            "type": f"tamtree:error:{self.code}",
+            "title": self.code,
+            "detail": self.message,
+            "category": str(self.category),
+        }
+        if self.node_id is not None:
+            problem["node_id"] = self.node_id
+        if self.field is not None:
+            problem["field"] = self.field
+        return problem
+
 
 class RunError(ErrorRecord):
     """An `ErrorRecord` that happened inside a run, so it has a support handle."""
@@ -191,20 +208,10 @@ class RunError(ErrorRecord):
         )
 
     def problem_details(self) -> dict[str, object]:
-        """RFC 9457 Problem Details view for HTTP consumers: `code` becomes the
-        `type` URN, `message` the `detail`, `ref` the `instance`."""
-        problem: dict[str, object] = {
-            "type": f"tamtree:error:{self.code}",
-            "title": self.code,
-            "detail": self.message,
-            "instance": self.ref,
-            "category": str(self.category),
-        }
-        if self.node_id is not None:
-            problem["node_id"] = self.node_id
-        if self.field is not None:
-            problem["field"] = self.field
-        return problem
+        """The base view plus `instance` — the `ERR-` ref, which only a fault
+        that actually happened inside a run has (a publish-time issue has no
+        report row to point at)."""
+        return {**super().problem_details(), "instance": self.ref}
 
 
 class TamtreeRunError(Exception):

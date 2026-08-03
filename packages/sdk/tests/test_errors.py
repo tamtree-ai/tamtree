@@ -101,6 +101,24 @@ def test_problem_details_follows_rfc_9457() -> None:
     assert "field" not in problem
 
 
+def test_a_publish_issue_renders_without_an_instance() -> None:
+    # T4.1: an `ErrorRecord` that never ran has no `ERR-` report to point at, so
+    # `instance` — the one member `RunError` adds — must be absent rather than
+    # empty. Everything the editor keys off is still there.
+    record = ErrorRecord(
+        code="workflow.invalid_definition",
+        category=ErrorCategory.WORKFLOW,
+        message="param 'prmpt' is not declared by manifest 'tamtree.agent'",
+        node_id="n1",
+        field="prmpt",
+    )
+    problem = record.problem_details()
+    assert "instance" not in problem
+    assert problem["type"] == "tamtree:error:workflow.invalid_definition"
+    assert problem["category"] == "workflow"
+    assert (problem["node_id"], problem["field"]) == ("n1", "prmpt")
+
+
 def test_tamtree_run_error_carries_its_classification() -> None:
     exc = TamtreeRunError.of(
         "resource.agent_unresolvable", "agent 'writer' has no published version", node_id="n3"

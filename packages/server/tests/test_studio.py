@@ -311,6 +311,40 @@ async def test_invalid_draft_rejected(api: httpx.AsyncClient) -> None:
     assert response.json()["error"]["code"] == "validation_error"
 
 
+async def test_rejected_definition_speaks_the_run_taxonomy(api: httpx.AsyncClient) -> None:
+    """T4.1: the 422 carries `issues` — one RFC 9457 object per defect, in the
+    same vocabulary a failed run uses — alongside the unchanged §11.1 envelope,
+    so the editor renders a rejected publish with the run banner's machinery and
+    every existing client keeps reading exactly what it read before."""
+    definition = {
+        "flow_type": "crew",
+        "nodes": [{"id": "m", "type": "tamtree.llm_chat", "position": [0.0, 0.0], "params": {}}],
+        "connections": [],
+        "nodes_in_order": ["m"],
+    }
+    response = await api.post(
+        "/api/flows",
+        json={"name": "leaderless", "flow_type": "crew", "definition": definition},
+        headers=CSRF,
+    )
+    assert response.status_code == 422, response.text
+    error = response.json()["error"]
+    # §11.1 envelope, untouched.
+    assert error["code"] == "validation_error"
+    assert error["message"] == "flow definition is invalid"
+    assert all(isinstance(detail, str) for detail in error["detail"])
+
+    issues = error["issues"]
+    assert len(issues) == len(error["detail"])
+    no_lead = next(issue for issue in issues if issue["title"] == "workflow.missing_agent_root")
+    assert no_lead["type"] == "tamtree:error:workflow.missing_agent_root"
+    assert no_lead["category"] == "workflow"
+    # A publish-time issue has no run and therefore no `ERR-` report to resolve.
+    assert "instance" not in no_lead
+    # Never `platform`: the author's own definition is never our bug to own.
+    assert {issue["category"] for issue in issues} == {"workflow"}
+
+
 async def test_crew_with_two_leads_rejected_node_anchored(api: httpx.AsyncClient) -> None:
     """DoD-1: a crew with two Agent leads is rejected at save, and the issue is
     anchored to the extra lead node so the editor can chip it."""

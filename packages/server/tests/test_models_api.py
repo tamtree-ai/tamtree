@@ -487,7 +487,8 @@ async def test_fake_provider_short_circuits(api: tuple[httpx.AsyncClient, str]) 
     client, _ = api
     profile = await _create(client, "fake dev", provider="fake", model="fake-model")
     result = (await client.post(f"/api/models/{profile['id']}/test", headers=CSRF)).json()
-    assert result == {"ok": True, "message": "connected", "latency_ms": 0}
+    # P5.1: `dim` rides along, `None` for anything that is not an embedding probe.
+    assert result == {"ok": True, "message": "connected", "latency_ms": 0, "dim": None}
 
 
 # -- test connection routes through a worker (CHG-B3) ----------------------------
@@ -569,7 +570,7 @@ async def test_test_connection_probes_through_worker(
     )
     async with create_worker(temporal_env.client, ctx, TQ_CREW):
         result = (await client.post(f"/api/models/{profile['id']}/test", headers=CSRF)).json()
-    assert result == {"ok": True, "message": "connected", "latency_ms": 7}
+    assert result == {"ok": True, "message": "connected", "latency_ms": 7, "dim": None}
 
 
 async def test_test_connection_friendly_failure_without_worker(
@@ -695,3 +696,118 @@ async def test_multiple_active_deks_settle_on_earliest(
         )
     plain = await _with_rls(lambda conn: EnvelopeCrypto(ROOT_KEY).decrypt(conn, workspace_id, blob))
     assert plain == "settle"
+
+
+# -- P5.1: what a profile is for, and where it lives ----------------------------
+
+
+async def test_a_profile_is_a_chat_profile_unless_it_says_otherwise(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """Migration 0076's default is the honest backfill: every profile made
+    before P5.1 came from a UI that only made chat profiles."""
+    client, _ = api
+    assert (await _create(client, "legacy"))["modality"] == "chat"
+    assert (await _create(client, "embedder", modality="embedding"))["modality"] == "embedding"
+
+
+async def test_modality_filter_returns_only_that_kind(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """Filtered server-side because the KB embedding picker's whole job is to
+    offer nothing that cannot embed — shipping it the chat profiles to hide
+    would put the same predicate in every future picker."""
+    client, _ = api
+    await _create(client, "chatter")
+    await _create(client, "embedder", modality="embedding")
+    await _create(client, "reranker", modality="rerank")
+
+    embedding = (await client.get("/api/models?modality=embedding")).json()["items"]
+    assert [item["name"] for item in embedding] == ["embedder"]
+    assert len((await client.get("/api/models")).json()["items"]) == 3
+
+
+async def test_an_unknown_modality_is_a_clean_422(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    listed = await client.get("/api/models?modality=vision")
+    assert listed.status_code == 422, listed.text
+    created = await client.post(
+        "/api/models",
+        json={"name": "x", "provider": "openai", "model": "m", "modality": "vision"},
+        headers=CSRF,
+    )
+    assert created.status_code == 422, created.text
+
+
+async def test_modality_is_editable_and_survives_an_unrelated_edit(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """A profile created before anyone thought about modality can be relabelled
+    rather than recreated — and `COALESCE` means editing the model name does not
+    quietly reset it to chat."""
+    client, _ = api
+    profile = await _create(client, "was-chat")
+    promoted = (
+        await client.put(
+            f"/api/models/{profile['id']}", json={"modality": "embedding"}, headers=CSRF
+        )
+    ).json()
+    assert promoted["modality"] == "embedding"
+    renamed = (
+        await client.put(f"/api/models/{profile['id']}", json={"model": "other"}, headers=CSRF)
+    ).json()
+    assert renamed["modality"] == "embedding"
+
+
+# -- CHG-G3: server-side base-URL validation ------------------------------------
+
+
+async def test_a_malformed_server_address_is_refused_by_name(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """The field is offered for every non-Bedrock provider since P5.1, so a
+    typo that used to be impossible to make now fails at call time with a
+    provider error naming the model rather than the address. Refused here,
+    where the message can name the field."""
+    client, _ = api
+    for bad in ("localhost:11434", "ftp://example.com", "not a url"):
+        response = await client.post(
+            "/api/models",
+            json={
+                "name": f"bad-{bad[:6]}",
+                "provider": "openai",
+                "model": "m",
+                "params": {"base_url": bad},
+            },
+            headers=CSRF,
+        )
+        assert response.status_code == 422, f"{bad}: {response.text}"
+        assert "base_url" in response.json()["error"]["message"]
+
+
+async def test_a_good_server_address_rides_through_with_a_key(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """CHG-G1's point: a key and a custom endpoint are not alternatives. An
+    OpenAI-compatible embedding gateway needs both."""
+    client, _ = api
+    created = await _create(
+        client,
+        "gateway",
+        params={"api_base": "https://gateway.example.com/v1"},
+        api_key="sk-test",
+        modality="embedding",
+    )
+    assert created["params"]["api_base"] == "https://gateway.example.com/v1"
+    assert created["has_credential"] is True
+
+
+async def test_base_url_validation_also_covers_an_update(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    client, _ = api
+    profile = await _create(client, "editable")
+    response = await client.put(
+        f"/api/models/{profile['id']}", json={"params": {"base_url": "nope"}}, headers=CSRF
+    )
+    assert response.status_code == 422, response.text

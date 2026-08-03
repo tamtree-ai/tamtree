@@ -35,6 +35,7 @@ members = [
     "packages/testkit",
     # First-party optional integrations (plugins/README.md). Members so the repo
     # gates cover them; never in the default install.
+    "plugins/tamtree-embeddings-fastembed",
     "plugins/tamtree-vectorstore-qdrant",
 ]
 
@@ -50,6 +51,7 @@ tamtree-runner = { workspace = true }
 tamtree-plugin-sdk = { workspace = true }
 tamtree-authoring = { workspace = true }
 tamtree-testkit = { workspace = true }
+tamtree-embeddings-fastembed = { workspace = true }
 tamtree-vectorstore-qdrant = { workspace = true }
 
 [dependency-groups]
@@ -70,6 +72,12 @@ dev = [
     # conformance suite and mypy see it. Deliberately a *dev* dependency and
     # not a runtime one: a default install ships pgvector only (D10/BC-B).
     "tamtree-vectorstore-qdrant",
+    # The `tamtree-server[fastembed]` extra, on the same terms (P11.3). This
+    # pulls `fastembed` in transitively, so the dev environment can import it —
+    # but no test *runs* a model: the first embed downloads one, which is not a
+    # thing CI should do. The suite covers registration, the declared width and
+    # the absent-extra path, and leaves the model itself to a marked e2e.
+    "tamtree-embeddings-fastembed",
 ]
 
 [tool.ruff]
@@ -96,6 +104,7 @@ mypy_path = [
     "packages/plugin-sdk",
     "packages/authoring",
     "packages/testkit",
+    "plugins/tamtree-embeddings-fastembed",
     "plugins/tamtree-vectorstore-qdrant",
 ]
 explicit_package_bases = true
@@ -126,6 +135,7 @@ root_packages = [
     "tamtree_nodes",
     "tamtree_runner",
     # plugins/ — listed so Rule 7 can see them (see the rule for why by hand).
+    "tamtree_embeddings_fastembed",
     "tamtree_vectorstore_qdrant",
 ]
 include_external_packages = true
@@ -238,7 +248,7 @@ source_modules = [
     "tamtree_nodes",
     "tamtree_runner",
 ]
-forbidden_modules = ["tamtree_vectorstore_qdrant"]
+forbidden_modules = ["tamtree_embeddings_fastembed", "tamtree_vectorstore_qdrant"]
 
 [tool.pytest.ini_options]
 testpaths = ["packages", "plugins"]
@@ -246,5 +256,6 @@ addopts = ["--import-mode=importlib"]
 asyncio_mode = "auto"
 markers = [
     "live_smoke: nightly live-model smoke — real network; gated on TAMTREE_LIVE_SMOKE=1 (P4.11)",
+    "local_model: downloads and runs a model on this machine — gated on TAMTREE_LOCAL_MODEL=1 (P11.3). The first run fetches ~130 MB, which is not a thing a normal gate should do",
     "code_security: Code-node threat model (ST-x) — permanent regression suite, runs in every gate; only the documented macOS platform skips are allowed, and those still run on Linux CI (T2.5/DoD-6)",
 ]

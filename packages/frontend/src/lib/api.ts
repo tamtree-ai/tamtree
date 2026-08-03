@@ -12,18 +12,27 @@ export interface ApiErrorBody {
   code: string;
   message: string;
   detail?: unknown;
+  /**
+   * T4.1: RFC 9457 Problem Details, one per defect, when the server refused a
+   * flow definition. Carries the §6.14 taxonomy code and the node/field the
+   * defect sits on — the same vocabulary a failed run's banner speaks, so the
+   * editor can chip a rejected publish the way it chips a failed run.
+   */
+  issues?: unknown;
 }
 
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly detail?: unknown;
+  readonly issues?: unknown;
 
   constructor(status: number, body: ApiErrorBody) {
     super(body.message);
     this.status = status;
     this.code = body.code;
     this.detail = body.detail;
+    this.issues = body.issues;
   }
 }
 

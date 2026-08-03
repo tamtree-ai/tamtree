@@ -17,6 +17,7 @@ from tamtree_engine import (
 )
 from tamtree_engine.graph import coerce_variable, coerce_variable_updates
 from tamtree_sdk import FlowDefinition, Item, NodeManifest, VariableSpec
+from tamtree_sdk.errors import ErrorCategory
 
 GRAPHS_DIR = Path(__file__).parent / "data" / "graphs"
 
@@ -349,6 +350,53 @@ def test_pipeline_gets_no_crew_rules() -> None:
         MANIFESTS,
         crew_lead_types=CREW_LEAD_TYPES,
     )
+
+
+# -- T4.1 one error language --------------------------------------------------
+
+
+class TestIssuesSpeakTheRunTaxonomy:
+    """A publish-time defect and a run-time fault use one vocabulary, so the
+    editor can render a rejected publish with the run banner's machinery."""
+
+    def test_a_structural_defect_is_a_workflow_error_with_coordinates(self) -> None:
+        _, definition = _load(GRAPHS_DIR / "invalid_missing_credential.json")
+        with pytest.raises(FlowValidationError) as excinfo:
+            validate_flow(definition, MANIFESTS)
+        record = excinfo.value.issues[0].to_error_record()
+        assert record.code == "workflow.invalid_definition"
+        assert record.category is ErrorCategory.WORKFLOW
+        # The slot is the coordinate the inspector opens on — a node id alone
+        # would land the author on the node with nothing highlighted.
+        assert (record.node_id, record.field) == ("notify", "slack_api")
+
+    def test_a_crew_with_no_lead_carries_the_code_the_run_would_have_failed_with(self) -> None:
+        # `load_crew` raises `workflow.missing_agent_root` at run time; publish
+        # must not invent a second name for the same defect.
+        issues = _crew_issues(_crew(_crew_node("m", "test.model")))
+        no_lead = [issue for issue in issues if issue.node_id is None]
+        assert [issue.code for issue in no_lead] == ["workflow.missing_agent_root"]
+
+    def test_every_issue_a_flow_can_produce_classifies_as_the_tenants(self) -> None:
+        # The whole of `validate_flow` is about the tenant's own definition, so
+        # no rule here may ever hand an author a `platform.*` code — that would
+        # tell them their editable mistake is our bug. Swept over every invalid
+        # fixture rather than asserted rule by rule, so a rule added tomorrow is
+        # covered the day it lands.
+        seen = 0
+        for path in FIXTURES:
+            fixture, definition = _load(path)
+            if fixture.get("expect") == "valid":
+                continue
+            with pytest.raises(FlowValidationError) as excinfo:
+                validate_flow(definition, MANIFESTS, crew_lead_types=CREW_LEAD_TYPES)
+            for issue in excinfo.value.issues:
+                assert issue.to_error_record().category in (
+                    ErrorCategory.WORKFLOW,
+                    ErrorCategory.RESOURCE,
+                ), f"{path.stem}: {issue.code}"
+                seen += 1
+        assert seen > 0
 
 
 # -- §6.7 workflow variables (Phase 6) ----------------------------------------

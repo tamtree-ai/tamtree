@@ -8,10 +8,11 @@ so FORCE RLS on `kb_chunks` denies cross-workspace rows even if a caller
 forgets the `kb_id` filter. Embeddings cross the wire as pgvector literal
 strings (`[a,b,c]::vector`), so the adapter needs no pgvector Python bindings.
 
-- dense: cosine (`<=>`) — HNSW-accelerated for known embedding widths (P6.3),
-  exact scan otherwise
+- dense: cosine (`<=>`), inner product (`<#>`) or L2 (`<->`) per the KB's
+  `distance_metric` (D-K2) — HNSW-accelerated for known embedding widths on
+  cosine (P6.3), exact scan otherwise
 - keyword: `plainto_tsquery` over the STORED tsvector (GIN-indexed)
-- hybrid: reciprocal-rank fusion (k=60) computed in one SQL statement
+- hybrid: weighted reciprocal-rank fusion (k=60) computed in one SQL statement
 """
 
 from collections.abc import Sequence
@@ -23,6 +24,7 @@ from tamtree_sdk import PluginRegistry
 from tamtree_sdk.extension_manifest import ExtensionManifest
 from tamtree_sdk.groups import GROUP_VECTOR_STORES
 from tamtree_sdk.vectorstore import (
+    DEFAULT_DISTANCE_METRIC,
     RRF_K,
     AdapterCapabilities,
     Chunk,
@@ -43,23 +45,75 @@ _HNSW_MAX_VECTOR_DIM = 2000
 
 _engine: AsyncEngine | None = None
 
+# D-K2 distance metrics → the pgvector operator that computes them. All three
+# are *distance-like* (lower is nearer), including `<#>`, which returns the
+# negative inner product precisely so that ascending order means "most similar
+# first" for every operator. That uniformity is what lets the ranking SQL below
+# stay metric-agnostic and only the score expression vary.
+_METRIC_OPERATORS: dict[str, str] = {"cosine": "<=>", "dot": "<#>", "l2": "<->"}
 
-def _dense_order_expr(dim: int) -> tuple[str, str]:
-    """SQL `(order_expr, extra_predicate)` for a dense cosine ranking.
 
-    For a width with an HNSW index (0017) the ordering casts the dimensionless
-    column to the indexed projection (`vector({dim})`, or `halfvec({dim})` above
-    the 2000-dim `vector` HNSW cap) and the predicate restricts to that width —
-    both exactly matching the partial expression index so the planner can use
-    it. `{dim}` is interpolated as a literal int (it comes from `len(embedding)`,
-    never user input; a bind param cannot parametrize a cast's type). Any other
-    width keeps the original exact-scan expression over the whole column.
+def _normalize_metric(metric: str) -> str:
+    """A metric this adapter can compute, defaulting to cosine.
+
+    The API validates the vocabulary against the SDK's `DISTANCE_METRICS`, so a
+    value that misses here is a bug rather than user input — and answering it
+    with the default beats failing an otherwise valid search.
     """
-    if dim in _HNSW_DIMS:
+    return metric if metric in _METRIC_OPERATORS else DEFAULT_DISTANCE_METRIC
+
+
+def _dense_order_expr(dim: int, metric: str = DEFAULT_DISTANCE_METRIC) -> tuple[str, str]:
+    """SQL `(order_expr, extra_predicate)` for a dense ranking under `metric`.
+
+    For a cosine search at a width with an HNSW index (0017) the ordering casts
+    the dimensionless column to the indexed projection (`vector({dim})`, or
+    `halfvec({dim})` above the 2000-dim `vector` HNSW cap) and the predicate
+    restricts to that width — both exactly matching the partial expression index
+    so the planner can use it. `{dim}` is interpolated as a literal int (it comes
+    from `len(embedding)`, never user input; a bind param cannot parametrize a
+    cast's type). Any other width keeps the exact-scan expression over the whole
+    column.
+
+    Only cosine takes the indexed path: 0017's partial indexes are built with the
+    `vector_cosine_ops` opclass, and pgvector will not answer a `<#>` or `<->`
+    ordering from a cosine index. A non-cosine KB therefore runs an exact scan —
+    correct, and slower in proportion to the KB. Per-metric indexes are deferred
+    (D-K2); adding one here means adding the matching opclass to 0017's set.
+    """
+    # Normalize first, so an unrecognized metric is treated as cosine *entirely*
+    # — same operator and same indexed path. Falling back on the operator alone
+    # would quietly cost a KB its HNSW index over a typo.
+    metric = _normalize_metric(metric)
+    operator = _METRIC_OPERATORS[metric]
+    if metric == DEFAULT_DISTANCE_METRIC and dim in _HNSW_DIMS:
         vec_type = "halfvec" if dim > _HNSW_MAX_VECTOR_DIM else "vector"
-        expr = f"(embedding::{vec_type}({dim})) <=> CAST(:q AS {vec_type}({dim}))"
+        expr = f"(embedding::{vec_type}({dim})) {operator} CAST(:q AS {vec_type}({dim}))"
         return expr, f" AND vector_dims(embedding) = {dim}"
-    return "embedding <=> CAST(:q AS vector)", ""
+    return f"embedding {operator} CAST(:q AS vector)", ""
+
+
+def _dense_score_expr(order_expr: str, metric: str = DEFAULT_DISTANCE_METRIC) -> str:
+    """Turn a distance ordering into a "higher is better" similarity score.
+
+    Callers threshold on this uniformly (`retriever_min_score`), so every metric
+    must agree on the direction even though the scales differ and are documented
+    rather than normalized:
+
+    - `cosine` -> `1 - distance`, in [-1, 1]; 1 is identical.
+    - `dot` → the inner product itself (negating pgvector's negated operator).
+      Unbounded, and magnitude-sensitive — a score floor tuned on cosine means
+      nothing here.
+    - `l2` → `1 / (1 + distance)`, in (0, 1]; 1 is identical. A reciprocal
+      rather than a negation so the value stays bounded and comparable in the
+      same direction as the other two.
+    """
+    metric = _normalize_metric(metric)
+    if metric == "dot":
+        return f"-({order_expr})"
+    if metric == "l2":
+        return f"1 / (1 + ({order_expr}))"
+    return f"1 - ({order_expr})"
 
 
 def _metadata_filter(
@@ -76,15 +130,15 @@ def _metadata_filter(
     return f" AND {col} @> CAST(:filter AS jsonb)", {"filter": _json(dict(filters))}
 
 
-def _dense_sql(dim: int, filter_clause: str = "") -> str:
+def _dense_sql(dim: int, filter_clause: str = "", metric: str = DEFAULT_DISTANCE_METRIC) -> str:
     """The adapter's dense-search statement for an embedding of width `dim`
     (binds `:q`, `:kb`, `:ws`, `:k`, plus `:filter` when `filter_clause` is set).
     Factored out so the HNSW proof test can `EXPLAIN` the exact SQL the adapter
     runs."""
-    order_expr, predicate = _dense_order_expr(dim)
+    order_expr, predicate = _dense_order_expr(dim, metric)
     return (
         "SELECT id, document_id, ord, text, metadata,"
-        f" 1 - ({order_expr}) AS score"
+        f" {_dense_score_expr(order_expr, metric)} AS score"
         " FROM kb_chunks"
         f" WHERE kb_id = :kb AND workspace_id = :ws AND embedding IS NOT NULL{predicate}"
         f"{filter_clause}"
@@ -228,13 +282,15 @@ class PgVectorAdapter(VectorStoreAdapterBase):
         embedding: list[float],
         k: int,
         filters: dict[str, object] | None = None,
+        *,
+        metric: str = DEFAULT_DISTANCE_METRIC,
     ) -> list[ScoredChunk]:
         filter_clause, filter_params = _metadata_filter(filters)
         async with self._engine.begin() as conn:
             await self._scoped(conn, workspace_id)
             rows = (
                 await conn.execute(
-                    text(_dense_sql(len(embedding), filter_clause)),
+                    text(_dense_sql(len(embedding), filter_clause, metric)),
                     {
                         "q": _vector_literal(embedding),
                         "kb": kb_id,
@@ -272,6 +328,77 @@ class PgVectorAdapter(VectorStoreAdapterBase):
             ).all()
         return [_scored(row) for row in rows]
 
+    async def get_neighbors(
+        self,
+        workspace_id: str,
+        kb_id: str,
+        document_id: str,
+        ord: int,
+        radius: int,
+    ) -> list[Chunk]:
+        """The chunks either side of a hit, within the same document (D-K4).
+
+        One range scan over `(kb_id, document_id, ord)`. The `workspace_id` and
+        `kb_id` predicates are not redundant with RLS: `document_id` arrives
+        from a chunk that a *filter* selected, so scoping here makes "neighbours
+        never cross a KB" a property of the query rather than of a policy
+        somewhere else (BC3).
+
+        `ord` itself is excluded — the caller already has that chunk, as the hit.
+        """
+        if radius <= 0:
+            return []
+        async with self._engine.begin() as conn:
+            await self._scoped(conn, workspace_id)
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT id, document_id, ord, text, metadata FROM kb_chunks"
+                        " WHERE kb_id = :kb AND workspace_id = :ws AND document_id = :doc"
+                        " AND ord BETWEEN :low AND :high AND ord <> :ord"
+                        " ORDER BY ord"
+                    ),
+                    {
+                        "kb": kb_id,
+                        "ws": workspace_id,
+                        "doc": document_id,
+                        "low": ord - radius,
+                        "high": ord + radius,
+                        "ord": ord,
+                    },
+                )
+            ).all()
+        return [_chunk(row) for row in rows]
+
+    async def get_chunks(
+        self, workspace_id: str, kb_id: str, chunk_ids: Sequence[str]
+    ) -> list[Chunk]:
+        """The named chunks, for graph expansion (D-K13, P10.2).
+
+        The `workspace_id`/`kb_id` predicates are not redundant with RLS for the
+        reason `get_neighbors` gives, and more sharply here: these ids arrive
+        from `kb_chunk_entities`, a *different* table, so scoping makes "an
+        expansion never leaves this KB" a property of the query (BC3).
+
+        Ids matching nothing are silently absent rather than an error — a chunk
+        deleted since the graph was built is a stale edge, and failing a search
+        over one would make an ordinary reingest look like an outage.
+        """
+        if not chunk_ids:
+            return []
+        async with self._engine.begin() as conn:
+            await self._scoped(conn, workspace_id)
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT id, document_id, ord, text, metadata FROM kb_chunks"
+                        " WHERE kb_id = :kb AND workspace_id = :ws AND id = ANY(:ids)"
+                    ),
+                    {"kb": kb_id, "ws": workspace_id, "ids": list(chunk_ids)},
+                )
+            ).all()
+        return [_chunk(row) for row in rows]
+
     async def hybrid_search(
         self,
         workspace_id: str,
@@ -280,12 +407,26 @@ class PgVectorAdapter(VectorStoreAdapterBase):
         embedding: list[float],
         k: int,
         filters: dict[str, object] | None = None,
+        *,
+        alpha: float | None = None,
+        explain: bool = False,
+        metric: str = DEFAULT_DISTANCE_METRIC,
     ) -> list[ScoredChunk]:
-        """RRF (k=60) fused in one SQL statement: rank the dense and keyword
-        candidate lists, sum 1/(k+rank) per chunk, return the top k."""
+        """Weighted RRF (k=60) fused in one SQL statement: rank the dense and
+        keyword candidate lists, sum w/(k+rank) per chunk, return the top k.
+
+        `alpha` is the neural weight (D-K1): dense contributes alpha and
+        keyword contributes 1-alpha.
+        `alpha=None` binds 0.5/0.5, which scales every fused score by the same
+        factor and so is **ranking-identical** to the unweighted fusion this
+        method computed before — that equality is BC1 for every existing KB.
+        """
+        w_dense = 0.5 if alpha is None else float(alpha)
+        w_keyword = 1.0 - w_dense
         candidates = max(k * 4, 20)
-        # HNSW-accelerated dense ranking for known widths; exact scan otherwise.
-        dense_expr, dense_predicate = _dense_order_expr(len(embedding))
+        # HNSW-accelerated dense ranking for known widths on cosine; exact scan
+        # otherwise (see `_dense_order_expr`).
+        dense_expr, dense_predicate = _dense_order_expr(len(embedding), metric)
         # Same metadata filter narrows both candidate lists before fusion (:filter
         # bound once, reused in both CTEs).
         dense_filter, filter_params = _metadata_filter(filters)
@@ -311,11 +452,13 @@ class PgVectorAdapter(VectorStoreAdapterBase):
                         "  ORDER BY ts_rank_cd(c.text_search, q) DESC, c.id LIMIT :cand"
                         "), fused AS ("
                         "  SELECT COALESCE(d.id, kw.id) AS id,"
-                        "    COALESCE(1.0/(:rrf_k + d.rnk), 0) +"
-                        "    COALESCE(1.0/(:rrf_k + kw.rnk), 0) AS score"
+                        "    d.rnk AS dense_rank, kw.rnk AS keyword_rank,"
+                        "    :w_dense * COALESCE(1.0/(:rrf_k + d.rnk), 0) +"
+                        "    :w_keyword * COALESCE(1.0/(:rrf_k + kw.rnk), 0) AS score"
                         "  FROM dense d FULL OUTER JOIN kw ON d.id = kw.id"
                         ")"
-                        " SELECT c.id, c.document_id, c.ord, c.text, c.metadata, f.score"
+                        " SELECT c.id, c.document_id, c.ord, c.text, c.metadata, f.score,"
+                        " f.dense_rank, f.keyword_rank"
                         " FROM fused f JOIN kb_chunks c ON c.id = f.id"
                         " ORDER BY f.score DESC, c.id LIMIT :k"
                     ),
@@ -326,12 +469,16 @@ class PgVectorAdapter(VectorStoreAdapterBase):
                         "ws": workspace_id,
                         "cand": candidates,
                         "rrf_k": RRF_K,
+                        "w_dense": w_dense,
+                        "w_keyword": w_keyword,
                         "k": k,
                         **filter_params,
                     },
                 )
             ).all()
-        return [_scored(row) for row in rows]
+        # The ranks are already computed by the CTE, so `explain` costs nothing
+        # to produce — it only decides whether to carry them back to the caller.
+        return [_scored(row, explain=explain) for row in rows]
 
 
 def _json(metadata: dict[str, object]) -> str:
@@ -340,12 +487,43 @@ def _json(metadata: dict[str, object]) -> str:
     return json.dumps(metadata or {})
 
 
-def _scored(row: object) -> ScoredChunk:
+def _chunk(row: object) -> Chunk:
+    """A `kb_chunks` row without a score — what `get_neighbors` returns.
+
+    No embedding: a neighbour is fetched to be *read*, by a model or a person,
+    and shipping the vector would be several kilobytes per chunk that nothing
+    downstream looks at.
+    """
+    import json
+
+    r = row
+    raw_meta = r.metadata  # type: ignore[attr-defined]
+    return Chunk(
+        id=str(r.id),  # type: ignore[attr-defined]
+        document_id=str(r.document_id),  # type: ignore[attr-defined]
+        ord=int(r.ord),  # type: ignore[attr-defined]
+        text=str(r.text),  # type: ignore[attr-defined]
+        embedding=None,
+        metadata=json.loads(raw_meta) if isinstance(raw_meta, str) else (raw_meta or {}),
+    )
+
+
+def _scored(row: object, *, explain: bool = False) -> ScoredChunk:
     import json
 
     r = row
     raw_meta = r.metadata  # type: ignore[attr-defined]
     metadata = json.loads(raw_meta) if isinstance(raw_meta, str) else (raw_meta or {})
+    debug: dict[str, object] | None = None
+    if explain:
+        # A NULL rank means the chunk was outside that candidate list entirely,
+        # which the UI renders as "not matched" — distinct from a poor rank.
+        dense_rank = r.dense_rank  # type: ignore[attr-defined]
+        keyword_rank = r.keyword_rank  # type: ignore[attr-defined]
+        debug = {
+            "dense_rank": int(dense_rank) if dense_rank is not None else None,
+            "keyword_rank": int(keyword_rank) if keyword_rank is not None else None,
+        }
     return ScoredChunk(
         chunk=Chunk(
             id=str(r.id),  # type: ignore[attr-defined]
@@ -356,4 +534,5 @@ def _scored(row: object) -> ScoredChunk:
             metadata=metadata,
         ),
         score=float(r.score),  # type: ignore[attr-defined]
+        debug=debug,
     )

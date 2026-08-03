@@ -1373,6 +1373,60 @@ export interface components {
              */
             to_port: string;
         };
+        /** ConnectionCreate */
+        ConnectionCreate: {
+            /** Credential Id */
+            credential_id?: string | null;
+            /** Name */
+            name: string;
+            /** Params */
+            params?: {
+                [key: string]: unknown;
+            };
+            /** Provider */
+            provider: string;
+        };
+        /** ConnectionOut */
+        ConnectionOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Credential Id */
+            credential_id: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Params */
+            params: {
+                [key: string]: unknown;
+            };
+            /** Provider */
+            provider: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** ConnectionPage */
+        ConnectionPage: {
+            /** Items */
+            items: components["schemas"]["ConnectionOut"][];
+        };
+        /** ConnectionUpdate */
+        ConnectionUpdate: {
+            /** Credential Id */
+            credential_id?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Params */
+            params?: {
+                [key: string]: unknown;
+            } | null;
+        };
         /** ConnectorBody */
         ConnectorBody: {
             /** Credential Id */
@@ -1634,27 +1688,67 @@ export interface components {
         };
         /** DocumentCreate */
         DocumentCreate: {
+            /** Config */
+            config?: {
+                [key: string]: unknown;
+            };
             /** Content Base64 */
             content_base64?: string | null;
+            /**
+             * Content Selector
+             * @default
+             */
+            content_selector: string;
+            /**
+             * Credential Id
+             * @default
+             */
+            credential_id: string;
+            /** Exclude Selectors */
+            exclude_selectors?: string[];
+            field_map?: components["schemas"]["FieldMapIn"] | null;
             /**
              * Filename
              * @default
              */
             filename: string;
             /**
+             * Glob
+             * @default
+             */
+            glob: string;
+            /** Max Pages */
+            max_pages?: number | null;
+            /** Mime Allowlist */
+            mime_allowlist?: string[];
+            /**
              * Mime Type
              * @default text/plain
              */
             mime_type: string;
             /**
-             * Source Kind
-             * @enum {string}
+             * Path
+             * @default
              */
-            source_kind: "upload" | "url";
+            path: string;
+            /** Source Kind */
+            source_kind: string;
+            /** Tags */
+            tags?: string[];
             /** Text */
             text?: string | null;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
             /** Url */
             url?: string | null;
+            /**
+             * Use Sitemap
+             * @default true
+             */
+            use_sitemap: boolean;
         };
         /** DocumentOut */
         DocumentOut: {
@@ -1669,14 +1763,26 @@ export interface components {
             error: string;
             /** Id */
             id: string;
+            /** Ingest Stage */
+            ingest_stage: string;
             /** Kb Id */
             kb_id: string;
             /** Mime Type */
             mime_type: string;
+            /** Parent Document Id */
+            parent_document_id: string | null;
+            /** Run Id */
+            run_id: string | null;
             /** Source Kind */
             source_kind: string;
+            /** Source Version */
+            source_version: number | null;
             /** Status */
             status: string;
+            /** Tags */
+            tags: string[];
+            /** Title */
+            title: string;
             /**
              * Updated At
              * Format: date-time
@@ -1684,11 +1790,34 @@ export interface components {
             updated_at: string;
             /** Uri */
             uri: string;
+            /** Warning */
+            warning: string;
         };
         /** DocumentPage */
         DocumentPage: {
             /** Items */
             items: components["schemas"]["DocumentOut"][];
+        };
+        /**
+         * DocumentPatch
+         * @description Editable document fields (P3.3). Omitted fields are left unchanged;
+         *     an empty `title` is a real value meaning "go back to the extracted
+         *     one on the next ingest", so it is not treated as an omission.
+         */
+        DocumentPatch: {
+            /** Tags */
+            tags?: string[] | null;
+            /** Title */
+            title?: string | null;
+        };
+        /** DocumentPreview */
+        DocumentPreview: {
+            /** Fields */
+            fields: components["schemas"]["FieldPreview"][];
+            /** Format */
+            format: string;
+            /** Record Count Estimate */
+            record_count_estimate: number;
         };
         /** EgressPolicyBody */
         EgressPolicyBody: {
@@ -1758,6 +1887,39 @@ export interface components {
             display_name: string;
             /** External Id */
             external_id: string;
+        };
+        /**
+         * ErrorDetailsOut
+         * @description D-E8 (T3.2b): the operator's capture behind a failed run — the exact
+         *     payload the tenant-facing banner replaced with a sentence and a reference.
+         *
+         *     Served **only** where `TAMTREE_SHOW_ERROR_DETAILS` is set, and only then
+         *     because the flag's documented meaning is "whoever can open this page is the
+         *     operator". It is a separate model from `RunError` on purpose: nothing here
+         *     is ever part of the run resource, it is a join the deployment opted into.
+         */
+        ErrorDetailsOut: {
+            /** Activity */
+            activity: string | null;
+            /** Attempt */
+            attempt: number;
+            /**
+             * Captured At
+             * Format: date-time
+             */
+            captured_at: string;
+            /** Context */
+            context: {
+                [key: string]: unknown;
+            };
+            /** Exception Class */
+            exception_class: string;
+            /** Message */
+            message: string;
+            /** Ref */
+            ref: string;
+            /** Traceback */
+            traceback: string;
         };
         /** EvalCaseCreate */
         EvalCaseCreate: {
@@ -2050,6 +2212,30 @@ export interface components {
         FeedbackPage: {
             /** Items */
             items: components["schemas"]["FeedbackListOut"][];
+        };
+        /**
+         * FieldMapIn
+         * @description Which record fields to search on, and which to keep as filters (P4.1).
+         *
+         *     Both lists are the user's own picks from the preview endpoint's field list,
+         *     so nothing is validated against a schema here — the file is the schema, and
+         *     a key that has since disappeared from it simply contributes nothing to the
+         *     records that lack it.
+         */
+        FieldMapIn: {
+            /** Embed */
+            embed?: string[];
+            /** Metadata */
+            metadata?: string[];
+        };
+        /** FieldPreview */
+        FieldPreview: {
+            /** Name */
+            name: string;
+            /** Sample Values */
+            sample_values: string[];
+            /** Type Guess */
+            type_guess: string;
         };
         /** FlowCreate */
         FlowCreate: {
@@ -2349,6 +2535,50 @@ export interface components {
             endpoints?: components["schemas"]["GrantEndpointOut"][];
             /** Settings */
             settings?: string[];
+        };
+        /**
+         * GraphEntityChunkOut
+         * @description One chunk that mentions an entity, for the side panel.
+         */
+        GraphEntityChunkOut: {
+            /** Chunk Id */
+            chunk_id: string;
+            /** Document Id */
+            document_id: string;
+            /** Document Title */
+            document_title: string;
+            /** Text */
+            text: string;
+        };
+        /** GraphEntityDetailOut */
+        GraphEntityDetailOut: {
+            /** Chunks */
+            chunks: components["schemas"]["GraphEntityChunkOut"][];
+            entity: components["schemas"]["GraphEntityOut"];
+            /** Related */
+            related: string[];
+        };
+        /** GraphEntityOut */
+        GraphEntityOut: {
+            /** Chunk Count */
+            chunk_count: number;
+            /** Description */
+            description: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Type */
+            type: string;
+        };
+        /** GraphRelationOut */
+        GraphRelationOut: {
+            /** Label */
+            label: string;
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
         };
         /**
          * GuardrailBucketOut
@@ -2781,6 +3011,33 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /**
+         * IndexingRunOut
+         * @description One pipeline run that wrote into this knowledge base (P9.3).
+         */
+        IndexingRunOut: {
+            /** Chunks */
+            chunks: number;
+            /** Documents */
+            documents: number;
+            /** Finished At */
+            finished_at: string | null;
+            /** Flow Id */
+            flow_id: string;
+            /** Flow Name */
+            flow_name: string;
+            /** Run Id */
+            run_id: string;
+            /** Started At */
+            started_at: string | null;
+            /** Status */
+            status: string;
+        };
+        /** IndexingRunsOut */
+        IndexingRunsOut: {
+            /** Items */
+            items: components["schemas"]["IndexingRunOut"][];
+        };
         /** InsightsSummary */
         InsightsSummary: {
             /** Daily */
@@ -2936,6 +3193,11 @@ export interface components {
              */
             chunk_overlap_pct: number;
             /**
+             * Chunk Strategy
+             * @default auto
+             */
+            chunk_strategy: string;
+            /**
              * Chunk Target Tokens
              * @default 800
              */
@@ -2946,16 +3208,41 @@ export interface components {
              */
             description: string;
             /**
+             * Distance Metric
+             * @default cosine
+             */
+            distance_metric: string;
+            /**
              * Embed Profile
              * @default
              */
             embed_profile: string;
+            /**
+             * Graph Enabled
+             * @default false
+             */
+            graph_enabled: boolean;
+            /**
+             * Graph Profile
+             * @default
+             */
+            graph_profile: string;
             /** Name */
             name: string;
+            prep?: components["schemas"]["PrepIn"] | null;
+            /**
+             * Rerank Profile
+             * @default
+             */
+            rerank_profile: string;
+            /** Rerank Top N */
+            rerank_top_n?: number | null;
             /** Retriever Filters */
             retriever_filters?: {
                 [key: string]: string | number | boolean;
             };
+            /** Retriever Hybrid Alpha */
+            retriever_hybrid_alpha?: number | null;
             /** Retriever Min Score */
             retriever_min_score?: number | null;
             /**
@@ -2964,22 +3251,47 @@ export interface components {
              */
             retriever_mode: string;
             /**
+             * Retriever Neighbor Radius
+             * @default 0
+             */
+            retriever_neighbor_radius: number;
+            /**
              * Retriever Top K
              * @default 5
              */
             retriever_top_k: number;
             /**
+             * Sync Frequency
+             * @default manual
+             */
+            sync_frequency: string;
+            /**
              * Vector Store
              * @default pgvector
              */
             vector_store: string;
+            /** Vector Store Connection Id */
+            vector_store_connection_id?: string | null;
+        };
+        /** KbGraphOut */
+        KbGraphOut: {
+            /** Entities */
+            entities: components["schemas"]["GraphEntityOut"][];
+            /** Relations */
+            relations: components["schemas"]["GraphRelationOut"][];
+            /** Total Entities */
+            total_entities: number;
         };
         /** KbOut */
         KbOut: {
+            /** Active Document Count */
+            active_document_count: number;
             /** Chunk Count */
             chunk_count: number;
             /** Chunk Overlap Pct */
             chunk_overlap_pct: number;
+            /** Chunk Strategy */
+            chunk_strategy: string;
             /** Chunk Target Tokens */
             chunk_target_tokens: number;
             /**
@@ -2989,26 +3301,54 @@ export interface components {
             created_at: string;
             /** Description */
             description: string;
+            /** Distance Metric */
+            distance_metric: string;
             /** Document Count */
             document_count: number;
             /** Embed Dim */
             embed_dim: number;
+            /** Embed Model */
+            embed_model: string;
             /** Embed Profile */
             embed_profile: string;
+            /** Error Document Count */
+            error_document_count: number;
+            /** Graph Enabled */
+            graph_enabled: boolean;
+            /** Graph Entity Count */
+            graph_entity_count: number;
+            /** Graph Profile */
+            graph_profile: string;
             /** Id */
             id: string;
+            /** Last Synced At */
+            last_synced_at: string | null;
             /** Name */
             name: string;
+            /** Prep */
+            prep: {
+                [key: string]: unknown;
+            };
+            /** Rerank Profile */
+            rerank_profile: string;
+            /** Rerank Top N */
+            rerank_top_n: number | null;
             /** Retriever Filters */
             retriever_filters: {
                 [key: string]: unknown;
             };
+            /** Retriever Hybrid Alpha */
+            retriever_hybrid_alpha: number | null;
             /** Retriever Min Score */
             retriever_min_score: number | null;
             /** Retriever Mode */
             retriever_mode: string;
+            /** Retriever Neighbor Radius */
+            retriever_neighbor_radius: number;
             /** Retriever Top K */
             retriever_top_k: number;
+            /** Sync Frequency */
+            sync_frequency: string;
             /**
              * Updated At
              * Format: date-time
@@ -3016,36 +3356,93 @@ export interface components {
             updated_at: string;
             /** Vector Store */
             vector_store: string;
+            /** Vector Store Connection Id */
+            vector_store_connection_id: string | null;
         };
         /** KbPage */
         KbPage: {
             /** Items */
             items: components["schemas"]["KbOut"][];
         };
+        /** KbSearchRequest */
+        KbSearchRequest: {
+            /** Alpha */
+            alpha?: number | null;
+            /**
+             * Explain
+             * @default false
+             */
+            explain: boolean;
+            /** Filters */
+            filters?: {
+                [key: string]: string | number | boolean;
+            } | null;
+            /** Graph Expand */
+            graph_expand?: boolean | null;
+            /** K */
+            k?: number | null;
+            /** Mode */
+            mode?: string | null;
+            /** Neighbor Radius */
+            neighbor_radius?: number | null;
+            /** Query */
+            query: string;
+            /** Rerank */
+            rerank?: boolean | null;
+            /** Threshold */
+            threshold?: number | null;
+        };
+        /** KbSearchResponse */
+        KbSearchResponse: {
+            /** Chunks */
+            chunks: components["schemas"]["SearchChunkOut"][];
+            used: components["schemas"]["UsedConfigOut"];
+        };
         /** KbUpdate */
         KbUpdate: {
             /** Chunk Overlap Pct */
             chunk_overlap_pct?: number | null;
+            /** Chunk Strategy */
+            chunk_strategy?: string | null;
             /** Chunk Target Tokens */
             chunk_target_tokens?: number | null;
             /** Description */
             description?: string | null;
+            /** Distance Metric */
+            distance_metric?: string | null;
             /** Embed Profile */
             embed_profile?: string | null;
+            /** Graph Enabled */
+            graph_enabled?: boolean | null;
+            /** Graph Profile */
+            graph_profile?: string | null;
             /** Name */
             name?: string | null;
+            prep?: components["schemas"]["PrepIn"] | null;
+            /** Rerank Profile */
+            rerank_profile?: string | null;
+            /** Rerank Top N */
+            rerank_top_n?: number | null;
             /** Retriever Filters */
             retriever_filters?: {
                 [key: string]: string | number | boolean;
             } | null;
+            /** Retriever Hybrid Alpha */
+            retriever_hybrid_alpha?: number | null;
             /** Retriever Min Score */
             retriever_min_score?: number | null;
             /** Retriever Mode */
             retriever_mode?: string | null;
+            /** Retriever Neighbor Radius */
+            retriever_neighbor_radius?: number | null;
             /** Retriever Top K */
             retriever_top_k?: number | null;
+            /** Sync Frequency */
+            sync_frequency?: string | null;
             /** Vector Store */
             vector_store?: string | null;
+            /** Vector Store Connection Id */
+            vector_store_connection_id?: string | null;
         };
         /** KeyCreate */
         KeyCreate: {
@@ -3418,6 +3815,18 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /** MetadataKeyOut */
+        MetadataKeyOut: {
+            /** Name */
+            name: string;
+            /** Sample Values */
+            sample_values: string[];
+        };
+        /** MetadataKeysOut */
+        MetadataKeysOut: {
+            /** Keys */
+            keys: components["schemas"]["MetadataKeyOut"][];
+        };
         /** ModelPricingOut */
         ModelPricingOut: {
             /** Id */
@@ -3461,6 +3870,11 @@ export interface components {
              * @default false
              */
             is_default: boolean;
+            /**
+             * Modality
+             * @default chat
+             */
+            modality: string;
             /** Model */
             model: string;
             /** Name */
@@ -3488,6 +3902,8 @@ export interface components {
             id: string;
             /** Is Default */
             is_default: boolean;
+            /** Modality */
+            modality: string;
             /** Model */
             model: string;
             /** Name */
@@ -3526,6 +3942,8 @@ export interface components {
             } | null;
             /** Is Default */
             is_default?: boolean | null;
+            /** Modality */
+            modality?: string | null;
             /** Model */
             model?: string | null;
             /** Name */
@@ -4036,6 +4454,44 @@ export interface components {
             items: components["schemas"]["PolicyVersionOut"][];
         };
         /**
+         * PrepIn
+         * @description P7.3 (D-K14/D-K16) the `prep` block a KB (or one source) applies between
+         *     parse and chunk. Every field defaulted, so `{}` means "prepare nothing" —
+         *     which is what every knowledge base created before this says.
+         */
+        PrepIn: {
+            /**
+             * Mode
+             * @default none
+             */
+            mode: string;
+            /**
+             * Output
+             * @default replace
+             */
+            output: string;
+            /**
+             * Profile
+             * @default
+             */
+            profile: string;
+            /**
+             * Prompt
+             * @default
+             */
+            prompt: string;
+            /**
+             * Redact
+             * @default false
+             */
+            redact: boolean;
+            /**
+             * Script
+             * @default
+             */
+            script: string;
+        };
+        /**
          * PresetOut
          * @description The add-connector form, described by the server so the UI ships no
          *     vendor knowledge of its own (OB2-D5 all the way to the browser).
@@ -4409,6 +4865,44 @@ export interface components {
             /** Rule */
             rule: string;
         };
+        /** SearchChunkOut */
+        SearchChunkOut: {
+            /** Dense Rank */
+            dense_rank: number | null;
+            /** Document Id */
+            document_id: string;
+            /** Document Title */
+            document_title: string;
+            /** Id */
+            id: string;
+            /**
+             * Is Context
+             * @default false
+             */
+            is_context: boolean;
+            /** Keyword Rank */
+            keyword_rank: number | null;
+            /** Metadata */
+            metadata: {
+                [key: string]: unknown;
+            };
+            /** Ord */
+            ord: number;
+            /** Score */
+            score: number;
+            /** Text */
+            text: string;
+            /**
+             * Via
+             * @default
+             */
+            via: string;
+            /**
+             * Via Entity
+             * @default
+             */
+            via_entity: string;
+        };
         /**
          * SecuritySummary
          * @description What the importer confirms before installing (§17.9 security pass).
@@ -4656,6 +5150,7 @@ export interface components {
             error: {
                 [key: string]: unknown;
             } | null;
+            error_details?: components["schemas"]["ErrorDetailsOut"] | null;
             /** Flow Id */
             flow_id: string;
             /** Flow Name */
@@ -4823,15 +5318,6 @@ export interface components {
             /** Name */
             name: string;
         };
-        /** TestConnectionResult */
-        TestConnectionResult: {
-            /** Latency Ms */
-            latency_ms: number;
-            /** Message */
-            message: string;
-            /** Ok */
-            ok: boolean;
-        };
         /**
          * TestConnectorResult
          * @description `not_loaded` is not a failure: config reaches each process within a
@@ -4930,6 +5416,10 @@ export interface components {
              * @default false
              */
             allow_autonomous: boolean;
+            /** Config */
+            config?: {
+                [key: string]: unknown;
+            };
             /** Endpoint */
             endpoint?: string | null;
             /** Entrypoint */
@@ -5148,6 +5638,36 @@ export interface components {
             tokens_in: number;
             /** Tokens Out */
             tokens_out: number;
+        };
+        /** UsedConfigOut */
+        UsedConfigOut: {
+            /** Alpha */
+            alpha: number | null;
+            /** Distance Metric */
+            distance_metric: string;
+            /** Embed Profile */
+            embed_profile: string;
+            /**
+             * Graph Expanded
+             * @default false
+             */
+            graph_expanded: boolean;
+            /** K */
+            k: number;
+            /** Mode */
+            mode: string;
+            /**
+             * Neighbor Radius
+             * @default 0
+             */
+            neighbor_radius: number;
+            /**
+             * Reranked
+             * @default false
+             */
+            reranked: boolean;
+            /** Vector Store */
+            vector_store: string;
         };
         /** ValidationError */
         ValidationError: {
@@ -5370,6 +5890,26 @@ export interface components {
             max_concurrent_runs?: number | null;
             /** Name */
             name?: string | null;
+        };
+        /** TestConnectionResult */
+        tamtree_ai__models__TestConnectionResult: {
+            /** Dim */
+            dim?: number | null;
+            /** Latency Ms */
+            latency_ms: number;
+            /** Message */
+            message: string;
+            /** Ok */
+            ok: boolean;
+        };
+        /** TestConnectionResult */
+        tamtree_server__credentials_api__TestConnectionResult: {
+            /** Latency Ms */
+            latency_ms: number;
+            /** Message */
+            message: string;
+            /** Ok */
+            ok: boolean;
         };
     };
     responses: never;

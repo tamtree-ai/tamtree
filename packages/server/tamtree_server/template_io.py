@@ -578,6 +578,16 @@ async def export_flow_package(
                 for version_id in _ids(node.params.get("skills")):
                     if version_id not in skill_version_ids:
                         skill_version_ids.append(version_id)
+            # P9.4: a flow names a knowledge base directly now —
+            # `knowledge_search` reads one, `knowledge_upsert` writes one — so a
+            # KB reaches the closure through a *node* as well as through an
+            # agent's attachments. Found by asking the manifest whether it
+            # declares a `kb_id`, not by listing node types, so a plugin node
+            # that binds a KB travels without this module learning its name.
+            if declares_kb_param(manifest) and node.params.get("kb_id"):
+                node_kb_id = str(node.params["kb_id"])
+                if node_kb_id not in kb_ids:
+                    kb_ids.append(node_kb_id)
 
     async def _rows(query: str, ids: list[str]) -> list[Any]:
         if not ids:
@@ -746,6 +756,13 @@ async def export_flow_package(
                         profile = member.get("model_profile") if isinstance(member, dict) else None
                         if profile and profile in known_profile_names:
                             member["model_profile"] = _model_slot(profile, capability="chat")
+            # P9.4: a KB-bound node's `kb_id` travels as the knowledge base's
+            # slug, exactly as `agent_id` does. Without this it would travel as
+            # the exporting workspace's uuid and resolve to nothing on import —
+            # an "Index into knowledge" step pointing at a base that does not
+            # exist, which fails at run time rather than at install.
+            if declares_kb_param(manifest) and node["params"].get("kb_id"):
+                node["params"]["kb_id"] = kb_slugs[str(node["params"]["kb_id"])]
             if node["type"] == "tamtree.subworkflow" and node["params"].get("flow_id"):
                 node["params"]["flow_id"] = flow_slugs[str(node["params"]["flow_id"])]
             if node["type"] == "tamtree.crew" and node["params"].get("crew_flow_id"):
@@ -1254,6 +1271,16 @@ async def _install_template_package(
                             member_slot = str(member["model_profile"])
                             if member_slot in profile_names:
                                 member["model_profile"] = profile_names[member_slot]
+            # P9.4: the other half of the slug round-trip — the base named in
+            # the package resolves to the id it was installed under, so the
+            # step indexes into (or searches) the KB that arrived with it.
+            if declares_kb_param(manifest) and node["params"].get("kb_id"):
+                node["params"]["kb_id"] = _resolve_ref(
+                    flow.metadata.name,
+                    str(node["params"]["kb_id"]),
+                    result.knowledge_bases,
+                    "knowledge base",
+                )
             if node["type"] == "tamtree.subworkflow" and node["params"].get("flow_id"):
                 node["params"]["flow_id"] = _resolve_flow_ref(
                     flow.metadata.name, str(node["params"]["flow_id"]), result.flows
@@ -1304,6 +1331,20 @@ async def _install_template_package(
 
 def _resolve_flow_ref(owner: str, ref: str, flows: dict[str, str]) -> str:
     return _resolve_ref(owner, ref, flows, "flow")
+
+
+def declares_kb_param(manifest: Any) -> bool:
+    """Whether this node binds to a knowledge base (P9.4).
+
+    Asked of the manifest rather than of a list of node names, for the reason
+    BC5 gives: `knowledge_search` and `knowledge_upsert` are the two in core
+    today, and a plugin node that binds a KB must travel in a package without
+    this module having heard of it. A `kb_id` param is the binding, so a param
+    named `kb_id` is the question.
+    """
+    if manifest is None:
+        return False
+    return any(getattr(param, "name", "") == "kb_id" for param in getattr(manifest, "params", []))
 
 
 def _resolve_ref(owner: str, ref: str, installed: dict[str, str], kind: str) -> str:

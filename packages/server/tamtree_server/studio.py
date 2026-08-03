@@ -354,6 +354,27 @@ class RunEventPayloadOut(BaseModel):
     completion: dict[str, Any]
 
 
+class ErrorDetailsOut(BaseModel):
+    """D-E8 (T3.2b): the operator's capture behind a failed run — the exact
+    payload the tenant-facing banner replaced with a sentence and a reference.
+
+    Served **only** where `TAMTREE_SHOW_ERROR_DETAILS` is set, and only then
+    because the flag's documented meaning is "whoever can open this page is the
+    operator". It is a separate model from `RunError` on purpose: nothing here
+    is ever part of the run resource, it is a join the deployment opted into.
+    """
+
+    ref: str
+    captured_at: datetime
+    activity: str | None
+    attempt: int
+    exception_class: str
+    #: The *raw* exception text — the sentence on the banner is not this.
+    message: str
+    traceback: str
+    context: dict[str, Any]
+
+
 class StudioRunOut(RunOut):
     """A run as the executions list sees it: `RunOut` plus the flow's name,
     how the run started, and how many steps have been recorded so far.
@@ -380,6 +401,11 @@ class StudioRunOut(RunOut):
     # the id scheme, on the server that mints it. Studio-only for the same
     # reason as `trust_status`: /v1 is frozen.
     trace_id: str
+    # D-E8: null everywhere but the run-detail read of a deployment that set
+    # `TAMTREE_SHOW_ERROR_DETAILS`. The executions list never fills it — a
+    # traceback per row is not triage, and the list is not where anyone reads
+    # one.
+    error_details: ErrorDetailsOut | None = None
 
 
 class StudioRunPage(BaseModel):
@@ -1853,7 +1879,44 @@ async def list_runs(
 async def get_run(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> StudioRunOut:
     async with _tx(deps, ctx.workspace_id) as conn:
         row = await _fetch_run(conn, ctx.workspace_id, run_id)
-    return _studio_run_out(row)
+    out = _studio_run_out(row)
+    return out.model_copy(update={"error_details": await _error_details(deps, row)})
+
+
+async def _error_details(deps: V1Deps, row: Any) -> ErrorDetailsOut | None:
+    """D-E8: the operator's capture, joined onto the run — or nothing at all.
+
+    Read on a *second* connection, deliberately: `deps.db` is the tenant request
+    role, which has no grant on `error_reports` and must keep none. The engine
+    used here is the owner's, and it is only in `deps` when the deployment set
+    the flag — so the guard below is one `is None`, not a policy every caller
+    has to remember.
+
+    Best-effort: an unreadable report must not turn a viewable failed run into a
+    500. The banner is the contract; this is the operator's extra.
+    """
+    if deps.error_details_db is None or row.error is None:
+        return None
+    from tamtree_server.errorstore import PostgresErrorReportReader
+
+    reader = PostgresErrorReportReader(deps.error_details_db)
+    try:
+        report = await reader.for_run(str(row.id), ref=row.error.get("ref"))
+    except Exception as exc:  # deliberately broad — see the docstring
+        logger.warning("error-details join failed for run %s: %s", row.id, exc)
+        return None
+    if report is None:
+        return None
+    return ErrorDetailsOut(
+        ref=report.ref,
+        captured_at=report.created_at,
+        activity=report.activity,
+        attempt=report.attempt,
+        exception_class=report.exception_class,
+        message=report.message,
+        traceback=report.traceback,
+        context=report.context,
+    )
 
 
 @studio_flows_router.get("/runs/{run_id}/steps")

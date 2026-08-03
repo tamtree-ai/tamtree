@@ -462,6 +462,45 @@ on purpose.
 
 ---
 
+## A second code-tier example: in-process embeddings
+
+[`plugins/tamtree-embeddings-fastembed/`](https://github.com/tamtree/tamtree/tree/main/plugins/tamtree-embeddings-fastembed)
+is worth reading beside the Qdrant one, because it earns the code tier for a
+different reason and ends up simpler in every dimension.
+
+Qdrant needs code because it talks to a service in a shape the declarative HTTP
+runtime cannot express. This one needs code because there is **nothing to talk
+to**: the model is an ONNX graph loaded into the worker process. A declarative
+`ModelProfile` is a provider, a model name and an endpoint — and there is no
+endpoint, so the declarative tier is not slower here, it is simply unable.
+
+Three things it shows that Qdrant does not:
+
+- **A plugin can declare no permissions at all.** Its `tamtree-plugin.toml` has
+  `permissions = []`, and that is the honest answer: nothing is reached, nothing
+  is read, nothing is stored. A reviewer can confirm the whole security posture
+  from one line, which is a property worth designing *for* rather than
+  discovering afterwards.
+- **A declared plugin setting, rather than a settings-allowlist entry.**
+  `TAMTREE_PLUGIN_TAMTREE_EMBEDDINGS_FASTEMBED_CACHE` is declared in
+  `[capabilities] settings` and resolved from the process environment. ⚠️ The
+  prefix comes from `plugin_settings_prefix(name)` and is derived from the
+  **distribution** name, so it carries `TAMTREE_` twice — a non-namespaced key
+  is refused at boot, so this is not a free choice. Never add such a key to
+  core's `Settings`; a test asserts none is there.
+- **Registration that needs no host.** Qdrant returns early when
+  `registry.host` is `None`, because it has settings it cannot function without.
+  This one registers anyway: an ephemeral registry (`seed`, template validation,
+  a local `run`) can hold a working provider, and the cache directory falls back
+  to the runtime's own default. Ask for a host when you genuinely need one.
+
+Its `register()` returns quietly when the extra is absent, which is the same
+shape Qdrant uses and the reason a default install can boot with neither: an
+absent provider simply does not appear in the inventory, and the picker renders
+from the inventory.
+
+---
+
 ## Reference
 
 - [Plugins](plugins.md) — the author kit, `registry.host`, and the full

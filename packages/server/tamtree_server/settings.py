@@ -174,6 +174,15 @@ class Settings(BaseSettings):
     egress_block_private: bool | None = Field(
         default=None, validation_alias="TAMTREE_EGRESS_BLOCK_PRIVATE"
     )
+    # D-E8 (T3.2b): show the operator's `error_reports` capture — traceback and
+    # all — under a failed run's banner. **A deployment-level statement about
+    # the audience, never a workspace setting**: its meaning is "everyone who
+    # can open this UI is an operator", which is true of a dev box and of a
+    # single-tenant install, and false of anything multi-tenant. Off, the API
+    # holds no connection that can read the table at all (§10.1: no runtime
+    # role has SELECT on it), so the absence of the traceback is structural
+    # rather than a formatting decision.
+    show_error_details: bool = Field(default=False, validation_alias="TAMTREE_SHOW_ERROR_DETAILS")
     # P9.8 plugin author kit (WS8). Directory of plugin checkouts editable-
     # installed at boot — dev-only; a prod boot with this set refuses to start
     # (SEC-A3/SEC-G1: the allowlist must not be bypassable).
@@ -276,6 +285,19 @@ class Settings(BaseSettings):
     # Per-workspace AI codegen cap (CN7 / TI-6). Lower than Run Code's, because
     # each call spends provider money rather than local CPU.
     code_gen_rate_per_min: int = Field(default=10, validation_alias="TAMTREE_CODE_GEN_RATE_PER_MIN")
+
+    # P7.1 (D-K8): which folders on this server a knowledge base may index —
+    # colon-separated absolute paths, the shape `PATH` already taught everyone.
+    # **Empty is the default, and means the `local_volume` source does not
+    # register at all**, so an operator who never sets this has no filesystem
+    # source to reason about rather than one that exists and refuses everything.
+    #
+    # A real `Settings` field read by core, deliberately: `local_volume` is core
+    # (D-K8), so it never goes through `registry.host.setting()` and is not a
+    # declared plugin setting. Contrast P11.3's fastembed cache directory, which
+    # *is* one — a plugin cannot read this file, and that is the distinction.
+    # Parsed and resolved by `tamtree_nodes.local_volume.parse_volume_roots`.
+    kb_volume_roots: str = Field(default="", validation_alias="TAMTREE_KB_VOLUME_ROOTS")
 
     def runtime_database_url(self) -> str:
         """The api/webhook request connection (§10.1): the non-owner

@@ -19,6 +19,7 @@ from tamtree_sdk import DetectorVerdict, GuardrailContext, PluginRegistry
 from tamtree_sdk.groups import GROUP_GUARDRAILS
 from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
+from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 
 
@@ -78,10 +79,19 @@ async def test_activity_resolves_extension_only_via_registry() -> None:
     )
     assert output.implementation == "DummyDetector"
 
-    with pytest.raises(KeyError, match="no guardrails implementation named 'ghost'"):
-        await activities.resolve_extension(ResolveExtensionInput(family="guardrails", name="ghost"))
-    with pytest.raises(ValueError, match="unknown extension family"):
-        await activities.resolve_extension(ResolveExtensionInput(family="warp", name="x"))
+    # An extension this worker does not have is a deployment fault (T1.3): the
+    # boundary types it, marks it non-retryable, and hands back the generic
+    # platform sentence rather than the internal name.
+    for missing in (
+        ResolveExtensionInput(family="guardrails", name="ghost"),
+        ResolveExtensionInput(family="warp", name="x"),
+    ):
+        with pytest.raises(ApplicationError) as raised:
+            await activities.resolve_extension(missing)
+        assert raised.value.type == "platform.worker_misconfigured"
+        assert raised.value.non_retryable
+        assert "ghost" not in str(raised.value.message)
+        assert "warp" not in str(raised.value.message)
 
 
 def test_task_queue_constants_match_spec() -> None:

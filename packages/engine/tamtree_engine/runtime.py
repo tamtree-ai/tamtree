@@ -19,12 +19,15 @@ from tamtree_engine.stores import (
     CodePackageGateway,
     ComposerRunner,
     DeclarativeNodeGate,
+    ErrorReporter,
     EvalGateway,
     EventPublisher,
     FlowProvider,
     GuardrailGateway,
+    Indexer,
     Ingestor,
     KbStore,
+    KbSyncScanner,
     ModelResolver,
     ObjectStore,
     OutputDeliverer,
@@ -65,6 +68,9 @@ class EngineSettings(BaseModel):
     # to 1 — so a breakpoint-paused activity is not timed out or retried out from
     # under the debugger. Never true in prod.
     dev_mode: bool = False
+    # D-E7 retention for `error_reports` (§10.4 daily sweep). Tracebacks can
+    # carry tenant data, so they expire rather than accumulate.
+    error_report_retention_days: int = 90
 
 
 @dataclass(frozen=True)
@@ -80,6 +86,10 @@ class RuntimeContext:
     deliverer: OutputDeliverer | None = None
     runs: RunStore | None = None  # §6.2 lifecycle writer (worker = single writer)
     events: EventPublisher | None = None  # §6.10 lifecycle stream + token channel
+    # D-E7 operator-only capture for the activity fault barrier. None ⇒ the
+    # boundary logs the identical payload instead, so a captured error is never
+    # lost — only harder to look up (G3).
+    errors: ErrorReporter | None = None
     traces: TraceStore | None = None  # OB-T1 persisted-trace retention sweep
     partitions: PartitionMaintainer | None = None  # OB2-T6 §10.4 monthly partition roll
     models: ModelResolver | None = None  # model-profile source for AI nodes (P4.2)
@@ -101,12 +111,11 @@ class RuntimeContext:
     declarative_nodes: DeclarativeNodeGate | None = None
     knowledge: KbStore | None = None  # KB ingest lifecycle writer (P6.1)
     ingestor: Ingestor | None = None  # KB ingest pipeline seam (P6.1)
-    # P6.2 retrieval for pipeline nodes (`ctx.knowledge_search`) — the read side
-    # of the same knowledge bases `ingestor` writes, running the same code the
-    # managed `knowledge.search` tool runs for an agent. None ⇒ the node fails
-    # loudly with "this worker has no knowledge backend configured" (I4: the
-    # kernel must still boot with zero extensions wired).
-    retriever: Retriever | None = None
+    # P6.1 (D-K7) scheduled re-sync scan. Separate from `knowledge` because it
+    # reads across workspaces for the tamtree-system sweep rather than acting on
+    # one document. None ⇒ the sweep reports zero, exactly like the partition and
+    # retention ticks on a worker booted without their seams.
+    kb_sync: KbSyncScanner | None = None
     guardrails: GuardrailGateway | None = None  # WS4 rules/judge/event log (P7.1)
     evals: EvalGateway | None = None  # WS4 eval plan/case-run/score seam (P7.4)
     promotions: PromotionGateway | None = None  # WS4 promotion-gate finalize seam (P7.5)
@@ -118,3 +127,21 @@ class RuntimeContext:
     # always sets `asset_db`) is unaffected and a misconfigured prod worker still
     # fails loudly rather than silently dropping writes.
     asset_store: AssetStore | None = None
+    # P2.1 (D-K10): the one knowledge-retrieval seam, reached two ways — as the
+    # `Retriever` itself through `ctx.knowledge()` (the `knowledge_search` node),
+    # and flattened to plain dicts through `ctx.knowledge_search()` (P6.2's
+    # `tamtree.retrieve`). Injected by server boot as an adapter over
+    # `KnowledgeRetrievalService`, the same service the agent tool and the search
+    # endpoint go through, so no two callers can see one knowledge base
+    # differently. None on a worker booted without one (the CLI local runner,
+    # goldens), where both raise rather than pretending the base was empty — I4:
+    # the kernel must still boot with zero extensions wired.
+    retriever: Retriever | None = None
+    # P9.1 (D-K11): the write half, behind `ctx.indexing()` — the
+    # `knowledge_upsert` node's only route into a knowledge base. Injected by
+    # server boot as an adapter over `KnowledgeIndexService`, which shares the
+    # chunk→embed→store tail with the built-in ingest, so a document a pipeline
+    # wrote is indistinguishable from one an upload produced. None on a worker
+    # booted without one, where the node raises rather than reporting a
+    # successful upsert that stored nothing (I4).
+    indexer: Indexer | None = None

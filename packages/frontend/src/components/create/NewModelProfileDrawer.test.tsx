@@ -13,6 +13,7 @@ const profile = (overrides: Partial<ModelProfile>): ModelProfile => ({
   params: {},
   is_default: false,
   has_credential: true,
+  modality: 'chat',
   created_at: '2026-07-07T10:00:00',
   updated_at: '2026-07-07T10:00:00',
   ...overrides,
@@ -97,6 +98,9 @@ describe('NewModelProfileDrawer', () => {
     expect(body).toEqual({
       name: 'Router',
       provider: 'openrouter',
+      // P5.1 (migration 0076): every profile says what it is *for*, so a
+      // create posts it. Main's OpenRouter tests predate the field.
+      modality: 'chat',
       model: 'anthropic/claude-sonnet-4.5',
       params: {},
       api_key: 'sk-or-secret',

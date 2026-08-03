@@ -1,0 +1,31 @@
+[plugin]
+name = "tamtree-embeddings-fastembed"
+version = "0.1.0.dev0"
+# `embedding_provider` is what this plugin *is*; `plugin` is what the
+# `tamtree.plugins` entry-point group needs declared, since registration is
+# conditional and therefore goes through a `register(registry)` callable rather
+# than a family entry point naming an instance. The registry refuses an
+# undeclared capability at boot.
+kinds = ["embedding_provider", "plugin"]
+
+[capabilities]
+# **No permissions at all, and that is the point.** The model runs in this
+# process: there is no endpoint to call, no credential to read and no table to
+# touch. A reviewer opening the first embedding plugin anyone reads should be
+# able to see that from one line — which is a property worth protecting, so if a
+# future change here needs `network`, it needs a different design.
+permissions = []
+# DP-H H3: resolved from the process environment under this plugin's own
+# namespace, never from core's `Settings`. A third party's deployment config
+# must not require a core commit, and a cache path is not secret-shaped.
+# ⚠️ The key is derived from the *distribution* name by
+# `plugin_settings_prefix`, so it carries `TAMTREE_` twice. `11-phase-11.md`
+# guessed `TAMTREE_PLUGIN_EMBEDDINGS_FASTEMBED_CACHE`; a non-namespaced key is
+# refused at boot, so the guess would not have started.
+settings = ["TAMTREE_PLUGIN_TAMTREE_EMBEDDINGS_FASTEMBED_CACHE"]
+
+[contracts]
+sdk = "^1.0"
+
+[entry_points]
+"tamtree.plugins" = "tamtree_embeddings_fastembed:register"

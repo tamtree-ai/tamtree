@@ -99,7 +99,11 @@ function crewMissingLead(): StudioFlow {
 /* The editor loads the flow + node-types over fetch, and a crew mounts the chat
  * panel (bootstraps a conversation, opens SSE). Stub all three so the page
  * mounts in jsdom, plus ResizeObserver for React Flow. */
-function stubApi(current: StudioFlow) {
+function stubApi(
+  current: StudioFlow,
+  /** T4.3: refuse the draft PUT with a real §11.1 error body. */
+  refusal?: { status: number; body: unknown },
+) {
   vi.stubGlobal(
     'fetch',
     vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
@@ -112,6 +116,8 @@ function stubApi(current: StudioFlow) {
           }),
         );
       if (url.endsWith('/api/node-types')) return json({ items: MANIFESTS });
+      if (refusal && url.endsWith('/api/flows/flow-1') && init?.method === 'PUT')
+        return json(refusal.body, refusal.status);
       if (url.endsWith('/api/flows/flow-1')) return json(current);
       if (url.endsWith('/api/conversations') && init?.method === 'POST')
         return json({ id: 'conv-1', flow_id: 'flow-1' }, 201);
@@ -233,5 +239,88 @@ describe('FlowEditorPage code-managed guard (DP-B/B4)', () => {
       expect(screen.queryByRole('dialog', { name: /override code-managed/i })).not.toBeInTheDocument(),
     );
     expect(putCalls()).toHaveLength(0);
+  });
+});
+
+describe('FlowEditorPage refused save/publish (T4.3)', () => {
+  const REFUSED = {
+    status: 409,
+    body: {
+      error: {
+        code: 'conflict',
+        message: "agent 'ghost' is not published in this workspace",
+        detail: ["node 'root_1': agent 'ghost' is not published in this workspace"],
+        issues: [
+          {
+            type: 'tamtree:error:resource.agent_unresolvable',
+            title: 'resource.agent_unresolvable',
+            detail: "agent 'ghost' is not published in this workspace",
+            category: 'resource',
+            node_id: 'root_1',
+            field: 'agent_id',
+          },
+        ],
+      },
+    },
+  };
+
+  it('shows the server issues instead of failing silently', async () => {
+    // The bug this closes: a refused save rendered *nothing*, so the author was
+    // left looking at a button that had apparently done nothing at all.
+    stubApi(flow('pipeline'), REFUSED);
+    renderEditor();
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+
+    const banner = await screen.findByTestId('flow-issues-banner');
+    expect(banner).toHaveTextContent(/not available/i);
+    const issue = screen.getByTestId('flow-issue');
+    expect(issue).toHaveAttribute('data-code', 'resource.agent_unresolvable');
+    expect(issue).toHaveTextContent(/agent 'ghost' is not published/);
+  });
+
+  it('an issue row is the link to its node', async () => {
+    stubApi(flow('pipeline'), REFUSED);
+    renderEditor();
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    await screen.findByTestId('flow-issues-banner');
+    // The node the server named is clickable — the same gesture the run
+    // banner's "Open the step that failed" makes, one implementation.
+    expect(
+      screen.getByRole('button', { name: /agent 'ghost' is not published/ }),
+    ).toBeInTheDocument();
+  });
+
+  it('dismissing clears it', async () => {
+    stubApi(flow('pipeline'), REFUSED);
+    renderEditor();
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    await screen.findByTestId('flow-issues-banner');
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() =>
+      expect(screen.queryByTestId('flow-issues-banner')).not.toBeInTheDocument(),
+    );
+  });
+
+  it('a refusal with no issue list still reaches the author', async () => {
+    // An older server, or a failure that is not about the definition. The
+    // fallback message is the floor — silence is the one unacceptable outcome.
+    stubApi(flow('pipeline'), {
+      status: 403,
+      body: { error: { code: 'forbidden', message: 'You cannot edit this workflow.' } },
+    });
+    renderEditor();
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    const banner = await screen.findByTestId('flow-issues-banner');
+    expect(banner).toHaveTextContent('You cannot edit this workflow.');
+    expect(screen.queryByTestId('flow-issue')).not.toBeInTheDocument();
+  });
+
+  it('a successful save shows nothing', async () => {
+    stubApi(flow('pipeline'));
+    renderEditor();
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(screen.queryByTestId('flow-issues-banner')).not.toBeInTheDocument(),
+    );
   });
 });

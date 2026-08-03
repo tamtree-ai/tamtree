@@ -4,6 +4,9 @@ all through LiteLLM's `mock_response` so nothing touches the network."""
 
 # `test_connection` / `TestConnectionResult` are aliased so pytest does not
 # collect the imported names as tests.
+from types import SimpleNamespace
+from unittest.mock import patch
+
 from tamtree_ai.models import (
     FAKE_PROVIDER,
     FAKE_RESPONSE,
@@ -178,6 +181,42 @@ async def test_connection_ok_for_fake_profile() -> None:
     result = await probe_connection(_profile(provider=FAKE_PROVIDER, model="fakemodel"))
     assert result == ProbeResult(ok=True, message="connected", latency_ms=result.latency_ms)
     assert result.latency_ms >= 0
+
+
+async def test_an_embedding_profile_is_probed_with_an_embedding_call() -> None:
+    """P5.1: probing an embedding model with a chat completion is not a stricter
+    test, it is the wrong one — it fails every time, with a provider message
+    about chat that names nothing the user did wrong. The width it returns is
+    the answer the chat probe never could give, and it is what makes the P3.4
+    drift guard predictable."""
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    class _Router:
+        async def aembedding(self, **kwargs: object) -> object:
+            calls.append(("aembedding", kwargs))
+            return SimpleNamespace(data=[{"embedding": [0.1, 0.2, 0.3]}])
+
+        async def acompletion(self, **kwargs: object) -> object:
+            calls.append(("acompletion", kwargs))
+            return SimpleNamespace()
+
+    with patch("tamtree_ai.models.build_router", return_value=_Router()):
+        result = await probe_connection(_profile(modality="embedding"))
+    assert result.ok and result.dim == 3
+    assert [name for name, _ in calls] == ["aembedding"]
+
+
+async def test_a_chat_profile_still_probes_with_a_completion() -> None:
+    """And `rerank` deliberately joins it: `arerank` needs real documents to
+    score, so a synthetic probe would be testing the fixture. The profile still
+    has to reach the provider, which is what the probe is for."""
+    for modality in ("chat", "rerank"):
+        result = await probe_connection(
+            _profile(provider=FAKE_PROVIDER, model="fakemodel", modality=modality)
+        )
+        assert result.ok, modality
+        # No width to report, and `None` says that rather than claiming zero.
+        assert result.dim is None, modality
 
 
 async def test_connection_failure_is_a_result_not_an_exception() -> None:

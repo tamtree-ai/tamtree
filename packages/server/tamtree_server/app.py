@@ -46,7 +46,12 @@ from tamtree_server.composer_api import composer_router
 from tamtree_server.credentials import configure as configure_credentials
 from tamtree_server.credentials_api import credentials_router
 from tamtree_server.crypto import CredentialDecryptionError, EnvelopeCrypto, resolve_root_key
-from tamtree_server.db import create_engine, ensure_default_workspace, require_non_superuser
+from tamtree_server.db import (
+    check_schema_revision,
+    create_engine,
+    ensure_default_workspace,
+    require_non_superuser,
+)
 from tamtree_server.endusers_api import endusers_router
 from tamtree_server.extensions_api import extensions_router
 from tamtree_server.guardrails_api import guardrail_events_router, guardrails_router
@@ -71,6 +76,7 @@ from tamtree_server.studio import studio_flows_router
 from tamtree_server.telemetry import configure_telemetry
 from tamtree_server.v1 import ApiError, V1Deps
 from tamtree_server.v1 import router as v1_router
+from tamtree_server.vector_store_connections import vector_store_connections_router
 from tamtree_server.vectorstores_api import vector_stores_router
 from tamtree_server.webhook import webhook_router
 from tamtree_server.widget_runtime import widget_runtime_router
@@ -231,6 +237,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     engine = create_engine(settings.runtime_database_url())
     try:
         await require_non_superuser(engine, component="api", env=settings.env)
+        # D-E5, warning-only here: the worker exits on schema drift because a
+        # run executed against the wrong schema corrupts state, while an API
+        # that keeps serving reads through a migration is the difference
+        # between a rolling deploy and an outage.
+        await check_schema_revision(engine, component="api", fatal=False)
     except RuntimeError:
         raise
     except Exception as exc:  # runtime DB not up yet in dev — guard runs best-effort
@@ -326,6 +337,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 from tamtree_server.system_schedules import (
                     ensure_binary_gc_schedule,
                     ensure_guardrail_drift_schedule,
+                    ensure_kb_sync_schedule,
                     ensure_online_eval_schedule,
                     ensure_partition_maintenance_schedule,
                     ensure_trace_retention_schedule,
@@ -353,6 +365,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     await ensure_guardrail_drift_schedule(temporal_system)
                 except Exception as exc:  # best-effort like the connect above
                     logger.warning("guardrail-drift schedule bootstrap failed: %s", exc)
+                try:
+                    await ensure_kb_sync_schedule(temporal_system)
+                except Exception as exc:  # best-effort like the connect above
+                    logger.warning("kb-sync schedule bootstrap failed: %s", exc)
 
             app.state.v1 = V1Deps(
                 db=engine,
@@ -371,7 +387,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 ),
                 object_store=object_store,
                 crypto=crypto,
+                # D-E8: only when the operator asked for it. The owner engine is
+                # the one connection that can read `error_reports` at all, so
+                # passing it here is the entire decision — with the flag off no
+                # route has anything to read a traceback with.
+                error_details_db=admin_engine if settings.show_error_details else None,
             )
+            if settings.show_error_details:
+                logger.warning(
+                    "TAMTREE_SHOW_ERROR_DETAILS is on: failed runs expose their"
+                    " traceback to anyone who can open the run page"
+                )
             # P9.7: per-key limit enforcement for the `/v1` gate (fail-open —
             # the limiter logs and admits if Redis is unreachable).
             from tamtree_server.ratelimit import KeyRateLimiter
@@ -433,6 +459,7 @@ def create_app(
         oauth_router,  # OAuth2 authorize/callback (P5.3)
         plugins_router,  # community node plugins (P5.7)
         knowledge_router,  # knowledge bases CRUD (P6.1)
+        vector_store_connections_router,  # bring-your-own vector stores (P8.1, D-K12)
         assets_router,  # workspace asset library CRUD + bytes (P14)
         endusers_router,  # end-user identity + merge (P6.4)
         memories_router,  # long-term memory inspect/edit/delete (P6.5)

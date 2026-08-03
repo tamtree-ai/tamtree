@@ -40,6 +40,7 @@ class PostgresModelResolver:
                 await conn.execute(
                     text(
                         "SELECT p.id, p.name, p.provider, p.model, p.params, p.is_default,"
+                        " p.modality,"
                         " p.credential_id, c.data_enc, c.type AS credential_type"
                         " FROM model_profiles p"
                         " LEFT JOIN credentials c ON c.id = p.credential_id"
@@ -76,6 +77,11 @@ class PostgresModelResolver:
             "api_key": api_key,
             "credential_params": credential_params,
             "is_default": row.is_default,
+            # P5.1: carried so a *caller* can branch on what the profile is for.
+            # P5.2 is the first: a rerank profile reaches a rerank endpoint, a
+            # chat profile reaches the chat-scoring fallback, and picking on
+            # presence alone would send a chat model somewhere it cannot answer.
+            "modality": str(row.modality or "chat"),
         }
 
     async def test_connection(self, workspace_id: str, profile_id: str) -> dict[str, Any]:
@@ -91,6 +97,7 @@ class PostgresModelResolver:
                 await conn.execute(
                     text(
                         "SELECT p.id, p.name, p.provider, p.model, p.params, p.is_default,"
+                        " p.modality,"
                         " p.credential_id, c.data_enc, c.type AS credential_type"
                         " FROM model_profiles p"
                         " LEFT JOIN credentials c ON c.id = p.credential_id"
@@ -123,6 +130,10 @@ class PostgresModelResolver:
             api_key=api_key,
             credential_params=credential_params,
             is_default=row.is_default,
+            # P5.1: the probe's *shape* comes from the profile — an embedding
+            # model answered with a chat completion fails every time, for a
+            # reason that names nothing the user did wrong.
+            modality=str(row.modality or "chat"),
         )
         return (await test_connection(profile)).model_dump()
 

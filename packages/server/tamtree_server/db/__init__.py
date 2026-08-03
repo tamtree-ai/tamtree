@@ -7,12 +7,22 @@ from tamtree_server.db.engine import (
     require_non_superuser,
     workspace_session,
 )
+from tamtree_server.db.preflight import (
+    SKIP_ENV_VAR,
+    SchemaDriftError,
+    check_schema_revision,
+    head_revision,
+)
 
 __all__ = [
     "DEFAULT_WORKSPACE_SLUG",
+    "SKIP_ENV_VAR",
+    "SchemaDriftError",
+    "check_schema_revision",
     "create_engine",
     "create_session_factory",
     "ensure_default_workspace",
+    "head_revision",
     "require_non_superuser",
     "workspace_session",
 ]

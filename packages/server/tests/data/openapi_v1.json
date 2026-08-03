@@ -2251,6 +2251,155 @@
         "title": "Connection",
         "type": "object"
       },
+      "ConnectionCreate": {
+        "properties": {
+          "credential_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": true,
+            "title": "Params",
+            "type": "object"
+          },
+          "provider": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "provider"
+        ],
+        "title": "ConnectionCreate",
+        "type": "object"
+      },
+      "ConnectionOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "credential_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": true,
+            "title": "Params",
+            "type": "object"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "provider",
+          "credential_id",
+          "params",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ConnectionOut",
+        "type": "object"
+      },
+      "ConnectionPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ConnectionPage",
+        "type": "object"
+      },
+      "ConnectionUpdate": {
+        "properties": {
+          "credential_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "params": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Params"
+          }
+        },
+        "title": "ConnectionUpdate",
+        "type": "object"
+      },
       "ConnectorBody": {
         "properties": {
           "credential_id": {
@@ -2910,6 +3059,11 @@
       },
       "DocumentCreate": {
         "properties": {
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
+          },
           "content_base64": {
             "anyOf": [
               {
@@ -2921,23 +3075,89 @@
             ],
             "title": "Content Base64"
           },
+          "content_selector": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Content Selector",
+            "type": "string"
+          },
+          "credential_id": {
+            "default": "",
+            "maxLength": 100,
+            "title": "Credential Id",
+            "type": "string"
+          },
+          "exclude_selectors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Exclude Selectors",
+            "type": "array"
+          },
+          "field_map": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FieldMapIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "filename": {
             "default": "",
             "title": "Filename",
             "type": "string"
+          },
+          "glob": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Glob",
+            "type": "string"
+          },
+          "max_pages": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Pages"
+          },
+          "mime_allowlist": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Mime Allowlist",
+            "type": "array"
           },
           "mime_type": {
             "default": "text/plain",
             "title": "Mime Type",
             "type": "string"
           },
+          "path": {
+            "default": "",
+            "maxLength": 1024,
+            "title": "Path",
+            "type": "string"
+          },
           "source_kind": {
-            "enum": [
-              "upload",
-              "url"
-            ],
+            "maxLength": 100,
+            "minLength": 1,
             "title": "Source Kind",
             "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
           },
           "text": {
             "anyOf": [
@@ -2950,6 +3170,12 @@
             ],
             "title": "Text"
           },
+          "title": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Title",
+            "type": "string"
+          },
           "url": {
             "anyOf": [
               {
@@ -2960,6 +3186,11 @@
               }
             ],
             "title": "Url"
+          },
+          "use_sitemap": {
+            "default": true,
+            "title": "Use Sitemap",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2987,6 +3218,10 @@
             "title": "Id",
             "type": "string"
           },
+          "ingest_stage": {
+            "title": "Ingest Stage",
+            "type": "string"
+          },
           "kb_id": {
             "title": "Kb Id",
             "type": "string"
@@ -2995,12 +3230,56 @@
             "title": "Mime Type",
             "type": "string"
           },
+          "parent_document_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Document Id"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
           "source_kind": {
             "title": "Source Kind",
             "type": "string"
           },
+          "source_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Version"
+          },
           "status": {
             "title": "Status",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
             "type": "string"
           },
           "updated_at": {
@@ -3011,6 +3290,10 @@
           "uri": {
             "title": "Uri",
             "type": "string"
+          },
+          "warning": {
+            "title": "Warning",
+            "type": "string"
           }
         },
         "required": [
@@ -3018,10 +3301,17 @@
           "kb_id",
           "source_kind",
           "uri",
+          "title",
+          "tags",
           "mime_type",
           "status",
+          "ingest_stage",
           "error",
           "chunk_count",
+          "warning",
+          "parent_document_id",
+          "source_version",
+          "run_id",
           "created_at",
           "updated_at"
         ],
@@ -3042,6 +3332,65 @@
           "items"
         ],
         "title": "DocumentPage",
+        "type": "object"
+      },
+      "DocumentPatch": {
+        "description": "Editable document fields (P3.3). Omitted fields are left unchanged;\nan empty `title` is a real value meaning \"go back to the extracted\none on the next ingest\", so it is not treated as an omission.",
+        "properties": {
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tags"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "DocumentPatch",
+        "type": "object"
+      },
+      "DocumentPreview": {
+        "properties": {
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/FieldPreview"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "format": {
+            "title": "Format",
+            "type": "string"
+          },
+          "record_count_estimate": {
+            "title": "Record Count Estimate",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "format",
+          "fields",
+          "record_count_estimate"
+        ],
+        "title": "DocumentPreview",
         "type": "object"
       },
       "EgressPolicyBody": {
@@ -3210,6 +3559,64 @@
           "external_id"
         ],
         "title": "EndUserResolve",
+        "type": "object"
+      },
+      "ErrorDetailsOut": {
+        "description": "D-E8 (T3.2b): the operator's capture behind a failed run \u2014 the exact\npayload the tenant-facing banner replaced with a sentence and a reference.\n\nServed **only** where `TAMTREE_SHOW_ERROR_DETAILS` is set, and only then\nbecause the flag's documented meaning is \"whoever can open this page is the\noperator\". It is a separate model from `RunError` on purpose: nothing here\nis ever part of the run resource, it is a join the deployment opted into.",
+        "properties": {
+          "activity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Activity"
+          },
+          "attempt": {
+            "title": "Attempt",
+            "type": "integer"
+          },
+          "captured_at": {
+            "format": "date-time",
+            "title": "Captured At",
+            "type": "string"
+          },
+          "context": {
+            "additionalProperties": true,
+            "title": "Context",
+            "type": "object"
+          },
+          "exception_class": {
+            "title": "Exception Class",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "traceback": {
+            "title": "Traceback",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "captured_at",
+          "activity",
+          "attempt",
+          "exception_class",
+          "message",
+          "traceback",
+          "context"
+        ],
+        "title": "ErrorDetailsOut",
         "type": "object"
       },
       "EvalCaseCreate": {
@@ -3995,6 +4402,55 @@
         "title": "FeedbackPage",
         "type": "object"
       },
+      "FieldMapIn": {
+        "description": "Which record fields to search on, and which to keep as filters (P4.1).\n\nBoth lists are the user's own picks from the preview endpoint's field list,\nso nothing is validated against a schema here \u2014 the file is the schema, and\na key that has since disappeared from it simply contributes nothing to the\nrecords that lack it.",
+        "properties": {
+          "embed": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Embed",
+            "type": "array"
+          },
+          "metadata": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Metadata",
+            "type": "array"
+          }
+        },
+        "title": "FieldMapIn",
+        "type": "object"
+      },
+      "FieldPreview": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sample_values": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sample Values",
+            "type": "array"
+          },
+          "type_guess": {
+            "title": "Type Guess",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "sample_values",
+          "type_guess"
+        ],
+        "title": "FieldPreview",
+        "type": "object"
+      },
       "FlowCreate": {
         "properties": {
           "definition": {
@@ -4737,6 +5193,119 @@
           }
         },
         "title": "GrantsOut",
+        "type": "object"
+      },
+      "GraphEntityChunkOut": {
+        "description": "One chunk that mentions an entity, for the side panel.",
+        "properties": {
+          "chunk_id": {
+            "title": "Chunk Id",
+            "type": "string"
+          },
+          "document_id": {
+            "title": "Document Id",
+            "type": "string"
+          },
+          "document_title": {
+            "title": "Document Title",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "chunk_id",
+          "document_id",
+          "document_title",
+          "text"
+        ],
+        "title": "GraphEntityChunkOut",
+        "type": "object"
+      },
+      "GraphEntityDetailOut": {
+        "properties": {
+          "chunks": {
+            "items": {
+              "$ref": "#/components/schemas/GraphEntityChunkOut"
+            },
+            "title": "Chunks",
+            "type": "array"
+          },
+          "entity": {
+            "$ref": "#/components/schemas/GraphEntityOut"
+          },
+          "related": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Related",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entity",
+          "related",
+          "chunks"
+        ],
+        "title": "GraphEntityDetailOut",
+        "type": "object"
+      },
+      "GraphEntityOut": {
+        "properties": {
+          "chunk_count": {
+            "title": "Chunk Count",
+            "type": "integer"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "type",
+          "description",
+          "chunk_count"
+        ],
+        "title": "GraphEntityOut",
+        "type": "object"
+      },
+      "GraphRelationOut": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "target",
+          "label"
+        ],
+        "title": "GraphRelationOut",
         "type": "object"
       },
       "GuardrailBucketOut": {
@@ -5662,6 +6231,87 @@
         "title": "ImportResponse",
         "type": "object"
       },
+      "IndexingRunOut": {
+        "description": "One pipeline run that wrote into this knowledge base (P9.3).",
+        "properties": {
+          "chunks": {
+            "title": "Chunks",
+            "type": "integer"
+          },
+          "documents": {
+            "title": "Documents",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "flow_name": {
+            "title": "Flow Name",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "flow_id",
+          "flow_name",
+          "status",
+          "started_at",
+          "finished_at",
+          "documents",
+          "chunks"
+        ],
+        "title": "IndexingRunOut",
+        "type": "object"
+      },
+      "IndexingRunsOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/IndexingRunOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "IndexingRunsOut",
+        "type": "object"
+      },
       "InsightsSummary": {
         "properties": {
           "daily": {
@@ -6077,6 +6727,12 @@
             "title": "Chunk Overlap Pct",
             "type": "integer"
           },
+          "chunk_strategy": {
+            "default": "auto",
+            "pattern": "^(auto|heading|fixed|whole)$",
+            "title": "Chunk Strategy",
+            "type": "string"
+          },
           "chunk_target_tokens": {
             "default": 800,
             "maximum": 4000.0,
@@ -6089,9 +6745,25 @@
             "title": "Description",
             "type": "string"
           },
+          "distance_metric": {
+            "default": "cosine",
+            "pattern": "^(cosine|dot|l2)$",
+            "title": "Distance Metric",
+            "type": "string"
+          },
           "embed_profile": {
             "default": "",
             "title": "Embed Profile",
+            "type": "string"
+          },
+          "graph_enabled": {
+            "default": false,
+            "title": "Graph Enabled",
+            "type": "boolean"
+          },
+          "graph_profile": {
+            "default": "",
+            "title": "Graph Profile",
             "type": "string"
           },
           "name": {
@@ -6099,6 +6771,34 @@
             "minLength": 1,
             "title": "Name",
             "type": "string"
+          },
+          "prep": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrepIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rerank_profile": {
+            "default": "",
+            "title": "Rerank Profile",
+            "type": "string"
+          },
+          "rerank_top_n": {
+            "anyOf": [
+              {
+                "maximum": 50.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rerank Top N"
           },
           "retriever_filters": {
             "additionalProperties": {
@@ -6116,6 +6816,19 @@
             },
             "title": "Retriever Filters",
             "type": "object"
+          },
+          "retriever_hybrid_alpha": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retriever Hybrid Alpha"
           },
           "retriever_min_score": {
             "anyOf": [
@@ -6135,6 +6848,13 @@
             "title": "Retriever Mode",
             "type": "string"
           },
+          "retriever_neighbor_radius": {
+            "default": 0,
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Retriever Neighbor Radius",
+            "type": "integer"
+          },
           "retriever_top_k": {
             "default": 5,
             "maximum": 50.0,
@@ -6142,10 +6862,27 @@
             "title": "Retriever Top K",
             "type": "integer"
           },
+          "sync_frequency": {
+            "default": "manual",
+            "pattern": "^(manual|6h|daily|weekly)$",
+            "title": "Sync Frequency",
+            "type": "string"
+          },
           "vector_store": {
             "default": "pgvector",
             "title": "Vector Store",
             "type": "string"
+          },
+          "vector_store_connection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vector Store Connection Id"
           }
         },
         "required": [
@@ -6154,8 +6891,41 @@
         "title": "KbCreate",
         "type": "object"
       },
+      "KbGraphOut": {
+        "properties": {
+          "entities": {
+            "items": {
+              "$ref": "#/components/schemas/GraphEntityOut"
+            },
+            "title": "Entities",
+            "type": "array"
+          },
+          "relations": {
+            "items": {
+              "$ref": "#/components/schemas/GraphRelationOut"
+            },
+            "title": "Relations",
+            "type": "array"
+          },
+          "total_entities": {
+            "title": "Total Entities",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entities",
+          "relations",
+          "total_entities"
+        ],
+        "title": "KbGraphOut",
+        "type": "object"
+      },
       "KbOut": {
         "properties": {
+          "active_document_count": {
+            "title": "Active Document Count",
+            "type": "integer"
+          },
           "chunk_count": {
             "title": "Chunk Count",
             "type": "integer"
@@ -6163,6 +6933,10 @@
           "chunk_overlap_pct": {
             "title": "Chunk Overlap Pct",
             "type": "integer"
+          },
+          "chunk_strategy": {
+            "title": "Chunk Strategy",
+            "type": "string"
           },
           "chunk_target_tokens": {
             "title": "Chunk Target Tokens",
@@ -6177,6 +6951,10 @@
             "title": "Description",
             "type": "string"
           },
+          "distance_metric": {
+            "title": "Distance Metric",
+            "type": "string"
+          },
           "document_count": {
             "title": "Document Count",
             "type": "integer"
@@ -6185,22 +6963,85 @@
             "title": "Embed Dim",
             "type": "integer"
           },
+          "embed_model": {
+            "title": "Embed Model",
+            "type": "string"
+          },
           "embed_profile": {
             "title": "Embed Profile",
+            "type": "string"
+          },
+          "error_document_count": {
+            "title": "Error Document Count",
+            "type": "integer"
+          },
+          "graph_enabled": {
+            "title": "Graph Enabled",
+            "type": "boolean"
+          },
+          "graph_entity_count": {
+            "title": "Graph Entity Count",
+            "type": "integer"
+          },
+          "graph_profile": {
+            "title": "Graph Profile",
             "type": "string"
           },
           "id": {
             "title": "Id",
             "type": "string"
           },
+          "last_synced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Synced At"
+          },
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "prep": {
+            "additionalProperties": true,
+            "title": "Prep",
+            "type": "object"
+          },
+          "rerank_profile": {
+            "title": "Rerank Profile",
+            "type": "string"
+          },
+          "rerank_top_n": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rerank Top N"
           },
           "retriever_filters": {
             "additionalProperties": true,
             "title": "Retriever Filters",
             "type": "object"
+          },
+          "retriever_hybrid_alpha": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retriever Hybrid Alpha"
           },
           "retriever_min_score": {
             "anyOf": [
@@ -6217,9 +7058,17 @@
             "title": "Retriever Mode",
             "type": "string"
           },
+          "retriever_neighbor_radius": {
+            "title": "Retriever Neighbor Radius",
+            "type": "integer"
+          },
           "retriever_top_k": {
             "title": "Retriever Top K",
             "type": "integer"
+          },
+          "sync_frequency": {
+            "title": "Sync Frequency",
+            "type": "string"
           },
           "updated_at": {
             "format": "date-time",
@@ -6229,6 +7078,17 @@
           "vector_store": {
             "title": "Vector Store",
             "type": "string"
+          },
+          "vector_store_connection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vector Store Connection Id"
           }
         },
         "required": [
@@ -6239,12 +7099,28 @@
           "embed_dim",
           "chunk_target_tokens",
           "chunk_overlap_pct",
+          "chunk_strategy",
           "retriever_mode",
           "retriever_top_k",
           "retriever_min_score",
           "retriever_filters",
+          "retriever_hybrid_alpha",
+          "retriever_neighbor_radius",
+          "rerank_profile",
+          "rerank_top_n",
+          "distance_metric",
           "vector_store",
+          "vector_store_connection_id",
+          "embed_model",
+          "sync_frequency",
+          "last_synced_at",
+          "prep",
+          "graph_enabled",
+          "graph_profile",
+          "graph_entity_count",
           "document_count",
+          "active_document_count",
+          "error_document_count",
           "chunk_count",
           "created_at",
           "updated_at"
@@ -6268,6 +7144,154 @@
         "title": "KbPage",
         "type": "object"
       },
+      "KbSearchRequest": {
+        "properties": {
+          "alpha": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alpha"
+          },
+          "explain": {
+            "default": false,
+            "title": "Explain",
+            "type": "boolean"
+          },
+          "filters": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filters"
+          },
+          "graph_expand": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Graph Expand"
+          },
+          "k": {
+            "anyOf": [
+              {
+                "maximum": 50.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "K"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "pattern": "^(hybrid|dense|keyword)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "neighbor_radius": {
+            "anyOf": [
+              {
+                "maximum": 2.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Neighbor Radius"
+          },
+          "query": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Query",
+            "type": "string"
+          },
+          "rerank": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rerank"
+          },
+          "threshold": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "KbSearchRequest",
+        "type": "object"
+      },
+      "KbSearchResponse": {
+        "properties": {
+          "chunks": {
+            "items": {
+              "$ref": "#/components/schemas/SearchChunkOut"
+            },
+            "title": "Chunks",
+            "type": "array"
+          },
+          "used": {
+            "$ref": "#/components/schemas/UsedConfigOut"
+          }
+        },
+        "required": [
+          "chunks",
+          "used"
+        ],
+        "title": "KbSearchResponse",
+        "type": "object"
+      },
       "KbUpdate": {
         "properties": {
           "chunk_overlap_pct": {
@@ -6282,6 +7306,18 @@
               }
             ],
             "title": "Chunk Overlap Pct"
+          },
+          "chunk_strategy": {
+            "anyOf": [
+              {
+                "pattern": "^(auto|heading|fixed|whole)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunk Strategy"
           },
           "chunk_target_tokens": {
             "anyOf": [
@@ -6307,6 +7343,18 @@
             ],
             "title": "Description"
           },
+          "distance_metric": {
+            "anyOf": [
+              {
+                "pattern": "^(cosine|dot|l2)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance Metric"
+          },
           "embed_profile": {
             "anyOf": [
               {
@@ -6317,6 +7365,28 @@
               }
             ],
             "title": "Embed Profile"
+          },
+          "graph_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Graph Enabled"
+          },
+          "graph_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Graph Profile"
           },
           "name": {
             "anyOf": [
@@ -6330,6 +7400,40 @@
               }
             ],
             "title": "Name"
+          },
+          "prep": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrepIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rerank_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rerank Profile"
+          },
+          "rerank_top_n": {
+            "anyOf": [
+              {
+                "maximum": 50.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rerank Top N"
           },
           "retriever_filters": {
             "anyOf": [
@@ -6355,6 +7459,19 @@
             ],
             "title": "Retriever Filters"
           },
+          "retriever_hybrid_alpha": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retriever Hybrid Alpha"
+          },
           "retriever_min_score": {
             "anyOf": [
               {
@@ -6379,6 +7496,19 @@
             ],
             "title": "Retriever Mode"
           },
+          "retriever_neighbor_radius": {
+            "anyOf": [
+              {
+                "maximum": 2.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retriever Neighbor Radius"
+          },
           "retriever_top_k": {
             "anyOf": [
               {
@@ -6392,6 +7522,18 @@
             ],
             "title": "Retriever Top K"
           },
+          "sync_frequency": {
+            "anyOf": [
+              {
+                "pattern": "^(manual|6h|daily|weekly)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sync Frequency"
+          },
           "vector_store": {
             "anyOf": [
               {
@@ -6402,6 +7544,17 @@
               }
             ],
             "title": "Vector Store"
+          },
+          "vector_store_connection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vector Store Connection Id"
           }
         },
         "title": "KbUpdate",
@@ -7412,6 +8565,43 @@
         "title": "MessageIn",
         "type": "object"
       },
+      "MetadataKeyOut": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sample_values": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sample Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "sample_values"
+        ],
+        "title": "MetadataKeyOut",
+        "type": "object"
+      },
+      "MetadataKeysOut": {
+        "properties": {
+          "keys": {
+            "items": {
+              "$ref": "#/components/schemas/MetadataKeyOut"
+            },
+            "title": "Keys",
+            "type": "array"
+          }
+        },
+        "required": [
+          "keys"
+        ],
+        "title": "MetadataKeysOut",
+        "type": "object"
+      },
       "ModelPricingOut": {
         "properties": {
           "id": {
@@ -7539,6 +8729,12 @@
             "title": "Is Default",
             "type": "boolean"
           },
+          "modality": {
+            "default": "chat",
+            "pattern": "^(chat|embedding|rerank)$",
+            "title": "Modality",
+            "type": "string"
+          },
           "model": {
             "maxLength": 200,
             "minLength": 1,
@@ -7591,6 +8787,10 @@
             "title": "Is Default",
             "type": "boolean"
           },
+          "modality": {
+            "title": "Modality",
+            "type": "string"
+          },
           "model": {
             "title": "Model",
             "type": "string"
@@ -7622,6 +8822,7 @@
           "params",
           "is_default",
           "has_credential",
+          "modality",
           "created_at",
           "updated_at"
         ],
@@ -7682,6 +8883,18 @@
               }
             ],
             "title": "Is Default"
+          },
+          "modality": {
+            "anyOf": [
+              {
+                "pattern": "^(chat|embedding|rerank)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modality"
           },
           "model": {
             "anyOf": [
@@ -8896,6 +10109,48 @@
         "title": "PolicyVersionPage",
         "type": "object"
       },
+      "PrepIn": {
+        "additionalProperties": false,
+        "description": "P7.3 (D-K14/D-K16) the `prep` block a KB (or one source) applies between\nparse and chunk. Every field defaulted, so `{}` means \"prepare nothing\" \u2014\nwhich is what every knowledge base created before this says.",
+        "properties": {
+          "mode": {
+            "default": "none",
+            "pattern": "^(none|summarize|code)$",
+            "title": "Mode",
+            "type": "string"
+          },
+          "output": {
+            "default": "replace",
+            "pattern": "^(replace|abstract)$",
+            "title": "Output",
+            "type": "string"
+          },
+          "profile": {
+            "default": "",
+            "title": "Profile",
+            "type": "string"
+          },
+          "prompt": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Prompt",
+            "type": "string"
+          },
+          "redact": {
+            "default": false,
+            "title": "Redact",
+            "type": "boolean"
+          },
+          "script": {
+            "default": "",
+            "maxLength": 20000,
+            "title": "Script",
+            "type": "string"
+          }
+        },
+        "title": "PrepIn",
+        "type": "object"
+      },
       "PresetOut": {
         "description": "The add-connector form, described by the server so the UI ships no\nvendor knowledge of its own (OB2-D5 all the way to the browser).",
         "properties": {
@@ -9822,6 +11077,89 @@
         "title": "ScanFindingOut",
         "type": "object"
       },
+      "SearchChunkOut": {
+        "properties": {
+          "dense_rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dense Rank"
+          },
+          "document_id": {
+            "title": "Document Id",
+            "type": "string"
+          },
+          "document_title": {
+            "title": "Document Title",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_context": {
+            "default": false,
+            "title": "Is Context",
+            "type": "boolean"
+          },
+          "keyword_rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keyword Rank"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "title": "Metadata",
+            "type": "object"
+          },
+          "ord": {
+            "title": "Ord",
+            "type": "integer"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "via": {
+            "default": "",
+            "title": "Via",
+            "type": "string"
+          },
+          "via_entity": {
+            "default": "",
+            "title": "Via Entity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "document_id",
+          "document_title",
+          "ord",
+          "text",
+          "score",
+          "metadata",
+          "dense_rank",
+          "keyword_rank"
+        ],
+        "title": "SearchChunkOut",
+        "type": "object"
+      },
       "SecuritySummary": {
         "description": "What the importer confirms before installing (\u00a717.9 security pass).",
         "properties": {
@@ -10423,6 +11761,16 @@
             ],
             "title": "Error"
           },
+          "error_details": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorDetailsOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "flow_id": {
             "title": "Flow Id",
             "type": "string"
@@ -10851,29 +12199,6 @@
         "title": "TagOut",
         "type": "object"
       },
-      "TestConnectionResult": {
-        "properties": {
-          "latency_ms": {
-            "title": "Latency Ms",
-            "type": "integer"
-          },
-          "message": {
-            "title": "Message",
-            "type": "string"
-          },
-          "ok": {
-            "title": "Ok",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "ok",
-          "message",
-          "latency_ms"
-        ],
-        "title": "TestConnectionResult",
-        "type": "object"
-      },
       "TestConnectorResult": {
         "description": "`not_loaded` is not a failure: config reaches each process within a\nrefresh interval, so a connector saved seconds ago has simply not arrived\nhere yet.",
         "properties": {
@@ -11135,6 +12460,11 @@
             "default": false,
             "title": "Allow Autonomous",
             "type": "boolean"
+          },
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
           },
           "endpoint": {
             "anyOf": [
@@ -11693,6 +13023,66 @@
         "title": "UsageSummaryOut",
         "type": "object"
       },
+      "UsedConfigOut": {
+        "properties": {
+          "alpha": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alpha"
+          },
+          "distance_metric": {
+            "title": "Distance Metric",
+            "type": "string"
+          },
+          "embed_profile": {
+            "title": "Embed Profile",
+            "type": "string"
+          },
+          "graph_expanded": {
+            "default": false,
+            "title": "Graph Expanded",
+            "type": "boolean"
+          },
+          "k": {
+            "title": "K",
+            "type": "integer"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "neighbor_radius": {
+            "default": 0,
+            "title": "Neighbor Radius",
+            "type": "integer"
+          },
+          "reranked": {
+            "default": false,
+            "title": "Reranked",
+            "type": "boolean"
+          },
+          "vector_store": {
+            "title": "Vector Store",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "k",
+          "alpha",
+          "distance_metric",
+          "embed_profile",
+          "vector_store"
+        ],
+        "title": "UsedConfigOut",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -12247,6 +13637,63 @@
           }
         },
         "title": "WorkspacePatch",
+        "type": "object"
+      },
+      "tamtree_ai__models__TestConnectionResult": {
+        "properties": {
+          "dim": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dim"
+          },
+          "latency_ms": {
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message",
+          "latency_ms"
+        ],
+        "title": "TestConnectionResult",
+        "type": "object"
+      },
+      "tamtree_server__credentials_api__TestConnectionResult": {
+        "properties": {
+          "latency_ms": {
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message",
+          "latency_ms"
+        ],
+        "title": "TestConnectionResult",
         "type": "object"
       }
     }

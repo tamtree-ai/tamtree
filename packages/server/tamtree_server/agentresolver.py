@@ -37,6 +37,18 @@ _SKILLS_SQL = text(
     "SELECT skill_version_id FROM agent_skills WHERE agent_version_id = :vid ORDER BY attach_order"
 )
 
+# P2.3 (D-K10): the knowledge bases attached to an agent version, joined through
+# to the bases themselves so the agent learns their *names* rather than a list of
+# uuids it cannot reason about. The join also filters implicitly: a base that is
+# gone contributes nothing, so a stale attachment can never widen the allowlist.
+# (`agent_knowledge.knowledge_base_id` cascades on delete, so the row is normally
+# gone too — this makes the guarantee local rather than dependent on that.)
+_KNOWLEDGE_SQL = text(
+    "SELECT kb.id, kb.name, kb.description"
+    " FROM agent_knowledge k JOIN knowledge_bases kb ON kb.id = k.knowledge_base_id"
+    " WHERE k.agent_version_id = :vid ORDER BY k.attach_order"
+)
+
 _TOOLS_SQL = text(
     "SELECT t.id, t.kind::text AS kind, t.side_effecting, t.endpoint, t.entrypoint,"
     " t.mcp_tool_name, t.mcp_server_id, at.allow_autonomous"
@@ -150,6 +162,53 @@ def _tool_spec(row: Any) -> dict[str, Any]:
     }
 
 
+# The synthetic attachment's `ToolSpec.id`, which is also the name the model
+# calls it by (`runtime_tool` binds `name=spec.id`). A stable slug rather than a
+# uuid because there is no catalog row behind it — and it must stay in the
+# `[A-Za-z0-9_-]` alphabet every provider accepts, which is why it is not simply
+# the entrypoint `knowledge.search`.
+KNOWLEDGE_TOOL_ID = "knowledge_search"
+KNOWLEDGE_ENTRYPOINT = "knowledge.search"
+
+
+def _knowledge_tool_spec(bases: list[dict[str, str]]) -> dict[str, Any]:
+    """The synthetic `knowledge.search` attachment for an agent with knowledge
+    bases (D-K10).
+
+    Synthetic because there is nothing to attach: `agent_knowledge` names bases,
+    not tools, and the runtime it dispatches to is managed rather than
+    catalogued. Rather than seed a `tools` row per workspace and hope it stays,
+    the resolver builds the spec at graph-build time from what the version
+    actually has attached — so detaching a base takes effect on the next run
+    with no cleanup anywhere.
+
+    `config.kb_ids` is the allowlist the runtime enforces; `config.kbs` carries
+    the names, which is what makes the refusal message and the instructions
+    addendum readable. Neither is per-call `input`, deliberately: the model
+    supplies that, so an allowlist there would be one the model can rewrite."""
+    return {
+        "id": KNOWLEDGE_TOOL_ID,
+        "kind": "native",
+        "side_effecting": False,
+        "endpoint": None,
+        "entrypoint": KNOWLEDGE_ENTRYPOINT,
+        "mcp_server_id": None,
+        "config": {"kb_ids": [base["id"] for base in bases], "kbs": bases},
+    }
+
+
+def _knowledge_addendum(bases: list[dict[str, str]]) -> str:
+    """One line appended to the agent's instructions naming what it can search.
+
+    A line, not the chunks: the point of retrieval is that the agent fetches
+    what it needs when it needs it, and stuffing every attached base into the
+    prompt would be the thing RAG exists to avoid. What the model cannot infer
+    on its own is *which* bases it is allowed to ask for — the tool schema is
+    generic — so that is exactly what this says and all it says."""
+    listed = ", ".join(f"{base['name']} ({base['id']})" for base in bases)
+    return f"You can search these knowledge bases with the {KNOWLEDGE_TOOL_ID} tool: {listed}."
+
+
 class PostgresAgentResolver:
     def __init__(self, db: AsyncEngine) -> None:
         self._db = db
@@ -251,6 +310,12 @@ class PostgresAgentResolver:
                 _tool_spec(row)
                 for row in (await conn.execute(_TOOLS_SQL, {"vid": version_id})).all()
             ]
+            # P2.3: `agent_knowledge` has been stored and served since 0014 and
+            # inert at runtime ever since. This is where it stops being inert.
+            bases = [
+                {"id": str(row.id), "name": row.name, "description": row.description or ""}
+                for row in (await conn.execute(_KNOWLEDGE_SQL, {"vid": version_id})).all()
+            ]
             policy_ids = [str(pid) for pid in (head.policy_ids or [])]
             policies = [
                 row.content_md
@@ -266,8 +331,14 @@ class PostgresAgentResolver:
                 for row in (await conn.execute(_MANDATORY_POLICIES_SQL, {"ws": workspace_id})).all()
                 if str(row.id) not in listed and row.content_md
             )
+        instructions = head.instructions
+        if bases:
+            # Appended rather than prepended: the author's own instructions stay
+            # the first thing the model reads, and this is a capability note.
+            tools.append(_knowledge_tool_spec(bases))
+            instructions = f"{instructions.rstrip()}\n\n{_knowledge_addendum(bases)}".lstrip()
         return {
-            "instructions": head.instructions,
+            "instructions": instructions,
             "model_profile": head.model_profile_name,  # None => workspace default
             "model_tier": head.model_tier,  # P6.6 tier routing; None => no routing
             "persona": head.persona_content or "",

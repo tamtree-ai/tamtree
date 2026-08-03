@@ -8,10 +8,13 @@
  */
 
 import { Handle, Position, type NodeProps } from '@xyflow/react';
+import { useQuery } from '@tanstack/react-query';
 import { memo } from 'react';
 
+import { listKnowledgeBases } from '../lib/knowledge';
 import { cn } from '../lib/utils';
 import type { CanvasNode } from './convert';
+import { isKnowledgeBound, knowledgeSubtitle } from './knowledge-nodes';
 import { PORT_COLORS } from './ports';
 import { KIND_TILE } from './tiles';
 import { TONE_DOT, healthBadge } from './trigger-health';
@@ -102,6 +105,25 @@ export const TamtreeNode = memo(function TamtreeNode({
   // P12.2 TR10e: only registered triggers carry health, so the dot's presence
   // is itself the "this is live" signal.
   const badge = health ? healthBadge(health) : null;
+  // P9.3: a KB-bound step names the base it is bound to, in place of its
+  // category — "indexes into Support docs" is the fact somebody scanning a
+  // canvas needs, and "Knowledge" is one they can already see from the tile.
+  // `enabled` keeps a flow with no knowledge step from fetching the list at
+  // all; every node that does want it shares one query through TanStack, so a
+  // canvas of ten makes one request.
+  const bound = isKnowledgeBound(instance.type);
+  const bases = useQuery({
+    queryKey: ['knowledge-bases'],
+    queryFn: listKnowledgeBases,
+    enabled: bound,
+  });
+  const subtitle = bound
+    ? knowledgeSubtitle(
+        instance.type,
+        instance.params.kb_id,
+        new Map((bases.data?.items ?? []).map((kb) => [kb.id, kb.name])),
+      )
+    : null;
 
   const inputs = manifest?.inputs ?? [];
   const outputs = manifest?.outputs ?? [];
@@ -132,8 +154,8 @@ export const TamtreeNode = memo(function TamtreeNode({
           <span className="block leading-[1.25] font-[650] text-ink">
             {manifest?.display_name ?? instance.type}
           </span>
-          <span className="block text-[11px] text-ink-3">
-            {manifest?.category ?? 'Unknown type'}
+          <span className="block truncate text-[11px] text-ink-3" title={subtitle ?? undefined}>
+            {subtitle ?? manifest?.category ?? 'Unknown type'}
           </span>
         </span>
       </div>

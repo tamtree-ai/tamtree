@@ -71,6 +71,7 @@ from langchain_core.tools import BaseTool, InjectedToolCallId, StructuredTool
 from langgraph.types import Command, interrupt
 from pydantic import BaseModel, Field
 from tamtree_sdk import FlowDefinition, PluginRegistry
+from tamtree_sdk.errors import unresolvable_agent
 from tamtree_sdk.extensions import MemoryRecord
 from tamtree_sdk.guardrails import (
     GuardrailDecision,
@@ -401,7 +402,7 @@ async def crew_config_from_flow(
                 raise ValueError("crew references an agent but no AgentSource is wired")
             resolved = await agents.resolve_agent(workspace_id, str(agent_id))
             if resolved is None:
-                raise ValueError(f"agent {agent_id!r} not found (or has no published version)")
+                raise unresolvable_agent(str(agent_id), node_id=node.id)
             data = dict(resolved)
             data["members"] = node.params.get("members", [])  # per-flow (decision 1)
             config = _crew_config(data)
@@ -450,7 +451,10 @@ async def _resolve_member_agents(
     has no published version) is a hard error, because the author asked for
     specific behavior and silently running without it would be worse than
     stopping. Unlike a dangling tool id, there is no partial behavior to fall
-    back to."""
+    back to. It raises `resource.agent_unresolvable` (T4.2) rather than a bare
+    `ValueError` — the boundary classified the latter `platform.unexpected` and
+    handed the author "an internal error occurred, not caused by your workflow
+    configuration" for a reference only they can fix."""
     needs = [member for member in config.members if member.agent_id]
     if not needs:
         return
@@ -464,7 +468,7 @@ async def _resolve_member_agents(
     for agent_id in wanted:
         found = await agents.resolve_agent(workspace_id, agent_id)
         if found is None:
-            raise ValueError(f"agent {agent_id!r} not found (or has no published version)")
+            raise unresolvable_agent(agent_id)
         resolved[agent_id] = found
 
     for member in needs:

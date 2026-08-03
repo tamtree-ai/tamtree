@@ -6,7 +6,10 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
+    from ..models.error_details_out import ErrorDetailsOut
     from ..models.studio_run_out_error_type_0 import StudioRunOutErrorType0
 
 
@@ -41,6 +44,7 @@ class StudioRunOut:
             trace_id (str):
             trigger_type (str):
             trust_status (str):
+            error_details (Union['ErrorDetailsOut', None, Unset]):
     """
 
     completed_at: Union[None, datetime.datetime]
@@ -59,9 +63,11 @@ class StudioRunOut:
     trace_id: str
     trigger_type: str
     trust_status: str
+    error_details: Union["ErrorDetailsOut", None, Unset] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.error_details_out import ErrorDetailsOut
         from ..models.studio_run_out_error_type_0 import StudioRunOutErrorType0
 
         completed_at: Union[None, str]
@@ -108,6 +114,14 @@ class StudioRunOut:
 
         trust_status = self.trust_status
 
+        error_details: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.error_details, Unset):
+            error_details = UNSET
+        elif isinstance(self.error_details, ErrorDetailsOut):
+            error_details = self.error_details.to_dict()
+        else:
+            error_details = self.error_details
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -130,11 +144,14 @@ class StudioRunOut:
                 "trust_status": trust_status,
             }
         )
+        if error_details is not UNSET:
+            field_dict["error_details"] = error_details
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.error_details_out import ErrorDetailsOut
         from ..models.studio_run_out_error_type_0 import StudioRunOutErrorType0
 
         d = dict(src_dict)
@@ -210,6 +227,23 @@ class StudioRunOut:
 
         trust_status = d.pop("trust_status")
 
+        def _parse_error_details(data: object) -> Union["ErrorDetailsOut", None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                error_details_type_0 = ErrorDetailsOut.from_dict(data)
+
+                return error_details_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["ErrorDetailsOut", None, Unset], data)
+
+        error_details = _parse_error_details(d.pop("error_details", UNSET))
+
         studio_run_out = cls(
             completed_at=completed_at,
             created_at=created_at,
@@ -227,6 +261,7 @@ class StudioRunOut:
             trace_id=trace_id,
             trigger_type=trigger_type,
             trust_status=trust_status,
+            error_details=error_details,
         )
 
         studio_run_out.additional_properties = d

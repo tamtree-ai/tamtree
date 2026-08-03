@@ -18,6 +18,7 @@ from tamtree_engine.activities.pipeline import _NodeExecutionContext
 from tamtree_sdk import ExecutionContext, NodeInstance, PluginRegistry
 from tamtree_sdk.extensions import DetectorVerdict, GuardrailContext
 from tamtree_sdk.guardrails import GuardrailEventRecord, GuardrailRule
+from tamtree_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk
 
 GROUP_GUARDRAILS = "tamtree.guardrails"
 
@@ -26,11 +27,17 @@ NODE = NodeInstance(id="n1", type="tamtree.noop", params={}, position=(0.0, 0.0)
 
 
 class SpyRetriever:
-    """Records what the context asked for, so the workspace binding is visible."""
+    """Records what the context asked for, so the workspace binding is visible.
 
-    def __init__(self, hits: list[dict[str, Any]] | None = None) -> None:
+    Speaks the P2.1 `Retriever` seam (D-K10), which is the one retrieval
+    protocol since knowledge-rag merged: it takes `threshold` where this
+    context's published node argument is still `min_score`, and returns a
+    `RetrievalPayload` that `ctx.knowledge_search` flattens back to dicts.
+    """
+
+    def __init__(self, chunks: list[RetrievedChunk] | None = None) -> None:
         self.calls: list[dict[str, Any]] = []
-        self._hits = hits or []
+        self._chunks = chunks or []
 
     async def search(
         self,
@@ -40,9 +47,14 @@ class SpyRetriever:
         *,
         k: int | None = None,
         mode: str | None = None,
-        min_score: float | None = None,
+        alpha: float | None = None,
         filters: dict[str, Any] | None = None,
-    ) -> list[dict[str, Any]]:
+        threshold: float | None = None,
+        neighbor_radius: int | None = None,
+        rerank: bool | None = None,
+        graph_expand: bool | None = None,
+        explain: bool = False,
+    ) -> RetrievalPayload:
         self.calls.append(
             {
                 "workspace_id": workspace_id,
@@ -50,11 +62,23 @@ class SpyRetriever:
                 "query": query,
                 "k": k,
                 "mode": mode,
-                "min_score": min_score,
+                "threshold": threshold,
                 "filters": filters,
             }
         )
-        return [dict(hit) for hit in self._hits]
+        return RetrievalPayload(
+            chunks=list(self._chunks),
+            chunk_ids=[chunk.id for chunk in self._chunks],
+            used=RetrievalUsed(
+                mode=mode or "hybrid",
+                k=k or len(self._chunks),
+                alpha=alpha,
+                distance_metric="cosine",
+                embed_profile="fake",
+                vector_store="fake",
+                neighbor_radius=neighbor_radius or 0,
+            ),
+        )
 
 
 class RedactDetector:
@@ -170,14 +194,35 @@ async def test_knowledge_search_delegates_bound_to_this_runs_workspace() -> None
     """A node names a KB; it never names a tenant. The workspace comes from the
     run, so a node cannot search another workspace's knowledge base even by
     passing a `kb_id` it somehow learned."""
-    retriever = SpyRetriever([{"id": "c1", "text": "alpha", "score": 0.9}])
+    retriever = SpyRetriever(
+        [
+            RetrievedChunk(
+                id="c1",
+                document_id="doc-1",
+                document_title="alpha.txt",
+                ord=0,
+                text="alpha",
+                score=0.9,
+                metadata={"lang": "en"},
+            )
+        ]
+    )
     ctx = _context(retriever=retriever)
 
     hits = await ctx.knowledge_search(
         "kb-7", "what is alpha?", k=3, mode="dense", min_score=0.5, filters={"lang": "en"}
     )
 
-    assert hits == [{"id": "c1", "text": "alpha", "score": 0.9}]
+    assert hits == [
+        {
+            "id": "c1",
+            "text": "alpha",
+            "score": 0.9,
+            "document_id": "doc-1",
+            "ord": 0,
+            "metadata": {"lang": "en"},
+        }
+    ]
     assert retriever.calls == [
         {
             "workspace_id": "ws-1",  # from the run, never from the node
@@ -185,7 +230,8 @@ async def test_knowledge_search_delegates_bound_to_this_runs_workspace() -> None
             "query": "what is alpha?",
             "k": 3,
             "mode": "dense",
-            "min_score": 0.5,
+            # The node argument is `min_score`; the seam spells it `threshold`.
+            "threshold": 0.5,
             "filters": {"lang": "en"},
         }
     ]

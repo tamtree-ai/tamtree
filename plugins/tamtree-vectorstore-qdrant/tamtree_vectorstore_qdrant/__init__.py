@@ -118,7 +118,11 @@ class QdrantAdapter(VectorStoreAdapterBase):
     """Qdrant adapter — one collection per (workspace, kb)."""
 
     name = "qdrant"
-    capabilities = AdapterCapabilities(native_hybrid=False, native_keyword=False)
+    # `fixed_metric=True`: `ensure_collection` binds `Distance.COSINE` when the
+    # collection is created and Qdrant cannot change it in place, so core refuses
+    # a metric change on a populated KB rather than letting the setting drift
+    # away from what the store is actually computing (D-K2).
+    capabilities = AdapterCapabilities(native_hybrid=False, native_keyword=False, fixed_metric=True)
     # §17.8: what the inventory and the connection form render. `native_keyword`
     # is False and the badge says so — a filter-grade keyword path is not BM25,
     # and a user choosing a store deserves to know that before they index.
@@ -252,6 +256,82 @@ class QdrantAdapter(VectorStoreAdapterBase):
             selector = qm.FilterSelector(filter=qm.Filter())
         await client.delete(coll, points_selector=selector, wait=True)
 
+    async def get_neighbors(
+        self,
+        workspace_id: str,
+        kb_id: str,
+        document_id: str,
+        ord: int,
+        radius: int,
+    ) -> list[Chunk]:
+        """The chunks either side of a hit, within one document (D-K4).
+
+        `scroll` rather than a search: this is a lookup by position, not by
+        similarity, so there is no query vector to supply and no score to throw
+        away. `document_id` and `ord` are top-level payload fields (written in
+        `upsert`), which is what makes the range expressible — they are
+        deliberately not inside `metadata`, so the base class's generic
+        `filters=` path could never have reached them.
+        """
+        from qdrant_client import models as qm
+
+        if radius <= 0:
+            return []
+        coll = self._collection(workspace_id, kb_id)
+        client = self._client
+        if not await client.collection_exists(coll):
+            return []
+        points, _ = await client.scroll(
+            coll,
+            scroll_filter=qm.Filter(
+                must=[
+                    qm.FieldCondition(key="document_id", match=qm.MatchValue(value=document_id)),
+                    qm.FieldCondition(
+                        key="ord", range=qm.Range(gte=ord - radius, lte=ord + radius)
+                    ),
+                ],
+            ),
+            # At most 2*radius+1 points, and radius is capped at 2 — so this
+            # cannot page. Ask for the bound anyway rather than trusting a
+            # default limit that could quietly be smaller.
+            limit=2 * radius + 1,
+            with_payload=True,
+            with_vectors=False,
+        )
+        chunks = [_chunk_from_payload(point.payload) for point in points]
+        # A scroll is not ordered by payload, and the hit itself falls inside the
+        # range — both dealt with here so every adapter returns the same shape.
+        return sorted((c for c in chunks if c.ord != ord), key=lambda c: c.ord)
+
+    async def get_chunks(
+        self, workspace_id: str, kb_id: str, chunk_ids: Sequence[str]
+    ) -> list[Chunk]:
+        """The named chunks, for graph expansion (D-K13, P10.2).
+
+        `retrieve` rather than `scroll`: the ids are already known, so there is
+        nothing to filter and nothing to page — this is the operation Qdrant has
+        for exactly this. The ids go through `_point_id` for the reason `delete`
+        does: a Tamtree chunk id is an arbitrary string and a Qdrant point id is
+        a uuid, and the uuid5 mapping is what keeps the two in step both ways.
+
+        An id Qdrant does not hold comes back as an absence rather than an
+        error, which is both `retrieve`'s own behaviour and the contract's — a
+        chunk deleted since the graph was built is a stale edge.
+        """
+        if not chunk_ids:
+            return []
+        coll = self._collection(workspace_id, kb_id)
+        client = self._client
+        if not await client.collection_exists(coll):
+            return []
+        points = await client.retrieve(
+            coll,
+            ids=[self._point_id(cid) for cid in chunk_ids],
+            with_payload=True,
+            with_vectors=False,
+        )
+        return [_chunk_from_payload(point.payload) for point in points]
+
     async def dense_search(
         self,
         workspace_id: str,
@@ -259,7 +339,14 @@ class QdrantAdapter(VectorStoreAdapterBase):
         embedding: list[float],
         k: int,
         filters: dict[str, Any] | None = None,
+        *,
+        metric: str = "cosine",
     ) -> list[ScoredChunk]:
+        """`metric` is accepted and ignored — see `fixed_metric` on the
+        capabilities above. Qdrant binds the distance function when the
+        collection is created, so honouring a per-search metric would mean
+        silently answering a dot-product query with cosine neighbours. Declaring
+        the limitation lets core refuse the change up front instead."""
         from qdrant_client import models as qm
 
         coll = self._collection(workspace_id, kb_id)

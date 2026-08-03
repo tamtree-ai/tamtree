@@ -5,6 +5,7 @@ from typing import Any, get_args, get_origin
 import pytest
 from pydantic import ValidationError
 from tamtree_sdk import run_event_adapter
+from tamtree_sdk.errors import ErrorCategory
 from tamtree_sdk.events import (
     ActEvent,
     AwaitingHumanEvent,
@@ -113,6 +114,37 @@ def test_unknown_event_tag_rejected() -> None:
 def test_missing_required_field_rejected() -> None:
     with pytest.raises(ValidationError):
         run_event_adapter.validate_python({**BASE, "event": "token", "step_id": "s1"})
+
+
+def test_run_failed_derives_its_category_from_the_code() -> None:
+    """T3.1: nobody passes a category in, so a consumer switching on blame can
+    never be handed one its code contradicts."""
+    ours = RunFailedEvent(**BASE, error_code="platform.schema_drift", message="internal error")
+    theirs = RunFailedEvent(**BASE, error_code="resource.missing", message="no such agent")
+    assert ours.category is ErrorCategory.PLATFORM
+    assert theirs.category is ErrorCategory.RESOURCE
+
+
+def test_run_failed_classification_survives_the_wire() -> None:
+    wire = RunFailedEvent(
+        **BASE,
+        error_code="transient.database",
+        message="temporary problem. Ref: ERR-abc.",
+        ref="ERR-abc",
+        node_id="slack_1",
+        attempt=3,
+    ).model_dump_json()
+    restored = run_event_adapter.validate_json(wire)
+    assert isinstance(restored, RunFailedEvent)
+    assert restored.category is ErrorCategory.TRANSIENT
+    assert (restored.ref, restored.node_id, restored.attempt) == ("ERR-abc", "slack_1", 3)
+
+
+def test_run_failed_calls_an_unrecognised_code_ours() -> None:
+    """`composer_failed` predates the taxonomy and still emits. An unknown code
+    is the platform's until proven otherwise — never blamed on the tenant."""
+    event = RunFailedEvent(**BASE, error_code="composer_failed", message="could not finish")
+    assert event.category is ErrorCategory.PLATFORM
 
 
 def test_discriminator_selects_correct_model() -> None:

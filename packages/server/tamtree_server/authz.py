@@ -276,10 +276,44 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/knowledge-bases/{kb_id}"): _VIEWER,
     ("PATCH", "/api/knowledge-bases/{kb_id}"): _EDITOR,
     ("GET", "/api/knowledge-bases/{kb_id}/documents"): _VIEWER,
+    # P4.2: what the KB can be filtered on. Viewer, matching search — describing
+    # the shape of what is stored is not more sensitive than searching it.
+    ("GET", "/api/knowledge-bases/{kb_id}/metadata-keys"): _VIEWER,
+    # P9.3: which pipelines fed this KB and what they wrote. Viewer for the same
+    # reason the documents list is — it describes what is already in the base,
+    # and it is the answer to "why is this document here", which the people
+    # asking are as often readers as editors.
+    ("GET", "/api/knowledge-bases/{kb_id}/indexing-runs"): _VIEWER,
+    ("GET", "/api/knowledge-bases/{kb_id}/graph"): _VIEWER,
+    ("GET", "/api/knowledge-bases/{kb_id}/graph/entities/{entity_id}"): _VIEWER,
     ("POST", "/api/knowledge-bases/{kb_id}/documents"): _EDITOR,
     ("DELETE", "/api/knowledge-bases/{kb_id}/documents/{document_id}"): _EDITOR,
+    ("PATCH", "/api/knowledge-bases/{kb_id}/documents/{document_id}"): _EDITOR,
+    # P4.1: only reads, but it is the add-document flow's first step and it makes
+    # the server fetch a caller-supplied URL — editor, for both reasons.
+    ("POST", "/api/knowledge-bases/{kb_id}/documents/preview"): _EDITOR,
     ("POST", "/api/knowledge-bases/{kb_id}/documents/{document_id}/reingest"): _EDITOR,
     ("POST", "/api/knowledge-bases/{kb_id}/reindex"): _EDITOR,
+    # P6.4 "Sync now": editor, like reindex. It starts ingests and can spend
+    # on embeddings, so it is a write however cheap an unchanged run turns out.
+    ("POST", "/api/knowledge-bases/{kb_id}/sync"): _EDITOR,
+    # P8.1 (D-K12) bring-your-own vector stores. Listing is viewer — a connection
+    # holds no secret (the credential is a reference into the §7 store), and
+    # anyone who may see which knowledge bases exist may see where they are
+    # stored. Writing is editor: it points a KB's vectors at an endpoint.
+    ("GET", "/api/vector-store-connections"): _VIEWER,
+    ("POST", "/api/vector-store-connections"): _EDITOR,
+    ("PATCH", "/api/vector-store-connections/{connection_id}"): _EDITOR,
+    ("DELETE", "/api/vector-store-connections/{connection_id}"): _EDITOR,
+    # P6.4 "Sync now": editor, like reindex. It starts ingests and can spend
+    # on embeddings, so it is a write however cheap an unchanged run turns out.
+    # P1.2 playground: POST because a query with filters does not belong in a
+    # URL, but it *reads* — it writes nothing and spends only an embedding of
+    # the query. Viewer, matching `GET /{kb_id}/documents`: anyone who may read
+    # what the KB contains may ask it a question. Making it editor would put
+    # "check what the agent will actually find" out of reach of exactly the
+    # people who need to check it.
+    ("POST", "/api/knowledge-bases/{kb_id}/search"): _VIEWER,
     # -- asset library (P14) — workspace binary content, an editor surface -----
     ("GET", "/api/assets"): _VIEWER,
     ("POST", "/api/assets"): _EDITOR,

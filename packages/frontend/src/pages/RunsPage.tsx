@@ -13,6 +13,7 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { AlertTriangle } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
+import { RunFailureChip } from '../components/RunFailureBanner';
 import { RunStatusBadge, startedByLabel } from '../components/RunStatusBadge';
 import { TrustStatusBadge } from '../components/TrustStatusBadge';
 import { AttentionQueue, type AttentionItem } from '../components/ui/attention-queue';
@@ -27,6 +28,7 @@ import {
   type TriggerAttention,
 } from '../lib/flows';
 import { formatDuration, formatTimestamp, formatUsd, runDurationMs } from '../lib/format';
+import { parseRunFailure } from '../lib/run-errors';
 
 const MOVING = new Set(['queued', 'running']);
 
@@ -60,6 +62,13 @@ const TRUST_CHOICES: Array<{ label: string; value: string }> = [
   { label: 'Sent to a human', value: 'escalated' },
   { label: 'Flagged', value: 'flagged' },
 ];
+
+/** Nothing for a failure this build cannot classify — an unlabelled row beats
+ *  a wrong label, and the run detail still explains it in full. */
+function FailureChip({ run }: { run: StudioRun }) {
+  const failure = parseRunFailure(run.error);
+  return failure ? <RunFailureChip failure={failure} /> : null;
+}
 
 export function RunsPage() {
   const navigate = useNavigate();
@@ -277,7 +286,13 @@ export function RunsPage() {
                     </div>
                   </td>
                   <td className="px-4.5 py-3">
-                    <RunStatusBadge status={run.status} />
+                    <span className="flex flex-wrap items-center gap-1.5">
+                      <RunStatusBadge status={run.status} />
+                      {/* T3.2: beside "Failed", one word of blame. A page of
+                          history separates "my config is broken" from "the
+                          platform had a bad day" without opening a single run. */}
+                      {run.status === 'failed' && <FailureChip run={run} />}
+                    </span>
                   </td>
                   <td className="px-4.5 py-3">
                     {/* Empty for a clean run: the column is here to make the

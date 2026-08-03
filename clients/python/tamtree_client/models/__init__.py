@@ -57,6 +57,13 @@ from .composer_chat_turn_role import ComposerChatTurnRole
 from .composer_message_in import ComposerMessageIn
 from .composer_turn_accepted import ComposerTurnAccepted
 from .connection import Connection
+from .connection_create import ConnectionCreate
+from .connection_create_params import ConnectionCreateParams
+from .connection_out import ConnectionOut
+from .connection_out_params import ConnectionOutParams
+from .connection_page import ConnectionPage
+from .connection_update import ConnectionUpdate
+from .connection_update_params_type_0 import ConnectionUpdateParamsType0
 from .connector_body import ConnectorBody
 from .connector_body_options import ConnectorBodyOptions
 from .connector_health_out import ConnectorHealthOut
@@ -79,15 +86,19 @@ from .credential_update import CredentialUpdate
 from .credential_update_data_type_0 import CredentialUpdateDataType0
 from .daily_point import DailyPoint
 from .document_create import DocumentCreate
-from .document_create_source_kind import DocumentCreateSourceKind
+from .document_create_config import DocumentCreateConfig
 from .document_out import DocumentOut
 from .document_page import DocumentPage
+from .document_patch import DocumentPatch
+from .document_preview import DocumentPreview
 from .egress_policy_body import EgressPolicyBody
 from .egress_policy_out import EgressPolicyOut
 from .end_user_merge import EndUserMerge
 from .end_user_out import EndUserOut
 from .end_user_page import EndUserPage
 from .end_user_resolve import EndUserResolve
+from .error_details_out import ErrorDetailsOut
+from .error_details_out_context import ErrorDetailsOutContext
 from .eval_case_create import EvalCaseCreate
 from .eval_case_create_input import EvalCaseCreateInput
 from .eval_case_out import EvalCaseOut
@@ -112,6 +123,8 @@ from .feedback_create import FeedbackCreate
 from .feedback_list_out import FeedbackListOut
 from .feedback_out import FeedbackOut
 from .feedback_page import FeedbackPage
+from .field_map_in import FieldMapIn
+from .field_preview import FieldPreview
 from .flow_create import FlowCreate
 from .flow_definition import FlowDefinition
 from .flow_definition_flow_type import FlowDefinitionFlowType
@@ -139,6 +152,10 @@ from .grant_addition_out import GrantAdditionOut
 from .grant_credential_out import GrantCredentialOut
 from .grant_endpoint_out import GrantEndpointOut
 from .grants_out import GrantsOut
+from .graph_entity_chunk_out import GraphEntityChunkOut
+from .graph_entity_detail_out import GraphEntityDetailOut
+from .graph_entity_out import GraphEntityOut
+from .graph_relation_out import GraphRelationOut
 from .guardrail_bucket_out import GuardrailBucketOut
 from .guardrail_drift_alert_out import GuardrailDriftAlertOut
 from .guardrail_drift_alerts import GuardrailDriftAlerts
@@ -180,6 +197,8 @@ from .import_response_knowledge_bases import ImportResponseKnowledgeBases
 from .import_response_personas import ImportResponsePersonas
 from .import_response_policies import ImportResponsePolicies
 from .import_response_skills import ImportResponseSkills
+from .indexing_run_out import IndexingRunOut
+from .indexing_runs_out import IndexingRunsOut
 from .insights_summary import InsightsSummary
 from .inspect_request import InspectRequest
 from .inspect_response import InspectResponse
@@ -198,9 +217,14 @@ from .item_json import ItemJson
 from .judge_profile_out import JudgeProfileOut
 from .kb_create import KbCreate
 from .kb_create_retriever_filters import KbCreateRetrieverFilters
+from .kb_graph_out import KbGraphOut
 from .kb_out import KbOut
+from .kb_out_prep import KbOutPrep
 from .kb_out_retriever_filters import KbOutRetrieverFilters
 from .kb_page import KbPage
+from .kb_search_request import KbSearchRequest
+from .kb_search_request_filters_type_0 import KbSearchRequestFiltersType0
+from .kb_search_response import KbSearchResponse
 from .kb_update import KbUpdate
 from .kb_update_retriever_filters_type_0 import KbUpdateRetrieverFiltersType0
 from .key_create import KeyCreate
@@ -240,6 +264,8 @@ from .message_accepted import MessageAccepted
 from .message_in import MessageIn
 from .message_in_decision_type_0 import MessageInDecisionType0
 from .message_in_edited_args_type_0 import MessageInEditedArgsType0
+from .metadata_key_out import MetadataKeyOut
+from .metadata_keys_out import MetadataKeysOut
 from .model_pricing_out import ModelPricingOut
 from .model_pricing_page import ModelPricingPage
 from .model_pricing_update import ModelPricingUpdate
@@ -306,6 +332,7 @@ from .policy_update import PolicyUpdate
 from .policy_update_enforcement_type_0 import PolicyUpdateEnforcementType0
 from .policy_version_out import PolicyVersionOut
 from .policy_version_page import PolicyVersionPage
+from .prep_in import PrepIn
 from .preset_out import PresetOut
 from .preset_out_options_item import PresetOutOptionsItem
 from .privacy_erase_request import PrivacyEraseRequest
@@ -344,6 +371,8 @@ from .run_out import RunOut
 from .run_out_error_type_0 import RunOutErrorType0
 from .run_page import RunPage
 from .scan_finding_out import ScanFindingOut
+from .search_chunk_out import SearchChunkOut
+from .search_chunk_out_metadata import SearchChunkOutMetadata
 from .security_summary import SecuritySummary
 from .seed_from_run import SeedFromRun
 from .seeded_case_out import SeededCaseOut
@@ -392,6 +421,7 @@ from .tool_out_input_schema import ToolOutInputSchema
 from .tool_page import ToolPage
 from .tool_patch import ToolPatch
 from .tool_spec import ToolSpec
+from .tool_spec_config import ToolSpecConfig
 from .tool_spec_kind import ToolSpecKind
 from .tool_test_request import ToolTestRequest
 from .tool_test_request_input import ToolTestRequestInput
@@ -406,6 +436,7 @@ from .trigger_attention_page import TriggerAttentionPage
 from .trigger_health_out import TriggerHealthOut
 from .trigger_health_page import TriggerHealthPage
 from .usage_summary_out import UsageSummaryOut
+from .used_config_out import UsedConfigOut
 from .validation_error import ValidationError
 from .validation_error_context import ValidationErrorContext
 from .variable_spec import VariableSpec
@@ -488,6 +519,13 @@ __all__ = (
     "ComposerMessageIn",
     "ComposerTurnAccepted",
     "Connection",
+    "ConnectionCreate",
+    "ConnectionCreateParams",
+    "ConnectionOut",
+    "ConnectionOutParams",
+    "ConnectionPage",
+    "ConnectionUpdate",
+    "ConnectionUpdateParamsType0",
     "ConnectorBody",
     "ConnectorBodyOptions",
     "ConnectorHealthOut",
@@ -510,15 +548,19 @@ __all__ = (
     "CredentialUpdateDataType0",
     "DailyPoint",
     "DocumentCreate",
-    "DocumentCreateSourceKind",
+    "DocumentCreateConfig",
     "DocumentOut",
     "DocumentPage",
+    "DocumentPatch",
+    "DocumentPreview",
     "EgressPolicyBody",
     "EgressPolicyOut",
     "EndUserMerge",
     "EndUserOut",
     "EndUserPage",
     "EndUserResolve",
+    "ErrorDetailsOut",
+    "ErrorDetailsOutContext",
     "EvalCaseCreate",
     "EvalCaseCreateInput",
     "EvalCaseOut",
@@ -543,6 +585,8 @@ __all__ = (
     "FeedbackListOut",
     "FeedbackOut",
     "FeedbackPage",
+    "FieldMapIn",
+    "FieldPreview",
     "FlowCreate",
     "FlowDefinition",
     "FlowDefinitionFlowType",
@@ -570,6 +614,10 @@ __all__ = (
     "GrantCredentialOut",
     "GrantEndpointOut",
     "GrantsOut",
+    "GraphEntityChunkOut",
+    "GraphEntityDetailOut",
+    "GraphEntityOut",
+    "GraphRelationOut",
     "GuardrailBucketOut",
     "GuardrailDriftAlertOut",
     "GuardrailDriftAlerts",
@@ -611,6 +659,8 @@ __all__ = (
     "ImportResponsePersonas",
     "ImportResponsePolicies",
     "ImportResponseSkills",
+    "IndexingRunOut",
+    "IndexingRunsOut",
     "InsightsSummary",
     "InspectRequest",
     "InspectResponse",
@@ -629,9 +679,14 @@ __all__ = (
     "JudgeProfileOut",
     "KbCreate",
     "KbCreateRetrieverFilters",
+    "KbGraphOut",
     "KbOut",
+    "KbOutPrep",
     "KbOutRetrieverFilters",
     "KbPage",
+    "KbSearchRequest",
+    "KbSearchRequestFiltersType0",
+    "KbSearchResponse",
     "KbUpdate",
     "KbUpdateRetrieverFiltersType0",
     "KeyCreate",
@@ -671,6 +726,8 @@ __all__ = (
     "MessageIn",
     "MessageInDecisionType0",
     "MessageInEditedArgsType0",
+    "MetadataKeyOut",
+    "MetadataKeysOut",
     "ModelPricingOut",
     "ModelPricingPage",
     "ModelPricingUpdate",
@@ -737,6 +794,7 @@ __all__ = (
     "PolicyUpdateEnforcementType0",
     "PolicyVersionOut",
     "PolicyVersionPage",
+    "PrepIn",
     "PresetOut",
     "PresetOutOptionsItem",
     "PrivacyEraseRequest",
@@ -775,6 +833,8 @@ __all__ = (
     "RunOutErrorType0",
     "RunPage",
     "ScanFindingOut",
+    "SearchChunkOut",
+    "SearchChunkOutMetadata",
     "SecuritySummary",
     "SeededCaseOut",
     "SeedFromRun",
@@ -823,6 +883,7 @@ __all__ = (
     "ToolPage",
     "ToolPatch",
     "ToolSpec",
+    "ToolSpecConfig",
     "ToolSpecKind",
     "ToolTestRequest",
     "ToolTestRequestInput",
@@ -837,6 +898,7 @@ __all__ = (
     "TriggerHealthOut",
     "TriggerHealthPage",
     "UsageSummaryOut",
+    "UsedConfigOut",
     "ValidationError",
     "ValidationErrorContext",
     "VariableSpec",

@@ -4,38 +4,177 @@ boot so `KbIngestWorkflow` can run them as activities — the engine stays free 
 the nodes/AI stacks (§20.2); this module composes them here in the server.
 """
 
+import hashlib
 import json
 import logging
-from typing import Any
+from collections.abc import Sequence
+from decimal import Decimal
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.models import IngestPlan, IngestResult
 from tamtree_engine.stores import ModelResolver, ObjectStore
+from tamtree_nodes.knowledge import normalize_exclude_selectors
 from tamtree_sdk import PluginRegistry
 from tamtree_sdk.extensions import SourceDocument
 from tamtree_sdk.host import HostServices
 from tamtree_sdk.http_client import SafeHttpClient
 from tamtree_sdk.ids import uuid7
-from tamtree_sdk.vectorstore import Chunk, VectorStoreAdapter
+from tamtree_sdk.vectorstore import VectorStoreAdapter
 
 from tamtree_server.declarative_extensions import (
     declarative_source_specs,
     resolve_knowledge_source,
 )
-from tamtree_server.vectorstores import resolve_adapter
+
+# P9.1: the embed→store tail is shared with the workflow write path rather than
+# written twice. `EmbeddingDriftError` is re-exported here because this is where
+# it has always been imported from — moving the definition without the name
+# would have been a rename dressed up as a refactor.
+from tamtree_server.knowledge_graph import GraphWriter, gc_orphan_entities
+from tamtree_server.knowledge_indexing import (
+    ChunkWriter,
+    EmbeddingDriftError,
+    resolve_redactor,
+)
+from tamtree_server.vector_store_connections import resolve_kb_adapter
+
+if TYPE_CHECKING:
+    from tamtree_nodes.chunking import Block, FieldMap
+    from tamtree_nodes.prep import PrepConfig, Redactor
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["PostgresKbStore", "ServerIngestor"]
+__all__ = ["EmbeddingDriftError", "PostgresKbStore", "ServerIngestor"]
 
 _MAX_ERROR_LEN = 500
 _MAX_STAGE_LEN = 200
+_MAX_TITLE_LEN = 300
+# P6.2: advisory notes render on a table row, so they are one sentence long by
+# design. The cap is a backstop against a selector string pasted in wholesale.
+_MAX_WARNING_LEN = 500
+
+#: P6.3 (D-K6) ingest stages, in the order a document passes through them.
+#: The vocabulary is the platform's, not each source's: `report_stage` accepts
+#: any string (a source may say something more specific — the crawl says
+#: "discovering"), but these are the ones the built-in pipeline writes and the
+#: ones the UI has plain-language copy for. `preparing` joins between PARSING
+#: and EMBEDDING in P7.3.
+STAGE_FETCHING = "fetching"
+STAGE_PARSING = "parsing"
+#: P7.3 (D-K14): redaction and prep, between parsing and embedding. The
+#: frontend's label for it (`INGEST_STAGE_LABEL`) was written when the stage
+#: was planned, so only this constant and its `report_stage` call were missing.
+STAGE_PREPARING = "preparing"
+#: The last two — `embedding` and `indexing` — are `knowledge_indexing`'s
+#: (P9.1): the shared tail is what reaches them, so it is what reports them, and
+#: two definitions of one stage name is how the UI's copy stops matching.
 # The fallback kind for a child whose emitter named none — which, post-I1, means
 # a *fetched* child: its bytes are already stored, so nothing needs to route it.
 # Deliberately served by no registered source, so it cannot be re-ingested; a
 # child that must be is the case `SourceDocument.source_kind` exists for.
 _CHILD_SOURCE_KIND = "child"
+
+
+def _content_hash(
+    fetched: "list[tuple[SourceDocument, bytes]]", discovered: "Sequence[str]" = ()
+) -> str:
+    """sha256 over everything this fetch produced (D-K7 change detection).
+
+    The uri, the mime type and the length are folded in ahead of each body, not
+    just the bytes: a source that renames a document, or starts serving the
+    same bytes as `text/html` instead of `text/plain`, has changed what the
+    ingest will produce even though the payload is identical. The length
+    delimiter is what stops two different splits of the same concatenated bytes
+    hashing alike.
+
+    **`discovered` is what makes the hash meaningful for a discovery source
+    (P6.2), and leaving it out was a real trap.** A crawl fetches nothing and
+    emits children, so its `fetched` list is empty — and the hash of an empty
+    list is a constant. Every crawl after the first would have matched it and
+    skipped, so a site would have been enumerated exactly once and never again.
+    Folding in the discovered URIs makes the crawl's "content" what it actually
+    is: the set of pages the site currently has.
+
+    Only folded in when there are any, so a single-document source hashes
+    exactly as it did before this argument existed.
+    """
+    digest = hashlib.sha256()
+    for doc, data in fetched:
+        digest.update(f"{doc.uri}\0{doc.mime_type}\0{len(data)}\0".encode())
+        digest.update(data)
+    if discovered:
+        # Sorted: discovery order is a property of the sitemap or the link
+        # graph, not of the site's content, and a reordering is not a change.
+        digest.update(b"\0discovered\0")
+        for uri in sorted(discovered):
+            digest.update(f"{uri}\0".encode())
+    return digest.hexdigest()
+
+
+def _config_fingerprint(
+    plan: IngestPlan, *, source_version: int = 1, prep: "PrepConfig | None" = None
+) -> str:
+    """sha256 over the settings that decide what the fetched bytes become.
+
+    Equal bytes plus an equal fingerprint is what licenses the skip, so
+    everything that would change a chunk — its text *or* the metadata copied
+    onto it — has to be in here. Hence `title` and `tags` alongside the
+    chunking knobs: P3.3 copies both onto every chunk, so a tag edit that did
+    not move this hash would be silently discarded by the very re-ingest the
+    user triggered to apply it.
+
+    `title` has one wrinkle worth stating, because it looks like a bug on the
+    second sync and is not. A document whose title was *extracted* rather than
+    author-set has `title=""` on its first ingest and the extracted value from
+    then on, so the fingerprint moves once and one extra full ingest follows.
+    It converges immediately after: every later plan reads the same stored
+    title. Prep config (P7.3) and DOM selectors (P6.2) join this dict.
+
+    **`source_version` joins it too (P7.2), but only above 1.** A declarative
+    source declares its record mapping in its spec, so an author who rewrites
+    `embed_keys` and bumps the version would otherwise fetch byte-identical
+    records, match the stored hash and skip — leaving the new mapping unapplied
+    and looking like the edit did nothing. Omitted at version 1 deliberately:
+    "first version" and "unversioned" are the same claim, and that is exactly
+    what every fingerprint written before this meant, so no existing document
+    is re-embedded for having gained the key.
+    """
+    payload = json.dumps(
+        {
+            **({"source_version": source_version} if source_version > 1 else {}),
+            # P7.3: only when something is actually configured, for the reason
+            # `source_version` is only included above 1 — a document that
+            # prepares nothing must hash exactly as it did before P7.3, or every
+            # existing document re-embeds on its next sync for no gain.
+            **(
+                {"prep": prep.fingerprint_payload()}
+                if prep is not None and not prep.is_noop
+                else {}
+            ),
+            "embed_profile": plan.embed_profile,
+            "chunk_strategy": plan.chunk_strategy,
+            "chunk_target_tokens": plan.chunk_target_tokens,
+            "chunk_overlap_pct": plan.chunk_overlap_pct,
+            "field_map": plan.source_config.get("field_map"),
+            "title": plan.title,
+            "tags": sorted(plan.tags),
+            # P6.2: narrowing the page changes the text that gets embedded, so a
+            # selector edit has to force a re-ingest exactly as a chunking change
+            # does. Normalized through the same helper the source uses, or
+            # `"nav, footer"` and `["nav", "footer"]` would hash differently
+            # while meaning the same thing.
+            "content_selector": str(plan.source_config.get("content_selector") or ""),
+            "exclude_selectors": sorted(
+                normalize_exclude_selectors(plan.source_config.get("exclude_selectors"))
+            ),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    return hashlib.sha256(payload.encode()).hexdigest()
 
 
 def _child_source_config(doc: SourceDocument) -> dict[str, Any]:
@@ -57,6 +196,22 @@ def _child_source_config(doc: SourceDocument) -> dict[str, Any]:
     return config
 
 
+def _as_tags(value: Any) -> list[str]:
+    """A `tags` jsonb column as a list of strings.
+
+    Defensive in the same way `_as_dict` is: asyncpg may hand back a str, and
+    a malformed value must produce an untagged document rather than fail the
+    ingest — tags are for filtering, not for correctness."""
+    if isinstance(value, str) and value:
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return []
+    if isinstance(value, list):
+        return [str(tag) for tag in value if str(tag).strip()]
+    return []
+
+
 def _as_dict(value: Any) -> dict[str, Any]:
     if isinstance(value, dict):
         return value
@@ -64,6 +219,86 @@ def _as_dict(value: Any) -> dict[str, Any]:
         parsed = json.loads(value)
         return parsed if isinstance(parsed, dict) else {}
     return {}
+
+
+#: How long a prep script may run. The Code node's own default; a prep step is
+#: a text transform, not a job, and a script that needs longer is a pipeline
+#: (P9.1) rather than an ingest setting.
+_PREP_CODE_TIMEOUT_S = 30
+
+
+def _ingest_stage_reporter(ctx: "_IngestContext") -> Any:
+    """The shared tail's progress channel, wired to this document's row.
+
+    The writer knows only that it moved from embedding to indexing; *where* that
+    gets recorded is the ingest pipeline's business, because a workflow write has
+    no document row being watched by a polling UI. Best-effort all the way down —
+    `report_stage` never raises (D-K6).
+    """
+
+    async def report(stage: str) -> None:
+        await ctx.report_stage(stage)
+
+    return report
+
+
+def _declared_field_map(source: object) -> "FieldMap | None":
+    """The record mapping a source declares for itself, if it declares one (P7.2).
+
+    Reflective by design — see the call site. Type-checked rather than trusted:
+    a source that names the attribute something else entirely must be ignored,
+    not crash an ingest, because the whole point of asking reflectively is that
+    a source need not know the question was going to be asked.
+    """
+    from tamtree_nodes.chunking import FieldMap
+
+    declared = getattr(source, "field_map", None)
+    return declared if isinstance(declared, FieldMap) else None
+
+
+def _nameable_uri(plan: IngestPlan) -> str:
+    """The document's uri, unless that uri *is* its object-store key.
+
+    An upload with no filename gets `uri = content_ref` at create time, and a
+    content ref ends in a uuid — so left alone, title extraction would name a
+    document after a random identifier and then persist it, which is worse than
+    leaving it unnamed. The ingest knows exactly which string that is, so this
+    checks rather than guessing at uuid-shaped segments.
+    """
+    if plan.uri and plan.uri == str(plan.source_config.get("content_ref") or ""):
+        return ""
+    return plan.uri
+
+
+def _document_metadata(plan: IngestPlan, doc: SourceDocument, title: str) -> dict[str, Any]:
+    """The document-level facts copied onto every one of its chunks (P3.3).
+
+    Copied rather than joined: retrieval filters run inside the vector store,
+    which has no `kb_documents` to join against — an external adapter has no SQL
+    at all. Denormalising here is what makes `{"tags": ["billing"]}` a filter
+    every store can answer, and the cost is bounded because a reingest rewrites
+    every chunk of the document anyway.
+
+    Empty values are omitted rather than written as `""`/`[]`, for the same
+    reason the per-piece keys are: chunk metadata is queried with jsonb `@>`, and
+    a key that is present-but-empty on every chunk is weight in the index for a
+    filter that can never match it.
+    """
+    metadata: dict[str, Any] = {"source_kind": plan.source_kind}
+    if doc.mime_type:
+        metadata["mime"] = doc.mime_type
+    if title:
+        metadata["title"] = title
+    if plan.tags:
+        metadata["tags"] = list(plan.tags)
+    # Whatever the source knew about where this came from — `filename` for an
+    # upload, `url` for a fetch. Taken from the source's own metadata rather
+    # than guessed from `source_kind`, so a new source kind needs no edit here.
+    for key in ("filename", "url"):
+        value = str(doc.metadata.get(key) or "")
+        if value:
+            metadata[key] = value
+    return metadata
 
 
 class PostgresKbStore:
@@ -82,7 +317,11 @@ class PostgresKbStore:
                 await conn.execute(
                     text(
                         "SELECT d.kb_id, d.source_kind, d.source_config,"
-                        " k.embed_profile, k.chunk_target_tokens, k.chunk_overlap_pct"
+                        " d.title, d.tags, d.uri,"
+                        " d.content_hash, d.config_fingerprint, d.chunk_count,"
+                        " k.embed_profile, k.chunk_target_tokens, k.chunk_overlap_pct,"
+                        " k.chunk_strategy, k.embed_model, k.embed_dim, k.prep,"
+                        " k.graph_enabled, k.graph_profile"
                         " FROM kb_documents d JOIN knowledge_bases k ON k.id = d.kb_id"
                         " WHERE d.id = :doc AND d.workspace_id = :ws"
                     ),
@@ -105,8 +344,20 @@ class PostgresKbStore:
             embed_profile=str(row.embed_profile or ""),
             chunk_target_tokens=int(row.chunk_target_tokens),
             chunk_overlap_pct=int(row.chunk_overlap_pct),
+            chunk_strategy=str(row.chunk_strategy or "auto"),
+            title=str(row.title or ""),
+            tags=_as_tags(row.tags),
+            uri=str(row.uri or ""),
+            embed_model=str(row.embed_model or ""),
+            embed_dim=int(row.embed_dim or 0),
+            content_hash=str(row.content_hash or ""),
+            config_fingerprint=str(row.config_fingerprint or ""),
+            chunk_count=int(row.chunk_count or 0),
             source_kind=str(row.source_kind),
             source_config=_as_dict(row.source_config),
+            prep=_as_dict(row.prep),
+            graph_enabled=bool(row.graph_enabled),
+            graph_profile=str(row.graph_profile or ""),
         )
 
     async def complete_ingest(
@@ -130,7 +381,10 @@ class PostgresKbStore:
         error: str,
         chunk_count: int | None = None,
     ) -> None:
-        assignments = "status = :status, error = :error, updated_at = now()"
+        # P6.3: a terminal status clears the stage in the same statement that
+        # sets it. Two statements would leave a window where the row says both
+        # "ready" and "embedding", and the polling UI reads them together.
+        assignments = "status = :status, error = :error, ingest_stage = '', updated_at = now()"
         params: dict[str, Any] = {
             "status": status,
             "error": error,
@@ -194,6 +448,17 @@ class _IngestContext:
         self._registry = registry
         self._known_kinds: frozenset[str] | None = None
         self._block_private = block_private
+        # P6.2: every child URI this run emitted, in emit order. The ingestor
+        # reconciles the parent's children against it — a page that vanished
+        # from the sitemap must not stay in the KB answering questions — so this
+        # is the record of "what the source says exists *now*".
+        self.emitted_uris: list[str] = []
+        # P7.1: advisory notes the source raised about its own run. Collected
+        # rather than written here, so they land in the same `_record_warning`
+        # call as the ingestor's own (a DOM selector that matched nothing) and
+        # are cleared by the same rule — one field, one writer, rewritten every
+        # ingest.
+        self.warnings: list[str] = []
 
     async def put_object(self, data: bytes, mime_type: str) -> str:
         key = f"kb/{self.workspace_id}/{self.kb_id}/{uuid7()}"
@@ -247,6 +512,17 @@ class _IngestContext:
                 self._document_id,
                 exc_info=True,
             )
+
+    def warn(self, message: str) -> None:
+        """Collect an advisory note from the source (P7.1).
+
+        Synchronous and non-raising by contract — a source calls this from the
+        middle of a walk, where an await point or a failure would be a
+        surprising cost for a note about a file it skipped.
+        """
+        text_ = message.strip()
+        if text_:
+            self.warnings.append(text_)
 
     async def _kinds_served_here(self) -> frozenset[str]:
         """Every `source_kind` this workspace can actually ingest — both tiers.
@@ -335,6 +611,7 @@ class _IngestContext:
                     },
                 )
             ).scalar_one()
+        self.emitted_uris.append(doc.uri)
         return str(child_id)
 
 
@@ -364,25 +641,48 @@ class ServerIngestor:
         # posture travels here so the declarative tier gets no private-range
         # exception the code tier would have to be granted explicitly (§17.3).
         self._block_private = block_private
+        # P9.1: the embed→store tail, shared with the workflow write path. What
+        # a pipeline indexes and what an upload indexes go through the same
+        # code, which is why a KB cannot end up holding two kinds of chunk.
+        self._writer = ChunkWriter(engine=engine, registry=registry, models=models)
+        # P10.1: the writer builds the graph on the path where chunks land; this
+        # is for the two paths where they do not — an empty parse, and a pruned
+        # child — which still have to stop the old graph from claiming they do.
+        self._graph = GraphWriter(engine=engine, models=models)
 
     async def _adapter(self, workspace_id: str, kb_id: str) -> VectorStoreAdapter:
-        """Resolve the KB's configured vector store (§17.5). Raises
+        """Resolve the KB's configured vector store (§17.5, D-K12). Raises
         `UnknownVectorStoreError` when the store is unregistered, which fails
-        the ingest activity (surfaced to the KB as an ingest error)."""
+        the ingest activity (surfaced to the KB as an ingest error).
+
+        P8.1: a KB may point at a per-workspace connection instead, which is
+        read and bound here rather than at boot — one worker process serves every
+        workspace, so the endpoint is a property of the KB, not of the process.
+        """
         async with self._engine.begin() as conn:
             await conn.execute(
                 text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
             )
-            store = (
+            row = (
                 await conn.execute(
                     text(
-                        "SELECT vector_store FROM knowledge_bases"
+                        "SELECT vector_store, vector_store_connection_id FROM knowledge_bases"
                         " WHERE id = :kb AND workspace_id = :ws"
                     ),
                     {"kb": kb_id, "ws": workspace_id},
                 )
-            ).scalar_one()
-        return resolve_adapter(self._registry, str(store))
+            ).one()
+            return await resolve_kb_adapter(
+                conn,
+                self._registry,
+                workspace_id=workspace_id,
+                vector_store=str(row.vector_store),
+                connection_id=(
+                    str(row.vector_store_connection_id)
+                    if row.vector_store_connection_id is not None
+                    else None
+                ),
+            )
 
     async def _record_source_version(self, plan: IngestPlan, version: int) -> None:
         """Stamp the resolved extension version onto the document (D-H1).
@@ -409,8 +709,23 @@ class ServerIngestor:
             )
 
     async def ingest(self, plan: IngestPlan) -> IngestResult:
-        from tamtree_ai.embeddings import embed_texts
-        from tamtree_nodes.knowledge import chunk_text, parse_document
+        from tamtree_nodes.chunking import (
+            Block,
+            ChunkPiece,
+            chunk_document,
+            chunk_records,
+            extract_title,
+            field_map_from_config,
+            is_html,
+            parse_blocks,
+            record_format,
+            scope_html,
+        )
+        from tamtree_nodes.prep import (
+            prep_config_from,
+            redact_blocks,
+            redact_metadata,
+        )
 
         # One resolution point, two tiers behind it (D-G5): registry first, then
         # this workspace's declarative rows, returning the same Protocol either
@@ -447,7 +762,56 @@ class ServerIngestor:
             block_private=self._block_private,
         )
 
-        texts: list[str] = []
+        pieces: list[ChunkPiece] = []
+        # P3.3: the document-level facts every chunk carries. Built as the
+        # first fetched document is parsed, because that is where a title
+        # can be read from the content itself.
+        doc_metadata: dict[str, Any] = {}
+        # P7.3: what preparation itself has to say about the document — a
+        # summary held as an abstract, the per-kind redaction counts. Merged
+        # into the document metadata every chunk carries.
+        prepared_metadata: dict[str, Any] = {}
+        title = plan.title
+        # P4.1: a field map turns this document from prose into records. Absent
+        # (the default, and every document created before P4.1), everything below
+        # takes the block path exactly as it did — which is what keeps the
+        # structured route additive rather than a change of behaviour.
+        #
+        # P7.2: a source may *declare* one instead. A declarative API source's
+        # `records:` block is exactly this mapping, authored rather than picked,
+        # so it is read off the resolved source when the document itself names
+        # none. The document wins, because a user override must beat an author's
+        # default; read reflectively for the reason `re_syncable` and
+        # `validate_config` are — a Protocol member would be mandatory under
+        # `runtime_checkable` and would refuse every source written before it.
+        field_map = field_map_from_config(
+            plan.source_config.get("field_map")
+        ) or _declared_field_map(source)
+        # P6.2: DOM scoping, shared by `url` and by the `crawl` children that
+        # inherit it. Read from the document's own config rather than the KB's:
+        # one KB legitimately mixes a docs site with a PDF, and a selector that
+        # applies to one is meaningless on the other.
+        content_selector = str(plan.source_config.get("content_selector") or "").strip()
+        exclude_selectors = normalize_exclude_selectors(plan.source_config.get("exclude_selectors"))
+        # P7.3 (D-K14/D-K16): the KB's block, with this document's own override
+        # merged over it. Read before the fetch because it joins the config
+        # fingerprint, which decides whether the fetch is worth parsing at all.
+        prep = prep_config_from(plan.prep, plan.source_config.get("prep"))
+        warnings: list[str] = []
+        # P6.1 (D-K7): fetch first, in full, and only then decide whether to
+        # parse. The two phases used to be one loop; splitting them is what
+        # makes the skip worth having, because everything expensive — prep's
+        # LLM call (P7.3), embedding, the upsert — sits *after* the parse. A
+        # check placed at the end of a combined loop would have saved the
+        # embedding and still paid for the summarize.
+        #
+        # The cost is that the fetched bodies are held together rather than one
+        # at a time. Bounded in practice: `parse_blocks` caps a document at
+        # 25 MB, most sources yield exactly one, and multi-document discovery
+        # goes through `emit_child` (I1), where each child is its own plan with
+        # its own memory.
+        fetched: list[tuple[SourceDocument, bytes]] = []
+        await ctx.report_stage(STAGE_FETCHING)
         iterator = await source.fetch(plan.source_config, ctx)
         async for doc in iterator:
             # `fetch` must yield *fetched* documents: the pipeline parses and
@@ -463,37 +827,574 @@ class ServerIngestor:
             data = await self._object_store.get_bytes(doc.content_ref)
             if data is None:
                 raise RuntimeError(f"content {doc.content_ref!r} missing from the object store")
-            parsed = parse_document(data, doc.mime_type)
-            texts.extend(
-                chunk_text(
-                    parsed,
+            fetched.append((doc, data))
+
+        # P7.1: whatever the source chose to say about its own run — files a glob
+        # walk skipped, an object a listing passed over. Merged here rather than
+        # written by the context so one `_record_warning` call owns the field,
+        # and placed first because a note about *what was fetched* reads ahead of
+        # one about how it was parsed.
+        warnings.extend(ctx.warnings)
+
+        # P6.2: reconcile the children before anything else can return early.
+        # A source that emitted any is telling us what exists *now*, so a child
+        # it did not re-emit no longer does. Runs only on a clean fetch — a
+        # discovery that raised half-way would otherwise prune the pages it had
+        # not reached yet.
+        await self._prune_children(plan, ctx.emitted_uris, adapter)
+
+        content_hash = _content_hash(fetched, ctx.emitted_uris)
+        fingerprint = _config_fingerprint(plan, source_version=resolved.version, prep=prep)
+        # A stored hash of `''` means "nothing recorded" — a document last
+        # ingested before P6.1 — and never matches, so its next sync takes the
+        # full path once and records both. That is the whole backfill story.
+        if plan.content_hash and (plan.content_hash, plan.config_fingerprint) == (
+            content_hash,
+            fingerprint,
+        ):
+            logger.info(
+                "kb ingest %s: content and config unchanged, keeping %d chunks",
+                plan.document_id,
+                plan.chunk_count,
+            )
+            return IngestResult(
+                chunk_count=plan.chunk_count, embed_dim=plan.embed_dim, skipped=True
+            )
+
+        await ctx.report_stage(STAGE_PARSING)
+        # P7.3: resolved once for the whole document, not per fetched part —
+        # `redact` is a deployment capability and `code` is a tier check, and
+        # both answer the same way for every part of one document.
+        redactor = self._redactor(prep, plan.workspace_id)
+        for doc, data in fetched:
+            # P4.1: rows or prose. The record route needs a field map *and* a
+            # format it recognises — a mapped document served as `text/html` is
+            # not silently reinterpreted, it just takes the prose path, because
+            # guessing wrong here costs a whole re-ingest to notice.
+            records_as = record_format(doc.mime_type, uri=plan.uri or doc.uri)
+            if field_map is not None and records_as is not None:
+                # No blocks: a record file has no headings, no pages and no
+                # sentences worth respecting, so there is nothing for
+                # `extract_title` to read and it falls through to the filename.
+                blocks: list[Block] = []
+                piece_batch = chunk_records(
+                    data,
+                    response_format=records_as,
+                    field_map=field_map,
+                    target_tokens=plan.chunk_target_tokens,
+                    where=doc.uri or "document",
+                )
+                # P7.3: redaction applies here *after* mapping rather than
+                # before, and equivalently: `records_to_pieces` packs whole
+                # records and never splits one mid-value, so no pattern can
+                # straddle a piece boundary the way it could between chunks of
+                # prose. Metadata values are redacted too — a field map can pull
+                # an email into a filterable attribute.
+                if redactor is not None:
+                    piece_batch = [
+                        ChunkPiece(
+                            text=await redactor(piece.text),
+                            metadata=await redact_metadata(piece.metadata, redactor),
+                        )
+                        for piece in piece_batch
+                    ]
+            else:
+                # P3.1: blocks rather than one flat string, so a piece can carry
+                # the heading it sits under or the page it came from.
+                # `parse_document` is still there and still the thing
+                # `chunk_text` was written for — nothing was replaced, a second
+                # path was added beside it.
+                # P6.2 (D-K7): narrow the page before parsing it. Applied here
+                # rather than inside `parse_blocks` so the "matched nothing"
+                # warning has somewhere to go — a parser that returns blocks has
+                # no channel for "I did something other than what you asked".
+                if is_html(doc.mime_type) and (content_selector or exclude_selectors):
+                    scoped, warning = scope_html(
+                        data.decode("utf-8", errors="replace"),
+                        content_selector=content_selector,
+                        exclude_selectors=exclude_selectors,
+                    )
+                    data = scoped.encode("utf-8")
+                    if warning:
+                        warnings.append(warning)
+                blocks = parse_blocks(data, doc.mime_type)
+                # P7.3 (D-K16): redact the *blocks*, before prep and before
+                # chunking. Before prep so a raw secret never reaches a remote
+                # summarizer or a user's script; before chunking so a value
+                # cannot survive by straddling a chunk boundary.
+                if redactor is not None:
+                    blocks = await redact_blocks(blocks, redactor)
+                if prep.mode != "none":
+                    await ctx.report_stage(STAGE_PREPARING)
+                    blocks, prep_metadata = await self._prepare(
+                        plan, prep, blocks, doc, redactor=redactor
+                    )
+                    prepared_metadata.update(prep_metadata)
+                piece_batch = chunk_document(
+                    blocks,
+                    strategy=plan.chunk_strategy,
                     target_tokens=plan.chunk_target_tokens,
                     overlap_pct=plan.chunk_overlap_pct,
+                    mime_type=doc.mime_type,
                 )
-            )
+            if not doc_metadata:
+                # An author-set title always wins: extraction is a fallback for
+                # a document nobody has named, never a correction of one.
+                title = title or extract_title(
+                    blocks,
+                    uri=_nameable_uri(plan),
+                    filename=str(doc.metadata.get("filename") or ""),
+                )
+                doc_metadata = _document_metadata(plan, doc, title)
+            pieces.extend(piece_batch)
+
+        # P7.3: what preparation produced, onto every chunk. `redactions` is
+        # counts only — never a value — so a user can see that three emails were
+        # removed without the store holding one of them.
+        doc_metadata.update(prepared_metadata)
+        if redactor is not None and redactor.counts:
+            doc_metadata["redactions"] = dict(sorted(redactor.counts.items()))
+            await self._record_redaction_event(plan, redactor)
 
         # Reingest is idempotent: replace this document's chunks wholesale.
-        if not texts:
+        if not pieces:
             await adapter.delete(plan.workspace_id, plan.kb_id, document_id=plan.document_id)
+            # P10.1: and drop whatever the previous version contributed to the
+            # graph. The write path clears unconditionally; this is the branch
+            # that never reaches it.
+            await self._graph.clear_document(plan.workspace_id, plan.kb_id, plan.document_id)
+            # Recorded even though nothing was indexed: "these bytes under this
+            # config produce no chunks" is a real result, and re-deriving it
+            # every sync would re-parse the document forever.
+            await self._record_sync_state(plan, content_hash, fingerprint)
+            await self._record_warning(plan, warnings)
             return IngestResult(chunk_count=0, embed_dim=0)
 
-        profile = await self._models.resolve_profile(plan.workspace_id, plan.embed_profile or None)
-        if profile is None:
-            raise RuntimeError(f"embedding profile {plan.embed_profile!r} not found")
-        batch = await embed_texts(profile, texts)
+        # P9.1: resolve → drift guard → embed → replace → stamp → ledger, all
+        # behind `ChunkWriter` and shared with the `knowledge_upsert` node. The
+        # stage reports stay here because they are this pipeline's vocabulary —
+        # a workflow write has no document row to narrate progress on.
+        stored = await self._writer.write(
+            adapter=adapter,
+            workspace_id=plan.workspace_id,
+            kb_id=plan.kb_id,
+            document_id=plan.document_id,
+            pieces=pieces,
+            doc_metadata=doc_metadata,
+            embed_profile=plan.embed_profile,
+            embed_model=plan.embed_model,
+            ledger_node_id=f"kb-ingest:{plan.document_id}",
+            graph_enabled=plan.graph_enabled,
+            graph_profile=plan.graph_profile,
+            report_stage=_ingest_stage_reporter(ctx),
+        )
+        # P10.1: an incomplete graph is advisory, not an error — the document is
+        # indexed and searchable either way — so it joins the same note the DOM
+        # selector and the file walk write to, rather than failing the ingest.
+        if stored.graph_warning:
+            warnings.append(stored.graph_warning)
+        if title and title != plan.title:
+            await self._record_title(plan, title)
+        # Last, and only on the path where chunks actually landed: recording a
+        # hash for an ingest that failed after this point would let the next
+        # sync skip a document whose vectors were never stored.
+        await self._record_sync_state(plan, content_hash, fingerprint)
+        await self._record_warning(plan, warnings)
+        return IngestResult(chunk_count=stored.chunk_count, embed_dim=stored.embed_dim)
 
-        await adapter.ensure_collection(plan.workspace_id, plan.kb_id, batch.dim)
-        await adapter.delete(plan.workspace_id, plan.kb_id, document_id=plan.document_id)
-        chunks = [
-            Chunk(
-                id=str(uuid7()),
-                document_id=plan.document_id,
-                ord=ordinal,
-                text=chunk,
-                embedding=vector,
-                metadata={},
+    def _redactor(self, prep: "PrepConfig", workspace_id: str) -> "Redactor | None":
+        """The redaction callable for this ingest, or `None` when it is off.
+        Shared with the workflow write path since P9.1 — see `resolve_redactor`
+        for why the detector comes off the registry rather than an import."""
+        return resolve_redactor(self._registry, prep, workspace_id)
+
+    async def _record_redaction_event(self, plan: IngestPlan, redactor: "Redactor") -> None:
+        """One **unattributed** `guardrail_events` row per redacting ingest (D-K16).
+
+        Through the same gateway the middleware writes to rather than a bespoke
+        INSERT, so ingest redactions appear in the one guardrail log a reviewer
+        already reads. `run_id` is `None` — an ingest has no pipeline run, which
+        is exactly the case `GuardrailEventRecord.run_id` is optional for, and
+        the trust rollup already skips a decision with no run. P9.1's
+        `knowledge_upsert` is the attributed counterpart: it runs *inside* a run,
+        so its redactions reach `runs.trust_status` for free.
+
+        The detail is counts and kinds, never values — the same rule the
+        document metadata follows, and for the same reason: a log that quotes
+        the secret it removed has not removed it.
+
+        Best-effort: the chunks are stored and the text is already redacted by
+        the time this runs, so losing the row costs an audit entry rather than
+        the protection it records.
+        """
+        from tamtree_sdk.guardrails import GuardrailEventRecord
+
+        from tamtree_server.guardrail_gateway import PgGuardrailGateway
+
+        try:
+            await PgGuardrailGateway(self._engine).record_event(
+                GuardrailEventRecord(
+                    workspace_id=plan.workspace_id,
+                    run_id=None,
+                    step_id=f"kb-ingest:{plan.document_id}",
+                    detector="pii",
+                    direction="in",
+                    tier="inline",
+                    action="redact",
+                    detail=f"redacted {redactor.total} span(s): {redactor.summary()}",
+                )
             )
-            for ordinal, (chunk, vector) in enumerate(zip(texts, batch.vectors, strict=True))
-        ]
-        await adapter.upsert(plan.workspace_id, plan.kb_id, chunks)
-        return IngestResult(chunk_count=len(chunks), embed_dim=batch.dim)
+        except Exception:
+            logger.warning(
+                "could not record the redaction event for document %s",
+                plan.document_id,
+                exc_info=True,
+            )
+
+    async def _prepare(
+        self,
+        plan: IngestPlan,
+        prep: "PrepConfig",
+        blocks: "list[Block]",
+        doc: SourceDocument,
+        *,
+        redactor: "Redactor | None",
+    ) -> "tuple[list[Block], dict[str, Any]]":
+        """Run the prep step over a parsed document (D-K14).
+
+        Returns the blocks to chunk and whatever prep wants on the document's
+        metadata. Only the prose path calls this: a field-mapped record file has
+        no single text to condense, and summarizing one would destroy the field
+        structure the mapping exists to create.
+        """
+        from tamtree_nodes.chunking import Block
+        from tamtree_nodes.prep import redact_metadata
+
+        text_in = "\n\n".join(block.text for block in blocks if block.text)
+        if not text_in.strip():
+            return blocks, {}
+        if prep.mode == "summarize":
+            summary = await self._summarize(plan, prep, text_in)
+            if prep.output == "abstract":
+                # The full text is still chunked; the summary rides as document
+                # metadata, so every chunk of a long document carries a sentence
+                # saying what the whole thing is about.
+                return blocks, {"abstract": summary}
+            # `replace`: the summary *is* the document now. One block, because
+            # the original heading structure describes text that is no longer
+            # being indexed.
+            return [Block(text=summary)], {}
+        if prep.mode == "code":
+            prepared, extra = await self._run_code_prep(plan, prep, text_in, doc)
+            if redactor is not None:
+                # Re-redacted (D-K16): the script may have reintroduced raw
+                # values it read from metadata, and redaction is deterministic
+                # and idempotent, so running it twice costs nothing and closes
+                # the one hole a user-supplied transform could open.
+                prepared = await redactor(prepared)
+                extra = await redact_metadata(extra, redactor)
+            return [Block(text=prepared)], extra
+        return blocks, {}
+
+    async def _summarize(self, plan: IngestPlan, prep: "PrepConfig", text_in: str) -> str:
+        from tamtree_ai.summarize import summarize_document
+        from tamtree_nodes.prep import DEFAULT_SUMMARIZE_PROMPT
+
+        profile = await self._models.resolve_profile(plan.workspace_id, prep.profile or None)
+        if profile is None:
+            raise RuntimeError(f"the summarize model profile {prep.profile!r} was not found")
+        summary = await summarize_document(
+            profile, text_in, prompt=prep.prompt or DEFAULT_SUMMARIZE_PROMPT
+        )
+        await self._ledger_prep(plan, profile, summary)
+        return summary.text
+
+    async def _run_code_prep(
+        self, plan: IngestPlan, prep: "PrepConfig", text_in: str, doc: SourceDocument
+    ) -> "tuple[str, dict[str, Any]]":
+        """Run the user's script in the Code-node sandbox.
+
+        **Gated exactly as Code nodes are** (D-DI13): the same
+        `is_hosted_profile()` predicate the subprocess runtime checks, never a
+        tier name and never a second flag. Keying off the predicate means a
+        change to what hosted permits moves both at once.
+        """
+        from tamtree_nodes.runtime_base import is_hosted_profile
+        from tamtree_sdk.tools import ToolLimits, ToolSpec
+
+        if is_hosted_profile():
+            raise RuntimeError(
+                "custom code isn't available on this deployment — use a summarize step, "
+                "or a dedicated instance"
+            )
+        runtime = self._registry.tools().get("subprocess")
+        if runtime is None:
+            raise RuntimeError("custom code isn't configured on this deployment")
+        result = await runtime.execute(  # type: ignore[attr-defined]
+            ToolSpec(id=f"kb-prep:{plan.document_id}", kind="code"),
+            {
+                "language": "python",
+                "code": prep.script,
+                # One item, shaped as the spec says: `{text, metadata, mime}` in,
+                # `{text, metadata}` out. The Code node's own item shape would
+                # have made a prep script a flow script, which is a different
+                # thing to learn for a different job.
+                "items": [
+                    {
+                        "json": {
+                            "text": text_in,
+                            "metadata": dict(doc.metadata),
+                            "mime": doc.mime_type,
+                        }
+                    }
+                ],
+                "inputs": {},
+                "workspace_id": plan.workspace_id,
+            },
+            workspace_id=plan.workspace_id,
+            idempotency_key=None,
+            limits=ToolLimits(timeout_s=_PREP_CODE_TIMEOUT_S),
+        )
+        if not result.ok:
+            raise RuntimeError(f"the content preparation script failed: {result.error}")
+        items = (result.output or {}).get("items") or []
+        first = items[0] if items and isinstance(items[0], dict) else {}
+        payload = first.get("json") if isinstance(first.get("json"), dict) else first
+        prepared = payload.get("text") if isinstance(payload, dict) else None
+        if not isinstance(prepared, str):
+            raise RuntimeError(
+                "the content preparation script must return one item with a `text` string"
+            )
+        extra = payload.get("metadata") if isinstance(payload, dict) else None
+        return prepared, dict(extra) if isinstance(extra, dict) else {}
+
+    async def _ledger_prep(self, plan: IngestPlan, profile: Any, summary: Any) -> None:
+        """Spend for the summarize call (BC "Cost"), beside the embedding row.
+
+        `node_id` is `kb-prep:{document_id}` — distinct from `kb-ingest:` so the
+        two costs of one ingest stay separable, and unique per document so the
+        writers' `IS NOT DISTINCT FROM` dedupe holds across the activity's
+        retries exactly as it does for embeddings.
+        """
+        if not summary.prompt_tokens and not summary.completion_tokens:
+            return
+        provider = str(profile.get("provider") or "")
+        model = str(profile.get("model") or "")
+        try:
+            cost = await self._prep_cost(provider, model, summary)
+            async with self._engine.begin() as conn:
+                await conn.execute(
+                    text("SELECT set_config('app.workspace_id', :ws, true)"),
+                    {"ws": plan.workspace_id},
+                )
+                await conn.execute(
+                    text(
+                        "INSERT INTO usage_ledger (workspace_id, run_id, node_id,"
+                        " provider, model, tokens_in, tokens_out, cost_usd)"
+                        " SELECT :ws, NULL, :node_id, :provider, :model, :tin, :tout, :cost"
+                        " WHERE NOT EXISTS (SELECT 1 FROM usage_ledger"
+                        " WHERE run_id IS NULL AND node_id = :node_id"
+                        " AND workspace_id = :ws)"
+                    ),
+                    {
+                        "ws": plan.workspace_id,
+                        "node_id": f"kb-prep:{plan.document_id}",
+                        "provider": provider,
+                        "model": model,
+                        "tin": summary.prompt_tokens,
+                        "tout": summary.completion_tokens,
+                        "cost": cost,
+                    },
+                )
+        except Exception:
+            logger.warning(
+                "could not ledger prep spend for document %s", plan.document_id, exc_info=True
+            )
+
+    async def _prep_cost(self, provider: str, model: str, summary: Any) -> Decimal:
+        """Priced exactly as embedding spend is, but with output tokens: a
+        summarize call bills both directions, and writing 0 out would understate
+        the more expensive half."""
+        from tamtree_ai.pricing import step_cost_usd
+
+        rates = await self._models.resolve_pricing(provider, model)
+        if rates is None:
+            return Decimal(0)
+        return step_cost_usd(
+            summary.prompt_tokens,
+            summary.completion_tokens,
+            input_per_1k=rates["input_per_1k"],
+            output_per_1k=rates["output_per_1k"],
+        )
+
+    async def _record_warning(self, plan: IngestPlan, warnings: "Sequence[str]") -> None:
+        """Write (or clear) the document's advisory note (P6.2).
+
+        Always written, including when empty: a selector fixed since the last
+        sync must stop warning, and a warning that outlives its cause is worse
+        than none because it teaches people to ignore the field.
+        """
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"),
+                {"ws": plan.workspace_id},
+            )
+            await conn.execute(
+                text(
+                    "UPDATE kb_documents SET warning = :warning, updated_at = now()"
+                    " WHERE id = :doc AND workspace_id = :ws"
+                ),
+                {
+                    "warning": " ".join(warnings)[:_MAX_WARNING_LEN],
+                    "doc": plan.document_id,
+                    "ws": plan.workspace_id,
+                },
+            )
+
+    async def _prune_children(
+        self, plan: IngestPlan, emitted: "Sequence[str]", adapter: VectorStoreAdapter
+    ) -> None:
+        """Delete children this discovery run did not re-emit (D-K7).
+
+        A crawl whose sitemap dropped a page must drop the document too, or the
+        KB keeps answering from a page that no longer exists — the failure mode
+        is a confidently-cited dead link, which is worse than a gap.
+
+        Vectors go before rows: a row deleted first would leave chunks nothing
+        points at, and the KB would keep retrieving them. The reverse leaves at
+        worst an orphaned vector that the next `adapter.delete` for that document
+        clears.
+
+        Deliberately a no-op when nothing was emitted, which is every non-
+        discovery source. Prune-on-empty would be the more literal reading of
+        "reconcile", but it would mean any source that stopped emitting — a
+        transient sitemap 404 that still parsed — silently emptied its own KB.
+        A crawl that genuinely finds zero pages leaves its children in place and
+        each one then fails or 404s on its own next sync, which surfaces the
+        problem without destroying anything.
+        """
+        if not emitted:
+            return
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"),
+                {"ws": plan.workspace_id},
+            )
+            stale = (
+                await conn.execute(
+                    text(
+                        "SELECT id FROM kb_documents"
+                        " WHERE workspace_id = :ws AND kb_id = :kb"
+                        "   AND parent_document_id = :parent"
+                        "   AND uri <> ALL(:kept)"
+                    ),
+                    {
+                        "ws": plan.workspace_id,
+                        "kb": plan.kb_id,
+                        "parent": plan.document_id,
+                        "kept": list(emitted),
+                    },
+                )
+            ).all()
+        if not stale:
+            return
+        for row in stale:
+            child_id = str(row.id)
+            await adapter.delete(plan.workspace_id, plan.kb_id, document_id=child_id)
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"),
+                {"ws": plan.workspace_id},
+            )
+            await conn.execute(
+                text("DELETE FROM kb_documents WHERE workspace_id = :ws AND id = ANY(:ids)"),
+                {"ws": plan.workspace_id, "ids": [str(row.id) for row in stale]},
+            )
+            # P10.1: the row delete cascades their chunk↔entity links; an entity
+            # those pages were the only mention of is now unreachable, and
+            # collecting it here keeps the explorer (P10.3) from showing a node
+            # for a page that no longer exists.
+            await gc_orphan_entities(conn, plan.kb_id)
+        logger.info(
+            "kb ingest %s: pruned %d child document(s) no longer at the source",
+            plan.document_id,
+            len(stale),
+        )
+
+    async def _record_sync_state(
+        self, plan: IngestPlan, content_hash: str, fingerprint: str
+    ) -> None:
+        """Store what this ingest fetched and under what config (D-K7), so the
+        next sweep can skip an unchanged document before parsing it.
+
+        Not best-effort: these two values are what the skip is decided on, so a
+        silent failure here would cost a full re-ingest every sync rather than
+        corrupting anything — but it would do so invisibly, which is worse than
+        raising and retrying the activity.
+        """
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"),
+                {"ws": plan.workspace_id},
+            )
+            await conn.execute(
+                text(
+                    "UPDATE kb_documents SET content_hash = :hash,"
+                    " config_fingerprint = :fingerprint, updated_at = now()"
+                    " WHERE id = :doc AND workspace_id = :ws"
+                ),
+                {
+                    "hash": content_hash,
+                    "fingerprint": fingerprint,
+                    "doc": plan.document_id,
+                    "ws": plan.workspace_id,
+                },
+            )
+
+    async def _ledger_embedding(self, plan: IngestPlan, batch: Any) -> None:
+        """One `usage_ledger` row per document ingest (P3.4).
+
+        `run_id` is NULL — ingestion has no pipeline run, which is what
+        migration 0075 relaxes the column for — and `node_id` is
+        `kb-ingest:{document_id}`, unique per document, which is what makes the
+        writers' `IS NOT DISTINCT FROM` dedupe guard hold across the ingest
+        activity's three retries.
+
+        Delegated to `ChunkWriter` since P9.1, and kept as a method because the
+        ledger's shape is what a caller reasons about here: an attributed
+        `kb-upsert:` row and an unattributed `kb-ingest:` one are the same
+        machinery differing in one argument.
+        """
+        await self._writer.ledger_embedding(
+            plan.workspace_id, batch, node_id=f"kb-ingest:{plan.document_id}", run_id=None
+        )
+
+    async def _record_title(self, plan: IngestPlan, title: str) -> None:
+        """Persist an extracted title onto the document row (P3.3).
+
+        Best-effort, like `report_stage` and `_record_source_version`: a title is
+        a display convenience and never worth losing an ingest whose chunks are
+        already written. Truncated because it lands in a UI table cell, and a
+        document whose first heading is a paragraph should not widen it.
+        """
+        try:
+            async with self._engine.begin() as conn:
+                await conn.execute(
+                    text("SELECT set_config('app.workspace_id', :ws, true)"),
+                    {"ws": plan.workspace_id},
+                )
+                await conn.execute(
+                    text(
+                        "UPDATE kb_documents SET title = :title, updated_at = now()"
+                        " WHERE id = :doc AND workspace_id = :ws"
+                    ),
+                    {
+                        "title": title[:_MAX_TITLE_LEN],
+                        "doc": plan.document_id,
+                        "ws": plan.workspace_id,
+                    },
+                )
+        except Exception:
+            logger.warning(
+                "could not record title for document %s", plan.document_id, exc_info=True
+            )

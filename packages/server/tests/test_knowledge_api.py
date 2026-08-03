@@ -1913,3 +1913,227 @@ async def test_enabling_the_graph_does_not_touch_the_change_detection_state(
             )
         ).one()
     assert (row.content_hash, row.config_fingerprint) == ("HASH", "FINGERPRINT")
+
+
+# -- P10.3 (D-K13): the graph explorer's data ----------------------------------
+
+
+async def _seed_graph_rows(
+    admin: AsyncEngine, kb_id: str, entities: dict[str, int], edges: list[tuple[str, str]]
+) -> dict[str, str]:
+    """Entities with a given number of linked chunks, and edges between them.
+
+    The chunks are stub rows rather than real ingests: what these endpoints
+    answer is a join over `kb_chunk_entities`, and driving a whole embed
+    pipeline to produce rows to count would test the ingest, not the query.
+    """
+    async with admin.begin() as conn:
+        ws = str(
+            (
+                await conn.execute(
+                    text("SELECT workspace_id FROM knowledge_bases WHERE id = :id"), {"id": kb_id}
+                )
+            ).scalar_one()
+        )
+        doc = str(uuid.uuid4())
+        await conn.execute(
+            text(
+                "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind, uri, title)"
+                " VALUES (:id, :ws, :kb, 'upload', 'notes.md', 'Notes')"
+            ),
+            {"id": doc, "ws": ws, "kb": kb_id},
+        )
+        ids: dict[str, str] = {}
+        ordinal = 0
+        for name, chunk_count in entities.items():
+            entity = str(uuid.uuid4())
+            ids[name] = entity
+            await conn.execute(
+                text(
+                    "INSERT INTO kb_entities (id, workspace_id, kb_id, name, canonical, type,"
+                    " description) VALUES (:id, :ws, :kb, :name, :canon, 'org', :desc)"
+                ),
+                {
+                    "id": entity,
+                    "ws": ws,
+                    "kb": kb_id,
+                    "name": name,
+                    "canon": name.lower(),
+                    "desc": f"about {name}",
+                },
+            )
+            for _ in range(chunk_count):
+                chunk = str(uuid.uuid4())
+                await conn.execute(
+                    text(
+                        "INSERT INTO kb_chunks (id, workspace_id, kb_id, document_id, ord, text)"
+                        " VALUES (:id, :ws, :kb, :doc, :ord, :text)"
+                    ),
+                    {
+                        "id": chunk,
+                        "ws": ws,
+                        "kb": kb_id,
+                        "doc": doc,
+                        "ord": ordinal,
+                        "text": f"a passage mentioning {name}",
+                    },
+                )
+                await conn.execute(
+                    text(
+                        "INSERT INTO kb_chunk_entities"
+                        " (workspace_id, kb_id, document_id, chunk_id, entity_id)"
+                        " VALUES (:ws, :kb, :doc, :chunk, :entity)"
+                    ),
+                    {"ws": ws, "kb": kb_id, "doc": doc, "chunk": chunk, "entity": entity},
+                )
+                ordinal += 1
+        for source, target in edges:
+            await conn.execute(
+                text(
+                    "INSERT INTO kb_relations (id, workspace_id, kb_id, source_entity_id,"
+                    " target_entity_id, label) VALUES (:id, :ws, :kb, :s, :t, 'works with')"
+                ),
+                {
+                    "id": str(uuid.uuid4()),
+                    "ws": ws,
+                    "kb": kb_id,
+                    "s": ids[source],
+                    "t": ids[target],
+                },
+            )
+    return ids
+
+
+async def _graph_kb(api: httpx.AsyncClient) -> str:
+    created = await api.post(
+        "/api/knowledge-bases",
+        json={"name": f"Graphed {uuid.uuid4().hex[:6]}", "embed_profile": "fake"},
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    return str(created.json()["id"])
+
+
+async def test_the_graph_endpoint_returns_entities_ranked_by_how_often_they_appear(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """Node size and the cut order are the same number, because the most
+    connected topics are the ones someone opening a graph is looking for."""
+    kb = await _graph_kb(api)
+    await _seed_graph_rows(admin_engine, kb, {"Acme": 3, "Widget": 1, "Zephyr": 2}, [])
+
+    resp = await api.get(f"/api/knowledge-bases/{kb}/graph")
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()
+    assert [e["name"] for e in payload["entities"]] == ["Acme", "Zephyr", "Widget"]
+    assert [e["chunk_count"] for e in payload["entities"]] == [3, 2, 1]
+    assert payload["total_entities"] == 3
+
+
+async def test_a_relation_whose_other_end_the_cap_removed_is_not_drawn(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """An edge to a node that is not on the canvas renders as a line to nowhere.
+    A cut graph looking slightly sparser than it is, is honest; one with dangling
+    edges looks broken."""
+    kb = await _graph_kb(api)
+    await _seed_graph_rows(
+        admin_engine,
+        kb,
+        {"Acme": 5, "Widget": 4, "Fringe": 1},
+        [("Acme", "Widget"), ("Acme", "Fringe")],
+    )
+
+    resp = await api.get(f"/api/knowledge-bases/{kb}/graph", params={"limit": 2})
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()
+    assert [e["name"] for e in payload["entities"]] == ["Acme", "Widget"]
+    assert len(payload["relations"]) == 1, "the edge to the cut node is gone with it"
+    # …and the count is of everything, so the UI can say what it is not showing.
+    assert payload["total_entities"] == 3
+
+
+async def test_an_empty_graph_is_an_empty_answer_not_an_error(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """Every knowledge base that never enabled the graph answers this way, which
+    is what lets the tab render an empty state rather than a failure."""
+    kb = await _graph_kb(api)
+    resp = await api.get(f"/api/knowledge-bases/{kb}/graph")
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"entities": [], "relations": [], "total_entities": 0}
+
+
+async def test_the_graph_limit_is_validated(api: httpx.AsyncClient) -> None:
+    kb = await _graph_kb(api)
+    assert (
+        await api.get(f"/api/knowledge-bases/{kb}/graph", params={"limit": 0})
+    ).status_code == 422
+    assert (
+        await api.get(f"/api/knowledge-bases/{kb}/graph", params={"limit": 5000})
+    ).status_code == 422
+
+
+async def test_the_graph_of_a_kb_in_another_workspace_is_404(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """BC3, and the same answer a deleted KB gives — telling them apart would
+    confirm the other one exists."""
+    other_ws, other_kb = str(uuid.uuid4()), str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :s, :s)"),
+            {"id": other_ws, "s": f"ws-{other_ws[:8]}"},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile)"
+                " VALUES (:id, :ws, 'Elsewhere', 'fake')"
+            ),
+            {"id": other_kb, "ws": other_ws},
+        )
+    assert (await api.get(f"/api/knowledge-bases/{other_kb}/graph")).status_code == 404
+
+
+async def test_an_entity_detail_carries_its_relations_and_its_passages(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    kb = await _graph_kb(api)
+    ids = await _seed_graph_rows(
+        admin_engine,
+        kb,
+        {"Acme": 2, "Widget": 1, "Zephyr": 1},
+        [("Acme", "Widget"), ("Zephyr", "Acme")],
+    )
+
+    resp = await api.get(f"/api/knowledge-bases/{kb}/graph/entities/{ids['Acme']}")
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()
+    assert payload["entity"]["name"] == "Acme"
+    assert payload["entity"]["description"] == "about Acme"
+    assert payload["entity"]["chunk_count"] == 2
+    # Both directions: the panel answers "what is this connected to", which has
+    # no direction, and one edge points each way here.
+    assert payload["related"] == ["Widget", "Zephyr"]
+    assert len(payload["chunks"]) == 2
+    assert payload["chunks"][0]["document_title"] == "Notes"
+    assert "Acme" in payload["chunks"][0]["text"]
+
+
+async def test_an_unknown_entity_is_404(api: httpx.AsyncClient) -> None:
+    kb = await _graph_kb(api)
+    resp = await api.get(f"/api/knowledge-bases/{kb}/graph/entities/{uuid.uuid4()}")
+    assert resp.status_code == 404
+
+
+async def test_an_entity_of_another_knowledge_base_is_404(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """The entity id alone is not authority: it is scoped by the kb in the path,
+    so a real id from a neighbouring base reads as absent (BC3)."""
+    mine = await _graph_kb(api)
+    theirs = await _graph_kb(api)
+    ids = await _seed_graph_rows(admin_engine, theirs, {"Acme": 1}, [])
+
+    resp = await api.get(f"/api/knowledge-bases/{mine}/graph/entities/{ids['Acme']}")
+    assert resp.status_code == 404

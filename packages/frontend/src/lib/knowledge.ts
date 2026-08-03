@@ -635,3 +635,66 @@ export function ingestActivityLabel(docs: KbDocument[] | undefined): string {
 export function vectorStoreLabel(name: string): string {
   return name;
 }
+
+// -- the knowledge graph (P10.3, D-K13) ---------------------------------------
+
+export interface GraphEntity {
+  id: string;
+  name: string;
+  /** One of the fixed vocabulary: person | org | product | concept | place | other. */
+  type: string;
+  description: string;
+  /** How many of this KB's pieces mention it — the node's size on the canvas. */
+  chunk_count: number;
+}
+
+export interface GraphRelation {
+  source: string;
+  target: string;
+  label: string;
+}
+
+export interface KnowledgeGraphData {
+  entities: GraphEntity[];
+  relations: GraphRelation[];
+  /** Every entity the KB has, before the cap — so the canvas can say what it is
+   *  not showing rather than presenting a slice as the whole. */
+  total_entities: number;
+}
+
+export interface GraphEntityChunk {
+  chunk_id: string;
+  document_id: string;
+  document_title: string;
+  text: string;
+}
+
+export interface GraphEntityDetail {
+  entity: GraphEntity;
+  /** What it is connected to, in either direction, by name. */
+  related: string[];
+  chunks: GraphEntityChunk[];
+}
+
+/** Plain-language names for the extraction vocabulary. The API returns the
+ *  stored value; nothing user-facing shows a raw enum (WS3). */
+export const ENTITY_TYPE_LABEL: Record<string, string> = {
+  person: 'People',
+  org: 'Organisations',
+  product: 'Products',
+  concept: 'Concepts',
+  place: 'Places',
+  other: 'Other',
+};
+
+export function entityTypeLabel(type: string): string {
+  return ENTITY_TYPE_LABEL[type] ?? type;
+}
+
+export const fetchKnowledgeGraph = (kbId: string, limit?: number) =>
+  api<KnowledgeGraphData>(
+    `/api/knowledge-bases/${kbId}/graph${limit === undefined ? '' : `?limit=${limit}`}`,
+  );
+
+export const fetchGraphEntity = (kbId: string, entityId: string) =>
+  api<GraphEntityDetail>(`/api/knowledge-bases/${kbId}/graph/entities/${entityId}`);

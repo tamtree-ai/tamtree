@@ -5104,6 +5104,119 @@
         "title": "GrantsOut",
         "type": "object"
       },
+      "GraphEntityChunkOut": {
+        "description": "One chunk that mentions an entity, for the side panel.",
+        "properties": {
+          "chunk_id": {
+            "title": "Chunk Id",
+            "type": "string"
+          },
+          "document_id": {
+            "title": "Document Id",
+            "type": "string"
+          },
+          "document_title": {
+            "title": "Document Title",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "chunk_id",
+          "document_id",
+          "document_title",
+          "text"
+        ],
+        "title": "GraphEntityChunkOut",
+        "type": "object"
+      },
+      "GraphEntityDetailOut": {
+        "properties": {
+          "chunks": {
+            "items": {
+              "$ref": "#/components/schemas/GraphEntityChunkOut"
+            },
+            "title": "Chunks",
+            "type": "array"
+          },
+          "entity": {
+            "$ref": "#/components/schemas/GraphEntityOut"
+          },
+          "related": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Related",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entity",
+          "related",
+          "chunks"
+        ],
+        "title": "GraphEntityDetailOut",
+        "type": "object"
+      },
+      "GraphEntityOut": {
+        "properties": {
+          "chunk_count": {
+            "title": "Chunk Count",
+            "type": "integer"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "type",
+          "description",
+          "chunk_count"
+        ],
+        "title": "GraphEntityOut",
+        "type": "object"
+      },
+      "GraphRelationOut": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "target",
+          "label"
+        ],
+        "title": "GraphRelationOut",
+        "type": "object"
+      },
       "GuardrailBucketOut": {
         "description": "One point on the Trust Centre timeline (TC-D13): a fixed-width slice\nof the window, gap-filled to zero so the chart never has holes.",
         "properties": {
@@ -6685,6 +6798,35 @@
           "name"
         ],
         "title": "KbCreate",
+        "type": "object"
+      },
+      "KbGraphOut": {
+        "properties": {
+          "entities": {
+            "items": {
+              "$ref": "#/components/schemas/GraphEntityOut"
+            },
+            "title": "Entities",
+            "type": "array"
+          },
+          "relations": {
+            "items": {
+              "$ref": "#/components/schemas/GraphRelationOut"
+            },
+            "title": "Relations",
+            "type": "array"
+          },
+          "total_entities": {
+            "title": "Total Entities",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entities",
+          "relations",
+          "total_entities"
+        ],
+        "title": "KbGraphOut",
         "type": "object"
       },
       "KbOut": {

@@ -22,7 +22,7 @@
  */
 
 import { useMutation } from '@tanstack/react-query';
-import { Fragment, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 
 import {
   distanceMetricLabel,
@@ -208,7 +208,23 @@ function UsedSummary({ used }: { used: SearchUsedConfig }) {
   );
 }
 
-export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
+export function SearchPlayground({
+  kb,
+  prefill,
+}: {
+  kb: KnowledgeBase;
+  /**
+   * P10.3: a question handed over from the graph explorer — clicking a topic
+   * asks "what does this base actually say about Acme", and the playground is
+   * where that gets answered.
+   *
+   * Not a controlled value: the box stays the user's to edit after it arrives,
+   * so this only *seeds* it. Carried as `{ text, at }` rather than a bare
+   * string because asking about the same topic twice in a row must refill the
+   * box both times, and an unchanged string would look like nothing happened.
+   */
+  prefill?: { text: string; at: number };
+}) {
   const [query, setQuery] = useState('');
   const [tuningOpen, setTuningOpen] = useState(false);
   const [mode, setMode] = useState<RetrieverMode>(kb.retriever_mode as RetrieverMode);
@@ -230,6 +246,12 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
   const [graphExpand, setGraphExpand] = useState(kb.graph_enabled);
   const [explain, setExplain] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+
+  const prefillAt = prefill?.at;
+  const prefillText = prefill?.text;
+  useEffect(() => {
+    if (prefillText) setQuery(prefillText);
+  }, [prefillAt, prefillText]);
 
   const search = useMutation({
     mutationFn: () =>

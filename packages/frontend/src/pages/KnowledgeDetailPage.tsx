@@ -17,6 +17,7 @@ import {
   WORKSPACE_DEFAULT,
 } from '../components/knowledge/EmbeddingProfileSelect';
 import { GraphProfileSelect } from '../components/knowledge/GraphProfileSelect';
+import { KnowledgeGraph } from '../components/knowledge/KnowledgeGraph';
 import { RerankProfileSelect } from '../components/knowledge/RerankProfileSelect';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -208,6 +209,13 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
     void queryClient.invalidateQueries({ queryKey: ['knowledge-bases'] });
   };
 
+  // P10.3: the graph explorer hands a topic name to the playground — the
+  // question a node click provokes is "what does this base actually say about
+  // Acme", and the playground is the only thing on the page that answers it.
+  // Stamped rather than a bare string so asking twice about one topic refills
+  // the box both times.
+  const [graphQuery, setGraphQuery] = useState<{ text: string; at: number } | undefined>();
+
   const reingest = useMutation({
     mutationFn: (docId: string) => reingestDocument(kb.id, docId),
     onSuccess: invalidate,
@@ -297,6 +305,22 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
         </div>
       </div>
 
+      {/* P10.3: only when the base has a graph, and full width — a force
+          layout squeezed into a half-width column is a hairball, and this is
+          the one thing on the page worth looking at large. */}
+      {kb.graph_enabled && (
+        <section className="mt-6 rounded border border-hairline-2 bg-canvas p-4">
+          <h2 className="text-[13px] font-semibold text-ink">Graph</h2>
+          <p className="mt-0.5 mb-3 text-xs text-ink-3">
+            What this knowledge base has worked out its documents are about.
+          </p>
+          <KnowledgeGraph
+            kb={kb}
+            onAsk={(query) => setGraphQuery({ text: query, at: Date.now() })}
+          />
+        </section>
+      )}
+
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <div>
           <RetrievalSettings kb={kb} onSaved={invalidate} />
@@ -317,7 +341,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
         </div>
 
         <div>
-          <SearchPlayground kb={kb} />
+          <SearchPlayground kb={kb} prefill={graphQuery} />
 
           {fedByWorkflow && <IndexingRunsPanel runs={runs} loading={indexingRuns.isLoading} />}
 

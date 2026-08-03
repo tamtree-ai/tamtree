@@ -517,4 +517,18 @@ describe('SearchPlayground', () => {
       expect.objectContaining({ graph_expand: false }),
     );
   });
+
+  it('takes a question handed over from the graph explorer', async () => {
+    // Seeds the box rather than controlling it: the question stays the user's
+    // to edit once it arrives.
+    const { rerender } = renderPlayground();
+    expect((screen.getByLabelText('Question') as HTMLInputElement).value).toBe('');
+
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <SearchPlayground kb={kb()} prefill={{ text: 'Acme', at: 1 }} />
+      </QueryClientProvider>,
+    );
+    expect((screen.getByLabelText('Question') as HTMLInputElement).value).toBe('Acme');
+  });
 });

@@ -15,7 +15,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -862,6 +862,225 @@ async def list_indexing_runs(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> In
             )
             for row in rows
         ]
+    )
+
+
+# -- the knowledge graph (P10.3) -----------------------------------------------
+
+
+#: How many entities the explorer draws. A force layout stops being readable
+#: long before a browser stops coping, and the answer to "my graph has 4,000
+#: topics" is a search box rather than 4,000 circles — which is why the cap is
+#: stated in the UI rather than silently applied.
+_GRAPH_LIMIT_DEFAULT = 300
+_GRAPH_LIMIT_MAX = 1000
+
+#: How many passages the side panel lists for one entity. A hub entity is
+#: mentioned everywhere, and a panel is for recognising what a topic is about —
+#: the playground is where someone goes to read the corpus.
+_GRAPH_ENTITY_CHUNKS = 20
+
+
+class GraphEntityOut(BaseModel):
+    id: str
+    name: str
+    type: str
+    description: str
+    #: How many of this KB's chunks mention it. Node size in the explorer, and
+    #: the ranking the cap cuts on — the most connected topics are the ones
+    #: someone opening a graph is looking for.
+    chunk_count: int
+
+
+class GraphRelationOut(BaseModel):
+    source: str
+    target: str
+    label: str
+
+
+class KbGraphOut(BaseModel):
+    entities: list[GraphEntityOut]
+    relations: list[GraphRelationOut]
+    #: Every entity this KB has, before the cap. The UI says "showing the 300
+    #: most connected of 4,120" rather than presenting a slice as the whole,
+    #: which is the difference between a summary and a wrong answer.
+    total_entities: int
+
+
+class GraphEntityChunkOut(BaseModel):
+    """One chunk that mentions an entity, for the side panel."""
+
+    chunk_id: str
+    document_id: str
+    document_title: str
+    text: str
+
+
+class GraphEntityDetailOut(BaseModel):
+    entity: GraphEntityOut
+    #: Everything this entity relates to, in either direction, by name — the
+    #: panel lists them to read, not to traverse, so an id would be noise.
+    related: list[str]
+    chunks: list[GraphEntityChunkOut]
+
+
+@knowledge_router.get("/{kb_id}/graph")
+async def get_kb_graph(
+    kb_id: str,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    limit: int = Query(default=_GRAPH_LIMIT_DEFAULT, ge=1, le=_GRAPH_LIMIT_MAX),
+) -> KbGraphOut:
+    """The top-N entities by degree, and the relations among *them* (D-K13).
+
+    **Among them, not all of theirs.** An edge whose other end the cap removed
+    would draw as a line to nowhere, so the relation query is scoped to the
+    entity set that survived. The cost is that a cut graph looks slightly
+    sparser than it is, which is honest; the alternative looks broken.
+
+    Two queries rather than one: the entity set has to be decided before the
+    relations can be filtered by it, and expressing that as a CTE would still be
+    two scans while being harder to read. Both are `kb_id`-scoped on top of RLS,
+    for the reason every knowledge query is (BC3).
+
+    **Viewer** in the authz matrix, matching the documents list and the search
+    endpoint: reading what a knowledge base knows is not an editing act. New
+    routes are default-deny there, so the row goes in with the route.
+    """
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _kb_exists(conn, kb_id)
+        entities = (
+            await conn.execute(
+                text(
+                    "SELECT e.id, e.name, e.type, e.description,"
+                    "       count(ce.chunk_id) AS chunk_count"
+                    " FROM kb_entities e"
+                    " LEFT JOIN kb_chunk_entities ce ON ce.entity_id = e.id"
+                    " WHERE e.kb_id = :kb"
+                    " GROUP BY e.id, e.name, e.type, e.description"
+                    # Name as the tiebreak so one graph draws the same way
+                    # twice — an explorer that reshuffles on refresh looks like
+                    # the data changed underneath it.
+                    " ORDER BY count(ce.chunk_id) DESC, e.name ASC"
+                    " LIMIT :limit"
+                ),
+                {"kb": kb_id, "limit": limit},
+            )
+        ).all()
+        total = (
+            await conn.execute(
+                text("SELECT count(*) FROM kb_entities WHERE kb_id = :kb"), {"kb": kb_id}
+            )
+        ).scalar_one()
+        ids = [str(row.id) for row in entities]
+        relations = (
+            (
+                await conn.execute(
+                    text(
+                        "SELECT source_entity_id, target_entity_id, label FROM kb_relations"
+                        " WHERE kb_id = :kb AND source_entity_id = ANY(:ids)"
+                        "   AND target_entity_id = ANY(:ids)"
+                        " ORDER BY label"
+                    ),
+                    {"kb": kb_id, "ids": ids},
+                )
+            ).all()
+            if ids
+            else []
+        )
+    return KbGraphOut(
+        entities=[_graph_entity_out(row) for row in entities],
+        relations=[
+            GraphRelationOut(
+                source=str(row.source_entity_id),
+                target=str(row.target_entity_id),
+                label=str(row.label),
+            )
+            for row in relations
+        ],
+        total_entities=int(total),
+    )
+
+
+@knowledge_router.get("/{kb_id}/graph/entities/{entity_id}")
+async def get_kb_graph_entity(
+    kb_id: str, entity_id: str, ctx: WorkspaceDep, deps: DepsDep
+) -> GraphEntityDetailOut:
+    """One entity: what it relates to, and the passages that mention it.
+
+    Separate from the graph endpoint rather than nested inside it, because the
+    graph is drawn once and this is asked only when someone clicks a node —
+    folding the chunk text of 300 entities into the first request would send
+    megabytes in order to draw circles.
+    """
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _kb_exists(conn, kb_id)
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT e.id, e.name, e.type, e.description,"
+                    "       count(ce.chunk_id) AS chunk_count"
+                    " FROM kb_entities e"
+                    " LEFT JOIN kb_chunk_entities ce ON ce.entity_id = e.id"
+                    " WHERE e.kb_id = :kb AND e.id = :id"
+                    " GROUP BY e.id, e.name, e.type, e.description"
+                ),
+                {"kb": kb_id, "id": entity_id},
+            )
+        ).first()
+        if row is None:
+            raise ApiError(404, "not_found", f"entity {entity_id} not found")
+        related = (
+            await conn.execute(
+                text(
+                    "SELECT DISTINCT e.name FROM kb_relations r"
+                    " JOIN kb_entities e ON e.id = CASE WHEN r.source_entity_id = :id"
+                    "   THEN r.target_entity_id ELSE r.source_entity_id END"
+                    " WHERE r.kb_id = :kb"
+                    "   AND (r.source_entity_id = :id OR r.target_entity_id = :id)"
+                    " ORDER BY e.name"
+                    f" LIMIT {_GRAPH_LIMIT_DEFAULT}"
+                ),
+                {"kb": kb_id, "id": entity_id},
+            )
+        ).all()
+        chunks = (
+            await conn.execute(
+                text(
+                    "SELECT c.id, c.document_id, c.text,"
+                    "       coalesce(nullif(d.title, ''), d.uri) AS document_title"
+                    " FROM kb_chunk_entities ce"
+                    " JOIN kb_chunks c ON c.id = ce.chunk_id"
+                    " JOIN kb_documents d ON d.id = c.document_id"
+                    " WHERE ce.kb_id = :kb AND ce.entity_id = :id"
+                    " ORDER BY d.uri, c.ord"
+                    f" LIMIT {_GRAPH_ENTITY_CHUNKS}"
+                ),
+                {"kb": kb_id, "id": entity_id},
+            )
+        ).all()
+    return GraphEntityDetailOut(
+        entity=_graph_entity_out(row),
+        related=[str(item.name) for item in related],
+        chunks=[
+            GraphEntityChunkOut(
+                chunk_id=str(item.id),
+                document_id=str(item.document_id),
+                document_title=str(item.document_title or ""),
+                text=str(item.text),
+            )
+            for item in chunks
+        ],
+    )
+
+
+def _graph_entity_out(row: Any) -> GraphEntityOut:
+    return GraphEntityOut(
+        id=str(row.id),
+        name=str(row.name),
+        type=str(row.type),
+        description=str(row.description or ""),
+        chunk_count=int(row.chunk_count),
     )
 
 

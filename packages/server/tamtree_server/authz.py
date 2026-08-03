@@ -284,6 +284,8 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # and it is the answer to "why is this document here", which the people
     # asking are as often readers as editors.
     ("GET", "/api/knowledge-bases/{kb_id}/indexing-runs"): _VIEWER,
+    ("GET", "/api/knowledge-bases/{kb_id}/graph"): _VIEWER,
+    ("GET", "/api/knowledge-bases/{kb_id}/graph/entities/{entity_id}"): _VIEWER,
     ("POST", "/api/knowledge-bases/{kb_id}/documents"): _EDITOR,
     ("DELETE", "/api/knowledge-bases/{kb_id}/documents/{document_id}"): _EDITOR,
     ("PATCH", "/api/knowledge-bases/{kb_id}/documents/{document_id}"): _EDITOR,

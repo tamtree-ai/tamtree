@@ -1049,4 +1049,19 @@ describe('fed by workflow (P9.3)', () => {
       graph_profile: '',
     });
   });
+
+  it('shows the graph section only when the knowledge base has one', async () => {
+    // Full width and above the settings, because a force layout squeezed into a
+    // half-width column is a hairball — and absent entirely for the KBs that
+    // never turned it on, which is most of them.
+    stubApi([kb({})], []);
+    const plain = mount();
+    await screen.findByText('Retrieval settings');
+    expect(screen.queryByText('Graph')).toBeNull();
+    plain.unmount();
+
+    stubApi([kb({ graph_enabled: true })], []);
+    mount();
+    expect(await screen.findByText('Graph')).toBeInTheDocument();
+  });
 });

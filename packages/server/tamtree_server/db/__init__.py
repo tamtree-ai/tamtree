@@ -12,6 +12,7 @@ from tamtree_server.db.preflight import (
     SchemaDriftError,
     check_schema_revision,
     head_revision,
+    packaged_heads,
 )
 
 __all__ = [
@@ -23,6 +24,7 @@ __all__ = [
     "create_session_factory",
     "ensure_default_workspace",
     "head_revision",
+    "packaged_heads",
     "require_non_superuser",
     "workspace_session",
 ]

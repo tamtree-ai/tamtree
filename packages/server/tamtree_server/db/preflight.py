@@ -31,7 +31,13 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-__all__ = ["SKIP_ENV_VAR", "SchemaDriftError", "check_schema_revision", "head_revision"]
+__all__ = [
+    "SKIP_ENV_VAR",
+    "SchemaDriftError",
+    "check_schema_revision",
+    "head_revision",
+    "packaged_heads",
+]
 
 logger = logging.getLogger("tamtree.db")
 
@@ -46,6 +52,25 @@ class SchemaDriftError(RuntimeError):
     """The database is not at the revision this code was built against."""
 
 
+def packaged_heads(migrations_dir: Path | None = None) -> tuple[str, ...] | None:
+    """Every head of the packaged migration chain, or None if the scripts cannot
+    be read at all — a syntax error, a missing directory, duplicate revision ids.
+
+    The two failures are worth telling apart, which is why this exists next to
+    `head_revision`: "read fine, two heads" is an unmerged migration branch a
+    developer can fix in one line, while None is "cannot conclude anything".
+    The preflight treats both as reasons to stand down; `tamtree db upgrade`
+    treats the first as an error worth naming (T3).
+    """
+    config = Config()
+    config.set_main_option("script_location", str(migrations_dir or _MIGRATIONS_DIR))
+    try:
+        return tuple(ScriptDirectory.from_config(config).get_heads())
+    except Exception:
+        logger.warning("could not read the packaged migration scripts", exc_info=True)
+        return None
+
+
 def head_revision(migrations_dir: Path | None = None) -> str | None:
     """The head revision packaged with this code, or None if it cannot be read.
 
@@ -53,12 +78,8 @@ def head_revision(migrations_dir: Path | None = None) -> str | None:
     refusing to boot — a preflight that fails closed on its own bug is worse
     than the drift it guards against.
     """
-    config = Config()
-    config.set_main_option("script_location", str(migrations_dir or _MIGRATIONS_DIR))
-    try:
-        heads = ScriptDirectory.from_config(config).get_heads()
-    except Exception:
-        logger.warning("could not read the packaged migration head", exc_info=True)
+    heads = packaged_heads(migrations_dir)
+    if heads is None:
         return None
     if len(heads) != 1:
         # Multiple heads means an unmerged migration branch; that is a repo

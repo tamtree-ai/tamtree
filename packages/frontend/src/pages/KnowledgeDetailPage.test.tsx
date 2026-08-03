@@ -1,7 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState, type ReactNode } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { ToastProvider } from '../components/ui/toast';
+import { PageHeaderContext } from '../layouts/AppShell';
 
 import acmeTickets from '../components/__fixtures__/acme-tickets.extension.json';
 import type { DocumentPreview, KbDocument, KnowledgeBase } from '../lib/knowledge';
@@ -130,16 +134,43 @@ function stubApi(
   return fetchMock;
 }
 
+// P11.2: the page hands its title and back link to the shell via
+// `usePageHeader`, so a bare mount renders neither — mirror just enough of
+// `AppShell`'s header, as AgentsPage.test.tsx does.
+function HeaderHarness({ children }: { children: ReactNode }) {
+  const [header, setHeader] = useState<{ title: string } | null>(null);
+  return (
+    <PageHeaderContext.Provider value={setHeader}>
+      <header>{header && <h1>{header.title}</h1>}</header>
+      {children}
+    </PageHeaderContext.Provider>
+  );
+}
+
+/** Radix DropdownMenu opens on pointerdown, not click. */
+function openMenu(trigger: HTMLElement) {
+  fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
+}
+
+/** The documents section holds the add-document form behind a hero action. */
+async function openAddDocument() {
+  fireEvent.click(await screen.findByRole('button', { name: /Add documents/ }));
+}
+
 function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[`/knowledge/${KB_ID}`]}>
-        <Routes>
-          <Route path="/knowledge/:id" element={<KnowledgeDetailPage />} />
-          <Route path="/knowledge" element={<div>Knowledge list</div>} />
-        </Routes>
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={[`/knowledge/${KB_ID}`]}>
+          <HeaderHarness>
+            <Routes>
+              <Route path="/knowledge/:id" element={<KnowledgeDetailPage />} />
+              <Route path="/knowledge" element={<div>Knowledge list</div>} />
+            </Routes>
+          </HeaderHarness>
+        </MemoryRouter>
+      </ToastProvider>
     </QueryClientProvider>,
   );
 }
@@ -190,6 +221,7 @@ describe('KnowledgeDetailPage', () => {
   it('adds a url document through the form', async () => {
     const fetchMock = stubApi([kb({ document_count: 0, chunk_count: 0 })], []);
     mount();
+    await openAddDocument();
     fireEvent.change(await screen.findByLabelText('Add from a link'), {
       target: { value: 'https://example.com/new.md' },
     });
@@ -214,7 +246,7 @@ describe('KnowledgeDetailPage', () => {
       target: { value: '9' },
     });
     fireEvent.change(screen.getByLabelText('Relevance floor'), { target: { value: '0.3' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save retrieval settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     const patch = await vi.waitFor(() => {
       const call = fetchMock.mock.calls.find(
@@ -225,22 +257,13 @@ describe('KnowledgeDetailPage', () => {
       return call;
     });
     const body = JSON.parse(String((patch[1] as RequestInit).body));
-    expect(body).toEqual({
-      retriever_mode: 'hybrid',
-      retriever_top_k: 9,
-      retriever_min_score: 0.3,
-      // Untouched by this edit, and sent as what the KB already is: `null`
-      // means unweighted, which is *not* the same claim as parking the slider
-      // at 0.5, so an unrelated save must not quietly make that choice (BC1).
-      retriever_hybrid_alpha: null,
-      retriever_neighbor_radius: 0,
-      rerank_profile: '',
-      rerank_top_n: null,
-      distance_metric: 'cosine',
-      // P4.2: filters are editable here now, and an untouched card sends the
-      // KB's own, so saving an unrelated setting cannot drop them.
-      retriever_filters: {},
-    });
+    // P11.2: only what actually changed. Sending the whole draft would work,
+    // but it would also mean saving a sync cadence re-sends `embed_profile` —
+    // and the endpoint clears the drift-guard provenance whenever that field
+    // arrives with a different value. In particular `retriever_hybrid_alpha`
+    // stays absent: `null` means unweighted, which is *not* the same claim as
+    // parking the slider at 0.5, and an unrelated save must not make it (BC1).
+    expect(body).toEqual({ retriever_top_k: 9, retriever_min_score: 0.3 });
   });
 
   it('sends a balance the user actually moved', async () => {
@@ -251,7 +274,7 @@ describe('KnowledgeDetailPage', () => {
     // ArrowRight is the one interaction jsdom can carry out faithfully, having
     // no layout for a drag to happen in.
     fireEvent.keyDown(slider, { key: 'ArrowRight' });
-    fireEvent.click(screen.getByRole('button', { name: 'Save retrieval settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     const patch = await vi.waitFor(() => {
       const call = fetchMock.mock.calls.find(
@@ -284,7 +307,7 @@ describe('KnowledgeDetailPage', () => {
   it('offers the split strategies in plain language (P3.1)', async () => {
     stubApi([kb({})], []);
     mount();
-    expect(await screen.findByLabelText('Splitting')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Split by')).toBeInTheDocument();
     expect(screen.getByText('Automatic (recommended)')).toBeInTheDocument();
     // The hint explains what the choice does, since "auto" alone says nothing
     // about what it will do to a document.
@@ -293,15 +316,15 @@ describe('KnowledgeDetailPage', () => {
     ).toBeInTheDocument();
   });
 
-  it('warns that splitting changes only apply on re-ingest', async () => {
+  it('says when splitting changes take effect, as a standing fact', async () => {
+    // P11.2: this used to appear only once something was dirty. The benchmark
+    // asks every section to state when it applies, permanently — "these are the
+    // settings that wait for a re-ingest" is what tells someone which knob to
+    // reach for, and it is exactly as true before the edit as after it.
     stubApi([kb({ chunk_target_tokens: 800 })], []);
     mount();
-    const target = await screen.findByLabelText('Words per piece');
-    // Nothing is said until something actually changed — a standing warning on
-    // an untouched card is noise the reader learns to skip.
-    expect(screen.queryByText(/next time documents are re-ingested/)).toBeNull();
-    fireEvent.change(target, { target: { value: '400' } });
-    expect(screen.getByText(/next time documents are re-ingested/)).toBeInTheDocument();
+    await screen.findByLabelText('Words per piece');
+    expect(screen.getByText(/Applies the next time each document is re-read/)).toBeTruthy();
   });
 
   it('saves the split settings together', async () => {
@@ -310,7 +333,7 @@ describe('KnowledgeDetailPage', () => {
     fireEvent.change(await screen.findByLabelText('Words per piece'), {
       target: { value: '400' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Save splitting settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     const patch = await vi.waitFor(() => {
       const call = fetchMock.mock.calls.find(
@@ -320,11 +343,8 @@ describe('KnowledgeDetailPage', () => {
       return call;
     });
     const body = JSON.parse(String((patch[1] as RequestInit).body)) as Record<string, unknown>;
-    expect(body).toMatchObject({
-      chunk_strategy: 'auto',
-      chunk_target_tokens: 400,
-      chunk_overlap_pct: 15,
-    });
+    // P11.2: only what changed. The strategy and the overlap were untouched.
+    expect(body).toEqual({ chunk_target_tokens: 400 });
     // Retrieval settings are a separate card and a separate save — this PATCH
     // must not quietly restate them.
     expect(body.retriever_mode).toBeUndefined();
@@ -333,7 +353,7 @@ describe('KnowledgeDetailPage', () => {
   it('hides the size controls for the one strategy that does not size (P3.1)', async () => {
     stubApi([kb({ chunk_strategy: 'whole' })], []);
     mount();
-    expect(await screen.findByLabelText('Splitting')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Split by')).toBeInTheDocument();
     expect(screen.queryByLabelText('Words per piece')).toBeNull();
   });
 
@@ -342,8 +362,12 @@ describe('KnowledgeDetailPage', () => {
     mount();
     // Same card as mode and top-k: it changes what the next search returns,
     // unlike the splitting settings, which wait for a re-ingest.
+    // P11.2: the bar only appears once something is dirty, so the setting has
+    // to actually move — which is the behaviour worth pinning anyway.
     expect(await screen.findByLabelText('Include surrounding text')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Save retrieval settings' }));
+    fireEvent.click(screen.getByLabelText('Include surrounding text'));
+    fireEvent.click(await screen.findByText('One piece either side'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     const patch = await vi.waitFor(() => {
       const call = fetchMock.mock.calls.find(
@@ -353,7 +377,7 @@ describe('KnowledgeDetailPage', () => {
       return call;
     });
     const body = JSON.parse(String((patch[1] as RequestInit).body)) as Record<string, unknown>;
-    expect(body.retriever_neighbor_radius).toBe(0);
+    expect(body.retriever_neighbor_radius).toBe(1);
   });
 
   it('shows a document by title with its uri underneath (P3.3)', async () => {
@@ -401,6 +425,7 @@ describe('KnowledgeDetailPage', () => {
   it('does not save when the tags did not actually change', async () => {
     const fetchMock = stubApi([kb({})], [doc({ tags: ['hr'] })]);
     mount();
+    await openAddDocument();
     const tags = await screen.findByLabelText('Tags');
     // Whitespace and a trailing comma normalise to the same list, so this is
     // not an edit and must not cost a request.
@@ -414,6 +439,7 @@ describe('KnowledgeDetailPage', () => {
   // -- P4.1: the structured field picker ---------------------------------------
 
   const nameAsCsv = async () => {
+    await openAddDocument();
     fireEvent.change(await screen.findByLabelText('…or paste text'), {
       target: { value: 'sku,name\nA1,Kettle\n' },
     });
@@ -425,6 +451,7 @@ describe('KnowledgeDetailPage', () => {
   it('offers the field picker only for a file that looks like records', async () => {
     stubApi([kb({})], []);
     mount();
+    await openAddDocument();
     fireEvent.change(await screen.findByLabelText('…or paste text'), {
       target: { value: 'just prose' },
     });
@@ -509,7 +536,7 @@ describe('KnowledgeDetailPage', () => {
     const value = await screen.findByLabelText('Value');
     expect((value as HTMLInputElement).value).toBe('LK');
     fireEvent.change(value, { target: { value: 'AU' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save retrieval settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     const patch = await vi.waitFor(() => {
       const call = fetchMock.mock.calls.find(
@@ -529,7 +556,7 @@ describe('KnowledgeDetailPage', () => {
     const topN = await screen.findByLabelText('Results to keep after re-ranking');
     expect((topN as HTMLInputElement).value).toBe('3');
     fireEvent.change(topN, { target: { value: '4' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save retrieval settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     const patch = await vi.waitFor(() => {
       const call = fetchMock.mock.calls.find(
@@ -540,8 +567,8 @@ describe('KnowledgeDetailPage', () => {
       return call;
     });
     const body = JSON.parse(String((patch[1] as RequestInit).body)) as Record<string, unknown>;
-    expect(body.rerank_profile).toBe('reranker');
-    expect(body.rerank_top_n).toBe(4);
+    // P11.2 sends only what changed; the profile was untouched.
+    expect(body).toEqual({ rerank_top_n: 4 });
   });
 
   it('hides the re-ranking size box when re-ranking is off', async () => {
@@ -564,21 +591,24 @@ describe('KnowledgeDetailPage', () => {
   it('shows “Never synced” until the sweep has run, then how long ago', async () => {
     stubApi([kb({ sync_frequency: 'daily' })], []);
     mount();
-    expect(await screen.findByText('Never synced')).toBeTruthy();
+    // Twice over since P11.2: once as a hero fact, once inside the Sync
+    // section — the same truth, in the two places someone looks for it.
+    expect((await screen.findAllByText('Never synced')).length).toBeGreaterThan(0);
   });
 
   it('saves a chosen sync cadence', async () => {
     const fetchMock = stubApi([kb({})], []);
     mount();
 
-    // The card starts on the KB's own value, so Save is inert until it moves —
-    // otherwise the button would offer to write back what is already stored.
-    const save = await screen.findByLabelText('Save sync settings');
-    expect((save as HTMLButtonElement).disabled).toBe(true);
+    // P11.2: the save bar does not exist until something is dirty — stronger
+    // than the disabled button it replaced, and the same intent: the page never
+    // offers to write back what is already stored.
+    await screen.findByLabelText('Check for changes');
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
 
-    fireEvent.click(await screen.findByLabelText('Check for changes'));
+    fireEvent.click(screen.getByLabelText('Check for changes'));
     fireEvent.click(await screen.findByText('Every 6 hours'));
-    fireEvent.click(screen.getByLabelText('Save sync settings'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     const patch = await vi.waitFor(() => {
       const call = fetchMock.mock.calls.find(
@@ -597,6 +627,7 @@ describe('KnowledgeDetailPage', () => {
   it('adds a whole site as a crawl, with its bounds and selectors', async () => {
     const fetchMock = stubApi([kb({ document_count: 0, chunk_count: 0 })], []);
     mount();
+    await openAddDocument();
     fireEvent.change(await screen.findByLabelText('Add from a link'), {
       target: { value: 'https://docs.test/' },
     });
@@ -633,6 +664,7 @@ describe('KnowledgeDetailPage', () => {
     // "an empty selector" must not be two different documents.
     const fetchMock = stubApi([kb({ document_count: 0, chunk_count: 0 })], []);
     mount();
+    await openAddDocument();
     fireEvent.change(await screen.findByLabelText('Add from a link'), {
       target: { value: 'https://docs.test/page' },
     });
@@ -655,6 +687,7 @@ describe('KnowledgeDetailPage', () => {
   it('offers the crawl options only once there is a link to apply them to', async () => {
     stubApi([kb({ document_count: 0, chunk_count: 0 })], []);
     mount();
+    await openAddDocument();
     await screen.findByLabelText('Add from a link');
     expect(screen.queryByLabelText('Index the whole site')).toBeNull();
   });
@@ -729,7 +762,7 @@ describe('KnowledgeDetailPage', () => {
       [doc({ id: 'a', status: 'ingesting' }), doc({ id: 'b', status: 'ready' })],
     );
     mount();
-    expect(await screen.findByText('1 of 2 documents processing')).toBeTruthy();
+    expect(await screen.findByText(/1 of 2 documents processing/)).toBeTruthy();
   });
 
   it('opens the full failure text on demand rather than truncating it', async () => {
@@ -794,8 +827,14 @@ describe('KnowledgeDetailPage', () => {
       if (found.length < 2) throw new Error('rows not rendered yet');
       return Array.from(found);
     });
-    expect(rows[1].textContent).toContain('Re-ingest');
-    expect(rows[1].textContent).toContain('Remove');
+    // P11.2: row actions moved into an overflow menu, so what the row carries
+    // is the trigger. The child gets its own — which is the property this test
+    // exists for: a page that failed must be retryable on its own.
+    const trigger = rows[1].querySelector<HTMLElement>('button[aria-label^="Actions for"]');
+    expect(trigger).toBeTruthy();
+    openMenu(trigger!);
+    expect(await screen.findByRole('menuitem', { name: 'Re-ingest' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Remove' })).toBeTruthy();
   });
 
   it('does not offer a server folder where the source is not registered', async () => {
@@ -804,6 +843,7 @@ describe('KnowledgeDetailPage', () => {
     // disable — an option that 422s would be worse than one that is absent.
     stubApi([kb({})], []);
     mount();
+    await openAddDocument();
     await screen.findByLabelText('Add from a link');
     expect(screen.queryByLabelText('…or a folder on this server')).toBeNull();
   });
@@ -815,6 +855,7 @@ describe('KnowledgeDetailPage', () => {
       'local_volume',
     ]);
     mount();
+    await openAddDocument();
 
     const field = await screen.findByLabelText('…or a folder on this server');
     fireEvent.change(field, { target: { value: '/srv/knowledge/handbook' } });
@@ -848,7 +889,7 @@ describe('KnowledgeDetailPage', () => {
     mount();
 
     fireEvent.click(await screen.findByLabelText('Redact sensitive data'));
-    fireEvent.click(screen.getByLabelText('Save preparation settings'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     const patch = await vi.waitFor(() => {
       const call = fetchMock.mock.calls.find(
@@ -888,6 +929,7 @@ describe('KnowledgeDetailPage', () => {
 
     // Radix opens on keyboard as well as pointer, and keyboard is the one that
     // works in jsdom without a pointer-capture shim.
+    await openAddDocument();
     fireEvent.keyDown(await screen.findByRole('combobox', { name: 'Add from a service' }), {
       key: 'ArrowDown',
     });
@@ -920,6 +962,7 @@ describe('KnowledgeDetailPage', () => {
     // preview outright — offering it would be a dead end with a 422 at the end.
     stubApi([kb({})], [], PREVIEW, ['local_volume']);
     mount();
+    await openAddDocument();
     fireEvent.change(await screen.findByLabelText('…or a folder on this server'), {
       target: { value: '/srv/knowledge/records.csv' },
     });
@@ -1035,7 +1078,59 @@ describe('fed by workflow (P9.3)', () => {
     const fetchMock = stubApi([kb({})], []);
     mount();
     fireEvent.click(await screen.findByLabelText('Build a knowledge graph'));
-    fireEvent.click(screen.getByLabelText('Save graph settings'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    const patch = await vi.waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([, init]) => (init as RequestInit)?.method === 'PATCH',
+      );
+      if (!call) throw new Error('no PATCH yet');
+      return call;
+    });
+    // Only what changed: the profile was already empty.
+    expect(JSON.parse(String((patch[1] as RequestInit).body))).toEqual({ graph_enabled: true });
+  });
+
+  it('shows the graph section only when the knowledge base has one', async () => {
+    // Full width and above the settings, because a force layout squeezed into a
+    // half-width column is a hairball — and absent entirely for the KBs that
+    // never turned it on, which is most of them.
+    stubApi([kb({})], []);
+    const plain = mount();
+    await screen.findByText('Retrieval');
+    expect(screen.queryByText('Graph')).toBeNull();
+    plain.unmount();
+
+    stubApi([kb({ graph_enabled: true })], []);
+    mount();
+    expect(await screen.findByText('Graph')).toBeInTheDocument();
+  });
+  // -- P11.2: one save bar for every setting ----------------------------------
+
+  it('names which sections have unsaved changes, not how many', async () => {
+    // "Retrieval and Splitting have unsaved changes" tells you where to look;
+    // "2 unsaved changes" does not.
+    stubApi([kb({})], []);
+    mount();
+    fireEvent.change(await screen.findByLabelText('Results per search'), {
+      target: { value: '9' },
+    });
+    expect(await screen.findByText(/Unsaved changes in Retrieval\./)).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Words per piece'), { target: { value: '400' } });
+    expect(await screen.findByText(/Unsaved changes in Retrieval, Splitting\./)).toBeTruthy();
+  });
+
+  it('saves every dirty section in one request', async () => {
+    // The failure this replaces: six cards with six Save buttons, where
+    // changing two things and pressing one button silently dropped the other.
+    const fetchMock = stubApi([kb({})], []);
+    mount();
+    fireEvent.change(await screen.findByLabelText('Results per search'), {
+      target: { value: '9' },
+    });
+    fireEvent.change(screen.getByLabelText('Words per piece'), { target: { value: '400' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     const patch = await vi.waitFor(() => {
       const call = fetchMock.mock.calls.find(
@@ -1045,23 +1140,79 @@ describe('fed by workflow (P9.3)', () => {
       return call;
     });
     expect(JSON.parse(String((patch[1] as RequestInit).body))).toEqual({
-      graph_enabled: true,
-      graph_profile: '',
+      retriever_top_k: 9,
+      chunk_target_tokens: 400,
     });
+    // One request, not one per section.
+    expect(
+      fetchMock.mock.calls.filter(([, init]) => (init as RequestInit)?.method === 'PATCH'),
+    ).toHaveLength(1);
   });
 
-  it('shows the graph section only when the knowledge base has one', async () => {
-    // Full width and above the settings, because a force layout squeezed into a
-    // half-width column is a hairball — and absent entirely for the KBs that
-    // never turned it on, which is most of them.
-    stubApi([kb({})], []);
-    const plain = mount();
-    await screen.findByText('Retrieval settings');
-    expect(screen.queryByText('Graph')).toBeNull();
-    plain.unmount();
-
-    stubApi([kb({ graph_enabled: true })], []);
+  it('discards every edit at once, back to what is stored', async () => {
+    stubApi([kb({ retriever_top_k: 5 })], []);
     mount();
-    expect(await screen.findByText('Graph')).toBeInTheDocument();
+    const k = await screen.findByLabelText('Results per search');
+    fireEvent.change(k, { target: { value: '9' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+
+    await waitFor(() =>
+      expect((screen.getByLabelText('Results per search') as HTMLInputElement).value).toBe('5'),
+    );
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+
+  it('refuses to save a value the endpoint would reject', async () => {
+    // One answer for the whole page, because there is one Save.
+    stubApi([kb({})], []);
+    mount();
+    fireEvent.change(await screen.findByLabelText('Results per search'), {
+      target: { value: '900' },
+    });
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+
+  it('puts the destructive actions behind a menu and a confirm', async () => {
+    // P11.2 kills `window.confirm`: it cannot be styled, cannot be tested
+    // honestly, and reads as a browser error rather than a decision.
+    const fetchMock = stubApi([kb({})], []);
+    mount();
+    openMenu(await screen.findByRole('button', { name: /More actions for Handbook/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+
+    expect(await screen.findByText(/Delete “Handbook”\?/)).toBeTruthy();
+    expect(
+      fetchMock.mock.calls.some(([, init]) => (init as RequestInit)?.method === 'DELETE'),
+    ).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([, init]) => (init as RequestInit)?.method === 'DELETE'),
+      ).toBe(true),
+    );
+  });
+
+  it('leads with the documents rather than the settings', async () => {
+    // Content first: the documents used to sit below the playground in a
+    // half-width column, under three settings cards and an add form.
+    stubApi([kb({})], [doc({})]);
+    mount();
+    // `findAllByRole('heading')` resolves on the shell's own `<h1>`, which is
+    // there from the first render — wait for the page's own content instead.
+    await screen.findByText('Retrieval');
+    const headings = screen.getAllByRole('heading').map((h) => h.textContent ?? '');
+    const at = (text: string) => headings.findIndex((h) => h.includes(text));
+    expect(at('Documents')).toBeGreaterThanOrEqual(0);
+    expect(at('Documents')).toBeLessThan(at('Retrieval'));
+  });
+
+  it('keeps preparation out of the way, but on the page', async () => {
+    // Advanced last and collapsed — plumbing must not compete with the settings
+    // people actually reach for, and must not be hidden on another page.
+    stubApi([kb({})], []);
+    mount();
+    expect(await screen.findByText('Advanced settings')).toBeTruthy();
+    expect(screen.getByText('Prepare content')).toBeTruthy();
   });
 });

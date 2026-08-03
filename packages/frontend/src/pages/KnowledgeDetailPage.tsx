@@ -7,7 +7,21 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import {
+  BookOpen,
+  Boxes,
+  Database,
+  FileText,
+  MoreHorizontal,
+  Plus,
+  RefreshCw,
+  Scissors,
+  Search,
+  Share2,
+  Sparkles,
+  Wand2,
+} from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
 import { SearchPlayground } from '../components/SearchPlayground';
@@ -20,6 +34,19 @@ import { GraphProfileSelect } from '../components/knowledge/GraphProfileSelect';
 import { KnowledgeGraph } from '../components/knowledge/KnowledgeGraph';
 import { RerankProfileSelect } from '../components/knowledge/RerankProfileSelect';
 import { Button } from '../components/ui/button';
+import { ConfirmDialog } from '../components/ui/confirm-dialog';
+import { Disclosure } from '../components/ui/disclosure';
+import { EmptyState } from '../components/ui/empty-state';
+import { IdentityTile } from '../components/ui/identity-tile';
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../components/ui/menu';
+import { MetaBar } from '../components/ui/meta-bar';
+import { PageHeader } from '../components/ui/page-header';
+import { RailEmpty, RailStat, RailWidget } from '../components/ui/rail-widget';
+import { Section } from '../components/ui/section';
+import { Skeleton } from '../components/ui/skeleton';
+import { StickyActionBar } from '../components/ui/sticky-action-bar';
+import { useToast } from '../components/ui/toast';
+import { usePageHeader, useLeaveGuard } from '../layouts/AppShell';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import {
@@ -77,6 +104,7 @@ import {
   type DocumentPreview,
   type KbDocument,
   type KnowledgeBase,
+  type KnowledgeBaseUpdate,
   type PrepConfig,
   type PreviewField,
   type RetrieverMode,
@@ -156,35 +184,235 @@ function statusClass(status: string): string {
   return 'text-ink-3';
 }
 
-function BackLink() {
-  return (
-    <Link to="/knowledge" className="text-sm text-brand hover:underline">
-      ← Knowledge
-    </Link>
-  );
+/**
+ * P11.2 one draft for every setting on this page, and one save bar for all of
+ * them.
+ *
+ * The page used to carry six cards, each with its own `useState`, its own
+ * mutation and its own Save button — so changing a chunk size and a sync
+ * cadence was two saves, and forgetting the second one was silent. The
+ * benchmark's answer is a single dirty draft and one sticky bar, which is also
+ * the honest model: these are all fields of one record.
+ *
+ * The draft is **strings where the control is a text box** (`retriever_top_k`,
+ * `chunk_target_tokens`) rather than numbers, because a half-typed number is a
+ * real intermediate state and coercing it on every keystroke makes a field you
+ * cannot clear. Validation happens once, at the bar.
+ */
+export interface SettingsDraft {
+  retriever_mode: RetrieverMode;
+  retriever_top_k: string;
+  retriever_min_score: string;
+  retriever_hybrid_alpha: number | null;
+  retriever_neighbor_radius: number;
+  distance_metric: string;
+  retriever_filters: FilterMap;
+  rerank_profile: string;
+  rerank_top_n: string;
+  chunk_strategy: ChunkStrategy;
+  chunk_target_tokens: string;
+  chunk_overlap_pct: string;
+  embed_profile: string;
+  storage: StorageChoice;
+  sync_frequency: SyncFrequency;
+  prep: PrepConfig;
+  graph_enabled: boolean;
+  graph_profile: string;
 }
+
+export function draftFromKb(kb: KnowledgeBase): SettingsDraft {
+  return {
+    retriever_mode: kb.retriever_mode as RetrieverMode,
+    retriever_top_k: String(kb.retriever_top_k),
+    retriever_min_score: kb.retriever_min_score === null ? '' : String(kb.retriever_min_score),
+    retriever_hybrid_alpha: kb.retriever_hybrid_alpha,
+    retriever_neighbor_radius: kb.retriever_neighbor_radius,
+    distance_metric: kb.distance_metric,
+    retriever_filters: kb.retriever_filters ?? {},
+    rerank_profile: kb.rerank_profile,
+    rerank_top_n: kb.rerank_top_n === null ? '' : String(kb.rerank_top_n),
+    chunk_strategy: kb.chunk_strategy as ChunkStrategy,
+    chunk_target_tokens: String(kb.chunk_target_tokens),
+    chunk_overlap_pct: String(kb.chunk_overlap_pct),
+    embed_profile: kb.embed_profile,
+    storage: {
+      vector_store: kb.vector_store,
+      vector_store_connection_id: kb.vector_store_connection_id,
+    },
+    sync_frequency: kb.sync_frequency as SyncFrequency,
+    prep: {
+      redact: kb.prep.redact ?? false,
+      mode: kb.prep.mode ?? 'none',
+      profile: kb.prep.profile ?? '',
+      prompt: kb.prep.prompt ?? '',
+      output: kb.prep.output ?? 'replace',
+      script: kb.prep.script ?? '',
+    },
+    graph_enabled: kb.graph_enabled,
+    graph_profile: kb.graph_profile,
+  };
+}
+
+/** The sections whose fields differ from what is stored. Named rather than
+ *  counted, because "Retrieval and Splitting have unsaved changes" tells you
+ *  where to look and "2 unsaved changes" does not. */
+export function dirtySections(kb: KnowledgeBase, draft: SettingsDraft): string[] {
+  const stored = draftFromKb(kb);
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const sections: string[] = [];
+  if (
+    !same(
+      [
+        stored.retriever_mode,
+        stored.retriever_top_k,
+        stored.retriever_min_score,
+        stored.retriever_hybrid_alpha,
+        stored.retriever_neighbor_radius,
+        stored.distance_metric,
+        stored.retriever_filters,
+        stored.rerank_profile,
+        stored.rerank_top_n,
+      ],
+      [
+        draft.retriever_mode,
+        draft.retriever_top_k,
+        draft.retriever_min_score,
+        draft.retriever_hybrid_alpha,
+        draft.retriever_neighbor_radius,
+        draft.distance_metric,
+        draft.retriever_filters,
+        draft.rerank_profile,
+        draft.rerank_top_n,
+      ],
+    )
+  ) {
+    sections.push('Retrieval');
+  }
+  if (
+    !same(
+      [stored.chunk_strategy, stored.chunk_target_tokens, stored.chunk_overlap_pct],
+      [draft.chunk_strategy, draft.chunk_target_tokens, draft.chunk_overlap_pct],
+    )
+  ) {
+    sections.push('Splitting');
+  }
+  if (!same([stored.embed_profile, stored.storage], [draft.embed_profile, draft.storage])) {
+    sections.push('Storage & embedding');
+  }
+  if (stored.sync_frequency !== draft.sync_frequency) sections.push('Sync');
+  if (!same(stored.prep, draft.prep)) sections.push('Prepare content');
+  if (
+    !same([stored.graph_enabled, stored.graph_profile], [draft.graph_enabled, draft.graph_profile])
+  ) {
+    sections.push('Knowledge graph');
+  }
+  return sections;
+}
+
+/** Whether every field a control could have put out of range is in range. One
+ *  answer for the whole page, because there is one Save. */
+export function draftIsValid(draft: SettingsDraft): boolean {
+  const k = Number(draft.retriever_top_k);
+  if (!Number.isInteger(k) || k < 1 || k > 50) return false;
+  if (draft.retriever_min_score.trim() !== '' && !(Number(draft.retriever_min_score) >= 0)) {
+    return false;
+  }
+  if (draft.rerank_top_n.trim() !== '') {
+    const n = Number(draft.rerank_top_n);
+    if (!Number.isInteger(n) || n < 1 || n > 50) return false;
+  }
+  const target = Number(draft.chunk_target_tokens);
+  if (!Number.isInteger(target) || target < 64 || target > 4000) return false;
+  const overlap = Number(draft.chunk_overlap_pct);
+  if (!Number.isInteger(overlap) || overlap < 0 || overlap > 50) return false;
+  return true;
+}
+
+/**
+ * The PATCH body — **only what actually changed**.
+ *
+ * Sending the whole draft every time would work, but it would also mean a save
+ * of a sync cadence re-sends `embed_profile`, and the endpoint clears
+ * `embed_dim`/`embed_model` whenever that field arrives with a different value.
+ * Sending only dirty fields keeps an unrelated save from touching the drift
+ * guard.
+ */
+export function patchFromDraft(kb: KnowledgeBase, draft: SettingsDraft): KnowledgeBaseUpdate {
+  const stored = draftFromKb(kb);
+  const patch: KnowledgeBaseUpdate = {};
+  const changed = (key: keyof SettingsDraft) =>
+    JSON.stringify(stored[key]) !== JSON.stringify(draft[key]);
+
+  if (changed('retriever_mode')) patch.retriever_mode = draft.retriever_mode;
+  if (changed('retriever_top_k')) patch.retriever_top_k = Number(draft.retriever_top_k);
+  if (changed('retriever_min_score')) {
+    patch.retriever_min_score =
+      draft.retriever_min_score.trim() === '' ? null : Number(draft.retriever_min_score);
+  }
+  if (changed('retriever_hybrid_alpha')) patch.retriever_hybrid_alpha = draft.retriever_hybrid_alpha;
+  if (changed('retriever_neighbor_radius')) {
+    patch.retriever_neighbor_radius = draft.retriever_neighbor_radius;
+  }
+  if (changed('distance_metric')) patch.distance_metric = draft.distance_metric;
+  if (changed('retriever_filters')) patch.retriever_filters = draft.retriever_filters;
+  if (changed('rerank_profile')) patch.rerank_profile = draft.rerank_profile;
+  if (changed('rerank_top_n')) {
+    patch.rerank_top_n = draft.rerank_top_n.trim() === '' ? null : Number(draft.rerank_top_n);
+  }
+  if (changed('chunk_strategy')) patch.chunk_strategy = draft.chunk_strategy;
+  if (changed('chunk_target_tokens')) patch.chunk_target_tokens = Number(draft.chunk_target_tokens);
+  if (changed('chunk_overlap_pct')) patch.chunk_overlap_pct = Number(draft.chunk_overlap_pct);
+  if (changed('embed_profile')) patch.embed_profile = draft.embed_profile;
+  if (changed('storage')) {
+    patch.vector_store = draft.storage.vector_store;
+    patch.vector_store_connection_id = draft.storage.vector_store_connection_id;
+  }
+  if (changed('sync_frequency')) patch.sync_frequency = draft.sync_frequency;
+  if (changed('prep')) patch.prep = draft.prep;
+  if (changed('graph_enabled')) patch.graph_enabled = draft.graph_enabled;
+  if (changed('graph_profile')) patch.graph_profile = draft.graph_profile;
+  return patch;
+}
+
+/** The page frame, hoisted so the skeleton branch and the loaded branch cannot
+ *  drift apart. `pb-28` clears the sticky save bar. */
+const FRAME = 'p-8 pb-28';
+const WRAPPER = 'mx-auto flex max-w-[1280px] flex-col gap-6';
+/** `minmax(0, …)` on the editor track is mandatory: a bare length takes its
+ *  minimum from content min-width, and this page is full of `truncate` cells. */
+const GRID = 'minmax(0, 760px) minmax(320px, 1fr)';
 
 export function KnowledgeDetailPage() {
   const { id } = useParams<{ id: string }>();
   const kbs = useQuery({ queryKey: ['knowledge-bases'], queryFn: listKnowledgeBases });
   const kb = kbs.data?.items.find((entry) => entry.id === id) ?? null;
+  usePageHeader({ title: 'Knowledge Base', icon: BookOpen, back: '/knowledge' });
 
   if (kbs.isLoading) {
+    // Shaped like the real layout, so the page's proportions do not jump when
+    // content swaps in.
     return (
-      <div className="p-8">
-        <BackLink />
-        <p className="mt-6 text-sm text-ink-3">Loading…</p>
+      <div className={FRAME}>
+        <div className={WRAPPER}>
+          <Skeleton className="h-9 w-64" />
+          <div className="grid gap-6" style={{ gridTemplateColumns: GRID }}>
+            <div className="flex flex-col gap-5">
+              <Skeleton className="h-48 w-full" />
+              <Skeleton className="h-64 w-full" />
+            </div>
+            <div className="flex flex-col gap-4">
+              <Skeleton className="h-64 w-full" />
+            </div>
+          </div>
+        </div>
       </div>
     );
   }
 
   if (!kb) {
     return (
-      <div className="p-8">
-        <BackLink />
-        <p className="mt-6 text-sm text-ink-3">
-          This knowledge base doesn’t exist, or it was removed.
-        </p>
+      <div className={FRAME}>
+        <p className="text-sm text-ink-3">This knowledge base doesn’t exist, or it was removed.</p>
       </div>
     );
   }
@@ -215,6 +443,23 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
   // Stamped rather than a bare string so asking twice about one topic refills
   // the box both times.
   const [graphQuery, setGraphQuery] = useState<{ text: string; at: number } | undefined>();
+  const [adding, setAdding] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [confirmingDoc, setConfirmingDoc] = useState<KbDocument | null>(null);
+  const { toast } = useToast();
+
+  // P11.2: one draft for every setting on the page, replacing six independent
+  // cards each with its own Save. Re-seeded whenever the stored record changes
+  // — after a save, and after a poll brings back a base someone else edited —
+  // but never while there are unsaved edits to lose.
+  const [draft, setDraft] = useState<SettingsDraft>(() => draftFromKb(kb));
+  const storedSignature = JSON.stringify(draftFromKb(kb));
+  const [seededFrom, setSeededFrom] = useState(storedSignature);
+  if (storedSignature !== seededFrom && dirtySections(kb, draft).length === 0) {
+    setSeededFrom(storedSignature);
+    setDraft(draftFromKb(kb));
+  }
+  const edit = (patch: Partial<SettingsDraft>) => setDraft((prev) => ({ ...prev, ...patch }));
 
   const reingest = useMutation({
     mutationFn: (docId: string) => reingestDocument(kb.id, docId),
@@ -259,175 +504,373 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
   const runs = indexingRuns.data?.items ?? [];
   const runById = new Map(runs.map((run) => [run.run_id, run]));
 
+  const draftDirty = dirtySections(kb, draft);
+  const dirty = draftDirty.length > 0;
+  const valid = draftIsValid(draft);
+
+  const save = useMutation({
+    mutationFn: () => updateKnowledgeBase(kb.id, patchFromDraft(kb, draft)),
+    onSuccess: () => {
+      invalidate();
+      toast('Saved.', 'success');
+    },
+    onError: () => toast('Couldn’t save these settings.', 'error'),
+  });
+
+  // The shell reads this at click time; the listener covers reload and close.
+  useLeaveGuard(dirty ? () => window.confirm('You have unsaved changes. Leave anyway?') : null);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
   return (
-    <div className="p-8">
-      <BackLink />
-      <div className="mt-3 flex items-start justify-between">
-        <div>
-          <h1 className="font-display text-xl font-semibold text-ink">{kb.name}</h1>
-          {kb.description && <p className="mt-1 text-sm text-ink-3">{kb.description}</p>}
-          <p className="mt-1 text-xs text-ink-3">
-            Retrieval: {kb.retriever_mode} · Storage: <StorageName kb={kb} />
-          </p>
-        </div>
-        <div className="flex gap-2">
-          {/* P6.4: ordered by how often they are wanted and how much they
-              cost. Sync is the everyday one and is nearly free when nothing
-              changed; re-index rebuilds every vector and is the escape hatch. */}
-          <Button
-            variant="soft"
-            size="sm"
-            disabled={syncNow.isPending || docs.length === 0}
-            onClick={() => syncNow.mutate()}
-            title="Check the sources for changes and re-read anything that moved."
+    <div className={FRAME}>
+      <div className={WRAPPER}>
+        <PageHeader
+          eyebrow={
+            <MetaBar
+              items={[
+                `${docs.length} ${docs.length === 1 ? 'document' : 'documents'} · ${kb.chunk_count} indexed`,
+                <span key="storage">
+                  Storage: <StorageName kb={kb} />
+                </span>,
+                lastSyncedLabel(kb.last_synced_at),
+              ]}
+            />
+          }
+          title={
+            <span className="flex items-center gap-3">
+              <IdentityTile id={kb.id} label={kb.name} />
+              {kb.name}
+            </span>
+          }
+          lede={kb.description || undefined}
+          actions={
+            <>
+              {/* P6.4: ordered by how often they are wanted and how much they
+                  cost. Sync is the everyday one and is nearly free when nothing
+                  changed; re-index rebuilds every vector, so it sits in the
+                  overflow beside the destructive one. */}
+              <Button
+                variant="ghost"
+                disabled={syncNow.isPending || docs.length === 0}
+                onClick={() => syncNow.mutate()}
+                icon={<RefreshCw className="h-4 w-4" aria-hidden />}
+              >
+                {syncNow.isPending ? 'Checking…' : 'Sync now'}
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={() => setAdding((open) => !open)}
+                icon={<Plus className="h-4 w-4" aria-hidden />}
+              >
+                Add documents
+              </Button>
+              <Menu>
+                <MenuTrigger aria-label={`More actions for ${kb.name}`}>
+                  <MoreHorizontal size={15} aria-hidden />
+                </MenuTrigger>
+                <MenuContent>
+                  <MenuItem
+                    disabled={reindex.isPending || docs.length === 0}
+                    onSelect={() => reindex.mutate()}
+                  >
+                    Re-index everything
+                  </MenuItem>
+                  <MenuSeparator />
+                  <MenuItem danger disabled={removeKb.isPending} onSelect={() => setConfirming(true)}>
+                    Delete
+                  </MenuItem>
+                </MenuContent>
+              </Menu>
+            </>
+          }
+        />
+
+        {/* P10.3: only when the base has a graph, and full width above the
+            grid — a force layout squeezed into a 760px column is a hairball,
+            and this is the one thing on the page worth looking at large. */}
+        {kb.graph_enabled && (
+          <Section
+            density="page"
+            icon={Share2}
+            title="Graph"
+            description="What this knowledge base has worked out its documents are about, and how those things connect."
           >
-            {syncNow.isPending ? 'Checking…' : 'Sync now'}
-          </Button>
-          <Button
-            variant="soft"
-            size="sm"
-            disabled={reindex.isPending || docs.length === 0}
-            onClick={() => reindex.mutate()}
-            title="Re-read and re-index everything, whether it changed or not."
-          >
-            Re-index
-          </Button>
-          <Button
-            variant="danger"
-            size="sm"
-            disabled={removeKb.isPending}
-            onClick={() => {
-              if (window.confirm(`Delete “${kb.name}” and all its documents?`)) removeKb.mutate();
-            }}
-          >
-            Delete
-          </Button>
+            <div className="p-5">
+              <KnowledgeGraph
+                kb={kb}
+                onAsk={(query) => setGraphQuery({ text: query, at: Date.now() })}
+              />
+            </div>
+          </Section>
+        )}
+
+        <div className="grid gap-6" style={{ gridTemplateColumns: GRID }}>
+          <div className="flex flex-col gap-5">
+            {/* Content first: the documents are what this page is about, and
+                they used to sit below the playground in a half-width column. */}
+            <Section
+              density="page"
+              icon={FileText}
+              title="Documents"
+              description="What this knowledge base can answer from. Each one is split into pieces and indexed."
+              count={ingestActivityLabel(docs) ? <>· {ingestActivityLabel(docs)}</> : undefined}
+            >
+              {adding && (
+                <div className="border-b border-hairline-2 p-5">
+                  <AddDocumentForm
+                    kbId={kb.id}
+                    onAdded={() => {
+                      invalidate();
+                      setAdding(false);
+                    }}
+                  />
+                </div>
+              )}
+              {documents.isLoading && <p className="p-5 text-sm text-ink-3">Loading documents…</p>}
+              {docs.length === 0 && !documents.isLoading && !adding && (
+                <div className="p-5">
+                  <EmptyState
+                    title="No documents yet."
+                    detail="Add a file, a web page or anything else this deployment can read, and it will be indexed for retrieval."
+                    action={
+                      <Button variant="soft" onClick={() => setAdding(true)}>
+                        Add documents
+                      </Button>
+                    }
+                  />
+                </div>
+              )}
+              {docs.length > 0 && (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-[13.5px]">
+                    <thead>
+                      <tr className="border-b border-hairline text-[12px] tracking-wide text-ink-3 uppercase">
+                        <th className="px-4 py-2.5 font-semibold">Document</th>
+                        <th className="px-4 py-2.5 font-semibold">Tags</th>
+                        <th className="px-4 py-2.5 font-semibold">Status</th>
+                        <th className="px-4 py-2.5 font-semibold">Chunks</th>
+                        <th className="px-4 py-2.5" />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {orderDocuments(docs).map(({ doc, isChild }) => (
+                        <tr key={doc.id} className="border-b border-hairline last:border-b-0">
+                          <td
+                            className={cn('max-w-[16rem] px-4 py-3 text-ink', isChild && 'pl-9')}
+                            title={doc.uri}
+                          >
+                            <span className="block truncate">
+                              {/* A crawled page sits under the crawl that found
+                                  it. Indented rather than in a collapsible
+                                  group: 25 rows is a list worth reading, and a
+                                  group that has to be opened hides exactly the
+                                  per-page status the crawl exists to give. */}
+                              {isChild && <span className="text-ink-3">↳ </span>}
+                              {documentLabel(doc)}
+                            </span>
+                            {/* The uri stays visible under a real title: the
+                                title says what the document is, the uri says
+                                which file it came from. */}
+                            {doc.title && doc.uri && doc.title !== doc.uri && (
+                              <span className="block truncate text-[11px] text-ink-3">
+                                {doc.uri}
+                              </span>
+                            )}
+                            <DocumentProvenance
+                              doc={doc}
+                              run={doc.run_id ? runById.get(doc.run_id) : undefined}
+                            />
+                          </td>
+                          <td className="max-w-[12rem] px-4 py-3">
+                            <TagsCell
+                              tags={doc.tags}
+                              disabled={retag.isPending}
+                              onChange={(tags) => retag.mutate({ docId: doc.id, tags })}
+                            />
+                          </td>
+                          <td className={cn('px-4 py-3 font-medium', statusClass(doc.status))}>
+                            <DocumentStatusCell doc={doc} />
+                          </td>
+                          <td className="px-4 py-3 text-ink-2 tabular-nums">{doc.chunk_count}</td>
+                          <td className="px-4 py-3 text-right">
+                            <Menu>
+                              <MenuTrigger
+                                aria-label={`Actions for ${documentLabel(doc)}`}
+                                className="rounded-[8px] p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+                              >
+                                <MoreHorizontal size={15} aria-hidden />
+                              </MenuTrigger>
+                              <MenuContent>
+                                <MenuItem
+                                  disabled={reingest.isPending}
+                                  onSelect={() => reingest.mutate(doc.id)}
+                                >
+                                  Re-ingest
+                                </MenuItem>
+                                <MenuSeparator />
+                                <MenuItem
+                                  danger
+                                  disabled={removeDoc.isPending}
+                                  onSelect={() => setConfirmingDoc(doc)}
+                                >
+                                  Remove
+                                </MenuItem>
+                              </MenuContent>
+                            </Menu>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Section>
+
+            <Section
+              density="page"
+              icon={Search}
+              title="Retrieval"
+              description="How agents search this knowledge base by default. Takes effect on the next search — they can still override it per call."
+            >
+              <RetrievalSettings kb={kb} draft={draft} onChange={edit} />
+            </Section>
+
+            <Section
+              density="page"
+              icon={Scissors}
+              title="Splitting"
+              description="How documents are cut into pieces before indexing. Applies the next time each document is re-read — use Re-index to apply it to everything already here."
+            >
+              <SplitSettings kb={kb} draft={draft} onChange={edit} />
+            </Section>
+
+            <Section
+              density="page"
+              icon={Database}
+              title="Storage & embedding"
+              description="What turns text into vectors, and where those vectors live. Both are identity: changing either means the existing vectors no longer match, so re-index after saving."
+            >
+              <EmbeddingSettings kb={kb} draft={draft} onChange={edit} />
+            </Section>
+
+            <Section
+              density="page"
+              icon={RefreshCw}
+              title="Sync"
+              description="Documents that came from a web page or another system can be fetched again on a schedule. Uploaded files are left alone — there is nowhere to re-read them from."
+            >
+              <SyncSettings kb={kb} draft={draft} onChange={edit} />
+            </Section>
+
+            <Section
+              density="page"
+              icon={Sparkles}
+              title="Knowledge graph"
+              description="Pulls out the people, organisations and topics each document names, so a search can also follow what they are connected to."
+            >
+              <GraphSettings kb={kb} draft={draft} onChange={edit} />
+            </Section>
+
+            {/* Advanced last and collapsed: preparation rewrites content before
+                it is indexed, which most bases never need, and it must not
+                compete for attention with the settings that do. */}
+            <Disclosure
+              icon={Wand2}
+              title="Advanced settings"
+              description="You usually don’t need to touch these."
+            >
+              <Section
+                density="compact"
+                icon={Wand2}
+                title="Prepare content"
+                description="Applied when a document is read, before it is split. Takes effect the next time each document is re-read."
+              >
+                <PrepSettings kb={kb} draft={draft} onChange={edit} />
+              </Section>
+            </Disclosure>
+          </div>
+
+          <div className="sticky top-20 flex flex-col gap-4 self-start">
+            <SearchPlayground kb={kb} prefill={graphQuery} />
+
+            <RailWidget icon={Boxes} label="Indexed with">
+              {kb.embed_model ? (
+                <>
+                  <RailStat label="Model" value={kb.embed_model} />
+                  {kb.embed_dim > 0 && (
+                    <RailStat label="Dimensions" value={String(kb.embed_dim)} />
+                  )}
+                  <RailStat label="Pieces" value={String(kb.chunk_count)} />
+                </>
+              ) : (
+                // P3.4: `embed_model` is empty until the first successful
+                // ingest, which means "never indexed" — not a zero.
+                <RailEmpty>Nothing indexed yet</RailEmpty>
+              )}
+            </RailWidget>
+
+            {fedByWorkflow && <IndexingRunsPanel runs={runs} loading={indexingRuns.isLoading} />}
+          </div>
         </div>
       </div>
 
-      {/* P10.3: only when the base has a graph, and full width — a force
-          layout squeezed into a half-width column is a hairball, and this is
-          the one thing on the page worth looking at large. */}
-      {kb.graph_enabled && (
-        <section className="mt-6 rounded border border-hairline-2 bg-canvas p-4">
-          <h2 className="text-[13px] font-semibold text-ink">Graph</h2>
-          <p className="mt-0.5 mb-3 text-xs text-ink-3">
-            What this knowledge base has worked out its documents are about.
-          </p>
-          <KnowledgeGraph
-            kb={kb}
-            onAsk={(query) => setGraphQuery({ text: query, at: Date.now() })}
-          />
-        </section>
-      )}
+      <StickyActionBar
+        visible={dirty}
+        left={
+          save.isError ? (
+            <span className="text-critical-ink">Couldn’t save these settings.</span>
+          ) : (
+            <span>Unsaved changes in {draftDirty.join(', ')}.</span>
+          )
+        }
+        actions={
+          <>
+            <Button
+              variant="ghost"
+              disabled={save.isPending}
+              onClick={() => setDraft(draftFromKb(kb))}
+            >
+              Discard
+            </Button>
+            <Button disabled={save.isPending || !valid} onClick={() => save.mutate()}>
+              {save.isPending ? 'Saving…' : 'Save'}
+            </Button>
+          </>
+        }
+      />
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-2">
-        <div>
-          <RetrievalSettings kb={kb} onSaved={invalidate} />
-          <div className="mt-5">
-            <EmbeddingSettings kb={kb} onSaved={invalidate} />
-          </div>
-          <div className="mt-5">
-            <SplitSettings kb={kb} onSaved={invalidate} />
-          </div>
-          <div className="mt-5">
-            <SyncSettings kb={kb} onSaved={invalidate} />
-            <PrepSettings kb={kb} onSaved={invalidate} />
-            <GraphSettings kb={kb} onSaved={invalidate} />
-            <StorageSettings kb={kb} onSaved={invalidate} />
-          </div>
+      <ConfirmDialog
+        isOpen={confirming}
+        title={`Delete “${kb.name}”?`}
+        description="Its documents and everything indexed from them are removed. Agents attached to it lose access immediately."
+        confirmLabel="Delete"
+        danger
+        isConfirming={removeKb.isPending}
+        onClose={() => setConfirming(false)}
+        onConfirm={() => {
+          setConfirming(false);
+          removeKb.mutate();
+        }}
+      />
 
-          <AddDocumentForm kbId={kb.id} onAdded={invalidate} />
-        </div>
-
-        <div>
-          <SearchPlayground kb={kb} prefill={graphQuery} />
-
-          {fedByWorkflow && <IndexingRunsPanel runs={runs} loading={indexingRuns.isLoading} />}
-
-          <div className="mt-5 flex items-baseline justify-between">
-            <h2 className="text-[13px] font-semibold text-ink">Documents</h2>
-            {/* P6.3: the KB-level answer to "is anything happening?", so the
-                user does not have to scan every row to find out. */}
-            {ingestActivityLabel(docs) && (
-              <span className="text-[11px] text-running-ink">{ingestActivityLabel(docs)}</span>
-            )}
-          </div>
-          {documents.isLoading && <p className="mt-2 text-sm text-ink-3">Loading documents…</p>}
-          {docs.length === 0 && !documents.isLoading && (
-            <p className="mt-2 text-sm text-ink-3">No documents yet.</p>
-          )}
-          {docs.length > 0 && (
-            <table className="mt-2 w-full text-left text-[13.5px]">
-              <thead>
-                <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
-                  <th className="py-2 pr-3 font-semibold">Document</th>
-                  <th className="py-2 pr-3 font-semibold">Tags</th>
-                  <th className="py-2 pr-3 font-semibold">Status</th>
-                  <th className="py-2 pr-3 font-semibold">Chunks</th>
-                  <th className="py-2" />
-                </tr>
-              </thead>
-              <tbody>
-                {orderDocuments(docs).map(({ doc, isChild }) => (
-                  <tr key={doc.id} className="border-b border-hairline last:border-b-0">
-                    <td
-                      className={cn('max-w-[16rem] py-3 pr-3 text-ink', isChild && 'pl-5')}
-                      title={doc.uri}
-                    >
-                      <span className="block truncate">
-                        {/* A crawled page sits under the crawl that found it.
-                            Indented rather than in a collapsible group: 25 rows
-                            is a list worth reading, and a group that has to be
-                            opened hides exactly the per-page status the crawl
-                            exists to give. */}
-                        {isChild && <span className="text-ink-3">↳ </span>}
-                        {documentLabel(doc)}
-                      </span>
-                      {/* The uri stays visible under a real title: the title says
-                          what the document is, the uri says which file it came
-                          from, and a list of documents needs both. */}
-                      {doc.title && doc.uri && doc.title !== doc.uri && (
-                        <span className="block truncate text-[11px] text-ink-3">{doc.uri}</span>
-                      )}
-                      <DocumentProvenance doc={doc} run={doc.run_id ? runById.get(doc.run_id) : undefined} />
-                    </td>
-                    <td className="max-w-[12rem] py-3 pr-3">
-                      <TagsCell
-                        tags={doc.tags}
-                        disabled={retag.isPending}
-                        onChange={(tags) => retag.mutate({ docId: doc.id, tags })}
-                      />
-                    </td>
-                    <td className={cn('py-3 pr-3 font-medium', statusClass(doc.status))}>
-                      <DocumentStatusCell doc={doc} />
-                    </td>
-                    <td className="py-3 pr-3 text-ink-2">{doc.chunk_count}</td>
-                    <td className="py-3 text-right">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={reingest.isPending}
-                        onClick={() => reingest.mutate(doc.id)}
-                      >
-                        Re-ingest
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={removeDoc.isPending}
-                        onClick={() => removeDoc.mutate(doc.id)}
-                      >
-                        Remove
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      </div>
+      <ConfirmDialog
+        isOpen={confirmingDoc !== null}
+        title={`Remove “${confirmingDoc ? documentLabel(confirmingDoc) : ''}”?`}
+        description="Everything indexed from it is removed too. The original file or page is untouched."
+        confirmLabel="Remove"
+        danger
+        isConfirming={removeDoc.isPending}
+        onClose={() => setConfirmingDoc(null)}
+        onConfirm={() => {
+          if (confirmingDoc) removeDoc.mutate(confirmingDoc.id);
+          setConfirmingDoc(null);
+        }}
+      />
     </div>
   );
 }
@@ -1106,59 +1549,60 @@ function TagsCell({
  * exactly what the drift guard refuses at the next ingest. Saying both here
  * turns that refusal from a surprise into something the page already told you.
  */
-function EmbeddingSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void }) {
-  const [profile, setProfile] = useState(kb.embed_profile);
-
-  const save = useMutation({
-    mutationFn: () => updateKnowledgeBase(kb.id, { embed_profile: profile }),
-    onSuccess: onSaved,
-  });
-
-  const changed = profile !== kb.embed_profile;
-
+function EmbeddingSettings({
+  kb,
+  draft,
+  onChange,
+}: {
+  kb: KnowledgeBase;
+  draft: SettingsDraft;
+  onChange: (patch: Partial<SettingsDraft>) => void;
+}) {
+  const changed = draft.embed_profile !== kb.embed_profile;
   return (
-    <div className="rounded border border-hairline-2 bg-canvas p-4">
-      <h3 className="text-[13px] font-semibold text-ink">Embedding model</h3>
-      <p className="mt-0.5 text-xs text-ink-3">
-        How text is turned into something searchable. Documents and questions must use the same
-        one, so changing it means re-indexing.
-      </p>
-      <div className="mt-3 flex flex-col gap-1.5">
+    <div className="flex flex-col gap-4 p-5">
+      <div className="flex flex-col gap-1.5">
         <Label htmlFor={`kb-embed-${kb.id}`}>Model</Label>
         <EmbeddingProfileSelect
           id={`kb-embed-${kb.id}`}
-          value={profile}
-          onChange={(value) => setProfile(value === WORKSPACE_DEFAULT ? '' : value)}
+          value={draft.embed_profile}
+          onChange={(value) =>
+            onChange({ embed_profile: value === WORKSPACE_DEFAULT ? '' : value })
+          }
         />
+        {kb.embed_model ? (
+          <p className="text-[11px] text-ink-3">
+            Currently indexed with {kb.embed_model}
+            {kb.embed_dim > 0 && ` · ${kb.embed_dim} dimensions`}
+          </p>
+        ) : (
+          // `embed_dim` is 0 and `embed_model` empty until the first successful
+          // ingest — which means "never indexed", not "misconfigured".
+          <p className="text-[11px] text-ink-3">Nothing indexed yet.</p>
+        )}
+        {changed && kb.chunk_count > 0 && (
+          <p className="text-[11px] text-ink-2">
+            Saving clears what is indexed. Use Re-index afterwards, or documents added before the
+            change will not be findable.
+          </p>
+        )}
       </div>
-      {kb.embed_model ? (
-        <p className="mt-2 text-[11px] text-ink-3">
-          Currently indexed with {kb.embed_model}
-          {kb.embed_dim > 0 && ` · ${kb.embed_dim} dimensions`}
-        </p>
-      ) : (
-        // `embed_dim` is 0 and `embed_model` empty until the first successful
-        // ingest — which means "never indexed", not "misconfigured".
-        <p className="mt-2 text-[11px] text-ink-3">Nothing indexed yet.</p>
-      )}
-      <div className="mt-3 flex items-center gap-3">
-        <Button
-          size="sm"
-          aria-label="Save embedding model"
-          disabled={!changed || save.isPending}
-          onClick={() => save.mutate()}
-        >
-          Save
-        </Button>
-        {save.isError && <span className="text-xs text-critical-ink">Couldn’t save.</span>}
-        {save.isSuccess && !save.isPending && <span className="text-xs text-good-ink">Saved</span>}
+
+      <div className="flex flex-col gap-1.5">
+        <Label>Where these vectors live</Label>
+        <StoragePicker
+          value={draft.storage}
+          onChange={(storage) => onChange({ storage })}
+          idPrefix={`kb-${kb.id}`}
+        />
+        {(draft.storage.vector_store !== kb.vector_store ||
+          draft.storage.vector_store_connection_id !== kb.vector_store_connection_id) &&
+          kb.chunk_count > 0 && (
+            <p className="text-[11px] text-ink-2">
+              The existing vectors stay in the old store. Re-index after saving to move them.
+            </p>
+          )}
       </div>
-      {changed && kb.chunk_count > 0 && (
-        <p className="mt-2 text-[11px] text-ink-3">
-          Saving clears what is indexed. Use Re-index afterwards, or documents added before the
-          change will not be findable.
-        </p>
-      )}
     </div>
   );
 }
@@ -1170,42 +1614,25 @@ function EmbeddingSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => 
  * applies to the very next search; nothing here applies until a document is
  * re-ingested, and a card that mixed them could not say so once for all of it.
  */
-function SplitSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void }) {
-  const [strategy, setStrategy] = useState(kb.chunk_strategy as ChunkStrategy);
-  const [target, setTarget] = useState(String(kb.chunk_target_tokens));
-  const [overlap, setOverlap] = useState(String(kb.chunk_overlap_pct));
-
-  const save = useMutation({
-    mutationFn: () =>
-      updateKnowledgeBase(kb.id, {
-        chunk_strategy: strategy,
-        chunk_target_tokens: Number(target),
-        chunk_overlap_pct: Number(overlap),
-      }),
-    onSuccess: onSaved,
-  });
-
-  const sizes = STRATEGIES_WITH_SIZE.includes(strategy);
-  const targetValid =
-    Number.isInteger(Number(target)) && Number(target) >= 64 && Number(target) <= 4000;
-  const overlapValid =
-    Number.isInteger(Number(overlap)) && Number(overlap) >= 0 && Number(overlap) <= 50;
-  const changed =
-    strategy !== kb.chunk_strategy ||
-    Number(target) !== kb.chunk_target_tokens ||
-    Number(overlap) !== kb.chunk_overlap_pct;
-
+function SplitSettings({
+  kb,
+  draft,
+  onChange,
+}: {
+  kb: KnowledgeBase;
+  draft: SettingsDraft;
+  onChange: (patch: Partial<SettingsDraft>) => void;
+}) {
+  const sizes = STRATEGIES_WITH_SIZE.includes(draft.chunk_strategy);
   return (
-    <div className="rounded border border-hairline-2 bg-canvas p-4">
-      <h3 className="text-[13px] font-semibold text-ink">How documents are split</h3>
-      <p className="mt-0.5 text-xs text-ink-3">
-        Documents are cut into pieces before they are indexed. Smaller pieces match more
-        precisely; larger ones carry more context.
-      </p>
-      <div className="mt-3 flex flex-col gap-1.5">
-        <Label htmlFor={`split-strategy-${kb.id}`}>Splitting</Label>
-        <Select value={strategy} onValueChange={(value) => setStrategy(value as ChunkStrategy)}>
-          <SelectTrigger id={`split-strategy-${kb.id}`} aria-label="Splitting">
+    <div className="flex flex-col gap-4 p-5">
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor={`split-strategy-${kb.id}`}>Split by</Label>
+        <Select
+          value={draft.chunk_strategy}
+          onValueChange={(value) => onChange({ chunk_strategy: value as ChunkStrategy })}
+        >
+          <SelectTrigger id={`split-strategy-${kb.id}`} aria-label="Split by">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -1216,10 +1643,10 @@ function SplitSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void
             ))}
           </SelectContent>
         </Select>
-        <p className="text-[11px] text-ink-3">{CHUNK_STRATEGY_HINT[strategy]}</p>
+        <p className="text-[11px] text-ink-3">{CHUNK_STRATEGY_HINT[draft.chunk_strategy]}</p>
       </div>
       {sizes && (
-        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-4 sm:grid-cols-2">
           <div className="flex flex-col gap-1.5">
             <Label htmlFor={`split-target-${kb.id}`}>Words per piece</Label>
             <Input
@@ -1227,8 +1654,8 @@ function SplitSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void
               type="number"
               min={64}
               max={4000}
-              value={target}
-              onChange={(event) => setTarget(event.target.value)}
+              value={draft.chunk_target_tokens}
+              onChange={(event) => onChange({ chunk_target_tokens: event.target.value })}
             />
           </div>
           <div className="flex flex-col gap-1.5">
@@ -1238,8 +1665,8 @@ function SplitSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void
               type="number"
               min={0}
               max={50}
-              value={overlap}
-              onChange={(event) => setOverlap(event.target.value)}
+              value={draft.chunk_overlap_pct}
+              onChange={(event) => onChange({ chunk_overlap_pct: event.target.value })}
             />
             <p className="text-[11px] text-ink-3">
               Repeats a little text between neighbouring pieces so an idea split down the middle
@@ -1247,29 +1674,6 @@ function SplitSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void
             </p>
           </div>
         </div>
-      )}
-      <div className="mt-3 flex items-center gap-3">
-        <Button
-          size="sm"
-          // Two cards on this page have a button reading "Save settings", which
-          // is unambiguous by position and completely ambiguous by ear. The
-          // visible label stays short; the accessible one says which.
-          aria-label="Save splitting settings"
-          disabled={!targetValid || !overlapValid || save.isPending}
-          onClick={() => save.mutate()}
-        >
-          Save settings
-        </Button>
-        {save.isError && <span className="text-xs text-critical-ink">Couldn’t save.</span>}
-        {save.isSuccess && !save.isPending && <span className="text-xs text-good-ink">Saved</span>}
-      </div>
-      {changed && kb.chunk_count > 0 && (
-        // Said only when it is actually true — a KB with no chunks yet has
-        // nothing to re-ingest, and warning about it would be noise.
-        <p className="mt-2 text-[11px] text-ink-3">
-          Changes apply the next time documents are re-ingested. Use Re-index to apply them to
-          everything already here.
-        </p>
       )}
     </div>
   );
@@ -1354,26 +1758,22 @@ function DocumentStatusCell({ doc }: { doc: KbDocument }) {
  * and a KB of nothing but uploads would otherwise show a frequency that
  * silently does nothing.
  */
-function SyncSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void }) {
-  const [frequency, setFrequency] = useState(kb.sync_frequency as SyncFrequency);
-
-  const save = useMutation({
-    mutationFn: () => updateKnowledgeBase(kb.id, { sync_frequency: frequency }),
-    onSuccess: onSaved,
-  });
-
+function SyncSettings({
+  kb,
+  draft,
+  onChange,
+}: {
+  kb: KnowledgeBase;
+  draft: SettingsDraft;
+  onChange: (patch: Partial<SettingsDraft>) => void;
+}) {
   return (
-    <div className="rounded border border-hairline-2 bg-canvas p-4">
-      <h3 className="text-[13px] font-semibold text-ink">Keeping documents up to date</h3>
-      <p className="mt-0.5 text-xs text-ink-3">
-        Documents that came from a web page or another system can be fetched again on a
-        schedule. Uploaded files are left alone — there is nowhere to re-read them from.
-      </p>
-      <div className="mt-3 flex flex-col gap-1.5">
+    <div className="flex flex-col gap-4 p-5">
+      <div className="flex flex-col gap-1.5">
         <Label htmlFor={`sync-frequency-${kb.id}`}>Check for changes</Label>
         <Select
-          value={frequency}
-          onValueChange={(value) => setFrequency(value as SyncFrequency)}
+          value={draft.sync_frequency}
+          onValueChange={(value) => onChange({ sync_frequency: value as SyncFrequency })}
         >
           <SelectTrigger id={`sync-frequency-${kb.id}`} aria-label="Check for changes">
             <SelectValue />
@@ -1387,23 +1787,11 @@ function SyncSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void 
           </SelectContent>
         </Select>
         <p className="text-[11px] text-ink-3">
-          {frequency === 'manual'
+          {draft.sync_frequency === 'manual'
             ? 'Documents are only re-read when you ask for it.'
             : 'Unchanged documents are left as they are, so a check costs nothing.'}
         </p>
-      </div>
-      <div className="mt-3 flex items-center gap-3">
-        <Button
-          size="sm"
-          aria-label="Save sync settings"
-          disabled={frequency === kb.sync_frequency || save.isPending}
-          onClick={() => save.mutate()}
-        >
-          Save settings
-        </Button>
-        <span className="text-xs text-ink-3">{lastSyncedLabel(kb.last_synced_at)}</span>
-        {save.isError && <span className="text-xs text-critical-ink">Couldn’t save.</span>}
-        {save.isSuccess && !save.isPending && <span className="text-xs text-good-ink">Saved</span>}
+        <p className="text-[11px] text-ink-3">{lastSyncedLabel(kb.last_synced_at)}</p>
       </div>
     </div>
   );
@@ -1435,56 +1823,6 @@ function StorageName({ kb }: { kb: KnowledgeBase }) {
 }
 
 /**
- * P8.2 (D-K12) "Where these vectors live".
- *
- * Repointing a populated knowledge base is a re-index, not a setting — the
- * vectors are in the old store — so the card says so rather than pretending the
- * change is free.
- */
-function StorageSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void }) {
-  const [choice, setChoice] = useState<StorageChoice>({
-    vector_store: kb.vector_store,
-    vector_store_connection_id: kb.vector_store_connection_id,
-  });
-  const save = useMutation({
-    mutationFn: () => updateKnowledgeBase(kb.id, choice),
-    onSuccess: onSaved,
-  });
-  const moved =
-    choice.vector_store !== kb.vector_store ||
-    choice.vector_store_connection_id !== kb.vector_store_connection_id;
-
-  return (
-    <div className="rounded border border-hairline-2 bg-canvas p-4">
-      <h3 className="text-[13px] font-semibold text-ink">Where these vectors live</h3>
-      <p className="mt-0.5 text-xs text-ink-3">
-        Every option here comes from what this deployment has installed.
-      </p>
-      <div className="mt-3">
-        <StoragePicker value={choice} onChange={setChoice} idPrefix={`kb-${kb.id}`} />
-      </div>
-      {moved && kb.chunk_count > 0 && (
-        <p className="mt-3 text-[11px] text-ink-2">
-          The existing vectors stay in the old store. Re-index after saving to move them.
-        </p>
-      )}
-      <div className="mt-3 flex items-center gap-3">
-        <Button
-          size="sm"
-          aria-label="Save storage settings"
-          disabled={!moved || save.isPending}
-          onClick={() => save.mutate()}
-        >
-          Save settings
-        </Button>
-        {save.isError && <span className="text-xs text-critical-ink">Couldn’t save.</span>}
-        {save.isSuccess && !save.isPending && <span className="text-xs text-good-ink">Saved</span>}
-      </div>
-    </div>
-  );
-}
-
-/**
  * P7.3 (D-K14/D-K16) "Prepare content": what happens to a document between
  * reading it and splitting it.
  *
@@ -1493,31 +1831,21 @@ function StorageSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => vo
  * burying it in a dropdown beside "Summarize" would make the safe choice the
  * one you have to find.
  */
-function PrepSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void }) {
-  const [prep, setPrep] = useState<PrepConfig>({
-    redact: kb.prep.redact ?? false,
-    mode: kb.prep.mode ?? 'none',
-    profile: kb.prep.profile ?? '',
-    prompt: kb.prep.prompt ?? '',
-    output: kb.prep.output ?? 'replace',
-    script: kb.prep.script ?? '',
-  });
-  const edit = (patch: Partial<PrepConfig>) => setPrep({ ...prep, ...patch });
-
-  const save = useMutation({
-    mutationFn: () => updateKnowledgeBase(kb.id, { prep }),
-    onSuccess: onSaved,
-  });
+function PrepSettings({
+  kb,
+  draft,
+  onChange,
+}: {
+  kb: KnowledgeBase;
+  draft: SettingsDraft;
+  onChange: (patch: Partial<SettingsDraft>) => void;
+}) {
+  const prep = draft.prep;
+  const edit = (patch: Partial<PrepConfig>) => onChange({ prep: { ...prep, ...patch } });
 
   return (
-    <div className="rounded border border-hairline-2 bg-canvas p-4">
-      <h3 className="text-[13px] font-semibold text-ink">Prepare content</h3>
-      <p className="mt-0.5 text-xs text-ink-3">
-        Applied when a document is read, before it is split. Changes take effect the next time
-        each document is re-read.
-      </p>
-
-      <label className="mt-3 flex items-start gap-2 text-[13px] text-ink">
+    <div className="flex flex-col gap-4 p-5">
+      <label className="flex items-start gap-2 text-[13px] text-ink">
         <input
           type="checkbox"
           className="mt-1"
@@ -1534,7 +1862,7 @@ function PrepSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void 
         </span>
       </label>
 
-      <div className="mt-3 flex flex-col gap-1.5">
+      <div className="flex flex-col gap-1.5">
         <Label htmlFor={`prep-mode-${kb.id}`}>Rewrite the content</Label>
         <Select
           value={prep.mode ?? 'none'}
@@ -1552,7 +1880,7 @@ function PrepSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void 
       </div>
 
       {prep.mode === 'summarize' && (
-        <div className="mt-3 grid gap-3">
+        <div className="grid gap-4">
           <div className="flex flex-col gap-1.5">
             <Label htmlFor={`prep-prompt-${kb.id}`}>What to keep</Label>
             <textarea
@@ -1586,7 +1914,7 @@ function PrepSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void 
       )}
 
       {prep.mode === 'code' && (
-        <div className="mt-3 flex flex-col gap-1.5">
+        <div className="flex flex-col gap-1.5">
           <Label htmlFor={`prep-script-${kb.id}`}>Your code</Label>
           <textarea
             id={`prep-script-${kb.id}`}
@@ -1608,18 +1936,6 @@ function PrepSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void 
         </div>
       )}
 
-      <div className="mt-3 flex items-center gap-3">
-        <Button
-          size="sm"
-          aria-label="Save preparation settings"
-          disabled={save.isPending}
-          onClick={() => save.mutate()}
-        >
-          Save settings
-        </Button>
-        {save.isError && <span className="text-xs text-critical-ink">Couldn’t save.</span>}
-        {save.isSuccess && !save.isPending && <span className="text-xs text-good-ink">Saved</span>}
-      </div>
     </div>
   );
 }
@@ -1634,35 +1950,28 @@ function PrepSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void 
  * anything: enabling deliberately does not back-process what is already indexed,
  * so the card says what will, and says it before the save rather than after.
  */
-function GraphSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void }) {
-  const [enabled, setEnabled] = useState(kb.graph_enabled);
-  const [profile, setProfile] = useState(kb.graph_profile);
-
-  const save = useMutation({
-    mutationFn: () =>
-      updateKnowledgeBase(kb.id, { graph_enabled: enabled, graph_profile: profile }),
-    onSuccess: onSaved,
-  });
-
+function GraphSettings({
+  kb,
+  draft,
+  onChange,
+}: {
+  kb: KnowledgeBase;
+  draft: SettingsDraft;
+  onChange: (patch: Partial<SettingsDraft>) => void;
+}) {
   // Only worth saying once the setting is actually on and there is something it
-  // has not covered. A knowledge base with no documents has nothing to
-  // back-process, and one whose entities are already there has been re-indexed.
-  const needsReindex = enabled && kb.document_count > 0 && kb.graph_entity_count === 0;
+  // has not covered. A base with no documents has nothing to back-process, and
+  // one whose entities are already there has been re-indexed.
+  const needsReindex = draft.graph_enabled && kb.document_count > 0 && kb.graph_entity_count === 0;
 
   return (
-    <div className="rounded border border-hairline-2 bg-canvas p-4">
-      <h3 className="text-[13px] font-semibold text-ink">Knowledge graph</h3>
-      <p className="mt-0.5 text-xs text-ink-3">
-        Pulls out the people, organisations and topics each document names, so a search can also
-        follow what they are connected to.
-      </p>
-
-      <label className="mt-3 flex items-start gap-2 text-[13px] text-ink">
+    <div className="flex flex-col gap-4 p-5">
+      <label className="flex items-start gap-2 text-[13px] text-ink">
         <input
           type="checkbox"
           className="mt-1"
-          checked={enabled}
-          onChange={(event) => setEnabled(event.target.checked)}
+          checked={draft.graph_enabled}
+          onChange={(event) => onChange({ graph_enabled: event.target.checked })}
           aria-label="Build a knowledge graph"
         />
         <span>
@@ -1673,36 +1982,23 @@ function GraphSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void
         </span>
       </label>
 
-      {enabled && (
-        <div className="mt-3 flex flex-col gap-1.5">
+      {draft.graph_enabled && (
+        <div className="flex flex-col gap-1.5">
           <Label htmlFor={`graph-profile-${kb.id}`}>Model for the graph</Label>
           <GraphProfileSelect
             id={`graph-profile-${kb.id}`}
-            value={profile}
-            onChange={setProfile}
+            value={draft.graph_profile}
+            onChange={(value) => onChange({ graph_profile: value })}
           />
         </div>
       )}
 
       {needsReindex && (
-        <p className="mt-3 text-[11px] text-ink-3">
+        <p className="text-[11px] text-ink-3">
           Re-index to build the graph for existing documents. New and changed documents are
           covered from now on.
         </p>
       )}
-
-      <div className="mt-3 flex items-center gap-3">
-        <Button
-          size="sm"
-          aria-label="Save graph settings"
-          disabled={save.isPending}
-          onClick={() => save.mutate()}
-        >
-          Save settings
-        </Button>
-        {save.isError && <span className="text-xs text-critical-ink">Couldn’t save.</span>}
-        {save.isSuccess && !save.isPending && <span className="text-xs text-good-ink">Saved</span>}
-      </div>
     </div>
   );
 }
@@ -1717,55 +2013,30 @@ function GraphSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void
  * summary line describing filters nobody could set was the last thing standing
  * between the filter machinery and anyone using it.
  */
-function RetrievalSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void }) {
-  const [mode, setMode] = useState<RetrieverMode>(kb.retriever_mode as RetrieverMode);
-  const [topK, setTopK] = useState(String(kb.retriever_top_k));
-  const [minScore, setMinScore] = useState(
-    kb.retriever_min_score === null ? '' : String(kb.retriever_min_score),
-  );
-  // `null` is "unweighted" and is a real state, distinct from a user parking the
-  // slider at the midpoint — so the balance is only sent once it is touched,
-  // and an untouched KB keeps retrieving exactly as it did (BC1).
-  const [alpha, setAlpha] = useState<number | null>(kb.retriever_hybrid_alpha);
-  const [radius, setRadius] = useState(kb.retriever_neighbor_radius);
-  const [metric, setMetric] = useState(kb.distance_metric);
-  const [filters, setFilters] = useState<FilterMap>(kb.retriever_filters ?? {});
-  const [rerankProfile, setRerankProfile] = useState(kb.rerank_profile);
-  const [rerankTopN, setRerankTopN] = useState(
-    kb.rerank_top_n === null ? '' : String(kb.rerank_top_n),
-  );
-
-  const metricChanged = metric !== kb.distance_metric;
-
-  const save = useMutation({
-    mutationFn: () =>
-      updateKnowledgeBase(kb.id, {
-        retriever_mode: mode,
-        retriever_top_k: Number(topK),
-        retriever_min_score: minScore.trim() === '' ? null : Number(minScore),
-        retriever_hybrid_alpha: alpha,
-        retriever_neighbor_radius: radius,
-        distance_metric: metric,
-        retriever_filters: filters,
-        rerank_profile: rerankProfile,
-        rerank_top_n: rerankTopN.trim() === '' ? null : Number(rerankTopN),
-      }),
-    onSuccess: onSaved,
-  });
-
-  const kValid = Number.isInteger(Number(topK)) && Number(topK) >= 1 && Number(topK) <= 50;
-  const scoreValid = minScore.trim() === '' || Number(minScore) >= 0;
+function RetrievalSettings({
+  kb,
+  draft,
+  onChange,
+}: {
+  kb: KnowledgeBase;
+  draft: SettingsDraft;
+  onChange: (patch: Partial<SettingsDraft>) => void;
+}) {
+  const metricChanged = draft.distance_metric !== kb.distance_metric;
+  const k = Number(draft.retriever_top_k);
+  const kValid = Number.isInteger(k) && k >= 1 && k <= 50;
+  const scoreValid =
+    draft.retriever_min_score.trim() === '' || Number(draft.retriever_min_score) >= 0;
 
   return (
-    <div className="rounded border border-hairline-2 bg-canvas p-4">
-      <h3 className="text-[13px] font-semibold text-ink">Retrieval settings</h3>
-      <p className="mt-0.5 text-xs text-ink-3">
-        Defaults for how agents search this knowledge base. They can override these per search.
-      </p>
-      <div className="mt-3 grid gap-3 sm:grid-cols-3">
+    <div className="flex flex-col gap-4 p-5">
+      <div className="grid gap-4 sm:grid-cols-3">
         <div className="flex flex-col gap-1.5">
           <Label htmlFor={`ret-mode-${kb.id}`}>Search mode</Label>
-          <Select value={mode} onValueChange={(value) => setMode(value as RetrieverMode)}>
+          <Select
+            value={draft.retriever_mode}
+            onValueChange={(value) => onChange({ retriever_mode: value as RetrieverMode })}
+          >
             <SelectTrigger id={`ret-mode-${kb.id}`} aria-label="Search mode">
               <SelectValue />
             </SelectTrigger>
@@ -1785,9 +2056,10 @@ function RetrievalSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => 
             type="number"
             min={1}
             max={50}
-            value={topK}
-            onChange={(event) => setTopK(event.target.value)}
+            value={draft.retriever_top_k}
+            onChange={(event) => onChange({ retriever_top_k: event.target.value })}
           />
+          {!kValid && <p className="text-[11px] text-critical-ink">Between 1 and 50.</p>}
         </div>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor={`ret-min-${kb.id}`}>Relevance floor</Label>
@@ -1797,18 +2069,20 @@ function RetrievalSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => 
             min={0}
             step={0.01}
             placeholder="none"
-            value={minScore}
-            onChange={(event) => setMinScore(event.target.value)}
+            value={draft.retriever_min_score}
+            onChange={(event) => onChange({ retriever_min_score: event.target.value })}
           />
           <p className="text-[11px] text-ink-3">
-            {mode === 'hybrid'
+            {draft.retriever_mode === 'hybrid'
               ? 'Blends ranks — scores are tiny (~0–0.03). Leave blank unless you know the scale.'
               : 'Drops results scoring below this. Leave blank for no floor.'}
           </p>
+          {!scoreValid && <p className="text-[11px] text-critical-ink">Zero or more.</p>}
         </div>
       </div>
-      {mode === 'hybrid' && (
-        <div className="mt-3 flex flex-col gap-1">
+
+      {draft.retriever_mode === 'hybrid' && (
+        <div className="flex flex-col gap-1">
           <Label htmlFor={`ret-alpha-${kb.id}`}>Keywords ↔ Meaning</Label>
           <Slider
             id={`ret-alpha-${kb.id}`}
@@ -1816,22 +2090,27 @@ function RetrievalSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => 
             min={0}
             max={1}
             step={0.05}
-            value={[alpha ?? 0.5]}
-            onValueChange={([next]) => setAlpha(next)}
+            value={[draft.retriever_hybrid_alpha ?? 0.5]}
+            onValueChange={([next]) => onChange({ retriever_hybrid_alpha: next })}
           />
           <div className="flex justify-between text-[11px] text-ink-3">
             <span>Keywords</span>
             <span>
-              {alpha === null ? 'Balanced (default)' : `${Math.round(alpha * 100)}% meaning`}
+              {draft.retriever_hybrid_alpha === null
+                ? 'Balanced (default)'
+                : `${Math.round(draft.retriever_hybrid_alpha * 100)}% meaning`}
             </span>
             <span>Meaning</span>
           </div>
         </div>
       )}
 
-      <div className="mt-3 flex flex-col gap-1.5">
+      <div className="flex flex-col gap-1.5">
         <Label htmlFor={`ret-neighbors-${kb.id}`}>Include surrounding text</Label>
-        <Select value={String(radius)} onValueChange={(value) => setRadius(Number(value))}>
+        <Select
+          value={String(draft.retriever_neighbor_radius)}
+          onValueChange={(value) => onChange({ retriever_neighbor_radius: Number(value) })}
+        >
           <SelectTrigger id={`ret-neighbors-${kb.id}`} aria-label="Include surrounding text">
             <SelectValue />
           </SelectTrigger>
@@ -1849,20 +2128,20 @@ function RetrievalSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => 
         </p>
       </div>
 
-      <div className="mt-3 flex flex-col gap-1.5">
+      <div className="flex flex-col gap-1.5">
         <Label htmlFor={`ret-rerank-${kb.id}`}>Re-ranking</Label>
         <RerankProfileSelect
           id={`ret-rerank-${kb.id}`}
-          value={rerankProfile}
-          onChange={setRerankProfile}
+          value={draft.rerank_profile}
+          onChange={(value) => onChange({ rerank_profile: value })}
         />
         <p className="text-[11px] text-ink-3">
           A second pass that reads each result against the question and reorders them. More
           accurate, and one extra model call per search.
         </p>
       </div>
-      {rerankProfile !== '' && (
-        <div className="mt-3 flex flex-col gap-1.5">
+      {draft.rerank_profile !== '' && (
+        <div className="flex flex-col gap-1.5">
           <Label htmlFor={`ret-rerank-n-${kb.id}`}>Results to keep after re-ranking</Label>
           <Input
             id={`ret-rerank-n-${kb.id}`}
@@ -1870,15 +2149,18 @@ function RetrievalSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => 
             min={1}
             max={50}
             placeholder="same as results per search"
-            value={rerankTopN}
-            onChange={(event) => setRerankTopN(event.target.value)}
+            value={draft.rerank_top_n}
+            onChange={(event) => onChange({ rerank_top_n: event.target.value })}
           />
         </div>
       )}
 
-      <div className="mt-3 flex flex-col gap-1.5">
+      <div className="flex flex-col gap-1.5">
         <Label htmlFor={`ret-metric-${kb.id}`}>How closeness is measured</Label>
-        <Select value={metric} onValueChange={setMetric}>
+        <Select
+          value={draft.distance_metric}
+          onValueChange={(value) => onChange({ distance_metric: value })}
+        >
           <SelectTrigger id={`ret-metric-${kb.id}`} aria-label="How closeness is measured">
             <SelectValue />
           </SelectTrigger>
@@ -1898,27 +2180,15 @@ function RetrievalSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => 
         )}
       </div>
 
-      <div className="mt-3 flex flex-col gap-1.5">
+      <div className="flex flex-col gap-1.5">
         <Label>Only search documents where…</Label>
         <FilterBuilder
-          value={filters}
-          onChange={setFilters}
+          value={draft.retriever_filters}
+          onChange={(retriever_filters) => onChange({ retriever_filters })}
           kbId={kb.id}
           idPrefix={`kb-${kb.id}`}
         />
         <FilterableFields kbId={kb.id} />
-      </div>
-      <div className="mt-3 flex items-center gap-3">
-        <Button
-          size="sm"
-          aria-label="Save retrieval settings"
-          disabled={!kValid || !scoreValid || save.isPending}
-          onClick={() => save.mutate()}
-        >
-          Save settings
-        </Button>
-        {save.isError && <span className="text-xs text-critical-ink">Couldn’t save.</span>}
-        {save.isSuccess && !save.isPending && <span className="text-xs text-good-ink">Saved</span>}
       </div>
     </div>
   );

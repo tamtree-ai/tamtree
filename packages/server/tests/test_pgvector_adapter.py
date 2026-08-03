@@ -13,6 +13,8 @@ from tamtree_sdk.vectorstore import Chunk
 from tamtree_server.pgvector_adapter import (
     _HNSW_DIMS,
     PgVectorAdapter,
+    _dense_order_expr,
+    _dense_score_expr,
     _dense_sql,
     _vector_literal,
 )
@@ -218,3 +220,115 @@ async def test_unsupported_dim_falls_back_to_exact_scan(
     )
     results = await adapter.dense_search(ws, kb, [1.0, 0.0, 0.0, 0.0, 0.0], k=2)
     assert results[0].chunk.text == "nearest"
+
+
+# -- P1.1 / D-K2: distance metrics ---------------------------------------------
+
+
+def test_metric_selects_the_pgvector_operator() -> None:
+    """Each metric compiles to its own operator, and only cosine takes the
+    indexed projection — 0017's partial indexes carry the cosine opclass, so a
+    `<#>` or `<->` ordering cannot be answered from them."""
+    assert _DIM8 in _HNSW_DIMS
+    cosine, cosine_predicate = _dense_order_expr(_DIM8, "cosine")
+    assert "<=>" in cosine
+    assert f"vector({_DIM8})" in cosine and cosine_predicate  # HNSW-matching form
+
+    for metric, operator in (("dot", "<#>"), ("l2", "<->")):
+        expr, predicate = _dense_order_expr(_DIM8, metric)
+        assert expr == f"embedding {operator} CAST(:q AS vector)"
+        assert predicate == ""  # exact scan: no width restriction to add
+
+    # An unrecognized metric degrades to the default rather than emitting broken
+    # SQL — the API validates the vocabulary, so reaching here means a bug, and
+    # answering with cosine beats failing the search.
+    assert _dense_order_expr(_DIM8, "nonsense") == _dense_order_expr(_DIM8, "cosine")
+
+
+def test_every_metric_scores_higher_is_better() -> None:
+    """Callers threshold uniformly on the score, so no metric may return a
+    "lower is better" value — `<#>` is negated and `<->` is inverted."""
+    assert _dense_score_expr("D", "cosine") == "1 - (D)"
+    assert _dense_score_expr("D", "dot") == "-(D)"
+    assert _dense_score_expr("D", "l2") == "1 / (1 + (D))"
+
+
+@pytest.mark.parametrize("metric", ["cosine", "dot", "l2"])
+async def test_each_metric_finds_the_nearest_chunk(
+    adapter: PgVectorAdapter, admin_engine: AsyncEngine, metric: str
+) -> None:
+    """The metric reaches real SQL and every one of them ranks the identical
+    vector first. Unit vectors are used so all three metrics agree on the
+    answer — what varies is the score scale, asserted separately below."""
+    ws, kb, doc = await _seed_kb_and_doc(admin_engine, f"Metric KB {metric}")
+    await adapter.ensure_collection(ws, kb, dim=5)
+    await adapter.upsert(
+        ws,
+        kb,
+        [
+            _chunk(doc, 0, "nearest", [1.0, 0.0, 0.0, 0.0, 0.0]),
+            _chunk(doc, 1, "orthogonal", [0.0, 1.0, 0.0, 0.0, 0.0]),
+            _chunk(doc, 2, "opposite", [-1.0, 0.0, 0.0, 0.0, 0.0]),
+        ],
+    )
+    results = await adapter.dense_search(ws, kb, [1.0, 0.0, 0.0, 0.0, 0.0], k=3, metric=metric)
+    assert [r.chunk.text for r in results] == ["nearest", "orthogonal", "opposite"]
+    # Descending, whatever the metric's scale.
+    assert [r.score for r in results] == sorted((r.score for r in results), reverse=True)
+
+
+async def test_metric_score_scales_are_as_documented(
+    adapter: PgVectorAdapter, admin_engine: AsyncEngine
+) -> None:
+    """The exact values matter because `retriever_min_score` is compared against
+    them — a floor tuned on cosine means something different under dot."""
+    ws, kb, doc = await _seed_kb_and_doc(admin_engine, "Metric scale KB")
+    await adapter.ensure_collection(ws, kb, dim=5)
+    await adapter.upsert(ws, kb, [_chunk(doc, 0, "identical", [1.0, 0.0, 0.0, 0.0, 0.0])])
+    probe = [1.0, 0.0, 0.0, 0.0, 0.0]
+
+    for metric, expected in (("cosine", 1.0), ("dot", 1.0), ("l2", 1.0)):
+        hit = (await adapter.dense_search(ws, kb, probe, k=1, metric=metric))[0]
+        assert hit.score == pytest.approx(expected), metric
+
+    # A vector twice as long: cosine is unmoved (direction is identical), while
+    # dot doubles — the magnitude sensitivity that makes dot a different scale.
+    await adapter.upsert(ws, kb, [_chunk(doc, 1, "double", [2.0, 0.0, 0.0, 0.0, 0.0])])
+    by_metric = {
+        metric: {
+            r.chunk.text: r.score
+            for r in await adapter.dense_search(ws, kb, probe, k=2, metric=metric)
+        }
+        for metric in ("cosine", "dot")
+    }
+    assert by_metric["cosine"]["double"] == pytest.approx(1.0)
+    assert by_metric["dot"]["double"] == pytest.approx(2.0)
+
+
+async def test_hybrid_alpha_and_explain_in_sql(
+    adapter: PgVectorAdapter, admin_engine: AsyncEngine
+) -> None:
+    """pgvector fuses natively, so alpha and explain are SQL binds rather than
+    the base class's Python path — they need proving separately from the shared
+    conformance suite."""
+    ws, kb, doc = await _seed_kb_and_doc(admin_engine, "Alpha KB")
+    await adapter.ensure_collection(ws, kb, dim=5)
+    dense_only = _chunk(doc, 0, "unrelated wording entirely", [1.0, 0.0, 0.0, 0.0, 0.0])
+    keyword_only = _chunk(doc, 1, "quarterly revenue forecast", [0.0, 0.0, 0.0, 0.0, 1.0])
+    await adapter.upsert(ws, kb, [dense_only, keyword_only])
+    probe, query = [1.0, 0.0, 0.0, 0.0, 0.0], "quarterly revenue"
+
+    dense_end = await adapter.hybrid_search(ws, kb, query, probe, 2, alpha=1.0)
+    assert dense_end[0].chunk.id == dense_only.id
+    keyword_end = await adapter.hybrid_search(ws, kb, query, probe, 2, alpha=0.0)
+    assert keyword_end[0].chunk.id == keyword_only.id
+
+    explained = {
+        s.chunk.id: s.debug
+        for s in await adapter.hybrid_search(ws, kb, query, probe, 2, explain=True)
+    }
+    # `keyword_only` is in both candidate lists (dense returns everything with an
+    # embedding), so both ranks are populated; the ranks themselves come straight
+    # out of the fusion CTE.
+    assert explained[dense_only.id] == {"dense_rank": 1, "keyword_rank": None}
+    assert explained[keyword_only.id] == {"dense_rank": 2, "keyword_rank": 1}

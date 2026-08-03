@@ -50,12 +50,21 @@ class ModelProfile(BaseModel):
     # `params`; like `api_key`, this layer never reads the credential store.
     credential_params: dict[str, str] = Field(default_factory=dict)
     is_default: bool = False
+    #: What this profile is *for* (P5.1) — `chat` | `embedding` | `rerank`.
+    #: Read at pick time and at probe time, never inside a call: LiteLLM decides
+    #: what a model can actually do, and a profile mislabelled here must not stop
+    #: working. Defaults to `chat`, which is what every pre-P5.1 profile is.
+    modality: str = "chat"
 
 
 class TestConnectionResult(BaseModel):
     ok: bool
     message: str
     latency_ms: int
+    #: Vector width, from an embedding probe only (P5.1). `None` for a chat or
+    #: rerank profile, where the question has no answer — distinct from 0, which
+    #: would claim the model returned an empty vector.
+    dim: int | None = None
 
 
 def _litellm_params(profile: ModelProfile) -> dict[str, Any]:
@@ -125,22 +134,40 @@ def _sanitize_error(error: Exception) -> str:
 
 
 async def test_connection(profile: ModelProfile) -> TestConnectionResult:
-    """The models-UI "Test connection" probe: one minimal completion through
-    a single-profile Router. Failures come back as a result, not an
-    exception — the UI shows the provider's message in plain language (URLs
-    stripped, LL6)."""
+    """The models-UI "Test connection" probe, in the shape the profile claims.
+
+    A chat completion for a chat (or rerank) profile; **one embedding call for
+    an embedding profile** (P5.1). Probing an embedding model with a completion
+    is not a stricter test, it is the wrong test: it fails every time, with a
+    provider message about chat that names nothing the user did wrong. The
+    embedding probe also answers the question the chat probe never could — the
+    vector width — which is what makes the P3.4 drift guard predictable rather
+    than a surprise at the next re-index.
+
+    `rerank` stays on the completion probe deliberately: `arerank` needs real
+    documents to score, so a synthetic probe would be testing the fixture. The
+    profile still has to reach the provider, which is what the probe is for.
+
+    Failures come back as a result, not an exception — the UI shows the
+    provider's message in plain language (URLs stripped, LL6)."""
     started = time.monotonic()
+    dim: int | None = None
     try:
         # Router construction validates the provider — an unknown provider
         # fails here, before any call, and must surface as a result too.
         router = build_router([profile])
-        await router.acompletion(
-            model=profile.name,
-            messages=[{"role": "user", "content": "ping"}],
-            max_tokens=1,
-        )
+        if profile.modality == "embedding":
+            response = await router.aembedding(model=profile.name, input=["ping"])
+            vectors = [row["embedding"] for row in response.data]
+            dim = len(vectors[0]) if vectors else 0
+        else:
+            await router.acompletion(
+                model=profile.name,
+                messages=[{"role": "user", "content": "ping"}],
+                max_tokens=1,
+            )
     except Exception as error:  # provider errors are the expected failure mode
         latency_ms = int((time.monotonic() - started) * 1000)
         return TestConnectionResult(ok=False, message=_sanitize_error(error), latency_ms=latency_ms)
     latency_ms = int((time.monotonic() - started) * 1000)
-    return TestConnectionResult(ok=True, message="connected", latency_ms=latency_ms)
+    return TestConnectionResult(ok=True, message="connected", latency_ms=latency_ms, dim=dim)

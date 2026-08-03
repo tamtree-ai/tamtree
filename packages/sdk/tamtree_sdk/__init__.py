@@ -105,6 +105,7 @@ from tamtree_sdk.hooks import (
 from tamtree_sdk.host import HostServices, ObjectStoreHandle, UsageEntry
 from tamtree_sdk.http_client import SafeHttpClient
 from tamtree_sdk.ids import uuid7
+from tamtree_sdk.indexing import IndexedItem, Indexer, IndexItem, IndexResult
 from tamtree_sdk.items import BinaryRef, Item
 from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec, RecordMapping
 from tamtree_sdk.licensing import ManifestWarning, looks_like_spdx
@@ -152,6 +153,12 @@ from tamtree_sdk.resources import (
     TemplateSpec,
     ToolRequirement,
 )
+from tamtree_sdk.retrieval import (
+    RetrievalPayload,
+    RetrievalUsed,
+    RetrievedChunk,
+    Retriever,
+)
 from tamtree_sdk.templating import TemplateError, render_template, validate_template
 from tamtree_sdk.tiers import SUPPORTED_TIERS, ExtensionTier
 from tamtree_sdk.tools import (
@@ -163,6 +170,8 @@ from tamtree_sdk.tools import (
     ToolSpec,
 )
 from tamtree_sdk.vectorstore import (
+    DEFAULT_DISTANCE_METRIC,
+    DISTANCE_METRICS,
     RRF_K,
     AdapterCapabilities,
     Chunk,
@@ -177,6 +186,8 @@ __version__ = "0.1.0.dev0"
 __all__ = [
     "CODE_CATEGORIES",
     "CONTRACTS_VERSION",
+    "DEFAULT_DISTANCE_METRIC",
+    "DISTANCE_METRICS",
     "ENTRY_POINT_GROUPS",
     "GROUP_CREDENTIAL_PROVIDERS",
     "GROUP_CREDENTIAL_TYPES",
@@ -246,6 +257,10 @@ __all__ = [
     "HttpResponseSpec",
     "HumanMessageEvent",
     "IdempotencyStore",
+    "IndexItem",
+    "IndexResult",
+    "IndexedItem",
+    "Indexer",
     "IngestContext",
     "Item",
     "JudgeScore",
@@ -285,6 +300,10 @@ __all__ = [
     "ResourceEnvelope",
     "ResourceKind",
     "ResourceMeta",
+    "RetrievalPayload",
+    "RetrievalUsed",
+    "RetrievedChunk",
+    "Retriever",
     "RunCompleteEvent",
     "RunError",
     "RunEvent",

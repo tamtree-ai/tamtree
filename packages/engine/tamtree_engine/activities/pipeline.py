@@ -116,6 +116,7 @@ from tamtree_engine.stores import (
     DeclarativeNodeGate,
     FlowProvider,
     GuardrailGateway,
+    Indexer,
     ModelResolver,
     ObjectStore,
     Retriever,
@@ -972,13 +973,21 @@ class PipelineActivities:
             # the node can never reach another tenant's library; None when the
             # worker has no DB handle (in-memory/dev boots).
             assets=self._asset_store(ws_store, inp.run),
+            # P2.1 / P6.2: the one retrieval seam, behind both `ctx.knowledge()`
+            # and `ctx.knowledge_search()`. Passed straight through — it is
+            # already workspace-scoped per call, so unlike the asset store it
+            # needs no per-run binding. None on a worker booted without one, and
+            # the node then fails loudly (I4).
+            retriever=self._ctx.retriever,
+            # P9.1: the write half, behind `ctx.indexing()`. Passed straight
+            # through for the same reason the retriever is — it scopes every
+            # call by workspace itself, so there is nothing to bind per run.
+            indexer=self._ctx.indexer,
             egress_block_private=self._ctx.settings.egress_block_private,
             # §6.7 `$vars`: the snapshot the workflow sent with this dispatch.
             variables=inp.variables,
-            # P6.2 / WS4: knowledge retrieval and one-detector checks, reaching
-            # the same backends a crew reaches. Each is None / empty on a worker
-            # booted without them, and the node then fails loudly (I4).
-            retriever=self._ctx.retriever,
+            # WS4: the detectors a `Check` node names, reaching the same
+            # backends a crew reaches. Empty on a worker booted without them.
             detectors=self._ctx.registry.guardrails(),
             guardrails=self._ctx.guardrails,
         )
@@ -2194,10 +2203,11 @@ class _NodeExecutionContext:
         publish: Callable[["RunEvent"], Awaitable[None]] | None = None,
         credential_provider: CredentialProvider | None = None,
         assets: AssetStore | None = None,
+        retriever: Retriever | None = None,
+        indexer: Indexer | None = None,
         egress_block_private: bool = False,
         egress_allowlist: list[str] | None = None,
         variables: dict[str, Any] | None = None,
-        retriever: "Retriever | None" = None,
         detectors: "Mapping[str, GuardrailDetector] | None" = None,
         guardrails: "GuardrailGateway | None" = None,
     ) -> None:
@@ -2224,13 +2234,14 @@ class _NodeExecutionContext:
         self._publish = publish
         self._credential_provider = credential_provider
         self._assets = assets
+        self._retriever = retriever
+        self._indexer = indexer
         self._egress_block_private = egress_block_private
         self._egress_allowlist = list(egress_allowlist or [])
         self._http: SafeHttpClient | None = None
-        # P6.2 / WS4: the read side of knowledge, and the detectors a `Check`
-        # node names. Detectors arrive through `RuntimeContext.registry` only —
-        # this module knows no detector names (§6.5).
-        self._retriever = retriever
+        # WS4: the detectors a `Check` node names. They arrive through
+        # `RuntimeContext.registry` only — this module knows no detector names
+        # (§6.5). The read side of knowledge is `self._retriever`, bound above.
         self._detectors = dict(detectors or {})
         self._guardrails = guardrails
         self._judge_fn: Any | None = None
@@ -2325,6 +2336,31 @@ class _NodeExecutionContext:
             raise RuntimeError("asset store is not configured on this worker")
         return self._assets
 
+    def knowledge(self) -> Retriever:
+        """§17.5 knowledge-retrieval seam (P2.1). Unavailable on a worker booted
+        without one (the CLI local runner, goldens), and raising is the point:
+        a `knowledge_search` node that silently retrieved nothing would be
+        indistinguishable from an empty knowledge base, which is the single most
+        misleading failure this node could have."""
+        if self._retriever is None:
+            raise RuntimeError(
+                "knowledge is not available in this runtime"
+                " (no retriever is configured on this worker)"
+            )
+        return self._retriever
+
+    def indexing(self) -> Indexer:
+        """§17.5 knowledge-indexing seam (P9.1). Absent on a worker booted
+        without one, and raising for the mirror of `knowledge()`'s reason: an
+        upsert that quietly indexed nothing reports success, and the knowledge
+        base looks empty for reasons nobody can trace back to this step."""
+        if self._indexer is None:
+            raise RuntimeError(
+                "indexing is not available in this runtime"
+                " (no indexer is configured on this worker)"
+            )
+        return self._indexer
+
     async def emit_event(self, event: "RunEvent") -> None:
         """Live fan-out (P4.2): token deltas and node events reach the §6.10
         publisher while the step is still running — that is what makes chat
@@ -2416,24 +2452,50 @@ class _NodeExecutionContext:
         min_score: float | None = None,
         filters: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
-        """P6.2 retrieval for a pipeline node — straight delegation to the
-        server-side `Retriever`, bound to this run's workspace so a node can
-        never search another tenant's knowledge base. Same code, and so the
-        same chunk dicts, the managed `knowledge.search` tool gives an agent."""
+        """P6.2 retrieval for a pipeline node, bound to this run's workspace so
+        a node can never search another tenant's knowledge base. Same service,
+        and so the same ranked chunks, the managed `knowledge.search` tool gives
+        an agent and `ctx.knowledge()` gives the `knowledge_search` node.
+
+        Two translations sit here rather than in the seam, because P2.1 (D-K10)
+        left one `Retriever` and this is the older of its two callers:
+
+        - `min_score` is this method's name for what the seam spells
+          `threshold`. Both mean the KB's `retriever_min_score` overridden per
+          call; the argument keeps its name because it is the published node
+          contract (§17.3, contracts 1.15.0).
+        - The seam returns a `RetrievalPayload` — chunks plus the config the
+          search actually resolved to. This flattens it back to the plain dicts
+          this method has always returned, dropping `used` and the neighbour
+          chunks the payload may carry, which no caller here asks for. A node
+          wanting either reaches `ctx.knowledge()` instead.
+        """
         if self._retriever is None:
             raise RuntimeError(
                 "this worker has no knowledge backend configured, so this step "
                 "cannot search a knowledge base"
             )
-        return await self._retriever.search(
+        payload = await self._retriever.search(
             self.workspace_id,
             kb_id,
             query,
             k=k,
             mode=mode,
-            min_score=min_score,
+            threshold=min_score,
             filters=filters,
         )
+        return [
+            {
+                "id": chunk.id,
+                "text": chunk.text,
+                "score": chunk.score,
+                "document_id": chunk.document_id,
+                "ord": chunk.ord,
+                "metadata": dict(chunk.metadata),
+            }
+            for chunk in payload.chunks
+            if not chunk.is_context
+        ]
 
     async def check(
         self,

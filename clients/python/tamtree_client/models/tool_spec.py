@@ -1,11 +1,15 @@
 from collections.abc import Mapping
-from typing import Any, TypeVar, Union, cast
+from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.tool_spec_kind import ToolSpecKind
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.tool_spec_config import ToolSpecConfig
+
 
 T = TypeVar("T", bound="ToolSpec")
 
@@ -17,6 +21,7 @@ class ToolSpec:
         id (str):
         kind (ToolSpecKind):
         allow_autonomous (Union[Unset, bool]):  Default: False.
+        config (Union[Unset, ToolSpecConfig]):
         endpoint (Union[None, Unset, str]):
         entrypoint (Union[None, Unset, str]):
         mcp_server_id (Union[None, Unset, str]):
@@ -26,6 +31,7 @@ class ToolSpec:
     id: str
     kind: ToolSpecKind
     allow_autonomous: Union[Unset, bool] = False
+    config: Union[Unset, "ToolSpecConfig"] = UNSET
     endpoint: Union[None, Unset, str] = UNSET
     entrypoint: Union[None, Unset, str] = UNSET
     mcp_server_id: Union[None, Unset, str] = UNSET
@@ -38,6 +44,10 @@ class ToolSpec:
         kind = self.kind.value
 
         allow_autonomous = self.allow_autonomous
+
+        config: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.config, Unset):
+            config = self.config.to_dict()
 
         endpoint: Union[None, Unset, str]
         if isinstance(self.endpoint, Unset):
@@ -69,6 +79,8 @@ class ToolSpec:
         )
         if allow_autonomous is not UNSET:
             field_dict["allow_autonomous"] = allow_autonomous
+        if config is not UNSET:
+            field_dict["config"] = config
         if endpoint is not UNSET:
             field_dict["endpoint"] = endpoint
         if entrypoint is not UNSET:
@@ -82,12 +94,21 @@ class ToolSpec:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.tool_spec_config import ToolSpecConfig
+
         d = dict(src_dict)
         id = d.pop("id")
 
         kind = ToolSpecKind(d.pop("kind"))
 
         allow_autonomous = d.pop("allow_autonomous", UNSET)
+
+        _config = d.pop("config", UNSET)
+        config: Union[Unset, ToolSpecConfig]
+        if isinstance(_config, Unset):
+            config = UNSET
+        else:
+            config = ToolSpecConfig.from_dict(_config)
 
         def _parse_endpoint(data: object) -> Union[None, Unset, str]:
             if data is None:
@@ -122,6 +143,7 @@ class ToolSpec:
             id=id,
             kind=kind,
             allow_autonomous=allow_autonomous,
+            config=config,
             endpoint=endpoint,
             entrypoint=entrypoint,
             mcp_server_id=mcp_server_id,

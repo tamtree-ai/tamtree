@@ -15,7 +15,7 @@ Two properties this module owes the boundary:
   a report that rolls back with it.
 
 No RLS context is set: `error_reports` has no tenant policy by design (see
-migration 0073), and the worker role holds INSERT and nothing else.
+migration 0083), and the worker role holds INSERT and nothing else.
 
 `PostgresErrorReportReader` (T3.2b) is the other half: what an `ERR-` reference
 resolves to, for the operator holding the owner connection. It is separate from
@@ -130,7 +130,7 @@ class PostgresErrorReportReader:
     """T3.2b: the read side of D-E7 — what an `ERR-` reference resolves to.
 
     **Owner connection only.** No runtime role holds SELECT on `error_reports`
-    (migration 0073), so this is not a seam a request path can be handed by
+    (migration 0083), so this is not a seam a request path can be handed by
     accident: the two callers are `tamtree errors` (an operator's shell) and
     the D-E8 dev-mode join, which the API wires *only* when
     `TAMTREE_SHOW_ERROR_DETAILS` is set. Handing it the `tamtree_app` engine
@@ -181,7 +181,7 @@ class PostgresErrorReportReader:
         limit: int = 20,
     ) -> list[StoredErrorReport]:
         """Triage, newest first. The filters are exactly the two indexes
-        migration 0073 built — `(run_id, created_at)` and
+        migration 0083 built — `(run_id, created_at)` and
         `(workspace_id, category, created_at)` — so a triage query never
         sequential-scans a table that grows with every retried attempt."""
         where: list[str] = []

@@ -24,8 +24,10 @@ from tamtree_engine.stores import (
     EventPublisher,
     FlowProvider,
     GuardrailGateway,
+    Indexer,
     Ingestor,
     KbStore,
+    KbSyncScanner,
     ModelResolver,
     ObjectStore,
     OutputDeliverer,
@@ -109,12 +111,11 @@ class RuntimeContext:
     declarative_nodes: DeclarativeNodeGate | None = None
     knowledge: KbStore | None = None  # KB ingest lifecycle writer (P6.1)
     ingestor: Ingestor | None = None  # KB ingest pipeline seam (P6.1)
-    # P6.2 retrieval for pipeline nodes (`ctx.knowledge_search`) — the read side
-    # of the same knowledge bases `ingestor` writes, running the same code the
-    # managed `knowledge.search` tool runs for an agent. None ⇒ the node fails
-    # loudly with "this worker has no knowledge backend configured" (I4: the
-    # kernel must still boot with zero extensions wired).
-    retriever: Retriever | None = None
+    # P6.1 (D-K7) scheduled re-sync scan. Separate from `knowledge` because it
+    # reads across workspaces for the tamtree-system sweep rather than acting on
+    # one document. None ⇒ the sweep reports zero, exactly like the partition and
+    # retention ticks on a worker booted without their seams.
+    kb_sync: KbSyncScanner | None = None
     guardrails: GuardrailGateway | None = None  # WS4 rules/judge/event log (P7.1)
     evals: EvalGateway | None = None  # WS4 eval plan/case-run/score seam (P7.4)
     promotions: PromotionGateway | None = None  # WS4 promotion-gate finalize seam (P7.5)
@@ -126,3 +127,21 @@ class RuntimeContext:
     # always sets `asset_db`) is unaffected and a misconfigured prod worker still
     # fails loudly rather than silently dropping writes.
     asset_store: AssetStore | None = None
+    # P2.1 (D-K10): the one knowledge-retrieval seam, reached two ways — as the
+    # `Retriever` itself through `ctx.knowledge()` (the `knowledge_search` node),
+    # and flattened to plain dicts through `ctx.knowledge_search()` (P6.2's
+    # `tamtree.retrieve`). Injected by server boot as an adapter over
+    # `KnowledgeRetrievalService`, the same service the agent tool and the search
+    # endpoint go through, so no two callers can see one knowledge base
+    # differently. None on a worker booted without one (the CLI local runner,
+    # goldens), where both raise rather than pretending the base was empty — I4:
+    # the kernel must still boot with zero extensions wired.
+    retriever: Retriever | None = None
+    # P9.1 (D-K11): the write half, behind `ctx.indexing()` — the
+    # `knowledge_upsert` node's only route into a knowledge base. Injected by
+    # server boot as an adapter over `KnowledgeIndexService`, which shares the
+    # chunk→embed→store tail with the built-in ingest, so a document a pipeline
+    # wrote is indistinguishable from one an upload produced. None on a worker
+    # booted without one, where the node raises rather than reporting a
+    # successful upsert that stored nothing (I4).
+    indexer: Indexer | None = None

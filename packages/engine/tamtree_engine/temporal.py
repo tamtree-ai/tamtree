@@ -46,6 +46,7 @@ with workflow.unsafe.imports_passed_through():
         EvalRunWorkflow,
         GuardrailDriftWorkflow,
         KbIngestWorkflow,
+        KbSyncSweepWorkflow,
         OnlineEvalWorkflow,
         PartitionMaintenanceWorkflow,
         PipelineWorkflow,
@@ -99,6 +100,9 @@ class ProbeResult(BaseModel):
     ok: bool
     message: str
     latency_ms: int
+    #: P5.1: vector width from an embedding probe; `None` for every other
+    #: modality. Defaulted so a worker on the older shape still deserializes.
+    dim: int | None = None
 
 
 class SystemActivities:
@@ -200,6 +204,7 @@ WORKFLOWS: list[type] = [
     GuardrailDriftWorkflow,
     HelloWorkflow,
     KbIngestWorkflow,
+    KbSyncSweepWorkflow,
     OnlineEvalWorkflow,
     PartitionMaintenanceWorkflow,
     PipelineWorkflow,
@@ -284,6 +289,8 @@ def worker_activities(
         kb_ingest.run_ingest,
         kb_ingest.complete_ingest,
         kb_ingest.fail_ingest,
+        kb_ingest.scan_due_kbs,
+        kb_ingest.mark_kbs_synced,
         guardrails.run_async_guardrails,
         evals.load_eval_plan,
         evals.run_eval_case,

@@ -12,12 +12,21 @@ import contextlib
 import json
 import re
 import shutil
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from tamtree_sdk import FlowDefinition
+
+# P2.1 (D-K10) / P9.1 (D-K11): the knowledge seams — read through `Retriever`,
+# write through `Indexer` — are declared in the SDK rather than here, because
+# `ExecutionContext.knowledge()` / `.indexing()` have to name them and the SDK
+# may not import any other Tamtree package (import-linter Rule 5) — the same
+# reason `AssetStore` lives there. Re-exported so engine-side code reads as
+# though they sat with the other seams, which is where a reader will look.
+from tamtree_sdk.indexing import IndexedItem, Indexer, IndexItem, IndexResult
+from tamtree_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk, Retriever
 
 from tamtree_engine.lifecycle import RunLifecycleStatus
 
@@ -34,6 +43,7 @@ if TYPE_CHECKING:
         GuardrailDriftTarget,
         IngestPlan,
         IngestResult,
+        KbSyncDueKb,
         OnlineEvalTarget,
         OnlineJudgeOutcome,
         OnlineRollupResult,
@@ -59,14 +69,23 @@ __all__ = [
     "FlowProvider",
     "GuardrailGateway",
     "InMemoryObjectStore",
+    "IndexItem",
+    "IndexResult",
+    "IndexedItem",
+    "Indexer",
     "Ingestor",
     "KbStore",
+    "KbSyncScanner",
     "ModelResolver",
     "ObjectStore",
     "ObjectStoreTenantError",
     "OutputDeliverer",
     "PartitionMaintainer",
     "PluginGate",
+    "RetrievalPayload",
+    "RetrievalUsed",
+    "RetrievedChunk",
+    "Retriever",
     "RunStore",
     "SegmentRunner",
     "SkillScanGateway",
@@ -488,31 +507,15 @@ class ModelResolver(Protocol):
         ...
 
 
-@runtime_checkable
-class Retriever(Protocol):
-    """P6.2 retrieval seam for pipeline nodes. Implemented in the server (it
-    owns `knowledge_bases`, the embedder and the `VectorStoreAdapter`
-    resolution) so the engine never imports the AI or vectorstore stacks
-    (§20.2 rule 4). Chunks come back as plain dicts, the way `ModelResolver`
-    returns plain profile dicts — and the *same* dicts the managed
-    `knowledge.search` tool hands an agent, from the same code, so a node and
-    an agent can never see one knowledge base differently.
-
-    `k`/`mode`/`min_score`/`filters` are per-call overrides of the KB's own
-    retriever config (P6.7): None means "use the knowledge base's setting",
-    and `filters` merges over the KB's rather than replacing them."""
-
-    async def search(
-        self,
-        workspace_id: str,
-        kb_id: str,
-        query: str,
-        *,
-        k: int | None = None,
-        mode: str | None = None,
-        min_score: float | None = None,
-        filters: dict[str, Any] | None = None,
-    ) -> list[dict[str, Any]]: ...
+# `Retriever` was declared here through P6.2. It moved to `tamtree_sdk.retrieval`
+# in P2.1 (imported and re-exported at the top of this module) and is not
+# redeclared: `ExecutionContext.knowledge()` has to name it, the SDK may not
+# import the engine, and two protocols over one knowledge base is exactly the
+# divergence D-K10 exists to prevent. The SDK's is a superset — `threshold`
+# spells what this one called `min_score`, and `alpha` / `neighbor_radius` /
+# `rerank` / `explain` are new — and it returns a `RetrievalPayload` rather than
+# bare dicts. `ctx.knowledge_search` still hands nodes plain dicts, by flattening
+# that payload in `activities/pipeline.py`.
 
 
 @runtime_checkable
@@ -868,6 +871,42 @@ class PartitionMaintainer(Protocol):
     created, so a steady-state tick reports 0."""
 
     async def ensure_partitions(self, *, now: "datetime", months_ahead: int) -> int: ...
+
+
+@runtime_checkable
+class KbSyncScanner(Protocol):
+    """P6.1 (D-K7) scheduled-re-sync seam: which knowledge bases are due for a
+    re-sync, and which of their documents can actually be re-fetched.
+
+    Split from `KbStore` because it is swept work rather than per-document
+    lifecycle, and it answers across *all* workspaces — the sweep runs in
+    `tamtree-system` with no tenant in scope, so this is the one knowledge seam
+    whose methods do not take a `workspace_id`. Every row it returns carries
+    the workspace it belongs to, and everything downstream re-scopes per
+    document.
+
+    **Re-syncability is the implementation's question, not this Protocol's.**
+    A source is re-syncable when it can re-read its origin, which is a property
+    of the registered `KnowledgeSource` — so the implementation resolves it
+    rather than the sweep matching on a list of kinds. That is what lets a
+    `connectors/` source be swept with no change to the engine (BC5).
+    """
+
+    async def scan_due(self, *, now: "datetime", limit: int) -> list["KbSyncDueKb"]:
+        """Knowledge bases whose sync period has elapsed, most overdue first,
+        each with the documents worth re-fetching. Bounded by `limit` KBs so a
+        tick's size is predictable; the remainder stay due for the next one."""
+        ...
+
+    async def mark_synced(self, *, now: "datetime", kbs: "Sequence[KbSyncDueKb]") -> int:
+        """Stamp `last_synced_at`, returning how many rows were stamped.
+
+        Called *after* the ingests are enqueued, deliberately: a sweep that
+        died between the two re-enqueues the same documents next tick, and the
+        content-hash skip makes that nearly free. Stamping first would instead
+        lose a period's worth of freshness silently, which is the failure worth
+        avoiding."""
+        ...
 
 
 class InMemoryFlowProvider:

@@ -1,0 +1,135 @@
+from collections.abc import Mapping
+from typing import Any, TypeVar, Union, cast
+
+from attrs import define as _attrs_define
+from attrs import field as _attrs_field
+
+from ..types import UNSET, Unset
+
+T = TypeVar("T", bound="UsedConfigOut")
+
+
+@_attrs_define
+class UsedConfigOut:
+    """
+    Attributes:
+        alpha (Union[None, float]):
+        distance_metric (str):
+        embed_profile (str):
+        k (int):
+        mode (str):
+        vector_store (str):
+        graph_expanded (Union[Unset, bool]):  Default: False.
+        neighbor_radius (Union[Unset, int]):  Default: 0.
+        reranked (Union[Unset, bool]):  Default: False.
+    """
+
+    alpha: Union[None, float]
+    distance_metric: str
+    embed_profile: str
+    k: int
+    mode: str
+    vector_store: str
+    graph_expanded: Union[Unset, bool] = False
+    neighbor_radius: Union[Unset, int] = 0
+    reranked: Union[Unset, bool] = False
+    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        alpha: Union[None, float]
+        alpha = self.alpha
+
+        distance_metric = self.distance_metric
+
+        embed_profile = self.embed_profile
+
+        k = self.k
+
+        mode = self.mode
+
+        vector_store = self.vector_store
+
+        graph_expanded = self.graph_expanded
+
+        neighbor_radius = self.neighbor_radius
+
+        reranked = self.reranked
+
+        field_dict: dict[str, Any] = {}
+        field_dict.update(self.additional_properties)
+        field_dict.update(
+            {
+                "alpha": alpha,
+                "distance_metric": distance_metric,
+                "embed_profile": embed_profile,
+                "k": k,
+                "mode": mode,
+                "vector_store": vector_store,
+            }
+        )
+        if graph_expanded is not UNSET:
+            field_dict["graph_expanded"] = graph_expanded
+        if neighbor_radius is not UNSET:
+            field_dict["neighbor_radius"] = neighbor_radius
+        if reranked is not UNSET:
+            field_dict["reranked"] = reranked
+
+        return field_dict
+
+    @classmethod
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        d = dict(src_dict)
+
+        def _parse_alpha(data: object) -> Union[None, float]:
+            if data is None:
+                return data
+            return cast(Union[None, float], data)
+
+        alpha = _parse_alpha(d.pop("alpha"))
+
+        distance_metric = d.pop("distance_metric")
+
+        embed_profile = d.pop("embed_profile")
+
+        k = d.pop("k")
+
+        mode = d.pop("mode")
+
+        vector_store = d.pop("vector_store")
+
+        graph_expanded = d.pop("graph_expanded", UNSET)
+
+        neighbor_radius = d.pop("neighbor_radius", UNSET)
+
+        reranked = d.pop("reranked", UNSET)
+
+        used_config_out = cls(
+            alpha=alpha,
+            distance_metric=distance_metric,
+            embed_profile=embed_profile,
+            k=k,
+            mode=mode,
+            vector_store=vector_store,
+            graph_expanded=graph_expanded,
+            neighbor_radius=neighbor_radius,
+            reranked=reranked,
+        )
+
+        used_config_out.additional_properties = d
+        return used_config_out
+
+    @property
+    def additional_keys(self) -> list[str]:
+        return list(self.additional_properties.keys())
+
+    def __getitem__(self, key: str) -> Any:
+        return self.additional_properties[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.additional_properties[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self.additional_properties[key]
+
+    def __contains__(self, key: str) -> bool:
+        return key in self.additional_properties

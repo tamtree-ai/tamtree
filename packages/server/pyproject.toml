@@ -37,6 +37,10 @@ dependencies = [
 # adapter is its own distribution under plugins/ (G11), discovered by entry
 # point, so this extra pulls in the plugin rather than the vendor client.
 qdrant = ["tamtree-vectorstore-qdrant"]
+# In-process embeddings (P11.3, D-K5). `pip install tamtree-server[fastembed]` —
+# the provider is its own distribution under plugins/, discovered by entry point,
+# so this extra pulls in the plugin rather than the model runtime directly.
+fastembed = ["tamtree-embeddings-fastembed"]
 # S3-compatible object store (WS8/§18.1). `pip install tamtree-server[s3]`;
 # s3store.py lazy-imports boto3, so `file://` deployments never need it. It is
 # already present in the production image via tamtree-nodes.
@@ -49,10 +53,15 @@ tamtree = "tamtree_server.cli:run"
 server-credentials = "tamtree_server.credentials:register"
 server-pgvector = "tamtree_server.pgvector_adapter:register"
 server-pgvector-memory = "tamtree_server.pgvector_memory:register"
+# P7.1: registers `local_volume` only when TAMTREE_KB_VOLUME_ROOTS names a
+# usable folder, which is how the source stays absent from the inventory on
+# every deployment that has not opted in.
+server-local-volume = "tamtree_server.local_volume:register"
 
 [tool.uv.sources]
 tamtree-sdk = { workspace = true }
 tamtree-engine = { workspace = true }
+tamtree-embeddings-fastembed = { workspace = true }
 tamtree-vectorstore-qdrant = { workspace = true }
 
 [build-system]

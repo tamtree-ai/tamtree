@@ -190,7 +190,7 @@ async def test_a_run_with_no_capture_details_to_nothing(admin_engine: AsyncEngin
 
 async def test_triage_filters_narrow_to_the_incident(admin_engine: AsyncEngine) -> None:
     """`tamtree errors list --workspace … --category platform --since …`: the
-    filters are the two indexes migration 0073 built."""
+    filters are the two indexes migration 0083 built."""
     reporter = PostgresErrorReporter(admin_engine)
     workspace = str(uuid.uuid4())
     ours = _report(workspace_id=workspace, category="platform", code="platform.schema_drift")

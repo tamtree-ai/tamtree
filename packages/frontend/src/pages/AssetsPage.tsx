@@ -12,12 +12,13 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
+import { Dropzone, type StagedFile } from '../components/upload/Dropzone';
 import { formatTimestamp } from '../lib/format';
 import { useSession } from '../lib/session';
 import { cn } from '../lib/utils';
@@ -38,6 +39,10 @@ import {
 } from '../lib/assets';
 
 const PAGE_SIZE = 24;
+
+/** What the upload copy has always promised. Enforced by the dropzone since
+ *  P11.1 rather than only being written on the label. */
+const MAX_ASSET_BYTES = 500 * 1024 * 1024;
 
 const SELECT_CLASS =
   'rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand';
@@ -420,29 +425,19 @@ function AssetTable({
   );
 }
 
-interface Staged {
-  file: File;
-  status: 'pending' | 'uploading' | 'done' | 'error';
-  error?: string;
-}
-
 function UploadPanel({ onClose, onUploaded }: { onClose: () => void; onUploaded: () => void }) {
   const queryClient = useQueryClient();
-  const inputRef = useRef<HTMLInputElement>(null);
-  const [staged, setStaged] = useState<Staged[]>([]);
+  const [staged, setStaged] = useState<StagedFile[]>([]);
   const [tags, setTags] = useState('');
-  const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
-
-  const add = (files: FileList | File[]) => {
-    const next = Array.from(files).map((file) => ({ file, status: 'pending' as const }));
-    if (next.length > 0) setStaged((prev) => [...prev, ...next]);
-  };
 
   const uploadAll = async () => {
     setBusy(true);
     for (let i = 0; i < staged.length; i += 1) {
-      if (staged[i].status === 'done') continue;
+      // `error` covers a file the dropzone refused before it was ever read, as
+      // well as one whose upload failed — neither should be retried in this
+      // loop, and `done` is already stored.
+      if (staged[i].status !== 'pending') continue;
       setStaged((prev) => prev.map((s, idx) => (idx === i ? { ...s, status: 'uploading' } : s)));
       try {
         await uploadAsset(staged[i].file, { tags: tags.trim() || undefined });
@@ -460,41 +455,19 @@ function UploadPanel({ onClose, onUploaded }: { onClose: () => void; onUploaded:
     onUploaded();
   };
 
+  const pending = staged.filter((entry) => entry.status === 'pending').length;
   const allDone = staged.length > 0 && staged.every((s) => s.status === 'done');
 
   return (
     <div className="mt-6 rounded border border-hairline bg-surface p-5 shadow-card">
-      <div
-        onDragOver={(event) => {
-          event.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={(event) => {
-          event.preventDefault();
-          setDragging(false);
-          add(event.dataTransfer.files);
-        }}
-        onClick={() => inputRef.current?.click()}
-        className={cn(
-          'flex cursor-pointer flex-col items-center justify-center rounded border border-dashed px-6 py-10 text-center',
-          dragging ? 'border-brand bg-brand-soft/40' : 'border-hairline-2 bg-canvas',
-        )}
-      >
-        <p className="text-sm text-ink-2">Drag files here, or click to choose</p>
-        <p className="mt-1 text-xs text-ink-3">Up to 500 MB per file. Kind is detected for you.</p>
-        <input
-          ref={inputRef}
-          type="file"
-          multiple
-          className="hidden"
-          aria-label="Choose files to upload"
-          onChange={(event) => {
-            if (event.target.files) add(event.target.files);
-            event.target.value = '';
-          }}
-        />
-      </div>
+      <Dropzone
+        staged={staged}
+        onAdd={(next) => setStaged((prev) => [...prev, ...next])}
+        maxBytes={MAX_ASSET_BYTES}
+        hint="Up to 500 MB per file. Kind is detected for you."
+        label="Choose files to upload"
+        disabled={busy}
+      />
 
       <div className="mt-4 flex flex-col gap-1.5">
         <Label htmlFor="upload-tags">Tags for these files</Label>
@@ -506,45 +479,12 @@ function UploadPanel({ onClose, onUploaded }: { onClose: () => void; onUploaded:
         />
       </div>
 
-      {staged.length > 0 && (
-        <ul className="mt-4 flex flex-col gap-1.5">
-          {staged.map((s, idx) => (
-            <li
-              key={`${s.file.name}-${idx}`}
-              className="flex items-center justify-between gap-3 rounded border border-hairline-2 bg-canvas px-3 py-2 text-[13px]"
-            >
-              <span className="truncate text-ink" title={s.file.name}>
-                {s.file.name}
-              </span>
-              <span
-                className={cn(
-                  'shrink-0 text-xs',
-                  s.status === 'done' && 'text-good-ink',
-                  s.status === 'error' && 'text-critical-ink',
-                  (s.status === 'pending' || s.status === 'uploading') && 'text-ink-3',
-                )}
-                title={s.error}
-              >
-                {s.status === 'done' && 'Uploaded'}
-                {s.status === 'uploading' && 'Uploading…'}
-                {s.status === 'pending' && `${formatBytes(s.file.size)}`}
-                {s.status === 'error' && (s.error ?? 'Failed')}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-
       <div className="mt-4 flex justify-end gap-2">
         <Button variant="ghost" size="sm" onClick={onClose}>
           {allDone ? 'Done' : 'Cancel'}
         </Button>
-        <Button
-          size="sm"
-          disabled={staged.length === 0 || busy || allDone}
-          onClick={() => void uploadAll()}
-        >
-          {busy ? 'Uploading…' : `Upload ${staged.length || ''}`.trim()}
+        <Button size="sm" disabled={pending === 0 || busy} onClick={() => void uploadAll()}>
+          {busy ? 'Uploading…' : `Upload ${pending || ''}`.trim()}
         </Button>
       </div>
     </div>

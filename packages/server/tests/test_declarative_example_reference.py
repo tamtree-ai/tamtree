@@ -20,6 +20,7 @@ See `examples/packages/support-triage-suite/journey.sh`.
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 from typing import Any
@@ -145,7 +146,8 @@ def test_it_materializes_a_manifest_the_studio_can_render() -> None:
 # -- the spec and the fixture agree --------------------------------------------
 
 
-async def test_it_fetches_every_page_and_maps_records_to_documents(http: _FixtureHttp) -> None:
+async def test_it_fetches_every_page_into_one_document(http: _FixtureHttp) -> None:
+    """Every page is read, and the whole source is one document (P7.2)."""
     source = DeclarativeKnowledgeSource(_spec())
     ctx = _context()
 
@@ -155,31 +157,38 @@ async def test_it_fetches_every_page_and_maps_records_to_documents(http: _Fixtur
     documents = [document async for document in iterator]
 
     fixture_total = len(http.fixture._TICKETS)
-    assert len(documents) == fixture_total, "pagination stopped early"
+    assert len(documents) == 1, "one document per API source, however many records"
+    assert documents[0].metadata["record_count"] == fixture_total, "pagination stopped early"
     # Three requests for five tickets at PAGE_SIZE 2 — a single-page fixture
     # would pass with the cursor wiring entirely broken.
     assert len(http.requests) == 3
 
 
-async def test_the_first_document_carries_the_declared_mapping(http: _FixtureHttp) -> None:
+async def test_the_document_carries_every_record_and_the_declared_mapping(
+    http: _FixtureHttp,
+) -> None:
     source = DeclarativeKnowledgeSource(_spec())
     ctx = _context()
 
     iterator = await source.fetch(
         {"api_host": "127.0.0.1", "project": "SUP", "credential_id": "cred-1"}, ctx
     )
-    first = await anext(aiter(iterator))
+    document = await anext(aiter(iterator))
     ticket = http.fixture._TICKETS[0]
 
-    assert first.uri == ticket["html_url"]  # uri_key
-    assert first.metadata["status"] == ticket["status"]  # metadata_keys
-    assert first.metadata["priority"] == ticket["priority"]
     # A declarative source fetches as it yields, so `fetch` always produces the
     # *fetched* shape — the discovered one (I1) belongs to `emit_child` alone.
-    assert first.content_ref is not None
-    body = ctx.objects[first.content_ref]
-    assert str(ticket["subject"]).encode() in body  # embed_keys, concatenated
-    assert str(ticket["body"]).encode() in body
+    assert document.content_ref is not None
+    records = [json.loads(line) for line in ctx.objects[document.content_ref].decode().splitlines()]
+    assert len(records) == len(http.fixture._TICKETS)
+    assert records[0]["subject"] == ticket["subject"]
+    assert records[0]["html_url"] == ticket["html_url"]
+
+    # The declared block, as the field map the ingest actually chunks with —
+    # `embed_keys` become the indexed text, everything else stays filterable.
+    field_map = source.field_map
+    assert field_map.embed == ("subject", "body")
+    assert set(field_map.metadata) == {"status", "priority", "id", "html_url"}
 
 
 async def test_the_declared_credential_is_actually_sent(http: _FixtureHttp) -> None:

@@ -54,6 +54,17 @@ class ToolSpec(BaseModel):
     # can resolve the server's stored credential (auth headers) at call time
     # without the secret ever entering the ToolSpec / graph state.
     mcp_server_id: str | None = None
+    # P2.3 (D-K10, contracts 1.15.0): per-attachment configuration the runtime
+    # reads, as distinct from the per-call `input` the model supplies. The
+    # difference is who decides: `input` is the model's argument, `config` is
+    # the binding — which makes it the right home for anything the model must
+    # not be able to talk its way past. `knowledge.search` reads `kb_ids` from
+    # here as the allowlist of bases one attachment may search.
+    #
+    # Never a place for secrets: a ToolSpec travels in graph state, which is the
+    # same reason `mcp_server_id` names a server rather than carrying its
+    # credential.
+    config: dict[str, Any] = Field(default_factory=dict)
 
 
 class ToolResult(BaseModel):

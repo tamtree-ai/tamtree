@@ -35,6 +35,57 @@ variable at your endpoint:
 | Temporal | `auto-setup` (dev) / official Helm chart (prod) | `TAMTREE_TEMPORAL_ADDRESS` |
 | Object store | `file://` volume (single-node) | `TAMTREE_OBJECT_STORE=s3://…` + `TAMTREE_S3_ENDPOINT_URL` |
 | Vector store | pgvector | `TAMTREE_QDRANT_URL` |
+| Embeddings | your model profiles | `pip install "tamtree-server[fastembed]"` for on-machine embeddings |
+
+### Embedding on the machine, with no API key (opt-in)
+
+Every embedding model is normally a **model profile** — a provider, a model name
+and an endpoint — configured in the UI. If you would rather nothing left the
+machine, install the in-process provider:
+
+```sh
+pip install "tamtree-server[fastembed]"
+```
+
+It then appears in a knowledge base's Embedding model picker under "Built-in".
+The trade is CPU time instead of per-token cost, and the first embed downloads
+about 130 MB. Point the cache somewhere persistent if your workers are
+ephemeral, or that download repeats on every boot:
+
+```sh
+TAMTREE_PLUGIN_TAMTREE_EMBEDDINGS_FASTEMBED_CACHE=/var/lib/tamtree/models
+```
+
+The doubled `TAMTREE_` is not a typo — a plugin's declared settings are
+namespaced by its distribution name, which is how an operator can tell at a
+glance which plugin a variable belongs to.
+
+**Changing a knowledge base's embedding model invalidates its vectors.** They
+were produced by a different model and mean nothing to this one, so Tamtree
+refuses the mismatch rather than returning quiet nonsense: change the model,
+then **Re-index**.
+
+### Indexing files from a mounted folder (opt-in)
+
+A knowledge base can index files from a folder on the server — but only from
+folders you name. `TAMTREE_KB_VOLUME_ROOTS` is a colon-separated list of
+absolute directories, the same shape as `PATH`:
+
+```sh
+TAMTREE_KB_VOLUME_ROOTS=/srv/knowledge:/mnt/handbooks
+```
+
+**Unset (the default), the source does not exist**: it is absent from the
+extension inventory, so the studio never offers a "server folder" option and no
+document can be created against one. Set it and the option appears — there is no
+separate feature flag to keep in step.
+
+Every path is resolved before anything is read (symlinks followed, `..`
+normalized) and must land under one of the roots; anything else is refused. The
+check is repeated for **every file the walk finds**, so a symlink planted inside
+an allowed folder cannot reach outside it. Files that escape are skipped and
+reported on the document rather than failing the sync. Mount the folder
+read-only where you can — nothing here writes to it.
 
 ### Object store and multi-node (important)
 
@@ -118,6 +169,50 @@ identity** shared by the whole install.
 > single-tenant, or dedicated-tier deployments only. Pooled multi-tenant SaaS
 > requires **per-workspace** AWS credentials, attached to the model profile in
 > the encrypted credential store.
+
+## Using OpenRouter
+
+OpenRouter is a first-class model provider — one key reaching many vendors'
+models. Unlike Bedrock it needs nothing on the worker: the key lives on the
+model profile in the encrypted credential store, so it works on pooled
+multi-tenant SaaS as well as self-host.
+
+1. **Create the model profile** in Studio → Models: provider *OpenRouter*,
+   model = the `vendor/model` id exactly as [openrouter.ai/models](https://openrouter.ai/models)
+   lists it (e.g. `anthropic/claude-sonnet-4.5`, `openai/gpt-5`), key = a key
+   from your OpenRouter dashboard. The `vendor/` prefix is the part people
+   leave off; without it the call fails at OpenRouter, not at Tamtree.
+2. **Leave the server address alone** — there is no field for it, and that is
+   correct: `https://openrouter.ai/api/v1` is the endpoint and it is built in.
+3. **Test connection** on the row. It runs a one-token completion on the AI
+   worker with the stored key, so a green result means the whole wire path
+   works, not just that the profile saved.
+
+Everything downstream is unchanged, because profiles route by name: an
+OpenRouter profile can be an agent's model, a cascade step, a judge, or a
+model tier with no further setup.
+
+> **Cost tracking.** LiteLLM's built-in price book covers the commonly routed
+> `openrouter/…` models. A model it does not know reads as **0 spend** until
+> you add a row for it in Studio → Models → Pricing. Check there first if a run
+> that clearly cost money reports nothing.
+
+### Attribution on OpenRouter's leaderboards
+
+OpenRouter attributes traffic using two request headers, and LiteLLM fills them
+with **its own** project by default (`HTTP-Referer: https://litellm.ai`,
+`X-Title: liteLLM`) — so out of the box your usage credits litellm.ai publicly.
+Tamtree's Compose stack sets them to Tamtree instead; point them at your own
+site and app name with `OR_SITE_URL` / `OR_APP_NAME` on the workers:
+
+```yaml
+# deploy/docker/docker-compose.yml, the x-app-env anchor — or Helm `extraEnv`
+OR_SITE_URL: https://your-site.example
+OR_APP_NAME: Your App
+```
+
+These are attribution only; they change nothing about routing, and OpenRouter
+accepts calls without them.
 
 ## Installing plugins
 

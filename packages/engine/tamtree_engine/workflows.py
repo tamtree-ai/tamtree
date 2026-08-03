@@ -73,6 +73,9 @@ with workflow.unsafe.imports_passed_through():
         KbIngestComplete,
         KbIngestFail,
         KbIngestInput,
+        KbSyncScan,
+        KbSyncSweepInput,
+        KbSyncSweepResult,
         LoopFailure,
         NodeStepInput,
         OnlineEvalTickInput,
@@ -114,6 +117,12 @@ with workflow.unsafe.imports_passed_through():
         WorkflowPlan,
     )
 
+    # P6.1: the sweep names the ingest queue directly. Every other child start
+    # here is a *run*, whose queue is chosen per flow by an activity (§6.11);
+    # an ingest has no flow and has always been TQ_HEAVY, so there is nothing
+    # to decide and nothing to carry through history.
+    from tamtree_engine.runtime import TQ_HEAVY
+
 __all__ = [
     "BinaryGcWorkflow",
     "CodePackageResolveWorkflow",
@@ -121,6 +130,7 @@ __all__ = [
     "EvalRunWorkflow",
     "GuardrailDriftWorkflow",
     "KbIngestWorkflow",
+    "KbSyncSweepWorkflow",
     "OnlineEvalWorkflow",
     "PartitionMaintenanceWorkflow",
     "PipelineWorkflow",
@@ -1546,6 +1556,64 @@ class KbIngestWorkflow:
             retry_policy=_HOUSEKEEPING_RETRY,
         )
         return result
+
+
+@workflow.defn
+class KbSyncSweepWorkflow:
+    """P6.1 (D-K7) scheduled KB re-sync (tamtree-system): every 30 minutes, find
+    the knowledge bases whose sync period has elapsed and start one
+    `KbIngestWorkflow` per re-fetchable document.
+
+    **One schedule for all knowledge bases, not one Schedule each.** Per-KB
+    Temporal Schedules would put a create/update/delete/drift-repair lifecycle
+    behind a setting whose finest grain is six hours — real ops surface bought
+    for no precision. The sweep is the same shape as
+    `PartitionMaintenanceWorkflow`: a system tick, overlap SKIP, an idempotent
+    scan.
+
+    **The children are abandoned on purpose.** An ingest is a document's own
+    durable unit of work — it owns its status machine and its retries — so it
+    must outlive the tick that noticed it was due. `ParentClosePolicy.ABANDON`
+    says exactly that, and it is what makes a slow sweep safe to skip.
+
+    Fanning out here rather than inside the scan activity is what keeps the seam
+    a *query*: `KbSyncScanner` reads rows and stamps rows, and never needs a
+    Temporal client of its own.
+    """
+
+    @workflow.run
+    async def run(self, inp: KbSyncSweepInput) -> KbSyncSweepResult:
+        scan: KbSyncScan = await workflow.execute_activity_method(
+            KbIngestActivities.scan_due_kbs,
+            inp,
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+        started = 0
+        for kb in scan.kbs:
+            for document_id in kb.document_ids:
+                # Deterministic per (document, tick): a replay re-derives the
+                # same id and the suppression makes the second attempt a no-op,
+                # so a worker lost mid-fan-out cannot double-ingest a document
+                # it had already started.
+                with contextlib.suppress(WorkflowAlreadyStartedError):
+                    await workflow.start_child_workflow(
+                        KbIngestWorkflow.run,
+                        KbIngestInput(workspace_id=kb.workspace_id, document_id=document_id),
+                        id=f"kb-sync-{document_id}-{workflow.info().run_id}",
+                        task_queue=TQ_HEAVY,
+                        parent_close_policy=workflow.ParentClosePolicy.ABANDON,
+                    )
+                started += 1
+        # Stamped last: see `mark_kbs_synced`. A tick that dies here leaves the
+        # KBs due, and the content-hash skip makes the repeat nearly free.
+        await workflow.execute_activity_method(
+            KbIngestActivities.mark_kbs_synced,
+            scan,
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+        return KbSyncSweepResult(knowledge_bases=len(scan.kbs), documents=started)
 
 
 @workflow.defn

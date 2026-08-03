@@ -286,6 +286,19 @@ class Settings(BaseSettings):
     # each call spends provider money rather than local CPU.
     code_gen_rate_per_min: int = Field(default=10, validation_alias="TAMTREE_CODE_GEN_RATE_PER_MIN")
 
+    # P7.1 (D-K8): which folders on this server a knowledge base may index —
+    # colon-separated absolute paths, the shape `PATH` already taught everyone.
+    # **Empty is the default, and means the `local_volume` source does not
+    # register at all**, so an operator who never sets this has no filesystem
+    # source to reason about rather than one that exists and refuses everything.
+    #
+    # A real `Settings` field read by core, deliberately: `local_volume` is core
+    # (D-K8), so it never goes through `registry.host.setting()` and is not a
+    # declared plugin setting. Contrast P11.3's fastembed cache directory, which
+    # *is* one — a plugin cannot read this file, and that is the distinction.
+    # Parsed and resolved by `tamtree_nodes.local_volume.parse_volume_roots`.
+    kb_volume_roots: str = Field(default="", validation_alias="TAMTREE_KB_VOLUME_ROOTS")
+
     def runtime_database_url(self) -> str:
         """The api/webhook request connection (§10.1): the non-owner
         `tamtree_app` role in deployment, falling back to the admin URL when

@@ -413,13 +413,17 @@ async def test_resolution_works_with_no_engine_at_all() -> None:
 # -- the declarative adapter ---------------------------------------------------
 
 
-async def test_it_maps_records_to_documents_through_the_runtime() -> None:
-    """The mapping half of the adapter, driven by the same runtime `fetch` uses."""
-    from tamtree_nodes.declarative import execute_operation
-    from tamtree_server.declarative_extensions import _record_to_document
+async def test_it_stores_every_record_in_one_document(monkeypatch: pytest.MonkeyPatch) -> None:
+    """P7.2: one document per API source, not one per record.
 
-    spec = KnowledgeSourceSpec.model_validate(SPEC)
-    ctx = _Ctx()
+    Both shapes produce a single `kb_document` — only `emit_child` creates rows —
+    but one per record means one embedding call and one object write per record,
+    and chunk text with the field names stripped out. The records are handed to
+    P4.1's `records_to_pieces` instead, which is the same code an uploaded CSV
+    goes through.
+    """
+    source = DeclarativeKnowledgeSource(KnowledgeSourceSpec.model_validate(SPEC))
+    ctx = _Ctx(credentials={"cred-1": {"api_key": "t"}})
     http = _StubHttp(
         httpx.Response(
             200,
@@ -433,46 +437,71 @@ async def test_it_maps_records_to_documents_through_the_runtime() -> None:
             },
         )
     )
-    docs = [
-        await _record_to_document(record, spec, ctx)
-        async for record in execute_operation(
-            spec.operation,
-            params={"project": "ACME"},
-            credential={"api_key": "k"},
-            http=http,  # type: ignore[arg-type]
-        )
-    ]
-    assert [doc.metadata["record_id"] for doc in docs] == ["1", "2"]
-    assert [doc.metadata["status"] for doc in docs] == ["open", "closed"]
-    # embed_keys are joined into the indexed text; metadata_keys are not.
-    assert ctx.stored[0] == b"Broken\n\nIt broke"
-    assert b"open" not in ctx.stored[0]
-    assert docs[0].uri == "acme-tickets:1"
+    monkeypatch.setattr(
+        "tamtree_server.declarative_extensions.SafeHttpClient", lambda **_kwargs: http
+    )
+
+    iterator = await source.fetch({"project": "ACME", "credential_id": "cred-1"}, ctx)
+    docs = [doc async for doc in iterator]
+
+    assert len(docs) == 1, "one document per source, however many records it holds"
+    assert len(ctx.stored) == 1, "and one object write, not one per record"
+    assert docs[0].mime_type == "application/x-ndjson"
+    assert docs[0].metadata["record_count"] == 2
+    lines = ctx.stored[0].decode().splitlines()
+    assert [json.loads(line)["id"] for line in lines] == [1, 2]
+    # Sorted keys: a vendor that reorders its JSON fields must not move the
+    # content hash and re-embed the whole source.
+    assert lines[0] == json.dumps(
+        {"body": "It broke", "id": 1, "status": "open", "subject": "Broken"}, sort_keys=True
+    )
 
 
-async def test_fetch_returns_an_iterator_rather_than_being_a_generator() -> None:
+def test_the_declared_mapping_is_p4s_field_map() -> None:
+    """The `records:` block *is* a field map — read off the source by the ingest,
+    so the record→chunk path has one implementation rather than two."""
+    source = DeclarativeKnowledgeSource(KnowledgeSourceSpec.model_validate(SPEC))
+    assert source.field_map.embed == ("subject", "body")
+    # id_key joins the metadata: it is how a chunk is traced back to its record,
+    # and it is not text worth embedding.
+    assert set(source.field_map.metadata) == {"status", "id"}
+
+
+async def test_fetch_returns_an_iterator_rather_than_being_a_generator(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """`KnowledgeSourceContract` awaits `fetch(...)`; an async *generator* would
-    raise there, so the coroutine-returning-iterator shape is load-bearing."""
+    raise there, so the coroutine-returning-iterator shape is load-bearing.
+
+    The request now happens *inside* `fetch`, before the iterator is returned —
+    P7.2 has to read every record to write one document — which is the same
+    eager shape `UrlKnowledgeSource` has always had. So this needs a stubbed
+    client where it previously got away with laziness.
+    """
     source = DeclarativeKnowledgeSource(KnowledgeSourceSpec.model_validate(SPEC))
     ctx = _Ctx(credentials={"cred-1": {"api_key": "t"}})
+    http = _StubHttp(httpx.Response(200, json={"data": {"items": [{"id": 1, "subject": "s"}]}}))
+    monkeypatch.setattr(
+        "tamtree_server.declarative_extensions.SafeHttpClient", lambda **_kwargs: http
+    )
     iterator = await source.fetch({"project": "ACME", "credential_id": "cred-1"}, ctx)
     assert hasattr(iterator, "__anext__")
 
 
-async def test_a_record_missing_its_id_key_is_a_clear_error() -> None:
-    from tamtree_server.declarative_extensions import _record_to_document
+def test_a_record_missing_its_id_key_is_a_clear_error() -> None:
+    from tamtree_server.declarative_extensions import _validated_record
 
     spec = KnowledgeSourceSpec.model_validate(SPEC)
     with pytest.raises(ValueError, match="cannot be identified stably"):
-        await _record_to_document({"subject": "no id"}, spec, _Ctx())
+        _validated_record({"subject": "no id"}, spec)
 
 
-async def test_a_non_object_record_names_the_likely_cause() -> None:
-    from tamtree_server.declarative_extensions import _record_to_document
+def test_a_non_object_record_names_the_likely_cause() -> None:
+    from tamtree_server.declarative_extensions import _validated_record
 
     spec = KnowledgeSourceSpec.model_validate(SPEC)
     with pytest.raises(ValueError, match="record_path"):
-        await _record_to_document("just a string", spec, _Ctx())
+        _validated_record("just a string", spec)
 
 
 @pytest.mark.asyncio

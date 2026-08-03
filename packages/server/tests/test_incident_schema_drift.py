@@ -140,7 +140,7 @@ async def drifted_agent_tools(admin_engine: AsyncEngine) -> AsyncIterator[None]:
     """`agent_tools` as it was before migration 0072 was applied.
 
     Dropping the column rather than downgrading alembic: a downgrade to 0071
-    would also take 0073's `error_reports` with it, and this scenario is
+    would also take 0083's `error_reports` with it, and this scenario is
     precisely about what that table catches. Restored in a `finally` because
     the container is session-scoped — a test that leaves the schema broken
     breaks every test after it.

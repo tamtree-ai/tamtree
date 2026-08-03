@@ -22,6 +22,7 @@ class ModelProfileOut:
         has_credential (bool):
         id (str):
         is_default (bool):
+        modality (str):
         model (str):
         name (str):
         params (ModelProfileOutParams):
@@ -33,6 +34,7 @@ class ModelProfileOut:
     has_credential: bool
     id: str
     is_default: bool
+    modality: str
     model: str
     name: str
     params: "ModelProfileOutParams"
@@ -48,6 +50,8 @@ class ModelProfileOut:
         id = self.id
 
         is_default = self.is_default
+
+        modality = self.modality
 
         model = self.model
 
@@ -67,6 +71,7 @@ class ModelProfileOut:
                 "has_credential": has_credential,
                 "id": id,
                 "is_default": is_default,
+                "modality": modality,
                 "model": model,
                 "name": name,
                 "params": params,
@@ -90,6 +95,8 @@ class ModelProfileOut:
 
         is_default = d.pop("is_default")
 
+        modality = d.pop("modality")
+
         model = d.pop("model")
 
         name = d.pop("name")
@@ -105,6 +112,7 @@ class ModelProfileOut:
             has_credential=has_credential,
             id=id,
             is_default=is_default,
+            modality=modality,
             model=model,
             name=name,
             params=params,

@@ -11,7 +11,7 @@ once), so a workspace-scoped desired state would be a claim the deployment
 cannot honour. Their access control is the §10.1 grants in migration 0055,
 including no UPDATE/DELETE on the revisions table for any role the API uses.
 
-`error_reports` (D-E7, migration 0073) is excluded for a third reason: it is
+`error_reports` (D-E7, migration 0083) is excluded for a third reason: it is
 operator data *about* tenant runs, not tenant data. Its `workspace_id` exists
 to scope a triage query, never to authorize a read — the rows hold tracebacks
 that can contain tenant values, so nothing but the owner may read them at all.
@@ -45,7 +45,7 @@ NON_TENANT_TABLES = {
     # Instance-scoped by design (H11, migration 0055) — see the module docstring.
     "plugin_set_revisions",
     "plugin_set_boot_reports",
-    # Operator-scoped by design (D-E7, migration 0073) — see the module docstring.
+    # Operator-scoped by design (D-E7, migration 0083) — see the module docstring.
     "error_reports",
 }
 ENGINE_ROLE_PASSWORD = "engine-test-password"  # test-container-only

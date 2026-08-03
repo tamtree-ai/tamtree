@@ -200,6 +200,8 @@ function UsedSummary({ used }: { used: SearchUsedConfig }) {
       {/* Only when it actually happened: "re-ranked" beside an unchanged
           ordering would be the one claim this echo must never make. */}
       {used.reranked && ' · re-ranked'}
+      {/* Same rule: only when the graph actually contributed something. */}
+      {used.graph_expanded && ' · followed related topics'}
       {used.embed_profile && ` · ${used.embed_profile}`}
     </p>
     </>
@@ -222,6 +224,10 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
   // Starts from whether the KB has re-ranking configured, so the playground
   // shows what an agent would get before anything is touched.
   const [rerank, setRerank] = useState(kb.rerank_profile !== '');
+  // P10.2: starts from whether the KB has a graph, for the reason `rerank`
+  // starts from its profile — the playground's job is to show what an agent
+  // would get before anything is touched.
+  const [graphExpand, setGraphExpand] = useState(kb.graph_enabled);
   const [explain, setExplain] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
@@ -241,6 +247,7 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
         // the `used` echo should say the search ran unfiltered.
         filters: Object.keys(filters).length > 0 ? filters : undefined,
         rerank,
+        graph_expand: graphExpand,
         explain,
       }),
   });
@@ -395,6 +402,15 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
           <label className="flex items-center gap-2 text-[11.5px] text-ink-2">
             <input
               type="checkbox"
+              checked={graphExpand}
+              onChange={(event) => setGraphExpand(event.target.checked)}
+            />
+            Follow related topics
+          </label>
+
+          <label className="flex items-center gap-2 text-[11.5px] text-ink-2">
+            <input
+              type="checkbox"
               checked={explain}
               onChange={(event) => setExplain(event.target.checked)}
             />
@@ -433,13 +449,19 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
                   >
                     <div className="flex items-baseline justify-between gap-3">
                       <span className="truncate text-[12.5px] font-medium text-ink">
-                        {chunk.is_context
-                          ? 'Surrounding text'
-                          : `${position.get(chunk.id)}. ${chunk.document_title || 'Untitled document'}`}
+                        {chunk.via === 'graph'
+                          ? // P10.2: the *reason* is the label. "Context" alone
+                            // beside a passage from a different document is a
+                            // non sequitur; naming the link is what makes it
+                            // readable as evidence.
+                            `Related via ${chunk.via_entity || 'the graph'}`
+                          : chunk.is_context
+                            ? 'Surrounding text'
+                            : `${position.get(chunk.id)}. ${chunk.document_title || 'Untitled document'}`}
                       </span>
                       {chunk.is_context ? (
                         <span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-[10.5px] font-semibold tracking-wide text-ink-3 uppercase">
-                          Context
+                          {chunk.via === 'graph' ? 'Related' : 'Context'}
                         </span>
                       ) : (
                         <span className="shrink-0 text-[11.5px] text-ink-3">

@@ -35,6 +35,7 @@ from tamtree_sdk.retrieval import RetrievedChunk as SdkRetrievedChunk
 from tamtree_sdk.vectorstore import (
     DEFAULT_DISTANCE_METRIC,
     Chunk,
+    ChunkFetchable,
     NeighborSearchable,
     ScoredChunk,
     VectorStoreAdapter,
@@ -93,6 +94,13 @@ class RetrievedChunk:
     #: never ranked, so a UI that renders a match percentage here would be
     #: inventing one.
     is_context: bool = False
+    #: P10.2 (D-K13): `"graph"` when this chunk was reached by following the
+    #: knowledge graph rather than by sitting beside a hit. Separate from
+    #: `is_context` because the two are different claims — "adjacent" is visible
+    #: from the ordinal, "related via Acme" is not visible at all unless said.
+    via: str = ""
+    #: The entity that linked it to the hit. Empty unless `via == "graph"`.
+    via_entity: str = ""
 
 
 @dataclass(frozen=True)
@@ -119,6 +127,11 @@ class UsedConfig:
     #: capabilities, never from its name, so it holds for adapters that do not
     #: exist yet. `None` means the search ran as configured.
     degraded: str | None = None
+    #: P10.2 (D-K13): whether following the graph actually added anything.
+    #: `False` covers "not asked for", "this KB has no graph" and "the store
+    #: cannot fetch chunks by id" alike, deliberately — the playground's
+    #: question is what happened, not what was intended.
+    graph_expanded: bool = False
 
 
 @dataclass(frozen=True)
@@ -149,6 +162,12 @@ class _KbConfig:
     #: re-ranking", which is what every KB has until someone turns it on (BC1).
     rerank_profile: str
     rerank_top_n: int | None
+    #: P10.2 (D-K13): the KB builds a graph, so following it is the default for
+    #: a caller that says nothing. There is deliberately no separate
+    #: `retriever_graph_expand` column — a KB that went to the expense of
+    #: extracting a graph meant it to be used, and a second switch would give
+    #: every user two settings to line up before anything happened.
+    graph_enabled: bool = False
 
 
 #: How many candidates to fetch before re-ranking: enough for the re-ranker to
@@ -163,6 +182,14 @@ def _overfetch(k: int) -> int:
 #: most of the document, at which point the KB should have been chunked
 #: differently rather than expanded harder at query time.
 MAX_NEIGHBOR_RADIUS = 2
+
+#: P10.2 (D-K13): the ceiling on chunks one graph expansion may add, whatever
+#: `k` is. A well-connected entity — a company named in every document of a KB
+#: about that company — reaches almost the whole corpus in one hop, so the cap
+#: is what keeps "follow related topics" from quietly becoming "return
+#: everything". Small deliberately: expansion is meant to add the thing the
+#: query did not think to ask for, not to double the answer.
+MAX_GRAPH_EXTRA = 10
 
 
 class KnowledgeRetrievalService:
@@ -189,8 +216,8 @@ class KnowledgeRetrievalService:
         threshold: float | None = None,
         neighbor_radius: int | None = None,
         rerank: bool | None = None,
+        graph_expand: bool | None = None,
         explain: bool = False,
-        # graph_expand arrives in P10.
     ) -> RetrievalResult:
         """Retrieve `k` chunks for `query`, per-call args overriding KB defaults.
 
@@ -263,21 +290,42 @@ class KnowledgeRetrievalService:
         # After the score floor, deliberately: context is expanded around the
         # hits the caller is actually getting. Expanding first would pull
         # neighbours around chunks that are then thrown away.
-        context = await self._neighbors(adapter, workspace_id, kb_id, scored, effective_radius)
+        #
+        # P10.2: graph expansion runs *before* neighbour expansion and shares
+        # its dedupe, so a chunk that is both adjacent to a hit and related to
+        # it through the graph is claimed by the graph. That is the more
+        # informative label rather than merely the first one: "adjacent" is
+        # already visible from the ordinal, while "related via Acme" is not
+        # visible at all unless it is said.
+        seen = {s.chunk.id for s in scored}
+        wants_graph = config.graph_enabled if graph_expand is None else graph_expand
+        related = await self._graph_expand(
+            adapter, workspace_id, kb_id, scored, seen, enabled=wants_graph
+        )
+        context = await self._neighbors(
+            adapter, workspace_id, kb_id, scored, effective_radius, seen
+        )
 
         titles = await self._document_titles(
             workspace_id,
             kb_id,
             {s.chunk.document_id for s in scored}
-            | {chunk.document_id for group in context.values() for chunk in group},
+            | {chunk.document_id for group in context.values() for chunk in group}
+            | {chunk.document_id for group in related.values() for chunk, _ in group},
         )
         # Each hit is followed by its own context, rather than every hit and
         # then every neighbour: the point of a context chunk is that it sits
         # beside a particular result, and a flat appendix loses which one.
+        # Neighbours before graph relations, because a neighbour finishes the
+        # sentence the hit started and a related chunk changes the subject.
         chunks: list[RetrievedChunk] = []
         for hit in scored:
             chunks.append(_to_retrieved(hit, titles))
             chunks.extend(_as_context(chunk, titles) for chunk in context.get(hit.chunk.id, []))
+            chunks.extend(
+                _as_graph_context(chunk, titles, entity)
+                for chunk, entity in related.get(hit.chunk.id, [])
+            )
         return RetrievalResult(
             chunks=chunks,
             # Rank order, post-threshold, context included. The groundedness
@@ -294,6 +342,7 @@ class KnowledgeRetrievalService:
                 vector_store=config.vector_store,
                 neighbor_radius=effective_radius,
                 reranked=reranked,
+                graph_expanded=bool(related),
                 degraded=(
                     "dense-only"
                     if effective_mode == "hybrid" and not adapter.capabilities.native_keyword
@@ -402,6 +451,7 @@ class KnowledgeRetrievalService:
         kb_id: str,
         scored: list[ScoredChunk],
         radius: int,
+        seen: set[str],
     ) -> dict[str, list[Chunk]]:
         """Per hit, the chunks surrounding it — deduped against the hits and
         against context already claimed by an earlier hit.
@@ -416,6 +466,11 @@ class KnowledgeRetrievalService:
         50, so this is a bounded number of small indexed lookups — firing fifty
         concurrent queries at the store to save milliseconds is a good way to
         turn one search into a load spike.
+
+        P10.2: `seen` is now the caller's, shared with graph expansion, and is
+        mutated. One dedupe across both kinds of context is the only way the
+        same text cannot appear twice in an answer — and be counted twice by the
+        groundedness judge, which is the part that actually misleads someone.
         """
         if radius <= 0 or not scored:
             return {}
@@ -425,7 +480,6 @@ class KnowledgeRetrievalService:
             # failing the search over a missing *optional* capability would be
             # the worse trade.
             return {}
-        seen = {s.chunk.id for s in scored}
         collected: dict[str, list[Chunk]] = {}
         for hit in scored:
             group: list[Chunk] = []
@@ -440,6 +494,127 @@ class KnowledgeRetrievalService:
                 collected[hit.chunk.id] = group
         return collected
 
+    async def _graph_expand(
+        self,
+        adapter: VectorStoreAdapter,
+        workspace_id: str,
+        kb_id: str,
+        scored: list[ScoredChunk],
+        seen: set[str],
+        *,
+        enabled: bool,
+    ) -> dict[str, list[tuple[Chunk, str]]]:
+        """Per hit, chunks about things the hit's entities are related to (D-K13).
+
+        One hop, never more. Two hops over a graph a language model built from
+        prose reaches almost anything — the classic "Acme → widget → blue →
+        every document mentioning colour" — and a result set that wanders is
+        worse than a narrow one, because the reader cannot tell which of it was
+        actually asked for.
+
+        Structured exactly like `_neighbors` and sharing its dedupe: keyed by the
+        seed chunk, so the answer can say which hit each expansion hangs off
+        rather than presenting an unattributed appendix.
+
+        Degrades to nothing, never to an error, in three cases: the KB has no
+        graph, the store cannot fetch chunks by id (`ChunkFetchable`), or the
+        traversal found nothing. All three leave a search that is exactly as
+        correct as it was before P10.
+        """
+        if not enabled or not scored:
+            return {}
+        if not isinstance(adapter, ChunkFetchable):
+            return {}
+        seed_ids = [s.chunk.id for s in scored]
+        rows = await self._graph_neighbours(workspace_id, kb_id, seed_ids)
+        if not rows:
+            return {}
+        # Fetched in one call rather than per seed: the ids are already known,
+        # so the alternative is `k` round trips for one indexed lookup's worth
+        # of work.
+        by_id = {
+            chunk.id: chunk
+            for chunk in await adapter.get_chunks(
+                workspace_id, kb_id, [row["chunk_id"] for row in rows]
+            )
+        }
+        collected: dict[str, list[tuple[Chunk, str]]] = {}
+        for row in rows:
+            chunk = by_id.get(row["chunk_id"])
+            # Absent means the graph points at a chunk the store no longer has —
+            # a stale edge from a reingest, which is a fact about the graph and
+            # not a reason to fail a search.
+            if chunk is None or chunk.id in seen:
+                continue
+            seen.add(chunk.id)
+            collected.setdefault(row["seed_chunk_id"], []).append((chunk, row["entity_name"]))
+        return collected
+
+    async def _graph_neighbours(
+        self, workspace_id: str, kb_id: str, seed_ids: list[str]
+    ) -> list[dict[str, str]]:
+        """seed chunk → its entities → their 1-hop relations → those entities'
+        chunks, as `(chunk_id, seed_chunk_id, entity_name)`.
+
+        One statement, because three round trips would each be a full traversal
+        of a table that is already indexed for exactly this. Relations are walked
+        **in both directions** — "what is related to this" has no direction, and
+        an edge stored as Acme→Widget answers a question asked from Widget just
+        as well.
+
+        `DISTINCT ON (chunk_id)` picks one explanation per chunk: a chunk reached
+        through three entities is still one chunk, and saying "related via Acme,
+        and also via Widget, and also via …" is noise where one reason is an
+        answer. The outer order is by seed rank, so when the cap bites it keeps
+        the expansions of the *best* hits rather than an arbitrary slice.
+        """
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            rows = (
+                await conn.execute(
+                    text(
+                        "WITH seed AS ("
+                        "  SELECT chunk_id, ord AS seed_rank FROM unnest(CAST(:ids AS uuid[]))"
+                        "  WITH ORDINALITY AS t(chunk_id, ord)"
+                        "), seed_entity AS ("
+                        "  SELECT s.chunk_id, s.seed_rank, ce.entity_id"
+                        "  FROM seed s JOIN kb_chunk_entities ce"
+                        "    ON ce.chunk_id = s.chunk_id AND ce.kb_id = :kb"
+                        "), hop AS ("
+                        "  SELECT se.chunk_id AS seed_chunk_id, se.seed_rank,"
+                        "         r.target_entity_id AS entity_id"
+                        "  FROM seed_entity se JOIN kb_relations r"
+                        "    ON r.source_entity_id = se.entity_id AND r.kb_id = :kb"
+                        "  UNION"
+                        "  SELECT se.chunk_id, se.seed_rank, r.source_entity_id"
+                        "  FROM seed_entity se JOIN kb_relations r"
+                        "    ON r.target_entity_id = se.entity_id AND r.kb_id = :kb"
+                        ")"
+                        " SELECT * FROM ("
+                        "   SELECT DISTINCT ON (ce.chunk_id) ce.chunk_id, h.seed_chunk_id,"
+                        "          h.seed_rank, e.name AS entity_name"
+                        "   FROM hop h"
+                        "   JOIN kb_chunk_entities ce"
+                        "     ON ce.entity_id = h.entity_id AND ce.kb_id = :kb"
+                        "   JOIN kb_entities e ON e.id = h.entity_id"
+                        "   WHERE ce.chunk_id <> ALL(CAST(:ids AS uuid[]))"
+                        "   ORDER BY ce.chunk_id, h.seed_rank"
+                        " ) picked ORDER BY seed_rank, chunk_id LIMIT :cap"
+                    ),
+                    {"ids": seed_ids, "kb": kb_id, "cap": MAX_GRAPH_EXTRA},
+                )
+            ).all()
+        return [
+            {
+                "chunk_id": str(row.chunk_id),
+                "seed_chunk_id": str(row.seed_chunk_id),
+                "entity_name": str(row.entity_name),
+            }
+            for row in rows
+        ]
+
     async def _load_config(self, workspace_id: str, kb_id: str) -> _KbConfig:
         async with self._engine.begin() as conn:
             await conn.execute(
@@ -452,7 +627,7 @@ class KnowledgeRetrievalService:
                         " retriever_min_score, retriever_filters, retriever_hybrid_alpha,"
                         " distance_metric, vector_store, vector_store_connection_id,"
                         " retriever_neighbor_radius,"
-                        " rerank_profile, rerank_top_n"
+                        " rerank_profile, rerank_top_n, graph_enabled"
                         " FROM knowledge_bases WHERE id = :kb AND workspace_id = :ws"
                     ),
                     {"kb": kb_id, "ws": workspace_id},
@@ -481,6 +656,7 @@ class KnowledgeRetrievalService:
             neighbor_radius=_as_radius(None, row.retriever_neighbor_radius),
             rerank_profile=str(row.rerank_profile or ""),
             rerank_top_n=int(row.rerank_top_n) if row.rerank_top_n is not None else None,
+            graph_enabled=bool(row.graph_enabled),
         )
 
     async def _adapter(self, workspace_id: str, config: "_KbConfig") -> VectorStoreAdapter:
@@ -623,6 +799,29 @@ def _as_context(chunk: Chunk, titles: dict[str, str]) -> RetrievedChunk:
     )
 
 
+def _as_graph_context(chunk: Chunk, titles: dict[str, str], entity: str) -> RetrievedChunk:
+    """A chunk reached through the graph, flattened into the same shape (P10.2).
+
+    `is_context=True` like a neighbour, so a caller that only wants prompt text
+    treats both the same and a UI that draws match strength omits both. `via`
+    and `via_entity` are what separates them, and they exist because the
+    *reason* is the whole value: a reader shown a chunk from another document
+    with no explanation has been handed a non sequitur.
+    """
+    return RetrievedChunk(
+        id=chunk.id,
+        document_id=chunk.document_id,
+        document_title=titles.get(chunk.document_id, ""),
+        ord=chunk.ord,
+        text=chunk.text,
+        score=0.0,
+        metadata=dict(chunk.metadata),
+        is_context=True,
+        via="graph",
+        via_entity=entity,
+    )
+
+
 def _as_radius(call_value: object, kb_default: object) -> int:
     """The effective neighbour radius, clamped to [0, 2].
 
@@ -712,6 +911,7 @@ class EngineRetriever:
         threshold: float | None = None,
         neighbor_radius: int | None = None,
         rerank: bool | None = None,
+        graph_expand: bool | None = None,
         explain: bool = False,
     ) -> SdkRetrievalPayload:
         try:
@@ -726,6 +926,7 @@ class EngineRetriever:
                 threshold=threshold,
                 neighbor_radius=neighbor_radius,
                 rerank=rerank,
+                graph_expand=graph_expand,
                 explain=explain,
             )
         except KnowledgeBaseNotFoundError as error:
@@ -743,6 +944,8 @@ class EngineRetriever:
                     dense_rank=chunk.dense_rank,
                     keyword_rank=chunk.keyword_rank,
                     is_context=chunk.is_context,
+                    via=chunk.via,
+                    via_entity=chunk.via_entity,
                 )
                 for chunk in result.chunks
             ],
@@ -756,5 +959,6 @@ class EngineRetriever:
                 vector_store=result.used.vector_store,
                 neighbor_radius=result.used.neighbor_radius,
                 reranked=result.used.reranked,
+                graph_expanded=result.used.graph_expanded,
             ),
         )

@@ -586,6 +586,7 @@ async def test_search_endpoint_returns_ranked_chunks_and_used(
         "vector_store": "pgvector",
         "reranked": False,
         "neighbor_radius": 0,
+        "graph_expanded": False,
     }
 
 
@@ -942,3 +943,363 @@ async def test_a_configured_kb_reranks_and_ledgers_the_spend(
         ).all()
     assert len(rows) == 1
     assert rows[0].tokens_in == 0 and rows[0].cost_usd == 0
+
+
+# -- P10.2 (D-K13): graph-expanded retrieval -----------------------------------
+#
+# The graph is seeded by hand rather than extracted, deliberately. What is under
+# test here is the *traversal* — one hop, the cap, the dedupe, tenant scoping —
+# and driving it through a model would make every one of those assertions depend
+# on what the extractor happened to name. Extraction has its own tests
+# (`test_graph_extract.py`, `test_knowledge_graph.py`).
+
+
+async def _chunk_ids(admin: AsyncEngine, kb: str, uri: str) -> list[str]:
+    async with admin.connect() as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT c.id FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id"
+                    " WHERE c.kb_id = :kb AND d.uri = :uri ORDER BY c.ord"
+                ),
+                {"kb": kb, "uri": uri},
+            )
+        ).all()
+    return [str(row.id) for row in rows]
+
+
+async def _seed_entity(
+    admin: AsyncEngine, ws: str, kb: str, name: str, chunk_ids: Sequence[str]
+) -> str:
+    entity = str(uuid.uuid4())
+    async with admin.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO kb_entities (id, workspace_id, kb_id, name, canonical, type)"
+                " VALUES (:id, :ws, :kb, :name, :canon, 'org')"
+            ),
+            {"id": entity, "ws": ws, "kb": kb, "name": name, "canon": name.lower()},
+        )
+        for chunk_id in chunk_ids:
+            await conn.execute(
+                text(
+                    "INSERT INTO kb_chunk_entities"
+                    " (workspace_id, kb_id, document_id, chunk_id, entity_id)"
+                    " SELECT :ws, :kb, c.document_id, c.id, :entity"
+                    " FROM kb_chunks c WHERE c.id = :chunk"
+                ),
+                {"ws": ws, "kb": kb, "chunk": chunk_id, "entity": entity},
+            )
+    return entity
+
+
+async def _relate(admin: AsyncEngine, ws: str, kb: str, source: str, target: str) -> None:
+    async with admin.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO kb_relations (id, workspace_id, kb_id, source_entity_id,"
+                " target_entity_id, label) VALUES (:id, :ws, :kb, :s, :t, 'relates to')"
+            ),
+            {"id": str(uuid.uuid4()), "ws": ws, "kb": kb, "s": source, "t": target},
+        )
+
+
+async def _enable_graph(admin: AsyncEngine, kb: str) -> None:
+    async with admin.begin() as conn:
+        await conn.execute(
+            text("UPDATE knowledge_bases SET graph_enabled = true WHERE id = :kb"), {"kb": kb}
+        )
+
+
+async def _two_document_graph(
+    admin: AsyncEngine, engine_role: AsyncEngine, registry: PluginRegistry
+) -> tuple[str, str, list[str]]:
+    """A KB where the fruit document and the ledger document are linked through
+    one relation, and nothing else is. Returns the ledger's chunk ids — the set
+    an expansion from a fruit hit should reach."""
+    ws, kb = await _seed_corpus(admin, engine_role, registry)
+    fruit = await _chunk_ids(admin, kb, "fruit.txt")
+    ledger = await _chunk_ids(admin, kb, "ledger.txt")
+    apple = await _seed_entity(admin, ws, kb, "Apple", fruit)
+    books = await _seed_entity(admin, ws, kb, "Ledger", ledger)
+    await _relate(admin, ws, kb, apple, books)
+    return ws, kb, ledger
+
+
+async def test_graph_expansion_reaches_a_related_document(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """The point of the whole feature: a question about fruit also surfaces the
+    ledger passage, because the two are related — which no amount of lexical or
+    vector similarity between "apple" and "quarterly revenue" would ever do."""
+    ws, kb, ledger = await _two_document_graph(admin_engine, engine_role_engine, registry)
+    result = await _service(engine_role_engine, registry).search(
+        ws, kb, "apple", k=1, graph_expand=True
+    )
+
+    expanded = [chunk for chunk in result.chunks if chunk.via == "graph"]
+    assert expanded, "the related document should have been pulled in"
+    assert {chunk.id for chunk in expanded} <= set(ledger)
+    # And it says *why*, which is the difference between evidence and a non
+    # sequitur: a passage from an unrelated document with no explanation is
+    # either ignored or miscited.
+    assert all(chunk.via_entity == "Ledger" for chunk in expanded)
+    assert all(chunk.is_context for chunk in expanded)
+    assert all(chunk.score == 0.0 for chunk in expanded), "never ranked, so never scored"
+    assert result.used.graph_expanded is True
+
+
+async def test_graph_context_is_counted_in_chunk_ids(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """BC1-grade: the groundedness guardrail judges against `chunk_ids`, so it
+    has to be everything the model was shown. A graph chunk is text the model
+    read, and omitting it would make grounded answers look ungrounded — D-K4's
+    rule, extended to the second kind of context."""
+    ws, kb, _ledger = await _two_document_graph(admin_engine, engine_role_engine, registry)
+    result = await _service(engine_role_engine, registry).search(
+        ws, kb, "apple", k=1, graph_expand=True
+    )
+    assert result.chunk_ids == [chunk.id for chunk in result.chunks]
+    assert any(chunk.via == "graph" for chunk in result.chunks)
+
+
+async def test_expansion_is_one_hop_and_stops(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """Two hops over a graph a language model built from prose reaches almost
+    anything, and a result set that wanders is worse than a narrow one because
+    the reader cannot tell which of it was actually asked for."""
+    ws, kb, ledger = await _two_document_graph(admin_engine, engine_role_engine, registry)
+    await _ingest(
+        admin_engine,
+        engine_role_engine,
+        registry,
+        ws,
+        kb,
+        b"telescope observatory nebula constellation",
+        uri="stars.txt",
+    )
+    far_chunks = await _chunk_ids(admin_engine, kb, "stars.txt")
+    assert far_chunks, "the third document should have chunks"
+    async with admin_engine.connect() as conn:
+        books = (
+            await conn.execute(
+                text("SELECT id FROM kb_entities WHERE kb_id = :kb AND canonical = 'ledger'"),
+                {"kb": kb},
+            )
+        ).scalar_one()
+    stars = await _seed_entity(admin_engine, ws, kb, "Stars", far_chunks)
+    await _relate(admin_engine, ws, kb, str(books), stars)
+
+    result = await _service(engine_role_engine, registry).search(
+        ws, kb, "apple", k=1, graph_expand=True
+    )
+    reached = {chunk.id for chunk in result.chunks if chunk.via == "graph"}
+    assert reached & set(ledger), "one hop is reached"
+    assert not reached & set(far_chunks), "two hops is not"
+
+
+async def test_relations_are_followed_in_both_directions(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """ "What is related to this" has no direction, and an edge stored as
+    Apple→Ledger answers a question asked from Ledger just as well. Storing each
+    relation twice would be the alternative, and it would double the table to
+    express nothing new."""
+    ws, kb, _ledger = await _two_document_graph(admin_engine, engine_role_engine, registry)
+    fruit = await _chunk_ids(admin_engine, kb, "fruit.txt")
+
+    # The edge points Apple→Ledger; this query lands on the *ledger* document.
+    result = await _service(engine_role_engine, registry).search(
+        ws, kb, "quarterly revenue ledger", k=1, graph_expand=True
+    )
+    reached = {chunk.id for chunk in result.chunks if chunk.via == "graph"}
+    assert reached & set(fruit), "the edge is walked backwards too"
+
+
+async def test_a_seed_chunk_is_never_re_added_as_graph_context(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """Two entities on the same chunk make the traversal come back to where it
+    started. The same text appearing twice would also be counted twice by the
+    groundedness judge, which is the part that actually misleads someone."""
+    ws, kb = await _seed_corpus(admin_engine, engine_role_engine, registry)
+    fruit = await _chunk_ids(admin_engine, kb, "fruit.txt")
+    left = await _seed_entity(admin_engine, ws, kb, "Left", fruit)
+    right = await _seed_entity(admin_engine, ws, kb, "Right", fruit)
+    await _relate(admin_engine, ws, kb, left, right)
+
+    result = await _service(engine_role_engine, registry).search(
+        ws, kb, "apple", k=5, graph_expand=True
+    )
+    assert len(result.chunk_ids) == len(set(result.chunk_ids))
+    assert not [chunk for chunk in result.chunks if chunk.via == "graph"]
+
+
+async def test_graph_and_neighbour_context_share_one_dedupe(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """Two kinds of context over one corpus will collide. One dedupe across both
+    is the only way the same passage cannot appear twice in an answer."""
+    ws, kb, _ledger = await _two_document_graph(admin_engine, engine_role_engine, registry)
+    result = await _service(engine_role_engine, registry).search(
+        ws, kb, "apple", k=2, neighbor_radius=2, graph_expand=True
+    )
+    assert len(result.chunk_ids) == len(set(result.chunk_ids))
+
+
+async def test_expansion_is_capped_however_connected_the_graph_is(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """A company named in every document of a knowledge base about that company
+    reaches the whole corpus in one hop. The cap is what keeps "follow related
+    topics" from quietly becoming "return everything"."""
+    from tamtree_server.knowledge_retrieval import MAX_GRAPH_EXTRA
+
+    ws, kb = await _seed_corpus(admin_engine, engine_role_engine, registry)
+    fruit = await _chunk_ids(admin_engine, kb, "fruit.txt")
+    everything: list[str] = []
+    for index in range(MAX_GRAPH_EXTRA + 4):
+        await _ingest(
+            admin_engine,
+            engine_role_engine,
+            registry,
+            ws,
+            kb,
+            f"filler document number {index} about widgets".encode(),
+            uri=f"filler{index}.txt",
+        )
+        everything.extend(await _chunk_ids(admin_engine, kb, f"filler{index}.txt"))
+    apple = await _seed_entity(admin_engine, ws, kb, "Apple", fruit)
+    hub = await _seed_entity(admin_engine, ws, kb, "Hub", everything)
+    await _relate(admin_engine, ws, kb, apple, hub)
+
+    result = await _service(engine_role_engine, registry).search(
+        ws, kb, "apple", k=1, graph_expand=True
+    )
+    expanded = [chunk for chunk in result.chunks if chunk.via == "graph"]
+    assert 0 < len(expanded) <= MAX_GRAPH_EXTRA
+
+
+# -- when expansion does not run -----------------------------------------------
+
+
+async def test_a_kb_with_no_graph_retrieves_exactly_as_it_did(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """BC1. Nothing about P10 may change what a knowledge base that never
+    enabled the graph returns."""
+    ws, kb = await _seed_corpus(admin_engine, engine_role_engine, registry)
+    result = await _service(engine_role_engine, registry).search(ws, kb, "apple", k=2)
+    assert all(chunk.via == "" for chunk in result.chunks)
+    assert result.used.graph_expanded is False
+
+
+async def test_the_kb_setting_is_the_default_and_the_call_overrides_it(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """There is deliberately no separate `retriever_graph_expand` column: a KB
+    that went to the expense of extracting a graph meant it to be used, so
+    `graph_enabled` is the default and a caller may still say otherwise."""
+    ws, kb, _ledger = await _two_document_graph(admin_engine, engine_role_engine, registry)
+    service = _service(engine_role_engine, registry)
+
+    # Graph data exists but the KB has the feature off: a caller saying nothing
+    # gets no expansion, and one asking explicitly gets it.
+    assert (await service.search(ws, kb, "apple", k=1)).used.graph_expanded is False
+    assert (await service.search(ws, kb, "apple", k=1, graph_expand=True)).used.graph_expanded
+
+    await _enable_graph(admin_engine, kb)
+    assert (await service.search(ws, kb, "apple", k=1)).used.graph_expanded is True
+    assert (
+        await service.search(ws, kb, "apple", k=1, graph_expand=False)
+    ).used.graph_expanded is False
+
+
+async def test_a_store_that_cannot_fetch_by_id_degrades_to_no_expansion(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """The same posture `NeighborSearchable` takes: a knowledge base whose store
+    lacks an *optional* capability is still perfectly searchable, and failing the
+    search over it would be the worse trade."""
+    from tamtree_sdk.vectorstore import ChunkFetchable
+
+    ws, kb, _ledger = await _two_document_graph(admin_engine, engine_role_engine, registry)
+    service = _service(engine_role_engine, registry)
+    adapter = await service._adapter(ws, await service._load_config(ws, kb))
+    assert isinstance(adapter, ChunkFetchable), "pgvector declares it, so the negative is a fake"
+
+    class _NoFetch:
+        """Everything the adapter has, minus the one method — which is what an
+        out-of-tree store written before P10.2 looks like."""
+
+        capabilities = adapter.capabilities
+
+        def __getattr__(self, name: str) -> Any:
+            if name == "get_chunks":
+                raise AttributeError(name)
+            return getattr(adapter, name)
+
+    async def _fake_adapter(*_args: Any, **_kwargs: Any) -> Any:
+        return _NoFetch()
+
+    service._adapter = _fake_adapter  # type: ignore[method-assign]
+    result = await service.search(ws, kb, "apple", k=1, graph_expand=True)
+    assert result.chunks, "the search still answers"
+    assert result.used.graph_expanded is False, "and says plainly that it did not expand"
+
+
+async def test_graph_expansion_never_leaves_the_knowledge_base(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """BC3 on the traversal. The relation table is keyed by kb, but so is every
+    join in the query — a graph is not a way around tenant scoping."""
+    ws_a, kb_a, _ledger = await _two_document_graph(admin_engine, engine_role_engine, registry)
+    ws_b, kb_b = await _seed_corpus(admin_engine, engine_role_engine, registry)
+    other = await _chunk_ids(admin_engine, kb_b, "ledger.txt")
+
+    # An entity in workspace B, linked to B's chunks and related to nothing in A
+    # — the traversal in A must not see it whatever it is called.
+    await _seed_entity(admin_engine, ws_b, kb_b, "Apple", other)
+
+    result = await _service(engine_role_engine, registry).search(
+        ws_a, kb_a, "apple", k=2, graph_expand=True
+    )
+    assert not {chunk.id for chunk in result.chunks} & set(other)
+    assert ws_a != ws_b
+
+
+async def test_the_search_endpoint_carries_the_graph_reason(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    engine_role_engine: AsyncEngine,
+    registry: PluginRegistry,
+) -> None:
+    """The playground draws "related via <entity>" from these two fields, so
+    they have to survive the DTO rather than stopping at the service."""
+    # Through `_api_kb` rather than `_two_document_graph`, because the endpoint
+    # answers for the *authenticated* workspace and a hand-seeded one is not it.
+    kb, ws = await _api_kb(api, admin_engine)
+    await _ingest(admin_engine, engine_role_engine, registry, ws, kb, _FRUIT, uri="fruit.txt")
+    await _ingest(admin_engine, engine_role_engine, registry, ws, kb, _LEDGER, uri="ledger.txt")
+    apple = await _seed_entity(
+        admin_engine, ws, kb, "Apple", await _chunk_ids(admin_engine, kb, "fruit.txt")
+    )
+    books = await _seed_entity(
+        admin_engine, ws, kb, "Ledger", await _chunk_ids(admin_engine, kb, "ledger.txt")
+    )
+    await _relate(admin_engine, ws, kb, apple, books)
+
+    resp = await api.post(
+        f"/api/knowledge-bases/{kb}/search",
+        json={"query": "apple", "k": 1, "graph_expand": True},
+        headers=CSRF,
+    )
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()
+    expanded = [chunk for chunk in payload["chunks"] if chunk["via"] == "graph"]
+    assert expanded, "the related document should have been pulled in"
+    assert expanded[0]["via_entity"] == "Ledger"
+    assert expanded[0]["is_context"] is True
+    assert payload["used"]["graph_expanded"] is True

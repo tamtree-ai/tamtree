@@ -224,4 +224,22 @@ from typing import Final
 # vector-store address — so a workflow cannot pair a model with a store of its
 # own choosing, and what a pipeline writes and a search reads can never disagree
 # about the vector space. `^1.x` pins load unchanged.
-CONTRACTS_VERSION: Final = "1.20.0"
+# 1.21.0 (knowledge-rag P10.2): additive — following a knowledge graph.
+# `ChunkFetchable` is a new **optional** adapter capability (`get_chunks`), the
+# third of its kind after `NeighborSearchable` and `ConnectionConfigurable` and
+# for the same structural reason: `VectorStoreAdapter` is `runtime_checkable`
+# and the registry refuses anything failing it, so a member added *there*
+# rejects every installed adapter at boot. Graph traversal ends holding chunk
+# *ids* — the edges are core Postgres rows — and none of the three search
+# methods can express "fetch these", because there is no query and no ranking.
+# An adapter without it degrades to no graph expansion, exactly as one without
+# `NeighborSearchable` degrades to no surrounding context.
+# `Retriever.search` gains keyword-only `graph_expand`; `RetrievedChunk` gains
+# `via` / `via_entity` and `RetrievalUsed` gains `graph_expanded` — all
+# defaulted, so a retriever double written before this still satisfies the
+# Protocol structurally and a node reading neither field is unaffected. A bump
+# rather than a footnote for the reason 1.18.0 gives: a *caller* passing the new
+# keyword to an older hand-rolled double is a TypeError at call time. The
+# in-tree implementations and the SDK's `FakeRetriever` were both updated.
+# `^1.x` pins load unchanged.
+CONTRACTS_VERSION: Final = "1.21.0"

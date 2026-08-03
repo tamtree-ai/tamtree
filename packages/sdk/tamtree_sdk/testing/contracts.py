@@ -43,6 +43,7 @@ from tamtree_sdk.testing.fakes import FakeBinaryPutter, FakeExecutionContext, Fa
 from tamtree_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
 from tamtree_sdk.vectorstore import (
     Chunk,
+    ChunkFetchable,
     NeighborSearchable,
     ScoredChunk,
     VectorStoreAdapter,
@@ -436,6 +437,43 @@ class VectorStoreAdapterContract:
         await self._seed_ordered(adapter)
         await adapter.ensure_collection("ws_b", "kb1", 2)
         assert await adapter.get_neighbors("ws_b", "kb1", "doc1", 2, 2) == []
+
+    # -- P10.2 (D-K13): optional fetch-by-id ----------------------------------
+    #
+    # Skipped rather than failed for an adapter that does not declare
+    # `ChunkFetchable`, on the same terms as the neighbour block above: the
+    # capability is optional, a store without it degrades to no graph expansion,
+    # and one that declares it is held to the whole contract.
+
+    async def test_get_chunks_returns_the_named_chunks(self) -> None:
+        adapter = self.make_adapter()
+        if not isinstance(adapter, ChunkFetchable):
+            pytest.skip("adapter does not declare ChunkFetchable")
+        await self._seed_ordered(adapter)
+        fetched = await adapter.get_chunks("ws_a", "kb1", ["n1", "n3"])
+        assert sorted(chunk.id for chunk in fetched) == ["n1", "n3"]
+
+    async def test_get_chunks_drops_ids_it_does_not_have(self) -> None:
+        """A chunk deleted since the graph was built is a stale edge, not a bad
+        request — raising would make an ordinary reingest look like an outage."""
+        adapter = self.make_adapter()
+        if not isinstance(adapter, ChunkFetchable):
+            pytest.skip("adapter does not declare ChunkFetchable")
+        await self._seed_ordered(adapter)
+        fetched = await adapter.get_chunks("ws_a", "kb1", ["n1", "gone"])
+        assert [chunk.id for chunk in fetched] == ["n1"]
+        assert await adapter.get_chunks("ws_a", "kb1", []) == []
+
+    async def test_get_chunks_cannot_cross_a_tenant_boundary(self) -> None:
+        """BC3, and it bites harder here than on `get_neighbors`: these ids come
+        from `kb_chunk_entities`, a different table, so the scoping cannot be
+        inherited from whatever selected them."""
+        adapter = self.make_adapter()
+        if not isinstance(adapter, ChunkFetchable):
+            pytest.skip("adapter does not declare ChunkFetchable")
+        await self._seed_ordered(adapter)
+        await adapter.ensure_collection("ws_b", "kb1", 2)
+        assert await adapter.get_chunks("ws_b", "kb1", ["n1", "n2"]) == []
 
 
 class EmbeddingProviderContract:

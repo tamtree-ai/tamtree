@@ -370,6 +370,35 @@ class PgVectorAdapter(VectorStoreAdapterBase):
             ).all()
         return [_chunk(row) for row in rows]
 
+    async def get_chunks(
+        self, workspace_id: str, kb_id: str, chunk_ids: Sequence[str]
+    ) -> list[Chunk]:
+        """The named chunks, for graph expansion (D-K13, P10.2).
+
+        The `workspace_id`/`kb_id` predicates are not redundant with RLS for the
+        reason `get_neighbors` gives, and more sharply here: these ids arrive
+        from `kb_chunk_entities`, a *different* table, so scoping makes "an
+        expansion never leaves this KB" a property of the query (BC3).
+
+        Ids matching nothing are silently absent rather than an error — a chunk
+        deleted since the graph was built is a stale edge, and failing a search
+        over one would make an ordinary reingest look like an outage.
+        """
+        if not chunk_ids:
+            return []
+        async with self._engine.begin() as conn:
+            await self._scoped(conn, workspace_id)
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT id, document_id, ord, text, metadata FROM kb_chunks"
+                        " WHERE kb_id = :kb AND workspace_id = :ws AND id = ANY(:ids)"
+                    ),
+                    {"kb": kb_id, "ws": workspace_id, "ids": list(chunk_ids)},
+                )
+            ).all()
+        return [_chunk(row) for row in rows]
+
     async def hybrid_search(
         self,
         workspace_id: str,

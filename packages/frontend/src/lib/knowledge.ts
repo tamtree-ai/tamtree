@@ -397,6 +397,10 @@ export interface KnowledgeSearchRequest {
   /** `undefined` inherits the KB's setting; `true` re-ranks even without a
    *  rerank profile (the chat-model fallback), `false` never does. */
   rerank?: boolean;
+  /** P10.2 (D-K13). `undefined` inherits the KB's setting, which is "follow the
+   *  graph if there is one"; `false` never does, `true` asks even of a KB that
+   *  has not built one — which simply finds nothing. */
+  graph_expand?: boolean;
   explain?: boolean;
 }
 
@@ -421,6 +425,15 @@ export interface SearchChunk {
    * be drawn for it.
    */
   is_context: boolean;
+  /**
+   * P10.2 (D-K13): `'graph'` when this piece was reached by following the
+   * knowledge graph rather than by sitting beside a match; `''` otherwise.
+   * Separate from `is_context` because "adjacent" is already visible from the
+   * ordinal while "related via Acme" is not visible at all unless it is said.
+   */
+  via: string;
+  /** The entity that linked it to the match. Empty unless `via === 'graph'`. */
+  via_entity: string;
 }
 
 /** What the search actually ran with, after per-call args merged over the KB's
@@ -437,6 +450,10 @@ export interface SearchUsedConfig {
   /** Whether a second pass actually reordered these — `false` covers both "not
    *  asked for" and "asked for and could not run". */
   reranked: boolean;
+  /** P10.2: whether following the graph actually added anything — `false`
+   *  covers "not asked for", "this KB has no graph" and "the store cannot fetch
+   *  chunks by id" alike. */
+  graph_expanded: boolean;
   /** P8.2: `"dense-only"` when hybrid was asked for and the store cannot do
    *  keyword search. `null` means the search ran as configured. */
   degraded: string | null;

@@ -578,6 +578,10 @@ class KbSearchRequest(BaseModel):
     #: P5.2. `None` inherits the KB's setting; `true` re-ranks even on a KB with
     #: no rerank profile (the chat-model fallback), `false` never does.
     rerank: bool | None = None
+    #: P10.2 (D-K13). `None` inherits the KB's own setting, which is "follow the
+    #: graph if there is one"; `false` never does, `true` asks even of a KB that
+    #: has no graph — which simply finds nothing.
+    graph_expand: bool | None = None
     explain: bool = False
 
 
@@ -595,6 +599,11 @@ class SearchChunkOut(BaseModel):
     #: means nothing on these — the UI shows them attached to their hit
     #: rather than as results in their own right.
     is_context: bool = False
+    #: P10.2 (D-K13): `"graph"` when this chunk was reached by following the
+    #: knowledge graph rather than by sitting beside a hit; `""` otherwise.
+    via: str = ""
+    #: The entity that linked it to the hit — what "related via Acme" names.
+    via_entity: str = ""
 
 
 class UsedConfigOut(BaseModel):
@@ -606,6 +615,7 @@ class UsedConfigOut(BaseModel):
     vector_store: str
     neighbor_radius: int = 0
     reranked: bool = False
+    graph_expanded: bool = False
 
 
 class KbSearchResponse(BaseModel):
@@ -642,6 +652,7 @@ async def search_kb(
             threshold=body.threshold,
             neighbor_radius=body.neighbor_radius,
             rerank=body.rerank,
+            graph_expand=body.graph_expand,
             explain=body.explain,
         )
     except KnowledgeBaseNotFoundError as error:
@@ -661,6 +672,8 @@ async def search_kb(
                 dense_rank=chunk.dense_rank,
                 keyword_rank=chunk.keyword_rank,
                 is_context=chunk.is_context,
+                via=chunk.via,
+                via_entity=chunk.via_entity,
             )
             for chunk in result.chunks
         ],
@@ -673,6 +686,7 @@ async def search_kb(
             vector_store=result.used.vector_store,
             neighbor_radius=result.used.neighbor_radius,
             reranked=result.used.reranked,
+            graph_expanded=result.used.graph_expanded,
         ),
     )
 

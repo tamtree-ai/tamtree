@@ -52,6 +52,7 @@ class SpyRetriever:
         threshold: float | None = None,
         neighbor_radius: int | None = None,
         rerank: bool | None = None,
+        graph_expand: bool | None = None,
         explain: bool = False,
     ) -> RetrievalPayload:
         self.calls.append(

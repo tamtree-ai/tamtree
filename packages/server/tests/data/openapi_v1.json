@@ -6955,6 +6955,17 @@
             ],
             "title": "Filters"
           },
+          "graph_expand": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Graph Expand"
+          },
           "k": {
             "anyOf": [
               {
@@ -10874,6 +10885,16 @@
           "text": {
             "title": "Text",
             "type": "string"
+          },
+          "via": {
+            "default": "",
+            "title": "Via",
+            "type": "string"
+          },
+          "via_entity": {
+            "default": "",
+            "title": "Via Entity",
+            "type": "string"
           }
         },
         "required": [
@@ -12745,6 +12766,11 @@
           "embed_profile": {
             "title": "Embed Profile",
             "type": "string"
+          },
+          "graph_expanded": {
+            "default": false,
+            "title": "Graph Expanded",
+            "type": "boolean"
           },
           "k": {
             "title": "K",

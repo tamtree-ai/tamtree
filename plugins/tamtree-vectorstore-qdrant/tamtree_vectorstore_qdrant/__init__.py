@@ -303,6 +303,35 @@ class QdrantAdapter(VectorStoreAdapterBase):
         # range — both dealt with here so every adapter returns the same shape.
         return sorted((c for c in chunks if c.ord != ord), key=lambda c: c.ord)
 
+    async def get_chunks(
+        self, workspace_id: str, kb_id: str, chunk_ids: Sequence[str]
+    ) -> list[Chunk]:
+        """The named chunks, for graph expansion (D-K13, P10.2).
+
+        `retrieve` rather than `scroll`: the ids are already known, so there is
+        nothing to filter and nothing to page — this is the operation Qdrant has
+        for exactly this. The ids go through `_point_id` for the reason `delete`
+        does: a Tamtree chunk id is an arbitrary string and a Qdrant point id is
+        a uuid, and the uuid5 mapping is what keeps the two in step both ways.
+
+        An id Qdrant does not hold comes back as an absence rather than an
+        error, which is both `retrieve`'s own behaviour and the contract's — a
+        chunk deleted since the graph was built is a stale edge.
+        """
+        if not chunk_ids:
+            return []
+        coll = self._collection(workspace_id, kb_id)
+        client = self._client
+        if not await client.collection_exists(coll):
+            return []
+        points = await client.retrieve(
+            coll,
+            ids=[self._point_id(cid) for cid in chunk_ids],
+            with_payload=True,
+            with_vectors=False,
+        )
+        return [_chunk_from_payload(point.payload) for point in points]
+
     async def dense_search(
         self,
         workspace_id: str,

@@ -152,6 +152,43 @@ class NeighborSearchable(Protocol):
 
 
 @runtime_checkable
+class ChunkFetchable(Protocol):
+    """Optional capability: fetch chunks by id (D-K13, P10.2).
+
+    Graph expansion traverses `kb_chunk_entities`, which are core Postgres rows,
+    and comes back holding **chunk ids** — but the chunk *bodies* belong to
+    whichever store the knowledge base uses, and `VectorStoreAdapter` has no way
+    to ask for one by id. Retrieval by id is not search: there is no query and no
+    ranking, so none of the three search methods can express it.
+
+    A third optional Protocol rather than a member of `VectorStoreAdapter`, for
+    exactly the reason `NeighborSearchable` records: that Protocol is
+    `runtime_checkable` and the registry refuses anything failing it, so a new
+    member rejects every installed adapter at boot instead of being additive.
+
+    An adapter without it degrades to no graph expansion — the same posture
+    `NeighborSearchable` takes for surrounding context, and the same reasoning: a
+    knowledge base whose store cannot do this is still perfectly searchable, and
+    failing the search over a missing *optional* capability is the worse trade.
+
+    **`VectorStoreAdapterBase` supplies no default**, so `isinstance` keeps
+    telling an adapter that implements this from one that inherited a shrug.
+    """
+
+    async def get_chunks(
+        self, workspace_id: str, kb_id: str, chunk_ids: Sequence[str]
+    ) -> list["Chunk"]:
+        """The named chunks of this KB, in any order, silently dropping ids that
+        do not exist or belong elsewhere.
+
+        Dropping rather than raising because the caller's ids come from a graph
+        built at index time: a chunk deleted since is a stale edge, not a bad
+        request. Embeddings may be omitted — these are fetched to be read.
+        """
+        ...
+
+
+@runtime_checkable
 class ConnectionConfigurable(Protocol):
     """Optional capability: build a per-connection instance of this adapter (D-K12).
 

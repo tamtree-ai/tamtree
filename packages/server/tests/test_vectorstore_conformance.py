@@ -18,7 +18,12 @@ from abc import ABC, abstractmethod
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_sdk.vectorstore import Chunk, NeighborSearchable, VectorStoreAdapter
+from tamtree_sdk.vectorstore import (
+    Chunk,
+    ChunkFetchable,
+    NeighborSearchable,
+    VectorStoreAdapter,
+)
 from tamtree_server.pgvector_adapter import PgVectorAdapter
 
 # G11 moved this out of `packages/server` into its own distribution. The import
@@ -459,3 +464,52 @@ async def _document_of(
     hits = await adapter.dense_search(ws, kb, [1.0, 0.0, 0.0, 0.0], 1)
     assert hits, "the seeded corpus must be searchable"
     return adapter, ws, hits[0].chunk.document_id
+
+
+# -- P10.2 (D-K13): fetch by id, for graph expansion ---------------------------
+
+
+async def test_get_chunks_returns_exactly_the_ids_asked_for(
+    harness: VectorStoreHarness,
+) -> None:
+    adapter, ws, kb = await _seed_ordered_document(harness)
+    assert isinstance(adapter, ChunkFetchable), f"{harness.name} must declare the capability"
+    every = await adapter.dense_search(ws, kb, [1.0, 0.0, 0.0, 0.0], 5)
+    wanted = [hit.chunk.id for hit in every[:2]]
+
+    fetched = await adapter.get_chunks(ws, kb, wanted)
+    assert sorted(chunk.id for chunk in fetched) == sorted(wanted)
+    assert all(chunk.text for chunk in fetched), "fetched to be read, so text is not optional"
+
+
+async def test_get_chunks_drops_an_id_the_store_no_longer_has(
+    harness: VectorStoreHarness,
+) -> None:
+    """A graph edge outlives the chunk it points at whenever a document is
+    reindexed. That is a stale edge, not a bad request, and failing a search
+    over one would make an ordinary reingest look like an outage."""
+    adapter, ws, kb = await _seed_ordered_document(harness)
+    assert isinstance(adapter, ChunkFetchable)
+    every = await adapter.dense_search(ws, kb, [1.0, 0.0, 0.0, 0.0], 1)
+
+    fetched = await adapter.get_chunks(ws, kb, [every[0].chunk.id, str(uuid.uuid4())])
+    assert [chunk.id for chunk in fetched] == [every[0].chunk.id]
+    assert await adapter.get_chunks(ws, kb, []) == []
+
+
+async def test_get_chunks_cannot_cross_a_tenant_boundary(
+    harness: VectorStoreHarness,
+) -> None:
+    """BC3, and it bites harder here than on `get_neighbors`: these ids reach
+    the adapter from `kb_chunk_entities`, a table the store knows nothing about,
+    so scoping cannot be inherited from whatever selected them."""
+    adapter, ws, kb = await _seed_ordered_document(harness)
+    assert isinstance(adapter, ChunkFetchable)
+    every = await adapter.dense_search(ws, kb, [1.0, 0.0, 0.0, 0.0], 5)
+    ids = [hit.chunk.id for hit in every]
+
+    other_ws, other_kb, _ = await harness.make_tenant()
+    await adapter.ensure_collection(other_ws, other_kb, 4)
+    assert await adapter.get_chunks(other_ws, other_kb, ids) == []
+    # And the same kb id armed with the other workspace is equally empty.
+    assert await adapter.get_chunks(other_ws, kb, ids) == []

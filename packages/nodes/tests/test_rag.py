@@ -112,6 +112,7 @@ async def test_both_shapes_carry_the_config_that_was_used() -> None:
             "embed_profile",
             "vector_store",
             "neighbor_radius",
+            "graph_expanded",
         }
 
 

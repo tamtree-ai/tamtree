@@ -190,6 +190,7 @@ class FakeRetriever:
         threshold: float | None = None,
         neighbor_radius: int | None = None,
         rerank: bool | None = None,
+        graph_expand: bool | None = None,
         explain: bool = False,
     ) -> RetrievalPayload:
         self.calls.append(
@@ -208,6 +209,10 @@ class FakeRetriever:
                 # asserting the node *asked* for one reads `.calls`; one
                 # asserting a reranker's behaviour belongs in `packages/ai`.
                 "rerank": rerank,
+                # Recorded, not honoured, for the reason `rerank` is: this fake
+                # has no graph, and a made-up one would let a node test pass
+                # against an expansion the real service would never produce.
+                "graph_expand": graph_expand,
                 "explain": explain,
             }
         )

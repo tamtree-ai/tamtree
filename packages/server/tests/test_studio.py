@@ -8,6 +8,7 @@ import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
@@ -958,6 +959,102 @@ async def test_failed_run_poll_returns_the_classified_error(
     body = json.dumps(polled)
     for leak in ("allow_autonomous", "Traceback", "SELECT "):
         assert leak not in body
+
+
+async def _fail_run_with_a_capture(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> tuple[str, RunError]:
+    """A failed run whose `error_reports` capture exists — the state the D-E8
+    toggle decides what to do with."""
+    from tamtree_engine import ErrorReport
+    from tamtree_server.errorstore import PostgresErrorReporter
+
+    flow = await _create_flow(api)
+    run = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    await _wait_terminal(api, run["id"])
+    failure = RunError.sanitized("platform.schema_drift", node_id="lookup")
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE runs SET status = 'failed', error = CAST(:error AS jsonb) WHERE id = :id"),
+            {
+                "id": run["id"],
+                "error": json.dumps(
+                    {k: str(v) for k, v in failure.model_dump(mode="json").items() if v is not None}
+                ),
+            },
+        )
+    await PostgresErrorReporter(admin_engine).report(
+        ErrorReport(
+            ref=failure.ref,
+            code=failure.code,
+            category=str(failure.category),
+            run_id=run["id"],
+            activity="run_crew_segment",
+            exception_class="asyncpg.exceptions.UndefinedColumnError",
+            message="column at.allow_autonomous does not exist",
+            traceback="Traceback (most recent call last):\n  SELECT at.allow_autonomous\n",
+            context={"chain": ["sqlalchemy.exc.ProgrammingError"]},
+        )
+    )
+    return str(run["id"]), failure
+
+
+async def test_no_response_carries_a_traceback_with_the_flag_off(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """D-E8's default, and the assertion that makes it worth having: the report
+    exists, and the API still cannot serve it. Not a formatting choice — the
+    app holds no connection with SELECT on `error_reports` unless the operator
+    handed it one."""
+    run_id, _ = await _fail_run_with_a_capture(api, admin_engine)
+
+    polled = (await api.get(f"/api/runs/{run_id}")).json()
+    assert polled["error_details"] is None
+    body = json.dumps(polled)
+    for leak in ("allow_autonomous", "Traceback", "UndefinedColumnError", "SELECT "):
+        assert leak not in body
+
+
+async def test_the_operators_capture_joins_on_when_the_deployment_asks(
+    api: httpx.AsyncClient, stack: FastAPI, admin_engine: AsyncEngine
+) -> None:
+    """`TAMTREE_SHOW_ERROR_DETAILS` on a dev box or a single-tenant install:
+    the incident's whole chain is readable on the run page, under a banner that
+    still leads with blame."""
+    run_id, failure = await _fail_run_with_a_capture(api, admin_engine)
+    # What the flag does at boot, and the only thing it does: hand the request
+    # path the owner connection.
+    stack.state.v1 = replace(stack.state.v1, error_details_db=admin_engine)
+    try:
+        polled = (await api.get(f"/api/runs/{run_id}")).json()
+    finally:
+        stack.state.v1 = replace(stack.state.v1, error_details_db=None)
+
+    details = polled["error_details"]
+    assert details["ref"] == failure.ref
+    assert details["exception_class"] == "asyncpg.exceptions.UndefinedColumnError"
+    assert "allow_autonomous" in details["traceback"]
+    assert details["activity"] == "run_crew_segment"
+    assert details["context"] == {"chain": ["sqlalchemy.exc.ProgrammingError"]}
+    # The banner's contract is unchanged: the sanitized record is still what
+    # `error` holds, and the raw text lives only under the toggle.
+    assert "allow_autonomous" not in json.dumps(polled["error"])
+
+
+async def test_a_run_that_did_not_fail_has_nothing_to_detail(
+    api: httpx.AsyncClient, stack: FastAPI, admin_engine: AsyncEngine
+) -> None:
+    """The join is keyed off the run's own error. A succeeded run must not go
+    looking for one — flag or no flag."""
+    flow = await _create_flow(api)
+    run = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    await _wait_terminal(api, run["id"])
+    stack.state.v1 = replace(stack.state.v1, error_details_db=admin_engine)
+    try:
+        polled = (await api.get(f"/api/runs/{run['id']}")).json()
+    finally:
+        stack.state.v1 = replace(stack.state.v1, error_details_db=None)
+    assert polled["error_details"] is None
 
 
 async def test_runs_list_filters_by_a_date_window(

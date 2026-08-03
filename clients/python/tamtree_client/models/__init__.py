@@ -88,6 +88,8 @@ from .end_user_merge import EndUserMerge
 from .end_user_out import EndUserOut
 from .end_user_page import EndUserPage
 from .end_user_resolve import EndUserResolve
+from .error_details_out import ErrorDetailsOut
+from .error_details_out_context import ErrorDetailsOutContext
 from .eval_case_create import EvalCaseCreate
 from .eval_case_create_input import EvalCaseCreateInput
 from .eval_case_out import EvalCaseOut
@@ -519,6 +521,8 @@ __all__ = (
     "EndUserOut",
     "EndUserPage",
     "EndUserResolve",
+    "ErrorDetailsOut",
+    "ErrorDetailsOutContext",
     "EvalCaseCreate",
     "EvalCaseCreateInput",
     "EvalCaseOut",

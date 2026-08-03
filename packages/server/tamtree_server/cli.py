@@ -20,11 +20,13 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     import subprocess
+    from datetime import datetime
 
     import httpx
     from tamtree_engine import RuntimeContext
     from tamtree_sdk.plugin_manifest import PluginManifest
 
+    from tamtree_server.errorstore import StoredErrorReport
     from tamtree_server.template_io import PackageGrants
 
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
@@ -487,6 +489,127 @@ def _rotate_keys(keys_command: str, workspace_id: str | None) -> int:
 
     asyncio.run(_run())
     return 0
+
+
+def _parse_since(value: str) -> "datetime":
+    """`--since` as an operator types it: `2h`, `7d`, `90m`, a bare number of
+    days, or an ISO timestamp. Relative wins the coin toss on ambiguity because
+    triage is nearly always "since the incident started", not "since a date"."""
+    from datetime import UTC, datetime, timedelta
+
+    raw = value.strip()
+    units = {"m": "minutes", "h": "hours", "d": "days", "w": "weeks"}
+    if raw and raw[-1].lower() in units and raw[:-1].replace(".", "", 1).isdigit():
+        amount = float(raw[:-1])
+        return datetime.now(UTC) - timedelta(**{units[raw[-1].lower()]: amount})
+    if raw.replace(".", "", 1).isdigit():
+        return datetime.now(UTC) - timedelta(days=float(raw))
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        raise SystemExit(
+            f"--since {value!r} is neither a window (2h, 7d, 30) nor an ISO timestamp"
+        ) from None
+    # A bare date is a wall-clock instant to whoever typed it; UTC is the only
+    # timezone this process can honestly assume for it.
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+def _format_report(report: "StoredErrorReport") -> str:
+    """`tamtree errors show` — the whole capture, traceback last.
+
+    Coordinates first: whoever is reading this arrived with a ref off a support
+    ticket and needs to know *which run, in which workspace* before any of the
+    Python means anything."""
+    import json
+
+    fields = [
+        ("ref", report.ref),
+        ("captured", report.created_at.isoformat()),
+        ("code", report.code),
+        ("category", report.category),
+        ("workspace", report.workspace_id or "—"),
+        ("run", report.run_id or "—"),
+        ("activity", report.activity or "—"),
+        ("attempt", str(report.attempt)),
+        ("exception", report.exception_class),
+    ]
+    width = max(len(label) for label, _ in fields)
+    lines = [f"{label.rjust(width)}  {value}" for label, value in fields]
+    lines += ["", report.message]
+    if report.context:
+        lines += ["", "context:", json.dumps(report.context, indent=2, default=str)]
+    lines += ["", report.traceback.rstrip()]
+    return "\n".join(lines)
+
+
+def _format_report_row(report: "StoredErrorReport") -> str:
+    """One report per line for triage. The message is cut to its first line: a
+    list is for spotting the shape of an incident, and `show` is one paste away
+    for any row that looks like it."""
+    when = report.created_at.strftime("%Y-%m-%d %H:%M:%S")
+    head = report.message.strip().splitlines()[0] if report.message.strip() else ""
+    if len(head) > 60:
+        head = f"{head[:59]}…"
+    run = (report.run_id or "—")[:8]
+    return f"{when}  {report.ref}  {report.code:<28}  run={run}  {head}"
+
+
+def _errors(args: "argparse.Namespace") -> int:
+    """D-E7/T3.2b: `tamtree errors show <ref>` / `tamtree errors list …` — the
+    operator's side of a failure the tenant only ever saw sanitized.
+
+    A CLI rather than an HTTP endpoint on purpose: these rows hold tracebacks,
+    tracebacks hold tenant data, and no runtime role can read the table at all
+    (migration 0073). Shell access to the owner connection *is* the
+    authorization here, and that is exactly the audience an `ERR-` reference
+    was minted for.
+    """
+    import asyncio
+    import sys
+
+    from tamtree_server.db import create_engine
+    from tamtree_server.errorstore import PostgresErrorReportReader
+    from tamtree_server.settings import Settings
+
+    # Parsed before connecting: a typo'd window should be a usage error, not a
+    # database round-trip that then rejects it.
+    since = _parse_since(args.since) if getattr(args, "since", None) else None
+
+    async def _run() -> int:
+        engine = create_engine(Settings().database_url)
+        try:
+            reader = PostgresErrorReportReader(engine)
+            if args.errors_command == "show":
+                report = await reader.get(args.ref)
+                if report is None:
+                    # Not a crash of ours: a ref can legitimately be gone,
+                    # swept by the §10.4 retention pass.
+                    print(
+                        f"no report for {args.ref} — check the reference, or it may"
+                        " have passed the retention window",
+                        file=sys.stderr,
+                    )
+                    return 1
+                print(_format_report(report))
+                return 0
+            reports = await reader.search(
+                workspace_id=args.workspace,
+                run_id=args.run,
+                category=args.category,
+                since=since,
+                limit=args.limit,
+            )
+            if not reports:
+                print("no reports matched")
+                return 0
+            for report in reports:
+                print(_format_report_row(report))
+            return 0
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(_run())
 
 
 def _seed(ollama: bool) -> int:
@@ -2179,6 +2302,28 @@ def main(argv: list[str] | None = None) -> int:
     rotate_dek = keys_sub.add_parser("rotate-dek", help="rotate one workspace's DEK")
     rotate_dek.add_argument("--workspace", required=True, help="workspace id to rotate")
 
+    errors = subparsers.add_parser(
+        "errors", help="operator lookup for captured run failures (D-E7, §6.11)"
+    )
+    errors_sub = errors.add_subparsers(dest="errors_command", required=True)
+    errors_show = errors_sub.add_parser(
+        "show", help="print the full capture an ERR- reference resolves to"
+    )
+    errors_show.add_argument("ref", help="the ERR- reference off the run banner or support ticket")
+    errors_list = errors_sub.add_parser("list", help="triage: recent captures, newest first")
+    errors_list.add_argument("--workspace", default=None, help="workspace id to scope to")
+    errors_list.add_argument("--run", default=None, help="run id — one run's whole retry history")
+    errors_list.add_argument(
+        "--category",
+        default=None,
+        choices=["workflow", "resource", "platform", "transient"],
+        help="taxonomy category (platform = ours to fix)",
+    )
+    errors_list.add_argument(
+        "--since", default=None, help="window (2h, 7d, 30 = days) or an ISO timestamp"
+    )
+    errors_list.add_argument("--limit", type=int, default=20, help="rows to print (default 20)")
+
     template = subparsers.add_parser("template", help="template packages (P9.4, §17.9)")
     template_sub = template.add_subparsers(dest="template_command", required=True)
     package = template_sub.add_parser("package", help="export a flow + closure as a template zip")
@@ -2422,6 +2567,8 @@ def main(argv: list[str] | None = None) -> int:
         return _seed(args.ollama)
     elif args.command == "keys":
         return _rotate_keys(args.keys_command, getattr(args, "workspace", None))
+    elif args.command == "errors":
+        return _errors(args)
     elif args.command == "template":
         return _template(args)
     elif args.command == "login":

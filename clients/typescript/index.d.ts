@@ -1759,6 +1759,39 @@ export interface components {
             /** External Id */
             external_id: string;
         };
+        /**
+         * ErrorDetailsOut
+         * @description D-E8 (T3.2b): the operator's capture behind a failed run — the exact
+         *     payload the tenant-facing banner replaced with a sentence and a reference.
+         *
+         *     Served **only** where `TAMTREE_SHOW_ERROR_DETAILS` is set, and only then
+         *     because the flag's documented meaning is "whoever can open this page is the
+         *     operator". It is a separate model from `RunError` on purpose: nothing here
+         *     is ever part of the run resource, it is a join the deployment opted into.
+         */
+        ErrorDetailsOut: {
+            /** Activity */
+            activity: string | null;
+            /** Attempt */
+            attempt: number;
+            /**
+             * Captured At
+             * Format: date-time
+             */
+            captured_at: string;
+            /** Context */
+            context: {
+                [key: string]: unknown;
+            };
+            /** Exception Class */
+            exception_class: string;
+            /** Message */
+            message: string;
+            /** Ref */
+            ref: string;
+            /** Traceback */
+            traceback: string;
+        };
         /** EvalCaseCreate */
         EvalCaseCreate: {
             /** Assertions */
@@ -4652,6 +4685,7 @@ export interface components {
             error: {
                 [key: string]: unknown;
             } | null;
+            error_details?: components["schemas"]["ErrorDetailsOut"] | null;
             /** Flow Id */
             flow_id: string;
             /** Flow Name */

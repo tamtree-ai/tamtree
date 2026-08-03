@@ -16,6 +16,11 @@ Two properties this module owes the boundary:
 
 No RLS context is set: `error_reports` has no tenant policy by design (see
 migration 0073), and the worker role holds INSERT and nothing else.
+
+`PostgresErrorReportReader` (T3.2b) is the other half: what an `ERR-` reference
+resolves to, for the operator holding the owner connection. It is separate from
+the reporter rather than a method on it precisely because the two halves run as
+different roles — the capture path could not read its own writes if it tried.
 """
 
 import json
@@ -27,7 +32,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine import ErrorReport
 
-__all__ = ["PostgresErrorReporter"]
+__all__ = ["PostgresErrorReportReader", "PostgresErrorReporter", "StoredErrorReport"]
 
 logger = logging.getLogger(__name__)
 
@@ -101,3 +106,103 @@ class PostgresErrorReporter:
         }
         async with self._engine.begin() as conn:
             await conn.execute(_INSERT, params)
+
+
+class StoredErrorReport(ErrorReport):
+    """A captured report as it comes back out — the written payload plus when
+    it was written, which only the row knows."""
+
+    created_at: datetime
+
+
+_SELECT = (
+    "SELECT ref, code, category, workspace_id::text AS workspace_id,"
+    " run_id::text AS run_id, activity, attempt, exception_class, message,"
+    " traceback, context, created_at FROM error_reports"
+)
+
+
+def _stored(row: Any) -> StoredErrorReport:
+    return StoredErrorReport.model_validate(row._mapping)
+
+
+class PostgresErrorReportReader:
+    """T3.2b: the read side of D-E7 — what an `ERR-` reference resolves to.
+
+    **Owner connection only.** No runtime role holds SELECT on `error_reports`
+    (migration 0073), so this is not a seam a request path can be handed by
+    accident: the two callers are `tamtree errors` (an operator's shell) and
+    the D-E8 dev-mode join, which the API wires *only* when
+    `TAMTREE_SHOW_ERROR_DETAILS` is set. Handing it the `tamtree_app` engine
+    does not leak a traceback — it raises `permission denied`.
+    """
+
+    def __init__(self, engine: AsyncEngine) -> None:
+        self._engine = engine
+
+    async def get(self, ref: str) -> StoredErrorReport | None:
+        async with self._engine.connect() as conn:
+            row = (await conn.execute(text(f"{_SELECT} WHERE ref = :ref"), {"ref": ref})).first()
+        return _stored(row) if row is not None else None
+
+    async def for_run(self, run_id: str, *, ref: str | None = None) -> StoredErrorReport | None:
+        """The report behind one run's failure banner.
+
+        Preferring the banner's own `ref` matters when a transient flapped: the
+        run row names the attempt that ended it, while the table holds every
+        attempt. Without a ref (a pre-taxonomy row, or a failure recorded
+        before the boundary shipped) the newest capture for the run is the best
+        answer available, and beats showing nothing.
+        """
+        if _uuid_or_none(run_id) is None:
+            return None
+        async with self._engine.connect() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        f"{_SELECT} WHERE ref = :ref OR run_id = CAST(:run AS uuid)"
+                        # `ref = :ref` is NULL — not true — when no ref was
+                        # passed, so this orders an exact match first and
+                        # otherwise falls through to the newest attempt.
+                        " ORDER BY (ref = :ref) DESC NULLS LAST, created_at DESC LIMIT 1"
+                    ),
+                    {"ref": ref, "run": run_id},
+                )
+            ).first()
+        return _stored(row) if row is not None else None
+
+    async def search(
+        self,
+        *,
+        workspace_id: str | None = None,
+        run_id: str | None = None,
+        category: str | None = None,
+        since: datetime | None = None,
+        limit: int = 20,
+    ) -> list[StoredErrorReport]:
+        """Triage, newest first. The filters are exactly the two indexes
+        migration 0073 built — `(run_id, created_at)` and
+        `(workspace_id, category, created_at)` — so a triage query never
+        sequential-scans a table that grows with every retried attempt."""
+        where: list[str] = []
+        params: dict[str, Any] = {"limit": max(1, min(limit, 500))}
+        if workspace_id is not None:
+            where.append("workspace_id = CAST(:ws AS uuid)")
+            params["ws"] = workspace_id
+        if run_id is not None:
+            where.append("run_id = CAST(:run AS uuid)")
+            params["run"] = run_id
+        if category is not None:
+            where.append("category = :category")
+            params["category"] = category
+        if since is not None:
+            where.append("created_at >= :since")
+            params["since"] = since
+        clause = f" WHERE {' AND '.join(where)}" if where else ""
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(f"{_SELECT}{clause} ORDER BY created_at DESC LIMIT :limit"), params
+                )
+            ).all()
+        return [_stored(row) for row in rows]

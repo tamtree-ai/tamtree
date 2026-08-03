@@ -174,6 +174,15 @@ class Settings(BaseSettings):
     egress_block_private: bool | None = Field(
         default=None, validation_alias="TAMTREE_EGRESS_BLOCK_PRIVATE"
     )
+    # D-E8 (T3.2b): show the operator's `error_reports` capture — traceback and
+    # all — under a failed run's banner. **A deployment-level statement about
+    # the audience, never a workspace setting**: its meaning is "everyone who
+    # can open this UI is an operator", which is true of a dev box and of a
+    # single-tenant install, and false of anything multi-tenant. Off, the API
+    # holds no connection that can read the table at all (§10.1: no runtime
+    # role has SELECT on it), so the absence of the traceback is structural
+    # rather than a formatting decision.
+    show_error_details: bool = Field(default=False, validation_alias="TAMTREE_SHOW_ERROR_DETAILS")
     # P9.8 plugin author kit (WS8). Directory of plugin checkouts editable-
     # installed at boot — dev-only; a prod boot with this set refuses to start
     # (SEC-A3/SEC-G1: the allowlist must not be bypassable).

@@ -15,6 +15,7 @@
 import { Link } from 'react-router';
 
 import { cn } from '../lib/utils';
+import type { RunErrorDetails } from '../lib/flows';
 import { failureCopy, type RunFailure } from '../lib/run-errors';
 
 const TONE = {
@@ -33,10 +34,18 @@ const TONE = {
 export function RunFailureBanner({
   failure,
   flowId,
+  details,
 }: {
   failure: RunFailure;
   /** Enables the "Open the step" link — omit where there is no canvas to open. */
   flowId?: string;
+  /**
+   * D-E8: the operator's capture, when the deployment serves it. The decision
+   * to show a traceback was made by whoever set `TAMTREE_SHOW_ERROR_DETAILS`;
+   * this component's only job is that it stays collapsed, so the sanitized
+   * banner is still what a reader meets first.
+   */
+  details?: RunErrorDetails | null;
 }) {
   const copy = failureCopy(failure);
   const tone = TONE[copy.tone];
@@ -77,7 +86,44 @@ export function RunFailureBanner({
         )}
         <span className="font-mono text-[12px] text-ink-3">{failure.code}</span>
       </div>
+      {details && <TechnicalDetails details={details} />}
     </div>
+  );
+}
+
+/**
+ * D-E8's "Technical details": the raw capture, one click below the banner.
+ *
+ * Collapsed by default and last in the box, because the ordering is the point —
+ * a deployment that turns this on is saying "the reader here is an operator",
+ * not "show everyone a traceback first". `<details>` rather than state: it is
+ * one open/closed bit that the browser already knows how to keep.
+ */
+function TechnicalDetails({ details }: { details: RunErrorDetails }) {
+  return (
+    <details className="mt-3 border-t border-hairline-2 pt-2.5" data-testid="run-failure-details">
+      <summary className="cursor-pointer text-[12.5px] font-semibold text-ink-2">
+        Technical details
+      </summary>
+      <dl className="mt-2 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 text-[12px]">
+        <dt className="text-ink-3">Exception</dt>
+        <dd className="font-mono text-ink-2">{details.exception_class}</dd>
+        {details.activity && (
+          <>
+            <dt className="text-ink-3">Activity</dt>
+            <dd className="font-mono text-ink-2">{details.activity}</dd>
+          </>
+        )}
+        <dt className="text-ink-3">Attempt</dt>
+        <dd className="text-ink-2">{details.attempt}</dd>
+        <dt className="text-ink-3">Captured</dt>
+        <dd className="text-ink-2">{details.captured_at}</dd>
+      </dl>
+      <p className="mt-2 font-mono text-[12px] break-words text-ink-2">{details.message}</p>
+      <pre className="mt-2 max-h-96 overflow-auto rounded bg-surface-2 p-3 font-mono text-[11.5px] leading-relaxed text-ink-2">
+        {details.traceback}
+      </pre>
+    </details>
   );
 }
 

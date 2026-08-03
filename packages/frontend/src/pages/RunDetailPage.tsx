@@ -725,7 +725,15 @@ export function RunDetailPage() {
       {/* Above the timeline, because "whose fault was this" is the question a
           reader arrives with — the steps answer "where", which only matters
           once they know the run was not theirs to fix (or that it was). */}
-      {failure && <RunFailureBanner failure={failure} flowId={run.flow_id} />}
+      {failure && (
+        <RunFailureBanner
+          failure={failure}
+          flowId={run.flow_id}
+          // D-E8: only ever populated by a deployment that set
+          // `TAMTREE_SHOW_ERROR_DETAILS`; elsewhere the API does not send it.
+          details={run.error_details}
+        />
+      )}
 
       {steps.length > 0 && (
         <div className="mt-6 rounded border border-hairline bg-surface shadow-card">

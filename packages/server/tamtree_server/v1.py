@@ -135,6 +135,13 @@ class V1Deps:
     object_store: ObjectStore | None = None  # draft-run snapshots + output reads (P2.6)
     crypto: EnvelopeCrypto | None = None  # credential envelope crypto (P4.1, §7)
     temporal_system: TemporalClient | None = None  # tamtree-system ns (KB ingest, P6.1)
+    # D-E8 (T3.2b): the owner connection, and *only* when the deployment set
+    # `TAMTREE_SHOW_ERROR_DETAILS` — the one path by which a request can reach
+    # an `error_reports` traceback. `db` never can (no runtime role holds SELECT
+    # on that table), so with the flag off this stays `None` and "the API
+    # cannot serve a traceback" is a property of the wiring rather than of
+    # every route remembering not to.
+    error_details_db: AsyncEngine | None = None
 
 
 def _base_deps(request: Request) -> V1Deps:

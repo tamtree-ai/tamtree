@@ -134,6 +134,30 @@ export interface StudioRun extends RunOut {
    * drifted trace id links to a page that does not exist.
    */
   trace_id: string;
+  /**
+   * D-E8: the operator's capture behind a failed run. Present only on the
+   * run-detail read, and only where the deployment set
+   * `TAMTREE_SHOW_ERROR_DETAILS` — on any other install the API holds no
+   * connection that can read the table, so the field is absent rather than
+   * withheld.
+   */
+  error_details?: RunErrorDetails | null;
+}
+
+/**
+ * The `error_reports` row behind a failure (server `ErrorDetailsOut`) —
+ * operator-only. Nothing in here is safe to put in front of a tenant.
+ */
+export interface RunErrorDetails {
+  ref: string;
+  captured_at: string;
+  activity: string | null;
+  attempt: number;
+  exception_class: string;
+  /** The raw exception text — not the sentence on the banner. */
+  message: string;
+  traceback: string;
+  context: Record<string, unknown>;
 }
 
 export interface StudioRunPage {

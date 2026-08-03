@@ -1,21 +1,22 @@
-"""T2.2 — `error_reports` against a real Postgres.
+"""T2.2/T3.2b — `error_reports` against a real Postgres.
 
-Three things only a real database can answer: that the worker role can write
-a report and *cannot* read one back, that the boundary's classifier recognizes
-the actual driver exception types (the SDK tests spoof `__module__` on
-purpose, so something has to pin the real strings), and that the retention
-sweep expires what it should.
+Four things only a real database can answer: that the worker role can write a
+report and *cannot* read one back, that the boundary's classifier recognizes
+the actual driver exception types (the SDK tests spoof `__module__` on purpose,
+so something has to pin the real strings), that the retention sweep expires
+what it should, and that the operator's read resolves a reference to the whole
+capture the tenant was spared.
 """
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine import ErrorReport
 from tamtree_sdk.errors import classify
-from tamtree_server.errorstore import PostgresErrorReporter
+from tamtree_server.errorstore import PostgresErrorReporter, PostgresErrorReportReader
 
 pytestmark = pytest.mark.asyncio
 
@@ -125,6 +126,113 @@ async def test_the_api_role_has_no_access_at_all(app_engine: AsyncEngine) -> Non
     with pytest.raises(ProgrammingError):
         async with app_engine.begin() as conn:
             await conn.execute(text("SELECT 1 FROM error_reports LIMIT 1"))
+
+
+# -- the operator's read (T3.2b) ----------------------------------------------
+
+
+async def test_a_ref_resolves_to_the_whole_capture(admin_engine: AsyncEngine) -> None:
+    """What `tamtree errors show` is for: the reference on a tenant's banner
+    leads an operator to everything the banner withheld."""
+    report = _report()
+    await PostgresErrorReporter(admin_engine).report(report)
+
+    found = await PostgresErrorReportReader(admin_engine).get(report.ref)
+    assert found is not None
+    assert found.exception_class == "asyncpg.exceptions.UndefinedColumnError"
+    assert "allow_autonomous" in found.message
+    assert "Traceback" in found.traceback
+    assert found.context == {"chain": ["sqlalchemy.exc.ProgrammingError"]}
+    assert found.created_at is not None
+
+
+async def test_an_unknown_ref_is_absence_not_an_error(admin_engine: AsyncEngine) -> None:
+    """A ref can legitimately be gone — swept by the retention window. The
+    caller decides what to say about it; the reader does not raise."""
+    assert await PostgresErrorReportReader(admin_engine).get("ERR-nothing") is None
+
+
+async def test_details_prefer_the_ref_the_tenant_was_given(
+    admin_engine: AsyncEngine,
+) -> None:
+    """A transient that flapped leaves one row per attempt. The banner names
+    the attempt that ended the run, so the join must land on *that* capture and
+    not merely the newest thing sharing the run id."""
+    reporter = PostgresErrorReporter(admin_engine)
+    run_id = str(uuid.uuid4())
+    first = _report(run_id=run_id, attempt=1, message="attempt one")
+    last = _report(run_id=run_id, attempt=2, message="attempt two")
+    await reporter.report(first)
+    await reporter.report(last)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE error_reports SET created_at = now() - interval '1 hour' WHERE ref = :r"),
+            {"r": first.ref},
+        )
+
+    reader = PostgresErrorReportReader(admin_engine)
+    picked = await reader.for_run(run_id, ref=first.ref)
+    assert picked is not None and picked.message == "attempt one"
+
+    # No ref (a failure recorded before the taxonomy shipped): newest wins,
+    # because some capture beats none.
+    fallback = await reader.for_run(run_id)
+    assert fallback is not None and fallback.message == "attempt two"
+
+
+async def test_a_run_with_no_capture_details_to_nothing(admin_engine: AsyncEngine) -> None:
+    reader = PostgresErrorReportReader(admin_engine)
+    assert await reader.for_run(str(uuid.uuid4())) is None
+    # A run id that is not a uuid cannot match a uuid column — and must not
+    # reach the database as a cast that errors.
+    assert await reader.for_run("draft-run") is None
+
+
+async def test_triage_filters_narrow_to_the_incident(admin_engine: AsyncEngine) -> None:
+    """`tamtree errors list --workspace … --category platform --since …`: the
+    filters are the two indexes migration 0073 built."""
+    reporter = PostgresErrorReporter(admin_engine)
+    workspace = str(uuid.uuid4())
+    ours = _report(workspace_id=workspace, category="platform", code="platform.schema_drift")
+    theirs = _report(
+        workspace_id=workspace, category="workflow", code="workflow.invalid_expression"
+    )
+    elsewhere = _report(category="platform")
+    for report in (ours, theirs, elsewhere):
+        await reporter.report(report)
+
+    reader = PostgresErrorReportReader(admin_engine)
+    scoped = await reader.search(workspace_id=workspace, category="platform")
+    assert [r.ref for r in scoped] == [ours.ref]
+
+    by_run = await reader.search(run_id=str(ours.run_id))
+    assert [r.ref for r in by_run] == [ours.ref]
+
+    stale = await reader.search(
+        workspace_id=workspace, since=datetime.now(UTC) + timedelta(minutes=1)
+    )
+    assert stale == []
+
+
+async def test_triage_is_newest_first_and_bounded(admin_engine: AsyncEngine) -> None:
+    """Triage reads a page, not a table — an incident can leave one row per
+    attempt per run, and the operator wants the most recent of them."""
+    reporter = PostgresErrorReporter(admin_engine)
+    workspace = str(uuid.uuid4())
+    reports = [_report(workspace_id=workspace) for _ in range(3)]
+    for offset, report in enumerate(reports):
+        await reporter.report(report)
+        async with admin_engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "UPDATE error_reports SET created_at = now() -"
+                    " make_interval(mins => :offset) WHERE ref = :ref"
+                ),
+                {"offset": offset, "ref": report.ref},
+            )
+
+    page = await PostgresErrorReportReader(admin_engine).search(workspace_id=workspace, limit=2)
+    assert [r.ref for r in page] == [reports[0].ref, reports[1].ref]
 
 
 # -- retention (§10.4) --------------------------------------------------------

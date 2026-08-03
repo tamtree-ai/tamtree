@@ -381,7 +381,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 ),
                 object_store=object_store,
                 crypto=crypto,
+                # D-E8: only when the operator asked for it. The owner engine is
+                # the one connection that can read `error_reports` at all, so
+                # passing it here is the entire decision — with the flag off no
+                # route has anything to read a traceback with.
+                error_details_db=admin_engine if settings.show_error_details else None,
             )
+            if settings.show_error_details:
+                logger.warning(
+                    "TAMTREE_SHOW_ERROR_DETAILS is on: failed runs expose their"
+                    " traceback to anyone who can open the run page"
+                )
             # P9.7: per-key limit enforcement for the `/v1` gate (fail-open —
             # the limiter logs and admits if Redis is unreachable).
             from tamtree_server.ratelimit import KeyRateLimiter

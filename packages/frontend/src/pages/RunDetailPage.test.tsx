@@ -594,6 +594,71 @@ describe('RunDetailPage', () => {
     expect(link.getAttribute('href')).toBe('/flows/flow-1/edit?node=greet');
   });
 
+  // --- T3.2b / D-E8: the operator's capture, when the deployment serves it ------
+
+  it('keeps the technical details collapsed under the banner when they are served', async () => {
+    // `TAMTREE_SHOW_ERROR_DETAILS` on a dev box: the same incident, read by the
+    // person who can actually fix it. Blame still leads; the traceback is a
+    // click below it.
+    stubApi(
+      baseRoutes({
+        [`/api/runs/${RUN_ID}`]: {
+          ...failedRun({
+            code: 'platform.schema_drift',
+            category: 'platform',
+            message: 'An internal error occurred while running this workflow. Ref: ERR-0201.',
+            ref: 'ERR-0201',
+            attempt: '1',
+            node_id: '',
+          }),
+          error_details: {
+            ref: 'ERR-0201',
+            captured_at: '2026-08-03T01:02:03Z',
+            activity: 'run_crew_segment',
+            attempt: 1,
+            exception_class: 'asyncpg.exceptions.UndefinedColumnError',
+            message: 'column at.allow_autonomous does not exist',
+            traceback: 'Traceback (most recent call last):\n  SELECT at.allow_autonomous\n',
+            context: { chain: ['sqlalchemy.exc.ProgrammingError'] },
+          },
+        },
+      }),
+    );
+    mount();
+
+    const details = await screen.findByTestId('run-failure-details');
+    // Collapsed: the flag says who is reading, not that a traceback should be
+    // the first thing they meet.
+    expect((details as HTMLDetailsElement).open).toBe(false);
+    expect(details.textContent).toContain('asyncpg.exceptions.UndefinedColumnError');
+    expect(details.textContent).toContain('allow_autonomous');
+    expect(details.textContent).toContain('run_crew_segment');
+    // The banner above it is unchanged — still the sanitized sentence.
+    const banner = await screen.findByTestId('run-failure-banner');
+    expect(within(banner).getByText(/internal platform error/i)).toBeTruthy();
+  });
+
+  it('renders no details section on a deployment that does not serve them', async () => {
+    // The default, and the shape of every multi-tenant install: the field is
+    // absent because the API holds no connection that can read it.
+    stubApi(
+      baseRoutes({
+        [`/api/runs/${RUN_ID}`]: failedRun({
+          code: 'platform.schema_drift',
+          category: 'platform',
+          message: 'An internal error occurred while running this workflow. Ref: ERR-0202.',
+          ref: 'ERR-0202',
+          attempt: '1',
+          node_id: '',
+        }),
+      }),
+    );
+    mount();
+
+    expect(await screen.findByTestId('run-failure-banner')).toBeTruthy();
+    expect(screen.queryByTestId('run-failure-details')).toBeNull();
+  });
+
   it('shows no banner for a run that ended any other way', async () => {
     stubApi(
       baseRoutes({

@@ -316,6 +316,10 @@ export interface DocumentCreate {
   source_kind: 'url' | 'upload' | 'crawl' | 'local_volume' | (string & {});
   url?: string;
   text?: string;
+  /** P11.1: an uploaded file's bytes, base64. The endpoint has taken this since
+   *  P6.1 — only the client had never sent it, because until the wizard there
+   *  was no upload affordance on any knowledge screen. */
+  content_base64?: string;
   filename?: string;
   mime_type?: string;
   title?: string;
@@ -499,6 +503,36 @@ export const listDocuments = (kbId: string) =>
  *  requests for three views of one join drift. */
 export const listIndexingRuns = (kbId: string) =>
   api<{ items: IndexingRun[] }>(`/api/knowledge-bases/${kbId}/indexing-runs`);
+
+/**
+ * A `File` as an upload document (P11.1).
+ *
+ * Base64 through `FileReader` rather than a multipart POST, because that is the
+ * shape the endpoint has always accepted and adding a second content channel to
+ * it would mean two code paths for "the bytes of a document". The cost is ~33%
+ * on the wire for files the dropzone already caps.
+ */
+export function fileToDocument(file: File): Promise<DocumentCreate> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error(`Couldn’t read ${file.name}`));
+    reader.onload = () => {
+      const result = String(reader.result ?? '');
+      // `readAsDataURL` yields `data:<mime>;base64,<payload>`; the endpoint
+      // wants the payload alone.
+      const comma = result.indexOf(',');
+      resolve({
+        source_kind: 'upload',
+        filename: file.name,
+        // The browser's guess is often '' for markdown and text; the server
+        // sniffs the extension, so an empty string is better than a wrong one.
+        mime_type: file.type || 'text/plain',
+        content_base64: comma >= 0 ? result.slice(comma + 1) : '',
+      });
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 export const createDocument = (kbId: string, body: DocumentCreate) =>
   api<KbDocument>(`/api/knowledge-bases/${kbId}/documents`, { method: 'POST', body });

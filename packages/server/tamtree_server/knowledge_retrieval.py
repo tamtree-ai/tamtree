@@ -415,7 +415,7 @@ class KnowledgeRetrievalService:
         never a guess. A row with a provider and no tokens is honest; a row with
         an invented token count is not.
 
-        `run_id` is NULL (0071) and `node_id` is `kb-rerank:{kb_id}`, so repeated
+        `run_id` is NULL (0075) and `node_id` is `kb-rerank:{kb_id}`, so repeated
         searches of one KB collapse into one row rather than one per query —
         deliberate: this is an activity marker, not a per-call meter.
         """

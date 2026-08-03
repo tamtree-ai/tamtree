@@ -24,6 +24,15 @@ export interface AgentToolSummary {
   mcp_server_id: string | null;
   mcp_server_name: string | null;
   kind: string;
+  /** Per-attachment opt-out resolved for this agent's active version: lets a
+   *  side-effecting tool run without pausing for approval (HIL gate triage). */
+  allow_autonomous: boolean;
+}
+
+/** One entry of `AgentCreate`/`AgentUpdate`'s `tool_options`, keyed by tool id.
+ *  Mirrors the server's `ToolAttachOptions`. */
+export interface ToolAttachOption {
+  allow_autonomous: boolean;
 }
 
 export interface AgentSkillSummary {
@@ -77,6 +86,13 @@ export interface AgentCreate {
   model_tier?: ModelTier | null;
   skill_version_ids?: string[];
   tool_ids?: string[];
+  /** Keyed by tool id, parallel to `tool_ids` (not nested inside it). Load-bearing
+   *  PATCH semantics: sent — even `{}` or `null` — replaces the flags outright for
+   *  the tool set in this request; a tool id in `tool_ids` but absent here defaults
+   *  to `false`. Omitted entirely instead copies each continuing tool's flag
+   *  forward from the active version — see `versionToUpdate` in `agent-form.ts`
+   *  for the one case (restoring an old version) that relies on this distinction. */
+  tool_options?: Record<string, ToolAttachOption>;
   knowledge_base_ids?: string[];
 }
 
@@ -92,6 +108,13 @@ export interface AgentUpdate {
   model_tier?: ModelTier | null;
   skill_version_ids?: string[];
   tool_ids?: string[];
+  /** Keyed by tool id, parallel to `tool_ids` (not nested inside it). Load-bearing
+   *  PATCH semantics: sent — even `{}` or `null` — replaces the flags outright for
+   *  the tool set in this request; a tool id in `tool_ids` but absent here defaults
+   *  to `false`. Omitted entirely instead copies each continuing tool's flag
+   *  forward from the active version — see `versionToUpdate` in `agent-form.ts`
+   *  for the one case (restoring an old version) that relies on this distinction. */
+  tool_options?: Record<string, ToolAttachOption>;
   knowledge_base_ids?: string[];
 }
 

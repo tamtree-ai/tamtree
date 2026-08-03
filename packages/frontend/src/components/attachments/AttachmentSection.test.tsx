@@ -15,6 +15,7 @@ const ITEMS = [
     mcp_server_id: null,
     mcp_server_name: null,
     kind: 'native',
+    allow_autonomous: false,
   }),
   toolItem({
     id: 't2',
@@ -25,6 +26,7 @@ const ITEMS = [
     mcp_server_id: 'm1',
     mcp_server_name: 'Stripe',
     kind: 'mcp_external',
+    allow_autonomous: false,
   }),
 ];
 
@@ -120,6 +122,7 @@ describe('AttachmentSection', () => {
         mcp_server_id: 'm1',
         mcp_server_name: 'Asana MCP',
         kind: 'mcp_external',
+        allow_autonomous: false,
       }),
       toolItem({
         id: 't2',
@@ -130,6 +133,7 @@ describe('AttachmentSection', () => {
         mcp_server_id: 'm1',
         mcp_server_name: 'Asana MCP',
         kind: 'mcp_external',
+        allow_autonomous: false,
       }),
       toolItem({
         id: 't3',
@@ -140,6 +144,7 @@ describe('AttachmentSection', () => {
         mcp_server_id: 'm2',
         mcp_server_name: 'Auth0 MCP',
         kind: 'mcp_external',
+        allow_autonomous: false,
       }),
       toolItem({
         id: 't4',
@@ -150,6 +155,7 @@ describe('AttachmentSection', () => {
         mcp_server_id: null,
         mcp_server_name: null,
         kind: 'native',
+        allow_autonomous: false,
       }),
     ];
 

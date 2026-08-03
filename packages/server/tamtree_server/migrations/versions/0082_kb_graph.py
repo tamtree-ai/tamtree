@@ -32,8 +32,8 @@ is the same thing NULL would have meant with an extra state to handle.
 
 from alembic import op
 
-revision = "0080"
-down_revision = "0079"
+revision = "0082"
+down_revision = "0081"
 branch_labels = None
 depends_on = None
 

@@ -64,6 +64,61 @@ def test_base_url_params_become_api_base() -> None:
         assert params["temperature"] == 0.2  # sampling params ride along
 
 
+def _openrouter_profile(**overrides: object) -> ModelProfile:
+    fields: dict[str, object] = {
+        "name": "router",
+        "provider": "openrouter",
+        "model": "anthropic/claude-sonnet-4.5",
+    }
+    fields.update(overrides)
+    return _profile(**fields)
+
+
+def test_openrouter_profile_needs_no_api_base() -> None:
+    """A gateway LiteLLM knows natively: the two-slash model string is the
+    whole configuration. LiteLLM defaults `api_base` to
+    `https://openrouter.ai/api/v1` and honours the call-param `api_key` ahead
+    of `litellm.openrouter_key` / `OPENROUTER_API_KEY`, so a blank Server
+    address is correct — the UI posts `params: {}`."""
+    [entry] = model_list([_openrouter_profile(api_key="sk-or-secret")])
+    params = entry["litellm_params"]
+    assert params["model"] == "openrouter/anthropic/claude-sonnet-4.5"
+    assert params["api_key"] == "sk-or-secret"
+    assert "api_base" not in params
+
+
+def test_openrouter_provider_resolves_through_litellm() -> None:
+    """The `vendor/model` id makes a two-slash string; pin that LiteLLM splits
+    it at the *first* slash, so the provider is the gateway and the rest is
+    the routed model id — not `openrouter/anthropic` plus `claude-sonnet-4.5`."""
+    from litellm import get_llm_provider
+
+    model, provider, _, _ = get_llm_provider("openrouter/anthropic/claude-sonnet-4.5")
+    assert (model, provider) == ("anthropic/claude-sonnet-4.5", "openrouter")
+
+
+def test_openrouter_profile_honours_a_base_url_override() -> None:
+    """The UI cannot set this yet, but the API can — an OpenRouter-compatible
+    proxy in front of the gateway. Pinned so the contract holds when the
+    Server-address field ships for keyed providers."""
+    [entry] = model_list(
+        [_openrouter_profile(api_key="sk-or-secret", params={"base_url": "https://gw.example/v1"})]
+    )
+    params = entry["litellm_params"]
+    assert params["api_base"] == "https://gw.example/v1"
+    assert "base_url" not in params
+
+
+def test_router_builds_for_an_openrouter_profile() -> None:
+    """Router construction validates the provider (an unknown one raises
+    here, before any call) — so this proves LiteLLM accepts the two-slash
+    model string. No network: nothing is called."""
+    router = build_router([_openrouter_profile(api_key="sk-or-secret")])
+    [deployment] = router.model_list
+    assert deployment["model_name"] == "router"
+    assert deployment["litellm_params"]["model"] == "openrouter/anthropic/claude-sonnet-4.5"
+
+
 def test_credential_params_merged_into_litellm_call() -> None:
     # Bedrock SigV4 keys ride in credential_params, injected per call with no
     # bearer api_key.

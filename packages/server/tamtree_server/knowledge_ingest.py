@@ -1355,7 +1355,7 @@ class ServerIngestor:
         """One `usage_ledger` row per document ingest (P3.4).
 
         `run_id` is NULL — ingestion has no pipeline run, which is what
-        migration 0071 relaxes the column for — and `node_id` is
+        migration 0075 relaxes the column for — and `node_id` is
         `kb-ingest:{document_id}`, unique per document, which is what makes the
         writers' `IS NOT DISTINCT FROM` dedupe guard hold across the ingest
         activity's three retries.

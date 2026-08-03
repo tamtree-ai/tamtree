@@ -882,6 +882,10 @@ async def _upsert_agent(
         model_tier=str(spec["model_tier"]) if spec.get("model_tier") else None,
         skill_version_ids=skills,
         tool_ids=_resolve("tools", "tools", "tool"),
+        # Git-sync templates carry no per-tool attach options yet (§3.1 is
+        # product-form only) -- every synced tool lands fully gated, same as
+        # today, never a silent grant.
+        tool_allow_autonomous={},
         knowledge_base_ids=_resolve("knowledge_bases", "knowledge_bases", "knowledge base"),
     )
     existing = await _existing(conn, "agents")

@@ -30,8 +30,8 @@ workspace uses), so the CHECK is validated on a table where that costs nothing.
 
 from alembic import op
 
-revision = "0074"
-down_revision = "0073"
+revision = "0076"
+down_revision = "0075"
 branch_labels = None
 depends_on = None
 

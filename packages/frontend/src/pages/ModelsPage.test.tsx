@@ -171,6 +171,116 @@ describe('ModelsPage', () => {
     });
   });
 
+  it('labels an OpenRouter profile in the table, not the raw provider id', async () => {
+    // The table reads the stored id back through `providerLabel`; without an
+    // entry for it this cell shows the raw `openrouter`.
+    stubApi([
+      profile({
+        id: 'or1',
+        name: 'Router',
+        provider: 'openrouter',
+        model: 'anthropic/claude-sonnet-4.5',
+        has_credential: true,
+      }),
+    ]);
+    mount();
+    expect(await screen.findByText('OpenRouter · anthropic/claude-sonnet-4.5')).toBeTruthy();
+  });
+
+  it('creates an OpenRouter profile with a key and a vendor/model id', async () => {
+    Element.prototype.hasPointerCapture = () => false;
+    Element.prototype.releasePointerCapture = () => {};
+    Element.prototype.scrollIntoView = () => {};
+
+    const fetchMock = stubApi([]);
+    mount();
+    fireEvent.click(await screen.findByText('Add model'));
+
+    fireEvent.pointerDown(screen.getByLabelText('Provider'), { button: 0, pointerType: 'mouse' });
+    fireEvent.click(await screen.findByRole('option', { name: 'OpenRouter' }));
+
+    // A keyed gateway: API key, and nothing baked in as an endpoint — LiteLLM
+    // knows OpenRouter's.
+    //
+    // ⚠️ Merge note (knowledge-rag P5.1 × CHG-G1): this used to assert the
+    // Server address input was *absent*. P5.1 made it available to keyed
+    // providers too, because a key and a custom endpoint are not alternatives —
+    // an OpenAI-compatible gateway or a hosted embedding endpoint needs both,
+    // and the exclusive form made those unreachable from the UI. What CHG-G1
+    // actually cares about is that nothing is baked in, which is the blank
+    // field here and the absent `base_url` in the POST below.
+    expect(screen.getByLabelText('API key')).toBeTruthy();
+    expect((screen.getByLabelText('Server address (optional)') as HTMLInputElement).value).toBe(
+      '',
+    );
+    expect((screen.getByLabelText('Model') as HTMLInputElement).placeholder).toContain(
+      'anthropic/claude-sonnet-4.5',
+    );
+
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Router' } });
+    fireEvent.change(screen.getByLabelText('Model'), {
+      target: { value: 'anthropic/claude-sonnet-4.5' },
+    });
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'sk-or-secret' } });
+    fireEvent.click(screen.getByText('Save model'));
+    await screen.findByText('Add model'); // form closes after the save resolves
+
+    const post = fetchMock.mock.calls.find(([, init]) => (init as RequestInit)?.method === 'POST');
+    const body = JSON.parse(String((post![1] as RequestInit).body));
+    expect(body).toEqual({
+      name: 'Router',
+      provider: 'openrouter',
+      // P5.1 (migration 0076): every profile says what it is *for*, so a
+      // create posts it. Main's OpenRouter tests predate the field.
+      modality: 'chat',
+      model: 'anthropic/claude-sonnet-4.5',
+      params: {},
+      api_key: 'sk-or-secret',
+    });
+    // No baked-in endpoint: LiteLLM's default `https://openrouter.ai/api/v1`.
+    expect(body.params.base_url).toBeUndefined();
+  });
+
+  it('edits an OpenRouter profile, keeping the saved key and posting no base_url', async () => {
+    const fetchMock = stubApi([
+      profile({
+        id: 'or1',
+        name: 'Router',
+        provider: 'openrouter',
+        model: 'anthropic/claude-sonnet-4.5',
+        has_credential: true,
+      }),
+    ]);
+    mount();
+
+    fireEvent.click(await screen.findByText('Edit'));
+    // The roundtrip matches on `provider`, so a keyed gateway reopens keyed —
+    // with its endpoint field blank, since the saved profile set none. See the
+    // merge note on the create test above.
+    expect(screen.getByLabelText('API key')).toBeTruthy();
+    expect((screen.getByLabelText('Server address (optional)') as HTMLInputElement).value).toBe(
+      '',
+    );
+    fireEvent.change(screen.getByLabelText('Model'), {
+      target: { value: 'openai/gpt-5' },
+    });
+    fireEvent.click(screen.getByText('Save changes'));
+    await screen.findByText('Add model');
+
+    const put = fetchMock.mock.calls.find(([, init]) => (init as RequestInit)?.method === 'PUT');
+    const body = JSON.parse(String((put![1] as RequestInit).body));
+    expect(body).toEqual({
+      name: 'Router',
+      provider: 'openrouter',
+      // P5.1 (migration 0076): every profile says what it is *for*, so a
+      // create posts it. Main's OpenRouter tests predate the field.
+      modality: 'chat',
+      model: 'openai/gpt-5',
+      params: {},
+    });
+    expect(body.api_key).toBeUndefined(); // blank key field → stored key kept
+  });
+
   it('edits a profile through the row Edit action, keeping the saved key', async () => {
     const fetchMock = stubApi([
       profile({

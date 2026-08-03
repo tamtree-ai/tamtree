@@ -90,20 +90,6 @@ export interface ModelPricing {
   updated_at: string;
 }
 
-/** Provider id → plain-language label, shared by the Models page table and
- * anywhere else a profile's provider needs to read as prose (e.g. the Trust
- * page's judge-model indicator) rather than the raw stored value. */
-export const PROVIDERS = [
-  { value: 'anthropic', label: 'Anthropic' },
-  { value: 'openai', label: 'OpenAI' },
-  { value: 'bedrock', label: 'Bedrock (AWS)' },
-  { value: 'ollama', label: 'Ollama (local)' },
-  { value: 'fake', label: 'FakeModel (dev)' },
-] as const;
-
-export const providerLabel = (provider: string): string =>
-  PROVIDERS.find((entry) => entry.value === provider)?.label ?? provider;
-
 export const listModelProfiles = () => api<{ items: ModelProfile[] }>('/api/models');
 
 /**

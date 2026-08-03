@@ -22,8 +22,8 @@ that has to agree, and a migration per mode added later.
 
 from alembic import op
 
-revision = "0077"
-down_revision = "0076"
+revision = "0079"
+down_revision = "0078"
 branch_labels = None
 depends_on = None
 

@@ -64,7 +64,7 @@ RE_SYNCABLE_ATTR = "re_syncable"
 #: `sync_frequency` value -> Postgres interval literal. `manual` is deliberately
 #: absent: it is the *absence* of a period, and giving it one would make it
 #: expressible in the due predicate, which is exactly what must not happen.
-#: Closed, platform-owned and vendor-free — matched by 0075's CHECK and the
+#: Closed, platform-owned and vendor-free — matched by 0077's CHECK and the
 #: API's pattern, and the source of the `CASE` below so the three cannot drift.
 SYNC_INTERVALS: dict[str, str] = {
     "6h": "6 hours",

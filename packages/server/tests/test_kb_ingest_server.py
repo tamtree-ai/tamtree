@@ -556,7 +556,7 @@ async def test_an_ingest_ledgers_its_embedding_spend(
     rows = await _ledger_rows(admin_engine, ws)
     assert len(rows) == 1
     row = rows[0]
-    # NULL run_id is the whole point of migration 0071: ingestion has no run.
+    # NULL run_id is the whole point of migration 0075: ingestion has no run.
     assert row.run_id is None
     assert row.node_id == f"kb-ingest:{doc}"
     assert row.provider == "openai"

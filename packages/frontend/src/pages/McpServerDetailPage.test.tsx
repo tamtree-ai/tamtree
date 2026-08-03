@@ -71,6 +71,7 @@ const tool = (overrides: Partial<Tool> = {}): Tool => ({
   input_schema: {},
   egress_allowlist: [],
   spec: { id: '01980000-0000-7000-8000-000000000001', kind: 'mcp_external', side_effecting: false },
+  annotations: {},
   ...overrides,
 });
 
@@ -110,6 +111,7 @@ function stubApi({
   serverStatus = 200,
   credentials = [],
   syncOk = true,
+  failToolIds = [],
 }: {
   serverData?: McpServer;
   tools?: Tool[];
@@ -119,6 +121,9 @@ function stubApi({
   serverStatus?: number;
   credentials?: { id: string; name: string; type: string }[];
   syncOk?: boolean;
+  /** Tool ids whose PATCH (bulk mark-read-only) fails with a 500 — for
+   *  exercising the partial-failure retry path. */
+  failToolIds?: string[];
 }) {
   const json = (body: unknown, status = 200) =>
     Promise.resolve(
@@ -163,6 +168,9 @@ function stubApi({
     if (url.match(/\/api\/tools\/[^/]+$/) && init?.method === 'PATCH') {
       const body = JSON.parse(String(init.body)) as { side_effecting: boolean };
       const target = tools.find((t) => url.endsWith(t.id));
+      if (target && failToolIds.includes(target.id)) {
+        return json({ code: 'internal', message: 'patch failed' }, 500);
+      }
       return json({ ...(target ?? tool()), side_effecting: body.side_effecting });
     }
     if (url.includes('/api/tools')) return json({ items: tools, total: tools.length });
@@ -466,6 +474,94 @@ describe('McpServerDetailPage', () => {
       expect(confirmButton).toBeDisabled();
       fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'CRM tools' } });
       expect(confirmButton).not.toBeDisabled();
+    });
+  });
+
+  describe('bulk mark read-only', () => {
+    const toolA = tool({
+      id: 't-read-a',
+      name: 'read_ticket',
+      description: 'Reads a ticket by id',
+      side_effecting: true,
+      review_status: 'approved',
+      annotations: { readOnlyHint: true },
+    });
+    const toolB = tool({
+      id: 't-read-b',
+      name: 'read_project',
+      description: 'Reads a project by id',
+      side_effecting: true,
+      review_status: 'approved',
+      annotations: { readOnlyHint: true },
+    });
+
+    it('PATCHes exactly the listed tool ids with side_effecting: false, and the body names the tools rather than only counting them', async () => {
+      const fetchMock = stubApi({ serverData: server({ tool_count: 2 }), tools: [toolA, toolB] });
+      mount();
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Mark these 2 read-only' }));
+
+      const dialog = await screen.findByRole('dialog');
+      expect(within(dialog).getByText('Mark 2 tools read-only?')).toBeTruthy();
+      // Names every tool being accepted, not a bare count.
+      expect(within(dialog).getByText('read_ticket')).toBeTruthy();
+      expect(within(dialog).getByText('read_project')).toBeTruthy();
+
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Mark them read-only' }));
+
+      await waitFor(() => {
+        const patched = fetchMock.mock.calls.filter(
+          (call: unknown[]) => (call[1] as RequestInit | undefined)?.method === 'PATCH' && String(call[0]).includes('/api/tools/'),
+        );
+        expect(patched).toHaveLength(2);
+        for (const call of patched) {
+          const body = JSON.parse(String((call[1] as RequestInit).body));
+          expect(body).toEqual({ side_effecting: false });
+        }
+      });
+
+      // All succeeded: the dialog closes and a success toast lands.
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(await screen.findByText('Marked 2 tools read-only.')).toBeTruthy();
+    });
+
+    it('a partial failure keeps the dialog open, names the failed tool, and leaves the succeeded one applied', async () => {
+      const fetchMock = stubApi({
+        serverData: server({ tool_count: 2 }),
+        tools: [toolA, toolB],
+        failToolIds: [toolB.id],
+      });
+      mount();
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Mark these 2 read-only' }));
+      const dialog = await screen.findByRole('dialog');
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Mark them read-only' }));
+
+      // The dialog stays open — the human must never be left guessing which
+      // of the two landed — and names the one that failed.
+      await waitFor(() => expect(within(dialog).getByText('Didn’t apply.')).toBeTruthy());
+      expect(within(dialog).getByText('read_project')).toBeTruthy();
+      const retryButton = await screen.findByRole('button', { name: 'Retry the one that failed' });
+      expect(retryButton).toBeTruthy();
+
+      // The successful PATCH (toolA) really happened — the run didn't abort
+      // on toolB's failure.
+      const succeededPatch = fetchMock.mock.calls.find(
+        (call: unknown[]) =>
+          String(call[0]).endsWith(`/api/tools/${toolA.id}`) && (call[1] as RequestInit | undefined)?.method === 'PATCH',
+      );
+      expect(succeededPatch).toBeTruthy();
+
+      // Retrying only re-attempts the tool that failed, not the whole set.
+      fetchMock.mockClear();
+      fireEvent.click(retryButton);
+      await waitFor(() => {
+        const patched = fetchMock.mock.calls.filter(
+          (call: unknown[]) => (call[1] as RequestInit | undefined)?.method === 'PATCH' && String(call[0]).includes('/api/tools/'),
+        );
+        expect(patched).toHaveLength(1);
+        expect(String(patched[0][0])).toContain(toolB.id);
+      });
     });
   });
 });

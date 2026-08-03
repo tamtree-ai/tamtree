@@ -31,12 +31,31 @@ def assert_https_mcp_url(url: str) -> str:
     return url.strip().rstrip("/")
 
 
+# The only annotation hints MCP's spec defines. §3.2: these are self-reported
+# by a possibly-untrusted server and must never be relied on for a security
+# decision — they sort and pre-select a human's review, nothing more.
+_ANNOTATION_KEYS = ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")
+
+
+def _normalize_annotations(raw: Any) -> dict[str, bool]:
+    """A remote server's `annotations` are arbitrary input: coerce to a plain
+    dict of the four known boolean hints, dropping unknown keys and anything
+    that isn't actually a bool (including `null`), so nothing malformed ever
+    reaches the stored snapshot."""
+    if hasattr(raw, "model_dump"):
+        raw = raw.model_dump()
+    if not isinstance(raw, dict):
+        return {}
+    return {key: raw[key] for key in _ANNOTATION_KEYS if isinstance(raw.get(key), bool)}
+
+
 def tool_snapshot(tool: Any) -> dict[str, Any]:
     schema = getattr(tool, "inputSchema", None) or getattr(tool, "input_schema", None) or {}
     return {
         "name": str(getattr(tool, "name", "")),
         "description": str(getattr(tool, "description", "") or ""),
         "inputSchema": schema if isinstance(schema, dict) else {},
+        "annotations": _normalize_annotations(getattr(tool, "annotations", None)),
     }
 
 

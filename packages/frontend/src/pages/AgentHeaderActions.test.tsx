@@ -20,6 +20,7 @@ const FORM: AgentFormState = {
   allow_general_subagents: false,
   memory_mode: 'long_term',
   model_tier: NONE,
+  tool_allow_autonomous: {},
 };
 
 function body(payload: unknown, status = 200) {

@@ -107,6 +107,20 @@
             },
             "title": "Tool Ids",
             "type": "array"
+          },
+          "tool_options": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/ToolAttachOptions"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Options"
           }
         },
         "required": [
@@ -619,6 +633,11 @@
       },
       "AgentToolSummary": {
         "properties": {
+          "allow_autonomous": {
+            "default": false,
+            "title": "Allow Autonomous",
+            "type": "boolean"
+          },
           "description": {
             "title": "Description",
             "type": "string"
@@ -838,6 +857,20 @@
               }
             ],
             "title": "Tool Ids"
+          },
+          "tool_options": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/ToolAttachOptions"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Options"
           }
         },
         "title": "AgentUpdate",
@@ -12176,8 +12209,26 @@
         "title": "TestTraceResult",
         "type": "object"
       },
+      "ToolAttachOptions": {
+        "properties": {
+          "allow_autonomous": {
+            "default": false,
+            "title": "Allow Autonomous",
+            "type": "boolean"
+          }
+        },
+        "title": "ToolAttachOptions",
+        "type": "object"
+      },
       "ToolOut": {
         "properties": {
+          "annotations": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "title": "Annotations",
+            "type": "object"
+          },
           "description": {
             "title": "Description",
             "type": "string"

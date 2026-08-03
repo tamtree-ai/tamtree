@@ -72,6 +72,43 @@ describe('NewModelProfileDrawer', () => {
     expect(invalidatedKeys).toContainEqual(['model-profiles']);
   });
 
+  it('creates an OpenRouter profile with a key and no endpoint of its own', async () => {
+    // Radix Select drives itself with pointer capture + scrollIntoView, neither
+    // of which jsdom implements — stub them so the dropdown can open.
+    Element.prototype.hasPointerCapture = () => false;
+    Element.prototype.releasePointerCapture = () => {};
+    Element.prototype.scrollIntoView = () => {};
+
+    const fetchMock = stubApi();
+    const { onCreated } = mount();
+
+    fireEvent.pointerDown(screen.getByLabelText('Provider'), { button: 0, pointerType: 'mouse' });
+    fireEvent.click(await screen.findByRole('option', { name: 'OpenRouter' }));
+
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Router' } });
+    fireEvent.change(screen.getByLabelText('Model'), {
+      target: { value: 'anthropic/claude-sonnet-4.5' },
+    });
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'sk-or-secret' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+
+    await vi.waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+    const post = fetchMock.mock.calls.find(([, init]) => (init as RequestInit)?.method === 'POST');
+    const body = JSON.parse(String((post![1] as RequestInit).body));
+    expect(body).toEqual({
+      name: 'Router',
+      provider: 'openrouter',
+      // P5.1 (migration 0076): every profile says what it is *for*, so a
+      // create posts it. Main's OpenRouter tests predate the field.
+      modality: 'chat',
+      model: 'anthropic/claude-sonnet-4.5',
+      params: {},
+      api_key: 'sk-or-secret',
+    });
+    // Nothing baked in: LiteLLM's default `https://openrouter.ai/api/v1` is used.
+    expect(body.params.base_url).toBeUndefined();
+  });
+
   it('disables Create until name and model are both filled', () => {
     stubApi();
     mount();

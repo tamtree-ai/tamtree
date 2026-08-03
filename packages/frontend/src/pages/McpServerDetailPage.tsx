@@ -17,6 +17,7 @@ import { Link, useParams } from 'react-router';
 
 import { Button } from '../components/ui/button';
 import { CredentialControl } from '../components/fields/paramFields';
+import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Disclosure } from '../components/ui/disclosure';
 import { Identifier } from '../components/ui/identifier';
 import { MetaBar, StatusDot, type StatusTone } from '../components/ui/meta-bar';
@@ -33,6 +34,7 @@ import { relativeTime } from '../lib/format';
 import { getMcpServersRollup } from '../lib/mcp-rollup';
 import { authTypeLabel, serverStatusLabel } from '../lib/mcp-server-card';
 import { useSession } from '../lib/session';
+import { cn } from '../lib/utils';
 import {
   getMcpServer,
   getMcpServerUsage,
@@ -185,6 +187,20 @@ export function McpServerDetailPage() {
    * paused" group actually is, and has to clear its own filter/search first
    * to make sure the group is even in the DOM to scroll to). */
   const [focusChangedSignal, setFocusChangedSignal] = useState(0);
+
+  /* The bulk "mark these read-only" dialog (Phase 4). `bulkCandidates` is
+   * the full, original set the dialog was opened for — it never shrinks, so
+   * the title/body always name the whole action even mid-retry.
+   * `bulkFailed` is whatever failed on the *last* attempt: empty before any
+   * attempt, and what the next Confirm click retries (never the full set
+   * again — a success must never re-run). `bulkProgress` only covers the
+   * run in flight, so the dialog can say "Marking 2 of 3…" during a retry,
+   * not "2 of 41". */
+  const [bulkCandidates, setBulkCandidates] = useState<Tool[] | null>(null);
+  const [bulkFailed, setBulkFailed] = useState<Tool[]>([]);
+  const [bulkRunning, setBulkRunning] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState({ done: 0, total: 0 });
+
   const baseline = serverQuery.data?.description ?? '';
   const dirty = draft !== null && draft !== baseline;
   const descriptionValue = draft ?? baseline;
@@ -203,6 +219,41 @@ export function McpServerDetailPage() {
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['tools', 'server', id] }),
     onError: () => toast('Couldn’t change that tool’s risk level.', 'error'),
   });
+
+  const closeBulkDialog = () => {
+    setBulkCandidates(null);
+    setBulkFailed([]);
+    setBulkProgress({ done: 0, total: 0 });
+  };
+
+  /* Sequential, not `Promise.all` — 61 parallel PATCHes hammer the server
+   * and make "12 of 41" meaningless. A single tool's failure never aborts
+   * the run; it's collected and offered back as a retry over only the
+   * tools that didn't land, never the whole set again. */
+  const runBulkMarkReadOnly = async () => {
+    if (!bulkCandidates) return;
+    const toRun = bulkFailed.length > 0 ? bulkFailed : bulkCandidates;
+    setBulkRunning(true);
+    setBulkProgress({ done: 0, total: toRun.length });
+    const failed: Tool[] = [];
+    for (const tool of toRun) {
+      try {
+        await setToolRisk(tool.id, false);
+      } catch {
+        failed.push(tool);
+      }
+      setBulkProgress((progress) => ({ ...progress, done: progress.done + 1 }));
+    }
+    setBulkRunning(false);
+    setBulkFailed(failed);
+    // The successes are real even on a partial failure — show them now
+    // rather than waiting for the dialog to close.
+    void queryClient.invalidateQueries({ queryKey: ['tools', 'server', id] });
+    if (failed.length === 0) {
+      toast(`Marked ${toRun.length} tool${toRun.length === 1 ? '' : 's'} read-only.`, 'success');
+      closeBulkDialog();
+    }
+  };
 
   /* Linking triggers an immediate sync so the server proves the new
    * credential actually works, rather than leaving `status: healthy` sitting
@@ -427,6 +478,11 @@ export function McpServerDetailPage() {
               onToggleReadOnly={(tool, readOnly) => toolRisk.mutate({ tool, readOnly })}
               pendingToolId={toolRisk.isPending ? toolRisk.variables?.tool.id : undefined}
               focusChangedSignal={focusChangedSignal}
+              onBulkMarkReadOnly={(candidates) => {
+                setBulkCandidates(candidates);
+                setBulkFailed([]);
+                setBulkProgress({ done: 0, total: 0 });
+              }}
             />
 
             <Disclosure
@@ -495,6 +551,63 @@ export function McpServerDetailPage() {
         onClose={() => setSelectedTool(null)}
         canGovern={canGovern}
       />
+
+      <ConfirmDialog
+        isOpen={bulkCandidates !== null}
+        onClose={closeBulkDialog}
+        onConfirm={() => void runBulkMarkReadOnly()}
+        title={
+          bulkCandidates
+            ? `Mark ${bulkCandidates.length} tool${bulkCandidates.length === 1 ? '' : 's'} read-only?`
+            : ''
+        }
+        description={
+          bulkCandidates
+            ? `These ${bulkCandidates.length} tool${bulkCandidates.length === 1 ? '' : 's'} say they only read data. Tamtree hasn’t verified that — check anything you don’t recognise.`
+            : undefined
+        }
+        confirmLabel={
+          bulkFailed.length === 0
+            ? 'Mark them read-only'
+            : bulkFailed.length === 1
+              ? 'Retry the one that failed'
+              : `Retry the ${bulkFailed.length} that failed`
+        }
+        isConfirming={bulkRunning}
+      >
+        {bulkCandidates && (
+          <div className="flex flex-col gap-2">
+            {bulkRunning && (
+              <p className="text-[12px] text-ink-3">
+                Marking {bulkProgress.done} of {bulkProgress.total}…
+              </p>
+            )}
+            {!bulkRunning && bulkFailed.length > 0 && (
+              <p className="text-[12px] text-critical-ink">
+                {bulkFailed.length} tool{bulkFailed.length === 1 ? '' : 's'} didn’t apply — check below, then retry.
+              </p>
+            )}
+            <ul className="max-h-64 overflow-y-auto rounded border border-hairline">
+              {bulkCandidates.map((tool) => {
+                const failedNow = bulkFailed.some((f) => f.id === tool.id);
+                return (
+                  <li
+                    key={tool.id}
+                    className={cn(
+                      'flex flex-col gap-0.5 border-b border-hairline px-3 py-2 last:border-0',
+                      failedNow && 'bg-critical-soft/40',
+                    )}
+                  >
+                    <span className="font-mono text-[12px] text-ink">{tool.name}</span>
+                    {tool.description && <span className="text-[11px] text-ink-3">{tool.description}</span>}
+                    {failedNow && <span className="text-[11px] text-critical-ink">Didn’t apply.</span>}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+      </ConfirmDialog>
     </div>
   );
 }

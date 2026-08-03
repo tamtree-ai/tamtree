@@ -13,12 +13,12 @@ import { Button } from '../components/ui/button';
 import {
   EMPTY_MODEL_PROFILE_FORM,
   ModelProfileFields,
-  PROVIDERS,
   composeModelProfileBody,
   modelProfileFormCanSave,
   modelProfileFormFromProfile,
 } from '../components/create/ModelProfileFields';
 import { Switch } from '../components/ui/switch';
+import { providerLabel } from '../lib/model-providers';
 import {
   createModelProfile,
   deleteModelProfile,
@@ -158,9 +158,7 @@ export function ModelsPage() {
                   <tr key={profile.id} className="border-b border-hairline last:border-b-0">
                     <td className="px-4.5 py-3 font-medium text-ink">{profile.name}</td>
                     <td className="px-4.5 py-3 text-ink-2">
-                      {PROVIDERS.find((entry) => entry.value === profile.provider)?.label ??
-                        profile.provider}{' '}
-                      · {profile.model}
+                      {providerLabel(profile.provider)} · {profile.model}
                     </td>
                     <td className="px-4.5 py-3">
                       <span className="rounded-full bg-neutral-soft px-2 py-0.5 text-[12px] font-semibold text-ink-2">

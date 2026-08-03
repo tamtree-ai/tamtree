@@ -16,13 +16,14 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
+from tamtree_sdk.hooks import WorkspaceContext
 from tamtree_sdk.ids import uuid7
 
 from tamtree_server.attach_checks import (
@@ -33,6 +34,7 @@ from tamtree_server.attach_checks import (
     check_skill_versions,
     check_tool_ids,
 )
+from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
@@ -63,6 +65,7 @@ _VERSION_FIELDS = frozenset(
         "model_tier",
         "skill_version_ids",
         "tool_ids",
+        "tool_options",
         "knowledge_base_ids",
     }
 )
@@ -76,6 +79,14 @@ async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]
             {"workspace_id": workspace_id},
         )
         yield conn
+
+
+class ToolAttachOptions(BaseModel):
+    # §3.1/§6.8: per-attachment opt-out of the untrusted-channel approval gate
+    # (`harness.py:_approval_gate`). Never global, never inferred — an explicit
+    # per-(agent, tool) grant that rides the agent version like any other
+    # attachment field.
+    allow_autonomous: bool = False
 
 
 class AgentCreate(BaseModel):
@@ -92,6 +103,11 @@ class AgentCreate(BaseModel):
     model_tier: _ModelTier | None = None
     skill_version_ids: list[str] = Field(default_factory=list)
     tool_ids: list[str] = Field(default_factory=list)
+    # Keyed by tool id, a parallel field to `tool_ids` -- kept separate (rather
+    # than folding the flag onto `tool_ids` itself) so existing callers can go
+    # on posting a plain id list. A `tool_ids` entry absent from this map
+    # defaults to `allow_autonomous=False`, same as the column's own default.
+    tool_options: dict[str, ToolAttachOptions] | None = None
     knowledge_base_ids: list[str] = Field(default_factory=list)
 
 
@@ -107,6 +123,12 @@ class AgentUpdate(BaseModel):
     model_tier: _ModelTier | None = None
     skill_version_ids: list[str] | None = None
     tool_ids: list[str] | None = None
+    # Omitted (not in `model_fields_set`): each continuing tool's flag copies
+    # forward from the active version, same as an omitted `tool_ids`. Sent
+    # (even `{}`/`null`): replaces the flags outright for the tool set in this
+    # request, matching how `tool_ids` itself is a full replace, not a merge —
+    # this is what the agent form's Save always sends once it renders switches.
+    tool_options: dict[str, ToolAttachOptions] | None = None
     knowledge_base_ids: list[str] | None = None
 
 
@@ -119,6 +141,10 @@ class AgentToolSummary(BaseModel):
     mcp_server_id: str | None
     mcp_server_name: str | None
     kind: str
+    # §3.1 per-attachment opt-out state, resolved for *this* agent's version —
+    # never rendered on a tool whose side_effecting is False (nothing to opt
+    # out of).
+    allow_autonomous: bool = False
 
 
 class AgentSkillSummary(BaseModel):
@@ -288,11 +314,24 @@ class _VersionFields:
     model_tier: str | None
     skill_version_ids: list[str]
     tool_ids: list[str]
+    # Only the tools whose flag is True -- absent means False, matching the
+    # column's own default and `_insert_join`'s `.get(ref_id, False)` read.
+    tool_allow_autonomous: dict[str, bool]
     knowledge_base_ids: list[str]
 
 
 def _ids(value: object) -> list[str]:
     return [str(item) for item in value] if isinstance(value, (list, tuple)) else []
+
+
+def _tool_flag_map(ids: object, flags: object) -> dict[str, bool]:
+    """Zip a `tool_ids` array with its parallel `tool_allow_autonomous` array
+    (same `attach_order`, from `_SELECT`/`_VERSION_DETAIL_SELECT`) into a
+    tool_id -> allow_autonomous map, keeping only the True entries -- the same
+    "absent means False" shape `_VersionFields.tool_allow_autonomous` uses."""
+    id_list = _ids(ids)
+    flag_list = list(flags) if isinstance(flags, (list, tuple)) else []
+    return {tid: True for tid, flag in zip(id_list, flag_list, strict=False) if flag}
 
 
 def _agent_out(row: object) -> AgentOut:
@@ -332,6 +371,8 @@ _SELECT = (
     "  FROM agent_skills s WHERE s.agent_version_id = v.id), '{}') AS skill_version_ids,"
     " COALESCE((SELECT array_agg(t.tool_id ORDER BY t.attach_order)"
     "  FROM agent_tools t WHERE t.agent_version_id = v.id), '{}') AS tool_ids,"
+    " COALESCE((SELECT array_agg(t.allow_autonomous ORDER BY t.attach_order)"
+    "  FROM agent_tools t WHERE t.agent_version_id = v.id), '{}') AS tool_allow_autonomous,"
     " COALESCE((SELECT array_agg(k.knowledge_base_id ORDER BY k.attach_order)"
     "  FROM agent_knowledge k WHERE k.agent_version_id = v.id), '{}') AS knowledge_base_ids"
     " FROM agents a"
@@ -379,12 +420,22 @@ class _Hydratable(Protocol):
     knowledge: list[AgentKnowledgeSummary]
 
 
-async def _hydrate(conn: AsyncConnection, agents: Sequence[_Hydratable]) -> None:
+async def _hydrate(
+    conn: AsyncConnection,
+    agents: Sequence[_Hydratable],
+    *,
+    tool_flags: Sequence[dict[str, bool]] | None = None,
+) -> None:
     """Fill the D-AI4 summaries on already-projected agents. Three queries for
     the whole batch (so the list endpoint stays O(1) in agents, not N+1); the
     per-agent mapping then replays each agent's own `attach_order`. A reference
     whose row is gone is skipped here but kept in the id array — the UI shows it
     as "unavailable" rather than silently dropping it.
+
+    `tool_flags[i]` is agent `i`'s `_tool_flag_map` (§3.1 `allow_autonomous`
+    per attachment) — positional, not part of `_Hydratable`, because that flag
+    is per-(agent version, tool) and would otherwise have to ride the shared,
+    id-only `tools` summary map that every agent in the batch reads from.
     """
     if not agents:
         return
@@ -399,21 +450,26 @@ async def _hydrate(conn: AsyncConnection, agents: Sequence[_Hydratable]) -> None
         _KNOWLEDGE_SUMMARY_SQL,
         {kid for agent in agents for kid in agent.knowledge_base_ids},
     )
-    for agent in agents:
-        agent.tools = [
-            AgentToolSummary(
-                id=str(row.id),  # type: ignore[attr-defined]
-                name=str(row.name),  # type: ignore[attr-defined]
-                description=str(row.description or ""),  # type: ignore[attr-defined]
-                side_effecting=bool(row.side_effecting),  # type: ignore[attr-defined]
-                review_status=str(row.review_status),  # type: ignore[attr-defined]
-                mcp_server_id=str(row.mcp_server_id) if row.mcp_server_id else None,  # type: ignore[attr-defined]
-                mcp_server_name=row.mcp_server_name,  # type: ignore[attr-defined]
-                kind=str(row.kind),  # type: ignore[attr-defined]
+    flags_by_agent = tool_flags if tool_flags is not None else [{} for _ in agents]
+    for agent, flags in zip(agents, flags_by_agent, strict=True):
+        agent.tools = []
+        for tool_id in agent.tool_ids:
+            row = tools.get(tool_id)
+            if row is None:
+                continue
+            agent.tools.append(
+                AgentToolSummary(
+                    id=str(row.id),  # type: ignore[attr-defined]
+                    name=str(row.name),  # type: ignore[attr-defined]
+                    description=str(row.description or ""),  # type: ignore[attr-defined]
+                    side_effecting=bool(row.side_effecting),  # type: ignore[attr-defined]
+                    review_status=str(row.review_status),  # type: ignore[attr-defined]
+                    mcp_server_id=str(row.mcp_server_id) if row.mcp_server_id else None,  # type: ignore[attr-defined]
+                    mcp_server_name=row.mcp_server_name,  # type: ignore[attr-defined]
+                    kind=str(row.kind),  # type: ignore[attr-defined]
+                    allow_autonomous=flags.get(tool_id, False),
+                )
             )
-            for row in (tools.get(tool_id) for tool_id in agent.tool_ids)
-            if row is not None
-        ]
         agent.skills = [
             AgentSkillSummary(
                 skill_version_id=str(row.id),  # type: ignore[attr-defined]
@@ -437,7 +493,9 @@ async def _load(conn: AsyncConnection, agent_id: str) -> AgentOut:
     if row is None:
         raise ApiError(404, "not_found", f"agent {agent_id} not found")
     agent = _agent_out(row)
-    await _hydrate(conn, [agent])
+    await _hydrate(
+        conn, [agent], tool_flags=[_tool_flag_map(row.tool_ids, row.tool_allow_autonomous)]
+    )
     return agent
 
 
@@ -702,6 +760,8 @@ _VERSION_DETAIL_SELECT = (
     "  FROM agent_skills s WHERE s.agent_version_id = v.id), '{}') AS skill_version_ids,"
     " COALESCE((SELECT array_agg(t.tool_id ORDER BY t.attach_order)"
     "  FROM agent_tools t WHERE t.agent_version_id = v.id), '{}') AS tool_ids,"
+    " COALESCE((SELECT array_agg(t.allow_autonomous ORDER BY t.attach_order)"
+    "  FROM agent_tools t WHERE t.agent_version_id = v.id), '{}') AS tool_allow_autonomous,"
     " COALESCE((SELECT array_agg(k.knowledge_base_id ORDER BY k.attach_order)"
     "  FROM agent_knowledge k WHERE k.agent_version_id = v.id), '{}') AS knowledge_base_ids"
     " FROM agent_versions v"
@@ -845,7 +905,15 @@ async def _insert_version(
     await _insert_join(
         conn, workspace_id, version_id, "agent_skills", "skill_version_id", fields.skill_version_ids
     )
-    await _insert_join(conn, workspace_id, version_id, "agent_tools", "tool_id", fields.tool_ids)
+    await _insert_join(
+        conn,
+        workspace_id,
+        version_id,
+        "agent_tools",
+        "tool_id",
+        fields.tool_ids,
+        allow_autonomous=fields.tool_allow_autonomous,
+    )
     await _insert_join(
         conn,
         workspace_id,
@@ -864,21 +932,26 @@ async def _insert_join(
     table: str,
     column: str,
     ids: Sequence[str],
+    *,
+    allow_autonomous: dict[str, bool] | None = None,
 ) -> None:
+    """`allow_autonomous` only applies to the `agent_tools` call (§3.1) — a
+    `ref_id` absent from the map defaults to False, same as the column."""
     for order, ref_id in enumerate(ids):
-        await conn.execute(
-            text(
-                f"INSERT INTO {table} (id, workspace_id, agent_version_id, {column}, attach_order)"
-                f" VALUES (:id, :ws, :version_id, :ref_id, :attach_order)"
-            ),
-            {
-                "id": str(uuid7()),
-                "ws": workspace_id,
-                "version_id": version_id,
-                "ref_id": ref_id,
-                "attach_order": order,
-            },
-        )
+        columns = f"id, workspace_id, agent_version_id, {column}, attach_order"
+        values = ":id, :ws, :version_id, :ref_id, :attach_order"
+        params: dict[str, Any] = {
+            "id": str(uuid7()),
+            "ws": workspace_id,
+            "version_id": version_id,
+            "ref_id": ref_id,
+            "attach_order": order,
+        }
+        if allow_autonomous is not None:
+            columns += ", allow_autonomous"
+            values += ", :allow_autonomous"
+            params["allow_autonomous"] = allow_autonomous.get(ref_id, False)
+        await conn.execute(text(f"INSERT INTO {table} ({columns}) VALUES ({values})"), params)
 
 
 @agents_router.get("")
@@ -886,7 +959,8 @@ async def list_agents(ctx: WorkspaceDep, deps: DepsDep) -> AgentPage:
     async with _tx(deps, ctx.workspace_id) as conn:
         rows = (await conn.execute(text(f"{_SELECT} ORDER BY a.name"))).all()
         items = [_agent_out(row) for row in rows]
-        await _hydrate(conn, items)
+        flags = [_tool_flag_map(row.tool_ids, row.tool_allow_autonomous) for row in rows]
+        await _hydrate(conn, items, tool_flags=flags)
     return AgentPage(items=items)
 
 
@@ -1038,7 +1112,9 @@ async def get_agent_version(
         if row is None:
             raise ApiError(404, "not_found", f"agent {agent_id} has no version {version}")
         detail = _version_detail(row)
-        await _hydrate(conn, [detail])
+        await _hydrate(
+            conn, [detail], tool_flags=[_tool_flag_map(row.tool_ids, row.tool_allow_autonomous)]
+        )
     return detail
 
 
@@ -1069,6 +1145,47 @@ async def get_agent_usage(agent_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Ag
     )
 
 
+def _tool_options_map(
+    tool_ids: list[str], tool_options: dict[str, ToolAttachOptions] | None
+) -> dict[str, bool]:
+    """`AgentCreate`/`AgentUpdate.tool_options` -> the `_VersionFields.tool_
+    allow_autonomous` shape (only the True entries), ignoring any option key
+    that doesn't name a tool actually being attached."""
+    options = tool_options or {}
+    return {
+        tid: True
+        for tid in tool_ids
+        if (opt := options.get(tid)) is not None and opt.allow_autonomous
+    }
+
+
+async def _audit_tool_autonomy_changes(
+    conn: AsyncConnection,
+    ctx: WorkspaceContext,
+    *,
+    agent_id: str,
+    previous: dict[str, bool],
+    current: dict[str, bool],
+) -> None:
+    """§6.8: `allow_autonomous` is an explicit, audit-logged opt-out per tool.
+    One row per tool whose flag actually flipped between the version being
+    replaced and the one just saved — not one row per save, so a version that
+    changes unrelated fields and copies tool flags forward stays silent.
+    `previous`/`current` are `_tool_flag_map`-shaped (only the True entries)."""
+    for tool_id in sorted(set(previous) | set(current)):
+        was, now = previous.get(tool_id, False), current.get(tool_id, False)
+        if was == now:
+            continue
+        await record_audit(
+            conn,
+            ctx,
+            action="agent.tool_allow_autonomous",
+            target_type="agent",
+            target_id=agent_id,
+            metadata={"tool_id": tool_id, "from": was, "to": now},
+        )
+
+
 @agents_router.post("", status_code=201)
 async def create_agent(body: AgentCreate, ctx: WorkspaceDep, deps: DepsDep) -> AgentOut:
     agent_id = str(uuid7())
@@ -1082,6 +1199,7 @@ async def create_agent(body: AgentCreate, ctx: WorkspaceDep, deps: DepsDep) -> A
         model_tier=body.model_tier,
         skill_version_ids=body.skill_version_ids,
         tool_ids=body.tool_ids,
+        tool_allow_autonomous=_tool_options_map(body.tool_ids, body.tool_options),
         knowledge_base_ids=body.knowledge_base_ids,
     )
     async with _tx(deps, ctx.workspace_id) as conn:
@@ -1105,6 +1223,9 @@ async def create_agent(body: AgentCreate, ctx: WorkspaceDep, deps: DepsDep) -> A
             ) from error
         version_id = await _insert_version(
             conn, workspace_id=ctx.workspace_id, agent_id=agent_id, version=1, fields=fields
+        )
+        await _audit_tool_autonomy_changes(
+            conn, ctx, agent_id=agent_id, previous={}, current=fields.tool_allow_autonomous
         )
         await conn.execute(
             text("UPDATE agents SET active_version_id = :vid, updated_at = now() WHERE id = :id"),
@@ -1164,6 +1285,13 @@ async def update_agent(
                 version=next_version,
                 fields=fields,
             )
+            await _audit_tool_autonomy_changes(
+                conn,
+                ctx,
+                agent_id=agent_id,
+                previous=_tool_flag_map(base.tool_ids, base.tool_allow_autonomous),
+                current=fields.tool_allow_autonomous,
+            )
             await conn.execute(
                 text(
                     "UPDATE agents SET active_version_id = :vid, updated_at = now() WHERE id = :id"
@@ -1203,6 +1331,21 @@ def _merge_version(body: AgentUpdate, base: object) -> _VersionFields:
         if "memory_mode" in fields_set and body.memory_mode is not None
         else str(base.memory_mode or _DEFAULT_MEMORY_MODE)  # type: ignore[attr-defined]
     )
+    tool_ids = lst("tool_ids", base.tool_ids)  # type: ignore[attr-defined]
+    # `tool_options` sent (even `{}`/`null`) is the form's full current state
+    # and replaces the flags outright, same as `tool_ids` itself; omitted
+    # copies each continuing tool's flag forward from the base version — a
+    # legacy client that only knows `tool_ids` never grants autonomy by
+    # accident, and a newly attached tool defaults to False either way.
+    tool_allow_autonomous = (
+        _tool_options_map(tool_ids, body.tool_options)
+        if "tool_options" in fields_set
+        else {
+            tid: True
+            for tid in tool_ids
+            if _tool_flag_map(base.tool_ids, base.tool_allow_autonomous).get(tid)  # type: ignore[attr-defined]
+        }
+    )
     return _VersionFields(
         instructions=instructions,
         model_profile_id=scalar(
@@ -1221,7 +1364,8 @@ def _merge_version(body: AgentUpdate, base: object) -> _VersionFields:
             str(base.model_tier) if base.model_tier else None,  # type: ignore[attr-defined]
         ),
         skill_version_ids=lst("skill_version_ids", base.skill_version_ids),  # type: ignore[attr-defined]
-        tool_ids=lst("tool_ids", base.tool_ids),  # type: ignore[attr-defined]
+        tool_ids=tool_ids,
+        tool_allow_autonomous=tool_allow_autonomous,
         knowledge_base_ids=lst("knowledge_base_ids", base.knowledge_base_ids),  # type: ignore[attr-defined]
     )
 

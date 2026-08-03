@@ -75,7 +75,7 @@ STAGE_GRAPHING = "graphing"
 #: The source kind a workflow-written document carries. Not an enum value
 #: anywhere — `source_kind` became a free string in P7.2 so a declarative source
 #: could name itself — but it is the one string P9.3's "fed by workflow" chip and
-#: the doc_key unique index (0079) both key off, so it lives in one place.
+#: the doc_key unique index (0081) both key off, so it lives in one place.
 WORKFLOW_SOURCE_KIND = "workflow"
 
 _MAX_ERROR_LEN = 500
@@ -704,7 +704,7 @@ class KnowledgeIndexService:
     ) -> tuple[str, str, str, int]:
         """Find or create this doc_key's document, and mark it in flight.
 
-        `ON CONFLICT` on 0079's partial unique index rather than a read followed
+        `ON CONFLICT` on 0081's partial unique index rather than a read followed
         by a write: two runs of the same workflow can overlap, and a read-then-
         insert would give one doc_key two documents — which is precisely the
         duplicate the key exists to prevent, arriving only under concurrency and

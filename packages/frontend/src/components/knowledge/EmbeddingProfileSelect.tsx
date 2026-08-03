@@ -5,7 +5,7 @@
  * silently point at a chat model and fail at ingest with a provider error
  * nobody could act on — "Unable to determine bedrock embedding provider" is the
  * real one, from this repo's own dev workspace. Two things fix that: the profile
- * now says what it is *for* (migration 0072), and the choices are a list.
+ * now says what it is *for* (migration 0076), and the choices are a list.
  *
  * **The list is a union of the two tiers**, and the grouping comes from data:
  *

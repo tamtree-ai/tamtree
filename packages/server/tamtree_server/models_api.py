@@ -36,7 +36,7 @@ __all__ = ["models_router"]
 
 models_router = APIRouter(prefix="/api/models", dependencies=[Depends(require_workspace)])
 
-#: What a profile is for (P5.1, migration 0072's CHECK). Not a provider list and
+#: What a profile is for (P5.1, migration 0076's CHECK). Not a provider list and
 #: not a capability claim — LiteLLM decides what a model can actually do at call
 #: time; this is what the *pickers* filter on and what shape the probe uses.
 MODALITIES = ("chat", "embedding", "rerank")

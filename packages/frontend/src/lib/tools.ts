@@ -49,6 +49,16 @@ export interface Tool {
   input_schema: Record<string, unknown>;
   egress_allowlist: string[];
   spec: ToolSpec;
+  /**
+   * The MCP server's own hints about this tool (`readOnlyHint`,
+   * `destructiveHint`, `idempotentHint`, `openWorldHint`) — its unverified
+   * claims about itself, present only when the server actually sent that
+   * boolean (`{}` is the normal "told us nothing" case). Per the MCP spec
+   * these are hints from a possibly-untrusted server: they may order and
+   * pre-select a human's review (`lib/tool-annotations.ts`), but must never
+   * stand in for a `side_effecting` decision on their own.
+   */
+  annotations: Record<string, boolean>;
 }
 
 export interface ToolTestResult {

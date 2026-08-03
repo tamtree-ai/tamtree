@@ -704,7 +704,7 @@ async def test_multiple_active_deks_settle_on_earliest(
 async def test_a_profile_is_a_chat_profile_unless_it_says_otherwise(
     api: tuple[httpx.AsyncClient, str],
 ) -> None:
-    """Migration 0072's default is the honest backfill: every profile made
+    """Migration 0076's default is the honest backfill: every profile made
     before P5.1 came from a UI that only made chat profiles."""
     client, _ = api
     assert (await _create(client, "legacy"))["modality"] == "chat"

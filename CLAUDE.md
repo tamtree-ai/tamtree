@@ -5,7 +5,12 @@ Guidance for Claude Code sessions in this repository.
 ## What this repo is
 
 The **Tamtree product codebase** (bootstrapped at P0.1 per decision D8).
-- `docs/architecture.md` — authoritative spec (wins on **behavior**).
+- `docs/architecture.md` — authoritative spec (wins on **behavior**). **The only
+  one, since 2026-08-02.** The planning repo's `UNIFIED-ARCHITECTURE.md` used to
+  make the same claim; two authoritative specs for one product drifted in both
+  directions across 49 hunks, and both fell behind the code. That copy is now
+  frozen as history and everything it held has been merged here. Record every
+  behavior change in this file — there is no counterpart to reconcile against.
 - `ROADMAP.md` — task tracker with per-task Build/Accept lines (wins on
   **sequencing**); tick each task's checkbox **in the same commit** as the
   work; update Session notes at every stopping point.

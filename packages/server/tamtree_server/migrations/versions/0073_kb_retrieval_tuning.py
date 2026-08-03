@@ -29,8 +29,8 @@ on the KB row already being fetched for retriever config, never filtered on.
 
 from alembic import op
 
-revision = "0071"
-down_revision = "0070"
+revision = "0073"
+down_revision = "0072"
 branch_labels = None
 depends_on = None
 

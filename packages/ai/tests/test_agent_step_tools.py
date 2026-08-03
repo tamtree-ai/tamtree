@@ -269,6 +269,26 @@ async def test_a_side_effecting_tool_fails_the_step_before_any_model_call(
     assert ctx.usage == []
 
 
+async def test_dry_run_previews_even_when_a_side_effecting_tool_would_refuse(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The preview sits ahead of the D2 refusal deliberately. An author wiring
+    data into a step should not have to finish configuring the agent's tools to
+    see what the step is being handed — nothing runs, so nothing needs gating.
+    The refusal still lands the moment the toggle goes off (test above)."""
+    script = Script([[_content("never reached")]]).install(monkeypatch)
+    runtime = RecordingToolRuntime()
+    ctx = _ctx(tools=[READ_TOOL, WRITE_TOOL], tool_runtime=runtime, params={"dry_run": True})
+
+    outputs = await AgentStepNode().execute(ctx)
+
+    assert outputs["main"][0].json_["text"] == "What is in the knowledge base?"
+    assert outputs["main"][0].json_["dry_run"] is True
+    assert script.offered == []  # no model call
+    assert runtime.calls == []
+    assert ctx.usage == []
+
+
 async def test_a_failing_tool_is_fed_back_as_an_error_the_model_can_react_to(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

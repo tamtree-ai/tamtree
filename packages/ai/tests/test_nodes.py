@@ -443,6 +443,7 @@ def test_agent_step_manifest_is_an_ai_root_with_the_agent_picker() -> None:
     assert [field.name for field in manifest.params] == [
         "agent_id",
         "prompt",
+        "dry_run",
         "max_tool_calls",
         "model_tier",
     ]
@@ -451,6 +452,11 @@ def test_agent_step_manifest_is_an_ai_root_with_the_agent_picker() -> None:
     # unlike the lead, this node has nothing to run without one.
     assert agent_param.type == "agent_reference"
     assert agent_param.required is True
+    # The preview toggle sits next to the input it previews, and is off by
+    # default: a step nobody touched still calls the model.
+    dry_run_param = manifest.params[2]
+    assert dry_run_param.type == "boolean"
+    assert dry_run_param.default is False
 
 
 async def test_agent_step_summarizes_an_upstream_item(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -565,6 +571,66 @@ async def test_agent_step_resolves_the_agent_once_for_the_whole_batch(
     assert len(outputs["main"]) == 3  # one call, one output item, per input item
     assert len(router.messages) == 3
     assert resolves == ["a1"]  # config + prompt assembly are the same for every item
+
+
+async def test_agent_step_dry_run_emits_the_input_and_calls_no_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The preview: the step passes its resolved input through as its output,
+    with no model call and nothing on the usage ledger."""
+    monkeypatch.setattr(
+        ai_nodes,
+        "build_router",
+        lambda profiles: pytest.fail("dry_run must not reach a model"),
+    )
+    ctx = _agent_ctx(
+        {"dry_run": True},
+        agent=_agent(persona="You are careful."),
+        inputs={"main": [Item.model_validate({"json": {"text": "a long article"}})]},
+    )
+    outputs = await AgentStepNode().execute(ctx)
+
+    [item] = outputs["main"]
+    assert item.json_ == {
+        # What the agent would have been sent, unwrapped — downstream steps
+        # still get something to read while the plumbing is being built.
+        "text": "a long article",
+        "agent_id": "a1",
+        "model_profile": None,
+        "usage": {"tokens_in": 0, "tokens_out": 0},
+        "dry_run": True,
+        # The assembled system prompt rides along: the other half of "what
+        # would this call have looked like", free to compute.
+        "system_prompt": assemble_system_prompt(
+            PromptAssemblyInput(
+                policies=[],
+                persona="You are careful.",
+                instructions="Summarize the input.",
+                skills=[],
+                include_harness_sections=False,
+            )
+        ),
+    }
+    assert ctx.usage == []
+
+
+async def test_agent_step_dry_run_previews_the_prompt_param_for_every_item(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The preview is there to check the input the step was configured with, so
+    `prompt` still wins over the item text — and the step stays one-in one-out,
+    keeping the shape of the graph downstream the same as a real run."""
+    monkeypatch.setattr(
+        ai_nodes,
+        "build_router",
+        lambda profiles: pytest.fail("dry_run must not reach a model"),
+    )
+    ctx = _agent_ctx(
+        {"prompt": "Summarize in one line.", "dry_run": True},
+        inputs={"main": [Item.model_validate({"json": {"text": str(n)}}) for n in range(3)]},
+    )
+    outputs = await AgentStepNode().execute(ctx)
+    assert [item.json_["text"] for item in outputs["main"]] == ["Summarize in one line."] * 3
 
 
 async def test_agent_step_refuses_a_missing_or_unpublished_agent() -> None:

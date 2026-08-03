@@ -1,0 +1,168 @@
+/**
+ * T3.2: what a failed run says to the person looking at it.
+ *
+ * The worker classifies every failure into `category.reason` (the SDK's
+ * `tamtree_sdk.errors` taxonomy) and puts the record on the run row and the
+ * `run_failed` event alike. This module is the one place that turns that
+ * record into words, because the interesting decision is not visual — it is
+ * *blame*:
+ *
+ * - `workflow` / `resource` are the tenant's to fix, so the copy is actionable
+ *   and carries the worker's own message (already domain-level, never Python);
+ * - `platform` is ours, so the copy apologises, says plainly that the workflow
+ *   is not at fault, and shows the `ERR-` ref to quote in a ticket;
+ * - `transient` is ours too, but re-running can genuinely fix it, so the copy
+ *   says so.
+ *
+ * Copy is keyed by *category* with optional per-code overrides. A code this
+ * build has never heard of therefore still renders correctly — it degrades to
+ * its category's copy — which is what lets the taxonomy stay append-only in
+ * the SDK without a frontend release.
+ */
+
+export type ErrorCategory = 'workflow' | 'resource' | 'platform' | 'transient';
+
+const CATEGORIES: ReadonlySet<string> = new Set([
+  'workflow',
+  'resource',
+  'platform',
+  'transient',
+]);
+
+/** A failure as the UI needs it: already-decided blame, plus its coordinates. */
+export interface RunFailure {
+  code: string;
+  category: ErrorCategory;
+  /** The worker's sentence. Sanitized already for `platform`/`transient`. */
+  message: string;
+  /** The `ERR-` support handle, when the fault was ours to own. */
+  ref: string | null;
+  /** The node to highlight on the canvas, when the fault has coordinates. */
+  nodeId: string | null;
+  /** How many attempts were made — 1 unless a transient fault was retried. */
+  attempt: number;
+}
+
+/**
+ * The category a code belongs to, from its prefix.
+ *
+ * Deriving rather than trusting a `category` field keeps one rule in one place:
+ * a run that failed before the field shipped, or an emitter that predates the
+ * taxonomy (`composer_failed`), still classifies — and an unrecognised prefix
+ * is *ours*, never blamed on the tenant.
+ */
+export function categoryOf(code: string): ErrorCategory {
+  const prefix = code.split('.')[0];
+  return CATEGORIES.has(prefix) ? (prefix as ErrorCategory) : 'platform';
+}
+
+const str = (value: unknown): string | null =>
+  typeof value === 'string' && value.length > 0 ? value : null;
+
+/**
+ * Read a run's `error` bag into a `RunFailure`, or null when the run did not
+ * fail this way (`runs.error` also holds a cancel's plain reason, which is not
+ * a classified fault and must not be dressed up as one).
+ */
+export function parseRunFailure(error: Record<string, unknown> | null | undefined): RunFailure | null {
+  if (!error) return null;
+  const code = str(error.code);
+  if (!code) return null;
+  const attempt = Number(error.attempt);
+  return {
+    code,
+    category: categoryOf(code),
+    message: str(error.message) ?? 'This run failed.',
+    ref: str(error.ref),
+    nodeId: str(error.node_id),
+    attempt: Number.isFinite(attempt) && attempt > 0 ? attempt : 1,
+  };
+}
+
+interface FailureCopy {
+  /** Banner heading — the answer to "whose problem is this?" in four words. */
+  title: string;
+  /** What to say above the worker's own message. */
+  lead: (failure: RunFailure) => string;
+  /** Whether the worker's message is worth showing the tenant verbatim. */
+  showMessage: boolean;
+  /** Amber for "you can fix this", red for "we broke it". */
+  tone: 'warning' | 'critical';
+  /** Short label for the runs-list chip. */
+  chip: string;
+}
+
+const CATEGORY_COPY: Record<ErrorCategory, FailureCopy> = {
+  workflow: {
+    title: 'This run failed because of a problem in the workflow',
+    lead: () => 'The workflow could not run as written. Fix it and run again.',
+    showMessage: true,
+    tone: 'warning',
+    chip: 'Workflow',
+  },
+  resource: {
+    title: 'This run failed because something it needs is missing',
+    // T4.3: publish now refuses a flow whose references do not resolve, so a
+    // `resource` fault at *run* time means they stopped resolving afterwards —
+    // validity is point-in-time. Saying so is the difference between "you
+    // shipped something broken" and "something moved underneath you", and it
+    // names the move that re-checks it.
+    lead: () =>
+      'The workflow points at something that has since been deleted or unpublished — it' +
+      ' resolved when this workflow was published. Re-publish to re-check its references.',
+    showMessage: true,
+    tone: 'warning',
+    chip: 'Missing',
+  },
+  platform: {
+    title: 'This run failed due to an internal platform error',
+    lead: () => 'Your workflow is not the cause. We have the details and a support reference.',
+    // The worker's sentence for a platform fault is the fixed template — it
+    // repeats the ref the banner already shows and says nothing else.
+    showMessage: false,
+    tone: 'critical',
+    chip: 'Platform',
+  },
+  transient: {
+    title: 'This run failed due to a temporary infrastructure problem',
+    lead: (failure) =>
+      failure.attempt > 1
+        ? `We tried ${failure.attempt} times. Your workflow is not the cause — re-running may succeed.`
+        : 'Your workflow is not the cause — re-running may succeed.',
+    showMessage: false,
+    tone: 'critical',
+    chip: 'Temporary',
+  },
+};
+
+/**
+ * Per-code overrides. Deliberately near-empty: a code earns an entry here only
+ * when its category's copy would leave the reader without their next move.
+ */
+const CODE_COPY: Record<string, Partial<FailureCopy>> = {
+  'resource.flow_unpublished': {
+    title: 'This run failed because a workflow it calls is not published',
+    lead: () => 'Publish the workflow it calls, then run this one again.',
+  },
+  'resource.agent_unresolvable': {
+    title: 'This run failed because an agent could not be resolved',
+    lead: () => 'The agent it names is missing, archived, or not available to this workspace.',
+  },
+};
+
+export interface ResolvedFailureCopy extends Omit<FailureCopy, 'lead'> {
+  lead: string;
+}
+
+/** The words for one failure — category copy, with any per-code override on top. */
+export function failureCopy(failure: RunFailure): ResolvedFailureCopy {
+  const base = CATEGORY_COPY[failure.category];
+  const override = CODE_COPY[failure.code] ?? {};
+  return {
+    title: override.title ?? base.title,
+    lead: (override.lead ?? base.lead)(failure),
+    showMessage: override.showMessage ?? base.showMessage,
+    tone: override.tone ?? base.tone,
+    chip: override.chip ?? base.chip,
+  };
+}

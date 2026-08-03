@@ -10,9 +10,14 @@ the delegation-trace `run_steps` writes.
 from typing import Any
 
 from tamtree_sdk import FlowDefinition, Item
+from tamtree_sdk.errors import TamtreeRunError
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
+from tamtree_engine.activities.boundary import (
+    run_error_boundary,
+    worker_misconfigured,
+)
 from tamtree_engine.models import (
     CollectPipelineCallInput,
     CrewRunInput,
@@ -89,9 +94,7 @@ class CrewActivities:
 
     def _runner(self) -> SegmentRunner:
         if self._ctx.crew is None:
-            raise ApplicationError(
-                "worker booted without a crew segment runner", non_retryable=True
-            )
+            raise worker_misconfigured("a crew segment runner")
         return self._ctx.crew
 
     async def _definition(self, run: CrewRunInput) -> FlowDefinition:
@@ -100,7 +103,7 @@ class CrewActivities:
         version."""
         if run.flow_version == 0:
             if self._ctx.object_store is None:
-                raise ApplicationError("worker booted without an object store", non_retryable=True)
+                raise worker_misconfigured("an object store")
             data = await self._ctx.object_store.get_json(
                 draft_definition_key(run.workspace_id, run.run_id)
             )
@@ -110,10 +113,11 @@ class CrewActivities:
                 )
             return FlowDefinition.model_validate(data)
         if self._ctx.flows is None:
-            raise ApplicationError("worker booted without a flow provider", non_retryable=True)
+            raise worker_misconfigured("a flow provider")
         return await self._ctx.flows.load(run.workspace_id, run.flow_id, run.flow_version)
 
     @activity.defn
+    @run_error_boundary(hint="flow_definition")
     async def load_crew(self, run: CrewRunInput) -> CrewSpec:
         """§6.5: loop-control knobs from the crew flow's Agent root node
         params; everything harness-shaped is re-read activity-side inside
@@ -130,8 +134,10 @@ class CrewActivities:
             None,
         )
         if root is None:
-            raise ApplicationError(
-                f"crew flow {run.flow_id} has no Agent root node", non_retryable=True
+            # The tenant's flow, and only they can fix it — so it keeps its
+            # domain detail all the way to the run banner (T1.1).
+            raise TamtreeRunError.of(
+                "workflow.missing_agent_root", f"crew flow {run.flow_id} has no Agent root node"
             )
         knobs: dict[str, Any] = {
             key: root.params[key]
@@ -152,6 +158,7 @@ class CrewActivities:
         return CrewSpec.model_validate(knobs)
 
     @activity.defn
+    @run_error_boundary
     async def run_crew_segment(self, inp: CrewSegmentInput) -> SegmentResult:
         """§6.4: one harness segment — up to `turn_budget` turns, returning
         on final answer, interrupt, or budget. Retry-safe: the harness
@@ -193,18 +200,20 @@ class CrewActivities:
         return segment
 
     @activity.defn
+    @run_error_boundary
     async def finalize_conversation(self, inp: FinalizeConversationInput) -> None:
         """§6.9: clear `conversations.current_workflow_id` at workflow end.
         Compare-and-swap on the workflow id (the store enforces it) so a
         successor workflow's pointer is never clobbered; idempotent under
         at-least-once retries."""
         if self._ctx.runs is None:
-            raise ApplicationError("worker booted without a run store", non_retryable=True)
+            raise worker_misconfigured("a run store")
         await self._ctx.runs.clear_conversation(
             inp.workspace_id, inp.conversation_id, workflow_id=inp.workflow_id
         )
 
     @activity.defn
+    @run_error_boundary
     async def extract_user_memory(self, inp: ExtractUserMemoryInput) -> None:
         """P6.4: summarize durable facts about the end user from the finished
         conversation and write them as scope=user memories. Runs after the run
@@ -213,6 +222,7 @@ class CrewActivities:
         await self._runner().extract_memory(inp.model_dump(mode="json"))
 
     @activity.defn
+    @run_error_boundary
     async def erase_threads(self, inp: PrivacyEraseInput) -> None:
         """P6.8: delete the subject's thread-store checkpoints on the ai-worker."""
         await self._runner().erase_threads(inp.workspace_id, inp.conversation_ids)
@@ -220,6 +230,7 @@ class CrewActivities:
     # -- P4.10c pipeline-as-tool ------------------------------------------
 
     @activity.defn
+    @run_error_boundary
     async def prepare_pipeline_call(self, inp: PreparePipelineCallInput) -> PipelineCallPlan:
         """Resolve + stage one `run_pipeline` tool call (§6.4). Pin the
         referenced pipeline flow to its published version and queue, compose
@@ -228,7 +239,7 @@ class CrewActivities:
         as the child's trigger input. An unpublished flow returns an `error`
         the crew hands back to the agent — never a failed run."""
         if self._ctx.flows is None:
-            raise ApplicationError("worker booted without a flow provider", non_retryable=True)
+            raise worker_misconfigured("a flow provider")
         published = await self._ctx.flows.resolve_published(inp.run.workspace_id, inp.flow_id)
         if published is None:
             return PipelineCallPlan(
@@ -249,6 +260,7 @@ class CrewActivities:
         )
 
     @activity.defn
+    @run_error_boundary
     async def collect_pipeline_call(self, inp: CollectPipelineCallInput) -> PipelineCallResult:
         """Read the child pipeline's result for the resuming segment: the
         "main" items of the last node (in stored order) that produced an

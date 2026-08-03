@@ -25,6 +25,7 @@ import {
   pipelineRunnerAgent,
 } from '../editor/conversion';
 import { blockingLint, type FlowLintIssue } from '../editor/flow-lint';
+import { FlowIssuesBanner } from '../editor/FlowIssuesBanner';
 import { applyRunEvent, newRunProgress, type RunProgress } from '../editor/run';
 import { runAffordance } from '../editor/run-affordance';
 import type {
@@ -36,6 +37,7 @@ import type {
 import { useRunStream } from '../hooks/useRunStream';
 import { createAgent, deleteAgent } from '../lib/agents';
 import { api, ApiError, runTriggerErrorMessage } from '../lib/api';
+import { parseFlowIssues } from '../lib/flow-issues';
 import {
   activateFlow,
   createFlow,
@@ -66,6 +68,11 @@ export function FlowEditorPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { toast } = useToast();
+
+  // T3.2: `?node=` is how a failed run's banner says "the problem is here".
+  // A search param rather than router state, so the link survives being sent
+  // to whoever actually owns the workflow.
+  const focusNodeId = new URLSearchParams(location.search).get('node');
 
   // A composition landed us here with a note about what was created — surface
   // it once per navigation, then clear it through the router so a refresh/back
@@ -109,6 +116,14 @@ export function FlowEditorPage() {
   /* Crew lint issues from the canvas (Task 1.2) — block Publish, and surface
      flow-level ones (e.g. "add an Agent") that have no node to chip. */
   const [lintIssues, setLintIssues] = useState<FlowLintIssue[]>([]);
+  /* T4.3: the server's own refusal of a save or publish. Held in state rather
+     than read off `save.error` so dismissing it sticks — and so a *successful*
+     retry clears it, which is the only other way it should ever go away. */
+  const [refusal, setRefusal] = useState<unknown>(null);
+  /* The node an issue row asked the canvas to select. Separate from the `?node=`
+     param so a link from a failed run and a click in this banner cannot fight
+     over one value. */
+  const [issueFocusNodeId, setIssueFocusNodeId] = useState<string | null>(null);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const activeRunIdRef = useRef<string | null>(null);
   activeRunIdRef.current = activeRunId;
@@ -157,7 +172,11 @@ export function FlowEditorPage() {
       const definition = draft.current ?? flowQuery.data?.definition ?? undefined;
       return updateFlow(id, definition ? { definition, override_managed: override } : {});
     },
-    onSuccess: onFlowChanged,
+    onSuccess: (flow) => {
+      setRefusal(null);
+      onFlowChanged(flow);
+    },
+    onError: setRefusal,
   });
 
   const onSave = useCallback(() => {
@@ -187,7 +206,11 @@ export function FlowEditorPage() {
       }
       return publishFlow(id);
     },
-    onSuccess: onFlowChanged,
+    onSuccess: (flow) => {
+      setRefusal(null);
+      onFlowChanged(flow);
+    },
+    onError: setRefusal,
   });
 
   const toggleActive = useMutation({
@@ -325,6 +348,12 @@ export function FlowEditorPage() {
     blockingLint(lintIssues).length > 0
       ? 'Fix the crew issues on the canvas before publishing'
       : null;
+  /* T4.3: what the server said when it refused the last save or publish. The
+     issue list is the good case; the message is the floor, so a refusal that
+     carried no issues still reaches the author instead of vanishing. */
+  const refusalIssues = parseFlowIssues(refusal);
+  const refusalMessage =
+    refusal instanceof Error && refusalIssues.length === 0 ? refusal.message : null;
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center gap-3 border-b border-hairline bg-surface px-4 py-2">
@@ -419,6 +448,12 @@ export function FlowEditorPage() {
           </span>
         </div>
       )}
+      <FlowIssuesBanner
+        issues={refusalIssues}
+        fallbackMessage={refusalMessage}
+        onSelectNode={setIssueFocusNodeId}
+        onDismiss={() => setRefusal(null)}
+      />
       <GateStatusBanner
         flowId={id}
         publishStatus={flow!.publish_status}
@@ -441,6 +476,7 @@ export function FlowEditorPage() {
             affordance.kind === 'test_run' ? (nodeId) => run.mutate(nodeId) : undefined
           }
           runPending={run.isPending || running}
+          focusNodeId={issueFocusNodeId ?? focusNodeId}
         />
       </div>
       {historyOpen && (

@@ -3561,6 +3561,64 @@
         "title": "EndUserResolve",
         "type": "object"
       },
+      "ErrorDetailsOut": {
+        "description": "D-E8 (T3.2b): the operator's capture behind a failed run \u2014 the exact\npayload the tenant-facing banner replaced with a sentence and a reference.\n\nServed **only** where `TAMTREE_SHOW_ERROR_DETAILS` is set, and only then\nbecause the flag's documented meaning is \"whoever can open this page is the\noperator\". It is a separate model from `RunError` on purpose: nothing here\nis ever part of the run resource, it is a join the deployment opted into.",
+        "properties": {
+          "activity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Activity"
+          },
+          "attempt": {
+            "title": "Attempt",
+            "type": "integer"
+          },
+          "captured_at": {
+            "format": "date-time",
+            "title": "Captured At",
+            "type": "string"
+          },
+          "context": {
+            "additionalProperties": true,
+            "title": "Context",
+            "type": "object"
+          },
+          "exception_class": {
+            "title": "Exception Class",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "traceback": {
+            "title": "Traceback",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "captured_at",
+          "activity",
+          "attempt",
+          "exception_class",
+          "message",
+          "traceback",
+          "context"
+        ],
+        "title": "ErrorDetailsOut",
+        "type": "object"
+      },
       "EvalCaseCreate": {
         "properties": {
           "assertions": {
@@ -11686,6 +11744,16 @@
               }
             ],
             "title": "Error"
+          },
+          "error_details": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorDetailsOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "flow_id": {
             "title": "Flow Id",

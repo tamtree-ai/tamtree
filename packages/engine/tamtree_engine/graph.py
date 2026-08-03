@@ -23,6 +23,7 @@ from tamtree_sdk import (
     PortSpec,
     VariableSpec,
 )
+from tamtree_sdk.errors import ErrorRecord, category_of
 
 __all__ = [
     "ExecutionPlan",
@@ -80,13 +81,32 @@ _VARIABLE_TYPES: dict[str, tuple[type, ...]] = {
 
 @dataclass(frozen=True)
 class ValidationIssue:
-    """One defect, anchored to the node it concerns (accept: node id + reason)."""
+    """One defect, anchored to the node it concerns (accept: node id + reason).
+
+    `code` and `field` are the T4.1 taxonomy coordinates: an issue is an
+    `ErrorRecord` waiting to be rendered, so the editor highlights a failed
+    publish exactly the way it highlights a failed run. Structural defects are
+    `workflow.invalid_definition` by default — that is what almost every rule
+    here reports; a rule with a more specific code says so.
+    """
 
     message: str
     node_id: str | None = None
+    code: str = "workflow.invalid_definition"
+    field: str | None = None
 
     def __str__(self) -> str:
         return f"node {self.node_id!r}: {self.message}" if self.node_id else self.message
+
+    def to_error_record(self) -> ErrorRecord:
+        """The §6.14 shape of this issue — one vocabulary for publish and run."""
+        return ErrorRecord(
+            code=self.code,
+            category=category_of(self.code),
+            message=self.message,
+            node_id=self.node_id,
+            field=self.field,
+        )
 
 
 class FlowValidationError(ValueError):
@@ -176,7 +196,9 @@ def _check_node(node: NodeInstance, manifest: NodeManifest) -> list[ValidationIs
         if key not in declared_params:
             issues.append(
                 ValidationIssue(
-                    f"param {key!r} is not declared by manifest {node.type!r}", node_id=node.id
+                    f"param {key!r} is not declared by manifest {node.type!r}",
+                    node_id=node.id,
+                    field=key,
                 )
             )
     declared_credentials = {req.type for req in manifest.credentials}
@@ -195,6 +217,7 @@ def _check_node(node: NodeInstance, manifest: NodeManifest) -> list[ValidationIs
                 ValidationIssue(
                     f"required credential slot {requirement.type!r} is unresolved",
                     node_id=node.id,
+                    field=requirement.type,
                 )
             )
     return issues
@@ -393,6 +416,7 @@ def _check_variables(
                         f"variable {name!r} is not declared on this flow "
                         f"(declared: {known}) — add it in the flow's variables",
                         node_id=node.id,
+                        field=_VARIABLE_ASSIGNMENTS_PARAM,
                     )
                 )
     return issues
@@ -417,7 +441,9 @@ def _check_loops(definition: FlowDefinition, loop_types: frozenset[str]) -> list
             )
         if not str(node.params.get("flow_id") or "").strip():
             issues.append(
-                ValidationIssue("pick the flow this loop runs each pass", node_id=node.id)
+                ValidationIssue(
+                    "pick the flow this loop runs each pass", node_id=node.id, field="flow_id"
+                )
             )
         mode = str(node.params.get("mode") or "for_each")
         if mode == "while":
@@ -426,6 +452,7 @@ def _check_loops(definition: FlowDefinition, loop_types: frozenset[str]) -> list
                     ValidationIssue(
                         "a loop that repeats while a condition holds needs that condition",
                         node_id=node.id,
+                        field="condition",
                     )
                 )
         else:
@@ -436,7 +463,11 @@ def _check_loops(definition: FlowDefinition, loop_types: frozenset[str]) -> list
                 batch_size = 0
             if batch_size < 1:
                 issues.append(
-                    ValidationIssue("a loop must take at least one item per pass", node_id=node.id)
+                    ValidationIssue(
+                        "a loop must take at least one item per pass",
+                        node_id=node.id,
+                        field="batch_size",
+                    )
                 )
     return issues
 
@@ -468,7 +499,10 @@ def _check_crew(
             # Extract/Embed) that is not the crew lead — it never runs.
             issues.append(ValidationIssue(_CREW_DEAD_STEP, node_id=node.id))
     if not leads:
-        issues.append(ValidationIssue(_CREW_NO_LEAD))
+        # The one publish-time defect the taxonomy already had a code for: a
+        # crew with no Agent root is exactly what `load_crew` raises
+        # `workflow.missing_agent_root` for at run time (activities/crew.py).
+        issues.append(ValidationIssue(_CREW_NO_LEAD, code="workflow.missing_agent_root"))
     else:
         for extra in leads[1:]:
             issues.append(ValidationIssue(_CREW_SECOND_LEAD, node_id=extra))

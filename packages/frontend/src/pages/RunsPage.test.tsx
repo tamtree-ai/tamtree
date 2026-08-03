@@ -138,6 +138,43 @@ describe('RunsPage', () => {
     expect(await screen.findByText('Support Assistant')).toBeTruthy();
     expect(screen.queryByText('Needs your attention')).toBeNull();
   });
+
+  it('separates "my config broke" from "the platform had a bad day" (T3.2)', async () => {
+    stubApi({
+      runs: [
+        run({
+          id: '01980000-0000-7000-8000-00000000000a',
+          status: 'failed',
+          error: { code: 'workflow.invalid_expression', message: 'bad expression', node_id: 'greet' },
+        }),
+        run({
+          id: '01980000-0000-7000-8000-00000000000b',
+          status: 'failed',
+          flow_name: 'Invoice sync',
+          error: { code: 'platform.schema_drift', message: 'internal error', ref: 'ERR-1' },
+        }),
+        run({ id: '01980000-0000-7000-8000-00000000000c', status: 'succeeded' }),
+      ],
+    });
+    mount();
+
+    const table = await screen.findByRole('table');
+    const chips = within(table).getAllByTestId('run-failure-chip');
+    expect(chips.map((chip) => chip.textContent)).toEqual(['Workflow', 'Platform']);
+    // The code is the tooltip, not the label — nobody reads a page of history
+    // in taxonomy codes, and the one person who needs it hovers.
+    expect(chips[0]!.getAttribute('title')).toBe('workflow.invalid_expression');
+  });
+
+  it('leaves a failed run unlabelled rather than mislabelled', async () => {
+    // Pre-taxonomy rows exist: runs that failed before the classifier shipped
+    // carry a bare message. A guessed chip on those would be worse than none.
+    stubApi({ runs: [run({ status: 'failed', error: { message: 'boom' } })] });
+    mount();
+
+    expect(await screen.findByText('Support Assistant')).toBeTruthy();
+    expect(screen.queryByTestId('run-failure-chip')).toBeNull();
+  });
 });
 
 describe('runs explorer filters (OB-T7)', () => {

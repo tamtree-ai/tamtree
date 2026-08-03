@@ -37,6 +37,7 @@ if TYPE_CHECKING:
 
     from tamtree_engine.models import (
         CodePackageResolveResult,
+        ErrorReport,
         EvalCaseOutcome,
         EvalPlan,
         GuardrailDriftTarget,
@@ -61,6 +62,7 @@ if TYPE_CHECKING:
 __all__ = [
     "AgentSource",
     "CodePackageGateway",
+    "ErrorReporter",
     "EvalGateway",
     "EventPublisher",
     "FileObjectStore",
@@ -227,6 +229,29 @@ class OutputDeliverer(Protocol):
     at-least-once delivery attempts collapse to one send."""
 
     async def deliver(self, run_id: str, idempotency_key: str, payload: Any) -> None: ...
+
+
+@runtime_checkable
+class ErrorReporter(Protocol):
+    """D-E7: where the boundary's full capture goes.
+
+    One row per boundary capture, keyed by the `ERR-` ref the tenant sees.
+    A protocol rather than a direct write so Sentry/OTel can be a second
+    implementation later without touching the boundary — and so the engine
+    keeps its no-DB-imports rule (§20.2). Implementations must be best-effort
+    from the caller's point of view: raising here must never be what turns one
+    failed run into two.
+    """
+
+    async def report(self, report: "ErrorReport") -> None: ...
+
+    async def purge_expired(self, *, now: "datetime", retention_days: int) -> int:
+        """§10.4: drop reports past the retention window, returning how many.
+
+        These rows are debugging aids containing tenant data (the motivating
+        incident's traceback carried the failing SQL's parameters), not an
+        audit log — they expire."""
+        ...
 
 
 @runtime_checkable

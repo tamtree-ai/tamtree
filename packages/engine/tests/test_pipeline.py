@@ -23,6 +23,7 @@ from tamtree_engine.activities.pipeline import _wait_until
 from tamtree_engine.models import EmitOutputInput, FinalizeRunInput
 from tamtree_engine.temporal import _WORKFLOW_RUNNER, create_worker
 from tamtree_sdk import ExecutionContext, FlowDefinition, Item, NodeManifest, PluginRegistry
+from tamtree_sdk.errors import RunError
 from tamtree_sdk.flowdef import NodeInstance
 from tamtree_sdk.groups import GROUP_NODES
 from temporalio.client import Client, WorkflowFailureError
@@ -675,12 +676,13 @@ async def test_emit_output_without_deliverer_is_noop() -> None:
 async def test_finalize_run_returns_terminal_output() -> None:
     ctx, _ = _runtime(LINEAR_FLOW)
     activities = PipelineActivities(ctx)
+    err = RunError.of("workflow.invalid_definition", "boom")
     output = await activities.finalize_run(
-        FinalizeRunInput(
-            run=_run_input("run-fin"), status="failed", failed_node_id="n1", error="boom"
-        )
+        FinalizeRunInput(run=_run_input("run-fin"), status="failed", failed_node_id="n1", error=err)
     )
-    assert output == RunOutput(run_id="run-fin", status="failed", failed_node_id="n1", error="boom")
+    assert output == RunOutput(
+        run_id="run-fin", status="failed", failed_node_id="n1", error="boom", run_error=err
+    )
 
 
 CREW_NODE_FLOW = _flow(

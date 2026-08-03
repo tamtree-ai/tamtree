@@ -11,8 +11,11 @@ child, then calls this one activity to finalize.
 """
 
 from temporalio import activity
-from temporalio.exceptions import ApplicationError
 
+from tamtree_engine.activities.boundary import (
+    run_error_boundary,
+    worker_misconfigured,
+)
 from tamtree_engine.models import PromotionInput, PromotionOutcome
 from tamtree_engine.runtime import RuntimeContext
 
@@ -26,13 +29,14 @@ class PromotionActivities:
         self._ctx = ctx
 
     @activity.defn
+    @run_error_boundary
     async def finalize_promotion(self, inp: PromotionInput) -> PromotionOutcome:
         """Activate the candidate version when every gate's suite scored
         `>= threshold`, else flip it to `blocked`. Fail-closed and idempotent
         (the gateway's writes are safe to replay)."""
         gateway = self._ctx.promotions
         if gateway is None:
-            raise ApplicationError("worker booted without a promotion gateway", non_retryable=True)
+            raise worker_misconfigured("a promotion gateway")
         return await gateway.finalize_promotion(
             inp.workspace_id,
             flow_id=inp.flow_id,

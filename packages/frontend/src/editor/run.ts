@@ -102,6 +102,16 @@ interface RunFailedPayload {
   event: 'run_failed';
   error_code: string;
   message: string;
+  /**
+   * T3.1: blame and its support handle, as the worker classified them. All
+   * optional: a run that failed before this shipped carries none of them, so
+   * readers derive the category from `error_code` rather than assume it is
+   * here.
+   */
+  category?: string;
+  ref?: string | null;
+  node_id?: string | null;
+  attempt?: number;
 }
 interface TokenPayload {
   event: 'token';

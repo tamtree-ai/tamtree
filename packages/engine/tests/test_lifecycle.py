@@ -22,6 +22,7 @@ from tamtree_engine import (
 )
 from tamtree_engine.lifecycle import RunLifecycleStatus
 from tamtree_sdk import ExecutionContext, FlowDefinition, Item, NodeManifest, PluginRegistry
+from tamtree_sdk.errors import RunError
 from tamtree_sdk.events import RunEvent, TokenEvent
 from tamtree_sdk.groups import GROUP_NODES
 from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
@@ -76,6 +77,9 @@ class FakeRunStore(PollStoreStubs):
         self.status: RunLifecycleStatus = "queued"
         self.transitions: list[str] = []
         self.steps: list[StepRecord] = []
+        #: What landed in `runs.error` on the last accepted transition — the
+        #: poll-path half of the T3.1 "one truth, two surfaces" assertion.
+        self.error: dict[str, str] | None = None
 
     async def transition_run(
         self,
@@ -88,6 +92,7 @@ class FakeRunStore(PollStoreStubs):
         if validate_transition(self.status, status):
             self.status = status
             self.transitions.append(status)
+            self.error = error
 
     async def record_step(self, record: StepRecord) -> None:
         self.steps.append(record)
@@ -260,7 +265,12 @@ async def test_failing_node_records_failed_step_and_run() -> None:
     assert raised.value.category is ApplicationErrorCategory.BENIGN
     await env.run(
         activities.finalize_run,
-        FinalizeRunInput(run=RUN, status="failed", failed_node_id="boom", error="boom"),
+        FinalizeRunInput(
+            run=RUN,
+            status="failed",
+            failed_node_id="boom",
+            error=RunError.of("workflow.invalid_definition", "boom"),
+        ),
     )
 
     assert runs.transitions == ["running", "failed"]
@@ -273,3 +283,53 @@ async def test_failing_node_records_failed_step_and_run() -> None:
     step_completes = [event for event in events.events if event.event == "step_complete"]
     assert [event.status for event in step_completes] == ["succeeded", "failed"]
     assert events.closed == ["run-1"]
+
+
+async def test_run_failed_event_carries_the_same_record_as_the_run_row() -> None:
+    """T3.1: a client on the stream and a client polling the run must reach the
+    same conclusion about whose fault it was — so the event carries the whole
+    classified record, not a paraphrase of it."""
+    activities, runs, events = _wired_activities()
+    env = ActivityEnvironment()
+
+    await env.run(activities.load_execution_plan, RUN)  # queued -> running
+    error = RunError.sanitized("platform.schema_drift", node_id="lookup", attempt=1)
+    await env.run(
+        activities.finalize_run,
+        FinalizeRunInput(run=RUN, status="failed", failed_node_id="lookup", error=error),
+    )
+
+    failed = events.events[-1]
+    assert failed.event == "run_failed"
+    assert failed.error_code == "platform.schema_drift"
+    assert failed.category == "platform"
+    assert failed.ref == error.ref
+    assert failed.node_id == "lookup"
+    # ...and the run row it was written beside says the same thing.
+    assert runs.error is not None
+    assert runs.error["code"] == failed.error_code
+    assert runs.error["ref"] == failed.ref
+    assert runs.error["category"] == failed.category
+
+
+async def test_run_failed_event_leaks_no_internals_for_a_platform_fault() -> None:
+    """G4: the SSE payload is tenant-reachable, so the sanitized sentence is the
+    only thing that may ride it — never the SQL that actually broke."""
+    activities, _runs, events = _wired_activities()
+    env = ActivityEnvironment()
+
+    await env.run(activities.load_execution_plan, RUN)  # queued -> running
+    await env.run(
+        activities.finalize_run,
+        FinalizeRunInput(
+            run=RUN,
+            status="failed",
+            error=RunError.sanitized("platform.schema_drift"),
+        ),
+    )
+
+    wire = events.events[-1].model_dump_json()
+    assert "allow_autonomous" not in wire
+    assert "UndefinedColumn" not in wire
+    assert "Traceback" not in wire
+    assert "not caused by your workflow configuration" in events.events[-1].message.lower()

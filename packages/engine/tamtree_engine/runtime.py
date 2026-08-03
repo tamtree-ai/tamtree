@@ -19,6 +19,7 @@ from tamtree_engine.stores import (
     CodePackageGateway,
     ComposerRunner,
     DeclarativeNodeGate,
+    ErrorReporter,
     EvalGateway,
     EventPublisher,
     FlowProvider,
@@ -67,6 +68,9 @@ class EngineSettings(BaseModel):
     # to 1 — so a breakpoint-paused activity is not timed out or retried out from
     # under the debugger. Never true in prod.
     dev_mode: bool = False
+    # D-E7 retention for `error_reports` (§10.4 daily sweep). Tracebacks can
+    # carry tenant data, so they expire rather than accumulate.
+    error_report_retention_days: int = 90
 
 
 @dataclass(frozen=True)
@@ -82,6 +86,10 @@ class RuntimeContext:
     deliverer: OutputDeliverer | None = None
     runs: RunStore | None = None  # §6.2 lifecycle writer (worker = single writer)
     events: EventPublisher | None = None  # §6.10 lifecycle stream + token channel
+    # D-E7 operator-only capture for the activity fault barrier. None ⇒ the
+    # boundary logs the identical payload instead, so a captured error is never
+    # lost — only harder to look up (G3).
+    errors: ErrorReporter | None = None
     traces: TraceStore | None = None  # OB-T1 persisted-trace retention sweep
     partitions: PartitionMaintainer | None = None  # OB2-T6 §10.4 monthly partition roll
     models: ModelResolver | None = None  # model-profile source for AI nodes (P4.2)

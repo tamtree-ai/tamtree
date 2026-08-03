@@ -55,6 +55,10 @@ from tamtree_sdk.tools import (
 from temporalio import activity
 from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 
+from tamtree_engine.activities.boundary import (
+    run_error_boundary,
+    worker_misconfigured,
+)
 from tamtree_engine.activities.guardrails import StepGuard, build_step_guard
 from tamtree_engine.assets import DbAssetStore
 from tamtree_engine.expressions import ExpressionError, ExpressionScope, resolve, resolve_string
@@ -419,10 +423,11 @@ class PipelineActivities:
 
     def _store(self) -> ObjectStore:
         if self._ctx.object_store is None:
-            raise ApplicationError("worker booted without an object store", non_retryable=True)
+            raise worker_misconfigured("an object store")
         return self._ctx.object_store
 
     @activity.defn
+    @run_error_boundary
     async def sweep_orphan_binaries(self, inp: BinaryGcInput) -> BinaryGcResult:
         """P14 T9.2: reclaim run-orphan `ws/{ws}/binary/{id}` scratch across all
         workspaces (a maintenance context, so the raw store — not a
@@ -437,20 +442,31 @@ class PipelineActivities:
         return BinaryGcResult(deleted=deleted)
 
     @activity.defn
+    @run_error_boundary
     async def purge_expired_traces(self, inp: TraceRetentionInput) -> TraceRetentionResult:
         """OB-T1: drop `run_events` rows (and the LLM payloads they reference)
         past each workspace's `trace_retention_days` window. A worker booted
         without the trace seam — the CLI local runner, the kernel smoke — has
         nothing to sweep and reports zero rather than failing the schedule."""
-        if self._ctx.traces is None:
-            return TraceRetentionResult(deleted=0)
-        deleted = await self._ctx.traces.purge_expired_events(
-            now=datetime.now(UTC),
-            max_deletes_per_workspace=inp.max_deletes_per_workspace,
-        )
-        return TraceRetentionResult(deleted=deleted)
+        now = datetime.now(UTC)
+        deleted = 0
+        if self._ctx.traces is not None:
+            deleted = await self._ctx.traces.purge_expired_events(
+                now=now, max_deletes_per_workspace=inp.max_deletes_per_workspace
+            )
+        # D-E7: the same daily tick expires `error_reports`. Their window is a
+        # deployment setting, not a per-workspace one — they are operator data
+        # about our failures, and a tenant has no say over how long we keep a
+        # traceback of our own bug.
+        reports = 0
+        if self._ctx.errors is not None:
+            reports = await self._ctx.errors.purge_expired(
+                now=now, retention_days=self._ctx.settings.error_report_retention_days
+            )
+        return TraceRetentionResult(deleted=deleted, error_reports_deleted=reports)
 
     @activity.defn
+    @run_error_boundary
     async def ensure_partitions(self, inp: PartitionMaintenanceInput) -> PartitionMaintenanceResult:
         """OB2-T6 (§10.4): create the monthly partitions the append-heavy
         tables are missing, so no insert ever meets "no partition of relation
@@ -466,7 +482,7 @@ class PipelineActivities:
 
     def _flows(self) -> FlowProvider:
         if self._ctx.flows is None:
-            raise ApplicationError("worker booted without a flow provider", non_retryable=True)
+            raise worker_misconfigured("a flow provider")
         return self._ctx.flows
 
     async def _manifests(self, workspace_id: str) -> dict[str, NodeManifest]:
@@ -675,6 +691,7 @@ class PipelineActivities:
         )
 
     @activity.defn
+    @run_error_boundary(hint="flow_definition")
     async def load_execution_plan(self, run: RunInput) -> WorkflowPlan:
         """Load + validate the flow snapshot, compute the plan (§6.5).
 
@@ -861,11 +878,13 @@ class PipelineActivities:
         )
 
     @activity.defn
+    @run_error_boundary
     async def run_node(self, inp: NodeStepInput) -> StepResult:
         """Execute one standard/declarative/code node (§6.5)."""
         return await self._execute_step(inp)
 
     @activity.defn
+    @run_error_boundary
     async def run_agent_step(self, inp: NodeStepInput) -> StepResult:
         """One LLM node call (P4.2, §6.5): the same execute/persist path as
         `run_node` — the AI node resolves its profile via `ctx.model_profile`
@@ -1134,6 +1153,7 @@ class PipelineActivities:
         )
 
     @activity.defn
+    @run_error_boundary
     async def create_scheduled_run(self, inp: ScheduleFireInput) -> TriggeredRun | None:
         """One Schedule fire → one queued run (P3.3, §6.2). None when the
         flow is inactive/unpublished (the fire is skipped, not failed). The
@@ -1141,7 +1161,7 @@ class PipelineActivities:
         second run. The store records the fire on the trigger's health row in
         the same transaction (P12.2 TR10e)."""
         if self._ctx.runs is None:
-            raise ApplicationError("worker booted without a run store", non_retryable=True)
+            raise worker_misconfigured("a run store")
         return await self._ctx.runs.create_triggered_run(
             inp.workspace_id,
             inp.flow_id,
@@ -1151,6 +1171,7 @@ class PipelineActivities:
         )
 
     @activity.defn
+    @run_error_boundary
     async def execute_poll(self, inp: PollFireInput) -> list[TriggeredRun]:
         """P12.1 TR1 poll fire (§6.2, tq-io): fetch → dedupe against the durable
         cursor → (only when there is something new) create the run(s) with the
@@ -1160,7 +1181,7 @@ class PipelineActivities:
         records the error on `trigger_state`; one dead endpoint never poisons
         other triggers or tenants."""
         if self._ctx.runs is None:
-            raise ApplicationError("worker booted without a run store", non_retryable=True)
+            raise worker_misconfigured("a run store")
         runs = self._ctx.runs
         idem_prefix = f"poll:{activity.info().workflow_id}:"
 
@@ -1416,6 +1437,7 @@ class PipelineActivities:
         return {}
 
     @activity.defn
+    @run_error_boundary
     async def record_poll_error(self, inp: RecordPollErrorInput) -> None:
         """Fail-soft (I8): persist the workflow's sanitized poll error on
         `trigger_state` after the fetch retries are exhausted."""
@@ -1426,6 +1448,7 @@ class PipelineActivities:
         )
 
     @activity.defn
+    @run_error_boundary
     async def persist_error_output(self, inp: PersistErrorOutputInput) -> StepResult:
         """Materialize the §6.6 error item for continue/error_output routing:
         `continue` emits it on "main", `error_output` on the "error" port."""
@@ -1455,6 +1478,7 @@ class PipelineActivities:
         )
 
     @activity.defn
+    @run_error_boundary
     async def persist_crew_node_output(self, inp: PersistCrewNodeOutputInput) -> StepResult:
         """P4.10b: a crew-as-node child's final answer, persisted as the crew
         node's "main" output — one text Item, the same shape any node emits,
@@ -1494,6 +1518,7 @@ class PipelineActivities:
         )
 
     @activity.defn
+    @run_error_boundary
     async def stage_subflow_input(self, inp: StageSubflowInput) -> SubflowStage:
         """P9.2: validate + stage one Execute Sub-workflow step. Assembles the
         node's input items, enforces the child trigger's `input_schema`
@@ -1529,6 +1554,7 @@ class PipelineActivities:
         return SubflowStage()
 
     @activity.defn
+    @run_error_boundary
     async def persist_subflow_node_output(self, inp: PersistSubflowNodeOutputInput) -> StepResult:
         """P9.2: after a sub-workflow child completes, persist the child's
         result — the "main" items of the last node (in stored order) that
@@ -1584,6 +1610,7 @@ class PipelineActivities:
         return [Item.model_validate(raw) for raw in doc.get("main", [])]
 
     @activity.defn
+    @run_error_boundary
     async def stage_loop_iteration(self, inp: StageLoopIterationInput) -> LoopStage:
         """§WS2 Loop: assemble and stage one pass's input.
 
@@ -1636,6 +1663,7 @@ class PipelineActivities:
         return LoopStage()
 
     @activity.defn
+    @run_error_boundary
     async def collect_loop_iteration(self, inp: CollectLoopIterationInput) -> LoopCollected:
         """§WS2 Loop: persist one finished pass under its `{node}:{k}` pseudo
         id, by the same "last node in stored order with a main output" rule
@@ -1658,6 +1686,7 @@ class PipelineActivities:
         return LoopCollected(items_count=len(output), output_ref=ref)
 
     @activity.defn
+    @run_error_boundary
     async def evaluate_loop_condition(self, inp: EvaluateLoopConditionInput) -> bool:
         """§WS2 Loop, D-L4: does a `while` loop go round again?
 
@@ -1687,6 +1716,7 @@ class PipelineActivities:
             ) from error
 
     @activity.defn
+    @run_error_boundary
     async def finalize_loop_output(self, inp: FinalizeLoopOutputInput) -> StepResult:
         """§WS2 Loop: the passes are done — assemble the loop node's own output
         doc and record its single step.
@@ -1782,6 +1812,7 @@ class PipelineActivities:
         return "" if resolved is None else str(resolved)
 
     @activity.defn
+    @run_error_boundary
     async def park_for_approval(self, inp: ParkForApprovalInput) -> ApprovalPark:
         """§6.8 in a pipeline: hold the run open for a person.
 
@@ -1854,6 +1885,7 @@ class PipelineActivities:
         return ApprovalPark(title=title, message=message)
 
     @activity.defn
+    @run_error_boundary
     async def resume_from_approval(self, inp: ResumeFromApprovalInput) -> StepResult:
         """§6.8 in a pipeline: the decision landed — put the run back to
         `running` and persist the gate's output.
@@ -1908,6 +1940,7 @@ class PipelineActivities:
         )
 
     @activity.defn
+    @run_error_boundary
     async def create_error_run(self, inp: ErrorRunInput) -> TriggeredRun | None:
         """P9.2 error workflows: create the handler run for a failed
         top-level run and stage the error payload as its trigger items. The
@@ -1915,7 +1948,7 @@ class PipelineActivities:
         error-run cascade); None means no handler run starts. The payload doc
         write is idempotent (deterministic key, replayed run id)."""
         if self._ctx.runs is None:
-            raise ApplicationError("worker booted without a run store", non_retryable=True)
+            raise worker_misconfigured("a run store")
         start = await self._ctx.runs.create_error_run(
             inp.run.workspace_id,
             inp.error_flow_id,
@@ -1937,6 +1970,7 @@ class PipelineActivities:
         return start
 
     @activity.defn
+    @run_error_boundary
     async def emit_output(self, inp: EmitOutputInput) -> None:
         """Deliver to the run's destination (§6.5). No configured deliverer
         (editor test runs, CLI) is a no-op; webhook/API destinations land at
@@ -1947,6 +1981,7 @@ class PipelineActivities:
         await self._ctx.deliverer.deliver(inp.run.run_id, inp.idempotency_key, payload)
 
     @activity.defn
+    @run_error_boundary
     async def finalize_run(self, inp: FinalizeRunInput) -> RunOutput:
         """Terminal bookkeeping (§6.2): the worker writes the terminal
         status (single writer), emits the §17.4 terminal event, and starts
@@ -1961,16 +1996,27 @@ class PipelineActivities:
                 run_id=inp.run.run_id,
                 status=inp.status,
                 failed_node_id=inp.failed_node_id,
-                error=inp.error,
+                error=inp.message,
+                run_error=inp.error,
             )
         error: dict[str, str] | None = None
-        if inp.status == "failed" or (inp.status == "cancelled" and inp.error):
-            error = {"message": inp.error or "", "node_id": inp.failed_node_id or ""}
+        if inp.error is not None:
+            # T2.2: the whole classified record lands in `runs.error` jsonb —
+            # code, category, ref and coordinates, not just a sentence. The
+            # `node_id` key keeps the shape existing readers expect.
+            error = {
+                key: str(value)
+                for key, value in inp.error.model_dump(mode="json").items()
+                if value is not None
+            }
+            error["node_id"] = inp.failed_node_id or inp.error.node_id or ""
+        elif inp.status == "cancelled" and inp.cancel_reason:
+            error = {"message": inp.cancel_reason, "node_id": inp.failed_node_id or ""}
         if self._ctx.runs is not None:
             await self._ctx.runs.transition_run(
                 inp.run.workspace_id, inp.run.run_id, inp.status, error=error
             )
-        if inp.status == "cancelled" and inp.error == "budget_exceeded":
+        if inp.status == "cancelled" and inp.cancel_reason == "budget_exceeded":
             await self._audit_budget_kill(inp)
         if inp.status == "failed":
             await self._publish(
@@ -1978,8 +2024,16 @@ class PipelineActivities:
                     run_id=inp.run.run_id,
                     seq=0,
                     ts=datetime.now(UTC),
-                    error_code="NODE_ERROR",
-                    message=inp.error or "",
+                    # T3.1: the stream carries the same classified record the run
+                    # row got, so a client watching the SSE and a client polling
+                    # `GET /runs/{id}` converge on one truth rather than two
+                    # paraphrases of it.
+                    error_code=inp.error.code if inp.error else "platform.unexpected",
+                    message=inp.message or "",
+                    category=inp.error.category if inp.error else None,
+                    ref=inp.error.ref if inp.error else None,
+                    node_id=inp.failed_node_id or (inp.error.node_id if inp.error else None),
+                    attempt=inp.error.attempt if inp.error else 1,
                 ),
                 workspace_id=inp.run.workspace_id,
             )
@@ -2006,7 +2060,8 @@ class PipelineActivities:
             run_id=inp.run.run_id,
             status=inp.status,
             failed_node_id=inp.failed_node_id,
-            error=inp.error,
+            error=inp.message,
+            run_error=inp.error,
         )
 
     # -- input assembly (refs-not-payloads) ---------------------------------

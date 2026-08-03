@@ -19,6 +19,7 @@ from pydantic import Field, PrivateAttr
 from tamtree_ai.harness import CrewSegmentRunner, crew_config_from_flow
 from tamtree_ai.testing.fakes import FakeModel
 from tamtree_sdk import FlowDefinition, NodeManifest, PluginRegistry
+from tamtree_sdk.errors import ErrorCategory, TamtreeRunError
 from tamtree_sdk.events import RunEvent, TokenEvent
 from tamtree_sdk.extensions import MemoryRecord
 from tamtree_sdk.groups import GROUP_MEMORY_STORES, GROUP_NODES
@@ -1362,11 +1363,20 @@ async def test_agent_id_without_source_fails_loud() -> None:
         await crew_config_from_flow(crew_flow(agent_id="agent-1"), _registry())
 
 
-async def test_unknown_agent_id_fails() -> None:
-    with pytest.raises(ValueError, match="not found"):
+async def test_unknown_agent_id_fails_as_the_tenants_own_problem() -> None:
+    """T4.2: a lead pointing at an unpublished agent is `resource.*`, not a bare
+    `ValueError`. The boundary classified the latter `platform.unexpected` and
+    told the author their own dangling reference was our internal error."""
+    with pytest.raises(TamtreeRunError) as raised:
         await crew_config_from_flow(
             crew_flow(agent_id="ghost"), _registry(), agents=StaticAgents({}), workspace_id="ws-1"
         )
+    error = raised.value.error
+    assert error.code == "resource.agent_unresolvable"
+    assert error.category is ErrorCategory.RESOURCE
+    assert error.retryable is False
+    assert "ghost" in error.message
+    assert error.field == "agent_id"
 
 
 # -- CW-MC 1.2: catalog-authoritative member tools (`tool_ids`) ---------------
@@ -2478,14 +2488,16 @@ async def test_the_same_agent_in_two_members_resolves_once() -> None:
 
 async def test_member_agent_id_not_found_fails_loud() -> None:
     """Same style as the lead's path: the author asked for specific behavior,
-    so running without it silently would be worse than stopping."""
-    with pytest.raises(ValueError, match="not found"):
+    so running without it silently would be worse than stopping — and, since
+    T4.2, with the same `resource.agent_unresolvable` code."""
+    with pytest.raises(TamtreeRunError) as raised:
         await crew_config_from_flow(
             crew_flow(members=[{"name": "Billing", "agent_id": "ghost"}]),
             _registry(),
             agents=StaticAgents({}),
             workspace_id="ws-1",
         )
+    assert raised.value.error.code == "resource.agent_unresolvable"
 
 
 async def test_member_agent_id_without_a_source_fails_loud() -> None:

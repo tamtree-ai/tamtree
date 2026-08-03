@@ -15,6 +15,15 @@ from tamtree_sdk.declarative_node_spec import (
 )
 from tamtree_sdk.declarative_spec import DeclarativeExtensionSpec
 from tamtree_sdk.embeddings import EmbeddingProvider
+from tamtree_sdk.errors import (
+    CODE_CATEGORIES,
+    ErrorCategory,
+    ErrorRecord,
+    RunError,
+    TamtreeRunError,
+    category_of,
+    new_error_ref,
+)
 from tamtree_sdk.events import (
     ActEvent,
     AwaitingHumanEvent,
@@ -175,6 +184,7 @@ from tamtree_sdk.vectorstore import (
 __version__ = "0.1.0.dev0"
 
 __all__ = [
+    "CODE_CATEGORIES",
     "CONTRACTS_VERSION",
     "DEFAULT_DISTANCE_METRIC",
     "DISTANCE_METRICS",
@@ -223,6 +233,8 @@ __all__ = [
     "DetectorVerdict",
     "EmbeddingProvider",
     "EntitlementGate",
+    "ErrorCategory",
+    "ErrorRecord",
     "EvalJudge",
     "ExecutionContext",
     "ExtensionManifest",
@@ -293,6 +305,7 @@ __all__ = [
     "RetrievedChunk",
     "Retriever",
     "RunCompleteEvent",
+    "RunError",
     "RunEvent",
     "RunFailedEvent",
     "SafeHttpClient",
@@ -302,6 +315,7 @@ __all__ = [
     "SourceDocument",
     "StepCompleteEvent",
     "StepStartEvent",
+    "TamtreeRunError",
     "TelemetryExporter",
     "TemplateError",
     "TemplateManifest",
@@ -322,9 +336,11 @@ __all__ = [
     "VectorStoreAdapterBase",
     "WorkspaceContext",
     "WorkspaceResolver",
+    "category_of",
     "detector_tier",
     "extension_manifest_of",
     "looks_like_spdx",
+    "new_error_ref",
     "plugin_settings_prefix",
     "render_template",
     "rrf_fuse",

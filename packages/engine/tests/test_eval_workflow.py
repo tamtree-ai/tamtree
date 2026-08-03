@@ -35,6 +35,7 @@ from tamtree_engine.lifecycle import RunLifecycleStatus
 from tamtree_engine.temporal import create_worker
 from tamtree_engine.workflows import EvalRunWorkflow, OnlineEvalWorkflow
 from tamtree_sdk import FlowDefinition, NodeManifest, PluginRegistry
+from tamtree_sdk.errors import TamtreeRunError
 from tamtree_sdk.groups import GROUP_NODES
 from temporalio.client import Client, WorkflowFailureError
 from temporalio.contrib.pydantic import pydantic_data_converter
@@ -339,7 +340,12 @@ async def test_broken_case_fails_closed_without_failing_the_eval_run(client: Cli
     outcomes = {o.case_id: o for o in gateway.recorded[0]["outcomes"]}
     assert outcomes["case-1"].passed
     assert not outcomes["case-2"].passed
-    assert "evaluation exploded" in (outcomes["case-2"].detail or "")
+    # T1.3: an unclassified gateway crash is ours, so the detail a workspace
+    # reads is the sanitized sentence plus the ref that resolves to the full
+    # traceback — never the raw exception text.
+    detail = outcomes["case-2"].detail or ""
+    assert "evaluation exploded" not in detail
+    assert "ERR-" in detail
 
 
 async def test_plan_failure_marks_the_eval_run_failed(client: Client) -> None:
@@ -348,15 +354,24 @@ async def test_plan_failure_marks_the_eval_run_failed(client: Client) -> None:
     with pytest.raises(WorkflowFailureError):
         await _execute(client, _runtime(gateway, AnswerRunner()), "eval-3")
     assert len(gateway.recorded) == 1
+    # The eval run is still marked failed; the recorded reason is the
+    # classified, sanitized one (T1.3) with a ref for the operator lookup.
     assert gateway.recorded[0]["error"] is not None
-    assert "flow no longer exists" in gateway.recorded[0]["error"]
+    assert "flow no longer exists" not in gateway.recorded[0]["error"]
+    assert "ERR-" in gateway.recorded[0]["error"]
     assert gateway.recorded[0]["outcomes"] == []
 
 
 async def test_case_run_creation_is_idempotent_across_retries(client: Client) -> None:
     """A transient evaluate failure retries the whole case activity; the
     second attempt must reuse the original child run (same run id), not
-    start a second one."""
+    start a second one.
+
+    The outage is raised as a *classified* transient (T1.2): after the error
+    boundary, only `transient.*` is retried — an unclassified crash fails once
+    on purpose, because retrying an unknown deterministic bug is the failure
+    mode the boundary exists to end.
+    """
 
     class FlakyGateway(FakeEvalGateway):
         def __init__(self) -> None:
@@ -366,7 +381,7 @@ async def test_case_run_creation_is_idempotent_across_retries(client: Client) ->
         async def evaluate_case_run(self, *args: Any, **kwargs: Any) -> EvalCaseOutcome:
             self.attempts += 1
             if self.attempts == 1:
-                raise RuntimeError("transient evaluation outage")
+                raise TamtreeRunError.of("transient.database", "transient evaluation outage")
             return await super().evaluate_case_run(*args, **kwargs)
 
     gateway = FlakyGateway()

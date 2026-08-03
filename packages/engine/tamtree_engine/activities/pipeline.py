@@ -2015,8 +2015,16 @@ class PipelineActivities:
                     run_id=inp.run.run_id,
                     seq=0,
                     ts=datetime.now(UTC),
+                    # T3.1: the stream carries the same classified record the run
+                    # row got, so a client watching the SSE and a client polling
+                    # `GET /runs/{id}` converge on one truth rather than two
+                    # paraphrases of it.
                     error_code=inp.error.code if inp.error else "platform.unexpected",
                     message=inp.message or "",
+                    category=inp.error.category if inp.error else None,
+                    ref=inp.error.ref if inp.error else None,
+                    node_id=inp.failed_node_id or (inp.error.node_id if inp.error else None),
+                    attempt=inp.error.attempt if inp.error else 1,
                 ),
                 workspace_id=inp.run.workspace_id,
             )

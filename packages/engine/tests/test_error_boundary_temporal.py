@@ -173,7 +173,30 @@ class CollectingReporter:
         return 0
 
 
-def _runtime(runner: Any, reporter: CollectingReporter | None = None) -> RuntimeContext:
+class CollectingEvents:
+    """The §17.4 stream, collected in-process — what an SSE client would have
+    received, without standing up Redis to find out."""
+
+    def __init__(self) -> None:
+        self.published: list[Any] = []
+        self.closed: list[str] = []
+
+    async def publish(self, event: Any, *, workspace_id: str) -> str:
+        self.published.append(event)
+        return f"{len(self.published)}-0"
+
+    async def publish_token(self, event: Any) -> None:
+        return None
+
+    async def close_run(self, run_id: str) -> None:
+        self.closed.append(run_id)
+
+
+def _runtime(
+    runner: Any,
+    reporter: CollectingReporter | None = None,
+    events: CollectingEvents | None = None,
+) -> RuntimeContext:
     registry = PluginRegistry()
     root = AgentRootNode()
     registry.register(GROUP_NODES, root.manifest.name, root, plugin="test-plugin")
@@ -185,6 +208,7 @@ def _runtime(runner: Any, reporter: CollectingReporter | None = None) -> Runtime
         runs=SpyRunStore(),
         crew=runner,
         errors=reporter,
+        events=events,
     )
 
 
@@ -274,6 +298,25 @@ async def test_the_run_row_records_the_classified_error(client: Client) -> None:
     message = str(terminal[-1][2])
     assert "allow_autonomous" not in message
     assert "ERR-" in message
+
+
+async def test_the_stream_tells_the_workspace_whose_fault_it_was(client: Client) -> None:
+    """T3.1 acceptance: the incident's `run_failed` frame — taxonomy code,
+    blame, support handle, and a sentence with none of the SQL in it."""
+    events = CollectingEvents()
+    with pytest.raises(WorkflowFailureError):
+        await _execute(client, _runtime(DriftingRunner(), events=events), _run("run-drift-sse"))
+
+    failures = [event for event in events.published if event.event == "run_failed"]
+    assert len(failures) == 1
+    failed = failures[0]
+    assert failed.error_code == "platform.schema_drift"
+    assert failed.category == "platform"
+    assert failed.ref is not None and failed.ref.startswith("ERR-")
+    assert failed.ref in failed.message  # the tenant can quote it in a ticket
+    for leak in ("allow_autonomous", "SELECT", "Traceback", "asyncpg"):
+        assert leak not in failed.model_dump_json()
+    assert events.closed == ["run-drift-sse"]  # post-terminal TTL started
 
 
 async def test_the_operator_report_holds_what_the_tenant_never_sees(client: Client) -> None:

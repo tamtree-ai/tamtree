@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine import TQ_DEFAULT, EngineSettings, InMemoryObjectStore, RuntimeContext
 from tamtree_engine.temporal import create_worker
 from tamtree_sdk import PluginRegistry
+from tamtree_sdk.errors import RunError
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.events import RedisRunEventStream
@@ -924,6 +925,39 @@ async def test_runs_list_filters_by_status(
 
     both = (await api.get("/api/runs?status=failed,succeeded")).json()
     assert {item["id"] for item in both["items"]} == {ok["id"], bad["id"]}
+
+
+async def test_failed_run_poll_returns_the_classified_error(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """T3.1: a client that missed the SSE frame polls the run instead, and has
+    to reach the same conclusion. The whole classified record is on the run row
+    — code, blame and ref — so the UI reads fields rather than parsing prose."""
+    flow = await _create_flow(api)
+    run = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    await _wait_terminal(api, run["id"])
+    failure = RunError.sanitized("platform.schema_drift", node_id="lookup")
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE runs SET status = 'failed', error = CAST(:error AS jsonb) WHERE id = :id"),
+            {
+                "id": run["id"],
+                "error": json.dumps(
+                    {k: str(v) for k, v in failure.model_dump(mode="json").items() if v is not None}
+                ),
+            },
+        )
+
+    polled = (await api.get(f"/api/runs/{run['id']}")).json()
+    assert polled["status"] == "failed"
+    assert polled["error"]["code"] == "platform.schema_drift"
+    assert polled["error"]["category"] == "platform"
+    assert polled["error"]["ref"] == failure.ref
+    assert polled["error"]["node_id"] == "lookup"
+    # G4: the sanitized sentence is all a tenant-reachable surface may carry.
+    body = json.dumps(polled)
+    for leak in ("allow_autonomous", "Traceback", "SELECT "):
+        assert leak not in body
 
 
 async def test_runs_list_filters_by_a_date_window(

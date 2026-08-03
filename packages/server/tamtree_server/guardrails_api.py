@@ -625,7 +625,8 @@ async def upsert_guardrail(
                 (
                     await conn.execute(
                         text(
-                            "SELECT EXISTS (SELECT 1 FROM policies WHERE enforcement = 'mandatory')"
+                            "SELECT EXISTS (SELECT 1 FROM policies"
+                            " WHERE enforcement = 'mandatory' AND enabled)"
                         )
                     )
                 ).scalar_one()
@@ -1015,7 +1016,9 @@ async def _build_summary_data(
         overrides = {str(row.detector): row for row in (await conn.execute(text(_SELECT))).all()}
         policy_rows = (
             await conn.execute(
-                text("SELECT id, name, enforcement, updated_at FROM policies ORDER BY name")
+                text(
+                    "SELECT id, name, enforcement, enabled, updated_at FROM policies ORDER BY name"
+                )
             )
         ).all()
         # Not window-bound by `days` — "has the log moved at all" (D3's
@@ -1084,7 +1087,14 @@ async def _build_summary_data(
         )
 
     written_rules = [
-        {"name": str(row.name), "mandatory": row.enforcement == "mandatory"} for row in policy_rows
+        {
+            "name": str(row.name),
+            "mandatory": row.enforcement == "mandatory",
+            # Off (0073) — still a written rule the owner can see, but nothing
+            # is being checked against it, and the summary must say so.
+            "enabled": bool(row.enabled),
+        }
+        for row in policy_rows
     ]
 
     breakdown = {

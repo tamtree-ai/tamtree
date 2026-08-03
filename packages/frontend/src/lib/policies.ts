@@ -13,6 +13,9 @@ export interface Policy {
   name: string;
   content_md: string;
   enforcement: PolicyEnforcement;
+  /** Off keeps the document and its whole version history — it only takes the
+   * rule off the enforcement path: no prompt injection, no compliance check. */
+  enabled: boolean;
   version: number;
   created_at: string;
   updated_at: string;
@@ -28,6 +31,7 @@ export interface PolicyUpdate {
   name?: string;
   content_md?: string;
   enforcement?: PolicyEnforcement;
+  enabled?: boolean;
 }
 
 export const listPolicies = () => api<{ items: Policy[] }>('/api/policies');

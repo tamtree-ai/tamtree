@@ -8650,6 +8650,10 @@
             "title": "Created At",
             "type": "string"
           },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
           "enforcement": {
             "enum": [
               "advisory",
@@ -8681,6 +8685,7 @@
           "name",
           "content_md",
           "enforcement",
+          "enabled",
           "version",
           "created_at",
           "updated_at"
@@ -8790,6 +8795,17 @@
               }
             ],
             "title": "Content Md"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
           },
           "enforcement": {
             "anyOf": [

@@ -15,6 +15,7 @@ const policy = (overrides: Partial<Policy> = {}): Policy => ({
   name: 'Customer promises',
   content_md: 'Never invent discounts.',
   enforcement: 'advisory',
+  enabled: true,
   version: 4,
   created_at: '2026-07-07T10:00:00',
   updated_at: '2026-07-07T10:00:00',

@@ -51,6 +51,23 @@ def _db_upgrade() -> int:
 
     heads = packaged_heads(MIGRATIONS_DIR)
     if heads is not None and len(heads) > 1:
+        # Two files claiming the *same* revision id land here too: alembic only
+        # warns about that and reports the id once per file, so `heads` comes
+        # back like ("0085", "0085"). Different fault, different remedy — say
+        # which one it is rather than telling someone to re-point a
+        # down_revision that is already correct.
+        duplicated = sorted({head for head in heads if heads.count(head) > 1})
+        if duplicated:
+            print(
+                f"duplicate migration revision id(s): {', '.join(duplicated)}\n"
+                "Two migration files declare the same `revision`, so the chain is "
+                "ambiguous.\n"
+                "Fix: give YOUR branch's migration a fresh id — `make migration "
+                'm="slug"`\n'
+                "     mints a UTC-timestamp one — and rerun.",
+                file=sys.stderr,
+            )
+            return 1
         print(
             f"{len(heads)} migration heads: {', '.join(sorted(heads))}\n"
             "Two branches added migrations from the same parent revision.\n"

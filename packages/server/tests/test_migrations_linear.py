@@ -1,0 +1,191 @@
+"""The packaged migration history is one unbranched chain, and stays that way.
+
+Two branches that each add "the next" migration merge clean — the files have
+different names — and the damage only shows up later: a duplicate revision id
+makes the whole chain unloadable for everyone, and a second head makes
+`alembic upgrade head` error while the boot preflight deliberately
+warns-and-skips. Neither is caught by review, because neither diff looks wrong
+on its own.
+
+This module is the gate that catches it before the merge: CI already runs
+pytest for this package, so a forked history goes red on the PR that forked it.
+Nothing here needs a database.
+"""
+
+from pathlib import Path
+
+import pytest
+import tamtree_server
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+from tamtree_server import cli
+from tamtree_server.cli import main
+from tamtree_server.db.preflight import packaged_heads
+
+MIGRATIONS_DIR = Path(tamtree_server.__file__).parent / "migrations"
+
+_REVISION_TEMPLATE = """\
+revision = "{revision}"
+down_revision = {down_revision}
+branch_labels = None
+depends_on = None
+
+
+def upgrade() -> None: ...
+
+
+def downgrade() -> None: ...
+"""
+
+
+def _script_dir(path: Path) -> ScriptDirectory:
+    config = Config()
+    config.set_main_option("script_location", str(path))
+    return ScriptDirectory.from_config(config)
+
+
+def _write_revision(versions: Path, revision: str, down_revision: str | None) -> None:
+    """One minimal migration file. `ScriptDirectory` reads only `versions/`, so
+    a fixture tree needs no `env.py` or `script.py.mako` beside it."""
+    versions.mkdir(parents=True, exist_ok=True)
+    parent = "None" if down_revision is None else f'"{down_revision}"'
+    (versions / f"{revision}_x.py").write_text(
+        _REVISION_TEMPLATE.format(revision=revision, down_revision=parent)
+    )
+
+
+@pytest.fixture
+def two_heads(tmp_path: Path) -> Path:
+    """A history where two migrations hang off the same parent — what two
+    branches produce when each adds "the next" migration."""
+    versions = tmp_path / "versions"
+    _write_revision(versions, "20990101000000", None)
+    _write_revision(versions, "20990101000001", "20990101000000")
+    _write_revision(versions, "20990101000002", "20990101000000")
+    return tmp_path
+
+
+# -- the packaged chain -------------------------------------------------------
+
+
+def test_the_packaged_migrations_have_exactly_one_head() -> None:
+    heads = _script_dir(MIGRATIONS_DIR).get_heads()
+    assert len(heads) == 1, (
+        f"the migration history has forked into {len(heads)} heads ({', '.join(sorted(heads))}). "
+        "Re-point the newer branch's `down_revision` at the head already on main; "
+        "never resolve this with `alembic merge` — the schema preflight assumes one chain."
+    )
+
+
+def test_the_packaged_migrations_are_a_single_unbranched_chain() -> None:
+    """Walking head → root must visit every file exactly once.
+
+    Stronger than the head count: an orphaned migration, or a fork that happens
+    to rejoin, can leave one head while still not being the chain the preflight
+    and `upgrade head` assume.
+    """
+    scripts = _script_dir(MIGRATIONS_DIR)
+    on_disk = {path.stem for path in (MIGRATIONS_DIR / "versions").glob("*.py")}
+
+    walked: list[str] = []
+    revision: str | None = scripts.get_heads()[0]
+    while revision is not None:
+        script = scripts.get_revision(revision)
+        walked.append(script.revision)
+        parent = script.down_revision
+        # A non-str parent is a merge point (alembic hands back a sequence).
+        assert parent is None or isinstance(parent, str), (
+            f"{script.revision} has multiple parents — history must stay linear "
+            "(no `alembic merge`)"
+        )
+        revision = parent
+
+    assert len(walked) == len(set(walked)), "the walk revisited a revision"
+    assert len(walked) == len(on_disk), (
+        f"the chain from the head visits {len(walked)} revisions but {len(on_disk)} migration "
+        f"files exist — one is orphaned or on a fork: {sorted(on_disk - set(walked))}"
+    )
+
+
+# -- packaged_heads: the read that tells the two faults apart -----------------
+
+
+def test_packaged_heads_reads_the_real_chain() -> None:
+    assert packaged_heads(MIGRATIONS_DIR) == tuple(_script_dir(MIGRATIONS_DIR).get_heads())
+    assert len(packaged_heads(MIGRATIONS_DIR) or ()) == 1
+
+
+def test_packaged_heads_reports_every_head_of_a_forked_history(two_heads: Path) -> None:
+    heads = packaged_heads(two_heads)
+    assert heads is not None
+    assert sorted(heads) == ["20990101000001", "20990101000002"]
+
+
+def test_packaged_heads_is_none_when_the_scripts_cannot_be_read(tmp_path: Path) -> None:
+    """Unreadable is not "no heads" — the caller must not conclude anything."""
+    versions = tmp_path / "versions"
+    versions.mkdir()
+    (versions / "broken.py").write_text("this is not valid python(\n")
+
+    assert packaged_heads(tmp_path) is None
+    assert packaged_heads(Path("/nonexistent/migrations")) is None
+
+
+def test_duplicate_revision_ids_surface_as_a_repeated_head(tmp_path: Path) -> None:
+    """Alembic only *warns* about a duplicate id and hands back the same head
+    once per file. The CLI leans on that shape to name the right fault, so pin
+    it — if a future alembic raises instead, `packaged_heads` returns None and
+    the message below silently stops being reachable."""
+    versions = tmp_path / "versions"
+    _write_revision(versions, "0084", None)
+    _write_revision(versions, "0085", "0084")
+    (versions / "0085_again.py").write_text(
+        _REVISION_TEMPLATE.format(revision="0085", down_revision='"0084"')
+    )
+
+    assert packaged_heads(tmp_path) == ("0085", "0085")
+
+
+# -- the CLI gate -------------------------------------------------------------
+
+
+def test_db_upgrade_refuses_a_forked_history_without_touching_a_database(
+    two_heads: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """No TAMTREE_DATABASE_URL is set: the check must run before `Settings()`,
+    so the failure is the fork rather than a confusing config error."""
+    monkeypatch.delenv("TAMTREE_DATABASE_URL", raising=False)
+    monkeypatch.setattr(cli, "MIGRATIONS_DIR", two_heads)
+
+    assert main(["db", "upgrade"]) == 1
+
+    stderr = capsys.readouterr().err
+    assert "2 migration heads" in stderr
+    assert "20990101000001" in stderr
+    assert "20990101000002" in stderr
+    assert "down_revision" in stderr
+
+
+def test_db_upgrade_names_a_duplicate_id_as_such(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A duplicate id also yields >1 head, but re-pointing a `down_revision`
+    would not fix it — the advice has to differ."""
+    versions = tmp_path / "versions"
+    _write_revision(versions, "0084", None)
+    _write_revision(versions, "0085", "0084")
+    (versions / "0085_again.py").write_text(
+        _REVISION_TEMPLATE.format(revision="0085", down_revision='"0084"')
+    )
+    monkeypatch.delenv("TAMTREE_DATABASE_URL", raising=False)
+    monkeypatch.setattr(cli, "MIGRATIONS_DIR", tmp_path)
+
+    assert main(["db", "upgrade"]) == 1
+
+    stderr = capsys.readouterr().err
+    assert "duplicate migration revision id(s): 0085" in stderr
+    assert "make migration" in stderr

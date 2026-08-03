@@ -7,6 +7,7 @@ from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
 if TYPE_CHECKING:
+    from ..models.kb_out_prep import KbOutPrep
     from ..models.kb_out_retriever_filters import KbOutRetrieverFilters
 
 
@@ -17,6 +18,7 @@ T = TypeVar("T", bound="KbOut")
 class KbOut:
     """
     Attributes:
+        active_document_count (int):
         chunk_count (int):
         chunk_overlap_pct (int):
         chunk_strategy (str):
@@ -28,8 +30,14 @@ class KbOut:
         embed_dim (int):
         embed_model (str):
         embed_profile (str):
+        error_document_count (int):
+        graph_enabled (bool):
+        graph_entity_count (int):
+        graph_profile (str):
         id (str):
+        last_synced_at (Union[None, datetime.datetime]):
         name (str):
+        prep (KbOutPrep):
         rerank_profile (str):
         rerank_top_n (Union[None, int]):
         retriever_filters (KbOutRetrieverFilters):
@@ -38,10 +46,13 @@ class KbOut:
         retriever_mode (str):
         retriever_neighbor_radius (int):
         retriever_top_k (int):
+        sync_frequency (str):
         updated_at (datetime.datetime):
         vector_store (str):
+        vector_store_connection_id (Union[None, str]):
     """
 
+    active_document_count: int
     chunk_count: int
     chunk_overlap_pct: int
     chunk_strategy: str
@@ -53,8 +64,14 @@ class KbOut:
     embed_dim: int
     embed_model: str
     embed_profile: str
+    error_document_count: int
+    graph_enabled: bool
+    graph_entity_count: int
+    graph_profile: str
     id: str
+    last_synced_at: Union[None, datetime.datetime]
     name: str
+    prep: "KbOutPrep"
     rerank_profile: str
     rerank_top_n: Union[None, int]
     retriever_filters: "KbOutRetrieverFilters"
@@ -63,11 +80,15 @@ class KbOut:
     retriever_mode: str
     retriever_neighbor_radius: int
     retriever_top_k: int
+    sync_frequency: str
     updated_at: datetime.datetime
     vector_store: str
+    vector_store_connection_id: Union[None, str]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        active_document_count = self.active_document_count
+
         chunk_count = self.chunk_count
 
         chunk_overlap_pct = self.chunk_overlap_pct
@@ -90,9 +111,25 @@ class KbOut:
 
         embed_profile = self.embed_profile
 
+        error_document_count = self.error_document_count
+
+        graph_enabled = self.graph_enabled
+
+        graph_entity_count = self.graph_entity_count
+
+        graph_profile = self.graph_profile
+
         id = self.id
 
+        last_synced_at: Union[None, str]
+        if isinstance(self.last_synced_at, datetime.datetime):
+            last_synced_at = self.last_synced_at.isoformat()
+        else:
+            last_synced_at = self.last_synced_at
+
         name = self.name
+
+        prep = self.prep.to_dict()
 
         rerank_profile = self.rerank_profile
 
@@ -113,14 +150,20 @@ class KbOut:
 
         retriever_top_k = self.retriever_top_k
 
+        sync_frequency = self.sync_frequency
+
         updated_at = self.updated_at.isoformat()
 
         vector_store = self.vector_store
+
+        vector_store_connection_id: Union[None, str]
+        vector_store_connection_id = self.vector_store_connection_id
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
+                "active_document_count": active_document_count,
                 "chunk_count": chunk_count,
                 "chunk_overlap_pct": chunk_overlap_pct,
                 "chunk_strategy": chunk_strategy,
@@ -132,8 +175,14 @@ class KbOut:
                 "embed_dim": embed_dim,
                 "embed_model": embed_model,
                 "embed_profile": embed_profile,
+                "error_document_count": error_document_count,
+                "graph_enabled": graph_enabled,
+                "graph_entity_count": graph_entity_count,
+                "graph_profile": graph_profile,
                 "id": id,
+                "last_synced_at": last_synced_at,
                 "name": name,
+                "prep": prep,
                 "rerank_profile": rerank_profile,
                 "rerank_top_n": rerank_top_n,
                 "retriever_filters": retriever_filters,
@@ -142,8 +191,10 @@ class KbOut:
                 "retriever_mode": retriever_mode,
                 "retriever_neighbor_radius": retriever_neighbor_radius,
                 "retriever_top_k": retriever_top_k,
+                "sync_frequency": sync_frequency,
                 "updated_at": updated_at,
                 "vector_store": vector_store,
+                "vector_store_connection_id": vector_store_connection_id,
             }
         )
 
@@ -151,9 +202,12 @@ class KbOut:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.kb_out_prep import KbOutPrep
         from ..models.kb_out_retriever_filters import KbOutRetrieverFilters
 
         d = dict(src_dict)
+        active_document_count = d.pop("active_document_count")
+
         chunk_count = d.pop("chunk_count")
 
         chunk_overlap_pct = d.pop("chunk_overlap_pct")
@@ -176,9 +230,34 @@ class KbOut:
 
         embed_profile = d.pop("embed_profile")
 
+        error_document_count = d.pop("error_document_count")
+
+        graph_enabled = d.pop("graph_enabled")
+
+        graph_entity_count = d.pop("graph_entity_count")
+
+        graph_profile = d.pop("graph_profile")
+
         id = d.pop("id")
 
+        def _parse_last_synced_at(data: object) -> Union[None, datetime.datetime]:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                last_synced_at_type_0 = isoparse(data)
+
+                return last_synced_at_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union[None, datetime.datetime], data)
+
+        last_synced_at = _parse_last_synced_at(d.pop("last_synced_at"))
+
         name = d.pop("name")
+
+        prep = KbOutPrep.from_dict(d.pop("prep"))
 
         rerank_profile = d.pop("rerank_profile")
 
@@ -211,11 +290,21 @@ class KbOut:
 
         retriever_top_k = d.pop("retriever_top_k")
 
+        sync_frequency = d.pop("sync_frequency")
+
         updated_at = isoparse(d.pop("updated_at"))
 
         vector_store = d.pop("vector_store")
 
+        def _parse_vector_store_connection_id(data: object) -> Union[None, str]:
+            if data is None:
+                return data
+            return cast(Union[None, str], data)
+
+        vector_store_connection_id = _parse_vector_store_connection_id(d.pop("vector_store_connection_id"))
+
         kb_out = cls(
+            active_document_count=active_document_count,
             chunk_count=chunk_count,
             chunk_overlap_pct=chunk_overlap_pct,
             chunk_strategy=chunk_strategy,
@@ -227,8 +316,14 @@ class KbOut:
             embed_dim=embed_dim,
             embed_model=embed_model,
             embed_profile=embed_profile,
+            error_document_count=error_document_count,
+            graph_enabled=graph_enabled,
+            graph_entity_count=graph_entity_count,
+            graph_profile=graph_profile,
             id=id,
+            last_synced_at=last_synced_at,
             name=name,
+            prep=prep,
             rerank_profile=rerank_profile,
             rerank_top_n=rerank_top_n,
             retriever_filters=retriever_filters,
@@ -237,8 +332,10 @@ class KbOut:
             retriever_mode=retriever_mode,
             retriever_neighbor_radius=retriever_neighbor_radius,
             retriever_top_k=retriever_top_k,
+            sync_frequency=sync_frequency,
             updated_at=updated_at,
             vector_store=vector_store,
+            vector_store_connection_id=vector_store_connection_id,
         )
 
         kb_out.additional_properties = d

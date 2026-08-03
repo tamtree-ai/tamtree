@@ -8,6 +8,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.kb_update_retriever_filters_type_0 import KbUpdateRetrieverFiltersType0
+    from ..models.prep_in import PrepIn
 
 
 T = TypeVar("T", bound="KbUpdate")
@@ -23,7 +24,10 @@ class KbUpdate:
         description (Union[None, Unset, str]):
         distance_metric (Union[None, Unset, str]):
         embed_profile (Union[None, Unset, str]):
+        graph_enabled (Union[None, Unset, bool]):
+        graph_profile (Union[None, Unset, str]):
         name (Union[None, Unset, str]):
+        prep (Union['PrepIn', None, Unset]):
         rerank_profile (Union[None, Unset, str]):
         rerank_top_n (Union[None, Unset, int]):
         retriever_filters (Union['KbUpdateRetrieverFiltersType0', None, Unset]):
@@ -32,7 +36,9 @@ class KbUpdate:
         retriever_mode (Union[None, Unset, str]):
         retriever_neighbor_radius (Union[None, Unset, int]):
         retriever_top_k (Union[None, Unset, int]):
+        sync_frequency (Union[None, Unset, str]):
         vector_store (Union[None, Unset, str]):
+        vector_store_connection_id (Union[None, Unset, str]):
     """
 
     chunk_overlap_pct: Union[None, Unset, int] = UNSET
@@ -41,7 +47,10 @@ class KbUpdate:
     description: Union[None, Unset, str] = UNSET
     distance_metric: Union[None, Unset, str] = UNSET
     embed_profile: Union[None, Unset, str] = UNSET
+    graph_enabled: Union[None, Unset, bool] = UNSET
+    graph_profile: Union[None, Unset, str] = UNSET
     name: Union[None, Unset, str] = UNSET
+    prep: Union["PrepIn", None, Unset] = UNSET
     rerank_profile: Union[None, Unset, str] = UNSET
     rerank_top_n: Union[None, Unset, int] = UNSET
     retriever_filters: Union["KbUpdateRetrieverFiltersType0", None, Unset] = UNSET
@@ -50,11 +59,14 @@ class KbUpdate:
     retriever_mode: Union[None, Unset, str] = UNSET
     retriever_neighbor_radius: Union[None, Unset, int] = UNSET
     retriever_top_k: Union[None, Unset, int] = UNSET
+    sync_frequency: Union[None, Unset, str] = UNSET
     vector_store: Union[None, Unset, str] = UNSET
+    vector_store_connection_id: Union[None, Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.kb_update_retriever_filters_type_0 import KbUpdateRetrieverFiltersType0
+        from ..models.prep_in import PrepIn
 
         chunk_overlap_pct: Union[None, Unset, int]
         if isinstance(self.chunk_overlap_pct, Unset):
@@ -92,11 +104,31 @@ class KbUpdate:
         else:
             embed_profile = self.embed_profile
 
+        graph_enabled: Union[None, Unset, bool]
+        if isinstance(self.graph_enabled, Unset):
+            graph_enabled = UNSET
+        else:
+            graph_enabled = self.graph_enabled
+
+        graph_profile: Union[None, Unset, str]
+        if isinstance(self.graph_profile, Unset):
+            graph_profile = UNSET
+        else:
+            graph_profile = self.graph_profile
+
         name: Union[None, Unset, str]
         if isinstance(self.name, Unset):
             name = UNSET
         else:
             name = self.name
+
+        prep: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.prep, Unset):
+            prep = UNSET
+        elif isinstance(self.prep, PrepIn):
+            prep = self.prep.to_dict()
+        else:
+            prep = self.prep
 
         rerank_profile: Union[None, Unset, str]
         if isinstance(self.rerank_profile, Unset):
@@ -148,11 +180,23 @@ class KbUpdate:
         else:
             retriever_top_k = self.retriever_top_k
 
+        sync_frequency: Union[None, Unset, str]
+        if isinstance(self.sync_frequency, Unset):
+            sync_frequency = UNSET
+        else:
+            sync_frequency = self.sync_frequency
+
         vector_store: Union[None, Unset, str]
         if isinstance(self.vector_store, Unset):
             vector_store = UNSET
         else:
             vector_store = self.vector_store
+
+        vector_store_connection_id: Union[None, Unset, str]
+        if isinstance(self.vector_store_connection_id, Unset):
+            vector_store_connection_id = UNSET
+        else:
+            vector_store_connection_id = self.vector_store_connection_id
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -169,8 +213,14 @@ class KbUpdate:
             field_dict["distance_metric"] = distance_metric
         if embed_profile is not UNSET:
             field_dict["embed_profile"] = embed_profile
+        if graph_enabled is not UNSET:
+            field_dict["graph_enabled"] = graph_enabled
+        if graph_profile is not UNSET:
+            field_dict["graph_profile"] = graph_profile
         if name is not UNSET:
             field_dict["name"] = name
+        if prep is not UNSET:
+            field_dict["prep"] = prep
         if rerank_profile is not UNSET:
             field_dict["rerank_profile"] = rerank_profile
         if rerank_top_n is not UNSET:
@@ -187,14 +237,19 @@ class KbUpdate:
             field_dict["retriever_neighbor_radius"] = retriever_neighbor_radius
         if retriever_top_k is not UNSET:
             field_dict["retriever_top_k"] = retriever_top_k
+        if sync_frequency is not UNSET:
+            field_dict["sync_frequency"] = sync_frequency
         if vector_store is not UNSET:
             field_dict["vector_store"] = vector_store
+        if vector_store_connection_id is not UNSET:
+            field_dict["vector_store_connection_id"] = vector_store_connection_id
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.kb_update_retriever_filters_type_0 import KbUpdateRetrieverFiltersType0
+        from ..models.prep_in import PrepIn
 
         d = dict(src_dict)
 
@@ -252,6 +307,24 @@ class KbUpdate:
 
         embed_profile = _parse_embed_profile(d.pop("embed_profile", UNSET))
 
+        def _parse_graph_enabled(data: object) -> Union[None, Unset, bool]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, bool], data)
+
+        graph_enabled = _parse_graph_enabled(d.pop("graph_enabled", UNSET))
+
+        def _parse_graph_profile(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        graph_profile = _parse_graph_profile(d.pop("graph_profile", UNSET))
+
         def _parse_name(data: object) -> Union[None, Unset, str]:
             if data is None:
                 return data
@@ -260,6 +333,23 @@ class KbUpdate:
             return cast(Union[None, Unset, str], data)
 
         name = _parse_name(d.pop("name", UNSET))
+
+        def _parse_prep(data: object) -> Union["PrepIn", None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                prep_type_0 = PrepIn.from_dict(data)
+
+                return prep_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["PrepIn", None, Unset], data)
+
+        prep = _parse_prep(d.pop("prep", UNSET))
 
         def _parse_rerank_profile(data: object) -> Union[None, Unset, str]:
             if data is None:
@@ -341,6 +431,15 @@ class KbUpdate:
 
         retriever_top_k = _parse_retriever_top_k(d.pop("retriever_top_k", UNSET))
 
+        def _parse_sync_frequency(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        sync_frequency = _parse_sync_frequency(d.pop("sync_frequency", UNSET))
+
         def _parse_vector_store(data: object) -> Union[None, Unset, str]:
             if data is None:
                 return data
@@ -350,6 +449,15 @@ class KbUpdate:
 
         vector_store = _parse_vector_store(d.pop("vector_store", UNSET))
 
+        def _parse_vector_store_connection_id(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        vector_store_connection_id = _parse_vector_store_connection_id(d.pop("vector_store_connection_id", UNSET))
+
         kb_update = cls(
             chunk_overlap_pct=chunk_overlap_pct,
             chunk_strategy=chunk_strategy,
@@ -357,7 +465,10 @@ class KbUpdate:
             description=description,
             distance_metric=distance_metric,
             embed_profile=embed_profile,
+            graph_enabled=graph_enabled,
+            graph_profile=graph_profile,
             name=name,
+            prep=prep,
             rerank_profile=rerank_profile,
             rerank_top_n=rerank_top_n,
             retriever_filters=retriever_filters,
@@ -366,7 +477,9 @@ class KbUpdate:
             retriever_mode=retriever_mode,
             retriever_neighbor_radius=retriever_neighbor_radius,
             retriever_top_k=retriever_top_k,
+            sync_frequency=sync_frequency,
             vector_store=vector_store,
+            vector_store_connection_id=vector_store_connection_id,
         )
 
         kb_update.additional_properties = d

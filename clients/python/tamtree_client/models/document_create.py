@@ -4,10 +4,10 @@ from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
-from ..models.document_create_source_kind import DocumentCreateSourceKind
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.document_create_config import DocumentCreateConfig
     from ..models.field_map_in import FieldMapIn
 
 
@@ -18,38 +18,68 @@ T = TypeVar("T", bound="DocumentCreate")
 class DocumentCreate:
     """
     Attributes:
-        source_kind (DocumentCreateSourceKind):
+        source_kind (str):
+        config (Union[Unset, DocumentCreateConfig]):
         content_base64 (Union[None, Unset, str]):
+        content_selector (Union[Unset, str]):  Default: ''.
+        credential_id (Union[Unset, str]):  Default: ''.
+        exclude_selectors (Union[Unset, list[str]]):
         field_map (Union['FieldMapIn', None, Unset]):
         filename (Union[Unset, str]):  Default: ''.
+        glob (Union[Unset, str]):  Default: ''.
+        max_pages (Union[None, Unset, int]):
+        mime_allowlist (Union[Unset, list[str]]):
         mime_type (Union[Unset, str]):  Default: 'text/plain'.
+        path (Union[Unset, str]):  Default: ''.
         tags (Union[Unset, list[str]]):
         text (Union[None, Unset, str]):
         title (Union[Unset, str]):  Default: ''.
         url (Union[None, Unset, str]):
+        use_sitemap (Union[Unset, bool]):  Default: True.
     """
 
-    source_kind: DocumentCreateSourceKind
+    source_kind: str
+    config: Union[Unset, "DocumentCreateConfig"] = UNSET
     content_base64: Union[None, Unset, str] = UNSET
+    content_selector: Union[Unset, str] = ""
+    credential_id: Union[Unset, str] = ""
+    exclude_selectors: Union[Unset, list[str]] = UNSET
     field_map: Union["FieldMapIn", None, Unset] = UNSET
     filename: Union[Unset, str] = ""
+    glob: Union[Unset, str] = ""
+    max_pages: Union[None, Unset, int] = UNSET
+    mime_allowlist: Union[Unset, list[str]] = UNSET
     mime_type: Union[Unset, str] = "text/plain"
+    path: Union[Unset, str] = ""
     tags: Union[Unset, list[str]] = UNSET
     text: Union[None, Unset, str] = UNSET
     title: Union[Unset, str] = ""
     url: Union[None, Unset, str] = UNSET
+    use_sitemap: Union[Unset, bool] = True
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.field_map_in import FieldMapIn
 
-        source_kind = self.source_kind.value
+        source_kind = self.source_kind
+
+        config: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.config, Unset):
+            config = self.config.to_dict()
 
         content_base64: Union[None, Unset, str]
         if isinstance(self.content_base64, Unset):
             content_base64 = UNSET
         else:
             content_base64 = self.content_base64
+
+        content_selector = self.content_selector
+
+        credential_id = self.credential_id
+
+        exclude_selectors: Union[Unset, list[str]] = UNSET
+        if not isinstance(self.exclude_selectors, Unset):
+            exclude_selectors = self.exclude_selectors
 
         field_map: Union[None, Unset, dict[str, Any]]
         if isinstance(self.field_map, Unset):
@@ -61,7 +91,21 @@ class DocumentCreate:
 
         filename = self.filename
 
+        glob = self.glob
+
+        max_pages: Union[None, Unset, int]
+        if isinstance(self.max_pages, Unset):
+            max_pages = UNSET
+        else:
+            max_pages = self.max_pages
+
+        mime_allowlist: Union[Unset, list[str]] = UNSET
+        if not isinstance(self.mime_allowlist, Unset):
+            mime_allowlist = self.mime_allowlist
+
         mime_type = self.mime_type
+
+        path = self.path
 
         tags: Union[Unset, list[str]] = UNSET
         if not isinstance(self.tags, Unset):
@@ -81,6 +125,8 @@ class DocumentCreate:
         else:
             url = self.url
 
+        use_sitemap = self.use_sitemap
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -88,14 +134,30 @@ class DocumentCreate:
                 "source_kind": source_kind,
             }
         )
+        if config is not UNSET:
+            field_dict["config"] = config
         if content_base64 is not UNSET:
             field_dict["content_base64"] = content_base64
+        if content_selector is not UNSET:
+            field_dict["content_selector"] = content_selector
+        if credential_id is not UNSET:
+            field_dict["credential_id"] = credential_id
+        if exclude_selectors is not UNSET:
+            field_dict["exclude_selectors"] = exclude_selectors
         if field_map is not UNSET:
             field_dict["field_map"] = field_map
         if filename is not UNSET:
             field_dict["filename"] = filename
+        if glob is not UNSET:
+            field_dict["glob"] = glob
+        if max_pages is not UNSET:
+            field_dict["max_pages"] = max_pages
+        if mime_allowlist is not UNSET:
+            field_dict["mime_allowlist"] = mime_allowlist
         if mime_type is not UNSET:
             field_dict["mime_type"] = mime_type
+        if path is not UNSET:
+            field_dict["path"] = path
         if tags is not UNSET:
             field_dict["tags"] = tags
         if text is not UNSET:
@@ -104,15 +166,25 @@ class DocumentCreate:
             field_dict["title"] = title
         if url is not UNSET:
             field_dict["url"] = url
+        if use_sitemap is not UNSET:
+            field_dict["use_sitemap"] = use_sitemap
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.document_create_config import DocumentCreateConfig
         from ..models.field_map_in import FieldMapIn
 
         d = dict(src_dict)
-        source_kind = DocumentCreateSourceKind(d.pop("source_kind"))
+        source_kind = d.pop("source_kind")
+
+        _config = d.pop("config", UNSET)
+        config: Union[Unset, DocumentCreateConfig]
+        if isinstance(_config, Unset):
+            config = UNSET
+        else:
+            config = DocumentCreateConfig.from_dict(_config)
 
         def _parse_content_base64(data: object) -> Union[None, Unset, str]:
             if data is None:
@@ -122,6 +194,12 @@ class DocumentCreate:
             return cast(Union[None, Unset, str], data)
 
         content_base64 = _parse_content_base64(d.pop("content_base64", UNSET))
+
+        content_selector = d.pop("content_selector", UNSET)
+
+        credential_id = d.pop("credential_id", UNSET)
+
+        exclude_selectors = cast(list[str], d.pop("exclude_selectors", UNSET))
 
         def _parse_field_map(data: object) -> Union["FieldMapIn", None, Unset]:
             if data is None:
@@ -142,7 +220,22 @@ class DocumentCreate:
 
         filename = d.pop("filename", UNSET)
 
+        glob = d.pop("glob", UNSET)
+
+        def _parse_max_pages(data: object) -> Union[None, Unset, int]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, int], data)
+
+        max_pages = _parse_max_pages(d.pop("max_pages", UNSET))
+
+        mime_allowlist = cast(list[str], d.pop("mime_allowlist", UNSET))
+
         mime_type = d.pop("mime_type", UNSET)
+
+        path = d.pop("path", UNSET)
 
         tags = cast(list[str], d.pop("tags", UNSET))
 
@@ -166,16 +259,27 @@ class DocumentCreate:
 
         url = _parse_url(d.pop("url", UNSET))
 
+        use_sitemap = d.pop("use_sitemap", UNSET)
+
         document_create = cls(
             source_kind=source_kind,
+            config=config,
             content_base64=content_base64,
+            content_selector=content_selector,
+            credential_id=credential_id,
+            exclude_selectors=exclude_selectors,
             field_map=field_map,
             filename=filename,
+            glob=glob,
+            max_pages=max_pages,
+            mime_allowlist=mime_allowlist,
             mime_type=mime_type,
+            path=path,
             tags=tags,
             text=text,
             title=title,
             url=url,
+            use_sitemap=use_sitemap,
         )
 
         document_create.additional_properties = d

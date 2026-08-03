@@ -57,6 +57,13 @@ from .composer_chat_turn_role import ComposerChatTurnRole
 from .composer_message_in import ComposerMessageIn
 from .composer_turn_accepted import ComposerTurnAccepted
 from .connection import Connection
+from .connection_create import ConnectionCreate
+from .connection_create_params import ConnectionCreateParams
+from .connection_out import ConnectionOut
+from .connection_out_params import ConnectionOutParams
+from .connection_page import ConnectionPage
+from .connection_update import ConnectionUpdate
+from .connection_update_params_type_0 import ConnectionUpdateParamsType0
 from .connector_body import ConnectorBody
 from .connector_body_options import ConnectorBodyOptions
 from .connector_health_out import ConnectorHealthOut
@@ -79,7 +86,7 @@ from .credential_update import CredentialUpdate
 from .credential_update_data_type_0 import CredentialUpdateDataType0
 from .daily_point import DailyPoint
 from .document_create import DocumentCreate
-from .document_create_source_kind import DocumentCreateSourceKind
+from .document_create_config import DocumentCreateConfig
 from .document_out import DocumentOut
 from .document_page import DocumentPage
 from .document_patch import DocumentPatch
@@ -143,6 +150,10 @@ from .grant_addition_out import GrantAdditionOut
 from .grant_credential_out import GrantCredentialOut
 from .grant_endpoint_out import GrantEndpointOut
 from .grants_out import GrantsOut
+from .graph_entity_chunk_out import GraphEntityChunkOut
+from .graph_entity_detail_out import GraphEntityDetailOut
+from .graph_entity_out import GraphEntityOut
+from .graph_relation_out import GraphRelationOut
 from .guardrail_bucket_out import GuardrailBucketOut
 from .guardrail_drift_alert_out import GuardrailDriftAlertOut
 from .guardrail_drift_alerts import GuardrailDriftAlerts
@@ -184,6 +195,8 @@ from .import_response_knowledge_bases import ImportResponseKnowledgeBases
 from .import_response_personas import ImportResponsePersonas
 from .import_response_policies import ImportResponsePolicies
 from .import_response_skills import ImportResponseSkills
+from .indexing_run_out import IndexingRunOut
+from .indexing_runs_out import IndexingRunsOut
 from .insights_summary import InsightsSummary
 from .inspect_request import InspectRequest
 from .inspect_response import InspectResponse
@@ -202,7 +215,9 @@ from .item_json import ItemJson
 from .judge_profile_out import JudgeProfileOut
 from .kb_create import KbCreate
 from .kb_create_retriever_filters import KbCreateRetrieverFilters
+from .kb_graph_out import KbGraphOut
 from .kb_out import KbOut
+from .kb_out_prep import KbOutPrep
 from .kb_out_retriever_filters import KbOutRetrieverFilters
 from .kb_page import KbPage
 from .kb_search_request import KbSearchRequest
@@ -315,6 +330,7 @@ from .policy_update import PolicyUpdate
 from .policy_update_enforcement_type_0 import PolicyUpdateEnforcementType0
 from .policy_version_out import PolicyVersionOut
 from .policy_version_page import PolicyVersionPage
+from .prep_in import PrepIn
 from .preset_out import PresetOut
 from .preset_out_options_item import PresetOutOptionsItem
 from .privacy_erase_request import PrivacyEraseRequest
@@ -501,6 +517,13 @@ __all__ = (
     "ComposerMessageIn",
     "ComposerTurnAccepted",
     "Connection",
+    "ConnectionCreate",
+    "ConnectionCreateParams",
+    "ConnectionOut",
+    "ConnectionOutParams",
+    "ConnectionPage",
+    "ConnectionUpdate",
+    "ConnectionUpdateParamsType0",
     "ConnectorBody",
     "ConnectorBodyOptions",
     "ConnectorHealthOut",
@@ -523,7 +546,7 @@ __all__ = (
     "CredentialUpdateDataType0",
     "DailyPoint",
     "DocumentCreate",
-    "DocumentCreateSourceKind",
+    "DocumentCreateConfig",
     "DocumentOut",
     "DocumentPage",
     "DocumentPatch",
@@ -587,6 +610,10 @@ __all__ = (
     "GrantCredentialOut",
     "GrantEndpointOut",
     "GrantsOut",
+    "GraphEntityChunkOut",
+    "GraphEntityDetailOut",
+    "GraphEntityOut",
+    "GraphRelationOut",
     "GuardrailBucketOut",
     "GuardrailDriftAlertOut",
     "GuardrailDriftAlerts",
@@ -628,6 +655,8 @@ __all__ = (
     "ImportResponsePersonas",
     "ImportResponsePolicies",
     "ImportResponseSkills",
+    "IndexingRunOut",
+    "IndexingRunsOut",
     "InsightsSummary",
     "InspectRequest",
     "InspectResponse",
@@ -646,7 +675,9 @@ __all__ = (
     "JudgeProfileOut",
     "KbCreate",
     "KbCreateRetrieverFilters",
+    "KbGraphOut",
     "KbOut",
+    "KbOutPrep",
     "KbOutRetrieverFilters",
     "KbPage",
     "KbSearchRequest",
@@ -759,6 +790,7 @@ __all__ = (
     "PolicyUpdateEnforcementType0",
     "PolicyVersionOut",
     "PolicyVersionPage",
+    "PrepIn",
     "PresetOut",
     "PresetOutOptionsItem",
     "PrivacyEraseRequest",

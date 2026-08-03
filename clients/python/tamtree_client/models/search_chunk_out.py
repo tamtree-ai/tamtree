@@ -27,6 +27,8 @@ class SearchChunkOut:
         score (float):
         text (str):
         is_context (Union[Unset, bool]):  Default: False.
+        via (Union[Unset, str]):  Default: ''.
+        via_entity (Union[Unset, str]):  Default: ''.
     """
 
     dense_rank: Union[None, int]
@@ -39,6 +41,8 @@ class SearchChunkOut:
     score: float
     text: str
     is_context: Union[Unset, bool] = False
+    via: Union[Unset, str] = ""
+    via_entity: Union[Unset, str] = ""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -64,6 +68,10 @@ class SearchChunkOut:
 
         is_context = self.is_context
 
+        via = self.via
+
+        via_entity = self.via_entity
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -81,6 +89,10 @@ class SearchChunkOut:
         )
         if is_context is not UNSET:
             field_dict["is_context"] = is_context
+        if via is not UNSET:
+            field_dict["via"] = via
+        if via_entity is not UNSET:
+            field_dict["via_entity"] = via_entity
 
         return field_dict
 
@@ -120,6 +132,10 @@ class SearchChunkOut:
 
         is_context = d.pop("is_context", UNSET)
 
+        via = d.pop("via", UNSET)
+
+        via_entity = d.pop("via_entity", UNSET)
+
         search_chunk_out = cls(
             dense_rank=dense_rank,
             document_id=document_id,
@@ -131,6 +147,8 @@ class SearchChunkOut:
             score=score,
             text=text,
             is_context=is_context,
+            via=via,
+            via_entity=via_entity,
         )
 
         search_chunk_out.additional_properties = d

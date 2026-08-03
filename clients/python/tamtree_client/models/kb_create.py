@@ -8,6 +8,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.kb_create_retriever_filters import KbCreateRetrieverFilters
+    from ..models.prep_in import PrepIn
 
 
 T = TypeVar("T", bound="KbCreate")
@@ -24,6 +25,9 @@ class KbCreate:
         description (Union[Unset, str]):  Default: ''.
         distance_metric (Union[Unset, str]):  Default: 'cosine'.
         embed_profile (Union[Unset, str]):  Default: ''.
+        graph_enabled (Union[Unset, bool]):  Default: False.
+        graph_profile (Union[Unset, str]):  Default: ''.
+        prep (Union['PrepIn', None, Unset]):
         rerank_profile (Union[Unset, str]):  Default: ''.
         rerank_top_n (Union[None, Unset, int]):
         retriever_filters (Union[Unset, KbCreateRetrieverFilters]):
@@ -32,7 +36,9 @@ class KbCreate:
         retriever_mode (Union[Unset, str]):  Default: 'hybrid'.
         retriever_neighbor_radius (Union[Unset, int]):  Default: 0.
         retriever_top_k (Union[Unset, int]):  Default: 5.
+        sync_frequency (Union[Unset, str]):  Default: 'manual'.
         vector_store (Union[Unset, str]):  Default: 'pgvector'.
+        vector_store_connection_id (Union[None, Unset, str]):
     """
 
     name: str
@@ -42,6 +48,9 @@ class KbCreate:
     description: Union[Unset, str] = ""
     distance_metric: Union[Unset, str] = "cosine"
     embed_profile: Union[Unset, str] = ""
+    graph_enabled: Union[Unset, bool] = False
+    graph_profile: Union[Unset, str] = ""
+    prep: Union["PrepIn", None, Unset] = UNSET
     rerank_profile: Union[Unset, str] = ""
     rerank_top_n: Union[None, Unset, int] = UNSET
     retriever_filters: Union[Unset, "KbCreateRetrieverFilters"] = UNSET
@@ -50,10 +59,14 @@ class KbCreate:
     retriever_mode: Union[Unset, str] = "hybrid"
     retriever_neighbor_radius: Union[Unset, int] = 0
     retriever_top_k: Union[Unset, int] = 5
+    sync_frequency: Union[Unset, str] = "manual"
     vector_store: Union[Unset, str] = "pgvector"
+    vector_store_connection_id: Union[None, Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.prep_in import PrepIn
+
         name = self.name
 
         chunk_overlap_pct = self.chunk_overlap_pct
@@ -67,6 +80,18 @@ class KbCreate:
         distance_metric = self.distance_metric
 
         embed_profile = self.embed_profile
+
+        graph_enabled = self.graph_enabled
+
+        graph_profile = self.graph_profile
+
+        prep: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.prep, Unset):
+            prep = UNSET
+        elif isinstance(self.prep, PrepIn):
+            prep = self.prep.to_dict()
+        else:
+            prep = self.prep
 
         rerank_profile = self.rerank_profile
 
@@ -98,7 +123,15 @@ class KbCreate:
 
         retriever_top_k = self.retriever_top_k
 
+        sync_frequency = self.sync_frequency
+
         vector_store = self.vector_store
+
+        vector_store_connection_id: Union[None, Unset, str]
+        if isinstance(self.vector_store_connection_id, Unset):
+            vector_store_connection_id = UNSET
+        else:
+            vector_store_connection_id = self.vector_store_connection_id
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -119,6 +152,12 @@ class KbCreate:
             field_dict["distance_metric"] = distance_metric
         if embed_profile is not UNSET:
             field_dict["embed_profile"] = embed_profile
+        if graph_enabled is not UNSET:
+            field_dict["graph_enabled"] = graph_enabled
+        if graph_profile is not UNSET:
+            field_dict["graph_profile"] = graph_profile
+        if prep is not UNSET:
+            field_dict["prep"] = prep
         if rerank_profile is not UNSET:
             field_dict["rerank_profile"] = rerank_profile
         if rerank_top_n is not UNSET:
@@ -135,14 +174,19 @@ class KbCreate:
             field_dict["retriever_neighbor_radius"] = retriever_neighbor_radius
         if retriever_top_k is not UNSET:
             field_dict["retriever_top_k"] = retriever_top_k
+        if sync_frequency is not UNSET:
+            field_dict["sync_frequency"] = sync_frequency
         if vector_store is not UNSET:
             field_dict["vector_store"] = vector_store
+        if vector_store_connection_id is not UNSET:
+            field_dict["vector_store_connection_id"] = vector_store_connection_id
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.kb_create_retriever_filters import KbCreateRetrieverFilters
+        from ..models.prep_in import PrepIn
 
         d = dict(src_dict)
         name = d.pop("name")
@@ -158,6 +202,27 @@ class KbCreate:
         distance_metric = d.pop("distance_metric", UNSET)
 
         embed_profile = d.pop("embed_profile", UNSET)
+
+        graph_enabled = d.pop("graph_enabled", UNSET)
+
+        graph_profile = d.pop("graph_profile", UNSET)
+
+        def _parse_prep(data: object) -> Union["PrepIn", None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                prep_type_0 = PrepIn.from_dict(data)
+
+                return prep_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["PrepIn", None, Unset], data)
+
+        prep = _parse_prep(d.pop("prep", UNSET))
 
         rerank_profile = d.pop("rerank_profile", UNSET)
 
@@ -201,7 +266,18 @@ class KbCreate:
 
         retriever_top_k = d.pop("retriever_top_k", UNSET)
 
+        sync_frequency = d.pop("sync_frequency", UNSET)
+
         vector_store = d.pop("vector_store", UNSET)
+
+        def _parse_vector_store_connection_id(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        vector_store_connection_id = _parse_vector_store_connection_id(d.pop("vector_store_connection_id", UNSET))
 
         kb_create = cls(
             name=name,
@@ -211,6 +287,9 @@ class KbCreate:
             description=description,
             distance_metric=distance_metric,
             embed_profile=embed_profile,
+            graph_enabled=graph_enabled,
+            graph_profile=graph_profile,
+            prep=prep,
             rerank_profile=rerank_profile,
             rerank_top_n=rerank_top_n,
             retriever_filters=retriever_filters,
@@ -219,7 +298,9 @@ class KbCreate:
             retriever_mode=retriever_mode,
             retriever_neighbor_radius=retriever_neighbor_radius,
             retriever_top_k=retriever_top_k,
+            sync_frequency=sync_frequency,
             vector_store=vector_store,
+            vector_store_connection_id=vector_store_connection_id,
         )
 
         kb_create.additional_properties = d

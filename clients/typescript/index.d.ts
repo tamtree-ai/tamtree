@@ -1373,6 +1373,60 @@ export interface components {
              */
             to_port: string;
         };
+        /** ConnectionCreate */
+        ConnectionCreate: {
+            /** Credential Id */
+            credential_id?: string | null;
+            /** Name */
+            name: string;
+            /** Params */
+            params?: {
+                [key: string]: unknown;
+            };
+            /** Provider */
+            provider: string;
+        };
+        /** ConnectionOut */
+        ConnectionOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Credential Id */
+            credential_id: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Params */
+            params: {
+                [key: string]: unknown;
+            };
+            /** Provider */
+            provider: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** ConnectionPage */
+        ConnectionPage: {
+            /** Items */
+            items: components["schemas"]["ConnectionOut"][];
+        };
+        /** ConnectionUpdate */
+        ConnectionUpdate: {
+            /** Credential Id */
+            credential_id?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Params */
+            params?: {
+                [key: string]: unknown;
+            } | null;
+        };
         /** ConnectorBody */
         ConnectorBody: {
             /** Credential Id */
@@ -1634,8 +1688,24 @@ export interface components {
         };
         /** DocumentCreate */
         DocumentCreate: {
+            /** Config */
+            config?: {
+                [key: string]: unknown;
+            };
             /** Content Base64 */
             content_base64?: string | null;
+            /**
+             * Content Selector
+             * @default
+             */
+            content_selector: string;
+            /**
+             * Credential Id
+             * @default
+             */
+            credential_id: string;
+            /** Exclude Selectors */
+            exclude_selectors?: string[];
             field_map?: components["schemas"]["FieldMapIn"] | null;
             /**
              * Filename
@@ -1643,15 +1713,26 @@ export interface components {
              */
             filename: string;
             /**
+             * Glob
+             * @default
+             */
+            glob: string;
+            /** Max Pages */
+            max_pages?: number | null;
+            /** Mime Allowlist */
+            mime_allowlist?: string[];
+            /**
              * Mime Type
              * @default text/plain
              */
             mime_type: string;
             /**
-             * Source Kind
-             * @enum {string}
+             * Path
+             * @default
              */
-            source_kind: "upload" | "url";
+            path: string;
+            /** Source Kind */
+            source_kind: string;
             /** Tags */
             tags?: string[];
             /** Text */
@@ -1663,6 +1744,11 @@ export interface components {
             title: string;
             /** Url */
             url?: string | null;
+            /**
+             * Use Sitemap
+             * @default true
+             */
+            use_sitemap: boolean;
         };
         /** DocumentOut */
         DocumentOut: {
@@ -1677,10 +1763,16 @@ export interface components {
             error: string;
             /** Id */
             id: string;
+            /** Ingest Stage */
+            ingest_stage: string;
             /** Kb Id */
             kb_id: string;
             /** Mime Type */
             mime_type: string;
+            /** Parent Document Id */
+            parent_document_id: string | null;
+            /** Run Id */
+            run_id: string | null;
             /** Source Kind */
             source_kind: string;
             /** Source Version */
@@ -1698,6 +1790,8 @@ export interface components {
             updated_at: string;
             /** Uri */
             uri: string;
+            /** Warning */
+            warning: string;
         };
         /** DocumentPage */
         DocumentPage: {
@@ -2410,6 +2504,50 @@ export interface components {
             settings?: string[];
         };
         /**
+         * GraphEntityChunkOut
+         * @description One chunk that mentions an entity, for the side panel.
+         */
+        GraphEntityChunkOut: {
+            /** Chunk Id */
+            chunk_id: string;
+            /** Document Id */
+            document_id: string;
+            /** Document Title */
+            document_title: string;
+            /** Text */
+            text: string;
+        };
+        /** GraphEntityDetailOut */
+        GraphEntityDetailOut: {
+            /** Chunks */
+            chunks: components["schemas"]["GraphEntityChunkOut"][];
+            entity: components["schemas"]["GraphEntityOut"];
+            /** Related */
+            related: string[];
+        };
+        /** GraphEntityOut */
+        GraphEntityOut: {
+            /** Chunk Count */
+            chunk_count: number;
+            /** Description */
+            description: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Type */
+            type: string;
+        };
+        /** GraphRelationOut */
+        GraphRelationOut: {
+            /** Label */
+            label: string;
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
+        };
+        /**
          * GuardrailBucketOut
          * @description One point on the Trust Centre timeline (TC-D13): a fixed-width slice
          *     of the window, gap-filled to zero so the chart never has holes.
@@ -2840,6 +2978,33 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /**
+         * IndexingRunOut
+         * @description One pipeline run that wrote into this knowledge base (P9.3).
+         */
+        IndexingRunOut: {
+            /** Chunks */
+            chunks: number;
+            /** Documents */
+            documents: number;
+            /** Finished At */
+            finished_at: string | null;
+            /** Flow Id */
+            flow_id: string;
+            /** Flow Name */
+            flow_name: string;
+            /** Run Id */
+            run_id: string;
+            /** Started At */
+            started_at: string | null;
+            /** Status */
+            status: string;
+        };
+        /** IndexingRunsOut */
+        IndexingRunsOut: {
+            /** Items */
+            items: components["schemas"]["IndexingRunOut"][];
+        };
         /** InsightsSummary */
         InsightsSummary: {
             /** Daily */
@@ -3019,8 +3184,19 @@ export interface components {
              * @default
              */
             embed_profile: string;
+            /**
+             * Graph Enabled
+             * @default false
+             */
+            graph_enabled: boolean;
+            /**
+             * Graph Profile
+             * @default
+             */
+            graph_profile: string;
             /** Name */
             name: string;
+            prep?: components["schemas"]["PrepIn"] | null;
             /**
              * Rerank Profile
              * @default
@@ -3052,13 +3228,31 @@ export interface components {
              */
             retriever_top_k: number;
             /**
+             * Sync Frequency
+             * @default manual
+             */
+            sync_frequency: string;
+            /**
              * Vector Store
              * @default pgvector
              */
             vector_store: string;
+            /** Vector Store Connection Id */
+            vector_store_connection_id?: string | null;
+        };
+        /** KbGraphOut */
+        KbGraphOut: {
+            /** Entities */
+            entities: components["schemas"]["GraphEntityOut"][];
+            /** Relations */
+            relations: components["schemas"]["GraphRelationOut"][];
+            /** Total Entities */
+            total_entities: number;
         };
         /** KbOut */
         KbOut: {
+            /** Active Document Count */
+            active_document_count: number;
             /** Chunk Count */
             chunk_count: number;
             /** Chunk Overlap Pct */
@@ -3084,10 +3278,24 @@ export interface components {
             embed_model: string;
             /** Embed Profile */
             embed_profile: string;
+            /** Error Document Count */
+            error_document_count: number;
+            /** Graph Enabled */
+            graph_enabled: boolean;
+            /** Graph Entity Count */
+            graph_entity_count: number;
+            /** Graph Profile */
+            graph_profile: string;
             /** Id */
             id: string;
+            /** Last Synced At */
+            last_synced_at: string | null;
             /** Name */
             name: string;
+            /** Prep */
+            prep: {
+                [key: string]: unknown;
+            };
             /** Rerank Profile */
             rerank_profile: string;
             /** Rerank Top N */
@@ -3106,6 +3314,8 @@ export interface components {
             retriever_neighbor_radius: number;
             /** Retriever Top K */
             retriever_top_k: number;
+            /** Sync Frequency */
+            sync_frequency: string;
             /**
              * Updated At
              * Format: date-time
@@ -3113,6 +3323,8 @@ export interface components {
             updated_at: string;
             /** Vector Store */
             vector_store: string;
+            /** Vector Store Connection Id */
+            vector_store_connection_id: string | null;
         };
         /** KbPage */
         KbPage: {
@@ -3132,6 +3344,8 @@ export interface components {
             filters?: {
                 [key: string]: string | number | boolean;
             } | null;
+            /** Graph Expand */
+            graph_expand?: boolean | null;
             /** K */
             k?: number | null;
             /** Mode */
@@ -3165,8 +3379,13 @@ export interface components {
             distance_metric?: string | null;
             /** Embed Profile */
             embed_profile?: string | null;
+            /** Graph Enabled */
+            graph_enabled?: boolean | null;
+            /** Graph Profile */
+            graph_profile?: string | null;
             /** Name */
             name?: string | null;
+            prep?: components["schemas"]["PrepIn"] | null;
             /** Rerank Profile */
             rerank_profile?: string | null;
             /** Rerank Top N */
@@ -3185,8 +3404,12 @@ export interface components {
             retriever_neighbor_radius?: number | null;
             /** Retriever Top K */
             retriever_top_k?: number | null;
+            /** Sync Frequency */
+            sync_frequency?: string | null;
             /** Vector Store */
             vector_store?: string | null;
+            /** Vector Store Connection Id */
+            vector_store_connection_id?: string | null;
         };
         /** KeyCreate */
         KeyCreate: {
@@ -4194,6 +4417,44 @@ export interface components {
             items: components["schemas"]["PolicyVersionOut"][];
         };
         /**
+         * PrepIn
+         * @description P7.3 (D-K14/D-K16) the `prep` block a KB (or one source) applies between
+         *     parse and chunk. Every field defaulted, so `{}` means "prepare nothing" —
+         *     which is what every knowledge base created before this says.
+         */
+        PrepIn: {
+            /**
+             * Mode
+             * @default none
+             */
+            mode: string;
+            /**
+             * Output
+             * @default replace
+             */
+            output: string;
+            /**
+             * Profile
+             * @default
+             */
+            profile: string;
+            /**
+             * Prompt
+             * @default
+             */
+            prompt: string;
+            /**
+             * Redact
+             * @default false
+             */
+            redact: boolean;
+            /**
+             * Script
+             * @default
+             */
+            script: string;
+        };
+        /**
          * PresetOut
          * @description The add-connector form, described by the server so the UI ships no
          *     vendor knowledge of its own (OB2-D5 all the way to the browser).
@@ -4594,6 +4855,16 @@ export interface components {
             score: number;
             /** Text */
             text: string;
+            /**
+             * Via
+             * @default
+             */
+            via: string;
+            /**
+             * Via Entity
+             * @default
+             */
+            via_entity: string;
         };
         /**
          * SecuritySummary
@@ -5338,6 +5609,11 @@ export interface components {
             distance_metric: string;
             /** Embed Profile */
             embed_profile: string;
+            /**
+             * Graph Expanded
+             * @default false
+             */
+            graph_expanded: boolean;
             /** K */
             k: number;
             /** Mode */

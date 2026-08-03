@@ -535,3 +535,124 @@ async def _seed_run(admin: AsyncEngine, workspace_id: str) -> str:
             {"id": run_id, "ws": workspace_id, "flow": flow_id},
         )
     return run_id
+
+
+# -- P11.3: the code tier for embeddings, end to end ---------------------------
+
+
+class _LocalProvider:
+    """A registered `EmbeddingProvider` standing in for the fastembed plugin.
+
+    A fake rather than the real thing on purpose: what is under test here is
+    that a *registered in-process provider is reachable from the write path at
+    all* — the D-G7 seam — and the real model would make that a 130 MB download
+    on every gate. The plugin's own suite holds it to the contract.
+    """
+
+    name = "localonnx"
+    dim = 8
+
+    async def embed(self, texts: "list[str]") -> list[list[float]]:
+        return [[float(len(text) % 7)] * self.dim for text in texts]
+
+
+@pytest.fixture
+def local_registry(engine_role_engine: AsyncEngine) -> PluginRegistry:
+    from tamtree_sdk.groups import GROUP_EMBEDDING_PROVIDERS
+
+    configure_pgvector(engine=engine_role_engine)
+    reg = PluginRegistry()
+    reg.discover()
+    reg.register(GROUP_EMBEDDING_PROVIDERS, "localonnx", _LocalProvider(), plugin="p")
+    return reg
+
+
+class _LocalModels(FakeModels):
+    """Resolves to a profile whose `provider` names the registered provider,
+    which is how a KB selects the code tier — the same mechanism it uses to
+    select a `ModelProfile`, from a second source (D-K5)."""
+
+    async def resolve_profile(
+        self, workspace_id: str, name: str | None = None
+    ) -> dict[str, Any] | None:
+        return {**_FAKE_PROFILE, "name": "localonnx", "provider": "localonnx"}
+
+
+async def test_a_registered_in_process_provider_is_reachable_from_the_write_path(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, local_registry: PluginRegistry
+) -> None:
+    """The gap P11.3 depended on: `embed_texts` takes a keyword-only `registry`,
+    and until P5.1 threaded it through no production call site passed one — so
+    the code tier registered correctly, appeared in the inventory, and never
+    ran. This is the assertion that it does."""
+    service = KnowledgeIndexService(
+        engine=engine_role_engine, registry=local_registry, models=_LocalModels()
+    )
+    ws, kb = await _seed_kb(admin_engine)
+    result = await service.upsert(ws, kb, [IndexItem(text="Local vectors.", doc_key="a")])
+
+    assert result.chunks == 1
+    async with admin_engine.connect() as conn:
+        recorded = (
+            await conn.execute(
+                text("SELECT embed_model, embed_dim FROM knowledge_bases WHERE id = :kb"),
+                {"kb": kb},
+            )
+        ).one()
+    # P3.4 provenance records the provider the same way it records a gateway
+    # model — one shape, two sources.
+    assert recorded.embed_model == "localonnx/fakemodel"
+    assert recorded.embed_dim == _LocalProvider.dim
+
+
+async def test_switching_to_an_in_process_provider_trips_the_drift_guard(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, local_registry: PluginRegistry
+) -> None:
+    """The dangerous case P3.4 exists for, now reachable across tiers: two models
+    of the same width live in unrelated spaces, so retrieval keeps working and
+    keeps returning noise. Nothing surfaces it because nothing errors — which is
+    why the guard refuses the write instead."""
+    ws, kb = await _seed_kb(admin_engine)
+    remote = KnowledgeIndexService(
+        engine=engine_role_engine, registry=local_registry, models=FakeModels()
+    )
+    await remote.upsert(ws, kb, [IndexItem(text="Indexed remotely.", doc_key="a")])
+
+    local = KnowledgeIndexService(
+        engine=engine_role_engine, registry=local_registry, models=_LocalModels()
+    )
+    with pytest.raises(EmbeddingDriftError) as caught:
+        await local.upsert(ws, kb, [IndexItem(text="Indexed locally.", doc_key="b")])
+    # The message names the action, because no retry fixes it.
+    assert "Re-index" in str(caught.value)
+
+
+async def test_re_indexing_releases_the_guard_and_the_local_provider_takes_over(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, local_registry: PluginRegistry
+) -> None:
+    """Re-index is exactly the action the guard's message tells a user to take,
+    so it has to be the thing that releases it — otherwise the guard would
+    refuse every document of the re-index it asked for."""
+    ws, kb = await _seed_kb(admin_engine)
+    await KnowledgeIndexService(
+        engine=engine_role_engine, registry=local_registry, models=FakeModels()
+    ).upsert(ws, kb, [IndexItem(text="Indexed remotely.", doc_key="a")])
+
+    # What `POST /{kb_id}/reindex` does: clear the recorded pair.
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE knowledge_bases SET embed_model = '', embed_dim = 0 WHERE id = :kb"),
+            {"kb": kb},
+        )
+
+    local = KnowledgeIndexService(
+        engine=engine_role_engine, registry=local_registry, models=_LocalModels()
+    )
+    assert (await local.upsert(ws, kb, [IndexItem(text="Now local.", doc_key="a")])).chunks == 1
+    async with admin_engine.connect() as conn:
+        model = (
+            await conn.execute(
+                text("SELECT embed_model FROM knowledge_bases WHERE id = :kb"), {"kb": kb}
+            )
+        ).scalar_one()
+    assert model == "localonnx/fakemodel"

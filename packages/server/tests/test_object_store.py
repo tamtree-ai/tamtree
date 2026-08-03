@@ -225,6 +225,18 @@ async def test_invalid_key_rejected() -> None:
         await store.put_json("ws/../secret", {})
 
 
+async def test_colon_namespaced_step_ids_accepted() -> None:
+    """Mirrors the engine store's charset: a step id namespaced with `:` — a
+    loop pass (`{node}:{k}`) or a crew hand-off (`delegate:{turn}:{member}`) —
+    is a legal S3 key segment, so the same run maps identically on `file://`
+    and `s3://`."""
+    store, client = _store()
+    key = "ws/w1/runs/r1/steps/loop_1:0.agent_1/output.json"
+    await store.put_json(key, {"main": []})
+    assert await store.get_json(key) == {"main": []}
+    assert f"{key}.json" in client.store
+
+
 async def test_delete_prefix_rejects_empty() -> None:
     store, _ = _store()
     with pytest.raises(ValueError, match="invalid object key prefix"):

@@ -34,6 +34,7 @@ const EIGHT: GuardrailRule[] = [
 const policy = (overrides: Partial<Policy> & { id: string; name: string }): Policy => ({
   content_md: 'Some rule text.',
   enforcement: 'advisory',
+  enabled: true,
   version: 1,
   created_at: '2026-07-01T10:00:00Z',
   updated_at: '2026-07-01T10:00:00Z',
@@ -170,6 +171,22 @@ describe('voiceGroupStatus (B2 traffic light)', () => {
       status: 'red',
       message: 'A mandatory rule isn’t enforced',
     });
+  });
+
+  it('is red when a rule is switched off', () => {
+    expect(voiceGroupStatus(2, false, 0, 1)).toEqual({ status: 'red', message: '1 switched off' });
+    expect(voiceGroupStatus(3, false, 0, 2)).toEqual({ status: 'red', message: '2 switched off' });
+  });
+
+  it('outranks a switched-off rule with the whole check being unenforced', () => {
+    expect(voiceGroupStatus(2, true, 0, 1)).toEqual({
+      status: 'red',
+      message: 'A mandatory rule isn’t enforced',
+    });
+  });
+
+  it('is red, not amber, when a rule is off and the check also errored', () => {
+    expect(voiceGroupStatus(2, false, 3, 1)).toEqual({ status: 'red', message: '1 switched off' });
   });
 
   it('is amber when the compliance check errored but nothing is unenforced', () => {
@@ -448,6 +465,67 @@ describe('RuleGroups', () => {
         );
         expect(del).toBeTruthy();
       });
+    });
+
+    it('switches a policy off with a PATCH rather than deleting it', async () => {
+      const fetchMock = stubApi({
+        policies: [policy({ id: 'p1', name: 'Tone of voice', enforcement: 'advisory' })],
+      });
+      mount();
+
+      const toggle = await screen.findByLabelText('Tone of voice — turn off');
+      fireEvent.click(toggle);
+
+      await waitFor(() => {
+        const patch = fetchMock.mock.calls.find(
+          ([url, init]) =>
+            (init as RequestInit)?.method === 'PATCH' && String(url).endsWith('/api/policies/p1'),
+        );
+        expect(patch).toBeTruthy();
+        expect(bodyOf(patch!)).toEqual({ enabled: false });
+      });
+      // The document survives — off is not a disguised delete.
+      expect(
+        fetchMock.mock.calls.some(([, init]) => (init as RequestInit)?.method === 'DELETE'),
+      ).toBe(false);
+    });
+
+    it('warns in red on a switched-off rule, and counts it in the group header', async () => {
+      stubApi({
+        policies: [
+          policy({ id: 'p1', name: 'Tone of voice', enforcement: 'advisory', enabled: false }),
+          policy({ id: 'p2', name: 'Refund promises', enforcement: 'advisory' }),
+        ],
+      });
+      mount();
+
+      expect(await screen.findByText('Off')).toBeTruthy();
+      expect(screen.getByText(/replies aren’t checked against this rule/)).toBeTruthy();
+      expect(screen.getByText('· 1 switched off')).toBeTruthy();
+      expect(await screen.findByRole('tab', { name: /1 switched off/ })).toBeTruthy();
+    });
+
+    it('does not lock policy_compliance on for a mandatory policy that is switched off', async () => {
+      stubApi({
+        policies: [
+          policy({ id: 'p1', name: 'Refund promises', enforcement: 'mandatory', enabled: false }),
+        ],
+      });
+      mount();
+
+      await switchTab(/Quality & accuracy/);
+      expect(screen.queryByText(/Always on while a mandatory policy exists/)).toBeNull();
+    });
+
+    it('disables a mandatory policy’s switch for a non-admin', async () => {
+      stubApi({
+        role: 'member',
+        policies: [policy({ id: 'p1', name: 'Refund promises', enforcement: 'mandatory' })],
+      });
+      mount();
+
+      const toggle = await screen.findByLabelText('Refund promises — turn off');
+      await waitFor(() => expect(toggle.hasAttribute('disabled')).toBe(true));
     });
 
     it('disables removing a mandatory policy for a non-admin', async () => {

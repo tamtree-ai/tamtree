@@ -1563,7 +1563,10 @@ class PipelineActivities:
     def _loop_pass_id(self, node_id: str, iteration: int) -> str:
         """The pseudo-node id a pass's output is stored under. A colon, never a
         dot (D-L5): `MAX_NESTING_DEPTH` counts dots in a step prefix, so a
-        500-pass loop must still charge exactly one nesting level."""
+        500-pass loop must still charge exactly one nesting level. The colon is
+        therefore load-bearing in object keys — `stores._KEY_SEGMENT` (and its
+        S3 mirror) must keep accepting it; `_LOOP_ID_RE` in `graph.py` forbids
+        `:` in a loop node's own id, so `{node}:{k}` can never be ambiguous."""
         return f"{node_id}:{iteration}"
 
     async def _loop_pass_items(self, run: RunInput, node_id: str, iteration: int) -> list[Item]:

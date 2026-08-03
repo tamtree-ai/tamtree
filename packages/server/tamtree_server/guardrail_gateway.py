@@ -163,7 +163,10 @@ class PgGuardrailGateway:
                 await conn.execute(
                     text(
                         "SELECT EXISTS (SELECT 1 FROM policies"
-                        " WHERE workspace_id = :workspace_id AND enforcement = 'mandatory')"
+                        " WHERE workspace_id = :workspace_id AND enforcement = 'mandatory'"
+                        # A switched-off policy is not being enforced, so it
+                        # cannot be the reason `policy_compliance` is pinned on.
+                        " AND enabled)"
                     ),
                     {"workspace_id": workspace_id},
                 )
@@ -361,7 +364,9 @@ class PgGuardrailGateway:
                     "SELECT p.name, p.enforcement, v.content_md"
                     " FROM policies p"
                     " JOIN policy_versions v ON v.id = p.active_version_id"
-                    " WHERE p.workspace_id = :workspace_id"
+                    # Off (0073) means the detector is never handed the text,
+                    # so no reply is ever judged against this rule.
+                    " WHERE p.workspace_id = :workspace_id AND p.enabled"
                     " ORDER BY p.name"
                 ),
                 {"workspace_id": workspace_id},

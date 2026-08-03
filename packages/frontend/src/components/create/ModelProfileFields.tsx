@@ -247,14 +247,16 @@ export function ModelProfileFields({
               />
             </div>
           </>
-        ) : null}
-        {!isBedrock && (
-          // CHG-G1: rendered for keyed providers too, not only keyless ones. A
-          // key and a custom endpoint are not alternatives — an OpenAI-compatible
-          // gateway (a hosted embedding endpoint, a router) needs both, and
-          // making them exclusive is what made those unreachable from the UI.
-          // Bedrock keeps its AWS fields and no address: SigV4 endpoints are
-          // derived from the region.
+        ) : (
+          // Keyless providers only: a keyed one authenticates with its bearer
+          // key and LiteLLM knows its endpoint, and Bedrock derives its SigV4
+          // endpoint from the region.
+          //
+          // P5.1 had briefly rendered this for keyed providers too, so a hosted
+          // OpenAI-compatible embedding endpoint could take a key *and* an
+          // address. That is main's call to make and main kept them exclusive
+          // (CHG-G1), so this follows main. A gateway that needs both is still
+          // reachable through the API, which sets no allowlist on `provider`.
           <div className="flex flex-col gap-1.5">
             <Label htmlFor={`${formId}-url`}>Server address (optional)</Label>
             <Input
@@ -263,9 +265,6 @@ export function ModelProfileFields({
               value={form.baseUrl}
               onChange={(event) => onChange({ ...form, baseUrl: event.target.value })}
             />
-            <p className="text-[11px] text-ink-3">
-              For an OpenAI-compatible endpoint of your own. Leave blank for the provider’s.
-            </p>
           </div>
         )}
       </div>

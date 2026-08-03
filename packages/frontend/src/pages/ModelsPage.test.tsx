@@ -199,20 +199,10 @@ describe('ModelsPage', () => {
     fireEvent.pointerDown(screen.getByLabelText('Provider'), { button: 0, pointerType: 'mouse' });
     fireEvent.click(await screen.findByRole('option', { name: 'OpenRouter' }));
 
-    // A keyed gateway: API key, and nothing baked in as an endpoint — LiteLLM
-    // knows OpenRouter's.
-    //
-    // ⚠️ Merge note (knowledge-rag P5.1 × CHG-G1): this used to assert the
-    // Server address input was *absent*. P5.1 made it available to keyed
-    // providers too, because a key and a custom endpoint are not alternatives —
-    // an OpenAI-compatible gateway or a hosted embedding endpoint needs both,
-    // and the exclusive form made those unreachable from the UI. What CHG-G1
-    // actually cares about is that nothing is baked in, which is the blank
-    // field here and the absent `base_url` in the POST below.
+    // A keyed gateway: API key, and no Server address input to fill in (LiteLLM
+    // knows OpenRouter's endpoint).
     expect(screen.getByLabelText('API key')).toBeTruthy();
-    expect((screen.getByLabelText('Server address (optional)') as HTMLInputElement).value).toBe(
-      '',
-    );
+    expect(screen.queryByLabelText('Server address (optional)')).toBeNull();
     expect((screen.getByLabelText('Model') as HTMLInputElement).placeholder).toContain(
       'anthropic/claude-sonnet-4.5',
     );
@@ -254,13 +244,9 @@ describe('ModelsPage', () => {
     mount();
 
     fireEvent.click(await screen.findByText('Edit'));
-    // The roundtrip matches on `provider`, so a keyed gateway reopens keyed —
-    // with its endpoint field blank, since the saved profile set none. See the
-    // merge note on the create test above.
+    // The roundtrip matches on `provider`, so a keyed gateway reopens keyed.
     expect(screen.getByLabelText('API key')).toBeTruthy();
-    expect((screen.getByLabelText('Server address (optional)') as HTMLInputElement).value).toBe(
-      '',
-    );
+    expect(screen.queryByLabelText('Server address (optional)')).toBeNull();
     fireEvent.change(screen.getByLabelText('Model'), {
       target: { value: 'openai/gpt-5' },
     });
@@ -380,25 +366,24 @@ describe('ModelsPage', () => {
     expect(await screen.findByText(/768 dimensions/)).toBeTruthy();
   });
 
-  it('creates an embedding profile with both a key and a server address', async () => {
-    // CHG-G1: a key and a custom endpoint are not alternatives — an
-    // OpenAI-compatible embedding gateway needs both, and making them exclusive
-    // is what made those unreachable from the UI.
-    const fetchMock = stubApi([]);
+  it('offers a server address only where the provider has no key of its own', async () => {
+    // ⚠️ Merge decision (2026-08-03): P5.1 had rendered this for keyed providers
+    // too, so a hosted OpenAI-compatible *embedding* endpoint could take a key
+    // and an address together. Main kept them exclusive (CHG-G1) and main wins,
+    // so that combination is no longer reachable from this form — it is still
+    // reachable through the API, which sets no allowlist on `provider` and
+    // accepts `api_key` and `params.base_url` in one body.
+    stubApi([]);
     mount();
     fireEvent.click(screen.getByText('Add model'));
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Embeds' } });
-    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'text-embed-3' } });
-    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'sk-test' } });
-    fireEvent.change(screen.getByLabelText('Server address (optional)'), {
-      target: { value: 'https://gateway.example.com/v1' },
-    });
-    fireEvent.click(screen.getByText('Save model'));
-    await screen.findByText('Add model');
 
-    const post = fetchMock.mock.calls.find(([, init]) => (init as RequestInit)?.method === 'POST');
-    const body = JSON.parse(String((post![1] as RequestInit).body));
-    expect(body.api_key).toBe('sk-test');
-    expect(body.params).toEqual({ base_url: 'https://gateway.example.com/v1' });
+    // Default provider is keyed: key, no address.
+    expect(screen.getByLabelText('API key')).toBeTruthy();
+    expect(screen.queryByLabelText('Server address (optional)')).toBeNull();
+
+    fireEvent.pointerDown(screen.getByLabelText('Provider'), { button: 0, pointerType: 'mouse' });
+    fireEvent.click(await screen.findByRole('option', { name: 'Ollama (local)' }));
+    expect(screen.getByLabelText('Server address (optional)')).toBeTruthy();
+    expect(screen.queryByLabelText('API key')).toBeNull();
   });
 });

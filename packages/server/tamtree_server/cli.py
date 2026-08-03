@@ -64,7 +64,7 @@ def _db_upgrade() -> int:
                 "ambiguous.\n"
                 "Fix: give YOUR branch's migration a fresh id — `make migration "
                 'm="slug"`\n'
-                "     mints a UTC-timestamp one — and rerun.",
+                "     mints a Unix-timestamp one — and rerun.",
                 file=sys.stderr,
             )
             return 1

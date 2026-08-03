@@ -86,12 +86,14 @@ _PERSONAS_BY_ID_SQL = text(
     " WHERE p.workspace_id = :ws"
 )
 
+# A switched-off policy (0073) resolves to nothing: it stays attached, and
+# its markdown simply never reaches slot (1) of the assembled prompt.
 _POLICIES_BY_ID_SQL = text(
     "SELECT pol.id, pvv.content_md"
     " FROM unnest(CAST(:policy_ids AS uuid[])) AS pid(id)"
     " JOIN policies pol ON pol.id = pid.id"
     " LEFT JOIN policy_versions pvv ON pvv.id = pol.active_version_id"
-    " WHERE pol.workspace_id = :ws"
+    " WHERE pol.workspace_id = :ws AND pol.enabled"
 )
 
 # Policies resolve to their active version's markdown, array order preserved.
@@ -100,17 +102,22 @@ _POLICIES_SQL = text(
     " FROM unnest(CAST(:policy_ids AS uuid[])) WITH ORDINALITY AS pid(id, ord)"
     " JOIN policies pol ON pol.id = pid.id"
     " LEFT JOIN policy_versions pvv ON pvv.id = pol.active_version_id"
+    " WHERE pol.enabled"
     " ORDER BY pid.ord"
 )
 
 # P7.2 governance: every mandatory policy auto-attaches to every workspace
 # agent — no per-agent opt-out. The explicit workspace filter is defense in
 # depth on top of RLS (worker roles are RLS-scoped anyway).
+#
+# `pol.enabled` (0073) is not an opt-out reopened: it is workspace-wide, not
+# per-agent, and switching a mandatory policy off is owner/admin-only and
+# audited (`policies_api`) — the same governance the downgrade path carries.
 _MANDATORY_POLICIES_SQL = text(
     "SELECT pol.id, pvv.content_md"
     " FROM policies pol"
     " JOIN policy_versions pvv ON pvv.id = pol.active_version_id"
-    " WHERE pol.workspace_id = :ws AND pol.enforcement = 'mandatory'"
+    " WHERE pol.workspace_id = :ws AND pol.enforcement = 'mandatory' AND pol.enabled"
     " ORDER BY pol.name"
 )
 

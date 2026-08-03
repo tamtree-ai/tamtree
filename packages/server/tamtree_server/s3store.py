@@ -32,10 +32,13 @@ __all__ = ["S3ObjectStore"]
 # Download streaming chunk (R4): mirrors the engine store's chunk size.
 _STREAM_CHUNK_BYTES = 1024 * 1024
 
-# One S3 key segment. Mirrors FileObjectStore._KEY_SEGMENT so the two backends
-# accept exactly the same keys (a `file://` dev run and an `s3://` prod run map
-# identically).
-_KEY_SEGMENT = re.compile(r"^[A-Za-z0-9._-]+$")
+# One S3 key segment. Mirrors `tamtree_engine.stores._KEY_SEGMENT` so the two
+# backends accept exactly the same keys (a `file://` dev run and an `s3://` prod
+# run map identically) — including `:`, which namespaces a step id (`{node}:{k}`
+# for a loop pass, `delegate:{turn}:{member}` for a crew hand-off). `:` is a
+# legal S3 object-key character; boto3 percent-encodes it in the SigV4 canonical
+# URI, so presigned GETs are unaffected.
+_KEY_SEGMENT = re.compile(r"^[A-Za-z0-9._:-]+$")
 
 
 def _validate(key: str, *, kind: str) -> list[str]:

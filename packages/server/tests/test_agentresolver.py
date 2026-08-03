@@ -263,6 +263,43 @@ async def test_mandatory_policies_auto_attach(admin_engine: AsyncEngine) -> None
     ]
 
 
+async def test_switched_off_policies_never_reach_the_prompt(admin_engine: AsyncEngine) -> None:
+    """0073: a policy that is switched off stays attached and keeps its text,
+    but resolves to nothing — whether it was listed explicitly or auto-attached
+    because it is mandatory."""
+    ws = await _seed_workspace(admin_engine)
+    listed_off = await _seed_versioned(admin_engine, ws, "policies", "Listed but off.")
+    listed_on = await _seed_versioned(admin_engine, ws, "policies", "Listed and on.")
+    mandatory_off = await _seed_versioned(
+        admin_engine, ws, "policies", "Mandatory but off.", enforcement="mandatory"
+    )
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE policies SET enabled = false WHERE id = ANY(CAST(:ids AS uuid[]))"),
+            {"ids": [listed_off, mandatory_off]},
+        )
+    agent_id = await _seed_agent(
+        admin_engine,
+        ws,
+        persona_id=None,
+        policy_ids=[listed_off, listed_on],
+        skill_version_ids=[],
+        tool_ids=[],
+    )
+
+    resolved = await PostgresAgentResolver(admin_engine).resolve_agent(ws, agent_id)
+    assert resolved is not None
+    assert resolved["policies"] == ["Listed and on."]
+
+    # The member path (slot ①) agrees: neither the explicit id nor the
+    # mandatory auto-attach brings a switched-off rule back.
+    parts = await PostgresAgentResolver(admin_engine).resolve_prompt_parts(
+        ws, [], [listed_off, listed_on]
+    )
+    assert parts["policies"] == {listed_on: "Listed and on."}
+    assert parts["mandatory"] == []
+
+
 async def test_resolve_unknown_agent_is_none(admin_engine: AsyncEngine) -> None:
     ws = await _seed_workspace(admin_engine)
     assert await PostgresAgentResolver(admin_engine).resolve_agent(ws, str(uuid.uuid4())) is None

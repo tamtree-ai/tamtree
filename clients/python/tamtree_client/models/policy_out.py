@@ -17,6 +17,7 @@ class PolicyOut:
     Attributes:
         content_md (str):
         created_at (datetime.datetime):
+        enabled (bool):
         enforcement (PolicyOutEnforcement):
         id (str):
         name (str):
@@ -26,6 +27,7 @@ class PolicyOut:
 
     content_md: str
     created_at: datetime.datetime
+    enabled: bool
     enforcement: PolicyOutEnforcement
     id: str
     name: str
@@ -37,6 +39,8 @@ class PolicyOut:
         content_md = self.content_md
 
         created_at = self.created_at.isoformat()
+
+        enabled = self.enabled
 
         enforcement = self.enforcement.value
 
@@ -54,6 +58,7 @@ class PolicyOut:
             {
                 "content_md": content_md,
                 "created_at": created_at,
+                "enabled": enabled,
                 "enforcement": enforcement,
                 "id": id,
                 "name": name,
@@ -71,6 +76,8 @@ class PolicyOut:
 
         created_at = isoparse(d.pop("created_at"))
 
+        enabled = d.pop("enabled")
+
         enforcement = PolicyOutEnforcement(d.pop("enforcement"))
 
         id = d.pop("id")
@@ -84,6 +91,7 @@ class PolicyOut:
         policy_out = cls(
             content_md=content_md,
             created_at=created_at,
+            enabled=enabled,
             enforcement=enforcement,
             id=id,
             name=name,

@@ -78,7 +78,9 @@ async def gate_suites(
         await conn.execute(
             text(
                 "SELECT EXISTS (SELECT 1 FROM policies"
-                " WHERE workspace_id = :ws AND enforcement = 'mandatory')"
+                # Switched off (0073) — not enforced, so it does not force
+                # the policy_compliance suite onto this publish.
+                " WHERE workspace_id = :ws AND enforcement = 'mandatory' AND enabled)"
             ),
             {"ws": workspace_id},
         )

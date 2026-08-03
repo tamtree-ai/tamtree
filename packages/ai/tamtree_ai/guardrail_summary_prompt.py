@@ -119,7 +119,10 @@ def render_data_block(data: dict[str, Any]) -> str:
 
     lines.append("  written_rules:")
     for rule in data["written_rules"]:
-        lines.append(f"    - {rule['name']} ({'mandatory' if rule['mandatory'] else 'advisory'})")
+        state = "mandatory" if rule["mandatory"] else "advisory"
+        if not rule.get("enabled", True):
+            state += ", SWITCHED OFF - not being applied"
+        lines.append(f"    - {rule['name']} ({state})")
     if not data["written_rules"]:
         lines.append("    - (none written)")
     lines.append(f"  written_rules_fired_total: {data['written_rules_fired_total']}")

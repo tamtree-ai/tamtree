@@ -18,6 +18,8 @@ from tamtree_engine import (
     WorkspaceObjectStore,
     draft_definition_key,
     gc_orphan_binaries,
+    nested_trigger_input_key,
+    step_output_key,
 )
 from tamtree_engine.activities.pipeline import PipelineActivities
 from tamtree_engine.models import RunInput
@@ -77,6 +79,30 @@ async def test_json_and_bytes_channels_do_not_collide(store: FileObjectStore) ->
 async def test_traversal_keys_rejected(store: FileObjectStore, key: str) -> None:
     with pytest.raises(ValueError):
         await store.put_json(key, {})
+
+
+async def test_namespaced_step_ids_are_legal_keys(tmp_path: Path) -> None:
+    """A `:` in a key segment must survive the real backend + the tenant fence.
+
+    Step ids are namespaced with a colon — `{node}:{k}` for a loop pass (D-L5)
+    and `delegate:{turn}:{member}` for a crew hand-off — and those ids are what
+    `step_output_key`/`nested_trigger_input_key` interpolate. The charset used
+    to omit `:`, which made every Loop node unrunnable on a real backend while
+    `InMemoryObjectStore` (validates nothing) kept the loop suite green."""
+    store = WorkspaceObjectStore(FileObjectStore(tmp_path / "objects"), "w1")
+    keys = [
+        step_output_key("w1", "r1", "loop_1:0"),  # the loop node's pass output
+        step_output_key("w1", "r1", "loop_1:0.agent_1"),  # a step inside the pass
+        step_output_key("w1", "r1", "delegate:3:researcher"),  # a crew hand-off
+        nested_trigger_input_key("w1", "r1", "loop_1:0."),  # the pass's trigger doc
+    ]
+    for key in keys:
+        await store.put_json(key, {"main": [{"json": {"k": key}}]})
+        assert await store.get_json(key) == {"main": [{"json": {"k": key}}]}
+    # Widening the charset must not open the traversal fence.
+    for bad in ("ws/w1/../w2/x", "ws/w1/./x", "ws/w2/x"):
+        with pytest.raises(ValueError):
+            await store.put_json(bad, {})
 
 
 async def test_files_stay_under_root(tmp_path: Path) -> None:
@@ -187,9 +213,12 @@ async def test_ws_store_forged_key_cannot_read_another_tenant() -> None:
         await w1.get_bytes("ws/w2/binary/secret")
 
 
-def test_ws_store_rejects_bad_workspace_id() -> None:
+@pytest.mark.parametrize("workspace_id", ["../evil", "w1:w2", "", "a/b", "."])
+def test_ws_store_rejects_bad_workspace_id(workspace_id: str) -> None:
+    # The tenant root keeps the pre-`:` charset even though key segments below
+    # it now accept a colon: nothing namespaces a workspace id that way.
     with pytest.raises(ObjectStoreTenantError):
-        WorkspaceObjectStore(InMemoryObjectStore(), "../evil")
+        WorkspaceObjectStore(InMemoryObjectStore(), workspace_id)
 
 
 # -- T9.2 orphan-binary GC -----------------------------------------------------

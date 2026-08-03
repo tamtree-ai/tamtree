@@ -49,6 +49,7 @@ const policy = (overrides: Partial<Policy> & { id: string }): Policy => ({
   name: 'A policy',
   content_md: '',
   enforcement: 'advisory',
+  enabled: true,
   version: 1,
   created_at: '2026-07-01T00:00:00Z',
   updated_at: '2026-07-01T00:00:00Z',

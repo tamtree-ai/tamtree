@@ -15,11 +15,13 @@ class PolicyUpdate:
     """
     Attributes:
         content_md (Union[None, Unset, str]):
+        enabled (Union[None, Unset, bool]):
         enforcement (Union[None, PolicyUpdateEnforcementType0, Unset]):
         name (Union[None, Unset, str]):
     """
 
     content_md: Union[None, Unset, str] = UNSET
+    enabled: Union[None, Unset, bool] = UNSET
     enforcement: Union[None, PolicyUpdateEnforcementType0, Unset] = UNSET
     name: Union[None, Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -30,6 +32,12 @@ class PolicyUpdate:
             content_md = UNSET
         else:
             content_md = self.content_md
+
+        enabled: Union[None, Unset, bool]
+        if isinstance(self.enabled, Unset):
+            enabled = UNSET
+        else:
+            enabled = self.enabled
 
         enforcement: Union[None, Unset, str]
         if isinstance(self.enforcement, Unset):
@@ -50,6 +58,8 @@ class PolicyUpdate:
         field_dict.update({})
         if content_md is not UNSET:
             field_dict["content_md"] = content_md
+        if enabled is not UNSET:
+            field_dict["enabled"] = enabled
         if enforcement is not UNSET:
             field_dict["enforcement"] = enforcement
         if name is not UNSET:
@@ -69,6 +79,15 @@ class PolicyUpdate:
             return cast(Union[None, Unset, str], data)
 
         content_md = _parse_content_md(d.pop("content_md", UNSET))
+
+        def _parse_enabled(data: object) -> Union[None, Unset, bool]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, bool], data)
+
+        enabled = _parse_enabled(d.pop("enabled", UNSET))
 
         def _parse_enforcement(data: object) -> Union[None, PolicyUpdateEnforcementType0, Unset]:
             if data is None:
@@ -98,6 +117,7 @@ class PolicyUpdate:
 
         policy_update = cls(
             content_md=content_md,
+            enabled=enabled,
             enforcement=enforcement,
             name=name,
         )

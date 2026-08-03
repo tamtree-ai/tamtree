@@ -4362,6 +4362,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Enabled */
+            enabled: boolean;
             /**
              * Enforcement
              * @enum {string}
@@ -4418,6 +4420,8 @@ export interface components {
         PolicyUpdate: {
             /** Content Md */
             content_md?: string | null;
+            /** Enabled */
+            enabled?: boolean | null;
             /** Enforcement */
             enforcement?: ("advisory" | "mandatory") | null;
             /** Name */

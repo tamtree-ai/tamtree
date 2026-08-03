@@ -988,7 +988,25 @@ class InMemoryObjectStore:
         self._times[key] = when
 
 
-_KEY_SEGMENT = re.compile(r"^[A-Za-z0-9._-]+$")
+# One object-key segment (the text between two `/`). `:` is in the charset
+# deliberately: step ids are namespaced with it — a loop pass is `{node}:{k}`
+# (D-L5, see `PipelineWorkflow._run_loop`) and a crew delegation is
+# `delegate:{turn}:{member}` — and those ids are what `step_output_key` /
+# `nested_trigger_input_key` interpolate. Leaving `:` out silently made *every*
+# Loop node unrunnable against a real backend (`FileObjectStore`/`S3ObjectStore`
+# and the `WorkspaceObjectStore` fence all enforce this); only
+# `InMemoryObjectStore`, which validates nothing, let the loop tests pass.
+# `:` is a legal S3 key character and a legal POSIX filename character, and the
+# only deploy/CI target is Linux (plus macOS for dev) — no Windows path exists.
+# The traversal fence is unaffected: it rests on `/` splitting plus the
+# `set(part) == {"."}` dot-segment check, neither of which `:` touches.
+_KEY_SEGMENT = re.compile(r"^[A-Za-z0-9._:-]+$")
+
+# The tenant root (`ws/{workspace_id}/…`) stays on the pre-`:` charset: nothing
+# namespaces a workspace id with a colon, and keeping the fence's own root
+# segment as strict as it has always been scopes the widening above to the
+# step-id segments that actually needed it.
+_WORKSPACE_ID = re.compile(r"^[A-Za-z0-9._-]+$")
 
 # Download streaming chunk (R4): read/emit large objects a megabyte at a time
 # rather than buffering the whole object in memory.
@@ -1057,7 +1075,7 @@ class WorkspaceObjectStore:
     still swap by config with no key rewrites."""
 
     def __init__(self, inner: ObjectStore, workspace_id: str) -> None:
-        if not _KEY_SEGMENT.match(workspace_id) or set(workspace_id) == {"."}:
+        if not _WORKSPACE_ID.match(workspace_id) or set(workspace_id) == {"."}:
             raise ObjectStoreTenantError(f"invalid workspace id {workspace_id!r}")
         self._inner = inner
         self._workspace_id = workspace_id

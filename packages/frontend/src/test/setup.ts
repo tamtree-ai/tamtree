@@ -40,3 +40,18 @@ if (!('IntersectionObserver' in globalThis)) {
   }
   globalThis.IntersectionObserver = ImmediateIntersectionObserver as unknown as typeof IntersectionObserver;
 }
+
+// Same story again for ResizeObserver, which jsdom also lacks: with no layout
+// there is nothing whose size could change. Radix's Slider (P1.3's
+// "Keywords <-> Meaning" control) measures its own thumb through
+// `react-use-size` and throws on mount without one. A no-op is the honest shim
+// — never firing means "nothing ever resized", which is exactly true in jsdom.
+// A test needing real dimensions has to assert on props rather than geometry.
+if (!('ResizeObserver' in globalThis)) {
+  class NoopResizeObserver implements ResizeObserver {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  globalThis.ResizeObserver = NoopResizeObserver as unknown as typeof ResizeObserver;
+}

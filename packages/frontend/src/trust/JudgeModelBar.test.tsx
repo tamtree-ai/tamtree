@@ -11,6 +11,7 @@ const profile = (overrides: Partial<ModelProfile> & { id: string; name: string }
   params: {},
   is_default: false,
   has_credential: true,
+  modality: 'chat',
   created_at: new Date().toISOString(),
   updated_at: new Date().toISOString(),
   ...overrides,

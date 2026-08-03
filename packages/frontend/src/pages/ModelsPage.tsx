@@ -23,6 +23,7 @@ import {
   createModelProfile,
   deleteModelProfile,
   listModelProfiles,
+  modalityLabel,
   testModelProfile,
   updateModelProfile,
   type ModelProfile,
@@ -143,6 +144,7 @@ export function ModelsPage() {
               <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
                 <th className="px-4.5 py-2.5 font-semibold">Name</th>
                 <th className="px-4.5 py-2.5 font-semibold">Model</th>
+                <th className="px-4.5 py-2.5 font-semibold">For</th>
                 <th className="px-4.5 py-2.5 font-semibold">Key</th>
                 <th className="px-4.5 py-2.5 font-semibold">Default</th>
                 <th className="px-4.5 py-2.5 font-semibold">Connection</th>
@@ -157,6 +159,11 @@ export function ModelsPage() {
                     <td className="px-4.5 py-3 font-medium text-ink">{profile.name}</td>
                     <td className="px-4.5 py-3 text-ink-2">
                       {providerLabel(profile.provider)} · {profile.model}
+                    </td>
+                    <td className="px-4.5 py-3">
+                      <span className="rounded-full bg-neutral-soft px-2 py-0.5 text-[12px] font-semibold text-ink-2">
+                        {modalityLabel(profile.modality)}
+                      </span>
                     </td>
                     <td className="px-4.5 py-3">
                       {profile.has_credential ? (
@@ -196,7 +203,16 @@ export function ModelsPage() {
                                 : 'text-[12px] text-critical-ink'
                             }
                           >
-                            {result.ok ? `Connected (${result.latency_ms} ms)` : result.message}
+                            {result.ok
+                              ? // The width is the whole reason an embedding
+                                // probe is worth running: a profile swap that
+                                // changes it is what the P3.4 drift guard
+                                // refuses, and seeing it here makes that
+                                // predictable rather than a surprise at re-index.
+                                `Connected (${result.latency_ms} ms${
+                                  result.dim ? ` · ${result.dim} dimensions` : ''
+                                })`
+                              : result.message}
                           </span>
                         )}
                       </div>

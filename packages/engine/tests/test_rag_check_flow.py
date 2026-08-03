@@ -34,6 +34,7 @@ from tamtree_nodes.utility import ManualTriggerNode, SetNode
 from tamtree_sdk import ExecutionContext, FlowDefinition, Item, NodeManifest, PluginRegistry
 from tamtree_sdk.extensions import DetectorVerdict, GuardrailContext
 from tamtree_sdk.groups import GROUP_NODES
+from tamtree_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk
 from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
@@ -42,28 +43,30 @@ GROUP_GUARDRAILS = "tamtree.guardrails"
 EXAMPLE = Path(__file__).resolve().parents[3] / "examples" / "rag-check.flow.json"
 
 PASSAGES = [
-    {
-        "id": "c1",
-        "text": "Refunds are processed within five working days.",
-        "score": 0.92,
-        "document_id": "refunds-policy",
-        "ord": 0,
-        "metadata": {"lang": "en"},
-    },
-    {
-        "id": "c2",
-        "text": "A receipt is required for any refund over 50.",
-        "score": 0.71,
-        "document_id": "refunds-policy",
-        "ord": 1,
-        "metadata": {"lang": "en"},
-    },
+    RetrievedChunk(
+        id="c1",
+        document_id="refunds-policy",
+        document_title="Refunds policy",
+        ord=0,
+        text="Refunds are processed within five working days.",
+        score=0.92,
+        metadata={"lang": "en"},
+    ),
+    RetrievedChunk(
+        id="c2",
+        document_id="refunds-policy",
+        document_title="Refunds policy",
+        ord=1,
+        text="A receipt is required for any refund over 50.",
+        score=0.71,
+        metadata={"lang": "en"},
+    ),
 ]
 
 
 class FixedRetriever:
-    """Stands in for `PgRetriever`. What it returns does not matter here — the
-    identical-dicts guarantee is pinned in the server suite; what matters is
+    """Stands in for `EngineRetriever`. What it returns does not matter here —
+    the same-ranking guarantee is pinned in the server suite; what matters is
     that a node reached a knowledge base at all."""
 
     def __init__(self) -> None:
@@ -77,11 +80,29 @@ class FixedRetriever:
         *,
         k: int | None = None,
         mode: str | None = None,
-        min_score: float | None = None,
+        alpha: float | None = None,
         filters: dict[str, Any] | None = None,
-    ) -> list[dict[str, Any]]:
+        threshold: float | None = None,
+        neighbor_radius: int | None = None,
+        rerank: bool | None = None,
+        graph_expand: bool | None = None,
+        explain: bool = False,
+    ) -> RetrievalPayload:
         self.calls.append({"workspace_id": workspace_id, "kb_id": kb_id, "query": query, "k": k})
-        return [dict(passage) for passage in PASSAGES]
+        chunks = list(PASSAGES)
+        return RetrievalPayload(
+            chunks=chunks,
+            chunk_ids=[chunk.id for chunk in chunks],
+            used=RetrievalUsed(
+                mode=mode or "hybrid",
+                k=k or len(chunks),
+                alpha=alpha,
+                distance_metric="cosine",
+                embed_profile="fake",
+                vector_store="fake",
+                neighbor_radius=neighbor_radius or 0,
+            ),
+        )
 
 
 class StubChatNode:

@@ -19,6 +19,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
@@ -34,6 +35,15 @@ from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 __all__ = ["models_router"]
 
 models_router = APIRouter(prefix="/api/models", dependencies=[Depends(require_workspace)])
+
+#: What a profile is for (P5.1, migration 0076's CHECK). Not a provider list and
+#: not a capability claim — LiteLLM decides what a model can actually do at call
+#: time; this is what the *pickers* filter on and what shape the probe uses.
+MODALITIES = ("chat", "embedding", "rerank")
+_MODALITY_PATTERN = f"^({'|'.join(MODALITIES)})$"
+
+#: The two `params` keys `_litellm_params` reads as the endpoint (CHG-G3).
+_BASE_URL_PARAMS = ("base_url", "api_base")
 
 
 @asynccontextmanager
@@ -71,6 +81,7 @@ class ModelProfileCreate(BaseModel):
     api_key: str | None = None
     aws_credential: dict[str, str] | None = None
     is_default: bool = False
+    modality: str = Field(default="chat", pattern=_MODALITY_PATTERN)
 
 
 class ModelProfileUpdate(BaseModel):
@@ -87,6 +98,7 @@ class ModelProfileUpdate(BaseModel):
     api_key: str | None = None
     aws_credential: dict[str, str] | None = None
     is_default: bool | None = None
+    modality: str | None = Field(default=None, pattern=_MODALITY_PATTERN)
 
 
 class ModelProfileOut(BaseModel):
@@ -99,6 +111,8 @@ class ModelProfileOut(BaseModel):
     params: dict[str, Any]
     is_default: bool
     has_credential: bool
+    #: P5.1: what the profile is for — `chat` | `embedding` | `rerank`.
+    modality: str
     created_at: datetime
     updated_at: datetime
 
@@ -126,7 +140,7 @@ class ModelPricingUpdate(BaseModel):
 
 
 _PROFILE_SELECT = (
-    "SELECT p.id, p.name, p.provider, p.model, p.params, p.is_default,"
+    "SELECT p.id, p.name, p.provider, p.model, p.params, p.is_default, p.modality,"
     " p.credential_id IS NOT NULL AS has_credential, p.created_at, p.updated_at,"
     " p.credential_id"
     " FROM model_profiles p"
@@ -142,6 +156,7 @@ def _profile_out(row: Any) -> ModelProfileOut:
         params=row.params or {},
         is_default=row.is_default,
         has_credential=row.has_credential,
+        modality=str(row.modality or "chat"),
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -203,6 +218,34 @@ def _validate_aws_credential(cred: dict[str, str]) -> str:
         if not cred.get(key):
             raise ApiError(422, "validation_error", f"{key} is required for an AWS credential")
     return json.dumps({key: cred[key] for key in _AWS_SIGV4_KEYS if cred.get(key)})
+
+
+def _validate_base_url(params: dict[str, Any] | None) -> None:
+    """CHG-G3: a server address must be an absolute http(s) URL.
+
+    `params` is plaintext JSONB accepted as-is, and since P5.1 the field is
+    offered for *every* non-Bedrock provider — so a typo that used to be
+    impossible to make now fails at call time with a provider error that names
+    the model rather than the address. Checked here, where the message can name
+    the field.
+
+    Scheme and host only: no reachability probe, because that is exactly what
+    Test connection is for, and a create request that blocks on a network round
+    trip is a create request that times out when the address is wrong.
+    """
+    if not params:
+        return
+    for key in _BASE_URL_PARAMS:
+        value = params.get(key)
+        if value is None or value == "":
+            continue
+        parsed = urlparse(str(value))
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise ApiError(
+                422,
+                "validation_error",
+                f"{key} must be a full address starting with http:// or https://",
+            )
 
 
 def _reject_aws_params(params: dict[str, Any] | None) -> None:
@@ -332,13 +375,25 @@ async def update_pricing(
 
 
 @models_router.get("")
-async def list_profiles(ctx: WorkspaceDep, deps: DepsDep) -> ModelProfilePage:
+async def list_profiles(
+    ctx: WorkspaceDep, deps: DepsDep, modality: str | None = None
+) -> ModelProfilePage:
+    """Every profile, or only those of one modality (P5.1).
+
+    Filtered server-side rather than in each caller because the KB embedding
+    picker's whole job is to offer nothing that cannot embed — a client-side
+    filter would still ship the chat profiles to a page that must not show them,
+    and every new picker would reimplement the same predicate.
+    """
+    if modality is not None and modality not in MODALITIES:
+        raise ApiError(422, "validation_error", f"modality must be one of {', '.join(MODALITIES)}")
+    where = "p.workspace_id = :ws" + (" AND p.modality = :modality" if modality else "")
+    params: dict[str, Any] = {"ws": ctx.workspace_id}
+    if modality:
+        params["modality"] = modality
     async with _tx(deps, ctx.workspace_id) as conn:
         rows = (
-            await conn.execute(
-                text(f"{_PROFILE_SELECT} WHERE p.workspace_id = :ws ORDER BY p.name"),
-                {"ws": ctx.workspace_id},
-            )
+            await conn.execute(text(f"{_PROFILE_SELECT} WHERE {where} ORDER BY p.name"), params)
         ).all()
     return ModelProfilePage(items=[_profile_out(row) for row in rows])
 
@@ -352,6 +407,7 @@ async def create_profile(
             422, "validation_error", "provide either api_key or aws_credential, not both"
         )
     _reject_aws_params(body.params)
+    _validate_base_url(body.params)
     profile_id = str(uuid7())
     async with _tx(deps, ctx.workspace_id) as conn:
         await _check_name_free(conn, ctx.workspace_id, body.name)
@@ -370,9 +426,10 @@ async def create_profile(
         await conn.execute(
             text(
                 "INSERT INTO model_profiles"
-                " (id, workspace_id, name, provider, model, params, credential_id, is_default)"
+                " (id, workspace_id, name, provider, model, params, credential_id,"
+                "  is_default, modality)"
                 " VALUES (:id, :ws, :name, :provider, :model, CAST(:params AS jsonb),"
-                " :credential_id, :is_default)"
+                " :credential_id, :is_default, :modality)"
             ),
             {
                 "id": profile_id,
@@ -383,6 +440,7 @@ async def create_profile(
                 "params": json.dumps(body.params),
                 "credential_id": credential_id,
                 "is_default": body.is_default,
+                "modality": body.modality,
             },
         )
         row = await _fetch_profile(conn, ctx.workspace_id, profile_id)
@@ -398,6 +456,7 @@ async def update_profile(
             422, "validation_error", "provide either api_key or aws_credential, not both"
         )
     _reject_aws_params(body.params)
+    _validate_base_url(body.params)
     async with _tx(deps, ctx.workspace_id) as conn:
         current = await _fetch_profile(conn, ctx.workspace_id, profile_id)
         name = body.name if body.name is not None else current.name
@@ -429,6 +488,7 @@ async def update_profile(
                 " params = COALESCE(CAST(:params AS jsonb), params),"
                 " credential_id = :credential_id,"
                 " is_default = COALESCE(:is_default, is_default),"
+                " modality = COALESCE(:modality, modality),"
                 " updated_at = now()"
                 " WHERE id = :id AND workspace_id = :ws"
             ),
@@ -439,6 +499,7 @@ async def update_profile(
                 "params": None if body.params is None else json.dumps(body.params),
                 "credential_id": credential_id,
                 "is_default": body.is_default,
+                "modality": body.modality,
                 "id": profile_id,
                 "ws": ctx.workspace_id,
             },

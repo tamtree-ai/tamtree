@@ -1,0 +1,394 @@
+"""P8.1 (D-K12) `/api/vector-store-connections` — bring your own vector store.
+
+Remote storage was configured by process-wide environment variables, so an
+operator picked one endpoint for every tenant and a workspace could not bring its
+own. A connection is that configuration made per-workspace and per-store: a name,
+a registered provider, an optional §7 credential, and whatever `params` the
+adapter's own manifest declares.
+
+**Nothing here knows a vendor.** The provider is checked against the registry,
+the params are validated against the adapter's `ExtensionManifest`, and the
+credential requirement comes from the same manifest. Core knows how to validate a
+`ParamField` list — it already does for every node — and knows nothing about
+regions, index names or collection prefixes. That is the property that lets a
+`connectors/` sub-project add a store without touching `packages/*` (BC5), and
+the test for it registers a fake adapter with a novel manifest and creates a
+connection against it with no production code changed.
+
+**There is no probe route here.** G9's
+`POST /api/extensions/vector_stores/{name}/probe` validates a config *before* it
+is saved, which is what the UX needs; a second probe on a saved row would test
+the wrong thing at the wrong time.
+"""
+
+import json
+from datetime import datetime
+from typing import Any
+
+from fastapi import APIRouter, Depends, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+from tamtree_sdk.extension_manifest import extension_manifest_of
+from tamtree_sdk.ids import uuid7
+from tamtree_sdk.manifest import ParamField
+from tamtree_sdk.vectorstore import ConnectionConfigurable, VectorStoreAdapter
+
+from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+from tamtree_server.vectorstores import UnknownVectorStoreError, resolve_adapter
+
+__all__ = [
+    "adapter_for_connection",
+    "resolve_kb_adapter",
+    "validate_connection",
+    "vector_store_connections_router",
+]
+
+connections_router = APIRouter(
+    prefix="/api/vector-store-connections", dependencies=[Depends(require_workspace)]
+)
+vector_store_connections_router = connections_router
+
+_SELECT = (
+    "SELECT id, name, provider, credential_id, params, created_at, updated_at"
+    " FROM vector_store_connections"
+)
+
+
+class ConnectionCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    #: Validated against the registry, never against a list in this file — the
+    #: whole reason the column has no CHECK constraint (D-K12).
+    provider: str = Field(min_length=1, max_length=100)
+    credential_id: str | None = None
+    #: Vendor-shaped, and opaque here: validated against the adapter's declared
+    #: `manifest.params` rather than against anything core understands.
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+class ConnectionUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    credential_id: str | None = None
+    params: dict[str, Any] | None = None
+
+
+class ConnectionOut(BaseModel):
+    id: str
+    name: str
+    provider: str
+    credential_id: str | None
+    #: Echoed as stored. Secrets never live here — they are in the credential —
+    #: so there is nothing to mask, and masking would break the edit form.
+    params: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+
+
+class ConnectionPage(BaseModel):
+    items: list[ConnectionOut]
+
+
+def _out(row: Any) -> ConnectionOut:
+    params = row.params
+    if isinstance(params, str):
+        params = json.loads(params or "{}")
+    return ConnectionOut(
+        id=str(row.id),
+        name=str(row.name),
+        provider=str(row.provider),
+        credential_id=str(row.credential_id) if row.credential_id is not None else None,
+        params=dict(params or {}),
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+def _validate_params(fields: list[ParamField], params: dict[str, Any]) -> dict[str, Any]:
+    """Check a connection's `params` against the adapter's declared fields.
+
+    Three refusals, each naming the field, because each is a mistake a person
+    makes while filling in a form and can fix from the message alone: a missing
+    required field, a key the adapter never declared (almost always a typo for
+    one it did), and a value of the wrong shape.
+
+    Unknown keys are refused rather than dropped. Storing a key the adapter will
+    never read is how a connection ends up looking configured and behaving as
+    though it is not — the user sets `api_key` on a store that declares
+    `apiKey`, sees it saved, and gets an auth error they cannot connect to
+    anything they typed.
+    """
+    declared = {field.name: field for field in fields}
+    unknown = sorted(set(params) - set(declared))
+    if unknown:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"this store does not accept {', '.join(unknown)}"
+            + (f" (it accepts: {', '.join(sorted(declared))})" if declared else ""),
+        )
+    resolved: dict[str, Any] = {}
+    for name, field in declared.items():
+        if name not in params or params[name] in (None, ""):
+            if field.required:
+                raise ApiError(422, "validation_error", f"{field.label} is required")
+            if field.default is not None:
+                resolved[name] = field.default
+            continue
+        resolved[name] = _coerce(field, params[name])
+    return resolved
+
+
+def _coerce(field: ParamField, value: Any) -> Any:
+    """One declared field's value, in the type it was declared as.
+
+    Coerced rather than merely checked because a form posts strings: `"8080"`
+    for a number field is the browser being a browser, not the user being wrong.
+    A value that cannot be coerced is refused by name.
+    """
+    if field.type == "number":
+        try:
+            return int(value) if str(value).strip().lstrip("-").isdigit() else float(value)
+        except (TypeError, ValueError):
+            raise ApiError(422, "validation_error", f"{field.label} must be a number") from None
+    if field.type == "boolean":
+        if isinstance(value, bool):
+            return value
+        if str(value).strip().lower() in ("true", "false"):
+            return str(value).strip().lower() == "true"
+        raise ApiError(422, "validation_error", f"{field.label} must be true or false")
+    if field.type in ("json", "collection"):
+        return value
+    return str(value)
+
+
+def validate_connection(
+    deps: V1Deps, provider: str, params: dict[str, Any], credential_id: str | None
+) -> dict[str, Any]:
+    """Resolve the provider and validate a candidate connection against it.
+
+    Returns the normalized params. Every refusal is a 422 the user can act on,
+    and the provider one lists what *is* registered — "unknown store" alone
+    leaves a reader unable to tell a typo from a plugin they never installed.
+    """
+    try:
+        adapter = resolve_adapter(deps.registry, provider)
+    except UnknownVectorStoreError as error:
+        raise ApiError(422, "validation_error", str(error)) from error
+    if not isinstance(adapter, ConnectionConfigurable):
+        # The built-in store is the case: it is configured by the deployment,
+        # not per workspace, and a connection row pointing at it would be a
+        # setting with nowhere to apply.
+        raise ApiError(
+            422,
+            "validation_error",
+            f"the {provider} store is configured by this deployment and cannot take"
+            " a per-workspace connection",
+        )
+    manifest = extension_manifest_of(adapter)
+    fields = list(manifest.params) if manifest is not None else []
+    required_credentials = [c for c in (manifest.credentials if manifest else []) if c.required]
+    if required_credentials and not credential_id:
+        # Named by *type*, which is what the user then goes and creates — an
+        # error saying "a credential is required" leaves them guessing which.
+        types = ", ".join(sorted({c.type for c in required_credentials}))
+        raise ApiError(422, "validation_error", f"this store needs a {types} credential")
+    return _validate_params(fields, params)
+
+
+async def adapter_for_connection(
+    deps_registry: Any,
+    *,
+    provider: str,
+    params: dict[str, Any],
+    credential: dict[str, str],
+) -> VectorStoreAdapter:
+    """The adapter instance bound to one connection's configuration.
+
+    Split from `validate_connection` because they run in different places and at
+    different times: validation is a write-path concern in the API, this is a
+    read/ingest-path concern in the worker, and the worker must not re-refuse a
+    connection that was valid when it was saved — a plugin uninstalled since is
+    an operational failure, not a validation error.
+    """
+    adapter = resolve_adapter(deps_registry, provider)
+    if not isinstance(adapter, ConnectionConfigurable):
+        raise UnknownVectorStoreError(provider, sorted(deps_registry.vector_stores()))
+    return adapter.for_connection(params=params, credential=credential)
+
+
+@connections_router.get("")
+async def list_connections(ctx: WorkspaceDep, deps: DepsDep) -> ConnectionPage:
+    async with deps.db.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ctx.workspace_id}
+        )
+        rows = (await conn.execute(text(f"{_SELECT} ORDER BY name"))).all()
+    return ConnectionPage(items=[_out(row) for row in rows])
+
+
+@connections_router.post("", status_code=201)
+async def create_connection(
+    body: ConnectionCreate, ctx: WorkspaceDep, deps: DepsDep
+) -> ConnectionOut:
+    params = validate_connection(deps, body.provider, body.params, body.credential_id)
+    connection_id = str(uuid7())
+    async with deps.db.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ctx.workspace_id}
+        )
+        try:
+            await conn.execute(
+                text(
+                    "INSERT INTO vector_store_connections"
+                    " (id, workspace_id, name, provider, credential_id, params)"
+                    " VALUES (:id, :ws, :name, :provider, :cred, CAST(:params AS jsonb))"
+                ),
+                {
+                    "id": connection_id,
+                    "ws": ctx.workspace_id,
+                    "name": body.name,
+                    "provider": body.provider,
+                    "cred": body.credential_id,
+                    "params": json.dumps(params),
+                },
+            )
+        except IntegrityError as error:
+            raise ApiError(
+                409, "conflict", f"a connection named {body.name!r} already exists"
+            ) from error
+        row = (await conn.execute(text(f"{_SELECT} WHERE id = :id"), {"id": connection_id})).first()
+    if row is None:
+        raise ApiError(500, "internal", "connection create failed")
+    return _out(row)
+
+
+@connections_router.patch("/{connection_id}")
+async def update_connection(
+    connection_id: str, body: ConnectionUpdate, ctx: WorkspaceDep, deps: DepsDep
+) -> ConnectionOut:
+    async with deps.db.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ctx.workspace_id}
+        )
+        existing = (
+            await conn.execute(text(f"{_SELECT} WHERE id = :id"), {"id": connection_id})
+        ).first()
+        if existing is None:
+            raise ApiError(404, "not_found", f"connection {connection_id} not found")
+        current = _out(existing)
+        # Params are re-validated as a whole against the provider that is
+        # already stored: a connection's provider is not editable, because
+        # changing it would leave params from one adapter's manifest bound to
+        # another's, and there is no sensible partial answer to that.
+        params = current.params if body.params is None else body.params
+        credential_id = (
+            current.credential_id
+            if "credential_id" not in body.model_fields_set
+            else body.credential_id
+        )
+        validated = validate_connection(deps, current.provider, params, credential_id)
+        fields: dict[str, Any] = {"params": json.dumps(validated), "credential_id": credential_id}
+        if body.name is not None:
+            fields["name"] = body.name
+        assignments = ", ".join(
+            f"{key} = CAST(:{key} AS jsonb)" if key == "params" else f"{key} = :{key}"
+            for key in fields
+        )
+        try:
+            await conn.execute(
+                text(
+                    f"UPDATE vector_store_connections SET {assignments}, updated_at = now()"
+                    " WHERE id = :id"
+                ),
+                {**fields, "id": connection_id},
+            )
+        except IntegrityError as error:
+            raise ApiError(409, "conflict", "a connection with that name already exists") from error
+        row = (await conn.execute(text(f"{_SELECT} WHERE id = :id"), {"id": connection_id})).first()
+    if row is None:
+        raise ApiError(500, "internal", "connection update failed")
+    return _out(row)
+
+
+@connections_router.delete("/{connection_id}", status_code=204)
+async def delete_connection(connection_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
+    """Refuse while a knowledge base is using it, naming which.
+
+    The FK is `ON DELETE RESTRICT`, so the database would refuse anyway — this
+    turns that into an answer the user can act on. Silently repointing those KBs
+    at the built-in store would leave them searching an empty collection while
+    reporting success.
+    """
+    async with deps.db.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ctx.workspace_id}
+        )
+        in_use = (
+            await conn.execute(
+                text(
+                    "SELECT name FROM knowledge_bases"
+                    " WHERE vector_store_connection_id = :id ORDER BY name"
+                ),
+                {"id": connection_id},
+            )
+        ).all()
+        if in_use:
+            names = ", ".join(str(row.name) for row in in_use)
+            raise ApiError(
+                409,
+                "conflict",
+                f"this connection is in use by {names} — point them elsewhere first",
+            )
+        deleted = (
+            await conn.execute(
+                text("DELETE FROM vector_store_connections WHERE id = :id RETURNING id"),
+                {"id": connection_id},
+            )
+        ).first()
+    if deleted is None:
+        raise ApiError(404, "not_found", f"connection {connection_id} not found")
+    return Response(status_code=204)
+
+
+async def resolve_kb_adapter(
+    conn: Any,
+    registry: Any,
+    *,
+    workspace_id: str,
+    vector_store: str,
+    connection_id: str | None,
+) -> VectorStoreAdapter:
+    """The adapter a knowledge base's vectors live in — connection first (D-K12).
+
+    Precedence is connection → the `vector_store` column → the built-in default,
+    and the second two are exactly what they were before P8: a KB with no
+    connection resolves as it always did, including the legacy environment path
+    the extracted Qdrant plugin reads through `registry.host.setting()` (BC1).
+
+    The credential is decrypted through `registry.host`, which is the only place
+    that may (BC-D). A host that is absent — an ephemeral registry in a test —
+    gives an empty credential rather than failing: an adapter that needs one
+    will say so far more clearly than a `NoneType` here would.
+
+    Takes an open connection rather than an engine because both call sites
+    already hold one with the tenant GUC set, and opening a second would read
+    the row outside the transaction that decided to.
+    """
+    if not connection_id:
+        return resolve_adapter(registry, vector_store)
+    row = (await conn.execute(text(f"{_SELECT} WHERE id = :id"), {"id": connection_id})).first()
+    if row is None:
+        # The FK makes this unreachable through the API; it is reachable through
+        # a hand-edited row, and a clear error beats an AttributeError.
+        raise UnknownVectorStoreError(vector_store, sorted(registry.vector_stores()))
+    connection = _out(row)
+    credential: dict[str, str] = {}
+    if connection.credential_id and getattr(registry, "host", None) is not None:
+        credential = await registry.host.credential(workspace_id, connection.credential_id)
+    return await adapter_for_connection(
+        registry,
+        provider=connection.provider,
+        params=connection.params,
+        credential=credential,
+    )

@@ -25,6 +25,12 @@ dependencies = [
 [project.entry-points."tamtree.nodes"]
 ai = "tamtree_ai.nodes:AI_NODES"
 
+# P5.2 (D-K15): both re-rankers reach their provider through LiteLLM, and a
+# gateway is not a vendor — the same posture `embed_texts` and the chat path
+# already take, so they stay in `packages/ai` rather than under `plugins/`.
+[project.entry-points."tamtree.rerankers"]
+ai = "tamtree_ai.rerankers:RERANKERS"
+
 [tool.uv.sources]
 tamtree-sdk = { workspace = true }
 tamtree-nodes = { workspace = true }

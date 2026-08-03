@@ -35,6 +35,57 @@ variable at your endpoint:
 | Temporal | `auto-setup` (dev) / official Helm chart (prod) | `TAMTREE_TEMPORAL_ADDRESS` |
 | Object store | `file://` volume (single-node) | `TAMTREE_OBJECT_STORE=s3://…` + `TAMTREE_S3_ENDPOINT_URL` |
 | Vector store | pgvector | `TAMTREE_QDRANT_URL` |
+| Embeddings | your model profiles | `pip install "tamtree-server[fastembed]"` for on-machine embeddings |
+
+### Embedding on the machine, with no API key (opt-in)
+
+Every embedding model is normally a **model profile** — a provider, a model name
+and an endpoint — configured in the UI. If you would rather nothing left the
+machine, install the in-process provider:
+
+```sh
+pip install "tamtree-server[fastembed]"
+```
+
+It then appears in a knowledge base's Embedding model picker under "Built-in".
+The trade is CPU time instead of per-token cost, and the first embed downloads
+about 130 MB. Point the cache somewhere persistent if your workers are
+ephemeral, or that download repeats on every boot:
+
+```sh
+TAMTREE_PLUGIN_TAMTREE_EMBEDDINGS_FASTEMBED_CACHE=/var/lib/tamtree/models
+```
+
+The doubled `TAMTREE_` is not a typo — a plugin's declared settings are
+namespaced by its distribution name, which is how an operator can tell at a
+glance which plugin a variable belongs to.
+
+**Changing a knowledge base's embedding model invalidates its vectors.** They
+were produced by a different model and mean nothing to this one, so Tamtree
+refuses the mismatch rather than returning quiet nonsense: change the model,
+then **Re-index**.
+
+### Indexing files from a mounted folder (opt-in)
+
+A knowledge base can index files from a folder on the server — but only from
+folders you name. `TAMTREE_KB_VOLUME_ROOTS` is a colon-separated list of
+absolute directories, the same shape as `PATH`:
+
+```sh
+TAMTREE_KB_VOLUME_ROOTS=/srv/knowledge:/mnt/handbooks
+```
+
+**Unset (the default), the source does not exist**: it is absent from the
+extension inventory, so the studio never offers a "server folder" option and no
+document can be created against one. Set it and the option appears — there is no
+separate feature flag to keep in step.
+
+Every path is resolved before anything is read (symlinks followed, `..`
+normalized) and must land under one of the roots; anything else is refused. The
+check is repeated for **every file the walk finds**, so a symlink planted inside
+an allowed folder cannot reach outside it. Files that escape are skipped and
+reported on the document rather than failing the sync. Mount the folder
+read-only where you can — nothing here writes to it.
 
 ### Object store and multi-node (important)
 

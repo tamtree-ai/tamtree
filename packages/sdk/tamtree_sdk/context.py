@@ -11,8 +11,10 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, runtime_chec
 import httpx
 
 from tamtree_sdk.assets import AssetStore
+from tamtree_sdk.indexing import Indexer
 from tamtree_sdk.items import BinaryRef, Item
 from tamtree_sdk.manifest import NodeManifest
+from tamtree_sdk.retrieval import Retriever
 from tamtree_sdk.tools import ToolResult, ToolSpec
 
 if TYPE_CHECKING:
@@ -53,6 +55,25 @@ class ExecutionContext(Protocol):
     # a run's bytes into a durable, listable object; `Load`/`List Asset` read
     # them back. Tenant-scoped by the engine — a node can never reach another
     # workspace's library.
+
+    def knowledge(self) -> Retriever: ...
+
+    # P2.1 (D-K10): the knowledge-retrieval seam the `knowledge_search` node
+    # asks its question through. A method rather than a property, matching
+    # `http()`, because a runtime without retrieval configured must fail loudly
+    # at the call rather than at attribute access — a pipeline that quietly
+    # retrieved nothing would look like an empty knowledge base. Tenant-scoped
+    # by the implementation, so a node cannot reach another workspace's KB.
+
+    def indexing(self) -> Indexer: ...
+
+    # P9.1 (D-K11): the write half of the same story — `knowledge_upsert` hands
+    # text to a knowledge base through this. A method, and loudly absent on a
+    # worker booted without one, for exactly the reason `knowledge()` is: a
+    # pipeline that quietly indexed nothing looks like a pipeline that worked.
+    # Scoped to a KB and nothing else (D-K17): there is no seam here for naming
+    # an embedding model or addressing a vector store, so what a workflow writes
+    # and what a search reads cannot disagree about the vector space.
 
     async def emit_event(self, event: "RunEvent") -> None: ...
 

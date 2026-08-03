@@ -9,7 +9,14 @@ import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { PROVIDERS, providerFor } from '../../lib/model-providers';
-import type { ModelProfile, ModelProfileCreate } from '../../lib/models';
+import {
+  MODALITIES,
+  MODALITY_HINT,
+  MODALITY_LABEL,
+  type ModelProfile,
+  type ModelProfileCreate,
+  type Modality,
+} from '../../lib/models';
 
 /** Per-provider hint for the free-text Model field — the id format differs
  * enough between providers that one generic example misleads. OpenRouter is
@@ -24,6 +31,7 @@ const DEFAULT_MODEL_PLACEHOLDER = 'e.g. claude-sonnet-5';
 export const EMPTY_MODEL_PROFILE_FORM = {
   name: '',
   provider: 'anthropic',
+  modality: 'chat',
   model: '',
   apiKey: '',
   baseUrl: '',
@@ -61,6 +69,7 @@ export function composeModelProfileBody(form: ModelProfileFormState): ModelProfi
   return {
     name: form.name.trim(),
     provider: form.provider,
+    modality: form.modality,
     model: form.model.trim(),
     params: isBedrock
       ? form.region.trim()
@@ -84,6 +93,7 @@ export function modelProfileFormFromProfile(profile: ModelProfile): ModelProfile
   return {
     name: profile.name,
     provider: profile.provider,
+    modality: profile.modality || 'chat',
     model: profile.model,
     apiKey: '',
     baseUrl: typeof params.base_url === 'string' ? params.base_url : '',
@@ -164,6 +174,27 @@ export function ModelProfileFields({
             onChange={(event) => onChange({ ...form, model: event.target.value })}
           />
         </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor={`${formId}-modality`}>What is this model for?</Label>
+          <Select
+            value={form.modality}
+            onValueChange={(value) => onChange({ ...form, modality: value })}
+          >
+            <SelectTrigger id={`${formId}-modality`} aria-label="What is this model for?">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {MODALITIES.map((entry) => (
+                <SelectItem key={entry} value={entry}>
+                  {MODALITY_LABEL[entry]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p className="text-[11px] text-ink-3">
+            {MODALITY_HINT[form.modality as Modality] ?? ''}
+          </p>
+        </div>
         {provider?.needsKey ? (
           <div className="flex flex-col gap-1.5">
             <Label htmlFor={`${formId}-key`}>API key</Label>
@@ -217,6 +248,15 @@ export function ModelProfileFields({
             </div>
           </>
         ) : (
+          // Keyless providers only: a keyed one authenticates with its bearer
+          // key and LiteLLM knows its endpoint, and Bedrock derives its SigV4
+          // endpoint from the region.
+          //
+          // P5.1 had briefly rendered this for keyed providers too, so a hosted
+          // OpenAI-compatible embedding endpoint could take a key *and* an
+          // address. That is main's call to make and main kept them exclusive
+          // (CHG-G1), so this follows main. A gateway that needs both is still
+          // reachable through the API, which sets no allowlist on `provider`.
           <div className="flex flex-col gap-1.5">
             <Label htmlFor={`${formId}-url`}>Server address (optional)</Label>
             <Input

@@ -209,8 +209,10 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_server.partitions import PgPartitionMaintainer
 
     partitions = PgPartitionMaintainer(db_engine)
+    from tamtree_server.kb_sync import PgKbSyncScanner
+    from tamtree_server.knowledge_indexing import EngineIndexer, KnowledgeIndexService
     from tamtree_server.knowledge_ingest import PostgresKbStore, ServerIngestor
-    from tamtree_server.knowledge_search import PgRetriever
+    from tamtree_server.knowledge_retrieval import EngineRetriever, KnowledgeRetrievalService
     from tamtree_server.tool_runtime_wiring import build_tool_runtime
 
     tool_runtime = build_tool_runtime(
@@ -309,6 +311,10 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         tool_runtime=tool_runtime,
         composer=composer,
         knowledge=PostgresKbStore(db_engine),
+        # P6.1 (D-K7): the 30-minute re-sync scan. Takes the registry as well
+        # as the engine because re-syncability is asked of each document's
+        # registered source rather than matched against a list of kinds.
+        kb_sync=PgKbSyncScanner(db_engine, registry),
         ingestor=ServerIngestor(
             engine=db_engine,
             registry=registry,
@@ -316,10 +322,6 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
             models=models,
             block_private=settings.egress_block_private_effective(),
         ),
-        # P6.2 `ctx.knowledge_search` for `tamtree.retrieve` — the same search
-        # the managed `knowledge.search` tool runs for an agent, so a node and
-        # an agent can never see one knowledge base differently.
-        retriever=PgRetriever(engine=db_engine, registry=registry, models=models),
         guardrails=guardrails,
         evals=evals,
         promotions=promotions,
@@ -330,6 +332,24 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         # `ctx.assets` (`DbAssetStore` sets RLS `app.workspace_id` per txn;
         # migration 0044 grants the engine role INSERT + SELECT on `assets`).
         asset_db=db_engine.begin,
+        # P2.1 (D-K10): the retrieval seam behind both knowledge nodes — the
+        # `knowledge_search` node through `ctx.knowledge()`, and P6.2's
+        # `tamtree.retrieve` through `ctx.knowledge_search()`. The same service
+        # the agent tool and the search endpoint go through, so a node and an
+        # agent asking the same knowledge base the same question get the same
+        # answer — which is the point of extracting it in P1.2.
+        retriever=EngineRetriever(
+            KnowledgeRetrievalService(engine=db_engine, registry=registry, models=models)
+        ),
+        # P9.1 (D-K11): the write half, behind `ctx.indexing()`. Shares
+        # `ChunkWriter` with the `ingestor` above, so a document a pipeline
+        # indexes and one an upload indexes are the same kind of document — same
+        # chunks, same vectors, same drift guard. It is also the *only* vector
+        # write a workflow can reach (D-K17): there is no seam here for naming a
+        # model or a store.
+        indexer=EngineIndexer(
+            KnowledgeIndexService(engine=db_engine, registry=registry, models=models)
+        ),
     )
 
 

@@ -1,10 +1,14 @@
-"""§6.5 knowledge-ingestion activities (P6.1) for `KbIngestWorkflow`.
+"""§6.5 knowledge-ingestion activities (P6.1) for `KbIngestWorkflow`, plus the
+D-K7 re-sync sweep's two.
 
-This module owns everything Temporal-shaped; the two seams do the work:
-`KbStore` (document status machine + config reads) and `Ingestor` (the heavy
-fetch → parse → chunk → embed → upsert pipeline). Both live in the server so
-the engine never imports the AI/nodes stacks (§20.2).
+This module owns everything Temporal-shaped; the seams do the work: `KbStore`
+(document status machine + config reads), `Ingestor` (the heavy fetch → parse →
+chunk → embed → upsert pipeline) and `KbSyncScanner` (which KBs are due). All
+three live in the server so the engine never imports the AI/nodes stacks
+(§20.2).
 """
+
+from datetime import UTC, datetime
 
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
@@ -15,6 +19,8 @@ from tamtree_engine.models import (
     KbIngestComplete,
     KbIngestFail,
     KbIngestInput,
+    KbSyncScan,
+    KbSyncSweepInput,
 )
 from tamtree_engine.runtime import RuntimeContext
 from tamtree_engine.stores import Ingestor, KbStore
@@ -59,3 +65,30 @@ class KbIngestActivities:
     @activity.defn
     async def fail_ingest(self, inp: KbIngestFail) -> None:
         await self._kb().fail_ingest(inp.workspace_id, inp.document_id, error=inp.error)
+
+    @activity.defn
+    async def scan_due_kbs(self, inp: KbSyncSweepInput) -> KbSyncScan:
+        """P6.1 (D-K7): which knowledge bases are due a re-sync, and which of
+        their documents can be re-fetched.
+
+        A worker booted without the scan seam — the CLI local runner, the
+        kernel smoke — has nothing to sweep and reports an empty scan rather
+        than failing the schedule, matching the retention and partition ticks.
+        """
+        if self._ctx.kb_sync is None:
+            return KbSyncScan()
+        kbs = await self._ctx.kb_sync.scan_due(now=datetime.now(UTC), limit=inp.max_kbs)
+        return KbSyncScan(kbs=kbs)
+
+    @activity.defn
+    async def mark_kbs_synced(self, inp: KbSyncScan) -> int:
+        """Stamp `last_synced_at` on the KBs this tick enqueued.
+
+        Deliberately a second activity rather than part of the scan: stamping
+        before the ingests are started would drop a whole period of freshness
+        if the sweep died in between, whereas stamping after can at worst
+        re-enqueue documents the hash skip then completes without embedding.
+        """
+        if self._ctx.kb_sync is None or not inp.kbs:
+            return 0
+        return await self._ctx.kb_sync.mark_synced(now=datetime.now(UTC), kbs=inp.kbs)

@@ -1,6 +1,6 @@
 import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import Any, TypeVar, Union, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -20,7 +20,10 @@ class DocumentOut:
         kb_id (str):
         mime_type (str):
         source_kind (str):
+        source_version (Union[None, int]):
         status (str):
+        tags (list[str]):
+        title (str):
         updated_at (datetime.datetime):
         uri (str):
     """
@@ -32,7 +35,10 @@ class DocumentOut:
     kb_id: str
     mime_type: str
     source_kind: str
+    source_version: Union[None, int]
     status: str
+    tags: list[str]
+    title: str
     updated_at: datetime.datetime
     uri: str
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -52,7 +58,14 @@ class DocumentOut:
 
         source_kind = self.source_kind
 
+        source_version: Union[None, int]
+        source_version = self.source_version
+
         status = self.status
+
+        tags = self.tags
+
+        title = self.title
 
         updated_at = self.updated_at.isoformat()
 
@@ -69,7 +82,10 @@ class DocumentOut:
                 "kb_id": kb_id,
                 "mime_type": mime_type,
                 "source_kind": source_kind,
+                "source_version": source_version,
                 "status": status,
+                "tags": tags,
+                "title": title,
                 "updated_at": updated_at,
                 "uri": uri,
             }
@@ -94,7 +110,18 @@ class DocumentOut:
 
         source_kind = d.pop("source_kind")
 
+        def _parse_source_version(data: object) -> Union[None, int]:
+            if data is None:
+                return data
+            return cast(Union[None, int], data)
+
+        source_version = _parse_source_version(d.pop("source_version"))
+
         status = d.pop("status")
+
+        tags = cast(list[str], d.pop("tags"))
+
+        title = d.pop("title")
 
         updated_at = isoparse(d.pop("updated_at"))
 
@@ -108,7 +135,10 @@ class DocumentOut:
             kb_id=kb_id,
             mime_type=mime_type,
             source_kind=source_kind,
+            source_version=source_version,
             status=status,
+            tags=tags,
+            title=title,
             updated_at=updated_at,
             uri=uri,
         )

@@ -54,6 +54,7 @@ nav:
       - Polling triggers: polling-triggers.md
       - Answering a webhook caller: webhook-responses.md
       - Shaping data between steps: shaping-data.md
+      - Filling a knowledge base: filling-a-knowledge-base.md
       - How your workflows work together: composition.md
       - Stopping to ask a person: approvals.md
       - Watching your workflows run: observability.md

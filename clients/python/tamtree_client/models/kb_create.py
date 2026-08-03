@@ -19,24 +19,36 @@ class KbCreate:
     Attributes:
         name (str):
         chunk_overlap_pct (Union[Unset, int]):  Default: 15.
+        chunk_strategy (Union[Unset, str]):  Default: 'auto'.
         chunk_target_tokens (Union[Unset, int]):  Default: 800.
         description (Union[Unset, str]):  Default: ''.
+        distance_metric (Union[Unset, str]):  Default: 'cosine'.
         embed_profile (Union[Unset, str]):  Default: ''.
+        rerank_profile (Union[Unset, str]):  Default: ''.
+        rerank_top_n (Union[None, Unset, int]):
         retriever_filters (Union[Unset, KbCreateRetrieverFilters]):
+        retriever_hybrid_alpha (Union[None, Unset, float]):
         retriever_min_score (Union[None, Unset, float]):
         retriever_mode (Union[Unset, str]):  Default: 'hybrid'.
+        retriever_neighbor_radius (Union[Unset, int]):  Default: 0.
         retriever_top_k (Union[Unset, int]):  Default: 5.
         vector_store (Union[Unset, str]):  Default: 'pgvector'.
     """
 
     name: str
     chunk_overlap_pct: Union[Unset, int] = 15
+    chunk_strategy: Union[Unset, str] = "auto"
     chunk_target_tokens: Union[Unset, int] = 800
     description: Union[Unset, str] = ""
+    distance_metric: Union[Unset, str] = "cosine"
     embed_profile: Union[Unset, str] = ""
+    rerank_profile: Union[Unset, str] = ""
+    rerank_top_n: Union[None, Unset, int] = UNSET
     retriever_filters: Union[Unset, "KbCreateRetrieverFilters"] = UNSET
+    retriever_hybrid_alpha: Union[None, Unset, float] = UNSET
     retriever_min_score: Union[None, Unset, float] = UNSET
     retriever_mode: Union[Unset, str] = "hybrid"
+    retriever_neighbor_radius: Union[Unset, int] = 0
     retriever_top_k: Union[Unset, int] = 5
     vector_store: Union[Unset, str] = "pgvector"
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -46,15 +58,33 @@ class KbCreate:
 
         chunk_overlap_pct = self.chunk_overlap_pct
 
+        chunk_strategy = self.chunk_strategy
+
         chunk_target_tokens = self.chunk_target_tokens
 
         description = self.description
 
+        distance_metric = self.distance_metric
+
         embed_profile = self.embed_profile
+
+        rerank_profile = self.rerank_profile
+
+        rerank_top_n: Union[None, Unset, int]
+        if isinstance(self.rerank_top_n, Unset):
+            rerank_top_n = UNSET
+        else:
+            rerank_top_n = self.rerank_top_n
 
         retriever_filters: Union[Unset, dict[str, Any]] = UNSET
         if not isinstance(self.retriever_filters, Unset):
             retriever_filters = self.retriever_filters.to_dict()
+
+        retriever_hybrid_alpha: Union[None, Unset, float]
+        if isinstance(self.retriever_hybrid_alpha, Unset):
+            retriever_hybrid_alpha = UNSET
+        else:
+            retriever_hybrid_alpha = self.retriever_hybrid_alpha
 
         retriever_min_score: Union[None, Unset, float]
         if isinstance(self.retriever_min_score, Unset):
@@ -63,6 +93,8 @@ class KbCreate:
             retriever_min_score = self.retriever_min_score
 
         retriever_mode = self.retriever_mode
+
+        retriever_neighbor_radius = self.retriever_neighbor_radius
 
         retriever_top_k = self.retriever_top_k
 
@@ -77,18 +109,30 @@ class KbCreate:
         )
         if chunk_overlap_pct is not UNSET:
             field_dict["chunk_overlap_pct"] = chunk_overlap_pct
+        if chunk_strategy is not UNSET:
+            field_dict["chunk_strategy"] = chunk_strategy
         if chunk_target_tokens is not UNSET:
             field_dict["chunk_target_tokens"] = chunk_target_tokens
         if description is not UNSET:
             field_dict["description"] = description
+        if distance_metric is not UNSET:
+            field_dict["distance_metric"] = distance_metric
         if embed_profile is not UNSET:
             field_dict["embed_profile"] = embed_profile
+        if rerank_profile is not UNSET:
+            field_dict["rerank_profile"] = rerank_profile
+        if rerank_top_n is not UNSET:
+            field_dict["rerank_top_n"] = rerank_top_n
         if retriever_filters is not UNSET:
             field_dict["retriever_filters"] = retriever_filters
+        if retriever_hybrid_alpha is not UNSET:
+            field_dict["retriever_hybrid_alpha"] = retriever_hybrid_alpha
         if retriever_min_score is not UNSET:
             field_dict["retriever_min_score"] = retriever_min_score
         if retriever_mode is not UNSET:
             field_dict["retriever_mode"] = retriever_mode
+        if retriever_neighbor_radius is not UNSET:
+            field_dict["retriever_neighbor_radius"] = retriever_neighbor_radius
         if retriever_top_k is not UNSET:
             field_dict["retriever_top_k"] = retriever_top_k
         if vector_store is not UNSET:
@@ -105,11 +149,26 @@ class KbCreate:
 
         chunk_overlap_pct = d.pop("chunk_overlap_pct", UNSET)
 
+        chunk_strategy = d.pop("chunk_strategy", UNSET)
+
         chunk_target_tokens = d.pop("chunk_target_tokens", UNSET)
 
         description = d.pop("description", UNSET)
 
+        distance_metric = d.pop("distance_metric", UNSET)
+
         embed_profile = d.pop("embed_profile", UNSET)
+
+        rerank_profile = d.pop("rerank_profile", UNSET)
+
+        def _parse_rerank_top_n(data: object) -> Union[None, Unset, int]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, int], data)
+
+        rerank_top_n = _parse_rerank_top_n(d.pop("rerank_top_n", UNSET))
 
         _retriever_filters = d.pop("retriever_filters", UNSET)
         retriever_filters: Union[Unset, KbCreateRetrieverFilters]
@@ -117,6 +176,15 @@ class KbCreate:
             retriever_filters = UNSET
         else:
             retriever_filters = KbCreateRetrieverFilters.from_dict(_retriever_filters)
+
+        def _parse_retriever_hybrid_alpha(data: object) -> Union[None, Unset, float]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, float], data)
+
+        retriever_hybrid_alpha = _parse_retriever_hybrid_alpha(d.pop("retriever_hybrid_alpha", UNSET))
 
         def _parse_retriever_min_score(data: object) -> Union[None, Unset, float]:
             if data is None:
@@ -129,6 +197,8 @@ class KbCreate:
 
         retriever_mode = d.pop("retriever_mode", UNSET)
 
+        retriever_neighbor_radius = d.pop("retriever_neighbor_radius", UNSET)
+
         retriever_top_k = d.pop("retriever_top_k", UNSET)
 
         vector_store = d.pop("vector_store", UNSET)
@@ -136,12 +206,18 @@ class KbCreate:
         kb_create = cls(
             name=name,
             chunk_overlap_pct=chunk_overlap_pct,
+            chunk_strategy=chunk_strategy,
             chunk_target_tokens=chunk_target_tokens,
             description=description,
+            distance_metric=distance_metric,
             embed_profile=embed_profile,
+            rerank_profile=rerank_profile,
+            rerank_top_n=rerank_top_n,
             retriever_filters=retriever_filters,
+            retriever_hybrid_alpha=retriever_hybrid_alpha,
             retriever_min_score=retriever_min_score,
             retriever_mode=retriever_mode,
+            retriever_neighbor_radius=retriever_neighbor_radius,
             retriever_top_k=retriever_top_k,
             vector_store=vector_store,
         )

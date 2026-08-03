@@ -215,6 +215,27 @@ class IngestContext(Protocol):
         nothing, a dropped child is lost data. This returns an id and may raise."""
         ...
 
+    def warn(self, message: str) -> None:
+        """Record an advisory note about *this* ingest, for the user to read.
+
+        For the case a source can neither serve nor honestly fail: it did the
+        work, but not entirely the way it was asked to. A glob walk that skipped
+        four files resolving outside the allowed roots, a bucket listing that
+        passed over an archived object, a page whose content selector matched
+        nothing — in each the document ends `ready` and searchable, and saying
+        nothing would leave the user believing they indexed something they did
+        not.
+
+        Distinct from raising, which means "there is no usable content here",
+        and from `report_stage`, which is transient. Messages land on the
+        document's `warning` field, rewritten every ingest, so a cause that has
+        since been fixed stops being reported instead of accumulating.
+
+        Synchronous and non-raising by contract: a source may call it anywhere in
+        its walk without an await point or a try block, which is what keeps it
+        usable in the middle of a loop already doing the real work."""
+        ...
+
 
 @runtime_checkable
 class KnowledgeSource(Protocol):

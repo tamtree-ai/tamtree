@@ -74,6 +74,10 @@ KNOWN_GOOD: frozenset[tuple[str, str]] = frozenset(
         ("tools_api.py", "mcp_servers"),
         ("tools_api.py", "tools"),
         ("triggers.py", "triggers"),
+        # P8.1: every write runs inside `_tx`-style transaction that sets
+        # `app.workspace_id` first, and the table has FORCE RLS, so an id-only
+        # predicate cannot reach another tenant's row.
+        ("vector_store_connections.py", "vector_store_connections"),
         ("v1.py", "conversations"),
         ("v1.py", "flows"),
         ("widgets_api.py", "widgets"),

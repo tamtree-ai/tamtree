@@ -71,6 +71,7 @@ from tamtree_server.studio import studio_flows_router
 from tamtree_server.telemetry import configure_telemetry
 from tamtree_server.v1 import ApiError, V1Deps
 from tamtree_server.v1 import router as v1_router
+from tamtree_server.vector_store_connections import vector_store_connections_router
 from tamtree_server.vectorstores_api import vector_stores_router
 from tamtree_server.webhook import webhook_router
 from tamtree_server.widget_runtime import widget_runtime_router
@@ -326,6 +327,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 from tamtree_server.system_schedules import (
                     ensure_binary_gc_schedule,
                     ensure_guardrail_drift_schedule,
+                    ensure_kb_sync_schedule,
                     ensure_online_eval_schedule,
                     ensure_partition_maintenance_schedule,
                     ensure_trace_retention_schedule,
@@ -353,6 +355,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     await ensure_guardrail_drift_schedule(temporal_system)
                 except Exception as exc:  # best-effort like the connect above
                     logger.warning("guardrail-drift schedule bootstrap failed: %s", exc)
+                try:
+                    await ensure_kb_sync_schedule(temporal_system)
+                except Exception as exc:  # best-effort like the connect above
+                    logger.warning("kb-sync schedule bootstrap failed: %s", exc)
 
             app.state.v1 = V1Deps(
                 db=engine,
@@ -433,6 +439,7 @@ def create_app(
         oauth_router,  # OAuth2 authorize/callback (P5.3)
         plugins_router,  # community node plugins (P5.7)
         knowledge_router,  # knowledge bases CRUD (P6.1)
+        vector_store_connections_router,  # bring-your-own vector stores (P8.1, D-K12)
         assets_router,  # workspace asset library CRUD + bytes (P14)
         endusers_router,  # end-user identity + merge (P6.4)
         memories_router,  # long-term memory inspect/edit/delete (P6.5)

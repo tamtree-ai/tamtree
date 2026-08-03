@@ -14,20 +14,24 @@ const profile = (overrides: Partial<ModelProfile>): ModelProfile => ({
   params: {},
   is_default: true,
   has_credential: false,
+  modality: 'chat',
   created_at: '2026-07-07T10:00:00',
   updated_at: '2026-07-07T10:00:00',
   ...overrides,
 });
 
-function stubApi(items: ModelProfile[]) {
+function stubApi(items: ModelProfile[], probeDim: number | null = null) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith('/test')) {
       return Promise.resolve(
-        new Response(JSON.stringify({ ok: true, message: 'connected', latency_ms: 42 }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
+        new Response(
+          JSON.stringify({ ok: true, message: 'connected', latency_ms: 42, dim: probeDim }),
+          {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          },
+        ),
       );
     }
     if (init?.method === 'POST') {
@@ -81,6 +85,7 @@ describe('ModelsPage', () => {
         model: 'claude-sonnet-5',
         is_default: false,
         has_credential: true,
+        modality: 'chat',
       }),
     ]);
     mount();
@@ -123,6 +128,7 @@ describe('ModelsPage', () => {
     expect(body).toEqual({
       name: 'Fast drafts',
       provider: 'anthropic',
+      modality: 'chat',
       model: 'claude-haiku-4-5',
       params: {},
       api_key: 'sk-ant-secret',
@@ -159,6 +165,7 @@ describe('ModelsPage', () => {
     expect(body).toEqual({
       name: 'Bedrock Claude',
       provider: 'bedrock',
+      modality: 'chat',
       model: 'us.anthropic.claude-sonnet-4-5-20250929-v1:0',
       params: { aws_region_name: 'us-east-1' },
     });
@@ -213,6 +220,9 @@ describe('ModelsPage', () => {
     expect(body).toEqual({
       name: 'Router',
       provider: 'openrouter',
+      // P5.1 (migration 0076): every profile says what it is *for*, so a
+      // create posts it. Main's OpenRouter tests predate the field.
+      modality: 'chat',
       model: 'anthropic/claude-sonnet-4.5',
       params: {},
       api_key: 'sk-or-secret',
@@ -248,6 +258,9 @@ describe('ModelsPage', () => {
     expect(body).toEqual({
       name: 'Router',
       provider: 'openrouter',
+      // P5.1 (migration 0076): every profile says what it is *for*, so a
+      // create posts it. Main's OpenRouter tests predate the field.
+      modality: 'chat',
       model: 'openai/gpt-5',
       params: {},
     });
@@ -263,6 +276,7 @@ describe('ModelsPage', () => {
         model: 'us.anthropic.claude-haiku-4-5',
         params: { aws_region_name: 'us-east-1' },
         has_credential: true,
+        modality: 'chat',
       }),
     ]);
     mount();
@@ -283,6 +297,7 @@ describe('ModelsPage', () => {
     expect(body).toEqual({
       name: 'Bedrock Haiku',
       provider: 'bedrock',
+      modality: 'chat',
       model: 'us.anthropic.claude-haiku-4-5-20251001-v1:0',
       params: { aws_region_name: 'us-east-1' },
     });
@@ -322,6 +337,7 @@ describe('ModelsPage', () => {
     expect(body).toEqual({
       name: 'Bedrock BYO',
       provider: 'bedrock',
+      modality: 'chat',
       model: 'anthropic.claude',
       params: { aws_region_name: 'us-east-1' },
       aws_credential: {
@@ -331,5 +347,43 @@ describe('ModelsPage', () => {
       },
     });
     expect(body.api_key).toBeUndefined();
+  });
+
+  // -- P5.1: what a model is for ------------------------------------------------
+
+  it('shows what each model is for', async () => {
+    stubApi([profile({ modality: 'embedding' })]);
+    mount();
+    expect(await screen.findByText('Embeddings')).toBeTruthy();
+  });
+
+  it('reports the vector width an embedding probe found', async () => {
+    // The width is the whole reason the embedding probe is worth running: a
+    // profile swap that changes it is what the P3.4 drift guard refuses.
+    stubApi([profile({ modality: 'embedding' })], 768);
+    mount();
+    fireEvent.click(await screen.findByText('Test connection'));
+    expect(await screen.findByText(/768 dimensions/)).toBeTruthy();
+  });
+
+  it('offers a server address only where the provider has no key of its own', async () => {
+    // ⚠️ Merge decision (2026-08-03): P5.1 had rendered this for keyed providers
+    // too, so a hosted OpenAI-compatible *embedding* endpoint could take a key
+    // and an address together. Main kept them exclusive (CHG-G1) and main wins,
+    // so that combination is no longer reachable from this form — it is still
+    // reachable through the API, which sets no allowlist on `provider` and
+    // accepts `api_key` and `params.base_url` in one body.
+    stubApi([]);
+    mount();
+    fireEvent.click(screen.getByText('Add model'));
+
+    // Default provider is keyed: key, no address.
+    expect(screen.getByLabelText('API key')).toBeTruthy();
+    expect(screen.queryByLabelText('Server address (optional)')).toBeNull();
+
+    fireEvent.pointerDown(screen.getByLabelText('Provider'), { button: 0, pointerType: 'mouse' });
+    fireEvent.click(await screen.findByRole('option', { name: 'Ollama (local)' }));
+    expect(screen.getByLabelText('Server address (optional)')).toBeTruthy();
+    expect(screen.queryByLabelText('API key')).toBeNull();
   });
 });

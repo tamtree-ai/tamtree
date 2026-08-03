@@ -78,15 +78,16 @@ bootstrap: ## deps + infra + migrations + runtime roles + dev fixtures
 provision-roles: ## give the non-owner runtime roles a LOGIN so api/worker connect as them (SEC-C1)
 	uv run tamtree db provision-roles
 
-# The revision id is a UTC timestamp, so two branches writing "the next"
-# migration collide neither on the id nor on the filename. They can still both
-# hang off the same parent — `tamtree db upgrade` catches that and tells you
-# which `down_revision` to re-point. Needs no database; `env.py` only connects
-# on upgrade/downgrade.
+# The revision id is a Unix timestamp — seconds since the epoch, which carries
+# no timezone to get wrong on someone else's machine. Two branches writing "the
+# next" migration collide neither on the id nor on the filename. They can still
+# both hang off the same parent — `tamtree db upgrade` catches that and tells
+# you which `down_revision` to re-point. Needs no database; `env.py` only
+# connects on upgrade/downgrade.
 migration: ## new migration: make migration m="short_slug"
 	@test -n "$(m)" || { echo 'usage: make migration m="short_slug"'; exit 1; }
 	cd packages/server && uv run alembic revision \
-		--rev-id "$$(date -u +%Y%m%d%H%M%S)" -m "$(m)"
+		--rev-id "$$(date +%s)" -m "$(m)"
 
 infra: ## start Postgres+pgvector, Redis, Temporal (+UI), MailPit
 	$(COMPOSE) up -d --wait postgres redis temporal temporal-ui mailpit

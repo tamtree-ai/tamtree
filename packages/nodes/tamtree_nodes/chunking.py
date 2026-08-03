@@ -44,6 +44,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from tamtree_sdk.kb_config import CHUNK_STRATEGIES
+
 __all__ = [
     "MAX_RECORDS",
     "STRATEGIES",
@@ -66,7 +68,10 @@ __all__ = [
 ]
 
 #: The per-KB `chunk_strategy` vocabulary, mirrored by the migration's CHECK.
-STRATEGIES = ("auto", "heading", "fixed", "whole")
+#: Defined in the SDK (`kb_config`) so the API can name it without importing
+#: this plugin package at boot (§20.1), and re-exported here because this is
+#: where the strategies are implemented and where callers look for them.
+STRATEGIES = CHUNK_STRATEGIES
 
 #: Conservative ceiling for `whole`, in estimated tokens. Below every current
 #: embedding model's context window rather than tuned to one of them: the cost

@@ -1940,6 +1940,10 @@ The six classic extensibility patterns are applied here as **one coordinated sys
 
 **`tamtree-kernel-smoke` (CI, release-blocking):** boot the API + one worker with no plugins registered, run a `Set → Wait → Set` pipeline, assert success (§13). This makes the microkernel claim falsifiable: if a change forces core growth, the smoke test — not a reviewer — breaks the build.
 
+**The boot path may not import a plugin package.** §20.2 rule 4 permits `tamtree_server → tamtree_nodes`; §20.1 forbids paying for it at import time, because `create_app` has to succeed where that package is not installed. Three shapes are sanctioned: an import inside the function that needs it, one under `TYPE_CHECKING`, and one inside a `try/except ModuleNotFoundError` that leaves the surface unmounted (how the AI- and evals-backed routers already mount). A vocabulary the API must name at module level — a DTO pattern, a bound — belongs in `packages/sdk` instead, and the plugin re-exports it: `tamtree_sdk.kb_config` is that, holding the KB's `CHUNK_STRATEGIES` / `PREP_MODES` / crawl bounds for both sides.
+
+The smoke builds its own venv and runs nowhere else, so a break in it survives until someone runs it — three commits added a module-level plugin import before one was caught. `packages/server/tests/test_kernel_boundary.py` is the same claim checked statically in the ordinary test run: it walks `app.py` plus the server's own entry points and fails on any import-time plugin import.
+
 ### 20.2 The Open/Closed rule
 
 > **Adding a new plugin never edits a file in `packages/engine` or `packages/ai`.**

@@ -19,7 +19,6 @@ nowhere to inject the roots or to decline.
 
 import logging
 
-from tamtree_nodes.local_volume import LocalVolumeKnowledgeSource, parse_volume_roots
 from tamtree_sdk import PluginRegistry
 from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES
 
@@ -36,8 +35,20 @@ def register(registry: PluginRegistry) -> None:
     `Settings()` is constructed here rather than handed in because `register`
     takes only the registry (D-G5) and this is a pure environment read — there is
     no boot-time state to thread, unlike the engine the pgvector adapters need.
+
+    The environment read comes *before* the `tamtree_nodes` import, and that
+    order is load-bearing: this module is an entry point, so plugin discovery
+    imports it on every boot, including the §20.1 kernel-only one where the
+    plugin package is not installed. Unset roots must cost nothing there — and
+    an operator who *did* ask for volume roots on a kernel-only install gets the
+    ImportError they have earned, rather than a source that silently vanishes.
     """
-    roots = parse_volume_roots(Settings().kb_volume_roots)
+    configured = Settings().kb_volume_roots.strip()
+    if not configured:
+        return
+    from tamtree_nodes.local_volume import LocalVolumeKnowledgeSource, parse_volume_roots
+
+    roots = parse_volume_roots(configured)
     if not roots:
         return
     logger.info(

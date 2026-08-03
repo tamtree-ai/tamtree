@@ -20,14 +20,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
-from tamtree_nodes.chunking import STRATEGIES
-from tamtree_nodes.knowledge import (
+from tamtree_sdk.ids import uuid7
+from tamtree_sdk.kb_config import (
+    CHUNK_STRATEGIES,
     DEFAULT_CRAWL_PAGES,
     MAX_CRAWL_PAGES,
-    normalize_exclude_selectors,
+    PREP_MODES,
 )
-from tamtree_nodes.prep import PREP_MODES
-from tamtree_sdk.ids import uuid7
 from tamtree_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, DISTANCE_METRICS
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
@@ -52,9 +51,11 @@ _log = logging.getLogger(__name__)
 # Built from the SDK's own list so the API surface cannot drift from the
 # contract adapters implement — and so adding a metric is one edit, not three.
 _METRIC_PATTERN = f"^({'|'.join(DISTANCE_METRICS)})$"
-# P3.1 (D-K3). Sourced from the chunker rather than restated, so the DTO,
-# the module and migration 0070's CHECK cannot drift apart.
-_STRATEGY_PATTERN = f"^({'|'.join(STRATEGIES)})$"
+# P3.1 (D-K3). Sourced from the SDK's contract vocabulary rather than restated,
+# so the DTO, the chunker and migration 0070's CHECK cannot drift apart. From
+# the SDK and not `tamtree_nodes` because this module is on the `create_app`
+# import path, and the kernel boots with no plugin packages installed (§20.1).
+_STRATEGY_PATTERN = f"^({'|'.join(CHUNK_STRATEGIES)})$"
 # P6.1 (D-K7). `manual` is not in `SYNC_INTERVALS` — it is the absence of a
 # period, not one of them — so it is added here rather than living in a second
 # list the sweep would have to agree with.
@@ -1417,6 +1418,10 @@ async def create_document(
         selector = body.content_selector.strip()
         if selector:
             source_config["content_selector"] = selector
+        # Deferred: `tamtree_nodes` is a plugin package and this module is on
+        # the `create_app` import path (§20.1 boots the API without it).
+        from tamtree_nodes.knowledge import normalize_exclude_selectors
+
         excludes = normalize_exclude_selectors(body.exclude_selectors)
         if excludes:
             source_config["exclude_selectors"] = excludes

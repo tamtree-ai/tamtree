@@ -67,6 +67,11 @@ export function FlowEditorPage() {
   const location = useLocation();
   const { toast } = useToast();
 
+  // T3.2: `?node=` is how a failed run's banner says "the problem is here".
+  // A search param rather than router state, so the link survives being sent
+  // to whoever actually owns the workflow.
+  const focusNodeId = new URLSearchParams(location.search).get('node');
+
   // A composition landed us here with a note about what was created — surface
   // it once per navigation, then clear it through the router so a refresh/back
   // doesn't re-toast. Keyed on `location.key` (not mount) because composing from
@@ -441,6 +446,7 @@ export function FlowEditorPage() {
             affordance.kind === 'test_run' ? (nodeId) => run.mutate(nodeId) : undefined
           }
           runPending={run.isPending || running}
+          focusNodeId={focusNodeId}
         />
       </div>
       {historyOpen && (

@@ -1087,3 +1087,77 @@ describe('trigger health on the canvas (P12.2 TR10e)', () => {
     expect(dot(container)).toBeNull();
   });
 });
+
+/* T3.2: a failed run's banner links here with the node its failure names.
+   Landing on the graph in general would leave the reader to find the step
+   themselves — which is the work the link exists to save. */
+describe('FlowCanvas focusNodeId', () => {
+  function twoNodeDefinition(): FlowDefinition {
+    return {
+      api_version: 'tamtree.dev/v1',
+      flow_type: 'pipeline',
+      nodes: [
+        {
+          id: 'trigger_1',
+          type: 'tamtree.manual_trigger',
+          type_version: 1,
+          params: {},
+          position: [0, 0],
+          settings: DEFAULT_NODE_SETTINGS,
+          credentials: {},
+        },
+        {
+          id: 'greet',
+          type: 'tamtree.set',
+          type_version: 1,
+          params: {},
+          position: [200, 0],
+          settings: DEFAULT_NODE_SETTINGS,
+          credentials: {},
+        },
+      ],
+      connections: [],
+      nodes_in_order: ['trigger_1', 'greet'],
+    } as unknown as FlowDefinition;
+  }
+
+  function renderWithFocus(focusNodeId: string | null) {
+    stubResizeObserver();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <FlowCanvas
+            flowId="flow-1"
+            definition={twoNodeDefinition()}
+            manifests={CANVAS_MANIFESTS}
+            focusNodeId={focusNodeId}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('opens the named step on arrival', async () => {
+    const { container } = renderWithFocus('greet');
+    // The *inspector* for that node — the canvas shows the node either way,
+    // so only the open panel proves the link landed somewhere useful. (The
+    // palette is an `aside` too; the inspector is the last one.)
+    await waitFor(() => {
+      const inspector = [...container.querySelectorAll('aside')].at(-1) as HTMLElement;
+      expect(within(inspector).getByText('Set fields')).toBeInTheDocument();
+      expect(within(inspector).getByText('greet')).toBeInTheDocument();
+    });
+  });
+
+  it('opens nothing when the step named is no longer on the canvas', async () => {
+    // The workflow gets edited after a run fails; a link into a node someone
+    // has since deleted must land quietly, not select the wrong step.
+    const { container } = renderWithFocus('deleted_node');
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    // No inspector took the panel cell — it still holds what it holds when
+    // nothing is selected, rather than the params of some other step.
+    const panel = [...container.querySelectorAll('aside')].at(-1) as HTMLElement;
+    expect(within(panel).queryByText('Set fields')).toBeNull();
+  });
+});

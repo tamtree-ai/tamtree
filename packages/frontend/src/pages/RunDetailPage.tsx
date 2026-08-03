@@ -17,6 +17,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 
 import { AgentTracePanel, hasAgentTrace } from '../components/AgentTracePanel';
+import { RunFailureBanner } from '../components/RunFailureBanner';
 import { RunStatusBadge, startedByLabel } from '../components/RunStatusBadge';
 import { TrustStatusBadge } from '../components/TrustStatusBadge';
 import { RunTimeline } from '../components/RunTimeline';
@@ -47,6 +48,7 @@ import {
   runDurationMs,
 } from '../lib/format';
 import { createProposal, type CreateProposalBody } from '../lib/proposals';
+import { parseRunFailure } from '../lib/run-errors';
 import { cn } from '../lib/utils';
 
 const TERMINAL_RUN = new Set(['succeeded', 'failed', 'cancelled']);
@@ -637,6 +639,9 @@ export function RunDetailPage() {
     manifests.get(step.node_type)?.display_name ?? step.node_type;
   const selected = (picked && steps.find((step) => step.node_id === picked)) || autoPickStep(steps);
   const failedIndex = steps.findIndex((step) => step.status === 'failed');
+  // T3.2: null unless the run row carries a classified failure — a cancel's
+  // reason lives in the same column and is not a fault to assign blame for.
+  const failure = run.status === 'failed' ? parseRunFailure(run.error) : null;
   const progressDetail =
     run.status === 'running' || run.status === 'queued'
       ? 'still working…'
@@ -716,6 +721,11 @@ export function RunDetailPage() {
           }}
         />
       )}
+
+      {/* Above the timeline, because "whose fault was this" is the question a
+          reader arrives with — the steps answer "where", which only matters
+          once they know the run was not theirs to fix (or that it was). */}
+      {failure && <RunFailureBanner failure={failure} flowId={run.flow_id} />}
 
       {steps.length > 0 && (
         <div className="mt-6 rounded border border-hairline bg-surface shadow-card">

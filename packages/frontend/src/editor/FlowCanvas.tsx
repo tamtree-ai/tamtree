@@ -376,6 +376,10 @@ export interface FlowCanvasProps {
   onRunFrom?: (nodeId: string) => void;
   /** Disables "Run from here" while a run is already in flight. */
   runPending?: boolean;
+  /** T3.2: a step to select on arrival — a failed run's banner links here with
+   *  the node its failure names, and the point of the link is landing on that
+   *  node's params rather than on the graph in general. */
+  focusNodeId?: string | null;
 }
 
 function FlowCanvasInner({
@@ -388,6 +392,7 @@ function FlowCanvasInner({
   run,
   onRunFrom,
   runPending,
+  focusNodeId,
 }: FlowCanvasProps) {
   const initial = useMemo(() => flowToGraph(definition, manifests), [definition, manifests]);
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>(initial.nodes);
@@ -534,6 +539,18 @@ function FlowCanvasInner({
     },
     [nodes, setNodes],
   );
+
+  /* T3.2: arriving from a failed run's banner, land on the step that failed.
+     The ref makes it a once-per-id move rather than a standing instruction —
+     the graph re-renders constantly, and re-asserting the selection on every
+     one of those would fight whatever the user clicked next. */
+  const focused = useRef<string | null>(null);
+  useEffect(() => {
+    if (!focusNodeId || focused.current === focusNodeId) return;
+    if (!nodes.some((node) => node.id === focusNodeId)) return; // graph still loading
+    focused.current = focusNodeId;
+    selectNodeById(focusNodeId);
+  }, [focusNodeId, nodes, selectNodeById]);
 
   /* Undo/redo keys are bound at the document while the canvas is mounted, not on
      the wrapper div: a wrapper listener only fires once focus already sits on a

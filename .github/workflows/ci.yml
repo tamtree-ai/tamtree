@@ -20,6 +20,22 @@ jobs:
       - run: uv run mypy
       - run: uv run lint-imports
 
+  migration-history:
+    name: migrations on main are append-only (§10.1)
+    runs-on: ubuntu-latest
+    # test_migrations_linear.py catches a forked history. It cannot catch the
+    # repair that re-parents a migration already on main to sort the chain by
+    # timestamp: that stays single-headed and linear, and silently skips the
+    # inserted revision on every database already stamped past it.
+    steps:
+      - uses: actions/checkout@v4
+        # The baseline is origin/main, so this job needs real history — the
+        # default shallow fetch would leave the check unable to resolve it.
+        with:
+          fetch-depth: 0
+      # Stdlib + git only: no uv sync, so this stays a seconds-long job.
+      - run: python3 scripts/check_migrations_append_only.py
+
   python-tests:
     name: pytest ${{ matrix.package }} (cov >= ${{ matrix.cov }}%)
     runs-on: ubuntu-latest

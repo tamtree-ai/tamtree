@@ -5,7 +5,7 @@
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
-.PHONY: help bootstrap infra infra-down dev worker worker-runs worker-system kill-workers provision-roles migration gates test lint kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check journey docs docs-build clean monitoring-sync monitoring-sync-check
+.PHONY: help bootstrap infra infra-down dev worker worker-runs worker-system kill-workers provision-roles migration migrations-check gates test lint kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check journey docs docs-build clean monitoring-sync monitoring-sync-check
 
 # A bare `make` lists the targets rather than running the first one — nobody
 # wants `make` to mean `make bootstrap` by accident. Every target's `## text`
@@ -199,13 +199,19 @@ docs: ## serve docs/ with hot reload on http://127.0.0.1:8001
 docs-build: ## P10.6 release gate: build the docs into site/ the way CI does
 	uv run --with mkdocs-material mkdocs build --strict
 
-lint: ## ruff + mypy + import-linter + pnpm lint/typecheck
+lint: ## ruff + mypy + import-linter + migration history + pnpm lint/typecheck
 	uv run ruff check .
 	uv run ruff format --check .
 	uv run mypy
 	uv run lint-imports
+	$(MAKE) --no-print-directory migrations-check
 	pnpm lint
 	pnpm typecheck
+
+# Same check CI runs, so a re-parented migration is caught before the push
+# rather than on the PR. Needs an up-to-date origin/main to compare against.
+migrations-check: ## fail if this branch edits a migration already on origin/main (§10.1)
+	python3 scripts/check_migrations_append_only.py
 
 test: ## pytest + the JS test suites
 	uv run pytest

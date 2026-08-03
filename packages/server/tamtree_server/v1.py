@@ -53,6 +53,7 @@ from tamtree_engine import (
     validate_flow,
 )
 from tamtree_sdk import RESOURCE_API_VERSION, FlowDefinition, Item, PluginRegistry
+from tamtree_sdk.errors import unresolvable_agent
 from tamtree_sdk.events import HumanMessageEvent
 from tamtree_sdk.hooks import WorkspaceContext
 from tamtree_sdk.ids import uuid7
@@ -123,7 +124,7 @@ class ApiError(Exception):
 
 
 class FlowValidationApiError(ApiError):
-    """The 422 a rejected flow definition gets, in the §6.14 error language (T4.1).
+    """A refused flow definition, in the §6.14 error language (T4.1).
 
     The §11.1 envelope is unchanged — `code`/`message`/`detail` are what every
     existing client already reads, and `detail` stays the list of human strings
@@ -134,16 +135,21 @@ class FlowValidationApiError(ApiError):
 
     Adding rather than replacing is the point. A flow that fails publish and a
     flow that fails at 3am now speak one vocabulary, without a client having to
-    be updated to keep reading the errors it reads today.
+    be updated to keep reading the errors it reads today — which is also why the
+    status and envelope code are parameters: the P-AGENTS reference gate has
+    answered 409 `conflict` since it was written, and gaining a machine-readable
+    issue list is no reason to change the answer clients are coded against.
     """
 
-    def __init__(self, issues: list[ValidationIssue]) -> None:
-        super().__init__(
-            422,
-            "validation_error",
-            "flow definition is invalid",
-            detail=[str(issue) for issue in issues],
-        )
+    def __init__(
+        self,
+        issues: list[ValidationIssue],
+        *,
+        status: int = 422,
+        code: str = "validation_error",
+        message: str = "flow definition is invalid",
+    ) -> None:
+        super().__init__(status, code, message, detail=[str(issue) for issue in issues])
         self.issues = issues
 
     def response(self) -> JSONResponse:
@@ -568,35 +574,66 @@ async def check_compute_entitlements(
         )
 
 
-def _pinned_agent_ids(definition: FlowDefinition, registry: PluginRegistry) -> list[str]:
-    """`agent_id`s referenced by `ai_root` nodes — a crew's lead, or a
-    pipeline's Agent step (`tamtree.agent_step`). Keyed on the manifest kind and
-    the param, never the node type, so a new agent-carrying node is pinned and
-    re-checked at publish without touching this."""
+def _pinned_agent_ids(
+    definition: FlowDefinition, registry: PluginRegistry
+) -> list[tuple[str, str]]:
+    """`(node_id, agent_id)` for every standalone agent this flow references.
+
+    Two kinds, both fatal at run time and therefore both gated here:
+
+    - an `ai_root` node's own `agent_id` — a crew's lead, or a pipeline's Agent
+      step (`tamtree.agent_step`). Keyed on the manifest kind and the param,
+      never the node type, so a new agent-carrying node is pinned and re-checked
+      at publish without touching this;
+    - a crew member's `agent_id` (T4.2). Members live in the lead's `members`
+      param because crew composition is per-flow (decision 1), so they are
+      invisible to a walk over node params alone — which is exactly how a crew
+      with a dangling member agent used to save, publish, and then die in
+      `_resolve_member_agents` at run time. The member's reference is anchored to
+      the lead node: members are an editor-side projection of that node (IC1),
+      so the lead is the only real node an editor could chip.
+    """
     manifests = {name: impl.manifest for name, impl in registry.nodes().items()}
-    ids: list[str] = []
+    ids: list[tuple[str, str]] = []
     for node in definition.nodes:
         manifest = manifests.get(node.type)
         if manifest is None or manifest.kind != "ai_root":
             continue
         raw = node.params.get("agent_id")
         if raw:
-            ids.append(str(raw))
+            ids.append((node.id, str(raw)))
+        members = node.params.get("members")
+        if not isinstance(members, list):
+            continue
+        for member in members:
+            if isinstance(member, dict) and member.get("agent_id"):
+                ids.append((node.id, str(member["agent_id"])))
     return ids
 
 
 async def _check_agent_attachment(
     conn: AsyncConnection, definition: FlowDefinition, registry: PluginRegistry
 ) -> None:
-    """An `ai_root` node may reference a standalone agent by `agent_id`
-    (P-AGENTS) — a crew's lead or a pipeline's Agent step: it must exist in this
-    workspace with a published active version. RLS keeps foreign-workspace ids
-    invisible (surface as 409 not-found). Re-checked at publish so an agent
-    deleted after draft-save can't ship."""
-    ids = _pinned_agent_ids(definition, registry)
-    if not ids:
+    """A flow's standalone agent references (P-AGENTS) — a crew's lead, its
+    members, or a pipeline's Agent step: each must exist in this workspace with
+    a published active version. RLS keeps foreign-workspace ids invisible
+    (surface as not-found). Re-checked at publish so an agent deleted after
+    draft-save can't ship.
+
+    T4.2: the refusal now carries the taxonomy. `resource.agent_unresolvable` is
+    the code a *run* dies with on the same reference, node coordinates let the
+    editor open on the offending node, and every unresolvable reference is
+    collected so one save reports the whole list. The HTTP status and envelope
+    code are unchanged (409 `conflict`) — the shape clients already handle — and
+    the `active_version_id` predicate stays this transaction's own SQL rather
+    than a `resolve_agent` call, because RLS inside the caller's workspace scope
+    is what makes a foreign agent invisible here. It matches the resolver's
+    `_HEAD_SQL` join condition, which is the invariant that must not drift.
+    """
+    references = _pinned_agent_ids(definition, registry)
+    if not references:
         return
-    for agent_id in ids:
+    for _, agent_id in references:
         try:
             uuid.UUID(agent_id)
         except ValueError as error:
@@ -607,13 +644,27 @@ async def _check_agent_attachment(
                 "SELECT id FROM agents WHERE id = ANY(CAST(:ids AS uuid[]))"
                 " AND active_version_id IS NOT NULL"
             ),
-            {"ids": ids},
+            {"ids": [agent_id for _, agent_id in references]},
         )
     ).all()
     found = {str(row.id) for row in rows}
-    for agent_id in ids:
-        if agent_id not in found:
-            raise ApiError(409, "conflict", f"agent {agent_id} not found")
+    unresolvable = [
+        unresolvable_agent(agent_id, node_id=node_id).error
+        for node_id, agent_id in dict.fromkeys(references)
+        if agent_id not in found
+    ]
+    if unresolvable:
+        raise FlowValidationApiError(
+            [
+                ValidationIssue(
+                    error.message, node_id=error.node_id, code=error.code, field=error.field
+                )
+                for error in unresolvable
+            ],
+            status=409,
+            code="conflict",
+            message=unresolvable[0].message,
+        )
 
 
 async def _check_skill_attachments(

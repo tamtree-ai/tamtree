@@ -7,6 +7,12 @@ agent invisible → not-found, never a leak); publish re-checks so an agent
 deleted after the draft was saved cannot slip through. The app runs on the
 `tamtree_engine` role, proving the migration-0014 SELECT grant that lets the
 flow path read `agents`.
+
+T4.2 kept the status and envelope code and changed what they carry: the
+refusal now names `resource.agent_unresolvable` — the code the run this gate
+prevents would have failed with — and says "is not published in this
+workspace", which covers the deleted case and the withdrawn-version case the
+old "not found" was wrong about.
 """
 
 import uuid
@@ -173,7 +179,10 @@ async def test_unknown_agent_rejected(api: tuple[httpx.AsyncClient, str]) -> Non
     client, _ = api
     created = await _post_flow(client, "crew missing agent", str(uuid.uuid4()))
     assert created.status_code == 409, created.text
-    assert "not found" in created.json()["error"]["message"]
+    error = created.json()["error"]
+    assert "is not published" in error["message"]
+    # T4.2: the same code the run this refusal prevents would have failed with.
+    assert [issue["title"] for issue in error["issues"]] == ["resource.agent_unresolvable"]
 
 
 async def test_foreign_workspace_agent_is_invisible(
@@ -189,7 +198,7 @@ async def test_foreign_workspace_agent_is_invisible(
     agent_id = await _seed_agent(admin_engine, foreign_ws, name="Foreign Lead")
     created = await _post_flow(client, "crew with foreign agent", agent_id)
     assert created.status_code == 409, created.text
-    assert "not found" in created.json()["error"]["message"]
+    assert "is not published" in created.json()["error"]["message"]
 
 
 async def test_publish_recheck_catches_deleted_agent(
@@ -208,7 +217,7 @@ async def test_publish_recheck_catches_deleted_agent(
 
     published = await client.post(f"/api/flows/{flow_id}/publish", headers=CSRF)
     assert published.status_code == 409, published.text
-    assert "not found" in published.json()["error"]["message"]
+    assert "is not published" in published.json()["error"]["message"]
 
 
 # -- the same gate, from a pipeline's Agent step (task 2.4) ---------------------
@@ -236,7 +245,7 @@ async def test_agent_step_reference_is_checked_like_a_crew_lead(
 
     missing = await _post_pipeline(client, "pipeline missing agent", str(uuid.uuid4()))
     assert missing.status_code == 409, missing.text
-    assert "not found" in missing.json()["error"]["message"]
+    assert "is not published" in missing.json()["error"]["message"]
 
 
 async def test_agent_step_publish_rechecks_the_agent(
@@ -264,5 +273,5 @@ def test_agent_step_pins_its_agent_but_harvests_no_skills() -> None:
     assert "tamtree.agent_step" in registry.nodes()
     definition = FlowDefinition.model_validate(_pipeline_definition("ag-1"))
 
-    assert _pinned_agent_ids(definition, registry) == ["ag-1"]
+    assert _pinned_agent_ids(definition, registry) == [("summarize", "ag-1")]
     assert _pinned_skill_versions(definition, registry) == []

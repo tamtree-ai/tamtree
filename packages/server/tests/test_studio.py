@@ -630,6 +630,163 @@ async def test_publish_versions_the_draft(
     assert all(row.status == "published" and row.published_by is not None for row in rows)
 
 
+async def _seed_published_agent(engine: AsyncEngine, workspace_id: str) -> str:
+    """An agent with an active version — what `resolve_agent` needs to find."""
+    agent_id, version_id = str(uuid.uuid4()), str(uuid.uuid4())
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO agents (id, workspace_id, name) VALUES (:id, :ws, :name)"),
+            {"id": agent_id, "ws": workspace_id, "name": f"Agent {agent_id[:8]}"},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO agent_versions (id, workspace_id, agent_id, version, instructions)"
+                " VALUES (:id, :ws, :aid, 1, 'Be helpful.')"
+            ),
+            {"id": version_id, "ws": workspace_id, "aid": agent_id},
+        )
+        await conn.execute(
+            text("UPDATE agents SET active_version_id = :vid WHERE id = :id"),
+            {"vid": version_id, "id": agent_id},
+        )
+    return agent_id
+
+
+def _crew_referencing(
+    agent_id: str, *, members: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    params: dict[str, Any] = {"agent_id": agent_id}
+    if members is not None:
+        params["members"] = members
+    return {
+        "flow_type": "crew",
+        "nodes": [
+            {"id": "lead", "type": "tamtree.agent", "position": [0.0, 0.0], "params": params}
+        ],
+        "connections": [],
+        "nodes_in_order": ["lead"],
+    }
+
+
+async def _post_crew(api: httpx.AsyncClient, name: str, definition: dict[str, Any]) -> Any:
+    return await api.post(
+        "/api/flows",
+        json={"name": name, "flow_type": "crew", "definition": definition},
+        headers=CSRF,
+    )
+
+
+class TestAgentReferencesAreGatedInTheRunsLanguage:
+    """T4.2 — the P-AGENTS reference gate, extended and re-voiced.
+
+    The gate itself is not new: `_check_agent_attachment` has refused a flow
+    whose `ai_root` node names an agent with no published active version since
+    P-AGENTS.2, at save and again at publish. Two things were missing.
+
+    **Crew members were never checked at all.** They live in the lead's
+    `members` param (composition is per-flow, decision 1), so a walk over node
+    params could not see them — which is how a crew with a dangling member agent
+    saved, published, and then died in `_resolve_member_agents` at 3am.
+
+    **And the refusal did not speak the taxonomy**: a bare `409 conflict` with
+    no code and no coordinates, while the run it prevented would have failed
+    with `resource.agent_unresolvable`. Now both surfaces say the same thing.
+    """
+
+    async def test_a_crew_whose_lead_and_members_resolve_publishes(
+        self, api: httpx.AsyncClient, admin_engine: AsyncEngine
+    ) -> None:
+        workspace_id = (await api.get("/api/auth/me")).json()["workspace_id"]
+        lead = await _seed_published_agent(admin_engine, workspace_id)
+        member = await _seed_published_agent(admin_engine, workspace_id)
+        created = await _post_crew(
+            api,
+            "resolvable crew",
+            _crew_referencing(lead, members=[{"name": "Billing", "agent_id": member}]),
+        )
+        assert created.status_code == 201, created.text
+        published = await api.post(f"/api/flows/{created.json()['id']}/publish", headers=CSRF)
+        assert published.status_code == 200, published.text
+
+    async def test_an_unresolvable_lead_is_refused_with_the_code_a_run_would_use(
+        self, api: httpx.AsyncClient
+    ) -> None:
+        ghost = str(uuid.uuid4())
+        refused = await _post_crew(api, "dangling crew", _crew_referencing(ghost))
+        # The HTTP contract is unchanged — clients have handled 409 `conflict`
+        # from this gate since P-AGENTS.2, and a machine-readable issue list is
+        # no reason to move it.
+        assert refused.status_code == 409, refused.text
+        error = refused.json()["error"]
+        assert error["code"] == "conflict"
+
+        issues = error["issues"]
+        assert [issue["title"] for issue in issues] == ["resource.agent_unresolvable"]
+        assert issues[0]["category"] == "resource"
+        # Coordinates the editor opens on — a message alone leaves the author
+        # hunting for which node names the missing agent.
+        assert (issues[0]["node_id"], issues[0]["field"]) == ("lead", "agent_id")
+        assert ghost in str(issues[0]["detail"])
+
+    async def test_an_unresolvable_member_is_refused_too(
+        self, api: httpx.AsyncClient, admin_engine: AsyncEngine
+    ) -> None:
+        """The gap this task closes: the lead resolves, so every pre-T4.2 check
+        passed and the crew shipped with a member that could not be built."""
+        workspace_id = (await api.get("/api/auth/me")).json()["workspace_id"]
+        lead = await _seed_published_agent(admin_engine, workspace_id)
+        ghost = str(uuid.uuid4())
+        refused = await _post_crew(
+            api,
+            "dangling member",
+            _crew_referencing(lead, members=[{"name": "Billing", "agent_id": ghost}]),
+        )
+        assert refused.status_code == 409, refused.text
+        issues = refused.json()["error"]["issues"]
+        assert [issue["title"] for issue in issues] == ["resource.agent_unresolvable"]
+        assert ghost in str(issues[0]["detail"])
+        # Anchored to the lead: members are a projection of that node (IC1), so
+        # it is the only real node the canvas could highlight.
+        assert issues[0]["node_id"] == "lead"
+
+    async def test_every_unresolvable_reference_is_reported_at_once(
+        self, api: httpx.AsyncClient
+    ) -> None:
+        """One save, one list — the way `validate_flow` has always worked. The
+        gate used to raise on the first missing id, so a crew with three dead
+        references took three round trips to learn about three problems."""
+        ghosts = [str(uuid.uuid4()) for _ in range(3)]
+        refused = await _post_crew(
+            api,
+            "all dangling",
+            _crew_referencing(
+                ghosts[0],
+                members=[
+                    {"name": "Billing", "agent_id": ghosts[1]},
+                    {"name": "Support", "agent_id": ghosts[2]},
+                ],
+            ),
+        )
+        assert refused.status_code == 409, refused.text
+        reported = str(refused.json()["error"]["issues"])
+        assert all(ghost in reported for ghost in ghosts)
+
+    async def test_a_member_configured_inline_references_nothing(
+        self, api: httpx.AsyncClient, admin_engine: AsyncEngine
+    ) -> None:
+        """The negative that keeps the check honest: a member with no `agent_id`
+        is configured in the flow itself and has nothing to resolve, so it must
+        not be dragged into the gate."""
+        workspace_id = (await api.get("/api/auth/me")).json()["workspace_id"]
+        lead = await _seed_published_agent(admin_engine, workspace_id)
+        created = await _post_crew(
+            api,
+            "inline member",
+            _crew_referencing(lead, members=[{"name": "Billing", "instructions": "Refunds."}]),
+        )
+        assert created.status_code == 201, created.text
+
+
 async def test_draft_flow_cannot_activate(api: httpx.AsyncClient) -> None:
     flow = await _create_flow(api)
     response = await api.post(f"/api/flows/{flow['id']}/activate", headers=CSRF)

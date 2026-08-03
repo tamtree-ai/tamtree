@@ -42,6 +42,7 @@ __all__ = [
     "exception_chain",
     "new_error_ref",
     "sanitized_message",
+    "unresolvable_agent",
 ]
 
 
@@ -236,6 +237,28 @@ class TamtreeRunError(Exception):
         field: str | None = None,
     ) -> TamtreeRunError:
         return cls(RunError.of(code, message, node_id=node_id, field=field))
+
+
+#: The sentence an author reads when a flow names an agent the workspace does
+#: not publish. It lives here, beside the taxonomy, because the *same* words and
+#: the *same* code have to come back from two places — the publish gate that
+#: refuses the flow (T4.2) and the run that would otherwise have died on it —
+#: and two copies of a sentence is how two surfaces start disagreeing about
+#: whether they are describing one problem.
+_UNRESOLVABLE_AGENT = (
+    "agent {agent_id!r} is not published in this workspace (deleted, or its "
+    "published version withdrawn) — publish the agent, or point this at another"
+)
+
+
+def unresolvable_agent(agent_id: str, *, node_id: str | None = None) -> TamtreeRunError:
+    """`resource.agent_unresolvable`, anchored to the node that names the agent."""
+    return TamtreeRunError.of(
+        "resource.agent_unresolvable",
+        _UNRESOLVABLE_AGENT.format(agent_id=agent_id),
+        node_id=node_id,
+        field="agent_id",
+    )
 
 
 # -- classification ---------------------------------------------------------

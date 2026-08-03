@@ -32,11 +32,36 @@ if TYPE_CHECKING:
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
 
 
-def _db_upgrade() -> None:
+def _db_upgrade() -> int:
+    """Apply the packaged migrations, refusing to run against a forked history.
+
+    Two branches that each add a migration from the same parent merge clean —
+    the filenames differ — and only fail here, where alembic's own error names
+    neither head nor the remedy. The boot preflight stays warn-only on multiple
+    heads on purpose (a guard must not fail closed on its own uncertainty), so
+    this is the place that says it out loud.
+    """
+    import sys
+
     from alembic import command
     from alembic.config import Config
 
+    from tamtree_server.db.preflight import packaged_heads
     from tamtree_server.settings import Settings
+
+    heads = packaged_heads(MIGRATIONS_DIR)
+    if heads is not None and len(heads) > 1:
+        print(
+            f"{len(heads)} migration heads: {', '.join(sorted(heads))}\n"
+            "Two branches added migrations from the same parent revision.\n"
+            "Fix (one line, in YOUR branch's migration — never the one already on main):\n"
+            '  set  down_revision = "<the other head above>"  and rerun.',
+            file=sys.stderr,
+        )
+        return 1
+    # heads is None → the scripts cannot be read at all (duplicate revision ids,
+    # a syntax error). Fall through and let alembic fail loudly on its own, as
+    # it does today: for that case its message is the more useful one.
 
     database_url = Settings().database_url
 
@@ -44,6 +69,7 @@ def _db_upgrade() -> None:
     config.set_main_option("script_location", str(MIGRATIONS_DIR))
     config.set_main_option("sqlalchemy.url", database_url)
     command.upgrade(config, "head")
+    return 0
 
 
 # The non-owner runtime roles the migrations create (§10.1). `provision-roles`
@@ -2570,7 +2596,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "webhook":
         _run_webhook(args.host, args.port, args.reload)
     elif args.command == "db" and args.db_command == "upgrade":
-        _db_upgrade()
+        return _db_upgrade()
     elif args.command == "db" and args.db_command == "provision-roles":
         _provision_roles()
     elif args.command == "all":

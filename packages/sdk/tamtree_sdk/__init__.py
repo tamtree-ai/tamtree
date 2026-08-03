@@ -107,6 +107,12 @@ from tamtree_sdk.http_client import SafeHttpClient
 from tamtree_sdk.ids import uuid7
 from tamtree_sdk.indexing import IndexedItem, Indexer, IndexItem, IndexResult
 from tamtree_sdk.items import BinaryRef, Item
+from tamtree_sdk.kb_config import (
+    CHUNK_STRATEGIES,
+    DEFAULT_CRAWL_PAGES,
+    MAX_CRAWL_PAGES,
+    PREP_MODES,
+)
 from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec, RecordMapping
 from tamtree_sdk.licensing import ManifestWarning, looks_like_spdx
 from tamtree_sdk.manifest import (
@@ -184,8 +190,10 @@ from tamtree_sdk.vectorstore import (
 __version__ = "0.1.0.dev0"
 
 __all__ = [
+    "CHUNK_STRATEGIES",
     "CODE_CATEGORIES",
     "CONTRACTS_VERSION",
+    "DEFAULT_CRAWL_PAGES",
     "DEFAULT_DISTANCE_METRIC",
     "DISTANCE_METRICS",
     "ENTRY_POINT_GROUPS",
@@ -202,8 +210,10 @@ __all__ = [
     "GROUP_TELEMETRY_EXPORTERS",
     "GROUP_TOOLS",
     "GROUP_VECTOR_STORES",
+    "MAX_CRAWL_PAGES",
     "MAX_PAGES_CAP",
     "NODE_TYPE_PREFIX",
+    "PREP_MODES",
     "RESERVED_ENTRY_POINT_GROUPS",
     "RESOURCE_API_VERSION",
     "RRF_K",

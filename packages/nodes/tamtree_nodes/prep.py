@@ -29,6 +29,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from tamtree_sdk.kb_config import PREP_MODES
+
 __all__ = [
     "DEFAULT_SUMMARIZE_PROMPT",
     "PREP_MODES",
@@ -40,10 +42,6 @@ __all__ = [
     "redact_blocks",
     "redact_metadata",
 ]
-
-#: What a document's text may be put through. `none` is the default and the
-#: pre-P7.3 behaviour exactly.
-PREP_MODES = ("none", "summarize", "code")
 
 #: How a summary is used. `replace` chunks the summary instead of the document;
 #: `abstract` keeps the full text and carries the summary as metadata.

@@ -16,13 +16,16 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from tamtree_sdk.extension_manifest import ExtensionManifest
 from tamtree_sdk.extensions import IngestContext, SourceDocument
 from tamtree_sdk.http_client import SafeHttpClient
+from tamtree_sdk.kb_config import DEFAULT_CRAWL_PAGES, MAX_CRAWL_PAGES
 from tamtree_sdk.manifest import ParamField
 
 if TYPE_CHECKING:
     from urllib.robotparser import RobotFileParser
 
 __all__ = [
+    "DEFAULT_CRAWL_PAGES",
     "KNOWLEDGE_SOURCES",
+    "MAX_CRAWL_PAGES",
     "CrawlKnowledgeSource",
     "UploadKnowledgeSource",
     "UrlKnowledgeSource",
@@ -34,13 +37,6 @@ __all__ = [
 # 25 MB per source document — well under the object-store limits, generous for
 # text/markdown/PDF while keeping a single ingest activity bounded.
 MAX_DOCUMENT_BYTES = 25 * 1024 * 1024
-
-#: P6.2 (D-K7) crawl bounds. The default is small on purpose — a first crawl
-#: should finish while the user is still watching it — and the cap is what stops
-#: a typo'd seed from enumerating a whole CDN. Both are per crawl document, and
-#: a site needing more is better modelled as several seeded crawls.
-DEFAULT_CRAWL_PAGES = 25
-MAX_CRAWL_PAGES = 100
 
 #: Identifies the crawler to `robots.txt`. A real token rather than a browser
 #: string: a site operator who wants to exclude this crawler must have something

@@ -242,8 +242,20 @@ from typing import Final
 # keyword to an older hand-rolled double is a TypeError at call time. The
 # in-tree implementations and the SDK's `FakeRetriever` were both updated.
 # `^1.x` pins load unchanged.
-# 1.22.0 (workflow-nodes, loop-body picker): additive — `ParamType` gains
+# 1.22.0 (knowledge-rag, §20.1 repair): additive — `kb_config`, the knowledge
+# base's config vocabularies (`CHUNK_STRATEGIES`, `PREP_MODES`,
+# `DEFAULT_CRAWL_PAGES` / `MAX_CRAWL_PAGES`). No new behaviour and no new
+# values: these are the same tuples `tamtree_nodes.chunking` and
+# `tamtree_nodes.prep` already exported, moved to the one package both the API
+# and the plugin may import. They had to move because the API names them to
+# build its DTO patterns, and a module-level `from tamtree_nodes import ...` on
+# the `create_app` path breaks the §20.1 kernel-only boot outright — which is
+# exactly what `make kernel-smoke` caught. `tamtree_nodes` re-exports every
+# name under its old spelling, so no plugin import changes. A bump for the
+# reason 1.7.0 was one: new importable surface, even where the objects are not
+# new. `^1.x` pins load unchanged.
+# 1.23.0 (workflow-nodes, loop-body picker): additive — `ParamType` gains
 # `"loop_body_reference"`, the Loop node's published-pipeline picker for
 # `flow_id`. Same shape of widening as 1.13.0's `"crew_reference"` and
 # backward-compatible for the same reason: existing plugins never emit it.
-CONTRACTS_VERSION: Final = "1.22.0"
+CONTRACTS_VERSION: Final = "1.23.0"

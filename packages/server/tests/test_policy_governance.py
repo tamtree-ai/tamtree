@@ -263,7 +263,7 @@ async def test_advisory_changes_stay_editor_grade_and_unaudited(
         await editor.aclose()
 
 
-# -- the per-rule on/off switch (0073) -----------------------------------------
+# -- the per-rule on/off switch (0084) -----------------------------------------
 
 
 async def test_switching_a_rule_off_keeps_the_document_and_its_history(

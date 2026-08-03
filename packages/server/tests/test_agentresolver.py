@@ -264,7 +264,7 @@ async def test_mandatory_policies_auto_attach(admin_engine: AsyncEngine) -> None
 
 
 async def test_switched_off_policies_never_reach_the_prompt(admin_engine: AsyncEngine) -> None:
-    """0073: a policy that is switched off stays attached and keeps its text,
+    """0084: a policy that is switched off stays attached and keeps its text,
     but resolves to nothing — whether it was listed explicitly or auto-attached
     because it is mandatory."""
     ws = await _seed_workspace(admin_engine)

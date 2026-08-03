@@ -10,19 +10,24 @@ pass's output and the run's `$vars`.
 
 from collections.abc import AsyncIterator, Iterator
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
 from tamtree_engine import (
     TQ_DEFAULT,
     EngineSettings,
+    FileObjectStore,
     InMemoryFlowProvider,
     InMemoryObjectStore,
+    ObjectStore,
     PipelineWorkflow,
     RunInput,
     RuntimeContext,
     StepRecord,
     UsageTotals,
+    WorkspaceObjectStore,
+    nested_trigger_input_key,
     step_output_key,
 )
 from tamtree_engine.lifecycle import RunLifecycleStatus, validate_transition
@@ -274,7 +279,7 @@ def _registry() -> PluginRegistry:
 def _ctx(
     flows: dict[tuple[str, int], FlowDefinition],
     runs: RecordingRunStore,
-    store: InMemoryObjectStore,
+    store: ObjectStore,
 ) -> RuntimeContext:
     return RuntimeContext(
         registry=_registry(),
@@ -315,9 +320,9 @@ async def _run(
     *,
     run_id: str,
     runs: RecordingRunStore | None = None,
-    store: InMemoryObjectStore | None = None,
+    store: ObjectStore | None = None,
     step_prefix: str = "",
-) -> tuple[Any, RecordingRunStore, InMemoryObjectStore]:
+) -> tuple[Any, RecordingRunStore, ObjectStore]:
     runs = runs or RecordingRunStore()
     store = store or InMemoryObjectStore()
     ctx = _ctx(flows, runs, store)
@@ -589,6 +594,31 @@ async def test_a_contract_violation_fails_without_starting_a_child(client: Clien
         )
     assert "expected input" in str(excinfo.value.cause)
     assert not any(record.node_id.startswith("lp:") for record in runs.steps)
+
+
+async def test_a_loop_runs_against_the_real_file_backed_store(
+    client: Client, tmp_path: Path
+) -> None:
+    """Every other test here runs on `InMemoryObjectStore`, which validates no
+    keys at all — so the `{node}:{k}` pass id sailed through the suite while
+    breaking *every* Loop node in a real deployment: `FileObjectStore`,
+    `S3ObjectStore` and the `WorkspaceObjectStore` tenant fence all enforce a
+    per-segment charset that omitted `:`, and the first pass died staging its
+    trigger doc. Run one loop through the real backend *behind the fence* so
+    that can't ship again."""
+    store = WorkspaceObjectStore(FileObjectStore(tmp_path / "objects"), "ws-1")
+    output, runs, _ = await _run(
+        client,
+        {("flow-parent", 1): _parent_flow(), ("flow-body", 1): _body_flow()},
+        run_id="run-fs1",
+        store=store,
+    )
+    assert output.status == "succeeded"
+    assert _passes(runs) == [f"lp:{k}" for k in range(5)]
+    assert [item.json_["n"] for item in ProbeNode.received["p"]] == [0, 2, 4, 6, 8]
+    # The colon-bearing keys really are on disk, readable back through the fence.
+    assert await store.get_json(step_output_key("ws-1", "run-fs1", "lp:0")) is not None
+    assert await store.get_json(nested_trigger_input_key("ws-1", "run-fs1", "lp:0.")) is not None
 
 
 async def test_a_loop_charges_one_nesting_level_however_many_passes(client: Client) -> None:

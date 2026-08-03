@@ -2303,7 +2303,7 @@ def main(argv: list[str] | None = None) -> int:
     rotate_dek.add_argument("--workspace", required=True, help="workspace id to rotate")
 
     errors = subparsers.add_parser(
-        "errors", help="operator lookup for captured run failures (D-E7, §6.11)"
+        "errors", help="operator lookup for captured run failures (D-E7, §6.14)"
     )
     errors_sub = errors.add_subparsers(dest="errors_command", required=True)
     errors_show = errors_sub.add_parser(

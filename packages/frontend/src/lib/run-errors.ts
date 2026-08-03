@@ -102,7 +102,14 @@ const CATEGORY_COPY: Record<ErrorCategory, FailureCopy> = {
   },
   resource: {
     title: 'This run failed because something it needs is missing',
-    lead: () => 'The workflow points at something that could not be found or is not published yet.',
+    // T4.3: publish now refuses a flow whose references do not resolve, so a
+    // `resource` fault at *run* time means they stopped resolving afterwards —
+    // validity is point-in-time. Saying so is the difference between "you
+    // shipped something broken" and "something moved underneath you", and it
+    // names the move that re-checks it.
+    lead: () =>
+      'The workflow points at something that has since been deleted or unpublished — it' +
+      ' resolved when this workflow was published. Re-publish to re-check its references.',
     showMessage: true,
     tone: 'warning',
     chip: 'Missing',

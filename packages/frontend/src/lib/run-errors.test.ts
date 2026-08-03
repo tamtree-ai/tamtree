@@ -87,6 +87,15 @@ describe('failureCopy', () => {
     expect(copyFor('resource.missing').title).toMatch(/something it needs is missing/i);
   });
 
+  it('tells a resource failure that its references were checked at publish', () => {
+    // T4.3: publish now refuses a flow whose references do not resolve, so one
+    // reaching a *run* means something moved afterwards. Without saying so, the
+    // copy reads as "you shipped this broken" — which is now never true.
+    const lead = copyFor('resource.missing').lead;
+    expect(lead).toMatch(/since been deleted or unpublished/i);
+    expect(lead).toMatch(/re-publish/i);
+  });
+
   it('degrades an unknown code to its category rather than rendering nothing', () => {
     // This is what keeps the taxonomy append-only: a code shipped by a newer
     // worker reads correctly here with no frontend release behind it.

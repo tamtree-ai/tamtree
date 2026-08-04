@@ -5,7 +5,7 @@
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
-.PHONY: help bootstrap infra infra-down dev worker worker-runs worker-system kill-workers provision-roles gates test lint kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check journey docs docs-build clean monitoring-sync monitoring-sync-check
+.PHONY: help bootstrap infra infra-down dev worker worker-runs worker-system kill-workers provision-roles migration migrations-check gates test lint kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check journey docs docs-build clean monitoring-sync monitoring-sync-check
 
 # A bare `make` lists the targets rather than running the first one — nobody
 # wants `make` to mean `make bootstrap` by accident. Every target's `## text`
@@ -77,6 +77,17 @@ bootstrap: ## deps + infra + migrations + runtime roles + dev fixtures
 
 provision-roles: ## give the non-owner runtime roles a LOGIN so api/worker connect as them (SEC-C1)
 	uv run tamtree db provision-roles
+
+# The revision id is a Unix timestamp — seconds since the epoch, which carries
+# no timezone to get wrong on someone else's machine. Two branches writing "the
+# next" migration collide neither on the id nor on the filename. They can still
+# both hang off the same parent — `tamtree db upgrade` catches that and tells
+# you which `down_revision` to re-point. Needs no database; `env.py` only
+# connects on upgrade/downgrade.
+migration: ## new migration: make migration m="short_slug"
+	@test -n "$(m)" || { echo 'usage: make migration m="short_slug"'; exit 1; }
+	cd packages/server && uv run alembic revision \
+		--rev-id "$$(date +%s)" -m "$(m)"
 
 infra: ## start Postgres+pgvector, Redis, Temporal (+UI), MailPit
 	$(COMPOSE) up -d --wait postgres redis temporal temporal-ui mailpit
@@ -194,13 +205,19 @@ docs: ## serve docs/ with hot reload on http://127.0.0.1:8001
 docs-build: ## P10.6 release gate: build the docs into site/ the way CI does
 	uv run --with mkdocs-material mkdocs build --strict
 
-lint: ## ruff + mypy + import-linter + pnpm lint/typecheck
+lint: ## ruff + mypy + import-linter + migration history + pnpm lint/typecheck
 	uv run ruff check .
 	uv run ruff format --check .
 	uv run mypy
 	uv run lint-imports
+	$(MAKE) --no-print-directory migrations-check
 	pnpm lint
 	pnpm typecheck
+
+# Same check CI runs, so a re-parented migration is caught before the push
+# rather than on the PR. Needs an up-to-date origin/main to compare against.
+migrations-check: ## fail if this branch edits a migration already on origin/main (§10.1)
+	python3 scripts/check_migrations_append_only.py
 
 test: ## pytest + the JS test suites
 	uv run pytest

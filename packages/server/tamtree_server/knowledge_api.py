@@ -13,22 +13,53 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import Literal
+from typing import Any
 
-from fastapi import APIRouter, Depends, Response
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, Query, Response
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_sdk.ids import uuid7
+from tamtree_sdk.kb_config import (
+    CHUNK_STRATEGIES,
+    DEFAULT_CRAWL_PAGES,
+    MAX_CRAWL_PAGES,
+    PREP_MODES,
+)
+from tamtree_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, DISTANCE_METRICS
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.declarative_extensions import resolve_knowledge_source
+from tamtree_server.kb_sync import SYNC_INTERVALS, kind_is_re_syncable
+from tamtree_server.knowledge_graph import gc_orphan_entities
+from tamtree_server.knowledge_indexing import WORKFLOW_SOURCE_KIND
+from tamtree_server.knowledge_retrieval import (
+    MAX_K,
+    MAX_NEIGHBOR_RADIUS,
+    MIN_K,
+    KnowledgeBaseNotFoundError,
+    KnowledgeRetrievalService,
+)
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 from tamtree_server.vectorstores import UnknownVectorStoreError, resolve_adapter
 
 __all__ = ["knowledge_router"]
 
 _log = logging.getLogger(__name__)
+
+# Built from the SDK's own list so the API surface cannot drift from the
+# contract adapters implement — and so adding a metric is one edit, not three.
+_METRIC_PATTERN = f"^({'|'.join(DISTANCE_METRICS)})$"
+# P3.1 (D-K3). Sourced from the SDK's contract vocabulary rather than restated,
+# so the DTO, the chunker and migration 0070's CHECK cannot drift apart. From
+# the SDK and not `tamtree_nodes` because this module is on the `create_app`
+# import path, and the kernel boots with no plugin packages installed (§20.1).
+_STRATEGY_PATTERN = f"^({'|'.join(CHUNK_STRATEGIES)})$"
+# P6.1 (D-K7). `manual` is not in `SYNC_INTERVALS` — it is the absence of a
+# period, not one of them — so it is added here rather than living in a second
+# list the sweep would have to agree with.
+_SYNC_PATTERN = f"^(manual|{'|'.join(SYNC_INTERVALS)})$"
 
 
 def _validate_store(deps: V1Deps, name: str) -> None:
@@ -38,6 +69,60 @@ def _validate_store(deps: V1Deps, name: str) -> None:
         resolve_adapter(deps.registry, name)
     except UnknownVectorStoreError as error:
         raise ApiError(422, "validation_error", str(error)) from error
+
+
+async def _validate_connection_ref(
+    deps: V1Deps, workspace_id: str, connection_id: str | None
+) -> None:
+    """Refuse a KB pointed at a connection this workspace does not have (P8.1).
+
+    The FK would refuse a nonexistent id anyway, but not a *cross-workspace* one
+    — RLS makes the row invisible rather than the reference invalid, so the
+    insert would fail with a constraint error that reads like a bug. This says
+    what is actually wrong, and says it identically for "no such connection" and
+    "someone else's", which is the same rule every other cross-tenant lookup
+    here follows.
+    """
+    if not connection_id:
+        return
+    async with _tx(deps, workspace_id) as conn:
+        found = (
+            await conn.execute(
+                text("SELECT 1 FROM vector_store_connections WHERE id = :id"),
+                {"id": connection_id},
+            )
+        ).first()
+    if found is None:
+        raise ApiError(422, "validation_error", f"connection {connection_id} not found")
+
+
+def _guard_metric_change(deps: V1Deps, vector_store: str, chunk_count: int) -> None:
+    """Refuse a distance-metric change a populated KB's store cannot honour (D-K2).
+
+    Some stores bind the distance function when the collection is created and
+    cannot change it in place; letting the KB row drift would leave the setting
+    claiming one thing while the store computes another. The decision is driven
+    off `AdapterCapabilities.fixed_metric`, **never off a store name** (BC5), so
+    it already holds for adapters that do not exist yet.
+
+    An empty KB is always free to change: there is no collection worth keeping,
+    and the next ingest creates one under the new metric. Likewise a store that
+    resolves to nothing here is not blocked — the write is validated elsewhere,
+    and a missing adapter is not evidence that the metric is fixed.
+    """
+    if chunk_count == 0:
+        return
+    try:
+        adapter = resolve_adapter(deps.registry, vector_store)
+    except UnknownVectorStoreError:
+        return
+    if getattr(adapter.capabilities, "fixed_metric", False):
+        raise ApiError(
+            409,
+            "conflict",
+            "This knowledge base's storage fixes the distance metric when it is"
+            " created. Re-index to change the distance metric.",
+        )
 
 
 async def _best_effort_purge(
@@ -82,17 +167,62 @@ async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]
 _FilterScalar = str | int | bool
 
 
+class PrepIn(BaseModel):
+    """P7.3 (D-K14/D-K16) the `prep` block a KB (or one source) applies between
+    parse and chunk. Every field defaulted, so `{}` means "prepare nothing" —
+    which is what every knowledge base created before this says."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: D-K16. Orthogonal to `mode`: redaction with `mode: none` is a perfectly
+    #: ordinary configuration, and the commonest one.
+    redact: bool = False
+    mode: str = Field(default="none", pattern=f"^({'|'.join(PREP_MODES)})$")
+    profile: str = ""
+    prompt: str = Field(default="", max_length=4000)
+    output: str = Field(default="replace", pattern="^(replace|abstract)$")
+    #: Only meaningful for `mode: code`, and only where Code nodes run at all
+    #: (D-DI13) — the ingest refuses it on a hosted pooled tenant with the same
+    #: copy the Code node uses.
+    script: str = Field(default="", max_length=20000)
+
+
 class KbCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     description: str = ""
     embed_profile: str = ""
     chunk_target_tokens: int = Field(default=800, ge=64, le=4000)
     chunk_overlap_pct: int = Field(default=15, ge=0, le=50)
+    chunk_strategy: str = Field(default="auto", pattern=_STRATEGY_PATTERN)
     retriever_mode: str = Field(default="hybrid", pattern="^(hybrid|dense|keyword)$")
     retriever_top_k: int = Field(default=5, ge=1, le=50)
     retriever_min_score: float | None = Field(default=None, ge=0)
     retriever_filters: dict[str, _FilterScalar] = Field(default_factory=dict)
+    # D-K1: the lexical↔neural balance. NULL (the default) means "unweighted",
+    # which retrieves identically to the pre-P1.1 fusion — see migration 0066.
+    retriever_hybrid_alpha: float | None = Field(default=None, ge=0, le=1)
+    retriever_neighbor_radius: int = Field(default=0, ge=0, le=MAX_NEIGHBOR_RADIUS)
+    #: P5.2: the profile a re-ranking pass uses. Empty (the default) means no
+    #: re-ranking with a dedicated model — the chat fallback still applies when
+    #: a caller asks for `rerank` explicitly.
+    rerank_profile: str = ""
+    rerank_top_n: int | None = Field(default=None, ge=MIN_K, le=MAX_K)
+    distance_metric: str = Field(default=DEFAULT_DISTANCE_METRIC, pattern=_METRIC_PATTERN)
     vector_store: str = "pgvector"
+    #: P8.1 (D-K12): a per-workspace connection to bring your own store. NULL —
+    #: the default — keeps `vector_store` meaning what it always did.
+    vector_store_connection_id: str | None = None
+    #: P6.1 (D-K7): how often the sweep re-fetches this KB's documents.
+    #: `manual` (the default) means never — the pre-P6.1 behaviour.
+    sync_frequency: str = Field(default="manual", pattern=_SYNC_PATTERN)
+    #: P7.3: what to do to a document before it is chunked. Absent means
+    #: nothing, which is the pre-P7.3 pipeline exactly (BC1).
+    prep: PrepIn | None = None
+    #: P10.1 (D-K13): build a knowledge graph from this KB's documents. Off by
+    #: default because it costs a model call per handful of chunks.
+    graph_enabled: bool = False
+    #: The chat profile extraction uses; empty means the workspace default.
+    graph_profile: str = ""
 
 
 class KbUpdate(BaseModel):
@@ -101,11 +231,22 @@ class KbUpdate(BaseModel):
     embed_profile: str | None = None
     chunk_target_tokens: int | None = Field(default=None, ge=64, le=4000)
     chunk_overlap_pct: int | None = Field(default=None, ge=0, le=50)
+    chunk_strategy: str | None = Field(default=None, pattern=_STRATEGY_PATTERN)
     retriever_mode: str | None = Field(default=None, pattern="^(hybrid|dense|keyword)$")
     retriever_top_k: int | None = Field(default=None, ge=1, le=50)
     retriever_min_score: float | None = Field(default=None, ge=0)
     retriever_filters: dict[str, _FilterScalar] | None = None
+    retriever_hybrid_alpha: float | None = Field(default=None, ge=0, le=1)
+    retriever_neighbor_radius: int | None = Field(default=None, ge=0, le=MAX_NEIGHBOR_RADIUS)
+    rerank_profile: str | None = None
+    rerank_top_n: int | None = Field(default=None, ge=MIN_K, le=MAX_K)
+    distance_metric: str | None = Field(default=None, pattern=_METRIC_PATTERN)
     vector_store: str | None = None
+    vector_store_connection_id: str | None = None
+    sync_frequency: str | None = Field(default=None, pattern=_SYNC_PATTERN)
+    prep: PrepIn | None = None
+    graph_enabled: bool | None = None
+    graph_profile: str | None = None
 
 
 class KbOut(BaseModel):
@@ -116,12 +257,46 @@ class KbOut(BaseModel):
     embed_dim: int
     chunk_target_tokens: int
     chunk_overlap_pct: int
+    chunk_strategy: str
     retriever_mode: str
     retriever_top_k: int
     retriever_min_score: float | None
     retriever_filters: dict[str, object]
+    retriever_hybrid_alpha: float | None
+    retriever_neighbor_radius: int
+    rerank_profile: str
+    rerank_top_n: int | None
+    distance_metric: str
     vector_store: str
+    #: P8.1: the connection this KB's vectors live in, or `None` for the
+    #: built-in store — which is every KB until someone brings their own.
+    vector_store_connection_id: str | None
+    #: P3.4: the `provider/model` this KB's vectors were produced with;
+    #: `""` until its first successful ingest records one.
+    embed_model: str
+    #: P6.1 (D-K7). `last_synced_at` is None until the first sweep stamps it,
+    #: which reads as "never" in the UI and as "most overdue" in the scan.
+    sync_frequency: str
+    last_synced_at: datetime | None
+    #: P7.3: the KB's preparation block. Always present, `{}` when nothing is
+    #: configured — the settings card renders from it and an absent field would
+    #: make "off" and "unknown" the same thing on the client.
+    prep: dict[str, object]
+    #: P10.1 (D-K13): whether this KB extracts a knowledge graph, and with what.
+    #: `graph_entity_count` is 0 both for a KB that never enabled it and for one
+    #: that enabled it and has not re-indexed yet — which is exactly why the
+    #: settings card says so rather than leaving the toggle looking effective.
+    graph_enabled: bool
+    graph_profile: str
+    graph_entity_count: int
     document_count: int
+    #: P6.3 (D-K6): how many of this KB's documents are still being worked on,
+    #: and how many ended in error. Counted here rather than derived on the
+    #: client because the listing never loads the documents themselves — and a
+    #: card that cannot say "still working" sends people to the detail page to
+    #: find out.
+    active_document_count: int
+    error_document_count: int
     chunk_count: int
     created_at: datetime
     updated_at: datetime
@@ -133,10 +308,21 @@ class KbPage(BaseModel):
 
 _SELECT = (
     "SELECT k.id, k.name, k.description, k.embed_profile, k.embed_dim,"
-    " k.chunk_target_tokens, k.chunk_overlap_pct, k.retriever_mode,"
-    " k.retriever_top_k, k.retriever_min_score, k.retriever_filters, k.vector_store,"
+    " k.chunk_target_tokens, k.chunk_overlap_pct, k.chunk_strategy, k.prep,"
+    " k.vector_store_connection_id, k.retriever_mode,"
+    " k.retriever_top_k, k.retriever_min_score, k.retriever_filters,"
+    " k.retriever_hybrid_alpha, k.retriever_neighbor_radius,"
+    " k.rerank_profile, k.rerank_top_n,"
+    " k.distance_metric, k.vector_store, k.embed_model,"
+    " k.sync_frequency, k.last_synced_at,"
+    " k.graph_enabled, k.graph_profile,"
     " k.created_at, k.updated_at,"
+    " (SELECT count(*) FROM kb_entities e WHERE e.kb_id = k.id) AS graph_entity_count,"
     " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id) AS document_count,"
+    " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id"
+    "    AND d.status IN ('pending', 'ingesting')) AS active_document_count,"
+    " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id"
+    "    AND d.status = 'error') AS error_document_count,"
     " (SELECT count(*) FROM kb_chunks c WHERE c.kb_id = k.id) AS chunk_count"
     " FROM knowledge_bases k"
 )
@@ -159,14 +345,36 @@ def _kb_out(row: object) -> KbOut:
         embed_dim=int(r.embed_dim),  # type: ignore[attr-defined]
         chunk_target_tokens=int(r.chunk_target_tokens),  # type: ignore[attr-defined]
         chunk_overlap_pct=int(r.chunk_overlap_pct),  # type: ignore[attr-defined]
+        chunk_strategy=str(r.chunk_strategy),  # type: ignore[attr-defined]
+        prep=_as_json_dict(r.prep),  # type: ignore[attr-defined]
+        vector_store_connection_id=(
+            str(r.vector_store_connection_id)  # type: ignore[attr-defined]
+            if r.vector_store_connection_id is not None  # type: ignore[attr-defined]
+            else None
+        ),
         retriever_mode=str(r.retriever_mode),  # type: ignore[attr-defined]
         retriever_top_k=int(r.retriever_top_k),  # type: ignore[attr-defined]
         retriever_min_score=(
             float(r.retriever_min_score) if r.retriever_min_score is not None else None  # type: ignore[attr-defined]
         ),
         retriever_filters=_as_dict(r.retriever_filters),  # type: ignore[attr-defined]
+        retriever_hybrid_alpha=(
+            float(r.retriever_hybrid_alpha) if r.retriever_hybrid_alpha is not None else None  # type: ignore[attr-defined]
+        ),
+        retriever_neighbor_radius=int(r.retriever_neighbor_radius),  # type: ignore[attr-defined]
+        rerank_profile=str(r.rerank_profile or ""),  # type: ignore[attr-defined]
+        rerank_top_n=(int(r.rerank_top_n) if r.rerank_top_n is not None else None),  # type: ignore[attr-defined]
+        distance_metric=str(r.distance_metric),  # type: ignore[attr-defined]
         vector_store=str(r.vector_store),  # type: ignore[attr-defined]
+        embed_model=str(r.embed_model or ""),  # type: ignore[attr-defined]
+        sync_frequency=str(r.sync_frequency),  # type: ignore[attr-defined]
+        last_synced_at=r.last_synced_at,  # type: ignore[attr-defined]
+        graph_enabled=bool(r.graph_enabled),  # type: ignore[attr-defined]
+        graph_profile=str(r.graph_profile or ""),  # type: ignore[attr-defined]
+        graph_entity_count=int(r.graph_entity_count),  # type: ignore[attr-defined]
         document_count=int(r.document_count),  # type: ignore[attr-defined]
+        active_document_count=int(r.active_document_count),  # type: ignore[attr-defined]
+        error_document_count=int(r.error_document_count),  # type: ignore[attr-defined]
         chunk_count=int(r.chunk_count),  # type: ignore[attr-defined]
         created_at=r.created_at,  # type: ignore[attr-defined]
         updated_at=r.updated_at,  # type: ignore[attr-defined]
@@ -190,6 +398,7 @@ async def list_kbs(ctx: WorkspaceDep, deps: DepsDep) -> KbPage:
 @knowledge_router.post("", status_code=201)
 async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
     _validate_store(deps, body.vector_store)
+    await _validate_connection_ref(deps, ctx.workspace_id, body.vector_store_connection_id)
     kb_id = str(uuid7())
     async with _tx(deps, ctx.workspace_id) as conn:
         try:
@@ -197,12 +406,21 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                 text(
                     "INSERT INTO knowledge_bases"
                     " (id, workspace_id, name, description, embed_profile,"
-                    " chunk_target_tokens, chunk_overlap_pct, retriever_mode,"
-                    " retriever_top_k, retriever_min_score, retriever_filters, vector_store)"
+                    " chunk_target_tokens, chunk_overlap_pct, chunk_strategy, prep, retriever_mode,"
+                    " retriever_top_k, retriever_min_score, retriever_filters,"
+                    " retriever_hybrid_alpha, retriever_neighbor_radius,"
+                    " rerank_profile, rerank_top_n,"
+                    " distance_metric, vector_store, vector_store_connection_id,"
+                    " sync_frequency, graph_enabled, graph_profile)"
                     " VALUES (:id, :workspace_id, :name, :description, :embed_profile,"
-                    " :chunk_target_tokens, :chunk_overlap_pct, :retriever_mode,"
+                    " :chunk_target_tokens, :chunk_overlap_pct, :chunk_strategy,"
+                    " CAST(:prep AS jsonb), :retriever_mode,"
                     " :retriever_top_k, :retriever_min_score,"
-                    " CAST(:retriever_filters AS jsonb), :vector_store)"
+                    " CAST(:retriever_filters AS jsonb),"
+                    " :retriever_hybrid_alpha, :retriever_neighbor_radius,"
+                    " :rerank_profile, :rerank_top_n,"
+                    " :distance_metric, :vector_store, :vector_store_connection_id,"
+                    " :sync_frequency, :graph_enabled, :graph_profile)"
                 ),
                 {
                     "id": kb_id,
@@ -212,11 +430,22 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     "embed_profile": body.embed_profile,
                     "chunk_target_tokens": body.chunk_target_tokens,
                     "chunk_overlap_pct": body.chunk_overlap_pct,
+                    "chunk_strategy": body.chunk_strategy,
+                    "prep": _json(body.prep.model_dump() if body.prep is not None else {}),
                     "retriever_mode": body.retriever_mode,
                     "retriever_top_k": body.retriever_top_k,
                     "retriever_min_score": body.retriever_min_score,
                     "retriever_filters": json.dumps(body.retriever_filters),
+                    "retriever_hybrid_alpha": body.retriever_hybrid_alpha,
+                    "retriever_neighbor_radius": body.retriever_neighbor_radius,
+                    "rerank_profile": body.rerank_profile,
+                    "rerank_top_n": body.rerank_top_n,
+                    "distance_metric": body.distance_metric,
                     "vector_store": body.vector_store,
+                    "vector_store_connection_id": body.vector_store_connection_id,
+                    "sync_frequency": body.sync_frequency,
+                    "graph_enabled": body.graph_enabled,
+                    "graph_profile": body.graph_profile,
                 },
             )
         except IntegrityError as error:
@@ -235,27 +464,48 @@ async def get_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
 @knowledge_router.patch("/{kb_id}")
 async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
     fields = body.model_dump(exclude_none=True)
-    # retriever_min_score is the one genuinely-nullable field: an explicit `null`
-    # clears the floor. `exclude_none` drops it, so restore it when the client
-    # actually sent it (distinguished from "field omitted" via model_fields_set).
-    if "retriever_min_score" in body.model_fields_set and body.retriever_min_score is None:
-        fields["retriever_min_score"] = None
+    # Two genuinely-nullable fields, where an explicit `null` is a real setting
+    # rather than an omission: it clears the score floor, and it returns the
+    # hybrid weight to "unweighted" (D-K1 — distinct from parking the slider at
+    # 0.5, which is a choice the user made). `exclude_none` drops both, so
+    # restore them when the client actually sent them, distinguished from
+    # "field omitted" via model_fields_set.
+    # `rerank_top_n` joins them: an explicit null means "use the KB's own k",
+    # which is a different setting from any number the box could hold.
+    for nullable in ("retriever_min_score", "retriever_hybrid_alpha", "rerank_top_n"):
+        if nullable in body.model_fields_set and getattr(body, nullable) is None:
+            fields[nullable] = None
     if "vector_store" in fields:
         _validate_store(deps, fields["vector_store"])
+    if "vector_store_connection_id" in body.model_fields_set:
+        await _validate_connection_ref(deps, ctx.workspace_id, body.vector_store_connection_id)
+        # An explicit null is "go back to the built-in store", which
+        # `exclude_none` would otherwise drop as an omission — the same rule the
+        # nullable retrieval settings above follow.
+        fields["vector_store_connection_id"] = body.vector_store_connection_id
     async with _tx(deps, ctx.workspace_id) as conn:
         existing = (
             await conn.execute(
-                text("SELECT embed_profile, vector_store FROM knowledge_bases WHERE id = :id"),
+                text(
+                    "SELECT embed_profile, vector_store, distance_metric,"
+                    " (SELECT count(*) FROM kb_chunks c WHERE c.kb_id = k.id) AS chunk_count"
+                    " FROM knowledge_bases k WHERE id = :id"
+                ),
                 {"id": kb_id},
             )
         ).first()
         if existing is None:
             raise ApiError(404, "not_found", f"knowledge base {kb_id} not found")
+        if "distance_metric" in fields and fields["distance_metric"] != existing.distance_metric:
+            _guard_metric_change(deps, str(existing.vector_store), int(existing.chunk_count))
         if fields:
             # Changing the embedding profile invalidates existing vectors — clear
             # embed_dim so the next ingest (or a reindex) re-establishes it (P6.1b).
             if "embed_profile" in fields and fields["embed_profile"] != existing.embed_profile:
                 fields["embed_dim"] = 0
+                # P3.4: and the recorded model, or the drift guard would
+                # refuse the very reingest this change exists to invite.
+                fields["embed_model"] = ""
             # Repointing the KB at a different store has the same reindex
             # semantics; also drop the old store's now-orphaned vectors.
             store_changed = (
@@ -263,17 +513,23 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
             )
             if store_changed:
                 fields["embed_dim"] = 0
+                fields["embed_model"] = ""
                 await _best_effort_purge(deps, ctx.workspace_id, kb_id, str(existing.vector_store))
             # retriever_filters is jsonb — serialize + cast; every other column
             # binds directly.
             if "retriever_filters" in fields:
                 fields["retriever_filters"] = json.dumps(fields["retriever_filters"])
+            # P7.3: jsonb, like the filters above. Sent whole rather than
+            # merged — the card edits the block as one thing, and a partial
+            # merge would make "clear the prompt" unexpressible.
+            if "prep" in fields:
+                fields["prep"] = json.dumps(fields["prep"])
+
+            _JSONB_FIELDS = ("retriever_filters", "prep")
 
             def _assign(key: str) -> str:
                 return (
-                    "retriever_filters = CAST(:retriever_filters AS jsonb)"
-                    if key == "retriever_filters"
-                    else f"{key} = :{key}"
+                    f"{key} = CAST(:{key} AS jsonb)" if key in _JSONB_FIELDS else f"{key} = :{key}"
                 )
 
             assignments = ", ".join(_assign(key) for key in fields)
@@ -309,16 +565,607 @@ async def delete_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
     return Response(status_code=204)
 
 
+# -- search (P1.2) -------------------------------------------------------------
+
+
+class KbSearchRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=2000)
+    k: int | None = Field(default=None, ge=MIN_K, le=MAX_K)
+    mode: str | None = Field(default=None, pattern="^(hybrid|dense|keyword)$")
+    alpha: float | None = Field(default=None, ge=0, le=1)
+    filters: dict[str, _FilterScalar] | None = None
+    threshold: float | None = None
+    neighbor_radius: int | None = Field(default=None, ge=0, le=MAX_NEIGHBOR_RADIUS)
+    #: P5.2. `None` inherits the KB's setting; `true` re-ranks even on a KB with
+    #: no rerank profile (the chat-model fallback), `false` never does.
+    rerank: bool | None = None
+    #: P10.2 (D-K13). `None` inherits the KB's own setting, which is "follow the
+    #: graph if there is one"; `false` never does, `true` asks even of a KB that
+    #: has no graph — which simply finds nothing.
+    graph_expand: bool | None = None
+    explain: bool = False
+
+
+class SearchChunkOut(BaseModel):
+    id: str
+    document_id: str
+    document_title: str
+    ord: int
+    text: str
+    score: float
+    metadata: dict[str, object]
+    dense_rank: int | None
+    keyword_rank: int | None
+    #: Surrounding context rather than a match (D-K4). `score` is 0 and
+    #: means nothing on these — the UI shows them attached to their hit
+    #: rather than as results in their own right.
+    is_context: bool = False
+    #: P10.2 (D-K13): `"graph"` when this chunk was reached by following the
+    #: knowledge graph rather than by sitting beside a hit; `""` otherwise.
+    via: str = ""
+    #: The entity that linked it to the hit — what "related via Acme" names.
+    via_entity: str = ""
+
+
+class UsedConfigOut(BaseModel):
+    mode: str
+    k: int
+    alpha: float | None
+    distance_metric: str
+    embed_profile: str
+    vector_store: str
+    neighbor_radius: int = 0
+    reranked: bool = False
+    graph_expanded: bool = False
+
+
+class KbSearchResponse(BaseModel):
+    chunks: list[SearchChunkOut]
+    used: UsedConfigOut
+
+
+@knowledge_router.post("/{kb_id}/search")
+async def search_kb(
+    kb_id: str, body: KbSearchRequest, ctx: WorkspaceDep, deps: DepsDep
+) -> KbSearchResponse:
+    """Run a retrieval against a KB and return the ranked chunks (P1.2, D-K10).
+
+    **SEC.** Authz is identical to the sibling KB routes — `require_workspace`
+    on the router, and the service scopes every query by `workspace_id`, so a KB
+    in another workspace is a 404 rather than a leak (BC3).
+
+    Deliberately **not** wrapped in `<untrusted source="knowledge">` (SEC-F2).
+    That wrapping exists to stop retrieved text being read as instructions by a
+    model; this response goes to a human in the playground and is rendered as
+    data, never fed to a model. Any path that does feed a model — the agent
+    tool, the flow node — keeps the wrapping.
+    """
+    service = _retrieval_service(deps)
+    try:
+        result = await service.search(
+            ctx.workspace_id,
+            kb_id,
+            body.query,
+            k=body.k,
+            mode=body.mode,
+            alpha=body.alpha,
+            filters=dict(body.filters) if body.filters else None,
+            threshold=body.threshold,
+            neighbor_radius=body.neighbor_radius,
+            rerank=body.rerank,
+            graph_expand=body.graph_expand,
+            explain=body.explain,
+        )
+    except KnowledgeBaseNotFoundError as error:
+        raise ApiError(404, "not_found", f"knowledge base {kb_id} not found") from error
+    except UnknownVectorStoreError as error:
+        raise ApiError(422, "validation_error", str(error)) from error
+    return KbSearchResponse(
+        chunks=[
+            SearchChunkOut(
+                id=chunk.id,
+                document_id=chunk.document_id,
+                document_title=chunk.document_title,
+                ord=chunk.ord,
+                text=chunk.text,
+                score=chunk.score,
+                metadata=chunk.metadata,
+                dense_rank=chunk.dense_rank,
+                keyword_rank=chunk.keyword_rank,
+                is_context=chunk.is_context,
+                via=chunk.via,
+                via_entity=chunk.via_entity,
+            )
+            for chunk in result.chunks
+        ],
+        used=UsedConfigOut(
+            mode=result.used.mode,
+            k=result.used.k,
+            alpha=result.used.alpha,
+            distance_metric=result.used.distance_metric,
+            embed_profile=result.used.embed_profile,
+            vector_store=result.used.vector_store,
+            neighbor_radius=result.used.neighbor_radius,
+            reranked=result.used.reranked,
+            graph_expanded=result.used.graph_expanded,
+        ),
+    )
+
+
+def _retrieval_service(deps: V1Deps) -> KnowledgeRetrievalService:
+    """Build the shared retrieval service from request deps.
+
+    The model resolver is constructed per request rather than held on `V1Deps`,
+    matching how `memories_api` and `studio` reach one: it is a thin wrapper
+    over the same engine, and adding a field to `V1Deps` would make every test
+    that composes one care about embeddings.
+    """
+    from tamtree_server.modelresolver import PostgresModelResolver
+
+    if deps.crypto is None:
+        raise ApiError(500, "internal", "credential crypto unavailable")
+    return KnowledgeRetrievalService(
+        engine=deps.db,
+        registry=deps.registry,
+        models=PostgresModelResolver(deps.db, deps.crypto),
+    )
+
+
+# -- metadata keys (P4.2) ------------------------------------------------------
+
+#: Chunks read to work out a KB's metadata vocabulary. Every chunk of one
+#: document carries the same keys, so a sample answers the question a full scan
+#: would answer at a cost that grows with the corpus — and the endpoint exists to
+#: populate a dropdown, not to audit the data.
+_KEYS_SAMPLE_CHUNKS = 5000
+_KEYS_LIMIT = 200
+#: Values longer than this are prose, not filter values. Offering the first 60
+#: characters of a chunk title as something to match on wastes the row.
+_KEYS_VALUE_MAX_LEN = 60
+_KEYS_SAMPLES_PER_KEY = 10
+
+
+class MetadataKeyOut(BaseModel):
+    name: str
+    #: A few short scalar values seen under this key, to suggest in the value
+    #: box. Empty when every value is long, structured, or there are no chunks
+    #: yet — the key is still worth listing, so this is never a reason to omit it.
+    sample_values: list[str]
+
+
+class MetadataKeysOut(BaseModel):
+    keys: list[MetadataKeyOut]
+
+
+@knowledge_router.get("/{kb_id}/metadata-keys")
+async def list_metadata_keys(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> MetadataKeysOut:
+    """What this KB's chunks can be filtered on (P4.2).
+
+    Read from the chunks themselves rather than from a declared schema, because
+    there is no declared schema: keys arrive from the document's structure
+    (P3.1's `headings_path`, `page`), from the document row (P3.3's `title`,
+    `tags`), and from a field map (P4.1). Anything that writes chunk metadata
+    shows up here without teaching this endpoint about itself.
+
+    Only string/number/boolean values are suggested. A `headings_path` is a JSON
+    array, and an equality filter against it is written as an array, not as the
+    text of one — suggesting `["Handbook","Travel"]` as a value would produce a
+    filter that matches nothing.
+    """
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _kb_exists(conn, kb_id)
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT kv.key AS name,"
+                    " (array_agg(DISTINCT kv.value #>> '{}')"
+                    "   FILTER (WHERE jsonb_typeof(kv.value) IN ('string', 'number', 'boolean')"
+                    f"     AND length(kv.value #>> '{{}}') <= {_KEYS_VALUE_MAX_LEN})"
+                    f" )[1:{_KEYS_SAMPLES_PER_KEY}] AS values"
+                    " FROM (SELECT metadata FROM kb_chunks WHERE kb_id = :kb"
+                    f"       LIMIT {_KEYS_SAMPLE_CHUNKS}) c,"
+                    " LATERAL jsonb_each(c.metadata) AS kv(key, value)"
+                    f" GROUP BY kv.key ORDER BY kv.key LIMIT {_KEYS_LIMIT}"
+                ),
+                {"kb": kb_id},
+            )
+        ).all()
+    return MetadataKeysOut(
+        keys=[
+            MetadataKeyOut(name=str(row.name), sample_values=[str(v) for v in (row.values or [])])
+            for row in rows
+        ]
+    )
+
+
+# -- workflow provenance (P9.3) ------------------------------------------------
+
+
+#: How many recent indexing runs the KB detail page lists. A KB fed on a
+#: schedule accumulates one per tick, and the question the panel answers is "is
+#: the pipeline still working, and what did the last few do" — which a page of
+#: ten answers and a page of a hundred buries.
+_INDEXING_RUNS_LIMIT = 10
+
+
+class IndexingRunOut(BaseModel):
+    """One pipeline run that wrote into this knowledge base (P9.3)."""
+
+    run_id: str
+    flow_id: str
+    flow_name: str
+    status: str
+    started_at: datetime | None
+    finished_at: datetime | None
+    #: Documents this run wrote *into this KB*, and their chunks as they stand.
+    #: Counted off `kb_documents` rather than read out of the run's node outputs:
+    #: the outputs are refs in the object store, so answering from them would
+    #: mean a fetch per run to render a summary panel.
+    documents: int
+    chunks: int
+
+
+class IndexingRunsOut(BaseModel):
+    items: list[IndexingRunOut]
+
+
+@knowledge_router.get("/{kb_id}/indexing-runs")
+async def list_indexing_runs(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> IndexingRunsOut:
+    """The pipeline runs that fed this knowledge base, newest first (P9.3).
+
+    **A new endpoint rather than a filter on the runs API**, which the phase
+    spec asks to justify: `/api/runs` knows nothing about knowledge bases, so
+    "which runs wrote into this one" is not a question it can be asked at any
+    price. The join is the other way round — from `kb_documents` up to `runs` —
+    and doing it in the browser would mean fetching every run in the workspace
+    to discard almost all of them.
+
+    One request answers the whole panel: the "fed by workflow" chips are its
+    distinct flows, the run list is its rows, and "last indexed" is the first
+    row's `finished_at`. Three requests for three views of one join would drift.
+
+    A document whose run has since been deleted (retention) drops out rather
+    than rendering as a row that links nowhere — the document itself is still
+    listed in the documents table with its provenance, which is where "this came
+    from a workflow" needs to survive.
+    """
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _kb_exists(conn, kb_id)
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT r.id AS run_id, r.flow_id, f.name AS flow_name, r.status,"
+                    "       r.started_at, r.completed_at,"
+                    "       count(*) AS documents, coalesce(sum(d.chunk_count), 0) AS chunks"
+                    " FROM kb_documents d"
+                    " JOIN runs r ON r.id = (d.source_config->>'run_id')::uuid"
+                    " JOIN flows f ON f.id = r.flow_id"
+                    " WHERE d.kb_id = :kb AND d.source_kind = :kind"
+                    "   AND d.source_config->>'run_id' <> ''"
+                    " GROUP BY r.id, r.flow_id, f.name, r.status, r.started_at, r.completed_at"
+                    " ORDER BY r.started_at DESC NULLS LAST"
+                    f" LIMIT {_INDEXING_RUNS_LIMIT}"
+                ),
+                {"kb": kb_id, "kind": WORKFLOW_SOURCE_KIND},
+            )
+        ).all()
+    return IndexingRunsOut(
+        items=[
+            IndexingRunOut(
+                run_id=str(row.run_id),
+                flow_id=str(row.flow_id),
+                flow_name=str(row.flow_name),
+                status=str(row.status),
+                started_at=row.started_at,
+                finished_at=row.completed_at,
+                documents=int(row.documents),
+                chunks=int(row.chunks),
+            )
+            for row in rows
+        ]
+    )
+
+
+# -- the knowledge graph (P10.3) -----------------------------------------------
+
+
+#: How many entities the explorer draws. A force layout stops being readable
+#: long before a browser stops coping, and the answer to "my graph has 4,000
+#: topics" is a search box rather than 4,000 circles — which is why the cap is
+#: stated in the UI rather than silently applied.
+_GRAPH_LIMIT_DEFAULT = 300
+_GRAPH_LIMIT_MAX = 1000
+
+#: How many passages the side panel lists for one entity. A hub entity is
+#: mentioned everywhere, and a panel is for recognising what a topic is about —
+#: the playground is where someone goes to read the corpus.
+_GRAPH_ENTITY_CHUNKS = 20
+
+
+class GraphEntityOut(BaseModel):
+    id: str
+    name: str
+    type: str
+    description: str
+    #: How many of this KB's chunks mention it. Node size in the explorer, and
+    #: the ranking the cap cuts on — the most connected topics are the ones
+    #: someone opening a graph is looking for.
+    chunk_count: int
+
+
+class GraphRelationOut(BaseModel):
+    source: str
+    target: str
+    label: str
+
+
+class KbGraphOut(BaseModel):
+    entities: list[GraphEntityOut]
+    relations: list[GraphRelationOut]
+    #: Every entity this KB has, before the cap. The UI says "showing the 300
+    #: most connected of 4,120" rather than presenting a slice as the whole,
+    #: which is the difference between a summary and a wrong answer.
+    total_entities: int
+
+
+class GraphEntityChunkOut(BaseModel):
+    """One chunk that mentions an entity, for the side panel."""
+
+    chunk_id: str
+    document_id: str
+    document_title: str
+    text: str
+
+
+class GraphEntityDetailOut(BaseModel):
+    entity: GraphEntityOut
+    #: Everything this entity relates to, in either direction, by name — the
+    #: panel lists them to read, not to traverse, so an id would be noise.
+    related: list[str]
+    chunks: list[GraphEntityChunkOut]
+
+
+@knowledge_router.get("/{kb_id}/graph")
+async def get_kb_graph(
+    kb_id: str,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    limit: int = Query(default=_GRAPH_LIMIT_DEFAULT, ge=1, le=_GRAPH_LIMIT_MAX),
+) -> KbGraphOut:
+    """The top-N entities by degree, and the relations among *them* (D-K13).
+
+    **Among them, not all of theirs.** An edge whose other end the cap removed
+    would draw as a line to nowhere, so the relation query is scoped to the
+    entity set that survived. The cost is that a cut graph looks slightly
+    sparser than it is, which is honest; the alternative looks broken.
+
+    Two queries rather than one: the entity set has to be decided before the
+    relations can be filtered by it, and expressing that as a CTE would still be
+    two scans while being harder to read. Both are `kb_id`-scoped on top of RLS,
+    for the reason every knowledge query is (BC3).
+
+    **Viewer** in the authz matrix, matching the documents list and the search
+    endpoint: reading what a knowledge base knows is not an editing act. New
+    routes are default-deny there, so the row goes in with the route.
+    """
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _kb_exists(conn, kb_id)
+        entities = (
+            await conn.execute(
+                text(
+                    "SELECT e.id, e.name, e.type, e.description,"
+                    "       count(ce.chunk_id) AS chunk_count"
+                    " FROM kb_entities e"
+                    " LEFT JOIN kb_chunk_entities ce ON ce.entity_id = e.id"
+                    " WHERE e.kb_id = :kb"
+                    " GROUP BY e.id, e.name, e.type, e.description"
+                    # Name as the tiebreak so one graph draws the same way
+                    # twice — an explorer that reshuffles on refresh looks like
+                    # the data changed underneath it.
+                    " ORDER BY count(ce.chunk_id) DESC, e.name ASC"
+                    " LIMIT :limit"
+                ),
+                {"kb": kb_id, "limit": limit},
+            )
+        ).all()
+        total = (
+            await conn.execute(
+                text("SELECT count(*) FROM kb_entities WHERE kb_id = :kb"), {"kb": kb_id}
+            )
+        ).scalar_one()
+        ids = [str(row.id) for row in entities]
+        relations = (
+            (
+                await conn.execute(
+                    text(
+                        "SELECT source_entity_id, target_entity_id, label FROM kb_relations"
+                        " WHERE kb_id = :kb AND source_entity_id = ANY(:ids)"
+                        "   AND target_entity_id = ANY(:ids)"
+                        " ORDER BY label"
+                    ),
+                    {"kb": kb_id, "ids": ids},
+                )
+            ).all()
+            if ids
+            else []
+        )
+    return KbGraphOut(
+        entities=[_graph_entity_out(row) for row in entities],
+        relations=[
+            GraphRelationOut(
+                source=str(row.source_entity_id),
+                target=str(row.target_entity_id),
+                label=str(row.label),
+            )
+            for row in relations
+        ],
+        total_entities=int(total),
+    )
+
+
+@knowledge_router.get("/{kb_id}/graph/entities/{entity_id}")
+async def get_kb_graph_entity(
+    kb_id: str, entity_id: str, ctx: WorkspaceDep, deps: DepsDep
+) -> GraphEntityDetailOut:
+    """One entity: what it relates to, and the passages that mention it.
+
+    Separate from the graph endpoint rather than nested inside it, because the
+    graph is drawn once and this is asked only when someone clicks a node —
+    folding the chunk text of 300 entities into the first request would send
+    megabytes in order to draw circles.
+    """
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _kb_exists(conn, kb_id)
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT e.id, e.name, e.type, e.description,"
+                    "       count(ce.chunk_id) AS chunk_count"
+                    " FROM kb_entities e"
+                    " LEFT JOIN kb_chunk_entities ce ON ce.entity_id = e.id"
+                    " WHERE e.kb_id = :kb AND e.id = :id"
+                    " GROUP BY e.id, e.name, e.type, e.description"
+                ),
+                {"kb": kb_id, "id": entity_id},
+            )
+        ).first()
+        if row is None:
+            raise ApiError(404, "not_found", f"entity {entity_id} not found")
+        related = (
+            await conn.execute(
+                text(
+                    "SELECT DISTINCT e.name FROM kb_relations r"
+                    " JOIN kb_entities e ON e.id = CASE WHEN r.source_entity_id = :id"
+                    "   THEN r.target_entity_id ELSE r.source_entity_id END"
+                    " WHERE r.kb_id = :kb"
+                    "   AND (r.source_entity_id = :id OR r.target_entity_id = :id)"
+                    " ORDER BY e.name"
+                    f" LIMIT {_GRAPH_LIMIT_DEFAULT}"
+                ),
+                {"kb": kb_id, "id": entity_id},
+            )
+        ).all()
+        chunks = (
+            await conn.execute(
+                text(
+                    "SELECT c.id, c.document_id, c.text,"
+                    "       coalesce(nullif(d.title, ''), d.uri) AS document_title"
+                    " FROM kb_chunk_entities ce"
+                    " JOIN kb_chunks c ON c.id = ce.chunk_id"
+                    " JOIN kb_documents d ON d.id = c.document_id"
+                    " WHERE ce.kb_id = :kb AND ce.entity_id = :id"
+                    " ORDER BY d.uri, c.ord"
+                    f" LIMIT {_GRAPH_ENTITY_CHUNKS}"
+                ),
+                {"kb": kb_id, "id": entity_id},
+            )
+        ).all()
+    return GraphEntityDetailOut(
+        entity=_graph_entity_out(row),
+        related=[str(item.name) for item in related],
+        chunks=[
+            GraphEntityChunkOut(
+                chunk_id=str(item.id),
+                document_id=str(item.document_id),
+                document_title=str(item.document_title or ""),
+                text=str(item.text),
+            )
+            for item in chunks
+        ],
+    )
+
+
+def _graph_entity_out(row: Any) -> GraphEntityOut:
+    return GraphEntityOut(
+        id=str(row.id),
+        name=str(row.name),
+        type=str(row.type),
+        description=str(row.description or ""),
+        chunk_count=int(row.chunk_count),
+    )
+
+
 # -- documents + ingestion -----------------------------------------------------
 
 
+class FieldMapIn(BaseModel):
+    """Which record fields to search on, and which to keep as filters (P4.1).
+
+    Both lists are the user's own picks from the preview endpoint's field list,
+    so nothing is validated against a schema here — the file is the schema, and
+    a key that has since disappeared from it simply contributes nothing to the
+    records that lack it.
+    """
+
+    embed: list[str] = Field(default_factory=list, max_length=50)
+    metadata: list[str] = Field(default_factory=list, max_length=50)
+
+
+#: What an extension source's fetched records are stored as, echoed onto the
+#: document row. The single definition lives with the source that writes it.
+_RECORDS_MIME = "application/x-ndjson"
+
+#: The kinds this endpoint knows how to build a `source_config` for. Everything
+#: else is an *extension* kind — a declarative source (P7.2) or a plugin's — and
+#: is validated by resolving it rather than by being listed here, which is what
+#: keeps adding a source a matter of installing one (BC5).
+_BUILTIN_SOURCE_KINDS = ("upload", "url", "crawl", "local_volume")
+
+
 class DocumentCreate(BaseModel):
-    source_kind: Literal["upload", "url"]
-    url: str | None = None  # url kind
+    #: Not a `Literal` since P7.2: a declarative source's kind is whatever its
+    #: author named it, so an enum here would mean core had to ship a release
+    #: per source — precisely the coupling the declarative tier exists to remove.
+    #: Unknown kinds are refused by resolution, with a 422 naming what is served.
+    source_kind: str = Field(min_length=1, max_length=100)
+    url: str | None = None  # url and crawl kinds
     text: str | None = None  # upload kind — inline text
     content_base64: str | None = None  # upload kind — binary
     filename: str = ""
     mime_type: str = "text/plain"
+    #: P3.3. Left blank, ingest extracts one from the content (first heading,
+    #: else filename, else the URI's last segment) — so setting it here is an
+    #: override, and an override is never quietly replaced by extraction.
+    title: str = Field(default="", max_length=300)
+    tags: list[str] = Field(default_factory=list)
+    #: P4.1: which record fields are searched on and which are filterable, for a
+    #: CSV/JSON(L) document. Absent — the default — indexes the file as prose,
+    #: which is what every document created before P4.1 does.
+    field_map: FieldMapIn | None = None
+    #: P6.2 (D-K7) DOM scoping, for `url` and `crawl`. A crawl passes both down
+    #: to every page it discovers, which is the only way a whole site can be
+    #: indexed without its navigation appearing in every chunk.
+    content_selector: str = Field(default="", max_length=300)
+    exclude_selectors: list[str] = Field(default_factory=list)
+    #: `crawl` only. Clamped rather than rejected server-side (the P2.1
+    #: convention) — every value in range is servable.
+    max_pages: int | None = Field(default=None, ge=1, le=MAX_CRAWL_PAGES)
+    use_sitemap: bool = True
+    #: P7.1 (D-K8) `local_volume` only: an absolute path on the server, and
+    #: which files under it to index. Whether the path is *readable* is not a
+    #: question this model can answer — it depends on the roots the deployment
+    #: configured — so it is checked by the source itself at create time.
+    path: str = Field(default="", max_length=1024)
+    glob: str = Field(default="", max_length=300)
+    mime_allowlist: list[str] = Field(default_factory=list)
+    #: P7.2: what an *extension* source's own params are set to — the values the
+    #: studio collected by rendering `manifest.params`. Opaque here on purpose:
+    #: core validates that the source exists and lets the source validate the
+    #: rest, because a key core recognised would be a key core had to know about.
+    config: dict[str, Any] = Field(default_factory=dict)
+    #: The credential the user bound to this document's source, for a source that
+    #: declares one. Stored in `source_config` because that is where the binding
+    #: lives; the ingest resolves it through `IngestContext.credential`.
+    credential_id: str = Field(default="", max_length=100)
+
+
+class DocumentPatch(BaseModel):
+    """Editable document fields (P3.3). Omitted fields are left unchanged;
+    an empty `title` is a real value meaning "go back to the extracted
+    one on the next ingest", so it is not treated as an omission."""
+
+    title: str | None = Field(default=None, max_length=300)
+    tags: list[str] | None = None
 
 
 class DocumentOut(BaseModel):
@@ -326,10 +1173,38 @@ class DocumentOut(BaseModel):
     kb_id: str
     source_kind: str
     uri: str
+    title: str
+    tags: list[str]
     mime_type: str
     status: str
+    #: P6.3 (D-K6): how far a document currently is through its ingest
+    #: (`fetching|parsing|embedding|indexing`, or whatever a source reported).
+    #: Empty when nothing is running — and **best-effort by contract**, so a
+    #: stale or empty value while `status` is `ingesting` is normal, not a bug.
+    ingest_stage: str
     error: str
     chunk_count: int
+    #: P6.2: an advisory note from the last ingest — the document is `ready`,
+    #: but not the way it was asked for (a DOM selector that matched nothing,
+    #: say). Empty when there is nothing to say. Distinct from `error`, which
+    #: means the document has no usable content at all.
+    warning: str
+    #: P6.2: the crawl (or other discovery source) that found this document.
+    #: `None` for a top-level one. Surfaced so the documents table can show a
+    #: site's pages under the crawl that produced them instead of as ~25
+    #: unexplained sibling rows.
+    parent_document_id: str | None
+    #: P3.4 / D-H1: the declarative source-spec version this document's last
+    #: ingest resolved. `None` for code-tier and built-in sources, which have
+    #: no spec version to record — surfaced beside `embed_model` so "why did
+    #: this document change?" has one answer shape.
+    source_version: int | None
+    #: P9.3: the run that wrote this document, for a `source_kind='workflow'`
+    #: one. `None` everywhere else. Lifted out of `source_config` rather than
+    #: returning that column wholesale, because a source's config holds its
+    #: credentials binding and its vendor params and a documents *list* has no
+    #: business carrying either — this is the one key the table renders.
+    run_id: str | None
     created_at: datetime
     updated_at: datetime
 
@@ -345,19 +1220,85 @@ def _document_out(row: object) -> DocumentOut:
         kb_id=str(r.kb_id),  # type: ignore[attr-defined]
         source_kind=str(r.source_kind),  # type: ignore[attr-defined]
         uri=str(r.uri or ""),  # type: ignore[attr-defined]
+        title=str(r.title or ""),  # type: ignore[attr-defined]
+        tags=_as_tags(r.tags),  # type: ignore[attr-defined]
+        source_version=(
+            int(r.source_version) if r.source_version is not None else None  # type: ignore[attr-defined]
+        ),
         mime_type=str(r.mime_type or ""),  # type: ignore[attr-defined]
         status=str(r.status),  # type: ignore[attr-defined]
+        ingest_stage=str(r.ingest_stage or ""),  # type: ignore[attr-defined]
         error=str(r.error or ""),  # type: ignore[attr-defined]
+        warning=str(r.warning or ""),  # type: ignore[attr-defined]
+        parent_document_id=(
+            str(r.parent_document_id) if r.parent_document_id is not None else None  # type: ignore[attr-defined]
+        ),
         chunk_count=int(r.chunk_count),  # type: ignore[attr-defined]
+        run_id=_workflow_run_id(r),
         created_at=r.created_at,  # type: ignore[attr-defined]
         updated_at=r.updated_at,  # type: ignore[attr-defined]
     )
 
 
+def _workflow_run_id(row: object) -> str | None:
+    """The run behind a workflow-written document (P9.1's `source_config`).
+
+    Only for `source_kind='workflow'`: every other source may legitimately put
+    something called `run_id` in its own config, and a row that linked to a run
+    id belonging to a vendor's API would be worse than no link at all.
+    """
+    if str(getattr(row, "source_kind", "")) != WORKFLOW_SOURCE_KIND:
+        return None
+    run_id = str(_as_json_dict(getattr(row, "source_config", None)).get("run_id") or "")
+    return run_id or None
+
+
 _DOC_SELECT = (
-    "SELECT id, kb_id, source_kind, uri, mime_type, status, error, chunk_count,"
+    "SELECT id, kb_id, source_kind, uri, title, tags, mime_type, status, ingest_stage, error,"
+    " warning, parent_document_id, chunk_count, source_version, source_config,"
     " created_at, updated_at FROM kb_documents"
 )
+
+
+def _clean_tags(tags: list[str]) -> list[str]:
+    """Trim, drop blanks, collapse duplicates, preserve order.
+
+    Done at the edge rather than in the database so the stored value is
+    already the value a `@>` filter will be written against: `["billing", ""]`
+    and `["billing"]` must not be two different documents to a tag filter.
+    """
+    seen: list[str] = []
+    for tag in tags:
+        cleaned = str(tag).strip()
+        if cleaned and cleaned not in seen:
+            seen.append(cleaned)
+    return seen
+
+
+def _as_json_dict(value: object) -> dict[str, object]:
+    """A jsonb column as a mapping (str from asyncpg, or already parsed).
+    A malformed value reads as empty rather than failing the read — a settings
+    card cannot render an exception, and "nothing configured" is the right
+    fallback for a block whose whole default is nothing."""
+    if isinstance(value, str) and value:
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return {}
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _as_tags(value: object) -> list[str]:
+    """A `tags` jsonb column as a list of strings (str from asyncpg, or a
+    parsed list). A malformed value reads as untagged rather than failing."""
+    if isinstance(value, str) and value:
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return []
+    if isinstance(value, list):
+        return [str(tag) for tag in value]
+    return []
 
 
 async def _kb_exists(conn: AsyncConnection, kb_id: str) -> None:
@@ -366,6 +1307,30 @@ async def _kb_exists(conn: AsyncConnection, kb_id: str) -> None:
     ).first()
     if row is None:
         raise ApiError(404, "not_found", f"knowledge base {kb_id} not found")
+
+
+def _validated_field_map(body: DocumentCreate) -> dict[str, list[str]] | None:
+    """A create payload's field map, normalized, or `None` when there is none.
+
+    Normalized here rather than at ingest so what is stored is already what the
+    chunker will read — `field_map_from_config` is the same function both sides
+    use, so a map the API accepted cannot be one the ingest then ignores. A map
+    with no usable embed keys is a 422 rather than a silent fallback to prose:
+    the user picked fields on the preview screen, and quietly indexing the raw
+    file instead would look like the picker did nothing.
+    """
+    if body.field_map is None:
+        return None
+    from tamtree_nodes.chunking import field_map_from_config
+
+    parsed = field_map_from_config(body.field_map.model_dump())
+    if parsed is None:
+        raise ApiError(
+            422,
+            "validation_error",
+            "field_map needs at least one field to search on",
+        )
+    return {"embed": list(parsed.embed), "metadata": list(parsed.metadata)}
 
 
 async def _trigger_ingest(deps: V1Deps, workspace_id: str, document_id: str) -> None:
@@ -397,16 +1362,109 @@ async def list_documents(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Docume
     return DocumentPage(items=[_document_out(row) for row in rows])
 
 
+async def _validate_source_config(
+    deps: V1Deps, workspace_id: str, kind: str, config: dict[str, object]
+) -> None:
+    """Resolve the source, then let it refuse its own configuration.
+
+    Through `resolve_knowledge_source`, so **both tiers answer** — a code source
+    from the registry, a declarative one from this workspace's rows — and a kind
+    neither serves is a 422 here rather than a document that sits at `pending`
+    until someone reads a worker log. That is also what makes `local_volume`
+    honest where no volume roots are configured: it never registered, so "this
+    server does not offer that" is the literal truth.
+
+    The config check itself is reflective — `getattr(source, "validate_config",
+    None)` — which is the shape P6.1 used for `re_syncable` and for the same
+    reason: a Protocol member would be mandatory under `runtime_checkable` and
+    would refuse every source written before it. Core asks "can you check this?";
+    a source that cannot is not asked, and its bad config surfaces at ingest
+    exactly as it did before.
+    """
+    try:
+        resolved = await resolve_knowledge_source(
+            deps.registry, workspace_id=workspace_id, kind=kind, engine=deps.db
+        )
+    except KeyError as exc:
+        served = sorted(deps.registry.knowledge_sources()) if deps.registry is not None else []
+        raise ApiError(
+            422,
+            "validation_error",
+            f"no source of kind {kind!r} is available on this server"
+            + (f" (available: {', '.join(served)})" if served else ""),
+        ) from exc
+    validate = getattr(resolved.source, "validate_config", None)
+    if validate is None:
+        return
+    try:
+        validate(config)
+    except ValueError as exc:
+        raise ApiError(422, "validation_error", str(exc)) from exc
+
+
 @knowledge_router.post("/{kb_id}/documents", status_code=201)
 async def create_document(
     kb_id: str, body: DocumentCreate, ctx: WorkspaceDep, deps: DepsDep
 ) -> DocumentOut:
-    if body.source_kind == "url":
+    if body.source_kind in ("url", "crawl"):
         if not body.url:
-            raise ApiError(422, "validation_error", "url is required for a url document")
+            raise ApiError(
+                422, "validation_error", f"url is required for a {body.source_kind} document"
+            )
         source_config: dict[str, object] = {"url": body.url}
+        # P6.2: written only when set, so an absent key and an empty one stay
+        # distinguishable — the config fingerprint hashes this dict, and
+        # `{"content_selector": ""}` is not the same claim as no selector.
+        selector = body.content_selector.strip()
+        if selector:
+            source_config["content_selector"] = selector
+        # Deferred: `tamtree_nodes` is a plugin package and this module is on
+        # the `create_app` import path (§20.1 boots the API without it).
+        from tamtree_nodes.knowledge import normalize_exclude_selectors
+
+        excludes = normalize_exclude_selectors(body.exclude_selectors)
+        if excludes:
+            source_config["exclude_selectors"] = excludes
+        if body.source_kind == "crawl":
+            source_config["max_pages"] = body.max_pages or DEFAULT_CRAWL_PAGES
+            source_config["use_sitemap"] = body.use_sitemap
         uri = body.url
+        # A crawl parent holds no bytes of its own; its "document" is the set of
+        # pages it discovered, and calling that `text/plain` would be a lie the
+        # record route could act on.
+        mime_type = "text/html" if body.source_kind == "crawl" else body.mime_type
+    elif body.source_kind == "local_volume":
+        if not body.path:
+            raise ApiError(422, "validation_error", "path is required for a server-folder document")
+        source_config = {"path": body.path}
+        if body.glob.strip():
+            source_config["glob"] = body.glob.strip()
+        allowlist = [entry.strip() for entry in body.mime_allowlist if entry.strip()]
+        if allowlist:
+            source_config["mime_allowlist"] = allowlist
+        await _validate_source_config(deps, ctx.workspace_id, body.source_kind, source_config)
+        uri = body.path
+        # Like a crawl parent when it points at a folder, and settled by the
+        # ingest either way — a folder discovers children and holds no bytes, a
+        # single file is re-typed from its own name once read.
         mime_type = body.mime_type
+    elif body.source_kind not in _BUILTIN_SOURCE_KINDS:
+        # P7.2 (D-K9): an extension source — declarative or a plugin's. Core
+        # builds no config for it and validates none of its keys: the params are
+        # the ones its own manifest declared, and a key core recognised here
+        # would be a key core had to know about, which is the coupling BC5
+        # forbids. What core does own is that the kind resolves at all.
+        source_config = dict(body.config)
+        if body.credential_id:
+            # Plumbing rather than a param: the binding a user made, popped by
+            # the source before its operation is ever templated.
+            source_config["credential_id"] = body.credential_id
+        await _validate_source_config(deps, ctx.workspace_id, body.source_kind, source_config)
+        uri = body.source_kind
+        # Its records, once fetched. Display-only on this row — the ingest reads
+        # the mime the *source* yields — but calling a paginated API `text/plain`
+        # would misdescribe every such document in the table.
+        mime_type = _RECORDS_MIME
     else:  # upload — store the bytes now; ingestion reads them back by content_ref
         data = _upload_bytes(body)
         if deps.object_store is None:
@@ -421,14 +1479,20 @@ async def create_document(
         uri = body.filename or content_ref
         mime_type = body.mime_type
 
+    field_map = _validated_field_map(body)
+    if field_map is not None:
+        source_config["field_map"] = field_map
+
     document_id = str(uuid7())
     async with _tx(deps, ctx.workspace_id) as conn:
         await _kb_exists(conn, kb_id)
         await conn.execute(
             text(
                 "INSERT INTO kb_documents"
-                " (id, workspace_id, kb_id, source_kind, source_config, uri, mime_type)"
-                " VALUES (:id, :ws, :kb, :kind, CAST(:config AS jsonb), :uri, :mime)"
+                " (id, workspace_id, kb_id, source_kind, source_config, uri, mime_type,"
+                "  title, tags)"
+                " VALUES (:id, :ws, :kb, :kind, CAST(:config AS jsonb), :uri, :mime,"
+                "  :title, CAST(:tags AS jsonb))"
             ),
             {
                 "id": document_id,
@@ -438,6 +1502,8 @@ async def create_document(
                 "config": _json(source_config),
                 "uri": uri,
                 "mime": mime_type,
+                "title": body.title,
+                "tags": _json(_clean_tags(body.tags)),
             },
         )
         row = (
@@ -446,6 +1512,255 @@ async def create_document(
     if row is None:
         raise ApiError(500, "internal", "document create failed")
     await _trigger_ingest(deps, ctx.workspace_id, document_id)
+    return _document_out(row)
+
+
+# -- structured preview (P4.1) -------------------------------------------------
+
+#: How much of a file is read to describe its fields. Enough to see a hundred
+#: rows of anything realistic, small enough that previewing is cheap on a file
+#: nobody will ultimately index.
+_PREVIEW_BYTES = 64 * 1024
+_PREVIEW_RECORDS = 100
+#: A JSON document cannot be truncated and still parsed — the brackets have to
+#: close — so the byte window above is unusable for it and the whole body is
+#: parsed instead. This is the ceiling on doing that.
+_PREVIEW_MAX_JSON_BYTES = 5 * 1024 * 1024
+_PREVIEW_SAMPLES = 3
+
+
+class FieldPreview(BaseModel):
+    name: str
+    #: Up to three distinct non-empty values, as text — enough to recognise a
+    #: field, never enough to be a data export.
+    sample_values: list[str]
+    #: `string | number | boolean | list | object`, from the first non-null
+    #: value seen. A guess, and named one: ragged files are normal.
+    type_guess: str
+
+
+class DocumentPreview(BaseModel):
+    #: `csv | json | jsonl` — echoed because the client guesses from the file
+    #: name and the server decides from the mime type, and when they disagree
+    #: the server's answer is the one that will run.
+    format: str
+    fields: list[FieldPreview]
+    #: Exact when the whole file was read; scaled from the sampled fraction when
+    #: it was not, which is why it is an estimate rather than a count.
+    record_count_estimate: int
+
+
+@knowledge_router.post("/{kb_id}/documents/preview")
+async def preview_document(
+    kb_id: str, body: DocumentCreate, ctx: WorkspaceDep, deps: DepsDep
+) -> DocumentPreview:
+    """Describe the fields in a structured file, to drive the field picker (P4.1).
+
+    Takes the same payload as document create so the client has nothing to
+    reshape between previewing a file and indexing it — and so a URL that
+    previews is a URL that will fetch, through the same egress policy.
+
+    **Editor**, not viewer, even though it only reads: it exists to serve the
+    add-document flow, which is editor-only, and it makes the server fetch a
+    caller-supplied URL. Handing that to viewers would widen who can aim the
+    server's outbound requests for no one's benefit.
+    """
+    from tamtree_nodes.chunking import record_format
+
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _kb_exists(conn, kb_id)
+
+    if body.source_kind == "local_volume":
+        # P7.1: the field picker previews *one* file, and a server folder is a
+        # set of them whose members are not known until the walk runs. Refused
+        # in its own words rather than falling through to the upload branch,
+        # which would report a missing `text` nobody was asked for.
+        raise ApiError(
+            422,
+            "validation_error",
+            "field mapping is not available for a server folder; "
+            "point the document at a single file to map its fields",
+        )
+    if body.source_kind == "url":
+        if not body.url:
+            raise ApiError(422, "validation_error", "url is required for a url document")
+        data, mime_type, name = await _preview_fetch(body.url)
+    else:
+        data = _upload_bytes(body)
+        mime_type, name = body.mime_type, body.filename
+
+    fmt = record_format(mime_type, uri=name or body.url or "")
+    if fmt is None:
+        raise ApiError(
+            422,
+            "validation_error",
+            "This doesn't look like a CSV or JSON file, so there are no fields to choose from.",
+        )
+    return _preview_fields(data, fmt)
+
+
+async def _preview_fetch(url: str) -> tuple[bytes, str, str]:
+    """Fetch a URL for preview through the egress-policed client (SEC).
+
+    The same client and the same policy the `url` knowledge source uses, so a
+    URL the preview accepts is one the ingest can also fetch — the alternative
+    is a picker that works against an address the ingest then refuses.
+    """
+    from tamtree_nodes.knowledge import MAX_DOCUMENT_BYTES
+    from tamtree_sdk.http_client import SafeHttpClient
+
+    from tamtree_server.settings import Settings
+
+    client = SafeHttpClient(
+        block_private=Settings().egress_block_private_effective(),
+        max_response_bytes=MAX_DOCUMENT_BYTES,
+    )
+    try:
+        response = await client.get(url)
+    except Exception as error:  # network, egress policy, HTTP status
+        raise ApiError(422, "validation_error", f"Could not read {url}: {error}") from error
+    finally:
+        await client.aclose()
+    mime = (response.headers.get("content-type") or "").split(";")[0].strip()
+    return response.content, mime, url
+
+
+def _preview_fields(data: bytes, fmt: str) -> DocumentPreview:
+    """Sampled bytes → the field list the picker renders."""
+    from tamtree_nodes.chunking import decode_records
+    from tamtree_nodes.declarative import DeclarativeOperationError
+
+    sample, sampled_fraction = _preview_sample(data, fmt)
+    try:
+        # The same decoder the ingest will use, so a file that previews as ten
+        # fields cannot ingest as something else.
+        records: list[object] = list(decode_records(sample, fmt, where="This file"))
+    except DeclarativeOperationError as error:
+        raise ApiError(422, "validation_error", str(error)) from error
+
+    seen = len(records)
+    sampled: list[dict[str, object]] = []
+    for index, record in enumerate(records[:_PREVIEW_RECORDS]):
+        if not isinstance(record, dict):
+            raise ApiError(
+                422,
+                "validation_error",
+                f"Record {index + 1} is a {type(record).__name__}, not an object with fields — "
+                "field mapping needs records with named fields.",
+            )
+        sampled.append(record)
+
+    fields: dict[str, list[str]] = {}
+    guesses: dict[str, str] = {}
+    for record in sampled:
+        for key, value in record.items():
+            name = str(key)
+            samples = fields.setdefault(name, [])
+            if value is not None and name not in guesses:
+                guesses[name] = _type_guess(value)
+            rendered = _preview_value(value)
+            if rendered and len(samples) < _PREVIEW_SAMPLES and rendered not in samples:
+                samples.append(rendered)
+
+    estimate = seen if sampled_fraction >= 1 else max(seen, round(seen / sampled_fraction))
+    return DocumentPreview(
+        format=fmt,
+        fields=[
+            FieldPreview(name=name, sample_values=samples, type_guess=guesses.get(name, "string"))
+            for name, samples in fields.items()
+        ],
+        record_count_estimate=estimate,
+    )
+
+
+def _preview_sample(data: bytes, fmt: str) -> tuple[bytes, float]:
+    """The bytes to parse, and what fraction of the file they are.
+
+    Line-delimited formats truncate cleanly — cut back to the last newline and
+    the partial final record is simply gone. JSON does not: half an array is not
+    an array, so the whole body is parsed or the request is refused. That
+    asymmetry is the format's, not a limitation worth papering over with a
+    bracket-counting parser.
+    """
+    if fmt == "json":
+        if len(data) > _PREVIEW_MAX_JSON_BYTES:
+            raise ApiError(
+                422,
+                "validation_error",
+                "This JSON file is too large to preview. Split it, or use a"
+                " line-delimited (.jsonl) export.",
+            )
+        return data, 1.0
+    if len(data) <= _PREVIEW_BYTES:
+        return data, 1.0
+    head = data[:_PREVIEW_BYTES]
+    cut = head.rfind(b"\n")
+    # No newline in 64 KB means one enormous line — for CSV that is a header
+    # with no rows, which previews as fields with no samples rather than as an
+    # error. Keeping the head is more useful than refusing.
+    head = head[: cut + 1] if cut > 0 else head
+    return head, len(head) / len(data)
+
+
+def _type_guess(value: object) -> str:
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, int | float):
+        return "number"
+    if isinstance(value, list):
+        return "list"
+    if isinstance(value, dict):
+        return "object"
+    return "string"
+
+
+def _preview_value(value: object) -> str:
+    """One sample value, short. Truncated because a field can hold an entire
+    article body and the picker shows three of these on one line."""
+    from tamtree_nodes.chunking import render_value
+
+    return render_value(value)[:80]
+
+
+@knowledge_router.patch("/{kb_id}/documents/{document_id}")
+async def update_document(
+    kb_id: str, document_id: str, body: DocumentPatch, ctx: WorkspaceDep, deps: DepsDep
+) -> DocumentOut:
+    """Edit a document's title and tags (P3.3).
+
+    Neither re-ingests. A title is display-only, and tags reach the chunk
+    metadata on the *next* ingest — which is stated in the UI rather than
+    papered over by re-embedding a whole document because someone fixed a typo
+    in a tag. `reingest` is one click away when that is what was wanted.
+    """
+    fields: dict[str, object] = {}
+    if body.title is not None:
+        fields["title"] = body.title.strip()
+    if body.tags is not None:
+        fields["tags"] = _json(_clean_tags(body.tags))
+    async with _tx(deps, ctx.workspace_id) as conn:
+        if fields:
+            assignments = ", ".join(
+                "tags = CAST(:tags AS jsonb)" if key == "tags" else f"{key} = :{key}"
+                for key in fields
+            )
+            result = await conn.execute(
+                text(
+                    f"UPDATE kb_documents SET {assignments}, updated_at = now()"
+                    " WHERE id = :id AND kb_id = :kb RETURNING id"
+                ),
+                {**fields, "id": document_id, "kb": kb_id},
+            )
+            if result.first() is None:
+                raise ApiError(404, "not_found", f"document {document_id} not found")
+        row = (
+            await conn.execute(
+                text(f"{_DOC_SELECT} WHERE id = :id AND kb_id = :kb"),
+                {"id": document_id, "kb": kb_id},
+            )
+        ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"document {document_id} not found")
     return _document_out(row)
 
 
@@ -462,6 +1777,16 @@ async def reingest_document(
         ).first()
         if row is None:
             raise ApiError(404, "not_found", f"document {document_id} not found")
+        # P6.1: same reasoning as `reindex_kb` — an explicit re-ingest must do
+        # the work, so it clears the D-K7 change-detection state rather than
+        # being skipped by it.
+        await conn.execute(
+            text(
+                "UPDATE kb_documents SET content_hash = '', config_fingerprint = ''"
+                " WHERE id = :id AND kb_id = :kb"
+            ),
+            {"id": document_id, "kb": kb_id},
+        )
     await _trigger_ingest(deps, ctx.workspace_id, document_id)
     return _document_out(row)
 
@@ -479,14 +1804,47 @@ async def delete_document(
         )
         if result.first() is None:
             raise ApiError(404, "not_found", f"document {document_id} not found")
+        # P10.1: the row delete cascades this document's chunk↔entity links; an
+        # entity it was the last mention of is now unreachable and would linger
+        # in the explorer as a node connected to nothing. Same transaction, so
+        # no reader ever sees the half-state.
+        await gc_orphan_entities(conn, kb_id)
     return Response(status_code=204)
 
 
 @knowledge_router.post("/{kb_id}/reindex")
 async def reindex_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> DocumentPage:
-    """Re-ingest every document (e.g. after an embedding-profile change)."""
+    """Re-ingest every document (e.g. after an embedding-profile change).
+
+    Clears the KB's recorded embedding provenance first (P3.4). Re-index is
+    exactly the action the drift guard's message tells a user to take, so it has
+    to be the thing that releases the guard — otherwise the guard would refuse
+    every document of the re-index it asked for. The first document through
+    re-establishes `embed_model`/`embed_dim`, and the rest are then checked
+    against it, so a re-index cannot itself mix two models.
+    """
     async with _tx(deps, ctx.workspace_id) as conn:
         await _kb_exists(conn, kb_id)
+        await conn.execute(
+            text(
+                "UPDATE knowledge_bases SET embed_model = '', embed_dim = 0,"
+                " updated_at = now() WHERE id = :kb"
+            ),
+            {"kb": kb_id},
+        )
+        # P6.1: clear the change-detection state as well, or D-K7's skip turns
+        # this into a no-op for every document whose bytes and settings are
+        # unchanged. Re-index means *rebuild the vectors*; the skip exists to
+        # make scheduled syncs cheap, not to overrule a user who asked for the
+        # work. Without this the guard-clearing above would also never be
+        # undone, leaving the KB permanently unprovenanced.
+        await conn.execute(
+            text(
+                "UPDATE kb_documents SET content_hash = '', config_fingerprint = ''"
+                " WHERE kb_id = :kb"
+            ),
+            {"kb": kb_id},
+        )
         rows = (
             await conn.execute(
                 text(f"{_DOC_SELECT} WHERE kb_id = :kb ORDER BY created_at DESC"), {"kb": kb_id}
@@ -495,6 +1853,53 @@ async def reindex_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> DocumentPa
     for row in rows:
         await _trigger_ingest(deps, ctx.workspace_id, str(row.id))
     return DocumentPage(items=[_document_out(row) for row in rows])
+
+
+@knowledge_router.post("/{kb_id}/sync")
+async def sync_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> DocumentPage:
+    """P6.4: re-fetch this KB's documents now, without waiting for the sweep.
+
+    Two things make this cheap rather than a re-index in disguise, and both are
+    deliberate.
+
+    It **honours the D-K7 hash skip** — unlike `reindex`, it does not clear
+    `content_hash`/`config_fingerprint`. So a KB whose sources have not changed
+    completes without embedding anything, which is what makes the button safe to
+    press repeatedly. Re-index is still the way to force the work.
+
+    It **skips documents that cannot be re-fetched** — an upload has no origin to
+    re-read — using the same `kind_is_re_syncable` the sweep uses, so the button
+    and the schedule can never disagree. Documents already `ingesting` are left
+    alone for the reason the sweep leaves them: two concurrent ingests of one
+    document would both rewrite its chunks.
+    """
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _kb_exists(conn, kb_id)
+        rows = (
+            await conn.execute(
+                text(
+                    f"{_DOC_SELECT} WHERE kb_id = :kb AND status <> 'ingesting'"
+                    " ORDER BY created_at DESC"
+                ),
+                {"kb": kb_id},
+            )
+        ).all()
+
+    syncable: dict[str, bool] = {}
+    started: list[object] = []
+    for row in rows:
+        kind = str(row.source_kind)
+        if kind not in syncable:
+            syncable[kind] = await kind_is_re_syncable(
+                deps.registry, workspace_id=ctx.workspace_id, kind=kind, engine=deps.db
+            )
+        if syncable[kind]:
+            started.append(row)
+            await _trigger_ingest(deps, ctx.workspace_id, str(row.id))
+    # Returns what it started, not the whole list: the caller asked what this
+    # press did, and a response containing the uploads it deliberately skipped
+    # would read as though they were queued too.
+    return DocumentPage(items=[_document_out(row) for row in started])
 
 
 def _upload_bytes(body: DocumentCreate) -> bytes:
@@ -508,7 +1913,10 @@ def _upload_bytes(body: DocumentCreate) -> bytes:
     raise ApiError(422, "validation_error", "an upload document needs text or content_base64")
 
 
-def _json(value: dict[str, object]) -> str:
+def _json(value: dict[str, object] | list[str]) -> str:
+    """Serialize for a `CAST(... AS jsonb)` bind. Takes a list as well as a
+    mapping since P3.3 — `tags` is a jsonb array, and a second helper that
+    called `json.dumps` differently would be one too many."""
     import json
 
     return json.dumps(value)

@@ -1,165 +1,46 @@
-"""P6.2 knowledge retrieval — one search, two callers.
+"""P6.2 managed `knowledge.search` tool (§17.6 ToolRuntime path).
 
-`PgRetriever` is the search itself: it reads the KB's embedding profile +
-retriever config (mode, default top-k, score floor, metadata filters), embeds
-the query (dense/hybrid), searches through the workspace's `VectorStoreAdapter`
-and returns ranked chunks as plain dicts.
+A native tool agents call as `knowledge.search(kb_id, query, k, mode, threshold,
+filters)`. Since P1.2 this module owns only the *tool* concerns — argument
+coercion, and turning outcomes into a `ToolResult` an agent can read — while the
+retrieval itself lives in `KnowledgeRetrievalService` (D-K10), shared with the
+search endpoint, the RAG flow node and agent wiring.
 
-Two things call it, and they must never diverge:
+Retrieved chunk ids travel back in the result so the step record can capture
+them for the groundedness guardrail, which is a live consumer: the ids are the
+ranked hits after the score floor, in rank order.
 
-- `KnowledgeSearchRuntime`, the managed `knowledge.search` native tool an agent
-  calls (§17.6 ToolRuntime path). It adds argument coercion and folds failures
-  into a `ToolResult` rather than raising, because a tool error is something an
-  agent reads and retries.
-- The engine's `ctx.knowledge_search` (§17.3), through the `Retriever` seam, for
-  pipeline nodes — `tamtree.retrieve`. It wants the exception.
-
-Retrieved chunk ids travel back in the tool result so the step record can
-capture them for the P7.1 groundedness guardrail; the node emits its own
-`chunk_ids` for the same reason.
-
-Retriever config (P6.7) is a KB default that each call may override:
+Retriever config (P6.7) is a KB default that each call may override, resolved by
+the service:
 
 - `k` — clamped to 1..50; falls back to the KB's `retriever_top_k`.
 - `mode` — `hybrid | dense | keyword`; falls back to the KB's `retriever_mode`.
 - `filters` — metadata equality map; **merged over** the KB's default filters
   (per-call keys win) and passed to the adapter's candidate query.
-- `min_score` — a minimum score; falls back to the KB's `retriever_min_score`.
-  Applied as a post-filter on the returned score (mode-dependent scale). The
-  tool spells this argument `threshold`, which is the name agents already call
-  it by; the seam spells it `min_score`, after the column.
+- `threshold` — a minimum score; falls back to the KB's `retriever_min_score`.
+  Applied as a post-filter on the returned score (mode-dependent scale).
+- `neighbor_radius` — how many chunks either side of each hit to include as
+  context (0-2); falls back to the KB's `retriever_neighbor_radius`.
+- `graph_expand` — also return chunks about things the hits mention (P10.2,
+  D-K13); falls back to whether the KB has a graph at all.
 """
 
 import time
 from typing import Any
 
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import ModelResolver
 from tamtree_sdk import PluginRegistry
 from tamtree_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
-from tamtree_sdk.vectorstore import ScoredChunk, VectorStoreAdapter
 
-from tamtree_server.vectorstores import resolve_adapter
+from tamtree_server.knowledge_retrieval import (
+    KnowledgeBaseNotFoundError,
+    KnowledgeRetrievalService,
+)
 
-__all__ = ["KnowledgeBaseNotFoundError", "KnowledgeSearchRuntime", "PgRetriever"]
+__all__ = ["KnowledgeSearchRuntime"]
 
 ENTRYPOINT = "knowledge.search"
-_MIN_K = 1
-_MAX_K = 50
-
-
-class KnowledgeBaseNotFoundError(LookupError):
-    """No such knowledge base in this workspace. A `LookupError` because that
-    is what it is — the caller decides whether it is a tool error an agent
-    retries or a step failure an author fixes."""
-
-
-class PgRetriever:
-    """P6.2 `Retriever` (`tamtree_engine.stores`): the read side of a knowledge
-    base, workspace-scoped by RLS on every query."""
-
-    def __init__(
-        self, *, engine: AsyncEngine, registry: PluginRegistry, models: ModelResolver
-    ) -> None:
-        self._engine = engine
-        self._registry = registry
-        self._models = models
-
-    async def search(
-        self,
-        workspace_id: str,
-        kb_id: str,
-        query: str,
-        *,
-        k: int | None = None,
-        mode: str | None = None,
-        min_score: float | None = None,
-        filters: dict[str, Any] | None = None,
-    ) -> list[dict[str, Any]]:
-        """Ranked chunks for one query. Every override is optional: None means
-        "use the knowledge base's own setting", except `filters`, which merges
-        over the KB's rather than replacing them."""
-        async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
-            row = (
-                await conn.execute(
-                    text(
-                        "SELECT embed_profile, retriever_mode, retriever_top_k,"
-                        " retriever_min_score, retriever_filters, vector_store"
-                        " FROM knowledge_bases WHERE id = :kb AND workspace_id = :ws"
-                    ),
-                    {"kb": kb_id, "ws": workspace_id},
-                )
-            ).first()
-        if row is None:
-            raise KnowledgeBaseNotFoundError(f"knowledge base {kb_id!r} not found")
-
-        effective_mode = mode or str(row.retriever_mode)
-        # Per-call k falls back to the KB default, then clamps to [1, 50].
-        effective_k = _as_k(k, row.retriever_top_k)
-        # Per-call filters merge over the KB defaults (call keys win).
-        effective_filters = {**_as_filters(row.retriever_filters), **_as_filters(filters)}
-        threshold = _as_threshold(min_score, row.retriever_min_score)
-
-        adapter = self._adapter(str(row.vector_store))
-        scored = await self._search(
-            adapter,
-            workspace_id,
-            kb_id,
-            query,
-            effective_k,
-            effective_mode,
-            str(row.embed_profile or ""),
-            effective_filters or None,
-        )
-        if threshold is not None:
-            scored = [s for s in scored if s.score >= threshold]
-        return [
-            {
-                "id": s.chunk.id,
-                "text": s.chunk.text,
-                "score": s.score,
-                "document_id": s.chunk.document_id,
-                "ord": s.chunk.ord,
-                "metadata": dict(s.chunk.metadata),
-            }
-            for s in scored
-        ]
-
-    def _adapter(self, vector_store: str) -> VectorStoreAdapter:
-        """Resolve the KB's configured vector store (§17.5). An unregistered
-        store is surfaced by the caller as a tool-level failure, not a crash."""
-        return resolve_adapter(self._registry, vector_store)
-
-    async def _search(
-        self,
-        adapter: VectorStoreAdapter,
-        workspace_id: str,
-        kb_id: str,
-        query: str,
-        k: int,
-        mode: str,
-        embed_profile: str,
-        filters: dict[str, Any] | None,
-    ) -> list[ScoredChunk]:
-        if mode == "keyword":
-            return await adapter.keyword_search(workspace_id, kb_id, query, k, filters)
-        embedding = await self._embed_query(workspace_id, embed_profile, query)
-        if mode == "dense":
-            return await adapter.dense_search(workspace_id, kb_id, embedding, k, filters)
-        return await adapter.hybrid_search(workspace_id, kb_id, query, embedding, k, filters)
-
-    async def _embed_query(self, workspace_id: str, embed_profile: str, query: str) -> list[float]:
-        from tamtree_ai.embeddings import embed_texts
-
-        profile = await self._models.resolve_profile(workspace_id, embed_profile or None)
-        if profile is None:
-            raise RuntimeError(f"embedding profile {embed_profile!r} not found")
-        batch = await embed_texts(profile, [query])
-        return batch.vectors[0]
 
 
 class KnowledgeSearchRuntime:
@@ -170,7 +51,7 @@ class KnowledgeSearchRuntime:
     def __init__(
         self, *, engine: AsyncEngine, registry: PluginRegistry, models: ModelResolver
     ) -> None:
-        self._retriever = PgRetriever(engine=engine, registry=registry, models=models)
+        self._retrieval = KnowledgeRetrievalService(engine=engine, registry=registry, models=models)
 
     async def execute(
         self,
@@ -188,29 +69,63 @@ class KnowledgeSearchRuntime:
         if not kb_id or not query:
             return self._fail("kb_id and query are required", start)
 
+        refusal = _allowlist_refusal(tool, kb_id)
+        if refusal is not None:
+            # Before retrieval, not after filtering results: an out-of-list base
+            # must not be read at all, and a refusal that arrived after the
+            # search would already have cost the embedding call it was meant to
+            # prevent.
+            return self._fail(refusal, start)
+
         try:
-            chunks = await self._retriever.search(
+            result = await self._retrieval.search(
                 workspace_id,
                 kb_id,
                 query,
-                # The tool's arguments arrive from a model, so they are coerced
-                # rather than trusted: a non-numeric `k` falls back to the KB
-                # default instead of failing the search.
-                k=_as_optional_k(input.get("k")),
+                k=_maybe_number(input.get("k")),
                 mode=str(input.get("mode") or "") or None,
-                min_score=_as_optional_float(input.get("threshold")),
-                filters=_as_filters(input.get("filters")) or None,
+                filters=input.get("filters") if isinstance(input.get("filters"), dict) else None,
+                threshold=_maybe_float(input.get("threshold")),
+                neighbor_radius=_maybe_number(input.get("neighbor_radius")),
+                graph_expand=_maybe_bool(input.get("graph_expand")),
             )
-        except Exception as error:
-            # Every failure is a tool error an agent reads and retries, never a
-            # crash: a missing KB (`KnowledgeBaseNotFoundError`), an
-            # unregistered vector store (`UnknownVectorStoreError`), a dead
-            # embedding profile, or the adapter itself.
+        except KnowledgeBaseNotFoundError as error:
+            return self._fail(str(error), start)
+        except Exception as error:  # surface as a tool error, not a crash
             return self._fail(str(error), start)
 
+        chunks = [
+            {
+                "id": chunk.id,
+                "text": chunk.text,
+                "score": chunk.score,
+                "document_id": chunk.document_id,
+                "ord": chunk.ord,
+                # P4.3: what the chunk is *about* — the section it sits under,
+                # its page, its tags, whatever a field map kept. A model asked
+                # to cite its source has, until now, had only an opaque id to
+                # cite; this is the citation. Structured tool output, so it is
+                # wrapped at prompt entry exactly as the text is (SEC-F2) —
+                # nothing here bypasses the untrusted-source envelope, and the
+                # ingest-side detectors have already run over these values.
+                # Omitted when empty, matching how it is written (P3.1).
+                **({"metadata": chunk.metadata} if chunk.metadata else {}),
+                # D-K4: surrounding text the agent should read but must not
+                # mistake for a match. Only emitted when it is true, so an
+                # unexpanded search returns exactly the shape it always has.
+                **({"is_context": True} if chunk.is_context else {}),
+                # P10.2: *why* a graph-reached chunk is here. An agent handed a
+                # passage from an unrelated document with no explanation will
+                # either ignore it or cite it as if it answered the question;
+                # naming the link is what makes it usable evidence. Emitted only
+                # when true, so an unexpanded search keeps its exact shape.
+                **({"via": chunk.via, "via_entity": chunk.via_entity} if chunk.via else {}),
+            }
+            for chunk in result.chunks
+        ]
         output: dict[str, Any] = {
             "chunks": chunks,
-            "chunk_ids": [c["id"] for c in chunks],  # per-step capture (P7.1 groundedness)
+            "chunk_ids": list(result.chunk_ids),  # per-step capture (groundedness)
         }
         return ToolResult(ok=True, output=output, error=None, duration_ms=_elapsed_ms(start))
 
@@ -218,54 +133,65 @@ class KnowledgeSearchRuntime:
         return ToolResult(ok=False, output=None, error=message, duration_ms=_elapsed_ms(start))
 
 
-def _as_k(call_value: object, kb_default: object) -> int:
-    """The effective result count: the per-call `k` if numeric, else the KB's
-    `retriever_top_k`, clamped to [1, 50]. A non-numeric `k` (a bad tool arg)
-    falls back to the default rather than raising."""
-    for candidate in (call_value, kb_default):
-        if isinstance(candidate, (int, float, str)):
-            try:
-                return min(max(int(candidate), _MIN_K), _MAX_K)
-            except (TypeError, ValueError):
-                continue
-    return _MIN_K
+def _allowlist_refusal(tool: ToolSpec, kb_id: str) -> str | None:
+    """`None` when this attachment may search `kb_id` (P2.3, D-K10).
+
+    The allowlist arrives in `ToolSpec.config["kb_ids"]`, which the agent
+    resolver fills from the bases attached to the agent. **Absence means no
+    restriction** — a tool attached directly from the catalog has always been
+    able to search any base in its workspace, and P2.3 is not the place to
+    silently take that away. So this narrows the new path and leaves the old one
+    exactly as it was.
+
+    Note what this is *not*: it is not tenant isolation. The service scopes every
+    query by workspace regardless (BC3), so the worst an empty allowlist permits
+    is searching another base the same workspace owns. This is the author's
+    intent — these bases, not those — enforced where the model cannot argue with
+    it."""
+    allowed = tool.config.get("kb_ids")
+    if not isinstance(allowed, list) or not allowed:
+        return None
+    if kb_id in {str(entry) for entry in allowed}:
+        return None
+    # Names, not ids: the model chose an id, so repeating ids back tells it
+    # nothing, while the names are what it can match against the question.
+    names = [
+        str(base.get("name"))
+        for base in tool.config.get("kbs", [])
+        if isinstance(base, dict) and base.get("name")
+    ]
+    known = f" You can search: {', '.join(names)}." if names else ""
+    return f"This agent doesn't have access to that knowledge base.{known}"
 
 
-def _as_optional_k(value: object) -> int | None:
-    """A tool-supplied `k` as an int, or None to mean "the KB's default". The
-    clamp still happens in `_as_k`; this only decides whether an override was
-    given at all."""
-    if isinstance(value, (int, float, str)) and not isinstance(value, bool):
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            return None
-    return None
+def _maybe_number(value: object) -> int | None:
+    """A tool argument that should be an int. Anything unparseable becomes None
+    so the service falls back to the KB default — a bad `k` from a model is not
+    worth failing an otherwise valid search over."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
-def _as_filters(value: object) -> dict[str, Any]:
-    """A metadata-filter map, defensively coerced. A non-dict (or a jsonb column
-    that arrived as a str) yields an empty filter rather than a crash — the tool
-    never fails a search over a malformed filter."""
-    if isinstance(value, dict):
-        return {str(key): item for key, item in value.items()}
-    return {}
+def _maybe_float(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
 
 
-def _as_optional_float(value: object) -> float | None:
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return float(value)
-    return None
+def _maybe_bool(value: object) -> bool | None:
+    """A three-valued tool argument (P10.2).
 
-
-def _as_threshold(call_value: object, kb_value: object) -> float | None:
-    """The effective score floor: the per-call `min_score` if given, else the
-    KB's `retriever_min_score`, else None (no floor). A non-numeric value is
-    ignored rather than failing the search."""
-    for candidate in (call_value, kb_value):
-        if isinstance(candidate, (int, float)) and not isinstance(candidate, bool):
-            return float(candidate)
-    return None
+    `None` is not "off": it means "use the KB's setting", which for graph
+    expansion is "follow the graph if there is one". So anything that is not
+    literally a boolean falls through to the KB rather than being coerced — a
+    model that answered `"yes"` has expressed an intent this cannot safely read,
+    and guessing changes what the agent gets shown without saying so.
+    """
+    return value if isinstance(value, bool) else None
 
 
 def _elapsed_ms(start: float) -> int:

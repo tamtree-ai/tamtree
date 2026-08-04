@@ -820,6 +820,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../extend/filling-a-knowledge-base/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Filling a knowledge base
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../extend/custom-tools/" class="md-nav__link">
         
   
@@ -942,10 +970,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_12" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_13" >
         
           
-          <label class="md-nav__link" for="__nav_3_12" id="__nav_3_12_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_3_13" id="__nav_3_13_label" tabindex="0">
             
   
   
@@ -963,8 +991,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_12_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_3_12">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_13_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_13">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -1935,10 +1963,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#not-in-this-branch-yet" class="md-nav__link">
+  <a href="#migration-hygiene-101" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Not in this branch yet
+        Migration hygiene (§10.1)
       
     </span>
   </a>
@@ -2715,10 +2743,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#not-in-this-branch-yet" class="md-nav__link">
+  <a href="#migration-hygiene-101" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Not in this branch yet
+        Migration hygiene (§10.1)
       
     </span>
   </a>
@@ -2776,8 +2804,12 @@ than trust prose, including this page's.</p>
 <td><code>ruff check</code>, <code>ruff format --check</code>, <code>mypy</code>, <code>lint-imports</code></td>
 </tr>
 <tr>
+<td><code>migration-history</code></td>
+<td><code>scripts/check_migrations_append_only.py</code> — a landed migration's <code>revision</code>/<code>down_revision</code>/filename is frozen (§10.1)</td>
+</tr>
+<tr>
 <td><code>python-tests</code></td>
-<td>pytest per package, <strong>coverage floor per package</strong> (below)</td>
+<td>pytest per package, <strong>coverage floor per package</strong> (below) — includes <code>test_migrations_linear.py</code>, which fails a forked Alembic history before it merges</td>
 </tr>
 <tr>
 <td><code>js-gates</code></td>
@@ -2938,14 +2970,22 @@ as two corrected facts:</p>
   my manual edit to <code>docs/reference/cli.md</code>" — it isn't supposed to; the
   do-not-edit banner is the only defense against that particular mistake.</li>
 </ul>
-<h2 id="not-in-this-branch-yet">Not in this branch yet<a class="headerlink" href="#not-in-this-branch-yet" title="Permanent link">&para;</a></h2>
-<p>Two migration-hygiene gates — a linear-history check (<code>db upgrade</code> fails fast
-on multiple Alembic heads) and an append-only enforcement test (a landed
-migration can't be silently rewritten) — exist on <code>main</code> but not on
-<code>feat/docs-ia</code> as of this page. If you're reading this from a merged <code>main</code>,
-check whether they've landed; if <code>packages/server/tests/test_migrations_linear.py</code>
-and <code>test_migrations_append_only.py</code> exist, they have, and this note is
-stale and should be deleted.</p>
+<h2 id="migration-hygiene-101">Migration hygiene (§10.1)<a class="headerlink" href="#migration-hygiene-101" title="Permanent link">&para;</a></h2>
+<p>Three separate mechanisms, not one gate wearing three hats:</p>
+<ul>
+<li><strong><code>tamtree db upgrade</code> fails fast on multiple Alembic heads</strong> (<code>packaged_heads()</code>
+  in <code>packages/server/tamtree_server/db/preflight.py</code>) — a forked history is a
+  boot refusal, not a silent pick-one.</li>
+<li><strong><code>test_migrations_linear.py</code></strong> (part of <code>python-tests</code>) fails a PR whose
+  branch forked the chain, before it merges.</li>
+<li><strong><code>test_migrations_append_only.py</code></strong> and the standalone <code>migration-history</code>
+  CI job (<code>scripts/check_migrations_append_only.py</code>) catch the narrower case
+  the linear test can't: re-parenting a migration <em>already on <code>main</code></em> to sort
+  by timestamp stays linear and single-headed, but silently skips that
+  revision on every database already stamped past it. <code>make migrations-check</code>
+  runs the same script locally, and it's folded into <code>make lint</code>.</li>
+</ul>
+<p>Full rationale in <a href="../data-model/">Data model</a> and architecture.md §10.1.</p>
 <h2 id="see-also">See also<a class="headerlink" href="#see-also" title="Permanent link">&para;</a></h2>
 <ul>
 <li><a href="../../contributing/"><code>CONTRIBUTING.md</code></a> — the quickstart version of this

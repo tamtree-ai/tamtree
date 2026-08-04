@@ -531,6 +531,152 @@ describe('RunDetailPage', () => {
     expect(await screen.findByText('boom: bad expression')).toBeTruthy();
   });
 
+  // --- T3.2: the failure banner ------------------------------------------------
+
+  /** A failed run row carrying the classified error, as `runs.error` stores it
+   *  (jsonb written by the worker: every value a string). */
+  const failedRun = (error: Record<string, string>) => ({
+    ...(baseRoutes()[`/api/runs/${RUN_ID}`] as Record<string, unknown>),
+    status: 'failed',
+    error,
+  });
+
+  it('tells the reader a platform failure was not their workflow, and leaks nothing', async () => {
+    // The motivating incident: an unapplied migration, which the tenant can do
+    // nothing about and must never be shown the SQL for.
+    stubApi(
+      baseRoutes({
+        [`/api/runs/${RUN_ID}`]: failedRun({
+          code: 'platform.schema_drift',
+          category: 'platform',
+          message:
+            'An internal error occurred while running this workflow. This is not caused by ' +
+            'your workflow configuration. Ref: ERR-0199.',
+          ref: 'ERR-0199',
+          attempt: '1',
+          node_id: '',
+        }),
+      }),
+    );
+    const { container } = mount();
+
+    const banner = await screen.findByTestId('run-failure-banner');
+    expect(banner.getAttribute('data-category')).toBe('platform');
+    expect(within(banner).getByText(/internal platform error/i)).toBeTruthy();
+    expect(within(banner).getByText('ERR-0199')).toBeTruthy();
+    for (const leak of ['allow_autonomous', 'UndefinedColumn', 'SELECT', 'Traceback', 'asyncpg']) {
+      expect(container.textContent).not.toContain(leak);
+    }
+    // Nothing to open: a platform fault has no step for the tenant to go fix.
+    expect(screen.queryByRole('link', { name: /Open the step/ })).toBeNull();
+  });
+
+  it('sends a workflow failure to the step that caused it', async () => {
+    stubApi(
+      baseRoutes({
+        [`/api/runs/${RUN_ID}`]: failedRun({
+          code: 'workflow.invalid_expression',
+          category: 'workflow',
+          message: 'The expression in "greet" refers to a step that has not run.',
+          ref: 'ERR-0200',
+          attempt: '1',
+          node_id: 'greet',
+        }),
+      }),
+    );
+    mount();
+
+    const banner = await screen.findByTestId('run-failure-banner');
+    expect(banner.getAttribute('data-category')).toBe('workflow');
+    // Their fault, their words: the worker's own sentence is domain language.
+    expect(within(banner).getByTestId('run-failure-message').textContent).toContain('"greet"');
+    const link = screen.getByRole('link', { name: 'Open the step that failed' });
+    expect(link.getAttribute('href')).toBe('/flows/flow-1/edit?node=greet');
+  });
+
+  // --- T3.2b / D-E8: the operator's capture, when the deployment serves it ------
+
+  it('keeps the technical details collapsed under the banner when they are served', async () => {
+    // `TAMTREE_SHOW_ERROR_DETAILS` on a dev box: the same incident, read by the
+    // person who can actually fix it. Blame still leads; the traceback is a
+    // click below it.
+    stubApi(
+      baseRoutes({
+        [`/api/runs/${RUN_ID}`]: {
+          ...failedRun({
+            code: 'platform.schema_drift',
+            category: 'platform',
+            message: 'An internal error occurred while running this workflow. Ref: ERR-0201.',
+            ref: 'ERR-0201',
+            attempt: '1',
+            node_id: '',
+          }),
+          error_details: {
+            ref: 'ERR-0201',
+            captured_at: '2026-08-03T01:02:03Z',
+            activity: 'run_crew_segment',
+            attempt: 1,
+            exception_class: 'asyncpg.exceptions.UndefinedColumnError',
+            message: 'column at.allow_autonomous does not exist',
+            traceback: 'Traceback (most recent call last):\n  SELECT at.allow_autonomous\n',
+            context: { chain: ['sqlalchemy.exc.ProgrammingError'] },
+          },
+        },
+      }),
+    );
+    mount();
+
+    const details = await screen.findByTestId('run-failure-details');
+    // Collapsed: the flag says who is reading, not that a traceback should be
+    // the first thing they meet.
+    expect((details as HTMLDetailsElement).open).toBe(false);
+    expect(details.textContent).toContain('asyncpg.exceptions.UndefinedColumnError');
+    expect(details.textContent).toContain('allow_autonomous');
+    expect(details.textContent).toContain('run_crew_segment');
+    // The banner above it is unchanged — still the sanitized sentence.
+    const banner = await screen.findByTestId('run-failure-banner');
+    expect(within(banner).getByText(/internal platform error/i)).toBeTruthy();
+  });
+
+  it('renders no details section on a deployment that does not serve them', async () => {
+    // The default, and the shape of every multi-tenant install: the field is
+    // absent because the API holds no connection that can read it.
+    stubApi(
+      baseRoutes({
+        [`/api/runs/${RUN_ID}`]: failedRun({
+          code: 'platform.schema_drift',
+          category: 'platform',
+          message: 'An internal error occurred while running this workflow. Ref: ERR-0202.',
+          ref: 'ERR-0202',
+          attempt: '1',
+          node_id: '',
+        }),
+      }),
+    );
+    mount();
+
+    expect(await screen.findByTestId('run-failure-banner')).toBeTruthy();
+    expect(screen.queryByTestId('run-failure-details')).toBeNull();
+  });
+
+  it('shows no banner for a run that ended any other way', async () => {
+    stubApi(
+      baseRoutes({
+        // A cancel writes its reason to the same column — it is an outcome, not
+        // a fault, and dressing it up as one would misreport what happened.
+        [`/api/runs/${RUN_ID}`]: {
+          ...(baseRoutes()[`/api/runs/${RUN_ID}`] as Record<string, unknown>),
+          status: 'cancelled',
+          error: { message: 'budget_exceeded', node_id: '' },
+        },
+      }),
+    );
+    mount();
+
+    expect(await screen.findByText('Support Assistant')).toBeTruthy();
+    expect(screen.queryByTestId('run-failure-banner')).toBeNull();
+  });
+
   // --- OB2-T14: vendor deep links ---------------------------------------------
 
   it('offers a link to each platform that can address this trace', async () => {

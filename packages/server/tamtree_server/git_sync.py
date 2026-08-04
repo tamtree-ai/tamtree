@@ -225,7 +225,7 @@ async def export_workspace(conn: AsyncConnection, registry: PluginRegistry) -> W
         " JOIN persona_versions v ON v.id = p.active_version_id"
     )
     policy_rows = await _all(
-        "SELECT p.id, p.name, p.enforcement::text AS enforcement, v.content_md"
+        "SELECT p.id, p.name, p.enforcement::text AS enforcement, p.enabled, v.content_md"
         " FROM policies p JOIN policy_versions v ON v.id = p.active_version_id"
     )
     skill_rows = await _all(
@@ -286,7 +286,11 @@ async def export_workspace(conn: AsyncConnection, registry: PluginRegistry) -> W
             "Policy",
             policy.name,
             policy.name,
-            {"content_md": policy.content_md, "enforcement": policy.enforcement},
+            {
+                "content_md": policy.content_md,
+                "enforcement": policy.enforcement,
+                "enabled": policy.enabled,
+            },
         )
     for kb in kb_rows:
         _add(
@@ -474,6 +478,13 @@ async def import_workspace(
         enforcement = _spec_str(policy, "enforcement", "advisory")
         if enforcement not in ("advisory", "mandatory"):
             raise TemplateError("sync_invalid", f"policy {name!r}: bad enforcement {enforcement!r}")
+        # Same shape as `enforcement`: carried on create, left alone on update.
+        # Whether a rule is currently switched off is a live governance decision
+        # in the target workspace, and a sync of the document must not silently
+        # put a rule back into force there (0073).
+        enabled = policy.spec.get("enabled", True)
+        if not isinstance(enabled, bool):
+            raise TemplateError("sync_invalid", f"policy {name!r}: enabled must be true or false")
         content = _spec_str(policy, "content_md")
         if name in existing:
             await _new_version(
@@ -495,7 +506,7 @@ async def import_workspace(
                 "policy_id",
                 name,
                 {"content_md": content},
-                extra_cols={"enforcement": enforcement},
+                extra_cols={"enforcement": enforcement, "enabled": enabled},
             )
             report.created_("Policy", name)
 
@@ -631,7 +642,7 @@ async def _create_versioned(
     name: str,
     version_cols: dict[str, str],
     *,
-    extra_cols: dict[str, str] | None = None,
+    extra_cols: dict[str, Any] | None = None,
 ) -> str:
     parent_id = str(uuid7())
     extra = extra_cols or {}

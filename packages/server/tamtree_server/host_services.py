@@ -130,7 +130,12 @@ class ServerHostServices:
                         " SELECT :workspace_id, :run_id, :node_id, :provider,"
                         " :model, :tokens_in, :tokens_out, :cost_usd"
                         " WHERE NOT EXISTS (SELECT 1 FROM usage_ledger"
-                        " WHERE run_id = :run_id AND node_id = :node_id)"
+                        # P3.4: `IS NOT DISTINCT FROM`, not `=`. Ingest spend
+                        # carries a NULL run_id (0075), and `NULL = NULL` is
+                        # NULL — so `=` would make this guard always pass and
+                        # silently stop deduplicating for exactly those rows.
+                        " WHERE run_id IS NOT DISTINCT FROM :run_id"
+                        " AND node_id = :node_id)"
                     ),
                     entry.model_dump(),
                 )

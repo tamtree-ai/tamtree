@@ -1,9 +1,14 @@
 """P4.7 policies CRUD (`/api/policies`) — versioned governance markdown (D12).
 
-P7.2 governance: any change that creates, edits, deletes, or downgrades a
-**mandatory** policy is owner/admin-only, and every such attempt — allowed or
-denied — writes an `audit_log` row (§13). Advisory-only changes keep the
-original any-editor behavior, unaudited.
+P7.2 governance: any change that creates, edits, deletes, downgrades, or
+switches off a **mandatory** policy is owner/admin-only, and every such attempt
+— allowed or denied — writes an `audit_log` row (§13). Advisory-only changes
+keep the original any-editor behavior, unaudited.
+
+`enabled` (0073) is the per-rule on/off Voice & brand shows on `/trust`: off
+keeps the document and its version history and only takes the policy off the
+enforcement path. Because a switched-off mandatory policy stops pinning
+`policy_compliance` on, disabling one is governed exactly like downgrading it.
 """
 
 import logging
@@ -109,6 +114,9 @@ class PolicyUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     content_md: str | None = None
     enforcement: PolicyEnforcement | None = None
+    #: Switching a rule off keeps the document and its whole version history —
+    #: it only takes the policy off the enforcement path (see migration 0073).
+    enabled: bool | None = None
 
 
 class PolicyOut(BaseModel):
@@ -116,6 +124,7 @@ class PolicyOut(BaseModel):
     name: str
     content_md: str
     enforcement: PolicyEnforcement
+    enabled: bool
     version: int
     created_at: datetime
     updated_at: datetime
@@ -163,6 +172,7 @@ class PolicyRow(Protocol):
     name: str
     content_md: str
     enforcement: str
+    enabled: bool
     version: int
     created_at: datetime
     updated_at: datetime
@@ -175,6 +185,7 @@ def _policy_out(row: PolicyRow) -> PolicyOut:
         name=str(row.name),
         content_md=str(row.content_md or ""),
         enforcement=enforcement,
+        enabled=bool(row.enabled),
         version=int(row.version),
         created_at=row.created_at,
         updated_at=row.updated_at,
@@ -187,7 +198,7 @@ async def list_policies(ctx: WorkspaceDep, deps: DepsDep) -> PolicyPage:
         rows = (
             await conn.execute(
                 text(
-                    "SELECT p.id, p.name, p.enforcement, p.updated_at, p.created_at,"
+                    "SELECT p.id, p.name, p.enforcement, p.enabled, p.updated_at, p.created_at,"
                     " COALESCE(v.content_md, '') AS content_md,"
                     " COALESCE(v.version, 0) AS version"
                     " FROM policies p"
@@ -256,7 +267,7 @@ async def create_policy(body: PolicyCreate, ctx: WorkspaceDep, deps: DepsDep) ->
         row = (
             await conn.execute(
                 text(
-                    "SELECT p.id, p.name, p.enforcement, p.created_at, p.updated_at,"
+                    "SELECT p.id, p.name, p.enforcement, p.enabled, p.created_at, p.updated_at,"
                     " v.content_md, v.version"
                     " FROM policies p"
                     " JOIN policy_versions v ON v.id = p.active_version_id"
@@ -330,7 +341,7 @@ async def update_policy(
     async with _tx(deps, ctx.workspace_id) as conn:
         current = (
             await conn.execute(
-                text("SELECT id, name, enforcement FROM policies WHERE id = :id"),
+                text("SELECT id, name, enforcement, enabled FROM policies WHERE id = :id"),
                 {"id": policy_id},
             )
         ).first()
@@ -341,11 +352,25 @@ async def update_policy(
         was_mandatory = current.enforcement == "mandatory"
         touches_mandatory = was_mandatory or body.enforcement == "mandatory"
         downgrades = was_mandatory and body.enforcement == "advisory"
-        action = "policy.downgrade" if downgrades else "policy.update"
+        # Switching a rule off takes it off the enforcement path just as surely
+        # as downgrading it does — a mandatory policy that is off stops pinning
+        # `policy_compliance` on (0073). So it travels the same governance path
+        # rather than being a one-click way around it, and gets its own audit
+        # action so the log says which of the two happened.
+        was_enabled = bool(current.enabled)
+        toggles = body.enabled is not None and body.enabled != was_enabled
+        if downgrades:
+            action = "policy.downgrade"
+        elif toggles:
+            action = "policy.enable" if body.enabled else "policy.disable"
+        else:
+            action = "policy.update"
         audit_metadata = {
             "name": body.name or str(current.name),
             "old_enforcement": str(current.enforcement),
             "new_enforcement": body.enforcement or str(current.enforcement),
+            "old_enabled": was_enabled,
+            "new_enabled": was_enabled if body.enabled is None else body.enabled,
         }
         if touches_mandatory and ctx.role not in _ADMIN_ROLES:
             # The denied row commits in its own transaction (this one rolls
@@ -353,18 +378,20 @@ async def update_policy(
             await _deny_mandatory_change(
                 deps, ctx, action=action, target_id=policy_id, metadata=audit_metadata
             )
-        if body.name is not None or body.enforcement is not None:
+        if body.name is not None or body.enforcement is not None or body.enabled is not None:
             await conn.execute(
                 text(
                     "UPDATE policies SET"
                     " name = COALESCE(:name, name),"
                     " enforcement = COALESCE(:enforcement, enforcement),"
+                    " enabled = COALESCE(:enabled, enabled),"
                     " updated_at = now()"
                     " WHERE id = :id"
                 ),
                 {
                     "name": body.name,
                     "enforcement": body.enforcement,
+                    "enabled": body.enabled,
                     "id": policy_id,
                 },
             )
@@ -412,7 +439,7 @@ async def update_policy(
         row = (
             await conn.execute(
                 text(
-                    "SELECT p.id, p.name, p.enforcement, p.created_at, p.updated_at,"
+                    "SELECT p.id, p.name, p.enforcement, p.enabled, p.created_at, p.updated_at,"
                     " v.content_md, v.version"
                     " FROM policies p"
                     " LEFT JOIN policy_versions v ON v.id = p.active_version_id"

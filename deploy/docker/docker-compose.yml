@@ -54,6 +54,13 @@ x-app-env: &app-env
   # Standard AWS chain, read by boto3 for any s3:// store (MinIO included).
   AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
   AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+  # OpenRouter ranking attribution, read by LiteLLM on every openrouter/… call.
+  # LiteLLM defaults these to its OWN project (HTTP-Referer: https://litellm.ai,
+  # X-Title: liteLLM), which credits litellm.ai for your traffic on OpenRouter's
+  # public leaderboards — hence a default here rather than silent inheritance.
+  # Self-hosters: point them at your own site and app name.
+  OR_SITE_URL: ${OR_SITE_URL:-https://tamtree.dev}
+  OR_APP_NAME: ${OR_APP_NAME:-Tamtree}
   # Empty ⇒ KBs use built-in pgvector. Set to http://qdrant:6333 with --profile qdrant.
   TAMTREE_QDRANT_URL: ${TAMTREE_QDRANT_URL:-}
   TAMTREE_PUBLIC_URL: ${TAMTREE_PUBLIC_URL:-http://localhost:8000}

@@ -149,4 +149,113 @@ from typing import Final
 # `isinstance`; nothing else changes for `^1.x`. Neither is reachable unless the
 # worker was booted with a retriever / with detectors installed, so a
 # zero-extension kernel is unaffected (I4).
-CONTRACTS_VERSION: Final = "1.15.0"
+# 1.16.0 (knowledge-rag P1.1): additive — retrieval tuning reaches the adapter
+# contract. `rrf_fuse` gains `weights`, `hybrid_search` gains `alpha` / `explain`
+# / `metric`, `dense_search` gains `metric`, `ScoredChunk` gains `debug` and
+# `AdapterCapabilities` gains `fixed_metric`. Every one is keyword-only with a
+# default that reproduces today's behaviour exactly — which is what makes alpha=NULL
+# ranking-identical to the unweighted fusion it replaces (D-K1, BC1), since a
+# uniform weight only scales the fused scores and so preserves their order.
+# The one thing an adapter author must know: core *passes* the new keyword
+# arguments, so a `dense_search` / `hybrid_search` that neither names them nor
+# accepts `**kwargs` needs its signature widened. It may then ignore them
+# entirely and stay conformant — `fixed_metric` exists precisely so a store that
+# cannot honour `metric` can say so instead of pretending. Every in-tree adapter
+# was updated with this bump. `^1.x` pins load unchanged.
+# (Renumbered twice as parallel branches landed ahead of it: authored as "1.13.0"
+# while agent-in-pipeline held that number, then moved to 1.16.0 when
+# workflow-nodes took 1.14.0 and 1.15.0. Those merges are also where
+# `ExecutionContext` ends up carrying four new consumer-side members from three
+# branches — `knowledge()` from here, `run_tool` from 1.13.0, `variables()` /
+# `set_variable()` from 1.14.0 and `knowledge_search()` / `check()` from 1.15.0 —
+# so each entry's caveat about a hand-rolled context double compounds with the
+# others.)
+# 1.17.0 (knowledge-rag P2.3): additive — `ToolSpec.config: dict[str, Any] = {}`,
+# per-attachment configuration a `ToolRuntime` reads at execute time. It exists
+# because attaching knowledge bases to an agent has to *scope* what the managed
+# `knowledge.search` tool may reach, and the per-call `input` cannot carry that:
+# `input` is the model's own argument, so an allowlist living there is an
+# allowlist the model can edit. `config` is the binding rather than the argument,
+# which is the whole of the distinction.
+# Additive in both directions: a spec that omits it gets `{}`, and a runtime that
+# ignores it behaves exactly as it does today — which is deliberately what an
+# empty allowlist means (a directly attached catalog tool still reaches every
+# knowledge base in its workspace). `^1.x` pins load unchanged.
+# 1.18.0 (knowledge-rag P5.2): additive — `Retriever.search(rerank=...)` and
+# `RetrievalUsed.reranked`, the optional second pass over retrieved chunks.
+# Both default to the pre-P5.2 behaviour: `rerank=None` inherits the knowledge
+# base's own setting, which is off unless someone configured a rerank profile,
+# and `reranked=False` is what every payload said implicitly before.
+# The same shape as 1.16.0's adapter widening, and the same caveat: **core
+# passes the new keyword argument**, so an out-of-tree `Retriever` must widen
+# its `search` signature to accept it (it may then ignore it and stay
+# conformant). `runtime_checkable` isinstance checks attribute *presence*, not
+# signatures, so nothing stops satisfying the Protocol — the failure would be a
+# TypeError at call time, which is why this is a minor bump rather than a
+# footnote. The in-tree implementation and the SDK's `FakeRetriever` were both
+# updated with it. `^1.x` pins load unchanged.
+# 1.19.0 (knowledge-rag P7.1): additive on the source side — `IngestContext`
+# gains `warn(message)`, the channel for "I did the work, but not entirely the
+# way you asked". `local_volume` needs it (a walk that skips files resolving
+# outside the allowed roots must say so, and neither raising nor silence is
+# right), and every discovery-shaped source wants it: a bucket listing skipping
+# an archived object, a Drive export refusing a format. Messages land on
+# `kb_documents.warning`, which P6.2 added for the same purpose one layer up.
+# **Additive for sources, mandatory for contexts** — the same asymmetry D-G8
+# recorded for the v2 methods, and the honest reading: the Protocol is what a
+# source may rely on, so a context that cannot warn no longer satisfies it. The
+# server's context and the SDK's `FakeIngestContext` were both updated here; a
+# hand-rolled context double needs the method added. Synchronous and non-raising
+# by contract, so it is callable mid-walk without an await point. `^1.x` pins
+# load unchanged.
+# 1.20.0 (knowledge-rag P9.1): additive — the write half of knowledge.
+# `ExecutionContext.indexing()` returns an `Indexer`, with `IndexItem` /
+# `IndexedItem` / `IndexResult` as its plain-data payloads. Same consumer side
+# as 1.13.0's `run_tool` and 1.15.0's `knowledge_search`: `ExecutionContext` is
+# what the platform hands *to* a node, so plugins call this rather than
+# implement it, and both in-tree implementers (the engine's node context and
+# `FakeExecutionContext`) have it. A plugin that hand-rolled its own context
+# double instead of using `FakeExecutionContext` needs the method to satisfy
+# `isinstance` — the fifth entry to say so, and the reason the SDK ships a fake.
+# Unreachable unless the worker was booted with an indexer, so a zero-extension
+# kernel is unaffected (I4).
+# **What the seam deliberately does not offer is the point** (D-K17): it is
+# scoped to a knowledge base and has no raw counterpart — no embed step, no
+# vector-store address — so a workflow cannot pair a model with a store of its
+# own choosing, and what a pipeline writes and a search reads can never disagree
+# about the vector space. `^1.x` pins load unchanged.
+# 1.21.0 (knowledge-rag P10.2): additive — following a knowledge graph.
+# `ChunkFetchable` is a new **optional** adapter capability (`get_chunks`), the
+# third of its kind after `NeighborSearchable` and `ConnectionConfigurable` and
+# for the same structural reason: `VectorStoreAdapter` is `runtime_checkable`
+# and the registry refuses anything failing it, so a member added *there*
+# rejects every installed adapter at boot. Graph traversal ends holding chunk
+# *ids* — the edges are core Postgres rows — and none of the three search
+# methods can express "fetch these", because there is no query and no ranking.
+# An adapter without it degrades to no graph expansion, exactly as one without
+# `NeighborSearchable` degrades to no surrounding context.
+# `Retriever.search` gains keyword-only `graph_expand`; `RetrievedChunk` gains
+# `via` / `via_entity` and `RetrievalUsed` gains `graph_expanded` — all
+# defaulted, so a retriever double written before this still satisfies the
+# Protocol structurally and a node reading neither field is unaffected. A bump
+# rather than a footnote for the reason 1.18.0 gives: a *caller* passing the new
+# keyword to an older hand-rolled double is a TypeError at call time. The
+# in-tree implementations and the SDK's `FakeRetriever` were both updated.
+# `^1.x` pins load unchanged.
+# 1.22.0 (knowledge-rag, §20.1 repair): additive — `kb_config`, the knowledge
+# base's config vocabularies (`CHUNK_STRATEGIES`, `PREP_MODES`,
+# `DEFAULT_CRAWL_PAGES` / `MAX_CRAWL_PAGES`). No new behaviour and no new
+# values: these are the same tuples `tamtree_nodes.chunking` and
+# `tamtree_nodes.prep` already exported, moved to the one package both the API
+# and the plugin may import. They had to move because the API names them to
+# build its DTO patterns, and a module-level `from tamtree_nodes import ...` on
+# the `create_app` path breaks the §20.1 kernel-only boot outright — which is
+# exactly what `make kernel-smoke` caught. `tamtree_nodes` re-exports every
+# name under its old spelling, so no plugin import changes. A bump for the
+# reason 1.7.0 was one: new importable surface, even where the objects are not
+# new. `^1.x` pins load unchanged.
+# 1.23.0 (workflow-nodes, loop-body picker): additive — `ParamType` gains
+# `"loop_body_reference"`, the Loop node's published-pipeline picker for
+# `flow_id`. Same shape of widening as 1.13.0's `"crew_reference"` and
+# backward-compatible for the same reason: existing plugins never emit it.
+CONTRACTS_VERSION: Final = "1.23.0"

@@ -263,6 +263,43 @@ async def test_mandatory_policies_auto_attach(admin_engine: AsyncEngine) -> None
     ]
 
 
+async def test_switched_off_policies_never_reach_the_prompt(admin_engine: AsyncEngine) -> None:
+    """0084: a policy that is switched off stays attached and keeps its text,
+    but resolves to nothing — whether it was listed explicitly or auto-attached
+    because it is mandatory."""
+    ws = await _seed_workspace(admin_engine)
+    listed_off = await _seed_versioned(admin_engine, ws, "policies", "Listed but off.")
+    listed_on = await _seed_versioned(admin_engine, ws, "policies", "Listed and on.")
+    mandatory_off = await _seed_versioned(
+        admin_engine, ws, "policies", "Mandatory but off.", enforcement="mandatory"
+    )
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE policies SET enabled = false WHERE id = ANY(CAST(:ids AS uuid[]))"),
+            {"ids": [listed_off, mandatory_off]},
+        )
+    agent_id = await _seed_agent(
+        admin_engine,
+        ws,
+        persona_id=None,
+        policy_ids=[listed_off, listed_on],
+        skill_version_ids=[],
+        tool_ids=[],
+    )
+
+    resolved = await PostgresAgentResolver(admin_engine).resolve_agent(ws, agent_id)
+    assert resolved is not None
+    assert resolved["policies"] == ["Listed and on."]
+
+    # The member path (slot ①) agrees: neither the explicit id nor the
+    # mandatory auto-attach brings a switched-off rule back.
+    parts = await PostgresAgentResolver(admin_engine).resolve_prompt_parts(
+        ws, [], [listed_off, listed_on]
+    )
+    assert parts["policies"] == {listed_on: "Listed and on."}
+    assert parts["mandatory"] == []
+
+
 async def test_resolve_unknown_agent_is_none(admin_engine: AsyncEngine) -> None:
     ws = await _seed_workspace(admin_engine)
     assert await PostgresAgentResolver(admin_engine).resolve_agent(ws, str(uuid.uuid4())) is None
@@ -470,3 +507,109 @@ async def test_resolve_prompt_parts_ignores_an_unpublished_policy(
     parts = await PostgresAgentResolver(admin_engine).resolve_prompt_parts(ws, [], [orphan])
 
     assert parts["policies"] == {}
+
+
+# -- P2.3 (D-K10): attached knowledge bases become a real tool -----------------
+
+
+async def _seed_kb(engine: AsyncEngine, ws: str, *, name: str, description: str = "") -> str:
+    kb = str(uuid.uuid4())
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO knowledge_bases (id, workspace_id, name, description, embed_profile,"
+                " chunk_target_tokens, chunk_overlap_pct, retriever_mode)"
+                " VALUES (:id, :ws, :n, :d, 'fake', 20, 0, 'hybrid')"
+            ),
+            {"id": kb, "ws": ws, "n": name, "d": description},
+        )
+    return kb
+
+
+async def _attach_knowledge(engine: AsyncEngine, ws: str, agent_id: str, kb_ids: list[str]) -> None:
+    async with engine.begin() as conn:
+        version_id = (
+            await conn.execute(
+                text("SELECT active_version_id FROM agents WHERE id = :id"), {"id": agent_id}
+            )
+        ).scalar_one()
+        for order, kb in enumerate(kb_ids):
+            await conn.execute(
+                text(
+                    "INSERT INTO agent_knowledge (id, workspace_id, agent_version_id,"
+                    " knowledge_base_id, attach_order) VALUES (:id, :ws, :vid, :kb, :o)"
+                ),
+                {"id": str(uuid.uuid4()), "ws": ws, "vid": version_id, "kb": kb, "o": order},
+            )
+
+
+async def _bare_agent(engine: AsyncEngine, ws: str) -> str:
+    return await _seed_agent(
+        engine, ws, persona_id=None, policy_ids=[], skill_version_ids=[], tool_ids=[]
+    )
+
+
+async def test_attached_knowledge_becomes_a_search_tool(admin_engine: AsyncEngine) -> None:
+    """The `agent_knowledge` rows that have been inert since 0014 now produce a
+    synthetic `knowledge.search` attachment carrying the allowlist."""
+    ws = await _seed_workspace(admin_engine)
+    docs = await _seed_kb(admin_engine, ws, name="Support docs", description="Refund policy.")
+    specs = await _seed_kb(admin_engine, ws, name="Product specs")
+    agent_id = await _bare_agent(admin_engine, ws)
+    await _attach_knowledge(admin_engine, ws, agent_id, [docs, specs])
+
+    resolved = await PostgresAgentResolver(admin_engine).resolve_agent(ws, agent_id)
+    assert resolved is not None
+    assert resolved["tools"] == [
+        {
+            "id": "knowledge_search",
+            "kind": "native",
+            "side_effecting": False,
+            "endpoint": None,
+            "entrypoint": "knowledge.search",
+            "mcp_server_id": None,
+            "config": {
+                "kb_ids": [docs, specs],  # attach order preserved
+                "kbs": [
+                    {"id": docs, "name": "Support docs", "description": "Refund policy."},
+                    {"id": specs, "name": "Product specs", "description": ""},
+                ],
+            },
+        }
+    ]
+    # The addendum names what it may search; the author's own instructions stay
+    # first, because this is a capability note rather than a directive.
+    assert resolved["instructions"].startswith("Be helpful.")
+    assert f"Support docs ({docs})" in resolved["instructions"]
+    assert f"Product specs ({specs})" in resolved["instructions"]
+
+
+async def test_an_agent_without_knowledge_is_untouched(admin_engine: AsyncEngine) -> None:
+    """No attachment, no synthetic tool and no addendum — the pre-P2.3 shape
+    exactly, which is what keeps every existing agent's prompt byte-identical."""
+    ws = await _seed_workspace(admin_engine)
+    agent_id = await _bare_agent(admin_engine, ws)
+
+    resolved = await PostgresAgentResolver(admin_engine).resolve_agent(ws, agent_id)
+    assert resolved is not None
+    assert resolved["tools"] == []
+    assert resolved["instructions"] == "Be helpful."
+
+
+async def test_a_deleted_knowledge_base_cannot_widen_the_allowlist(
+    admin_engine: AsyncEngine,
+) -> None:
+    """The allowlist is built by joining through to the bases themselves, so a
+    base that is gone contributes nothing to it."""
+    ws = await _seed_workspace(admin_engine)
+    kept = await _seed_kb(admin_engine, ws, name="Kept")
+    doomed = await _seed_kb(admin_engine, ws, name="Doomed")
+    agent_id = await _bare_agent(admin_engine, ws)
+    await _attach_knowledge(admin_engine, ws, agent_id, [kept, doomed])
+    async with admin_engine.begin() as conn:
+        await conn.execute(text("DELETE FROM knowledge_bases WHERE id = :id"), {"id": doomed})
+
+    resolved = await PostgresAgentResolver(admin_engine).resolve_agent(ws, agent_id)
+    assert resolved is not None
+    assert resolved["tools"][0]["config"]["kb_ids"] == [kept]
+    assert "Doomed" not in resolved["instructions"]

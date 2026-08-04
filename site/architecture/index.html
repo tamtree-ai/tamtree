@@ -820,6 +820,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../extend/filling-a-knowledge-base/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Filling a knowledge base
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../extend/custom-tools/" class="md-nav__link">
         
   
@@ -942,10 +970,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_12" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_13" >
         
           
-          <label class="md-nav__link" for="__nav_3_12" id="__nav_3_12_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_3_13" id="__nav_3_13_label" tabindex="0">
             
   
   
@@ -963,8 +991,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_12_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_3_12">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_13_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_13">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -2038,6 +2066,17 @@
     <span class="md-ellipsis">
       
         6.13 Composer turns (editing a workflow by conversation)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#614-failure-taxonomy-the-error-boundary-normative" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.14 Failure taxonomy &amp; the error boundary (normative)
       
     </span>
   </a>
@@ -3972,6 +4011,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#614-failure-taxonomy-the-error-boundary-normative" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.14 Failure taxonomy &amp; the error boundary (normative)
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -5726,6 +5776,7 @@ visual editor → <code>{{ }}</code> expressions → code nodes (sandboxed Pytho
 </tbody>
 </table>
 <p>All activities are <code>async def</code>, live in <code>packages/engine/tamtree_engine/activities/</code>, take/return Pydantic models, and must be safe under at-least-once execution (idempotent writes keyed by <code>run_id</code>/<code>step_id</code>).</p>
+<p><strong>Every activity is wrapped by the <code>run_error_boundary</code> (§6.14, normative).</strong> The retry counts above therefore mean <em>"how many times to repeat a <code>transient.*</code> failure"</em>: a deterministic tenant or platform fault is raised non-retryable and fails its activity <strong>once</strong>, because retrying a wrong expression or an unapplied migration only multiplies the same failure. Policies carry temporalio's default 1 s initial interval and 2.0 backoff coefficient plus a 30 s <code>maximum_interval</code> ceiling.</p>
 <p><strong>Dependency injection at the activity boundary (normative):</strong> a <code>RuntimeContext</code> — the <code>PluginRegistry</code> lookups (§17.8), object store client, settings — is constructed <strong>once at worker boot</strong> and injected into activities (class-based activities receive it in the constructor). Activities resolve every extension-family implementation (guardrail detectors, eval judges, memory stores, knowledge sources, vector-store adapters, credential providers, tool runtimes) exclusively through <code>RuntimeContext.registry</code>; they <strong>never import concrete extension classes</strong>. This is enforced by import-linter (§20), not by convention — it is the seam that keeps protocols and registries from rotting into decorative abstractions.</p>
 <p><strong>Per-workspace dispatch fairness (MS4, normative):</strong> <code>RuntimeContext</code> holds a per-workspace concurrency semaphore for heavy activities (<code>run_crew_segment</code>, <code>run_agent_step</code> on <code>tq-crew</code>/<code>tq-heavy</code>; cap from <code>TAMTREE_WS_MAX_CONCURRENT_HEAVY</code>, default 4 per worker). An over-cap activity fails fast with a retryable <code>WorkspaceBusyError</code> and lands back on the queue — one workspace's burst of 40-turn crews can never monopolize a shared pool while other tenants' two-second pipelines wait (see also §6.11 queue routing and the paid <code>isolation: dedicated</code> tier).
 <em>Validation:</em> saturate one workspace with N &gt; cap concurrent crew segments and assert a second workspace's pipeline completes within its normal latency envelope.</p>
@@ -5889,6 +5940,63 @@ visual editor → <code>{{ }}</code> expressions → code nodes (sandboxed Pytho
 <p><strong>Draft-only writes.</strong> No server path writes <code>flows.draft_definition</code> on the Composer's behalf. Edits apply <strong>client-side</strong> to the canvas draft as the turn streams, one agent turn being exactly one undo step; the user then saves and publishes through the unchanged §WS1 gates. This is what keeps the AI authoring path inside the same draft → test → gate → publish invariant as every other artifact (WS9), rather than beside it.</p>
 <p><strong>Always-valid definitions.</strong> A blocking-invalid op (unknown type, undeclared param, unknown or incompatible port, duplicate id, main-graph cycle, un-parseable Python) never enters the working copy, so <code>composer_done.definition</code> is structurally valid by construction and safe to apply unconditionally. Softer problems — an unresolved credential slot, a missing required param, a crew left lead-less — are <strong>advisory</strong>, landing in <code>open_items</code> rather than blocking the edit, because blocking them would make ordinary intermediate states ("replace the agent") impossible to express. The save-time validator remains the real gate.</p>
 <p><strong>Credential boundary unchanged (§7).</strong> Composer turns run on the worker under <code>PostgresModelResolver</code>, on the workspace's BYO model profiles; the FastAPI process makes no provider LLM calls and never sees keys. Zero profiles is a <code>409 no_model_profiles</code>, which the panel pre-empts with an empty state linking to <code>/models</code>.</p>
+<h3 id="614-failure-taxonomy-the-error-boundary-normative">6.14 Failure taxonomy &amp; the error boundary (normative)<a class="headerlink" href="#614-failure-taxonomy-the-error-boundary-normative" title="Permanent link">&para;</a></h3>
+<p><em>(Shipped 2026-08-03, <code>changes/2026-08-03-run-error-boundaries/</code>.)</em> Every run failure is <strong>classified before it is shown to anyone</strong>, because the first question a failed run has to answer is not "what broke" but <strong>whose problem it is</strong>. The motivating incident: an unapplied migration made every crew run fail with <code>column at.allow_autonomous does not exist</code> — retried to exhaustion, surfaced verbatim to the tenant, and indistinguishable in the log from a flow with a typo in it.</p>
+<p><strong>The taxonomy</strong> lives in <code>tamtree_sdk/errors.py</code> as a closed, <strong>append-only</strong> code set. Category is derived from the code's prefix, so a code a reader has never heard of still classifies — which is what lets the SDK add one without a frontend release:</p>
+<table>
+<thead>
+<tr>
+<th>Category</th>
+<th>Meaning</th>
+<th>Codes (v1)</th>
+<th>Retry</th>
+<th>Tenant sees</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>workflow</code></td>
+<td>tenant-authored definition is wrong</td>
+<td><code>invalid_definition</code>, <code>missing_agent_root</code>, <code>invalid_expression</code></td>
+<td>never</td>
+<td>the worker's own domain sentence</td>
+</tr>
+<tr>
+<td><code>resource</code></td>
+<td>a referenced entity does not resolve</td>
+<td><code>agent_unresolvable</code>, <code>flow_unpublished</code>, <code>missing</code></td>
+<td>never</td>
+<td>the worker's own domain sentence</td>
+</tr>
+<tr>
+<td><code>platform</code></td>
+<td><strong>our</strong> bug</td>
+<td><code>schema_drift</code>, <code>worker_misconfigured</code>, <code>unexpected</code></td>
+<td>never</td>
+<td>a fixed apology + an <code>ERR-</code> reference</td>
+</tr>
+<tr>
+<td><code>transient</code></td>
+<td>infrastructure hiccup</td>
+<td><code>database</code>, <code>llm_provider</code>, <code>network</code></td>
+<td>yes, bounded</td>
+<td>a fixed sentence + "re-running may succeed"</td>
+</tr>
+</tbody>
+</table>
+<p>Unclassified exceptions map to <code>platform.unexpected</code>, <strong>non-retryable</strong> — an unknown fault is ours by default, and repeating an operation nobody understands is how one bad deploy becomes an outage.</p>
+<p>The normative invariants, each with a test that fails if it stops holding:</p>
+<ul>
+<li><strong>No raw exception crosses an activity edge.</strong> Every <code>@activity.defn</code> is wrapped by the <code>run_error_boundary</code>, enforced by a reflection test over the worker's own registration list. The boundary classifies, records, sanitizes, then re-raises as an <code>ApplicationError</code> carrying the taxonomy code — so <code>maximum_attempts</code> on a retry policy now means "how many times to repeat a <code>transient.*</code>", which is what those numbers always meant to say (§6.5).</li>
+<li><strong>No run ends non-terminal.</strong> Both workflows carry a catch-all: whatever the failure, the run row reaches <code>failed</code> with a structured <code>{code, category, message, ref, node_id?}</code>. A dispatch that dies between committing a run row and starting its child terminalizes that row rather than leaving it <code>queued</code> forever.</li>
+<li><strong>Tenant faults complete the workflow; only ours fail it.</strong> A <code>workflow</code>/<code>resource</code> failure returns a failed <code>RunOutput</code> — the workflow <em>completed</em>, it just says the run failed. <code>platform</code> and exhausted <code>transient</code> re-raise. Temporal's failed-workflow metric therefore stops being a mix of "someone typed an expression wrong" and "we are broken", and becomes a pure operator signal worth alerting on.</li>
+<li><strong>Capture once, then sanitize.</strong> Before it hides anything, the boundary writes an <code>error_reports</code> row (D-E7) — exception class, full chain, traceback, run coordinates — keyed by an <code>ERR-</code> reference, one row <strong>per attempt</strong>. The tenant gets the reference; the operator gets the row. Nothing is traded away for not leaking it.</li>
+<li><strong>No internals leak.</strong> For <code>platform</code>/<code>transient</code>, no tenant-reachable surface — <code>runs.error</code>, SSE, API responses, the run UI's DOM, Temporal failure payloads — carries a traceback, SQL text, or exception repr. <code>error_reports</code> has <strong>no tenant RLS policy and no runtime-role grant</strong>: the absence of a policy is the access control (§10.1), so the API cannot serve a traceback even by mistake.</li>
+<li><strong>One line per fault in the log.</strong> A classified failure logs a single WARNING with <code>code</code>/<code>category</code>/<code>run_id</code>/<code>workspace_id</code> bound from a contextvar; the per-attempt traceback drops to DEBUG. An <em>unclassified</em> escape stays loud — it is the canary that the boundary missed something. <code>category=platform</code> is the greppable operator signal.</li>
+<li><strong>The worker refuses a schema it was not built for.</strong> Boot compares <code>alembic_version</code> against the packaged head: fatal for the worker (a run against the wrong schema corrupts state), warning-only for the API (serving reads through a migration is the difference between a rolling deploy and an outage). Anything that prevents <em>concluding</em> drift — unreachable DB, multiple heads — warns rather than exits, because a guard that fails closed on its own uncertainty is worse than the drift. <code>TAMTREE_SKIP_SCHEMA_CHECK=1</code> overrides deliberately, and logs that it did.</li>
+</ul>
+<p><strong>Reading a reference.</strong> <code>tamtree errors show &lt;ref&gt;</code> prints the capture behind an <code>ERR-</code>; <code>tamtree errors list --workspace … --category platform --since 2h</code> triages. CLI rather than an HTTP endpoint: the rows carry tenant data, and shell access to the owner connection <em>is</em> the authorization. A deployment where everyone with UI access is an operator (dev box, single-tenant install) may set <strong><code>TAMTREE_SHOW_ERROR_DETAILS=1</code></strong>, which joins the capture onto the run detail behind a collapsed "Technical details" section. The flag does exactly one thing at boot — hand the request path the owner engine — so with it off, "the API cannot serve a traceback" is a property of the wiring, not of every route remembering not to.</p>
+<p><em>Validation:</em> run against a DB missing a migration → one WARNING with <code>code=platform.schema_drift</code>, no traceback at default level, <strong>one</strong> attempt; the worker keeps serving a concurrent healthy run; the run reaches <code>failed</code>; <code>runs.error</code> and the <code>run_failed</code> frame carry the same classified record; the run page shows the platform banner with no SQL in the DOM; <code>tamtree errors show</code> resolves the ref to the full chain.</p>
 <hr />
 <h2 id="7-multi-tenant-saas-provisions-core-day-one">7. Multi-Tenant SaaS Provisions (core, day one)<a class="headerlink" href="#7-multi-tenant-saas-provisions-core-day-one" title="Permanent link">&para;</a></h2>
 <blockquote>
@@ -6346,7 +6454,7 @@ Case passes iff all assertions pass; suite score = pass-rate (per-case weights d
 </tr>
 <tr>
 <td><code>run_complete</code> / <code>run_failed</code></td>
-<td>green / red banner; stream closes</td>
+<td>green / blame-aware banner (§6.14: amber and actionable for <code>workflow</code>/<code>resource</code>, red with an <code>ERR-</code> reference for <code>platform</code>/<code>transient</code>); stream closes</td>
 </tr>
 </tbody>
 </table>
@@ -6537,7 +6645,10 @@ Case passes iff all assertions pass; suite score = pass-rate (per-case weights d
 <p><strong>Admission is an API write (normative, migration 0053).</strong> The API is the <em>admission</em> writer for engine- and ai-owned rows, and the split is by verb, not by table: the request path creates the row, the worker moves it through its lifecycle. <code>tamtree_app</code> therefore holds <code>INSERT</code> on <code>runs</code> (every entry surface — <code>/v1/flows/{id}/run</code>, the studio test run, the webhook receiver, the MCP server, a chat message), <code>conversations</code> (studio test chat, widget), <code>flow_versions</code> (publish stages the immutable candidate), and <code>triggers</code>/<code>trigger_state</code>/<code>webhooks</code> (registration follows publish); <code>DELETE</code> on <code>flows</code>/<code>triggers</code>/<code>webhooks</code>; and a <strong>column-scoped</strong> <code>UPDATE</code> on <code>flows</code> (<code>name</code>, <code>folder_id</code>, <code>is_active</code>, <code>active_version_id</code>, <code>updated_at</code>, plus <code>draft_definition</code>/<code>flow_type</code>/<code>task_queue</code> from 0037 and <code>managed_by</code> from 0050), <code>conversations</code> (<code>current_workflow_id</code>, <code>last_active_at</code>, <code>updated_at</code>, <code>end_user_id</code>), and <code>triggers</code> (<code>temporal_schedule_id</code>). What stays out of reach is the point: the app role cannot write a run's <code>status</code>, a <code>run_steps</code> row, a <code>flow_versions</code> <code>definition</code>, or any row's <code>workspace_id</code>. The API process connects on exactly one engine (<code>runtime_database_url()</code>), so there is no second role to fall back on — an ungranted request-path write is a 500, not a downgrade.</p>
 <p><strong>There is no ai process (normative, migration 0057).</strong> <code>tamtree_ai</code> names a <em>package's</em> tables in the map above, not a role anything connects as: the AI harness runs inside the worker, so its writes land as <code>tamtree_engine</code> (<code>provision-roles</code> mints logins for <code>tamtree_app</code>, <code>tamtree_engine</code> and <code>tamtree_threads</code> only). Where an ai-owned table is on a worker path it needs the engine grant too — <code>idempotency_keys</code>, which every side-effecting tool call reads before it executes. The ai role's grants stay in place for the day the harness is extracted; until then they are the specification, not the enforcement point.</p>
 <p><em>Validation:</em> a grants test connects as each role and asserts a write to a non-owned table fails at the DB layer; the app role's full admission matrix (positive <em>and</em> denied) is exercised as <code>tamtree_app</code> in <code>test_app_role_admission_grants.py</code>, and the worker's runtime writes as <code>tamtree_engine</code> in <code>test_worker_role_runtime_grants.py</code>, because the rest of the suite connects as the schema owner, where a missing grant is invisible. Adding a table without an ownership row fails a CI schema-inventory check (§19.4).</p>
-<p><strong>Migration head.</strong> The ledger runs to <strong><code>0072_agent_tools_allow_autonomous</code></strong> (72 revisions) as of this revision of the document — check <code>packages/server/tamtree_server/migrations/versions/</code> for the live count rather than trusting this number, which drifts weekly; see <a href="../internals/data-model/">Data model</a>. §10.2 below specifies the <em>core</em> tables column-by-column; feature tables introduced by later revisions are specified where their behavior is — <code>trigger_state</code> in §10.2's trigger note, <code>declarative_extensions</code> and <code>plugin_set</code> in §17.8/§17.10, <code>mcp_servers</code> in WS2, <code>promotion_gates</code> in WS4. Cite the revision that introduced a table when its behavior is normative, so a reader can date a claim against the schema.</p>
+<p><strong>Migration head.</strong> The ledger runs to <strong><code>0084_policy_enabled</code></strong> (84 revisions) as of this revision of the document — check <code>packages/server/tamtree_server/migrations/versions/</code> for the live count rather than trusting this number, which drifts weekly; see <a href="../internals/data-model/">Data model</a>. §10.2 below specifies the <em>core</em> tables column-by-column; feature tables introduced by later revisions are specified where their behavior is — <code>trigger_state</code> in §10.2's trigger note, <code>declarative_extensions</code> and <code>plugin_set</code> in §17.8/§17.10, <code>mcp_servers</code> in WS2, <code>promotion_gates</code> in WS4. Cite the revision that introduced a table when its behavior is normative, so a reader can date a claim against the schema.</p>
+<p><strong>Revision ids and a linear history (normative).</strong> New migrations are created with <code>make migration m="short_slug"</code>, which mints a <strong>Unix-timestamp revision id</strong> — <code>date +%s</code>, seconds since the epoch (<code>1785754509_agent_bar.py</code>). Epoch seconds carry no timezone and no locale, so the id is the same integer whoever runs the target and wherever they run it; the slug, not the digits, is what a reader is meant to recognise, and <code>alembic history</code> stays authoritative on when a revision landed. Sequential ids do not survive parallel branches: <code>0001</code>–<code>0084</code> encode the same number in the filename, the <code>revision</code> and the next file's <code>down_revision</code>, so two branches each adding "the next" migration either claim the same id — which makes the chain ambiguous for <em>everyone</em> the moment it merges — or leave two heads. Both merge clean through git, because the filenames differ. A timestamp cannot collide, and re-parenting a migration onto a new head becomes a one-line <code>down_revision</code> edit.</p>
+<p>The history stays <strong>linear by policy</strong>: <code>alembic merge</code> is never the answer, because the boot preflight's packaged-head comparison (§6.14) assumes a single chain. Two heads are resolved by re-pointing the <em>newer</em> branch's <code>down_revision</code> at the head already on <code>main</code> — <code>tamtree db upgrade</code> refuses to run in that state and prints both heads and that remedy, since alembic's own error names neither, and a <code>tests/test_migrations_linear.py</code> gate turns the offending PR red before the merge rather than after. <code>0001</code>–<code>0084</code> keep their ids forever: deployed databases' <code>alembic_version</code> rows point at exactly those strings, so the numbering seam in a directory listing is cosmetic — <code>alembic history</code> remains authoritative on order.</p>
+<p><strong>Landed migrations are append-only (normative).</strong> Re-point <em>your</em> branch's <code>down_revision</code>; never a migration already on <code>main</code>. The distinction matters because the tidier-looking repair is the one that loses data silently. Ids do not order anything — alembic walks <code>down_revision</code> and ignores them — so after B lands, A rebases <em>on top of</em> B even when A's timestamp is lower. Sorting the chain by timestamp instead, by re-parenting the landed B beneath A, yields <code>0084 → A → B</code>: single-headed, perfectly linear, green on <code>test_migrations_linear.py</code>, and correct on a fresh database. On a database already stamped at B it applies <strong>nothing</strong> — alembic considers everything up to B done, so A's DDL never runs. Nothing reports it: <code>check_schema_revision</code> (§6.14) compares the database against the packaged head, finds both at B, and stays silent while production and every fresh environment diverge. So the structure of a landed revision — its <code>revision</code>, its <code>down_revision</code>, its filename, its existence — is frozen, and <code>scripts/check_migrations_append_only.py</code> fails the PR that changes any of them (its own <code>migration-history</code> CI job, which needs <code>fetch-depth: 0</code> to resolve <code>origin/main</code>; <code>make migrations-check</code> runs it locally). Editing the <em>body</em> of a landed migration is unenforced and stays a review question: an already-migrated database will not re-run it either, but that is also how a migration nobody has deployed gets legitimately fixed, whereas re-parenting has no legitimate use.</p>
 <h3 id="102-core-tables-column-level-normative">10.2 Core tables (column-level, normative)<a class="headerlink" href="#102-core-tables-column-level-normative" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><span class="n">workspaces</span><span class="p">(</span><span class="n">id</span><span class="p">,</span><span class="w"> </span><span class="n">name</span><span class="p">,</span><span class="w"> </span><span class="n">slug</span><span class="w"> </span><span class="k">UNIQUE</span><span class="p">,</span><span class="w"> </span><span class="n">settings</span><span class="w"> </span><span class="n">jsonb</span><span class="p">,</span><span class="w"> </span><span class="n">created_at</span><span class="p">,</span><span class="w"> </span><span class="n">updated_at</span><span class="p">)</span>
 <span class="w">  </span><span class="c1">-- settings keys include: retention_days (§10.4), capture_prompts (WS3)</span>
@@ -6970,7 +7081,7 @@ GET  /api/flows/{id}/export           flow + dependency closure → template pac
 <span class="k">class</span><span class="w"> </span><span class="nc">GuardrailEvent</span><span class="p">(</span><span class="n">_Base</span><span class="p">):</span>    <span class="n">event</span><span class="p">:</span> <span class="n">Literal</span><span class="p">[</span><span class="s2">&quot;guardrail&quot;</span><span class="p">];</span> <span class="n">rule</span><span class="p">:</span> <span class="nb">str</span><span class="p">;</span> <span class="n">action</span><span class="p">:</span> <span class="nb">str</span><span class="p">;</span> <span class="n">detail</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span>
 <span class="k">class</span><span class="w"> </span><span class="nc">UsageEvent</span><span class="p">(</span><span class="n">_Base</span><span class="p">):</span>        <span class="n">event</span><span class="p">:</span> <span class="n">Literal</span><span class="p">[</span><span class="s2">&quot;usage&quot;</span><span class="p">];</span> <span class="n">tokens_in</span><span class="p">:</span> <span class="nb">int</span><span class="p">;</span> <span class="n">tokens_out</span><span class="p">:</span> <span class="nb">int</span><span class="p">;</span> <span class="n">cost_usd</span><span class="p">:</span> <span class="nb">float</span>   <span class="c1"># cumulative</span>
 <span class="k">class</span><span class="w"> </span><span class="nc">RunCompleteEvent</span><span class="p">(</span><span class="n">_Base</span><span class="p">):</span>  <span class="n">event</span><span class="p">:</span> <span class="n">Literal</span><span class="p">[</span><span class="s2">&quot;run_complete&quot;</span><span class="p">];</span> <span class="n">status</span><span class="p">:</span> <span class="nb">str</span><span class="p">;</span> <span class="n">output_ref</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span><span class="p">;</span> <span class="n">duration_ms</span><span class="p">:</span> <span class="nb">int</span><span class="p">;</span> <span class="n">total_cost_usd</span><span class="p">:</span> <span class="nb">float</span>
-<span class="k">class</span><span class="w"> </span><span class="nc">RunFailedEvent</span><span class="p">(</span><span class="n">_Base</span><span class="p">):</span>    <span class="n">event</span><span class="p">:</span> <span class="n">Literal</span><span class="p">[</span><span class="s2">&quot;run_failed&quot;</span><span class="p">];</span> <span class="n">error_code</span><span class="p">:</span> <span class="nb">str</span><span class="p">;</span> <span class="n">message</span><span class="p">:</span> <span class="nb">str</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">RunFailedEvent</span><span class="p">(</span><span class="n">_Base</span><span class="p">):</span>    <span class="n">event</span><span class="p">:</span> <span class="n">Literal</span><span class="p">[</span><span class="s2">&quot;run_failed&quot;</span><span class="p">];</span> <span class="n">error_code</span><span class="p">:</span> <span class="nb">str</span><span class="p">;</span> <span class="n">message</span><span class="p">:</span> <span class="nb">str</span><span class="p">;</span> <span class="n">category</span><span class="p">:</span> <span class="nb">str</span><span class="p">;</span> <span class="n">ref</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span><span class="p">;</span> <span class="n">node_id</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span><span class="p">;</span> <span class="n">attempt</span><span class="p">:</span> <span class="nb">int</span>   <span class="c1"># §6.14 taxonomy; `category` is derived from `error_code`, never passed in</span>
 
 <span class="c1"># Composer (§6.13) — additive, and the only events that ride a stream with no `runs` row behind it</span>
 <span class="k">class</span><span class="w"> </span><span class="nc">FlowEditEvent</span><span class="p">(</span><span class="n">_Base</span><span class="p">):</span>     <span class="n">event</span><span class="p">:</span> <span class="n">Literal</span><span class="p">[</span><span class="s2">&quot;flow_edit&quot;</span><span class="p">];</span> <span class="n">op</span><span class="p">:</span> <span class="n">Literal</span><span class="p">[</span><span class="s2">&quot;add_node&quot;</span><span class="p">,</span><span class="s2">&quot;update_node&quot;</span><span class="p">,</span><span class="s2">&quot;remove_node&quot;</span><span class="p">,</span><span class="s2">&quot;add_connection&quot;</span><span class="p">,</span><span class="s2">&quot;remove_connection&quot;</span><span class="p">,</span><span class="s2">&quot;set_flow_settings&quot;</span><span class="p">];</span> <span class="n">node_id</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span><span class="p">;</span> <span class="n">summary</span><span class="p">:</span> <span class="nb">str</span><span class="p">;</span> <span class="n">detail</span><span class="p">:</span> <span class="nb">dict</span><span class="p">;</span> <span class="n">revision</span><span class="p">:</span> <span class="nb">int</span>
@@ -7383,6 +7494,9 @@ tamtree.plugins                ee/ hook implementations (§17.7)
     <span class="n">pinned_data</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">list</span><span class="p">[</span><span class="n">Item</span><span class="p">]]</span> <span class="o">=</span> <span class="p">{}</span> <span class="c1"># editor test-run pins (draft only; stripped on publish)</span>
 </code></pre></div>
 <p>Validation (one function, used by editor save, publish, Git-sync pull, template import, and <code>tamtree validate</code> identically): unique node ids; every connection references existing nodes and manifest-declared ports; <code>nodes_in_order</code> is a valid topological order covering every node; no cycles through <code>main</code> ports; <code>params</code> keys exist in the manifest; credential slots resolve.</p>
+<p><strong>Validation speaks the §6.14 failure taxonomy (T4.1, 2026-08-03).</strong> Every <code>ValidationIssue</code> carries a taxonomy <code>code</code> (default <code>workflow.invalid_definition</code>), the node it sits on, and — where the defect names one — the <code>field</code>. A refusal answers the §11.1 envelope unchanged plus an <code>issues</code> member: one RFC 9457 Problem Details object per defect (<code>type</code>, <code>title</code> = the code, <code>detail</code> = the message, <code>category</code>, <code>node_id</code>, <code>field</code>). <strong>One error language is normative</strong>: a defect caught at publish is reported under the code the run it prevents would have failed with, never a second name for the same thing — a leaderless crew is <code>workflow.missing_agent_root</code> in both places. The <code>instance</code> member is the one difference: a publish issue has no run, so there is no <code>ERR-</code> ref to resolve.</p>
+<p><strong>Referential resolvability is a definition gate, not a structural rule (T4.2).</strong> <code>validate_flow</code> is pure — it holds no workspace — so "does this agent resolve" is checked one layer up, against the same <code>active_version_id</code> condition the worker's <code>resolve_agent</code> uses. <strong>What is gated is what the runtime treats as fatal to the whole flow</strong>: a crew's lead <code>agent_id</code>, each of its members' (members live in the lead's <code>members</code> param, so a walk over node params alone does not see them), and a pipeline Agent step's. All refuse with <code>resource.agent_unresolvable</code> and node coordinates. References the runtime <em>degrades</em> rather than dies on — a dangling member tool or skill id, which the resolver skips — are deliberately <strong>not</strong> gated: blocking on a change made elsewhere in the workspace would strand every unrelated fix in the draft behind an entity the author may not own (CP-CC1's repair path), and the editor warns on them instead.</p>
+<p>Validity is point-in-time. An entity deleted or unpublished <em>after</em> a flow published still fails the run, under the same code — which is why the run banner's <code>resource</code> copy names re-publishing as the way to re-check it.</p>
 <p><strong>Type-switch eligibility (crew-canvas wave 2, 2026-07-20 — WS9 CV1):</strong> a definition is <em>trivial</em> (safe to switch <code>flow_type</code> outright, discarding the lone starter node) iff it has no connections and either no nodes, or exactly one node that is the type's starter — the Manual Trigger placeholder for a pipeline, or an <code>ai_root</code> lead for a crew <strong>with no inline <code>params.members</code></strong>. A crew lead's <code>agent_id</code> is a reference to a standalone registry agent (WS9) that survives the switch untouched, so a chosen lead alone does not disqualify triviality; any inline member does, because members are authored data the switch would discard. Everything else is <em>compose_only</em> (guided composition, see WS9 above) — this is an editor-side classification only, not a server validation rule.</p>
 <p><strong>2. The YAML resource envelope</strong> (Git sync WS7, templates §17.9, CLI §18.2, <code>examples/</code>): K8s-style, one resource per file, <code>spec</code> = the canonical model's serialization:</p>
 <div class="highlight"><pre><span></span><code><span class="nt">apiVersion</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">tamtree.dev/v1</span>
@@ -7649,7 +7763,7 @@ console script, not by <code>Settings</code>, so it never reaches the test suite
 <h3 id="193-decision-defaults-when-the-spec-is-silent">19.3 Decision defaults (when the spec is silent)<a class="headerlink" href="#193-decision-defaults-when-the-spec-is-silent" title="Permanent link">&para;</a></h3>
 <p>In priority order: <strong>(1)</strong> follow the normative contracts (§17) and conventions (§10.1, §11.1); <strong>(2)</strong> copy the nearest existing pattern in the codebase; <strong>(3)</strong> choose the simplest implementation that satisfies the acceptance criteria, and record the decision in ROADMAP Session notes under <em>Deviations</em>. Never introduce a new external service, background process, or dependency without recording the justification the same way. If a task is genuinely blocked on a product decision, stop and ask rather than inventing scope.</p>
 <h3 id="194-prohibitions-absolute">19.4 Prohibitions (absolute)<a class="headerlink" href="#194-prohibitions-absolute" title="Permanent link">&para;</a></h3>
-<p>No telemetry/phone-home (D7) · no n8n code/packages/schemas (§3 clean-room) · no copyleft/fair-code dependencies (§18.3) · no <code>eval</code>/<code>exec</code> of user input outside the §6.7 sandbox and <code>ToolRuntime</code> · no payloads through Temporal workflow history (§6.2) · no I/O or nondeterminism in workflow code (§6.3–6.4, §6.12) · no table without <code>workspace_id</code> + RLS — the sole documented exception is the <code>threads.*</code> schema under its compensating controls (§10.3) · <strong>Redis is never system-of-record</strong> — anything that must survive a Redis restart lives in Postgres or Temporal (TD2; idempotency keys, quota truth, audit, run state) · no raw <code>httpx</code>/socket egress for user-supplied URLs outside <code>SafeHttpClient</code> (SEC-C1) · no direct use of <code>PostgresSaver</code> outside <code>TenantCheckpointer</code> (§10.3) · no new table without a §10.1 ownership row + write-grant set · no direct <code>os.environ</code> reads outside <code>Settings</code> · no new swappable capability without an SDK Protocol + entry-point group + contract test (§20) · no core (<code>packages/engine</code>/<code>packages/ai</code>) import of a concrete extension class — registry lookups only (§6.5, §20) · no secret material or tenant data in template packages (§17.9) · no change to a frozen v1.0 format/Protocol when a <code>[v1.1]</code> feature lands (§14.1).</p>
+<p>No unwrapped activity — every <code>@activity.defn</code> goes through the <code>run_error_boundary</code>, and no workflow may end without its run row terminal (§6.14, reflection-tested) · no raw exception text, traceback, or SQL on a tenant-reachable surface for a <code>platform</code>/<code>transient</code> fault (§6.14) · no telemetry/phone-home (D7) · no n8n code/packages/schemas (§3 clean-room) · no copyleft/fair-code dependencies (§18.3) · no <code>eval</code>/<code>exec</code> of user input outside the §6.7 sandbox and <code>ToolRuntime</code> · no payloads through Temporal workflow history (§6.2) · no I/O or nondeterminism in workflow code (§6.3–6.4, §6.12) · no table without <code>workspace_id</code> + RLS — the sole documented exception is the <code>threads.*</code> schema under its compensating controls (§10.3) · <strong>Redis is never system-of-record</strong> — anything that must survive a Redis restart lives in Postgres or Temporal (TD2; idempotency keys, quota truth, audit, run state) · no raw <code>httpx</code>/socket egress for user-supplied URLs outside <code>SafeHttpClient</code> (SEC-C1) · no direct use of <code>PostgresSaver</code> outside <code>TenantCheckpointer</code> (§10.3) · no new table without a §10.1 ownership row + write-grant set · no direct <code>os.environ</code> reads outside <code>Settings</code> · no new swappable capability without an SDK Protocol + entry-point group + contract test (§20) · no core (<code>packages/engine</code>/<code>packages/ai</code>) import of a concrete extension class — registry lookups only (§6.5, §20) · no secret material or tenant data in template packages (§17.9) · no change to a frozen v1.0 format/Protocol when a <code>[v1.1]</code> feature lands (§14.1).</p>
 <h3 id="195-end-to-end-verification-protocol-validation-checks-run-after-every-phase-full-pass-v10-done">19.5 End-to-end verification protocol (validation checks — run after every phase; full pass = v1.0 done)<a class="headerlink" href="#195-end-to-end-verification-protocol-validation-checks-run-after-every-phase-full-pass-v10-done" title="Permanent link">&para;</a></h3>
 <p>Each step is a concrete check with an observable outcome. Verify by driving the running application (Compose, then the scale shape), not only the test suite:</p>
 <ol>
@@ -7663,6 +7777,7 @@ console script, not by <code>Settings</code>, so it never reaches the test suite
 <li><strong>Scale shape</strong> — <code>docker compose --profile scale up</code> (and, at P10, kind + Helm): six services in separate containers behave identically; boot <strong>refuses</strong> <code>file://</code> object store with <code>TAMTREE_MULTI_NODE=true</code> (A5); killing any single worker container mid-run never loses a run (§4 invariant 4).</li>
 <li><strong>Round-trip</strong> — export a flow to §17.10 YAML, <code>tamtree validate</code> it, re-import, publish through the gate → resource-identical (§13).</li>
 <li><strong>Contributor loop</strong> — clean checkout: dev-infra Compose + <code>make bootstrap</code> + <code>make dev</code> serves the studio <em>from source</em> with the seeded gallery (<code>tamtree seed --dev</code>); edit a source file → the change is live without a manual restart (api reload / worker watcher restart); <code>uv pip install -e examples/plugins/tamtree-guardrail-example</code> + restart → the plugin appears in the registry (WS8 <em>Local development shapes</em>/D15).</li>
+<li><strong>Failure-blame drill (§6.14)</strong> — point a worker at a DB missing its latest migration with <code>TAMTREE_SKIP_SCHEMA_CHECK=1</code> and start a crew run: exactly one WARNING carrying <code>code=platform.schema_drift</code>, no traceback at default level, <strong>one</strong> attempt; a concurrent healthy run still completes; the run reaches <code>failed</code> and its page shows the platform banner with no SQL anywhere in the DOM; <code>tamtree errors show &lt;ref&gt;</code> resolves the reference to the full chain. Remove the override → the worker refuses to boot with the remedy line.</li>
 <li><strong>Record</strong> the outcome of every step in ROADMAP Session notes; any red step blocks the phase exit — fix before proceeding, never defer a red drill.</li>
 </ol>
 <hr />
@@ -7671,6 +7786,8 @@ console script, not by <code>Settings</code>, so it never reaches the test suite
 <h3 id="201-the-kernel">20.1 The kernel<a class="headerlink" href="#201-the-kernel" title="Permanent link">&para;</a></h3>
 <p><strong>Kernel = <code>packages/engine</code> + <code>packages/sdk</code></strong> (D10, §12). It must compile, boot, and run a trivial pipeline with <strong>zero</strong> extension packages installed.</p>
 <p><strong><code>tamtree-kernel-smoke</code> (CI, release-blocking):</strong> boot the API + one worker with no plugins registered, run a <code>Set → Wait → Set</code> pipeline, assert success (§13). This makes the microkernel claim falsifiable: if a change forces core growth, the smoke test — not a reviewer — breaks the build.</p>
+<p><strong>The boot path may not import a plugin package.</strong> §20.2 rule 4 permits <code>tamtree_server → tamtree_nodes</code>; §20.1 forbids paying for it at import time, because <code>create_app</code> has to succeed where that package is not installed. Three shapes are sanctioned: an import inside the function that needs it, one under <code>TYPE_CHECKING</code>, and one inside a <code>try/except ModuleNotFoundError</code> that leaves the surface unmounted (how the AI- and evals-backed routers already mount). A vocabulary the API must name at module level — a DTO pattern, a bound — belongs in <code>packages/sdk</code> instead, and the plugin re-exports it: <code>tamtree_sdk.kb_config</code> is that, holding the KB's <code>CHUNK_STRATEGIES</code> / <code>PREP_MODES</code> / crawl bounds for both sides.</p>
+<p>The smoke builds its own venv and runs nowhere else, so a break in it survives until someone runs it — three commits added a module-level plugin import before one was caught. <code>packages/server/tests/test_kernel_boundary.py</code> is the same claim checked statically in the ordinary test run: it walks <code>app.py</code> plus the server's own entry points and fails on any import-time plugin import.</p>
 <h3 id="202-the-openclosed-rule">20.2 The Open/Closed rule<a class="headerlink" href="#202-the-openclosed-rule" title="Permanent link">&para;</a></h3>
 <blockquote>
 <p><strong>Adding a new plugin never edits a file in <code>packages/engine</code> or <code>packages/ai</code>.</strong></p>

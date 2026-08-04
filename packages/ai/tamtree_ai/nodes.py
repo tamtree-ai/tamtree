@@ -446,6 +446,11 @@ class AgentStepNode:
       step has no end-user to recall memories for and no subagents to permit;
     - knowledge, conversation history, human-in-the-loop — a step is one call
       in a graph, not a conversation.
+
+    `dry_run` turns the step into a pass-through that emits the input it would
+    have sent instead of calling the model. Building a pipeline is mostly
+    getting the *data* into the step right, and paying a model to read
+    half-plumbed input teaches nothing — so the preview costs nothing.
     """
 
     name: ClassVar[str] = "tamtree.agent_step"
@@ -472,6 +477,17 @@ class AgentStepNode:
                 "description": (
                     "What to send the agent. Supports expressions; blank sends the"
                     " incoming item's text."
+                ),
+            },
+            {
+                "name": "dry_run",
+                "label": "Skip the model call",
+                "type": "boolean",
+                "default": False,
+                "description": (
+                    "Preview mode: emit the input this step would have sent as its"
+                    " output and make no model call, so the step costs nothing while"
+                    " you get the upstream data right."
                 ),
             },
             {
@@ -505,6 +521,32 @@ class AgentStepNode:
             if agent_id not in agents:
                 agents[agent_id] = await _load_agent(ctx, agent_id)
             agent, system_prompt = agents[agent_id]
+
+            prompt = ctx.param("prompt", item=item)
+            user_text = str(prompt) if prompt else _item_text(item)
+
+            # Preview mode: emit what the agent would have been sent and stop.
+            # Ahead of the tool refusal and the route resolution as well as the
+            # call itself — while the author is still plumbing data in, neither
+            # a half-configured agent nor a workspace with no model profile
+            # should be able to block seeing the input.
+            if bool(ctx.param("dry_run", item=item)):
+                outputs.append(
+                    Item.model_validate(
+                        {
+                            "json": {
+                                "text": user_text,
+                                "agent_id": agent_id,
+                                "model_profile": None,
+                                "usage": {"tokens_in": 0, "tokens_out": 0},
+                                "dry_run": True,
+                                "system_prompt": system_prompt,
+                            }
+                        }
+                    )
+                )
+                continue
+
             # Before any model call: an agent carrying a side-effecting tool
             # cannot be honored here, and the author should not be billed for a
             # turn that discovers it.
@@ -521,8 +563,6 @@ class AgentStepNode:
                 for candidate in await ctx.model_route(tier=tier, name=profile_name)
             ]
 
-            prompt = ctx.param("prompt", item=item)
-            user_text = str(prompt) if prompt else _item_text(item)
             messages: list[Any] = [
                 {"role": "system", "content": system_prompt},
                 # SEC-F2: what flows down a pipeline is data, not instructions —

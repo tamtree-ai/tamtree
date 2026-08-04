@@ -20,8 +20,12 @@ from typing import Any
 from temporalio import activity
 from temporalio.client import Client, WorkflowHandle
 from temporalio.common import WorkflowIDReusePolicy
-from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
+from temporalio.exceptions import WorkflowAlreadyStartedError
 
+from tamtree_engine.activities.boundary import (
+    run_error_boundary,
+    worker_misconfigured,
+)
 from tamtree_engine.models import (
     CrewRunInput,
     EvalCaseOutcome,
@@ -83,15 +87,17 @@ class EvalActivities:
         return self._runs_client
 
     @activity.defn
+    @run_error_boundary
     async def load_eval_plan(self, inp: EvalRunInput) -> EvalPlan:
         """Read the eval run's suite/cases/flow coordinates and flip the row
         to `running` (§6.2-style: the row was created by the API)."""
         gateway = self._ctx.evals
         if gateway is None:
-            raise ApplicationError("worker booted without an eval gateway", non_retryable=True)
+            raise worker_misconfigured("an eval gateway")
         return await gateway.load_plan(inp.workspace_id, inp.eval_run_id)
 
     @activity.defn
+    @run_error_boundary
     async def run_eval_case(self, inp: EvalCaseRunInput) -> EvalCaseOutcome:
         """One case: create its child run (idempotent), start the run
         workflow in the runs namespace in simulate mode, await the result
@@ -100,7 +106,7 @@ class EvalActivities:
         run or a timeout is a failed case with detail, never a crash."""
         gateway = self._ctx.evals
         if gateway is None:
-            raise ApplicationError("worker booted without an eval gateway", non_retryable=True)
+            raise worker_misconfigured("an eval gateway")
         activity.heartbeat()
         run_id = await gateway.create_case_run(
             inp.workspace_id,
@@ -214,12 +220,13 @@ class EvalActivities:
                 waiter.cancel()
 
     @activity.defn
+    @run_error_boundary
     async def finalize_eval_run(self, inp: FinalizeEvalRunInput) -> float:
         """Record the terminal eval run (weighted suite score + per-case
         results) on the `eval_runs` row. Idempotent."""
         gateway = self._ctx.evals
         if gateway is None:
-            raise ApplicationError("worker booted without an eval gateway", non_retryable=True)
+            raise worker_misconfigured("an eval gateway")
         return await gateway.record_results(
             inp.workspace_id,
             inp.eval_run_id,
@@ -232,10 +239,11 @@ class EvalActivities:
     def _online_gateway(self) -> EvalGateway:
         gateway = self._ctx.evals
         if gateway is None:
-            raise ApplicationError("worker booted without an eval gateway", non_retryable=True)
+            raise worker_misconfigured("an eval gateway")
         return gateway
 
     @activity.defn
+    @run_error_boundary
     async def list_online_targets(self) -> OnlineEvalTargets:
         """Workspaces with online sampling enabled, each with its rate and
         drift delta (workspace settings, read gateway-side)."""
@@ -243,6 +251,7 @@ class EvalActivities:
         return OnlineEvalTargets(targets=targets)
 
     @activity.defn
+    @run_error_boundary
     async def sample_online_runs(self, inp: OnlineSampleRunsInput) -> OnlineSampleBatch:
         """Sample not-yet-judged completed prod runs from the lookback window
         (idempotent — the gateway anti-joins `online_eval_samples`)."""
@@ -252,6 +261,7 @@ class EvalActivities:
         return OnlineSampleBatch(workspace_id=inp.workspace_id, runs=runs)
 
     @activity.defn
+    @run_error_boundary
     async def judge_online_sample(self, inp: OnlineJudgeInput) -> OnlineJudgeOutcome:
         """Judge one sampled run and record its `online_eval_samples` row.
         Fail-soft gateway-side: a judge failure lands as an error row."""
@@ -263,6 +273,7 @@ class EvalActivities:
         )
 
     @activity.defn
+    @run_error_boundary
     async def rollup_quality(self, inp: OnlineRollupInput) -> OnlineRollupResult:
         """Recompute `quality_rollups` from recent samples and flag drift
         against each version's promotion-gate baseline."""

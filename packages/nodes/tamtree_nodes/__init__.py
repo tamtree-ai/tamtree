@@ -23,6 +23,7 @@ from tamtree_nodes.data import AggregateNode, SetVariableNode, SortNode, SplitOu
 from tamtree_nodes.http import HttpRequestNode
 from tamtree_nodes.knowledge_node import CheckNode, RetrieveNode
 from tamtree_nodes.media import MediaNode
+from tamtree_nodes.rag import KnowledgeChunkNode, KnowledgeSearchNode, KnowledgeUpsertNode
 from tamtree_nodes.triggers import PollTriggerNode
 from tamtree_nodes.utility import (
     ApprovalNode,
@@ -74,6 +75,9 @@ UtilityNode = (
     | HttpRequestNode
     | MediaNode
     | PollTriggerNode
+    | KnowledgeSearchNode
+    | KnowledgeUpsertNode
+    | KnowledgeChunkNode
     | SlackPostMessageNode
     | GitHubCreateIssueNode
     | TelegramSendMessageNode
@@ -119,6 +123,9 @@ UTILITY_NODES: list[Any] = [
     HttpRequestNode(),
     MediaNode(),
     PollTriggerNode(),
+    KnowledgeSearchNode(),
+    KnowledgeUpsertNode(),
+    KnowledgeChunkNode(),
     SaveAssetNode(),
     LoadAssetNode(),
     ListAssetsNode(),
@@ -137,6 +144,9 @@ __all__ = [
     "FilterNode",
     "HttpRequestNode",
     "IfNode",
+    "KnowledgeChunkNode",
+    "KnowledgeSearchNode",
+    "KnowledgeUpsertNode",
     "ListAssetsNode",
     "LoadAssetNode",
     "LoopNode",

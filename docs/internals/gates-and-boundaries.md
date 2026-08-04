@@ -15,7 +15,8 @@ than trust prose, including this page's.
 | Job | Gate |
 |---|---|
 | `repo-gates` | `ruff check`, `ruff format --check`, `mypy`, `lint-imports` |
-| `python-tests` | pytest per package, **coverage floor per package** (below) |
+| `migration-history` | `scripts/check_migrations_append_only.py` — a landed migration's `revision`/`down_revision`/filename is frozen (§10.1) |
+| `python-tests` | pytest per package, **coverage floor per package** (below) — includes `test_migrations_linear.py`, which fails a forked Alembic history before it merges |
 | `js-gates` | `pnpm lint`, `typecheck`, `test`, `build`, + the widget's gzip size budget |
 | `license-audit` | Python + JS license policy, the `ee/` header check, an n8n-package ban |
 | `kernel-smoke` | boots API + worker with **zero plugin packages** installed (release-blocking) |
@@ -111,15 +112,23 @@ as two corrected facts:
   my manual edit to `docs/reference/cli.md`" — it isn't supposed to; the
   do-not-edit banner is the only defense against that particular mistake.
 
-## Not in this branch yet
+## Migration hygiene (§10.1)
 
-Two migration-hygiene gates — a linear-history check (`db upgrade` fails fast
-on multiple Alembic heads) and an append-only enforcement test (a landed
-migration can't be silently rewritten) — exist on `main` but not on
-`feat/docs-ia` as of this page. If you're reading this from a merged `main`,
-check whether they've landed; if `packages/server/tests/test_migrations_linear.py`
-and `test_migrations_append_only.py` exist, they have, and this note is
-stale and should be deleted.
+Three separate mechanisms, not one gate wearing three hats:
+
+- **`tamtree db upgrade` fails fast on multiple Alembic heads** (`packaged_heads()`
+  in `packages/server/tamtree_server/db/preflight.py`) — a forked history is a
+  boot refusal, not a silent pick-one.
+- **`test_migrations_linear.py`** (part of `python-tests`) fails a PR whose
+  branch forked the chain, before it merges.
+- **`test_migrations_append_only.py`** and the standalone `migration-history`
+  CI job (`scripts/check_migrations_append_only.py`) catch the narrower case
+  the linear test can't: re-parenting a migration *already on `main`* to sort
+  by timestamp stays linear and single-headed, but silently skips that
+  revision on every database already stamped past it. `make migrations-check`
+  runs the same script locally, and it's folded into `make lint`.
+
+Full rationale in [Data model](data-model.md) and architecture.md §10.1.
 
 ## See also
 

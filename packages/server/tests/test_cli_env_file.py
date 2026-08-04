@@ -63,8 +63,9 @@ def test_run_loads_the_env_file_and_dispatches(tmp_path: Path, monkeypatch: Monk
     monkeypatch.chdir(tmp_path)
     seen: dict[str, str | None] = {}
 
-    def fake_db_upgrade() -> None:
+    def fake_db_upgrade() -> int:
         seen["root_key"] = Settings().root_key
+        return 0
 
     monkeypatch.setattr(cli, "_db_upgrade", fake_db_upgrade)
 
@@ -79,7 +80,7 @@ def test_main_does_not_load_the_env_file(tmp_path: Path, monkeypatch: MonkeyPatc
     (tmp_path / ".env").write_text("TAMTREE_ROOT_KEY=must-not-be-loaded\n")
     monkeypatch.delenv("TAMTREE_ROOT_KEY", raising=False)
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(cli, "_db_upgrade", lambda: None)
+    monkeypatch.setattr(cli, "_db_upgrade", lambda: 0)
 
     assert cli.main(["db", "upgrade"]) == 0
     assert Settings().root_key == ""

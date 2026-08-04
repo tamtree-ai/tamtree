@@ -42,6 +42,7 @@ export interface ParamField {
     | 'credential'
     | 'agent_reference'
     | 'crew_reference'
+    | 'loop_body_reference'
     | 'notice'
     | 'collection';
   default?: unknown;

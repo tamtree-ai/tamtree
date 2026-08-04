@@ -67,6 +67,7 @@ nav:
       - Config as code: extend/config-as-code.md
       - Expressions: extend/expressions.md
       - Authoring nodes & tools: extend/authoring-nodes.md
+      - Filling a knowledge base: extend/filling-a-knowledge-base.md
       - Custom tools: extend/custom-tools.md
       - Code-first flows and crews: extend/code-first-crews.md
       - Testing your work: extend/testing.md

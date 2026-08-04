@@ -1,0 +1,526 @@
+"""P8.1 (D-K12) bring-your-own vector stores — connections, validation, linkage.
+
+**The test that matters here is the negative one.** `test_a_novel_store_needs_no
+_core_change` registers a fake adapter with a manifest core has never seen, then
+creates a connection against it and binds a knowledge base to it. If that ever
+requires editing `packages/*`, this phase has failed regardless of what else
+passes — every `connectors/` sub-project is exactly this test done for real.
+"""
+
+import uuid
+from collections.abc import AsyncIterator
+from typing import Any
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_engine.stores import InMemoryObjectStore
+from tamtree_sdk import PluginRegistry
+from tamtree_sdk.credential_types import CredentialFieldSpec, CredentialTypeSpec
+from tamtree_sdk.extension_manifest import ExtensionManifest
+from tamtree_sdk.groups import GROUP_CREDENTIAL_TYPES, GROUP_VECTOR_STORES
+from tamtree_sdk.manifest import CredentialRequirement, ParamField
+from tamtree_sdk.vectorstore import (
+    AdapterCapabilities,
+    Chunk,
+    ScoredChunk,
+    VectorStoreAdapterBase,
+)
+from tamtree_server.app import create_app
+from tamtree_server.auth import AuthDeps
+from tamtree_server.v1 import V1Deps
+
+CSRF = {"X-Tamtree-Client": "studio"}
+
+
+class _NovelStore(VectorStoreAdapterBase):
+    """A store core has never heard of, declaring its own configuration.
+
+    Deliberately not named after any real vendor: a test that used one would
+    pass for the wrong reason the day someone added a special case for it.
+    """
+
+    name = "novel-store"
+    capabilities = AdapterCapabilities(native_hybrid=False, native_keyword=False)
+    manifest = ExtensionManifest(
+        name="novel-store",
+        display_name="Novel Store",
+        description="A store that exists only in this test.",
+        tier="code",
+        group_label="Bring your own",
+        params=[
+            ParamField(name="endpoint", label="Endpoint", type="string", required=True),
+            ParamField(name="shards", label="Shards", type="number", default=1),
+            ParamField(name="secure", label="Secure", type="boolean", default=True),
+        ],
+        credentials=[CredentialRequirement(type="novel_api_key")],
+    )
+
+    def __init__(
+        self, params: dict[str, Any] | None = None, credential: dict[str, str] | None = None
+    ) -> None:
+        self.params = params or {}
+        self.credential = credential or {}
+        self.upserted: list[Chunk] = []
+
+    def for_connection(
+        self, *, params: dict[str, Any], credential: dict[str, str]
+    ) -> "_NovelStore":
+        return _NovelStore(params, credential)
+
+    async def ensure_collection(self, workspace_id: str, kb_id: str, dim: int) -> None:
+        return None
+
+    async def upsert(self, workspace_id: str, kb_id: str, chunks: list[Chunk]) -> None:
+        self.upserted.extend(chunks)
+
+    async def delete(
+        self,
+        workspace_id: str,
+        kb_id: str,
+        *,
+        document_id: str | None = None,
+        chunk_ids: list[str] | None = None,
+    ) -> None:
+        return None
+
+    async def dense_search(
+        self, workspace_id: str, kb_id: str, *args: Any, **kwargs: Any
+    ) -> list[ScoredChunk]:
+        return []
+
+    async def keyword_search(
+        self, workspace_id: str, kb_id: str, *args: Any, **kwargs: Any
+    ) -> list[ScoredChunk]:
+        return []
+
+
+class _UnconfigurableStore(VectorStoreAdapterBase):
+    """A store with no per-connection shape — the built-in case."""
+
+    name = "deployment-store"
+
+    async def ensure_collection(self, workspace_id: str, kb_id: str, dim: int) -> None:
+        return None
+
+    async def upsert(self, workspace_id: str, kb_id: str, chunks: list[Chunk]) -> None:
+        return None
+
+    async def delete(
+        self,
+        workspace_id: str,
+        kb_id: str,
+        *,
+        document_id: str | None = None,
+        chunk_ids: list[str] | None = None,
+    ) -> None:
+        return None
+
+    async def dense_search(
+        self, workspace_id: str, kb_id: str, *args: Any, **kwargs: Any
+    ) -> list[ScoredChunk]:
+        return []
+
+    async def keyword_search(
+        self, workspace_id: str, kb_id: str, *args: Any, **kwargs: Any
+    ) -> list[ScoredChunk]:
+        return []
+
+
+@pytest.fixture
+def ws_app(app_engine: AsyncEngine) -> FastAPI:
+    from tamtree_server.pgvector_adapter import configure as configure_pgvector
+
+    configure_pgvector(engine=app_engine)
+    registry = PluginRegistry()
+    registry.discover()
+    registry.register(GROUP_VECTOR_STORES, "novel-store", _NovelStore(), plugin="tests")
+    # An adapter that declares a credential *requirement* must also contribute
+    # the credential **type** (D-G6), or the user cannot create the thing it
+    # asks for. Worth knowing before writing a `connectors/` adapter: the two
+    # halves live in different entry-point groups and nothing joins them up.
+    registry.register(
+        GROUP_CREDENTIAL_TYPES,
+        "novel_api_key",
+        CredentialTypeSpec(
+            type="novel_api_key",
+            display_name="Novel Store API key",
+            description="Credential for the store that exists only in this test.",
+            auth_kind="api_key",
+            fields=[CredentialFieldSpec(name="api_key", label="API key", secret=True)],
+        ),
+        plugin="tests",
+    )
+    registry.register(
+        GROUP_VECTOR_STORES, "deployment-store", _UnconfigurableStore(), plugin="tests"
+    )
+    return create_app(
+        V1Deps(
+            db=app_engine,
+            registry=registry,
+            workspace_id=str(uuid.uuid4()),
+            object_store=InMemoryObjectStore(),
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret="p8-test-secret-0123456789abcdef"),
+    )
+
+
+@pytest.fixture
+async def api(ws_app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    transport = httpx.ASGITransport(app=ws_app)
+    client = httpx.AsyncClient(transport=transport, base_url="http://test")
+    registered = await client.post(
+        "/api/auth/register",
+        json={
+            "name": "BYOVS Tester",
+            "email": f"byovs-{uuid.uuid4().hex[:10]}@example.com",
+            "password": "correct horse ok",
+        },
+        headers=CSRF,
+    )
+    assert registered.status_code == 201, registered.text
+    yield client
+    await client.aclose()
+
+
+async def _credential(api: httpx.AsyncClient, admin: AsyncEngine) -> str:
+    """A credential row for this client's workspace, written directly.
+
+    Not through `/api/credentials`: that needs the envelope-encryption key this
+    app fixture does not carry, and what this file is testing is the connection,
+    not the §7 store. The row's *ciphertext* is never read here — the connection
+    holds a reference, and decryption happens on the ingest path.
+    """
+    async with admin.begin() as conn:
+        workspace_id = (
+            await conn.execute(text("SELECT id FROM workspaces ORDER BY created_at DESC LIMIT 1"))
+        ).scalar_one()
+        credential_id = str(uuid.uuid4())
+        await conn.execute(
+            text(
+                "INSERT INTO credentials (id, workspace_id, name, type, data_enc)"
+                " VALUES (:id, :ws, 'Novel key', 'novel_api_key', :enc)"
+            ),
+            {"id": credential_id, "ws": workspace_id, "enc": b"ciphertext"},
+        )
+    return credential_id
+
+
+async def _connection(
+    api: httpx.AsyncClient, admin: AsyncEngine, **overrides: Any
+) -> httpx.Response:
+    body: dict[str, Any] = {
+        "name": "Team store",
+        "provider": "novel-store",
+        "credential_id": await _credential(api, admin),
+        "params": {"endpoint": "https://vectors.internal"},
+    }
+    body.update(overrides)
+    return await api.post("/api/vector-store-connections", json=body, headers=CSRF)
+
+
+# -- the phase's actual contract ----------------------------------------------
+
+
+async def test_a_novel_store_needs_no_core_change(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """The negative acceptance test (D-K12/BC5).
+
+    A store core has never heard of, declaring its own params and its own
+    credential type, is configurable and bindable end to end. Nothing in
+    `packages/*` names it, and nothing had to change for it to work — which is
+    what every `connectors/` sub-project depends on being true.
+    """
+    created = await _connection(api, admin_engine)
+    assert created.status_code == 201, created.text
+    connection = created.json()
+    assert connection["provider"] == "novel-store"
+    # Declared defaults are materialized, so the stored row is what the adapter
+    # will actually be handed rather than a partial the adapter must re-guess.
+    assert connection["params"] == {
+        "endpoint": "https://vectors.internal",
+        "shards": 1,
+        "secure": True,
+    }
+
+    kb = await api.post(
+        "/api/knowledge-bases",
+        json={
+            "name": "Bring your own KB",
+            "embed_profile": "fake",
+            "vector_store": "novel-store",
+            "vector_store_connection_id": connection["id"],
+        },
+        headers=CSRF,
+    )
+    assert kb.status_code == 201, kb.text
+    assert kb.json()["vector_store_connection_id"] == connection["id"]
+
+
+# -- validation ---------------------------------------------------------------
+
+
+async def test_an_unregistered_provider_is_refused_with_what_is_registered(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """ "Unknown store" alone leaves a reader unable to tell a typo from a plugin
+    they never installed."""
+    resp = await _connection(api, admin_engine, provider="not-installed")
+    assert resp.status_code == 422, resp.text
+    assert "novel-store" in resp.text
+
+
+async def test_a_store_configured_by_the_deployment_takes_no_connection(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """The built-in case: a connection row pointing at it would be a setting
+    with nowhere to apply."""
+    resp = await _connection(api, admin_engine, provider="deployment-store", params={})
+    assert resp.status_code == 422
+    assert "cannot take" in resp.text
+
+
+async def test_a_missing_required_param_is_refused_by_its_label(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    resp = await _connection(api, admin_engine, params={"shards": 2})
+    assert resp.status_code == 422
+    assert "Endpoint is required" in resp.text
+
+
+async def test_an_undeclared_param_is_refused_rather_than_dropped(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """Storing a key the adapter never reads is how a connection ends up looking
+    configured and behaving as though it is not."""
+    resp = await _connection(api, admin_engine, params={"endpoint": "https://x", "apiKey": "oops"})
+    assert resp.status_code == 422
+    assert "apiKey" in resp.text
+    assert "endpoint" in resp.text, "the refusal names what it does accept"
+
+
+async def test_a_form_posted_number_is_coerced_not_refused(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """A browser posts strings. `"4"` for a number field is the browser being a
+    browser, not the user being wrong."""
+    created = await _connection(api, admin_engine, params={"endpoint": "https://x", "shards": "4"})
+    assert created.status_code == 201, created.text
+    assert created.json()["params"]["shards"] == 4
+
+
+async def test_an_uncoercible_value_is_refused_by_its_label(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    resp = await _connection(api, admin_engine, params={"endpoint": "https://x", "shards": "many"})
+    assert resp.status_code == 422
+    assert "Shards must be a number" in resp.text
+
+
+async def test_a_required_credential_is_named_by_type(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """Named by type because that is what the user then goes and creates."""
+    resp = await _connection(api, admin_engine, credential_id=None)
+    assert resp.status_code == 422
+    assert "novel_api_key" in resp.text
+
+
+# -- lifecycle ----------------------------------------------------------------
+
+
+async def test_connections_are_listed_and_edited(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    created = (await _connection(api, admin_engine)).json()
+    listed = await api.get("/api/vector-store-connections")
+    assert [item["id"] for item in listed.json()["items"]] == [created["id"]]
+
+    patched = await api.patch(
+        f"/api/vector-store-connections/{created['id']}",
+        json={"name": "Renamed", "params": {"endpoint": "https://other", "shards": 3}},
+        headers=CSRF,
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["name"] == "Renamed"
+    assert patched.json()["params"]["endpoint"] == "https://other"
+
+
+async def test_a_duplicate_name_is_a_conflict(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    assert (await _connection(api, admin_engine)).status_code == 201
+    assert (await _connection(api, admin_engine)).status_code == 409
+
+
+async def test_a_connection_in_use_cannot_be_deleted(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """Silently repointing those knowledge bases at the built-in store would
+    leave them searching an empty collection while reporting success."""
+    connection = (await _connection(api, admin_engine)).json()
+    await api.post(
+        "/api/knowledge-bases",
+        json={
+            "name": "Attached KB",
+            "embed_profile": "fake",
+            "vector_store": "novel-store",
+            "vector_store_connection_id": connection["id"],
+        },
+        headers=CSRF,
+    )
+
+    deleted = await api.delete(f"/api/vector-store-connections/{connection['id']}", headers=CSRF)
+    assert deleted.status_code == 409
+    assert "Attached KB" in deleted.text, "the refusal names what is using it"
+
+
+async def test_an_unused_connection_deletes(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    connection = (await _connection(api, admin_engine)).json()
+    assert (
+        await api.delete(f"/api/vector-store-connections/{connection['id']}", headers=CSRF)
+    ).status_code == 204
+    assert (await api.get("/api/vector-store-connections")).json()["items"] == []
+
+
+async def test_a_kb_cannot_point_at_another_workspaces_connection(
+    api: httpx.AsyncClient, ws_app: FastAPI, admin_engine: AsyncEngine
+) -> None:
+    """RLS makes the row invisible rather than the reference invalid, so without
+    this check the insert fails with a constraint error that reads like a bug.
+    "Not found" is also the right answer for someone else's — the same rule
+    every other cross-tenant lookup follows."""
+    other = httpx.AsyncClient(transport=httpx.ASGITransport(app=ws_app), base_url="http://test")
+    try:
+        await other.post(
+            "/api/auth/register",
+            json={
+                "name": "Other",
+                "email": f"other-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        theirs = (await _connection(other, admin_engine)).json()
+    finally:
+        await other.aclose()
+
+    resp = await api.post(
+        "/api/knowledge-bases",
+        json={
+            "name": "Sneaky KB",
+            "embed_profile": "fake",
+            "vector_store": "novel-store",
+            "vector_store_connection_id": theirs["id"],
+        },
+        headers=CSRF,
+    )
+    assert resp.status_code == 422
+    assert "not found" in resp.text
+
+
+async def test_a_connection_is_invisible_across_workspaces(
+    api: httpx.AsyncClient, ws_app: FastAPI, admin_engine: AsyncEngine
+) -> None:
+    """The tenant-isolation assertion for the new table, run through the app's
+    own `tamtree_app` role rather than a superuser — against the owner it would
+    prove nothing."""
+    await _connection(api, admin_engine)
+    other = httpx.AsyncClient(transport=httpx.ASGITransport(app=ws_app), base_url="http://test")
+    try:
+        await other.post(
+            "/api/auth/register",
+            json={
+                "name": "Other",
+                "email": f"other-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert (await other.get("/api/vector-store-connections")).json()["items"] == []
+    finally:
+        await other.aclose()
+
+
+# -- resolution precedence ----------------------------------------------------
+
+
+async def test_the_connection_wins_over_the_store_column(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """Precedence is connection → `vector_store` → built-in, and a KB with no
+    connection resolves exactly as it did before P8 (BC1)."""
+    from tamtree_server.vector_store_connections import resolve_kb_adapter
+
+    connection = (await _connection(api, admin_engine)).json()
+    kb = (
+        await api.post(
+            "/api/knowledge-bases",
+            json={
+                "name": "Resolving KB",
+                "embed_profile": "fake",
+                # The column still says pgvector; the connection is what should
+                # win, and a resolver that read the column first would silently
+                # write vectors to the wrong store.
+                "vector_store": "pgvector",
+                "vector_store_connection_id": connection["id"],
+            },
+            headers=CSRF,
+        )
+    ).json()
+
+    registry = PluginRegistry()
+    registry.discover()
+    registry.register(GROUP_VECTOR_STORES, "novel-store", _NovelStore(), plugin="tests")
+
+    async with admin_engine.begin() as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT workspace_id, vector_store, vector_store_connection_id"
+                    " FROM knowledge_bases WHERE id = :id"
+                ),
+                {"id": kb["id"]},
+            )
+        ).one()
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"),
+            {"ws": str(row.workspace_id)},
+        )
+        adapter = await resolve_kb_adapter(
+            conn,
+            registry,
+            workspace_id=str(row.workspace_id),
+            vector_store=str(row.vector_store),
+            connection_id=str(row.vector_store_connection_id),
+        )
+
+    assert isinstance(adapter, _NovelStore)
+    # Bound to *this* connection's configuration, not the registry singleton's —
+    # one process serves every workspace, so an adapter that reconfigured itself
+    # in place would answer the wrong endpoint for whichever request lost.
+    assert adapter.params["endpoint"] == "https://vectors.internal"
+
+
+async def test_no_connection_resolves_exactly_as_before(app_engine: AsyncEngine) -> None:
+    from tamtree_server.pgvector_adapter import PgVectorAdapter
+    from tamtree_server.pgvector_adapter import configure as configure_pgvector
+    from tamtree_server.vector_store_connections import resolve_kb_adapter
+
+    configure_pgvector(engine=app_engine)
+    registry = PluginRegistry()
+    registry.discover()
+    async with app_engine.begin() as conn:
+        adapter = await resolve_kb_adapter(
+            conn,
+            registry,
+            workspace_id=str(uuid.uuid4()),
+            vector_store="pgvector",
+            connection_id=None,
+        )
+    assert isinstance(adapter, PgVectorAdapter)

@@ -877,3 +877,76 @@ async def test_the_audit_row_carries_what_was_consented_to(
     assert metadata["acknowledged_grants"] is True
     assert metadata["grants"]["endpoints"][0]["host"] == "api.acme.example"
     assert metadata["grants"]["credentials"][0]["type"] == "api_key"
+
+
+async def test_knowledge_templates_repoint_their_index_step_at_the_installed_kb(
+    importer: httpx.AsyncClient,
+) -> None:
+    """P9.4: a `kb_id` in a package is the base's *name*, resolved on install.
+
+    Without the slug round trip the param would travel as the exporting
+    workspace's uuid and resolve to nothing here — an "Index into knowledge"
+    step pointing at a base that does not exist, which fails at run time rather
+    than at install, on a schedule, in a week.
+    """
+    for gallery, kb_slug, flow_slug in (
+        ("crawl-to-knowledge", "crawled-pages", "crawl-to-knowledge"),
+        ("api-to-knowledge", "api-records", "api-to-knowledge"),
+    ):
+        resp = await importer.post("/api/templates/import", json={"gallery": gallery}, headers=CSRF)
+        assert resp.status_code == 201, f"{gallery}: {resp.text}"
+        created = resp.json()
+        # The knowledge base travelled with the flow rather than having to exist
+        # first, which is what makes the template installable into an empty
+        # workspace.
+        assert kb_slug in created["knowledge_bases"], gallery
+
+        flow = await importer.get(f"/api/flows/{created['flows'][flow_slug]}")
+        index = next(
+            node
+            for node in flow.json()["definition"]["nodes"]
+            if node["type"] == "tamtree.knowledge_upsert"
+        )
+        assert index["params"]["kb_id"] == created["knowledge_bases"][kb_slug]
+
+
+async def test_the_knowledge_templates_never_reach_a_vector_store_directly(
+    importer: httpx.AsyncClient,
+) -> None:
+    """D-K17, asserted on the shipped artefacts rather than only in prose.
+
+    Every vector these workflows write goes through a knowledge base, so the
+    embedding model and the store are the base's choice and cannot be
+    overridden from the canvas — which is what makes indexing and retrieval
+    provably share one vector space.
+    """
+    for gallery in ("crawl-to-knowledge", "api-to-knowledge"):
+        resp = await importer.post("/api/templates/import", json={"gallery": gallery}, headers=CSRF)
+        assert resp.status_code == 201, resp.text
+        for flow_id in resp.json()["flows"].values():
+            flow = await importer.get(f"/api/flows/{flow_id}")
+            for node in flow.json()["definition"]["nodes"]:
+                assert not node["type"].startswith("tamtree.vectorstore")
+                assert node["type"] != "tamtree.embed"
+                # Nor may a KB-bound step name a model or a store of its own.
+                assert not (set(node["params"]) & {"embed_profile", "vector_store", "collection"})
+
+
+async def test_the_knowledge_templates_trip_the_existing_code_step_warning(
+    importer: httpx.AsyncClient,
+) -> None:
+    """P9.4 / D-DI13: both templates carry a Code step, and Code steps are a
+    dedicated-instance capability on hosted.
+
+    Nothing new was written for this — `inspect` already flags any node with a
+    `code` param and import already refuses without an acknowledgment, which is
+    the phase file's "check before inventing copy" answering itself. What this
+    pins is that the two templates actually reach that path, so the warning the
+    guide points at is one the user genuinely sees.
+    """
+    for gallery in ("crawl-to-knowledge", "api-to-knowledge"):
+        inspected = await importer.post(
+            "/api/templates/inspect", json={"gallery": gallery}, headers=CSRF
+        )
+        assert inspected.status_code == 200, inspected.text
+        assert inspected.json()["security"]["code_nodes"], gallery

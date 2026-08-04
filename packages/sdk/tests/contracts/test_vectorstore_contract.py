@@ -44,7 +44,12 @@ class InMemoryVectorStore(VectorStoreAdapterBase):
         embedding: list[float],
         k: int,
         filters: dict[str, Any] | None = None,
+        *,
+        metric: str = "cosine",
     ) -> list[ScoredChunk]:
+        # Accepted and ignored — this reference store always scores by inner
+        # product. That an adapter may do exactly this and stay conformant is
+        # what the parameter's default is for (D-K2).
         results = [
             ScoredChunk(
                 chunk=chunk,

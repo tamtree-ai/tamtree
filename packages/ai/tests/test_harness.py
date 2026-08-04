@@ -19,6 +19,7 @@ from pydantic import Field, PrivateAttr
 from tamtree_ai.harness import CrewSegmentRunner, crew_config_from_flow
 from tamtree_ai.testing.fakes import FakeModel
 from tamtree_sdk import FlowDefinition, NodeManifest, PluginRegistry
+from tamtree_sdk.errors import ErrorCategory, TamtreeRunError
 from tamtree_sdk.events import RunEvent, TokenEvent
 from tamtree_sdk.extensions import MemoryRecord
 from tamtree_sdk.groups import GROUP_MEMORY_STORES, GROUP_NODES
@@ -1362,11 +1363,20 @@ async def test_agent_id_without_source_fails_loud() -> None:
         await crew_config_from_flow(crew_flow(agent_id="agent-1"), _registry())
 
 
-async def test_unknown_agent_id_fails() -> None:
-    with pytest.raises(ValueError, match="not found"):
+async def test_unknown_agent_id_fails_as_the_tenants_own_problem() -> None:
+    """T4.2: a lead pointing at an unpublished agent is `resource.*`, not a bare
+    `ValueError`. The boundary classified the latter `platform.unexpected` and
+    told the author their own dangling reference was our internal error."""
+    with pytest.raises(TamtreeRunError) as raised:
         await crew_config_from_flow(
             crew_flow(agent_id="ghost"), _registry(), agents=StaticAgents({}), workspace_id="ws-1"
         )
+    error = raised.value.error
+    assert error.code == "resource.agent_unresolvable"
+    assert error.category is ErrorCategory.RESOURCE
+    assert error.retryable is False
+    assert "ghost" in error.message
+    assert error.field == "agent_id"
 
 
 # -- CW-MC 1.2: catalog-authoritative member tools (`tool_ids`) ---------------
@@ -1607,6 +1617,165 @@ async def test_agent_reference_runs_end_to_end() -> None:
     assert result["kind"] == "final_answer"
     assert result["answer"] == "All done."
     assert "Answer briefly." in str(model.calls[0][0].content)
+
+
+# -- P2.3 (D-K10): an agent's attached knowledge reaches the model -------------
+
+
+class _ChunkReturningRuntime:
+    """ToolRuntime double returning what `KnowledgeSearchRuntime` returns, so
+    the assembly under test is the harness half rather than retrieval itself
+    (the real runtime is exercised against real chunks in the server's
+    `test_knowledge_search.py`). Records the *spec* as well as the input,
+    because the whole point of the attachment is what it carries."""
+
+    def __init__(self) -> None:
+        self.specs: list[Any] = []
+        self.inputs: list[dict[str, Any]] = []
+
+    async def execute(
+        self,
+        tool: Any,
+        input: dict[str, Any],
+        *,
+        workspace_id: str,
+        idempotency_key: str | None,
+        limits: Any,
+        binary_store: Any = None,
+    ) -> Any:
+        from tamtree_sdk.tools import ToolResult
+
+        self.specs.append(tool)
+        self.inputs.append(dict(input))
+        return ToolResult(
+            ok=True,
+            output={
+                "chunks": [
+                    {
+                        "id": "c1",
+                        "text": "Refunds take 5 business days.",
+                        "score": 0.9,
+                        # P4.3: what the chunk is about, so the model has
+                        # something to cite besides an opaque id.
+                        "metadata": {"headings_path": ["Handbook", "Refunds"], "page": 12},
+                    }
+                ],
+                "chunk_ids": ["c1"],
+            },
+            error=None,
+            duration_ms=1,
+        )
+
+
+async def test_an_agents_attached_knowledge_becomes_a_tool_it_can_call() -> None:
+    """End to end through the runner: the synthetic attachment
+    `PostgresAgentResolver` now emits for an agent with knowledge bases
+    materializes as a callable tool, executes through the `ToolRuntime` seam
+    like any other, and its answer reaches the model.
+
+    The `config` allowlist has to survive that trip intact — it is enforced at
+    the far end, so a spec that arrived stripped would be an allowlist that
+    silently did nothing."""
+    knowledge_tool = {
+        "id": "knowledge_search",
+        "kind": "native",
+        "side_effecting": False,
+        "entrypoint": "knowledge.search",
+        "config": {
+            "kb_ids": ["kb-1"],
+            "kbs": [{"id": "kb-1", "name": "Support docs", "description": ""}],
+        },
+    }
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="Let me check.",
+                tool_calls=[
+                    {
+                        "name": "knowledge_search",
+                        "args": {"input": {"kb_id": "kb-1", "query": "refund time"}},
+                        "id": "call-kb",
+                    }
+                ],
+            ),
+            AIMessage(content="Refunds take 5 business days."),
+        ]
+    )
+    runtime = _ChunkReturningRuntime()
+    agents = StaticAgents(
+        {
+            "agent-1": {
+                "instructions": (
+                    "Answer from the knowledge base.\n\n"
+                    "You can search these knowledge bases with the knowledge_search tool:"
+                    " Support docs (kb-1)."
+                ),
+                "tools": [knowledge_tool],
+            }
+        }
+    )
+    runner, _ = _runner(model, crew_flow(agent_id="agent-1"), tool_runtime=runtime, agents=agents)
+
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    assert result["kind"] == "final_answer"
+    assert result["answer"] == "Refunds take 5 business days."
+    assert runtime.inputs == [{"kb_id": "kb-1", "query": "refund time"}]
+    assert runtime.specs[0].config["kb_ids"] == ["kb-1"]
+    # The addendum is what tells the model which bases it may name at all.
+    assert "Support docs (kb-1)" in str(model.calls[0][0].content)
+    # Read-only: attaching knowledge must never arm the §6.8 approval gate.
+    assert runtime.specs[0].side_effecting is False
+
+
+async def test_chunk_metadata_reaches_the_model_inside_the_tool_result() -> None:
+    """P4.3: metadata travels in the same tool payload as the chunk text.
+
+    The claim being pinned is not that the model *sees* it — that is obvious —
+    but that it arrives by the same route the text does. Whatever envelope
+    retrieved text is subject to at prompt entry (SEC-F2 wraps it as an
+    untrusted source), the metadata is inside that envelope rather than beside
+    it, because both are fields of one serialized `ToolResult` payload. A
+    second channel for "just the structured part" is how a wrapper ends up
+    protecting half of what it was written to protect.
+    """
+    knowledge_tool = {
+        "id": "knowledge_search",
+        "kind": "native",
+        "side_effecting": False,
+        "entrypoint": "knowledge.search",
+        "config": {"kb_ids": ["kb-1"], "kbs": [{"id": "kb-1", "name": "Docs", "description": ""}]},
+    }
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="Checking.",
+                tool_calls=[
+                    {
+                        "name": "knowledge_search",
+                        "args": {"input": {"kb_id": "kb-1", "query": "refunds"}},
+                        "id": "call-kb",
+                    }
+                ],
+            ),
+            AIMessage(content="Refunds take 5 business days (Handbook > Refunds, p. 12)."),
+        ]
+    )
+    agents = StaticAgents(
+        {"agent-1": {"instructions": "Cite the section.", "tools": [knowledge_tool]}}
+    )
+    runner, _ = _runner(
+        model, crew_flow(agent_id="agent-1"), tool_runtime=_ChunkReturningRuntime(), agents=agents
+    )
+    await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    # The second call is the one carrying the tool observation back.
+    observation = next(
+        str(message.content)
+        for message in reversed(model.calls[1])
+        if "Refunds take 5 business days." in str(message.content)
+    )
+    assert "Handbook" in observation and "12" in observation
 
 
 # -- P6.4 per-end-user memory -------------------------------------------------
@@ -2319,14 +2488,16 @@ async def test_the_same_agent_in_two_members_resolves_once() -> None:
 
 async def test_member_agent_id_not_found_fails_loud() -> None:
     """Same style as the lead's path: the author asked for specific behavior,
-    so running without it silently would be worse than stopping."""
-    with pytest.raises(ValueError, match="not found"):
+    so running without it silently would be worse than stopping — and, since
+    T4.2, with the same `resource.agent_unresolvable` code."""
+    with pytest.raises(TamtreeRunError) as raised:
         await crew_config_from_flow(
             crew_flow(members=[{"name": "Billing", "agent_id": "ghost"}]),
             _registry(),
             agents=StaticAgents({}),
             workspace_id="ws-1",
         )
+    assert raised.value.error.code == "resource.agent_unresolvable"
 
 
 async def test_member_agent_id_without_a_source_fails_loud() -> None:

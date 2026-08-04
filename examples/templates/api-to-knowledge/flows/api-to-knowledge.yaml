@@ -1,0 +1,99 @@
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: api-to-knowledge
+  display_name: Index an API into a knowledge base
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: pipeline
+  nodes:
+    - id: start
+      type: tamtree.manual_trigger
+      position: [60.0, 160.0]
+      params: {}
+
+    # One page of records. For a paginated feed, wrap this and the mapping step
+    # in a Loop and advance the page parameter — the index step below is
+    # idempotent per record, so a loop that overlaps a page costs nothing.
+    #
+    # Bind a credential to this step from the inspector if the API needs one;
+    # nothing secret belongs in a template (§17.9 refuses it on export).
+    - id: fetch
+      type: tamtree.http_request
+      position: [300.0, 160.0]
+      params:
+        method: GET
+        url: https://example.com/api/articles
+        response_format: auto
+
+    # The reason this is a workflow: the shaping. A plain REST feed that needs
+    # no transforming is a *declarative source* — Knowledge → add a document →
+    # your API source — and needs no flow at all. Reach for this template when
+    # records have to be joined, filtered, or rewritten before they are worth
+    # searching.
+    - id: map
+      type: tamtree.code
+      position: [540.0, 160.0]
+      params:
+        language: python
+        timeout_s: 30
+        code: |
+          # `{text, metadata, doc_key}` per record is the shape the index step
+          # reads. Everything under `metadata` becomes filterable on every
+          # chunk, so put the things you will want to narrow a search by there.
+          out = []
+          for item in items:
+              body = item["json"].get("body") or {}
+              records = body.get("items") if isinstance(body, dict) else body
+              for record in records or []:
+                  if not isinstance(record, dict):
+                      continue
+                  # Field names stay in the text: "title: Refund policy" is
+                  # searchable in a way a bare value is not.
+                  text = "\n".join(
+                      f"{key}: {record[key]}"
+                      for key in ("title", "summary", "body")
+                      if record.get(key)
+                  )
+                  if not text:
+                      continue
+                  out.append(
+                      {
+                          "json": {
+                              "text": text,
+                              # A stable id from the source, so tomorrow's run
+                              # updates this record rather than duplicating it.
+                              "doc_key": str(record.get("id") or text[:64]),
+                              "metadata": {
+                                  "title": record.get("title") or "",
+                                  "category": record.get("category") or "",
+                              },
+                          }
+                      }
+                  )
+          items = out
+
+    # No split step here, unlike the crawl template: a record is already the
+    # size of a piece, and the knowledge base splits anything that is not.
+    - id: index
+      type: tamtree.knowledge_upsert
+      position: [780.0, 160.0]
+      params:
+        kb_id: api-records
+        text: "{{ $json['text'] }}"
+        doc_key: "{{ $json['doc_key'] }}"
+        metadata: "{{ $json['metadata'] }}"
+
+  connections:
+    - from_node: start
+      to_node: fetch
+    - from_node: fetch
+      to_node: map
+    - from_node: map
+      to_node: index
+
+  nodes_in_order:
+    - start
+    - fetch
+    - map
+    - index

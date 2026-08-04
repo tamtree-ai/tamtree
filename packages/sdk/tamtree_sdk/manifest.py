@@ -46,6 +46,10 @@ ParamType = Literal[
     # line the day something needs it, whereas a config-rich generic type today
     # is speculative surface.
     "crew_reference",
+    # The day arrived: the Loop node's body is a published *pipeline* flow, not
+    # a crew, so it needs its own picker rather than overloading `crew_reference`
+    # (whose `isRunnableCrew` filters on `flow_type === 'crew'`).
+    "loop_body_reference",
     "notice",
     "collection",
 ]

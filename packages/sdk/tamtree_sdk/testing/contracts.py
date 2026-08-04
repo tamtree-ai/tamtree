@@ -41,7 +41,13 @@ from tamtree_sdk.manifest import NodeManifest
 from tamtree_sdk.reranker import Reranker
 from tamtree_sdk.testing.fakes import FakeBinaryPutter, FakeExecutionContext, FakeIngestContext
 from tamtree_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
-from tamtree_sdk.vectorstore import Chunk, ScoredChunk, VectorStoreAdapter
+from tamtree_sdk.vectorstore import (
+    Chunk,
+    ChunkFetchable,
+    NeighborSearchable,
+    ScoredChunk,
+    VectorStoreAdapter,
+)
 
 
 class GuardrailDetectorContract:
@@ -376,6 +382,98 @@ class VectorStoreAdapterContract:
         await self._seed(adapter)
         await adapter.delete("ws_a", "kb1", document_id="doc1")
         assert await adapter.dense_search("ws_a", "kb1", [1.0, 0.0], 5) == []
+
+    # -- P3.2 (D-K4): optional neighbour expansion ----------------------------
+    #
+    # Skipped, never failed, for an adapter that does not declare
+    # `NeighborSearchable`. The capability is optional by design — a store
+    # without it degrades to no surrounding context — so demanding it here would
+    # make a conformant adapter look broken. An adapter that *does* declare it
+    # is held to the full contract, which is the point of testing it at all.
+
+    async def _seed_ordered(self, adapter: VectorStoreAdapter) -> None:
+        await adapter.ensure_collection("ws_a", "kb1", 2)
+        await adapter.upsert(
+            "ws_a",
+            "kb1",
+            [
+                Chunk(
+                    id=f"n{i}", document_id="doc1", ord=i, text=f"piece {i}", embedding=[1.0, 0.0]
+                )
+                for i in range(5)
+            ],
+        )
+
+    async def test_get_neighbors_returns_the_window_around_a_chunk(self) -> None:
+        adapter = self.make_adapter()
+        if not isinstance(adapter, NeighborSearchable):
+            pytest.skip("adapter does not declare NeighborSearchable")
+        await self._seed_ordered(adapter)
+        neighbors = await adapter.get_neighbors("ws_a", "kb1", "doc1", 2, 1)
+        # Ordered by position, and the hit itself excluded — the caller has it.
+        assert [c.ord for c in neighbors] == [1, 3]
+
+    async def test_get_neighbors_clips_at_the_document_edges(self) -> None:
+        adapter = self.make_adapter()
+        if not isinstance(adapter, NeighborSearchable):
+            pytest.skip("adapter does not declare NeighborSearchable")
+        await self._seed_ordered(adapter)
+        assert [c.ord for c in await adapter.get_neighbors("ws_a", "kb1", "doc1", 0, 2)] == [1, 2]
+        assert [c.ord for c in await adapter.get_neighbors("ws_a", "kb1", "doc1", 4, 2)] == [2, 3]
+
+    async def test_get_neighbors_at_radius_zero_returns_nothing(self) -> None:
+        adapter = self.make_adapter()
+        if not isinstance(adapter, NeighborSearchable):
+            pytest.skip("adapter does not declare NeighborSearchable")
+        await self._seed_ordered(adapter)
+        assert await adapter.get_neighbors("ws_a", "kb1", "doc1", 2, 0) == []
+
+    async def test_get_neighbors_cannot_cross_a_tenant_boundary(self) -> None:
+        """BC3 on the new query path: `document_id` reaches this method from a
+        chunk a filter selected, so scoping has to hold here too."""
+        adapter = self.make_adapter()
+        if not isinstance(adapter, NeighborSearchable):
+            pytest.skip("adapter does not declare NeighborSearchable")
+        await self._seed_ordered(adapter)
+        await adapter.ensure_collection("ws_b", "kb1", 2)
+        assert await adapter.get_neighbors("ws_b", "kb1", "doc1", 2, 2) == []
+
+    # -- P10.2 (D-K13): optional fetch-by-id ----------------------------------
+    #
+    # Skipped rather than failed for an adapter that does not declare
+    # `ChunkFetchable`, on the same terms as the neighbour block above: the
+    # capability is optional, a store without it degrades to no graph expansion,
+    # and one that declares it is held to the whole contract.
+
+    async def test_get_chunks_returns_the_named_chunks(self) -> None:
+        adapter = self.make_adapter()
+        if not isinstance(adapter, ChunkFetchable):
+            pytest.skip("adapter does not declare ChunkFetchable")
+        await self._seed_ordered(adapter)
+        fetched = await adapter.get_chunks("ws_a", "kb1", ["n1", "n3"])
+        assert sorted(chunk.id for chunk in fetched) == ["n1", "n3"]
+
+    async def test_get_chunks_drops_ids_it_does_not_have(self) -> None:
+        """A chunk deleted since the graph was built is a stale edge, not a bad
+        request — raising would make an ordinary reingest look like an outage."""
+        adapter = self.make_adapter()
+        if not isinstance(adapter, ChunkFetchable):
+            pytest.skip("adapter does not declare ChunkFetchable")
+        await self._seed_ordered(adapter)
+        fetched = await adapter.get_chunks("ws_a", "kb1", ["n1", "gone"])
+        assert [chunk.id for chunk in fetched] == ["n1"]
+        assert await adapter.get_chunks("ws_a", "kb1", []) == []
+
+    async def test_get_chunks_cannot_cross_a_tenant_boundary(self) -> None:
+        """BC3, and it bites harder here than on `get_neighbors`: these ids come
+        from `kb_chunk_entities`, a different table, so the scoping cannot be
+        inherited from whatever selected them."""
+        adapter = self.make_adapter()
+        if not isinstance(adapter, ChunkFetchable):
+            pytest.skip("adapter does not declare ChunkFetchable")
+        await self._seed_ordered(adapter)
+        await adapter.ensure_collection("ws_b", "kb1", 2)
+        assert await adapter.get_chunks("ws_b", "kb1", ["n1", "n2"]) == []
 
 
 class EmbeddingProviderContract:

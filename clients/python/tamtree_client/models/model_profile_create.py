@@ -24,6 +24,7 @@ class ModelProfileCreate:
         api_key (Union[None, Unset, str]):
         aws_credential (Union['ModelProfileCreateAwsCredentialType0', None, Unset]):
         is_default (Union[Unset, bool]):  Default: False.
+        modality (Union[Unset, str]):  Default: 'chat'.
         params (Union[Unset, ModelProfileCreateParams]):
     """
 
@@ -33,6 +34,7 @@ class ModelProfileCreate:
     api_key: Union[None, Unset, str] = UNSET
     aws_credential: Union["ModelProfileCreateAwsCredentialType0", None, Unset] = UNSET
     is_default: Union[Unset, bool] = False
+    modality: Union[Unset, str] = "chat"
     params: Union[Unset, "ModelProfileCreateParams"] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -61,6 +63,8 @@ class ModelProfileCreate:
 
         is_default = self.is_default
 
+        modality = self.modality
+
         params: Union[Unset, dict[str, Any]] = UNSET
         if not isinstance(self.params, Unset):
             params = self.params.to_dict()
@@ -80,6 +84,8 @@ class ModelProfileCreate:
             field_dict["aws_credential"] = aws_credential
         if is_default is not UNSET:
             field_dict["is_default"] = is_default
+        if modality is not UNSET:
+            field_dict["modality"] = modality
         if params is not UNSET:
             field_dict["params"] = params
 
@@ -125,6 +131,8 @@ class ModelProfileCreate:
 
         is_default = d.pop("is_default", UNSET)
 
+        modality = d.pop("modality", UNSET)
+
         _params = d.pop("params", UNSET)
         params: Union[Unset, ModelProfileCreateParams]
         if isinstance(_params, Unset):
@@ -139,6 +147,7 @@ class ModelProfileCreate:
             api_key=api_key,
             aws_credential=aws_credential,
             is_default=is_default,
+            modality=modality,
             params=params,
         )
 

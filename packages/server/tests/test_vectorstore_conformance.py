@@ -18,7 +18,12 @@ from abc import ABC, abstractmethod
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_sdk.vectorstore import Chunk, VectorStoreAdapter
+from tamtree_sdk.vectorstore import (
+    Chunk,
+    ChunkFetchable,
+    NeighborSearchable,
+    VectorStoreAdapter,
+)
 from tamtree_server.pgvector_adapter import PgVectorAdapter
 
 # G11 moved this out of `packages/server` into its own distribution. The import
@@ -243,6 +248,94 @@ async def test_hybrid_respects_k(harness: VectorStoreHarness) -> None:
     assert len(fused) <= 2
 
 
+# -- P1.1 / D-K1: weighted hybrid, once per registered adapter -----------------
+#
+# These live in the shared suite rather than in the pgvector-specific file on
+# purpose: every store inherits them the moment it joins the `harness` params,
+# whether it fuses natively in its own query language or falls back to the base
+# class's Python RRF. A `connectors/` sub-project adding an adapter gets the
+# alpha contract checked for free, which is the point of writing them here.
+
+
+async def test_alpha_none_is_ranking_identical_to_no_alpha(harness: VectorStoreHarness) -> None:
+    """BC1 at the adapter boundary: an existing KB has a NULL alpha, and passing
+    that through must not perturb a single position of the ranking."""
+    adapter, ws, kb, _doc, _chunks = await _seed_corpus(harness)
+    query, embedding = "cat revenue", [1.0, 0.0, 0.0, 0.0]
+
+    legacy = await adapter.hybrid_search(ws, kb, query, embedding, 3)
+    explicit_none = await adapter.hybrid_search(ws, kb, query, embedding, 3, alpha=None)
+    assert [s.chunk.id for s in explicit_none] == [s.chunk.id for s in legacy]
+
+
+async def test_alpha_extremes_match_single_mode_orderings(harness: VectorStoreHarness) -> None:
+    """alpha=1 collapses hybrid onto the dense ordering, alpha=0 onto keyword.
+
+    Asserted as a prefix rather than an equality, because at an extreme the
+    zero-weighted list still contributes *candidates* — scored 0, but present —
+    that the corresponding single-mode search never returns at all. What has to
+    agree is the weighted part of the ranking: everything a user actually reads
+    at the top of the list.
+
+    The query vector deliberately has a distinct component per corpus chunk.
+    The suite's usual one-hot probe is equidistant from the two chunks it does
+    not name, and `dense_search` breaks that tie by whatever order the store
+    hands back, so a comparison against it would be asserting on chance rather
+    than on the weighting.
+    """
+    adapter, ws, kb, _doc, _chunks = await _seed_corpus(harness)
+    query, embedding = "cat revenue", [1.0, 0.5, 0.25, 0.0]
+
+    dense = await adapter.dense_search(ws, kb, embedding, 3)
+    dense_weighted = await adapter.hybrid_search(ws, kb, query, embedding, 3, alpha=1.0)
+    assert [s.chunk.id for s in dense_weighted][: len(dense)] == [s.chunk.id for s in dense]
+
+    keyword = await adapter.keyword_search(ws, kb, query, 3)
+    keyword_weighted = await adapter.hybrid_search(ws, kb, query, embedding, 3, alpha=0.0)
+    assert [s.chunk.id for s in keyword_weighted][: len(keyword)] == [s.chunk.id for s in keyword]
+
+
+async def test_explain_populates_ranks_and_is_off_by_default(
+    harness: VectorStoreHarness,
+) -> None:
+    adapter, ws, kb, _doc, _chunks = await _seed_corpus(harness)
+    query, embedding = "cat revenue", [1.0, 0.0, 0.0, 0.0]
+
+    plain = await adapter.hybrid_search(ws, kb, query, embedding, 3)
+    assert all(s.debug is None for s in plain)
+
+    explained = await adapter.hybrid_search(ws, kb, query, embedding, 3, explain=True)
+    assert explained
+    for scored in explained:
+        assert scored.debug is not None
+        dense_rank = scored.debug["dense_rank"]
+        keyword_rank = scored.debug["keyword_rank"]
+        # A chunk in the fused result matched at least one list, and any rank it
+        # does carry is a real 1-based position — never 0, never a sentinel.
+        assert dense_rank is not None or keyword_rank is not None
+        assert all(rank is None or rank >= 1 for rank in (dense_rank, keyword_rank))
+
+
+async def test_tuning_params_do_not_break_tenant_isolation(harness: VectorStoreHarness) -> None:
+    """The tuning params are not a way around §7.1 — re-run the leakage check
+    with each of them set."""
+    adapter, ws_a, kb_a, _doc, _chunks = await _seed_corpus(harness)
+    ws_b, _kb_b, _doc_b = await harness.make_tenant()
+    # Tenant A still retrieves through the tuned path, so an empty result for
+    # tenant B below is isolation rather than the params breaking the search.
+    assert await adapter.hybrid_search(
+        ws_a, kb_a, "cat", [1.0, 0.0, 0.0, 0.0], 5, alpha=0.5, explain=True
+    )
+    for alpha in (0.0, 0.5, 1.0):
+        assert (
+            await adapter.hybrid_search(
+                ws_b, kb_a, "cat", [1.0, 0.0, 0.0, 0.0], 5, alpha=alpha, explain=True
+            )
+            == []
+        )
+    assert await adapter.dense_search(ws_b, kb_a, [1.0, 0.0, 0.0, 0.0], 5, metric="l2") == []
+
+
 async def _seed_labeled_corpus(
     harness: VectorStoreHarness,
 ) -> tuple[VectorStoreAdapter, str, str]:
@@ -292,3 +385,131 @@ async def test_metadata_filter_narrows_every_mode(harness: VectorStoreHarness) -
     # Sanity: without the filter, fr chunks are reachable (the filter is doing work).
     unfiltered = await adapter.keyword_search(ws, kb, "annual", 5)
     assert any(s.chunk.metadata.get("lang") == "fr" for s in unfiltered)
+
+
+# -- P3.2 (D-K4): neighbour expansion, an optional capability ------------------
+
+
+async def _seed_ordered_document(
+    harness: VectorStoreHarness,
+) -> tuple[VectorStoreAdapter, str, str]:
+    """Five chunks of one document at ords 0-4, so a window can be asked for
+    anywhere including both edges."""
+    adapter = harness.make_adapter()
+    ws, kb, doc = await harness.make_tenant()
+    await adapter.ensure_collection(ws, kb, 4)
+    await adapter.upsert(
+        ws,
+        kb,
+        [_chunk(doc, i, f"piece number {i}", [1.0, 0.0, 0.0, 0.0]) for i in range(5)],
+    )
+    return adapter, ws, kb
+
+
+async def test_get_neighbors_returns_the_window_without_the_hit(
+    harness: VectorStoreHarness,
+) -> None:
+    """The caller already has the hit; what it lacks is what sits either side."""
+    adapter, ws, kb = await _seed_ordered_document(harness)
+    assert isinstance(adapter, NeighborSearchable), f"{harness.name} must declare the capability"
+    _, _, doc = await _document_of(adapter, ws, kb)
+
+    neighbors = await adapter.get_neighbors(ws, kb, doc, 2, 1)
+    assert [chunk.ord for chunk in neighbors] == [1, 3]
+
+
+async def test_get_neighbors_clips_at_both_document_edges(harness: VectorStoreHarness) -> None:
+    """Asking for context around the first or last chunk must not error or
+    wrap — the window is simply shorter there."""
+    adapter, ws, kb = await _seed_ordered_document(harness)
+    assert isinstance(adapter, NeighborSearchable)
+    _, _, doc = await _document_of(adapter, ws, kb)
+
+    assert [c.ord for c in await adapter.get_neighbors(ws, kb, doc, 0, 2)] == [1, 2]
+    assert [c.ord for c in await adapter.get_neighbors(ws, kb, doc, 4, 2)] == [2, 3]
+
+
+async def test_get_neighbors_at_radius_zero_asks_for_nothing(
+    harness: VectorStoreHarness,
+) -> None:
+    adapter, ws, kb = await _seed_ordered_document(harness)
+    assert isinstance(adapter, NeighborSearchable)
+    _, _, doc = await _document_of(adapter, ws, kb)
+
+    assert await adapter.get_neighbors(ws, kb, doc, 2, 0) == []
+
+
+async def test_get_neighbors_cannot_cross_a_tenant_boundary(
+    harness: VectorStoreHarness,
+) -> None:
+    """BC3 extended to the new query path. `document_id` reaches this method from
+    a chunk that ranking selected, so a forged one must not read another
+    tenant's document — this is the leakage suite's rule, applied to expansion."""
+    adapter, ws, kb = await _seed_ordered_document(harness)
+    assert isinstance(adapter, NeighborSearchable)
+    _, _, doc = await _document_of(adapter, ws, kb)
+
+    other_ws, other_kb, _ = await harness.make_tenant()
+    await adapter.ensure_collection(other_ws, other_kb, 4)
+    assert await adapter.get_neighbors(other_ws, other_kb, doc, 2, 2) == []
+    # And the same kb id armed with the other workspace is equally empty.
+    assert await adapter.get_neighbors(other_ws, kb, doc, 2, 2) == []
+
+
+async def _document_of(
+    adapter: VectorStoreAdapter, ws: str, kb: str
+) -> tuple[VectorStoreAdapter, str, str]:
+    """The document id behind the seeded chunks, read back through the adapter
+    rather than threaded through — so this suite stays store-agnostic."""
+    hits = await adapter.dense_search(ws, kb, [1.0, 0.0, 0.0, 0.0], 1)
+    assert hits, "the seeded corpus must be searchable"
+    return adapter, ws, hits[0].chunk.document_id
+
+
+# -- P10.2 (D-K13): fetch by id, for graph expansion ---------------------------
+
+
+async def test_get_chunks_returns_exactly_the_ids_asked_for(
+    harness: VectorStoreHarness,
+) -> None:
+    adapter, ws, kb = await _seed_ordered_document(harness)
+    assert isinstance(adapter, ChunkFetchable), f"{harness.name} must declare the capability"
+    every = await adapter.dense_search(ws, kb, [1.0, 0.0, 0.0, 0.0], 5)
+    wanted = [hit.chunk.id for hit in every[:2]]
+
+    fetched = await adapter.get_chunks(ws, kb, wanted)
+    assert sorted(chunk.id for chunk in fetched) == sorted(wanted)
+    assert all(chunk.text for chunk in fetched), "fetched to be read, so text is not optional"
+
+
+async def test_get_chunks_drops_an_id_the_store_no_longer_has(
+    harness: VectorStoreHarness,
+) -> None:
+    """A graph edge outlives the chunk it points at whenever a document is
+    reindexed. That is a stale edge, not a bad request, and failing a search
+    over one would make an ordinary reingest look like an outage."""
+    adapter, ws, kb = await _seed_ordered_document(harness)
+    assert isinstance(adapter, ChunkFetchable)
+    every = await adapter.dense_search(ws, kb, [1.0, 0.0, 0.0, 0.0], 1)
+
+    fetched = await adapter.get_chunks(ws, kb, [every[0].chunk.id, str(uuid.uuid4())])
+    assert [chunk.id for chunk in fetched] == [every[0].chunk.id]
+    assert await adapter.get_chunks(ws, kb, []) == []
+
+
+async def test_get_chunks_cannot_cross_a_tenant_boundary(
+    harness: VectorStoreHarness,
+) -> None:
+    """BC3, and it bites harder here than on `get_neighbors`: these ids reach
+    the adapter from `kb_chunk_entities`, a table the store knows nothing about,
+    so scoping cannot be inherited from whatever selected them."""
+    adapter, ws, kb = await _seed_ordered_document(harness)
+    assert isinstance(adapter, ChunkFetchable)
+    every = await adapter.dense_search(ws, kb, [1.0, 0.0, 0.0, 0.0], 5)
+    ids = [hit.chunk.id for hit in every]
+
+    other_ws, other_kb, _ = await harness.make_tenant()
+    await adapter.ensure_collection(other_ws, other_kb, 4)
+    assert await adapter.get_chunks(other_ws, other_kb, ids) == []
+    # And the same kb id armed with the other workspace is equally empty.
+    assert await adapter.get_chunks(other_ws, kb, ids) == []

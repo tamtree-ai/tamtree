@@ -15,6 +15,15 @@ from tamtree_sdk.declarative_node_spec import (
 )
 from tamtree_sdk.declarative_spec import DeclarativeExtensionSpec
 from tamtree_sdk.embeddings import EmbeddingProvider
+from tamtree_sdk.errors import (
+    CODE_CATEGORIES,
+    ErrorCategory,
+    ErrorRecord,
+    RunError,
+    TamtreeRunError,
+    category_of,
+    new_error_ref,
+)
 from tamtree_sdk.events import (
     ActEvent,
     AwaitingHumanEvent,
@@ -96,7 +105,14 @@ from tamtree_sdk.hooks import (
 from tamtree_sdk.host import HostServices, ObjectStoreHandle, UsageEntry
 from tamtree_sdk.http_client import SafeHttpClient
 from tamtree_sdk.ids import uuid7
+from tamtree_sdk.indexing import IndexedItem, Indexer, IndexItem, IndexResult
 from tamtree_sdk.items import BinaryRef, Item
+from tamtree_sdk.kb_config import (
+    CHUNK_STRATEGIES,
+    DEFAULT_CRAWL_PAGES,
+    MAX_CRAWL_PAGES,
+    PREP_MODES,
+)
 from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec, RecordMapping
 from tamtree_sdk.licensing import ManifestWarning, looks_like_spdx
 from tamtree_sdk.manifest import (
@@ -143,6 +159,12 @@ from tamtree_sdk.resources import (
     TemplateSpec,
     ToolRequirement,
 )
+from tamtree_sdk.retrieval import (
+    RetrievalPayload,
+    RetrievalUsed,
+    RetrievedChunk,
+    Retriever,
+)
 from tamtree_sdk.templating import TemplateError, render_template, validate_template
 from tamtree_sdk.tiers import SUPPORTED_TIERS, ExtensionTier
 from tamtree_sdk.tools import (
@@ -154,6 +176,8 @@ from tamtree_sdk.tools import (
     ToolSpec,
 )
 from tamtree_sdk.vectorstore import (
+    DEFAULT_DISTANCE_METRIC,
+    DISTANCE_METRICS,
     RRF_K,
     AdapterCapabilities,
     Chunk,
@@ -166,7 +190,12 @@ from tamtree_sdk.vectorstore import (
 __version__ = "0.1.0.dev0"
 
 __all__ = [
+    "CHUNK_STRATEGIES",
+    "CODE_CATEGORIES",
     "CONTRACTS_VERSION",
+    "DEFAULT_CRAWL_PAGES",
+    "DEFAULT_DISTANCE_METRIC",
+    "DISTANCE_METRICS",
     "ENTRY_POINT_GROUPS",
     "GROUP_CREDENTIAL_PROVIDERS",
     "GROUP_CREDENTIAL_TYPES",
@@ -181,8 +210,10 @@ __all__ = [
     "GROUP_TELEMETRY_EXPORTERS",
     "GROUP_TOOLS",
     "GROUP_VECTOR_STORES",
+    "MAX_CRAWL_PAGES",
     "MAX_PAGES_CAP",
     "NODE_TYPE_PREFIX",
+    "PREP_MODES",
     "RESERVED_ENTRY_POINT_GROUPS",
     "RESOURCE_API_VERSION",
     "RRF_K",
@@ -212,6 +243,8 @@ __all__ = [
     "DetectorVerdict",
     "EmbeddingProvider",
     "EntitlementGate",
+    "ErrorCategory",
+    "ErrorRecord",
     "EvalJudge",
     "ExecutionContext",
     "ExtensionManifest",
@@ -234,6 +267,10 @@ __all__ = [
     "HttpResponseSpec",
     "HumanMessageEvent",
     "IdempotencyStore",
+    "IndexItem",
+    "IndexResult",
+    "IndexedItem",
+    "Indexer",
     "IngestContext",
     "Item",
     "JudgeScore",
@@ -273,7 +310,12 @@ __all__ = [
     "ResourceEnvelope",
     "ResourceKind",
     "ResourceMeta",
+    "RetrievalPayload",
+    "RetrievalUsed",
+    "RetrievedChunk",
+    "Retriever",
     "RunCompleteEvent",
+    "RunError",
     "RunEvent",
     "RunFailedEvent",
     "SafeHttpClient",
@@ -283,6 +325,7 @@ __all__ = [
     "SourceDocument",
     "StepCompleteEvent",
     "StepStartEvent",
+    "TamtreeRunError",
     "TelemetryExporter",
     "TemplateError",
     "TemplateManifest",
@@ -303,9 +346,11 @@ __all__ = [
     "VectorStoreAdapterBase",
     "WorkspaceContext",
     "WorkspaceResolver",
+    "category_of",
     "detector_tier",
     "extension_manifest_of",
     "looks_like_spdx",
+    "new_error_ref",
     "plugin_settings_prefix",
     "render_template",
     "rrf_fuse",

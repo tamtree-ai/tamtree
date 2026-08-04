@@ -52,7 +52,7 @@ import {
   type GuardrailRule,
 } from '../lib/guardrails';
 import { listModelProfiles } from '../lib/models';
-import { deletePolicy, listPolicies, type Policy } from '../lib/policies';
+import { deletePolicy, listPolicies, updatePolicy, type Policy } from '../lib/policies';
 import { enforcementLabel, groupForDetector } from '../lib/trust';
 import { useSession } from '../lib/session';
 import { cn } from '../lib/utils';
@@ -114,18 +114,28 @@ export function groupStatus(
 }
 
 /**
- * Voice & brand has no per-rule enable switch of its own — its "red" is the
- * same underlying fact Quality & accuracy's policy_compliance row shows as
- * off: a mandatory policy exists but the check that enforces it isn't
- * running. Its "amber" is that same check erroring rather than being off.
+ * Voice & brand's two ways to be red, worst first. `mandatoryUnenforced` — a
+ * mandatory policy exists but `policy_compliance`, the check that enforces
+ * every written rule, isn't running — outranks `offCount`, because it takes
+ * the whole group out of force rather than one rule. Amber is that same check
+ * erroring rather than being off.
  */
 export function voiceGroupStatus(
   policyCount: number,
   mandatoryUnenforced: boolean,
   policyComplianceErrors: number,
+  offCount = 0,
 ): GroupStatusInfo {
   if (mandatoryUnenforced) {
     return { status: 'red', message: 'A mandatory rule isn’t enforced' };
+  }
+  // Same copy as `groupStatus` so "switched off" reads identically whichever
+  // tab a reader is on.
+  if (offCount > 0) {
+    return {
+      status: 'red',
+      message: offCount === 1 ? '1 switched off' : `${offCount} switched off`,
+    };
   }
   if (policyComplianceErrors > 0) {
     return {
@@ -221,7 +231,13 @@ export function RuleGroups({
   }
 
   const policies = policiesQuery.data.items;
-  const hasMandatoryPolicy = policies.some((policy) => policy.enforcement === 'mandatory');
+  // A switched-off mandatory policy stops pinning `policy_compliance` on — the
+  // server's three `enforcement = 'mandatory' AND enabled` guards decide this,
+  // and the lock this drives on the Quality tab has to agree with them.
+  const hasMandatoryPolicy = policies.some(
+    (policy) => policy.enforcement === 'mandatory' && policy.enabled,
+  );
+  const policiesOff = policies.filter((policy) => !policy.enabled).length;
 
   const rules = [...guardrailsQuery.data.items].sort(displayOrder);
   const known = rules.filter((rule) => rule.passes.length > 0 || !rule.overridden);
@@ -249,6 +265,7 @@ export function RuleGroups({
     policies.length,
     mandatoryUnenforced,
     errorsByDetector.policy_compliance ?? 0,
+    policiesOff,
   );
   const safetyStatus = groupStatus(safetyRules, errorsByDetector);
   const qualityStatus = groupStatus(qualityRules, errorsByDetector);
@@ -276,6 +293,9 @@ export function RuleGroups({
             <p className="border-b border-hairline px-4 py-2.5 text-[12px] text-ink-3">
               {policies.length} {policies.length === 1 ? 'rule' : 'rules'} · {voiceSteppedIn ?? '—'}{' '}
               stepped in
+              {policiesOff > 0 && (
+                <span className="font-medium text-critical-ink"> · {policiesOff} switched off</span>
+              )}
             </p>
             {policies.length === 0 ? (
               <EmptyState
@@ -530,24 +550,56 @@ function BuiltInFooter({ note, onAddRule }: { note: string; onAddRule: () => voi
 function PolicyRow({ policy, canGovern }: { policy: Policy; canGovern: boolean }) {
   const queryClient = useQueryClient();
   const mandatory = policy.enforcement === 'mandatory';
+  const invalidate = () => {
+    void queryClient.invalidateQueries({ queryKey: ['policies'] });
+    // Switching a mandatory rule off releases `policy_compliance`'s lock — the
+    // Quality & accuracy tab is showing that lock right now, off the same
+    // cached `policies` list this row just changed.
+    void queryClient.invalidateQueries({ queryKey: ['guardrails'] });
+  };
   const remove = useMutation({
     mutationFn: () => deletePolicy(policy.id),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['policies'] }),
+    onSuccess: invalidate,
   });
+  const toggle = useMutation({
+    mutationFn: (enabled: boolean) => updatePolicy(policy.id, { enabled }),
+    onSuccess: invalidate,
+  });
+  // The server governs a mandatory policy's switch exactly like its Remove
+  // button and its downgrade: owner/admin only, and audited either way.
   const locked = mandatory && !canGovern;
+  const busy = remove.isPending || toggle.isPending;
 
   return (
-    <div className="border-b border-hairline last:border-b-0">
+    <div
+      className={cn('border-b border-hairline last:border-b-0', !policy.enabled && 'bg-critical-soft/45')}
+    >
       <div className={cn(RULE_ROW_GRID, 'items-start p-4')}>
-        <IconChip icon={POLICY_ICON} />
-        <Link to={`/trust/policies/${policy.id}`} className="group min-w-0">
-          <span className="block text-[13.5px] font-medium text-ink group-hover:text-brand">
-            {policy.name}
-          </span>
-          <span className="mt-0.5 block text-[12.5px] text-ink-3">
-            v{policy.version} · {relativeTime(policy.updated_at)}
-          </span>
-        </Link>
+        <IconChip icon={POLICY_ICON} tone={policy.enabled ? 'brand' : 'off'} />
+        <div className="min-w-0">
+          <Link to={`/trust/policies/${policy.id}`} className="group block min-w-0">
+            <span className="block text-[13.5px] font-medium text-ink group-hover:text-brand">
+              {policy.name}
+              {!policy.enabled && (
+                <Badge tone="critical" size="xs" className="ml-2">
+                  Off
+                </Badge>
+              )}
+            </span>
+            <span className="mt-0.5 block text-[12.5px] text-ink-3">
+              v{policy.version} · {relativeTime(policy.updated_at)}
+            </span>
+          </Link>
+          {/* The switch alone doesn't say what was lost: a policy is prose the
+           * model follows, so "off" has to spell out that replies stop being
+           * held to it — and that the rule itself is still here. */}
+          {!policy.enabled && (
+            <span className="mt-1.5 block text-[12px] font-medium text-critical-ink">
+              Switched off — replies aren’t checked against this rule, and it isn’t sent to your
+              AI. The rule and its history are kept.
+            </span>
+          )}
+        </div>
         {/* A policy_compliance hit can't be attributed to one policy — the
          * only "stepped in" figure Voice & brand gets is the group total
          * above the table (TC-D4). */}
@@ -557,16 +609,23 @@ function PolicyRow({ policy, canGovern }: { policy: Policy; canGovern: boolean }
           <Button
             variant="ghost"
             size="sm"
-            disabled={locked || remove.isPending}
+            disabled={locked || busy}
             title={locked ? 'Only owners and admins can remove a mandatory policy' : undefined}
             onClick={() => remove.mutate()}
           >
             Remove
           </Button>
+          <Switch
+            aria-label={`${policy.name} — turn ${policy.enabled ? 'off' : 'on'}`}
+            checked={policy.enabled}
+            disabled={locked || busy}
+            title={locked ? 'Only owners and admins can switch a mandatory policy off' : undefined}
+            onCheckedChange={(enabled) => toggle.mutate(enabled)}
+          />
         </div>
-        {remove.isError && (
+        {(remove.isError || toggle.isError) && (
           <p className="col-span-3 col-start-2 text-[12px] text-critical-ink">
-            {errorMessage(remove.error)}
+            {errorMessage(remove.error ?? toggle.error)}
           </p>
         )}
       </div>

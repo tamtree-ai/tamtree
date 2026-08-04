@@ -28,6 +28,7 @@ from temporalio.exceptions import ApplicationError
 
 # Temporal resolves activity type hints at runtime (Pydantic converter), so
 # the payload models must be real imports, not type-only.
+from tamtree_engine.activities.boundary import run_error_boundary
 from tamtree_engine.models import (
     AsyncGuardrailInput,
     GuardrailDriftResult,
@@ -284,6 +285,7 @@ class GuardrailActivities:
         self._ctx = ctx
 
     @activity.defn
+    @run_error_boundary
     async def run_async_guardrails(self, inp: "AsyncGuardrailInput") -> None:
         gateway = self._ctx.guardrails
         if gateway is None:
@@ -348,6 +350,7 @@ class GuardrailActivities:
                 )
 
     @activity.defn
+    @run_error_boundary
     async def list_drift_targets(self) -> GuardrailDriftTargets:
         """OB2-T9: which workspaces this drift tick should visit, and with what
         thresholds. A worker booted without the guardrail seam (the CLI local
@@ -358,6 +361,7 @@ class GuardrailActivities:
         return GuardrailDriftTargets(targets=await gateway.drift_targets())
 
     @activity.defn
+    @run_error_boundary
     async def detect_guardrail_drift(self, target: GuardrailDriftTarget) -> GuardrailDriftResult:
         """One workspace's drift pass: compare each (detector, flow, version)'s
         firing rate per run against the window before it, and raise or resolve

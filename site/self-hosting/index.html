@@ -820,6 +820,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../extend/filling-a-knowledge-base/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Filling a knowledge base
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../extend/custom-tools/" class="md-nav__link">
         
   
@@ -942,10 +970,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_12" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_13" >
         
           
-          <label class="md-nav__link" for="__nav_3_12" id="__nav_3_12_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_3_13" id="__nav_3_13_label" tabindex="0">
             
   
   
@@ -963,8 +991,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_12_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_3_12">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_13_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_13">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -2234,6 +2262,28 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#embedding-on-the-machine-with-no-api-key-opt-in" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Embedding on the machine, with no API key (opt-in)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#indexing-files-from-a-mounted-folder-opt-in" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Indexing files from a mounted folder (opt-in)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#object-store-and-multi-node-important" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2279,6 +2329,34 @@
       
     </span>
   </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#using-openrouter" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Using OpenRouter
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Using OpenRouter">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#attribution-on-openrouters-leaderboards" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Attribution on OpenRouter's leaderboards
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -2717,6 +2795,28 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#embedding-on-the-machine-with-no-api-key-opt-in" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Embedding on the machine, with no API key (opt-in)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#indexing-files-from-a-mounted-folder-opt-in" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Indexing files from a mounted folder (opt-in)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#object-store-and-multi-node-important" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2762,6 +2862,34 @@
       
     </span>
   </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#using-openrouter" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Using OpenRouter
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Using OpenRouter">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#attribution-on-openrouters-leaderboards" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Attribution on OpenRouter's leaderboards
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -2920,8 +3048,48 @@ variable at your endpoint:</p>
 <td>pgvector</td>
 <td><code>TAMTREE_QDRANT_URL</code></td>
 </tr>
+<tr>
+<td>Embeddings</td>
+<td>your model profiles</td>
+<td><code>pip install "tamtree-server[fastembed]"</code> for on-machine embeddings</td>
+</tr>
 </tbody>
 </table>
+<h3 id="embedding-on-the-machine-with-no-api-key-opt-in">Embedding on the machine, with no API key (opt-in)<a class="headerlink" href="#embedding-on-the-machine-with-no-api-key-opt-in" title="Permanent link">&para;</a></h3>
+<p>Every embedding model is normally a <strong>model profile</strong> — a provider, a model name
+and an endpoint — configured in the UI. If you would rather nothing left the
+machine, install the in-process provider:</p>
+<div class="highlight"><pre><span></span><code>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">&quot;tamtree-server[fastembed]&quot;</span>
+</code></pre></div>
+<p>It then appears in a knowledge base's Embedding model picker under "Built-in".
+The trade is CPU time instead of per-token cost, and the first embed downloads
+about 130 MB. Point the cache somewhere persistent if your workers are
+ephemeral, or that download repeats on every boot:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">TAMTREE_PLUGIN_TAMTREE_EMBEDDINGS_FASTEMBED_CACHE</span><span class="o">=</span>/var/lib/tamtree/models
+</code></pre></div>
+<p>The doubled <code>TAMTREE_</code> is not a typo — a plugin's declared settings are
+namespaced by its distribution name, which is how an operator can tell at a
+glance which plugin a variable belongs to.</p>
+<p><strong>Changing a knowledge base's embedding model invalidates its vectors.</strong> They
+were produced by a different model and mean nothing to this one, so Tamtree
+refuses the mismatch rather than returning quiet nonsense: change the model,
+then <strong>Re-index</strong>.</p>
+<h3 id="indexing-files-from-a-mounted-folder-opt-in">Indexing files from a mounted folder (opt-in)<a class="headerlink" href="#indexing-files-from-a-mounted-folder-opt-in" title="Permanent link">&para;</a></h3>
+<p>A knowledge base can index files from a folder on the server — but only from
+folders you name. <code>TAMTREE_KB_VOLUME_ROOTS</code> is a colon-separated list of
+absolute directories, the same shape as <code>PATH</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">TAMTREE_KB_VOLUME_ROOTS</span><span class="o">=</span>/srv/knowledge:/mnt/handbooks
+</code></pre></div>
+<p><strong>Unset (the default), the source does not exist</strong>: it is absent from the
+extension inventory, so the studio never offers a "server folder" option and no
+document can be created against one. Set it and the option appears — there is no
+separate feature flag to keep in step.</p>
+<p>Every path is resolved before anything is read (symlinks followed, <code>..</code>
+normalized) and must land under one of the roots; anything else is refused. The
+check is repeated for <strong>every file the walk finds</strong>, so a symlink planted inside
+an allowed folder cannot reach outside it. Files that escape are skipped and
+reported on the document rather than failing the sync. Mount the folder
+read-only where you can — nothing here writes to it.</p>
 <h3 id="object-store-and-multi-node-important">Object store and multi-node (important)<a class="headerlink" href="#object-store-and-multi-node-important" title="Permanent link">&para;</a></h3>
 <p>The <code>file://</code> object store only works when every process shares one disk. In any
 <strong>multi-node</strong> deployment set <code>TAMTREE_MULTI_NODE=true</code> and configure an
@@ -2995,6 +3163,44 @@ single-tenant, or dedicated-tier deployments only. Pooled multi-tenant SaaS
 requires <strong>per-workspace</strong> AWS credentials, attached to the model profile in
 the encrypted credential store.</p>
 </blockquote>
+<h2 id="using-openrouter">Using OpenRouter<a class="headerlink" href="#using-openrouter" title="Permanent link">&para;</a></h2>
+<p>OpenRouter is a first-class model provider — one key reaching many vendors'
+models. Unlike Bedrock it needs nothing on the worker: the key lives on the
+model profile in the encrypted credential store, so it works on pooled
+multi-tenant SaaS as well as self-host.</p>
+<ol>
+<li><strong>Create the model profile</strong> in Studio → Models: provider <em>OpenRouter</em>,
+   model = the <code>vendor/model</code> id exactly as <a href="https://openrouter.ai/models">openrouter.ai/models</a>
+   lists it (e.g. <code>anthropic/claude-sonnet-4.5</code>, <code>openai/gpt-5</code>), key = a key
+   from your OpenRouter dashboard. The <code>vendor/</code> prefix is the part people
+   leave off; without it the call fails at OpenRouter, not at Tamtree.</li>
+<li><strong>Leave the server address alone</strong> — there is no field for it, and that is
+   correct: <code>https://openrouter.ai/api/v1</code> is the endpoint and it is built in.</li>
+<li><strong>Test connection</strong> on the row. It runs a one-token completion on the AI
+   worker with the stored key, so a green result means the whole wire path
+   works, not just that the profile saved.</li>
+</ol>
+<p>Everything downstream is unchanged, because profiles route by name: an
+OpenRouter profile can be an agent's model, a cascade step, a judge, or a
+model tier with no further setup.</p>
+<blockquote>
+<p><strong>Cost tracking.</strong> LiteLLM's built-in price book covers the commonly routed
+<code>openrouter/…</code> models. A model it does not know reads as <strong>0 spend</strong> until
+you add a row for it in Studio → Models → Pricing. Check there first if a run
+that clearly cost money reports nothing.</p>
+</blockquote>
+<h3 id="attribution-on-openrouters-leaderboards">Attribution on OpenRouter's leaderboards<a class="headerlink" href="#attribution-on-openrouters-leaderboards" title="Permanent link">&para;</a></h3>
+<p>OpenRouter attributes traffic using two request headers, and LiteLLM fills them
+with <strong>its own</strong> project by default (<code>HTTP-Referer: https://litellm.ai</code>,
+<code>X-Title: liteLLM</code>) — so out of the box your usage credits litellm.ai publicly.
+Tamtree's Compose stack sets them to Tamtree instead; point them at your own
+site and app name with <code>OR_SITE_URL</code> / <code>OR_APP_NAME</code> on the workers:</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># deploy/docker/docker-compose.yml, the x-app-env anchor — or Helm `extraEnv`</span>
+<span class="nt">OR_SITE_URL</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">https://your-site.example</span>
+<span class="nt">OR_APP_NAME</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Your App</span>
+</code></pre></div>
+<p>These are attribution only; they change nothing about routing, and OpenRouter
+accepts calls without them.</p>
 <h2 id="installing-plugins">Installing plugins<a class="headerlink" href="#installing-plugins" title="Permanent link">&para;</a></h2>
 <p>Tamtree has two extension tiers and they install completely differently. Getting
 this distinction right saves most of the operator questions:</p>

@@ -820,6 +820,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../extend/filling-a-knowledge-base/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Filling a knowledge base
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../extend/custom-tools/" class="md-nav__link">
         
   
@@ -942,10 +970,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_12" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_13" >
         
           
-          <label class="md-nav__link" for="__nav_3_12" id="__nav_3_12_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_3_13" id="__nav_3_13_label" tabindex="0">
             
   
   
@@ -963,8 +991,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_12_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_3_12">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_13_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_13">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -1572,6 +1600,17 @@
     <span class="md-ellipsis">
       
         Outgrowing the tier
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-second-code-tier-example-in-process-embeddings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A second code-tier example: in-process embeddings
       
     </span>
   </a>
@@ -2849,6 +2888,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-second-code-tier-example-in-process-embeddings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A second code-tier example: in-process embeddings
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#prior-art" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3171,6 +3221,41 @@ the runtime your extension was actually running under. That is what makes
 "behaviour-identical on day one" a checkable claim rather than a hope: keep it
 passing while you refactor, and change it deliberately when you change behaviour
 on purpose.</p>
+<hr />
+<h2 id="a-second-code-tier-example-in-process-embeddings">A second code-tier example: in-process embeddings<a class="headerlink" href="#a-second-code-tier-example-in-process-embeddings" title="Permanent link">&para;</a></h2>
+<p><a href="https://github.com/tamtree/tamtree/tree/main/plugins/tamtree-embeddings-fastembed"><code>plugins/tamtree-embeddings-fastembed/</code></a>
+is worth reading beside the Qdrant one, because it earns the code tier for a
+different reason and ends up simpler in every dimension.</p>
+<p>Qdrant needs code because it talks to a service in a shape the declarative HTTP
+runtime cannot express. This one needs code because there is <strong>nothing to talk
+to</strong>: the model is an ONNX graph loaded into the worker process. A declarative
+<code>ModelProfile</code> is a provider, a model name and an endpoint — and there is no
+endpoint, so the declarative tier is not slower here, it is simply unable.</p>
+<p>Three things it shows that Qdrant does not:</p>
+<ul>
+<li><strong>A plugin can declare no permissions at all.</strong> Its <code>tamtree-plugin.toml</code> has
+  <code>permissions = []</code>, and that is the honest answer: nothing is reached, nothing
+  is read, nothing is stored. A reviewer can confirm the whole security posture
+  from one line, which is a property worth designing <em>for</em> rather than
+  discovering afterwards.</li>
+<li><strong>A declared plugin setting, rather than a settings-allowlist entry.</strong>
+  <code>TAMTREE_PLUGIN_TAMTREE_EMBEDDINGS_FASTEMBED_CACHE</code> is declared in
+  <code>[capabilities] settings</code> and resolved from the process environment. ⚠️ The
+  prefix comes from <code>plugin_settings_prefix(name)</code> and is derived from the
+  <strong>distribution</strong> name, so it carries <code>TAMTREE_</code> twice — a non-namespaced key
+  is refused at boot, so this is not a free choice. Never add such a key to
+  core's <code>Settings</code>; a test asserts none is there.</li>
+<li><strong>Registration that needs no host.</strong> Qdrant returns early when
+  <code>registry.host</code> is <code>None</code>, because it has settings it cannot function without.
+  This one registers anyway: an ephemeral registry (<code>seed</code>, template validation,
+  a local <code>run</code>) can hold a working provider, and the cache directory falls back
+  to the runtime's own default. Ask for a host when you genuinely need one.</li>
+</ul>
+<p>Its <code>register()</code> returns quietly when the extra is absent, which is the same
+shape Qdrant uses and the reason a default install can boot with neither: an
+absent provider simply does not appear in the inventory, and the picker renders
+from the inventory.</p>
+<hr />
 <h2 id="prior-art">Prior art<a class="headerlink" href="#prior-art" title="Permanent link">&para;</a></h2>
 <p>The two-tier split is not novel, and the places it was taken from are worth
 reading if you are designing an extension rather than writing one:</p>

@@ -11,8 +11,11 @@ from datetime import UTC, datetime
 
 from tamtree_sdk.events import RunFailedEvent
 from temporalio import activity
-from temporalio.exceptions import ApplicationError
 
+from tamtree_engine.activities.boundary import (
+    run_error_boundary,
+    worker_misconfigured,
+)
 from tamtree_engine.models import ComposerTurnFail, ComposerTurnInput, ComposerTurnResult
 from tamtree_engine.runtime import RuntimeContext
 from tamtree_engine.stores import ComposerRunner
@@ -28,10 +31,11 @@ class ComposerActivities:
 
     def _runner(self) -> ComposerRunner:
         if self._ctx.composer is None:
-            raise ApplicationError("worker booted without a composer runner", non_retryable=True)
+            raise worker_misconfigured("a composer runner")
         return self._ctx.composer
 
     @activity.defn
+    @run_error_boundary
     async def run_composer_turn(self, inp: ComposerTurnInput) -> ComposerTurnResult:
         """One composer turn (§20.3). The runner reads the turn's input document
         from the object store, streams `flow_edit`s as it edits, and closes with
@@ -45,6 +49,7 @@ class ComposerActivities:
         return ComposerTurnResult.model_validate(result)
 
     @activity.defn
+    @run_error_boundary
     async def fail_composer_turn(self, inp: ComposerTurnFail) -> None:
         """Terminate the turn's stream after a crash the runner could not report
         itself — no input document, no resolvable model profile, a worker lost

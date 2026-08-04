@@ -263,6 +263,141 @@ async def test_advisory_changes_stay_editor_grade_and_unaudited(
         await editor.aclose()
 
 
+# -- the per-rule on/off switch (0084) -----------------------------------------
+
+
+async def test_switching_a_rule_off_keeps_the_document_and_its_history(
+    ws_app: FastAPI, admin_engine: AsyncEngine
+) -> None:
+    """Off is not a disguised delete: the policy, its active version and its
+    whole `policy_versions` history survive untouched."""
+    owner, _ws = await _register_owner(ws_app)
+    try:
+        created = await _create_policy(owner, name="Tone", enforcement="advisory")
+        policy_id = created.json()["id"]
+        assert created.json()["enabled"] is True
+        edited = await owner.patch(
+            f"/api/policies/{policy_id}", json={"content_md": "Be kind."}, headers=CSRF
+        )
+        assert edited.json()["version"] == 2
+
+        off = await owner.patch(f"/api/policies/{policy_id}", json={"enabled": False}, headers=CSRF)
+        assert off.status_code == 200
+        assert off.json()["enabled"] is False
+        assert off.json()["content_md"] == "Be kind."
+        assert off.json()["version"] == 2
+
+        versions = await owner.get(f"/api/policies/{policy_id}/versions")
+        assert [v["version"] for v in versions.json()["items"]] == [2, 1]
+
+        listed = await owner.get("/api/policies")
+        assert [(p["name"], p["enabled"]) for p in listed.json()["items"]] == [("Tone", False)]
+
+        back_on = await owner.patch(
+            f"/api/policies/{policy_id}", json={"enabled": True}, headers=CSRF
+        )
+        assert back_on.json()["enabled"] is True
+    finally:
+        await owner.aclose()
+
+
+async def test_toggling_an_advisory_rule_stays_editor_grade_and_unaudited(
+    ws_app: FastAPI, admin_engine: AsyncEngine
+) -> None:
+    owner, ws = await _register_owner(ws_app)
+    editor = await _login_editor(ws_app, admin_engine, ws)
+    try:
+        created = await _create_policy(editor, name="Tone", enforcement="advisory")
+        policy_id = created.json()["id"]
+        off = await editor.patch(
+            f"/api/policies/{policy_id}", json={"enabled": False}, headers=CSRF
+        )
+        assert off.status_code == 200
+        assert await _audit_rows(admin_engine, ws) == []
+    finally:
+        await owner.aclose()
+        await editor.aclose()
+
+
+async def test_switching_a_mandatory_rule_off_is_governed_like_a_downgrade(
+    ws_app: FastAPI, admin_engine: AsyncEngine
+) -> None:
+    """P7.2: off takes a mandatory policy out of force, so it may not be the
+    cheap way around the downgrade gate — owner/admin only, and audited under
+    its own action so the log distinguishes the two."""
+    owner, ws = await _register_owner(ws_app)
+    editor = await _login_editor(ws_app, admin_engine, ws)
+    try:
+        created = await _create_policy(owner, name="Data handling", enforcement="mandatory")
+        policy_id = created.json()["id"]
+
+        denied = await editor.patch(
+            f"/api/policies/{policy_id}", json={"enabled": False}, headers=CSRF
+        )
+        assert denied.status_code == 403
+        still_on = await owner.get("/api/policies")
+        assert still_on.json()["items"][0]["enabled"] is True
+
+        allowed = await owner.patch(
+            f"/api/policies/{policy_id}", json={"enabled": False}, headers=CSRF
+        )
+        assert allowed.status_code == 200
+        back_on = await owner.patch(
+            f"/api/policies/{policy_id}", json={"enabled": True}, headers=CSRF
+        )
+        assert back_on.status_code == 200
+
+        rows = await _audit_rows(admin_engine, ws)
+        assert sorted((r.action, r.outcome) for r in rows) == [
+            ("policy.create", "success"),
+            ("policy.disable", "denied"),
+            ("policy.disable", "success"),
+            ("policy.enable", "success"),
+        ]
+        (denied_row,) = [r for r in rows if r.outcome == "denied"]
+        assert denied_row.actor_role == "editor"
+        assert _meta(denied_row)["old_enabled"] is True
+        assert _meta(denied_row)["new_enabled"] is False
+        (enable_row,) = [r for r in rows if r.action == "policy.enable"]
+        assert _meta(enable_row)["new_enabled"] is True
+    finally:
+        await owner.aclose()
+        await editor.aclose()
+
+
+async def test_a_switched_off_mandatory_rule_releases_policy_compliance(
+    ws_app: FastAPI, admin_engine: AsyncEngine
+) -> None:
+    """The whole point of the switch reaching the enforcement path: while the
+    only mandatory policy is off, `policy_compliance` is neither pinned on by
+    the gateway nor undisableable through the API."""
+    owner, ws = await _register_owner(ws_app)
+    try:
+        created = await _create_policy(owner, name="Hard rule", enforcement="mandatory")
+        policy_id = created.json()["id"]
+        gateway = PgGuardrailGateway(admin_engine)
+
+        blocked = await owner.put(
+            "/api/guardrails/policy_compliance", json={"enabled": False}, headers=CSRF
+        )
+        assert blocked.status_code == 409
+        assert await gateway.policy_docs(ws) != []
+
+        off = await owner.patch(f"/api/policies/{policy_id}", json={"enabled": False}, headers=CSRF)
+        assert off.status_code == 200
+
+        # Not sent to the detector, and no longer forcing the check on.
+        assert await gateway.policy_docs(ws) == []
+        allowed = await owner.put(
+            "/api/guardrails/policy_compliance", json={"enabled": False}, headers=CSRF
+        )
+        assert allowed.status_code == 200
+        rules = {r.detector: r for r in await gateway.rules(ws)}
+        assert rules["policy_compliance"].enabled is False
+    finally:
+        await owner.aclose()
+
+
 # -- guardrails write guard + gateway carve-out --------------------------------
 
 

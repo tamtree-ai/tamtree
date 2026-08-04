@@ -820,6 +820,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../extend/filling-a-knowledge-base/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Filling a knowledge base
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../extend/custom-tools/" class="md-nav__link">
         
   
@@ -942,10 +970,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_12" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_13" >
         
           
-          <label class="md-nav__link" for="__nav_3_12" id="__nav_3_12_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_3_13" id="__nav_3_13_label" tabindex="0">
             
   
   
@@ -963,8 +991,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_12_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_3_12">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_13_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_13">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -2789,11 +2817,21 @@ every week:</p>
 <div class="highlight"><pre><span></span><code>ls<span class="w"> </span>packages/server/tamtree_server/migrations/versions/*.py<span class="w"> </span><span class="p">|</span><span class="w"> </span>wc<span class="w"> </span>-l
 uv<span class="w"> </span>run<span class="w"> </span>--directory<span class="w"> </span>packages/server<span class="w"> </span>alembic<span class="w"> </span>-c<span class="w"> </span>tamtree_server/migrations/alembic.ini<span class="w"> </span>heads
 </code></pre></div>
-<p>At the time this page was written the chain ran to <code>0072</code> (72 revisions); the
-<code>main</code> branch has since renumbered past that point, which is the kind of
-drift this page deliberately doesn't try to freeze — architecture.md §10.1
-cites the revision that introduced a given table's <em>behavior</em>, which is a
-more durable claim than a running total.</p>
+<p>At the time this page was written the chain ran to <code>0084</code> (84 revisions) —
+that number will already be wrong by the time you read it, which is the kind
+of drift this page deliberately doesn't try to freeze. Architecture.md §10.1
+cites the revision that introduced a given table's <em>behavior</em> instead, which
+is a more durable claim than a running total.</p>
+<p><strong>Revision ids are Unix timestamps, not sequential numbers</strong> (<code>make
+migration m="short_slug"</code> mints <code>date +%s</code>), specifically so two branches
+adding "the next" migration never collide — a timestamp can't, where two
+<code>0085</code>s can. The history stays linear by policy, not by luck: three separate
+mechanisms enforce it, detailed in
+<a href="../gates-and-boundaries/#migration-hygiene-101">Gates and boundaries</a>.
+Landed migrations are <strong>append-only</strong> — re-point your own branch's
+<code>down_revision</code>, never one already on <code>main</code>; re-parenting a landed
+migration to "tidy" the chain silently skips it on every database already
+past that point, which is a worse bug than the fork it was meant to fix.</p>
 <p><strong>Partitioning is decided at table-creation time, not retrofitted.</strong>
 <code>run_steps</code>, <code>guardrail_events</code>, <code>usage_ledger</code>, <code>online_eval_samples</code> are
 declared <code>PARTITION BY RANGE (created_at)</code>, monthly, in the migration that

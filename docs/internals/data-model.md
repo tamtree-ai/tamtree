@@ -81,11 +81,22 @@ ls packages/server/tamtree_server/migrations/versions/*.py | wc -l
 uv run --directory packages/server alembic -c tamtree_server/migrations/alembic.ini heads
 ```
 
-At the time this page was written the chain ran to `0072` (72 revisions); the
-`main` branch has since renumbered past that point, which is the kind of
-drift this page deliberately doesn't try to freeze — architecture.md §10.1
-cites the revision that introduced a given table's *behavior*, which is a
-more durable claim than a running total.
+At the time this page was written the chain ran to `0084` (84 revisions) —
+that number will already be wrong by the time you read it, which is the kind
+of drift this page deliberately doesn't try to freeze. Architecture.md §10.1
+cites the revision that introduced a given table's *behavior* instead, which
+is a more durable claim than a running total.
+
+**Revision ids are Unix timestamps, not sequential numbers** (`make
+migration m="short_slug"` mints `date +%s`), specifically so two branches
+adding "the next" migration never collide — a timestamp can't, where two
+`0085`s can. The history stays linear by policy, not by luck: three separate
+mechanisms enforce it, detailed in
+[Gates and boundaries](gates-and-boundaries.md#migration-hygiene-101).
+Landed migrations are **append-only** — re-point your own branch's
+`down_revision`, never one already on `main`; re-parenting a landed
+migration to "tidy" the chain silently skips it on every database already
+past that point, which is a worse bug than the fork it was meant to fix.
 
 **Partitioning is decided at table-creation time, not retrofitted.**
 `run_steps`, `guardrail_events`, `usage_ledger`, `online_eval_samples` are

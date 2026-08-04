@@ -1,0 +1,21 @@
+apiVersion: tamtree.dev/v1
+kind: Template
+metadata:
+  name: crawl-to-knowledge
+  version: 1.0.0
+  description: >-
+    Fetch a page, strip it down to the text you want with a Code step, split it,
+    and index it into a knowledge base. The workflow route into knowledge — use
+    it when a page needs cleaning up that built-in ingestion cannot express.
+    Needs a dedicated instance on hosted, because it contains a Code step.
+spec:
+  requires:
+    plugins:
+      - name: tamtree-nodes
+        contracts:
+          plugin: "^0.1"
+  resources:
+    # The knowledge base first: the flow's index step names it, and the
+    # installer resolves that name to whatever id the base is created under.
+    - knowledge/crawled-pages.yaml
+    - flows/crawl-to-knowledge.yaml

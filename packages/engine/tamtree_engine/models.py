@@ -9,6 +9,7 @@ from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+from tamtree_sdk.errors import RunError
 from tamtree_sdk.items import BinaryRef
 
 __all__ = [
@@ -28,6 +29,7 @@ __all__ = [
     "CrewSegmentInput",
     "CrewSpec",
     "EmitOutputInput",
+    "ErrorReport",
     "ErrorRunInput",
     "EvalCaseOutcome",
     "EvalCaseRunInput",
@@ -390,7 +392,14 @@ class RunOutput(BaseModel):
     run_id: str
     status: RunStatus
     failed_node_id: str | None = None
+    # The sentence a person reads. Node-level consumers (the on_error matrix's
+    # error item, a loop pass's `failed` port, the agent's observation of a
+    # `run_pipeline` call) all want prose, so this stays a plain string.
     error: str | None = None
+    # T2.2: the same failure, classified — carried alongside so a parent can
+    # finalize its own run row with the child's code and ref instead of
+    # re-deriving a weaker classification from the sentence.
+    run_error: "RunError | None" = None
     # P4.10b: a nested crew's final answer — the parent pipeline persists it
     # as the crew node's "main" output so downstream nodes can read it.
     answer: str | None = None
@@ -619,6 +628,31 @@ class ErrorRunInput(BaseModel):
     message: str = ""
 
 
+class ErrorReport(BaseModel):
+    """D-E7: the operator's view of one boundary capture — everything the
+    tenant-facing `RunError` deliberately does not carry.
+
+    Written once per *attempt* (not just the final one), so a transient that
+    flapped and eventually succeeded stays visible in triage. `ref` is both the
+    primary key and the support handle: what a customer pastes into a ticket
+    and what `tamtree errors show` resolves. Tracebacks can contain tenant data
+    (the motivating incident's traceback included the SQL parameters), so these
+    rows are operator-only and swept on a retention window (§10.4).
+    """
+
+    ref: str  # "ERR-…" — PK, and the handle on the tenant's banner
+    code: str
+    category: str
+    workspace_id: str | None = None
+    run_id: str | None = None
+    activity: str | None = None
+    attempt: int = 1
+    exception_class: str
+    message: str  # the *raw* exception text — never shown to a tenant
+    traceback: str
+    context: dict[str, Any] = Field(default_factory=dict)
+
+
 class PreparePipelineCallInput(BaseModel):
     """P4.10c: resolve + stage one `run_pipeline` tool call. `ordinal` is the
     crew workflow's turn count at the call — deterministic and strictly
@@ -674,10 +708,27 @@ class EmitOutputInput(BaseModel):
 
 
 class FinalizeRunInput(BaseModel):
+    """Terminal bookkeeping payload (§6.2).
+
+    `error` is the classified `RunError`, not a bare sentence: it is what
+    lands in `runs.error` and rides the `run_failed` event, so the workspace
+    can say *whose* fault a failure was and an operator can resolve its ref.
+    `cancel_reason` stays a plain string — a cancel is not a classified fault
+    (`"budget_exceeded"` is the only value today).
+    """
+
     run: RunInput
     status: RunStatus
     failed_node_id: str | None = None
-    error: str | None = None
+    error: RunError | None = None
+    cancel_reason: str | None = None
+
+    @property
+    def message(self) -> str | None:
+        """The sentence to show, whichever kind of ending this is."""
+        if self.error is not None:
+            return self.error.message
+        return self.cancel_reason
 
 
 class FinalizeConversationInput(BaseModel):
@@ -865,13 +916,58 @@ class IngestPlan(BaseModel):
     embed_profile: str
     chunk_target_tokens: int
     chunk_overlap_pct: int
+    #: P3.1 (D-K3): `auto | heading | fixed | whole`. Defaulted rather than
+    #: required so a plan already in flight through Temporal when this shipped
+    #: still deserializes — and `auto` is the column's own default, so the
+    #: fallback here and the schema say the same thing.
+    chunk_strategy: str = "auto"
+    #: P3.3: document-level metadata copied onto every chunk this document
+    #: produces, so a filter can select by document without a join.
+    title: str = ""
+    tags: list[str] = Field(default_factory=list)
+    #: The document row's own uri — a URL for a fetch, a filename for an
+    #: upload. Distinct from `SourceDocument.uri`, which for an upload with
+    #: no filename is the object-store key and is no use as a display name.
+    uri: str = ""
+    #: P3.4 drift guard: what the KB's existing vectors were produced with.
+    #: `""`/0 mean "nothing recorded yet" — an empty KB, or one last ingested
+    #: before provenance was tracked — and the guard stays quiet for those.
+    embed_model: str = ""
+    embed_dim: int = 0
+    #: P6.1 (D-K7) change detection: what the *last* successful ingest of this
+    #: document fetched and under what settings. `""` on both means "nothing
+    #: recorded" — a document last ingested before P6.1 — and the skip is
+    #: simply never taken for it, so it re-ingests once and records them.
+    content_hash: str = ""
+    config_fingerprint: str = ""
+    #: How many chunks that last ingest produced. Carried so a skipped ingest
+    #: can report the count it is leaving in place rather than reporting 0,
+    #: which `complete_ingest` would write over the document's real total.
+    chunk_count: int = 0
     source_kind: str
     source_config: dict[str, Any] = Field(default_factory=dict)
+    #: P7.3 (D-K14/D-K16): the KB's `prep` block — redact / summarize / code.
+    #: The per-source override lives in `source_config["prep"]` and is merged
+    #: over this one at ingest. Defaulted, so a plan already in flight through
+    #: Temporal when this shipped still deserializes and prepares nothing.
+    prep: dict[str, Any] = Field(default_factory=dict)
+    #: P10.1 (D-K13): whether this KB builds a knowledge graph, and with which
+    #: chat profile (empty = the workspace default). Defaulted off for the same
+    #: reason `prep` is defaulted empty — a plan already in flight through
+    #: Temporal still deserializes — and because extraction costs a model call
+    #: per handful of chunks, so it may only ever happen on request.
+    graph_enabled: bool = False
+    graph_profile: str = ""
 
 
 class IngestResult(BaseModel):
     chunk_count: int
     embed_dim: int
+    #: P6.1: this ingest matched the stored content hash *and* config
+    #: fingerprint, so parse/chunk/embed/upsert were skipped and the existing
+    #: chunks stand. The document still completes as `ready` — surfaced so the
+    #: sweep can say how much of its work was a no-op.
+    skipped: bool = False
 
 
 class KbIngestComplete(BaseModel):
@@ -884,6 +980,52 @@ class KbIngestFail(BaseModel):
     workspace_id: str
     document_id: str
     error: str
+
+
+# -- P6.1 (D-K7) scheduled re-sync sweep (tamtree-system) ----------------------
+
+
+class KbSyncDueKb(BaseModel):
+    """One knowledge base the sweep found due, and the documents under it worth
+    re-fetching.
+
+    Documents are named individually rather than re-derived in the stamping
+    activity because the two run at different moments: the scan decides what
+    was due *then*, and a document created between scan and stamp belongs to
+    the next tick, not this one."""
+
+    workspace_id: str
+    kb_id: str
+    document_ids: list[str] = Field(default_factory=list)
+
+
+class KbSyncScan(BaseModel):
+    """What one scan found. Empty on a steady-state box where every KB is
+    `manual` — the expected result on most installations."""
+
+    kbs: list[KbSyncDueKb] = Field(default_factory=list)
+
+
+class KbSyncSweepInput(BaseModel):
+    """`KbSyncSweepWorkflow` argument (tamtree-system, P6.1).
+
+    `max_kbs` bounds a tick at the *knowledge base* rather than the document,
+    so a capped tick never stamps a KB whose documents it only half-enqueued.
+    The overflow is not lost: `last_synced_at` is untouched for a KB this tick
+    did not reach, so it stays due and sorts ahead of the others on the next
+    one (most-overdue-first)."""
+
+    max_kbs: int = Field(default=50, gt=0)
+
+
+class KbSyncSweepResult(BaseModel):
+    """How much this tick actually enqueued. `documents` counts ingests
+    *started*, not ingests that did work — most of them hit P6.1's hash skip
+    and finish without embedding anything, which is the point of the design
+    rather than a shortfall."""
+
+    knowledge_bases: int = 0
+    documents: int = 0
 
 
 # -- §20.3 workflow composer (tamtree-system) ----------------------------------
@@ -1165,9 +1307,13 @@ class TraceRetentionInput(BaseModel):
 
 
 class TraceRetentionResult(BaseModel):
-    """How many expired trace rows the sweep deleted."""
+    """How many expired rows the daily retention sweep deleted."""
 
     deleted: int = 0
+    # D-E7: the same tick expires `error_reports`, whose window is a
+    # deployment setting rather than a per-workspace one (they are operator
+    # data, not tenant data — see migration 0083).
+    error_reports_deleted: int = 0
 
 
 # -- OB2-T6 §10.4 partition maintenance (tamtree-system) -------------------------

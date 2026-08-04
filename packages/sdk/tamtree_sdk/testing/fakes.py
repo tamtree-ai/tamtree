@@ -13,7 +13,9 @@ from tamtree_sdk.assets import AssetInfo, AssetSource, detect_kind
 from tamtree_sdk.events import RunEvent
 from tamtree_sdk.extensions import SourceDocument
 from tamtree_sdk.http_client import SafeHttpClient
+from tamtree_sdk.indexing import IndexedItem, IndexItem, IndexResult
 from tamtree_sdk.items import BinaryRef, Item
+from tamtree_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk
 from tamtree_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
 
 
@@ -153,6 +155,232 @@ class FakeBinaryStore(FakeBinaryPutter):
             raise FileNotFoundError(ref.storage_key) from None
 
 
+class FakeRetriever:
+    """In-memory `Retriever` (§17.5, P2.1) for exercising the knowledge nodes.
+
+    Seeded per (workspace, kb) with plain chunk texts, and "retrieves" by naive
+    term overlap. That is deliberately not a search: the point is to exercise the
+    *node* — parameter passthrough, output shaping, error surface — while ranking
+    quality is proved against real stores in the conformance and
+    retrieval-quality suites, where it belongs.
+
+    Two behaviours the node genuinely depends on are faithful: an unknown
+    (workspace, kb) raises `LookupError`, mirroring the service's not-found for a
+    foreign `kb_id`, and every call is recorded on `.calls` so a test can assert
+    what the node *asked for* rather than only what it got back.
+    """
+
+    def __init__(self, *, corpus: dict[tuple[str, str], list[str]] | None = None) -> None:
+        self._corpus = dict(corpus or {})
+        self.calls: list[dict[str, Any]] = []
+
+    def seed(self, workspace_id: str, kb_id: str, texts: Sequence[str]) -> None:
+        self._corpus[(workspace_id, kb_id)] = list(texts)
+
+    async def search(
+        self,
+        workspace_id: str,
+        kb_id: str,
+        query: str,
+        *,
+        k: int | None = None,
+        mode: str | None = None,
+        alpha: float | None = None,
+        filters: dict[str, Any] | None = None,
+        threshold: float | None = None,
+        neighbor_radius: int | None = None,
+        rerank: bool | None = None,
+        graph_expand: bool | None = None,
+        explain: bool = False,
+    ) -> RetrievalPayload:
+        self.calls.append(
+            {
+                "workspace_id": workspace_id,
+                "kb_id": kb_id,
+                "query": query,
+                "k": k,
+                "mode": mode,
+                "alpha": alpha,
+                "filters": filters,
+                "threshold": threshold,
+                "neighbor_radius": neighbor_radius,
+                # Recorded, not honoured: this fake ranks by term overlap, and a
+                # second pass over its own ordering would be theatre. A test
+                # asserting the node *asked* for one reads `.calls`; one
+                # asserting a reranker's behaviour belongs in `packages/ai`.
+                "rerank": rerank,
+                # Recorded, not honoured, for the reason `rerank` is: this fake
+                # has no graph, and a made-up one would let a node test pass
+                # against an expansion the real service would never produce.
+                "graph_expand": graph_expand,
+                "explain": explain,
+            }
+        )
+        if (workspace_id, kb_id) not in self._corpus:
+            raise LookupError(f"knowledge base {kb_id!r} not found")
+
+        terms = {term for term in query.lower().split() if term}
+        scored: list[tuple[float, int, str]] = []
+        for ordinal, text in enumerate(self._corpus[(workspace_id, kb_id)]):
+            overlap = len(terms & set(text.lower().split()))
+            if overlap:
+                scored.append((overlap / max(len(terms), 1), ordinal, text))
+        # Best overlap first, ties on seeded order so results are stable.
+        scored.sort(key=lambda row: (-row[0], row[1]))
+        if threshold is not None:
+            scored = [row for row in scored if row[0] >= threshold]
+        limit = k if k is not None else 5
+        chunks: list[RetrievedChunk] = [
+            RetrievedChunk(
+                id=f"{kb_id}-c{ordinal}",
+                document_id=f"{kb_id}-doc",
+                document_title="seeded.txt",
+                ord=ordinal,
+                text=text,
+                score=score,
+                metadata={},
+                dense_rank=(index + 1) if explain else None,
+                keyword_rank=(index + 1) if explain else None,
+            )
+            for index, (score, ordinal, text) in enumerate(scored[:limit])
+        ]
+        # P3.2: neighbours by seeded position, deduped against the hits and
+        # each other, each appended after the hit that pulled it in — the
+        # same contract the real service implements, so a node test can
+        # exercise `is_context` without a database.
+        radius = 0 if neighbor_radius is None else max(0, min(int(neighbor_radius), 2))
+        if radius:
+            corpus = self._corpus[(workspace_id, kb_id)]
+            seen = {chunk.ord for chunk in chunks}
+            expanded: list[RetrievedChunk] = []
+            for hit in chunks:
+                expanded.append(hit)
+                for ordinal in range(hit.ord - radius, hit.ord + radius + 1):
+                    if ordinal in seen or not 0 <= ordinal < len(corpus):
+                        continue
+                    seen.add(ordinal)
+                    expanded.append(
+                        RetrievedChunk(
+                            id=f"{kb_id}-c{ordinal}",
+                            document_id=f"{kb_id}-doc",
+                            document_title="seeded.txt",
+                            ord=ordinal,
+                            text=corpus[ordinal],
+                            score=0.0,
+                            metadata={},
+                            is_context=True,
+                        )
+                    )
+            chunks = expanded
+        return RetrievalPayload(
+            chunks=chunks,
+            chunk_ids=[chunk.id for chunk in chunks],
+            used=RetrievalUsed(
+                mode=mode or "hybrid",
+                k=limit,
+                alpha=alpha,
+                distance_metric="cosine",
+                embed_profile="fake",
+                vector_store="fake",
+                neighbor_radius=radius,
+            ),
+        )
+
+
+class FakeIndexer:
+    """In-memory `Indexer` (§17.5, P9.1) for exercising the knowledge write nodes.
+
+    Keeps one bucket of chunk texts per (workspace, kb, doc_key) and *replaces*
+    it on every upsert, which is the one behaviour the node genuinely depends
+    on: `doc_key` idempotency is what makes a re-run of an unchanged pipeline
+    leave the knowledge base as it was, and a fake that appended would let a
+    node ship the bug it exists to prevent.
+
+    Deliberately faithful in three more places and nowhere else. An unknown
+    (workspace, kb) raises `LookupError`, mirroring the service's not-found for
+    a foreign `kb_id`. Items carrying `is_chunk` are stored as they stand while
+    plain text is "chunked" by paragraph — enough to tell the two paths apart
+    without importing the real chunker. And every call is recorded on `.calls`,
+    so a test can assert what the node *asked for*. Everything else — embedding,
+    the drift guard, prep, the ledger — belongs to the service and is tested
+    against a real database, not mimicked here.
+    """
+
+    def __init__(self, *, knowledge_bases: Sequence[tuple[str, str]] | None = None) -> None:
+        #: (workspace, kb) pairs this indexer will accept. Explicit rather than
+        #: create-on-write, so a test that mistypes a kb_id sees the same
+        #: `LookupError` a deleted knowledge base produces.
+        self.knowledge_bases = {tuple(pair) for pair in (knowledge_bases or [])}
+        #: (workspace, kb, doc_key) -> the chunk texts currently stored.
+        self.documents: dict[tuple[str, str, str], list[str]] = {}
+        self.calls: list[dict[str, Any]] = []
+
+    def seed(self, workspace_id: str, kb_id: str) -> None:
+        self.knowledge_bases.add((workspace_id, kb_id))
+
+    def chunks(self, workspace_id: str, kb_id: str, doc_key: str) -> list[str]:
+        return list(self.documents.get((workspace_id, kb_id, doc_key), []))
+
+    async def upsert(
+        self,
+        workspace_id: str,
+        kb_id: str,
+        items: list[IndexItem],
+        *,
+        run_id: str = "",
+        workflow_id: str = "",
+        node_id: str = "",
+    ) -> IndexResult:
+        self.calls.append(
+            {
+                "workspace_id": workspace_id,
+                "kb_id": kb_id,
+                "items": list(items),
+                "run_id": run_id,
+                "workflow_id": workflow_id,
+                "node_id": node_id,
+            }
+        )
+        if (workspace_id, kb_id) not in self.knowledge_bases:
+            raise LookupError(f"knowledge base {kb_id!r} not found")
+
+        # Grouped by key in first-appearance order, exactly as the service does:
+        # two items sharing a key are one document, so the second must extend
+        # the first rather than replace what it just wrote.
+        grouped: dict[str, list[IndexItem]] = {}
+        keys: list[str] = []
+        for item in items:
+            key = item.doc_key or hashlib.sha256(item.text.encode()).hexdigest()[:32]
+            if key not in grouped:
+                grouped[key] = []
+                keys.append(key)
+            grouped[key].append(item)
+
+        stored: dict[str, int] = {}
+        for key in keys:
+            texts: list[str] = []
+            for item in grouped[key]:
+                if item.is_chunk:
+                    texts.append(item.text)
+                else:
+                    texts.extend(part for part in item.text.split("\n\n") if part.strip())
+            self.documents[(workspace_id, kb_id, key)] = texts
+            stored[key] = len(texts)
+
+        results = [
+            IndexedItem(
+                doc_key=key,
+                document_id=f"{kb_id}-{key}",
+                chunk_count=stored[key],
+            )
+            for key in (
+                item.doc_key or hashlib.sha256(item.text.encode()).hexdigest()[:32]
+                for item in items
+            )
+        ]
+        return IndexResult(documents=len(keys), chunks=sum(stored.values()), items=results)
+
+
 class FakeExecutionContext:
     """In-memory `ExecutionContext` (§17.3) for exercising nodes in tests."""
 
@@ -172,6 +400,8 @@ class FakeExecutionContext:
         tool_runtime: ToolRuntime | None = None,
         egress_block_private: bool = False,
         egress_allowlist: list[str] | None = None,
+        retriever: "FakeRetriever | None" = None,
+        indexer: "FakeIndexer | None" = None,
         variables: dict[str, Any] | None = None,
         chunks: dict[str, list[dict[str, Any]]] | None = None,
         detectors: dict[str, dict[str, Any]] | None = None,
@@ -207,9 +437,26 @@ class FakeExecutionContext:
         self._http: httpx.AsyncClient | None = None
         self._egress_block_private = egress_block_private
         self._egress_allowlist = list(egress_allowlist or [])
+        # P2.1: left None unless a test opts in, so `knowledge()` raises exactly
+        # the way an unconfigured worker does rather than quietly returning
+        # nothing — a node test that forgot to seed a corpus should say so.
+        self._retriever = retriever
+        # P9.1: the same posture on the write side, for the same reason — an
+        # upsert that silently indexed nothing is the failure worth surfacing.
+        self._indexer = indexer
 
     def input_items(self, port: str = "main") -> list[Item]:
         return list(self._inputs.get(port, []))
+
+    def knowledge(self) -> "FakeRetriever":
+        if self._retriever is None:
+            raise RuntimeError("knowledge is not available in this runtime")
+        return self._retriever
+
+    def indexing(self) -> "FakeIndexer":
+        if self._indexer is None:
+            raise RuntimeError("indexing is not available in this runtime")
+        return self._indexer
 
     def param(self, name: str, item: Item | None = None) -> Any:
         return self._params.get(name)
@@ -388,8 +635,9 @@ class FakeIngestContext:
     """In-memory `IngestContext` v2 (§17.8, D-G8) for exercising knowledge sources.
 
     Every v2 method is observable — `credentials` seeds what `credential()`
-    resolves, and `stages` / `children` record what the source reported and
-    emitted — so a source's use of the context is assertable without a server.
+    resolves, and `stages` / `children` / `warnings` record what the source
+    reported, emitted and skipped — so a source's use of the context is
+    assertable without a server.
     """
 
     def __init__(
@@ -406,6 +654,7 @@ class FakeIngestContext:
         self.credentials = credentials or {}
         self.stages: list[str] = []
         self.children: list[SourceDocument] = []
+        self.warnings: list[str] = []
         # What `emit_child` will accept as a `source_kind`. Empty means "do not
         # check": most source tests care about what was emitted, not about this
         # instance's plugin inventory, and a fake that demanded the inventory be
@@ -427,6 +676,9 @@ class FakeIngestContext:
 
     async def report_stage(self, stage: str) -> None:
         self.stages.append(stage)
+
+    def warn(self, message: str) -> None:
+        self.warnings.append(message)
 
     async def emit_child(self, doc: SourceDocument) -> str:
         """Idempotent on `uri` within the parent, as the server implementation is.

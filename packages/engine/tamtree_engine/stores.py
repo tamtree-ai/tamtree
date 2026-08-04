@@ -12,12 +12,21 @@ import contextlib
 import json
 import re
 import shutil
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from tamtree_sdk import FlowDefinition
+
+# P2.1 (D-K10) / P9.1 (D-K11): the knowledge seams — read through `Retriever`,
+# write through `Indexer` — are declared in the SDK rather than here, because
+# `ExecutionContext.knowledge()` / `.indexing()` have to name them and the SDK
+# may not import any other Tamtree package (import-linter Rule 5) — the same
+# reason `AssetStore` lives there. Re-exported so engine-side code reads as
+# though they sat with the other seams, which is where a reader will look.
+from tamtree_sdk.indexing import IndexedItem, Indexer, IndexItem, IndexResult
+from tamtree_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk, Retriever
 
 from tamtree_engine.lifecycle import RunLifecycleStatus
 
@@ -28,11 +37,13 @@ if TYPE_CHECKING:
 
     from tamtree_engine.models import (
         CodePackageResolveResult,
+        ErrorReport,
         EvalCaseOutcome,
         EvalPlan,
         GuardrailDriftTarget,
         IngestPlan,
         IngestResult,
+        KbSyncDueKb,
         OnlineEvalTarget,
         OnlineJudgeOutcome,
         OnlineRollupResult,
@@ -51,20 +62,30 @@ if TYPE_CHECKING:
 __all__ = [
     "AgentSource",
     "CodePackageGateway",
+    "ErrorReporter",
     "EvalGateway",
     "EventPublisher",
     "FileObjectStore",
     "FlowProvider",
     "GuardrailGateway",
     "InMemoryObjectStore",
+    "IndexItem",
+    "IndexResult",
+    "IndexedItem",
+    "Indexer",
     "Ingestor",
     "KbStore",
+    "KbSyncScanner",
     "ModelResolver",
     "ObjectStore",
     "ObjectStoreTenantError",
     "OutputDeliverer",
     "PartitionMaintainer",
     "PluginGate",
+    "RetrievalPayload",
+    "RetrievalUsed",
+    "RetrievedChunk",
+    "Retriever",
     "RunStore",
     "SegmentRunner",
     "SkillScanGateway",
@@ -208,6 +229,29 @@ class OutputDeliverer(Protocol):
     at-least-once delivery attempts collapse to one send."""
 
     async def deliver(self, run_id: str, idempotency_key: str, payload: Any) -> None: ...
+
+
+@runtime_checkable
+class ErrorReporter(Protocol):
+    """D-E7: where the boundary's full capture goes.
+
+    One row per boundary capture, keyed by the `ERR-` ref the tenant sees.
+    A protocol rather than a direct write so Sentry/OTel can be a second
+    implementation later without touching the boundary — and so the engine
+    keeps its no-DB-imports rule (§20.2). Implementations must be best-effort
+    from the caller's point of view: raising here must never be what turns one
+    failed run into two.
+    """
+
+    async def report(self, report: "ErrorReport") -> None: ...
+
+    async def purge_expired(self, *, now: "datetime", retention_days: int) -> int:
+        """§10.4: drop reports past the retention window, returning how many.
+
+        These rows are debugging aids containing tenant data (the motivating
+        incident's traceback carried the failing SQL's parameters), not an
+        audit log — they expire."""
+        ...
 
 
 @runtime_checkable
@@ -463,31 +507,15 @@ class ModelResolver(Protocol):
         ...
 
 
-@runtime_checkable
-class Retriever(Protocol):
-    """P6.2 retrieval seam for pipeline nodes. Implemented in the server (it
-    owns `knowledge_bases`, the embedder and the `VectorStoreAdapter`
-    resolution) so the engine never imports the AI or vectorstore stacks
-    (§20.2 rule 4). Chunks come back as plain dicts, the way `ModelResolver`
-    returns plain profile dicts — and the *same* dicts the managed
-    `knowledge.search` tool hands an agent, from the same code, so a node and
-    an agent can never see one knowledge base differently.
-
-    `k`/`mode`/`min_score`/`filters` are per-call overrides of the KB's own
-    retriever config (P6.7): None means "use the knowledge base's setting",
-    and `filters` merges over the KB's rather than replacing them."""
-
-    async def search(
-        self,
-        workspace_id: str,
-        kb_id: str,
-        query: str,
-        *,
-        k: int | None = None,
-        mode: str | None = None,
-        min_score: float | None = None,
-        filters: dict[str, Any] | None = None,
-    ) -> list[dict[str, Any]]: ...
+# `Retriever` was declared here through P6.2. It moved to `tamtree_sdk.retrieval`
+# in P2.1 (imported and re-exported at the top of this module) and is not
+# redeclared: `ExecutionContext.knowledge()` has to name it, the SDK may not
+# import the engine, and two protocols over one knowledge base is exactly the
+# divergence D-K10 exists to prevent. The SDK's is a superset — `threshold`
+# spells what this one called `min_score`, and `alpha` / `neighbor_radius` /
+# `rerank` / `explain` are new — and it returns a `RetrievalPayload` rather than
+# bare dicts. `ctx.knowledge_search` still hands nodes plain dicts, by flattening
+# that payload in `activities/pipeline.py`.
 
 
 @runtime_checkable
@@ -845,6 +873,42 @@ class PartitionMaintainer(Protocol):
     async def ensure_partitions(self, *, now: "datetime", months_ahead: int) -> int: ...
 
 
+@runtime_checkable
+class KbSyncScanner(Protocol):
+    """P6.1 (D-K7) scheduled-re-sync seam: which knowledge bases are due for a
+    re-sync, and which of their documents can actually be re-fetched.
+
+    Split from `KbStore` because it is swept work rather than per-document
+    lifecycle, and it answers across *all* workspaces — the sweep runs in
+    `tamtree-system` with no tenant in scope, so this is the one knowledge seam
+    whose methods do not take a `workspace_id`. Every row it returns carries
+    the workspace it belongs to, and everything downstream re-scopes per
+    document.
+
+    **Re-syncability is the implementation's question, not this Protocol's.**
+    A source is re-syncable when it can re-read its origin, which is a property
+    of the registered `KnowledgeSource` — so the implementation resolves it
+    rather than the sweep matching on a list of kinds. That is what lets a
+    `connectors/` source be swept with no change to the engine (BC5).
+    """
+
+    async def scan_due(self, *, now: "datetime", limit: int) -> list["KbSyncDueKb"]:
+        """Knowledge bases whose sync period has elapsed, most overdue first,
+        each with the documents worth re-fetching. Bounded by `limit` KBs so a
+        tick's size is predictable; the remainder stay due for the next one."""
+        ...
+
+    async def mark_synced(self, *, now: "datetime", kbs: "Sequence[KbSyncDueKb]") -> int:
+        """Stamp `last_synced_at`, returning how many rows were stamped.
+
+        Called *after* the ingests are enqueued, deliberately: a sweep that
+        died between the two re-enqueues the same documents next tick, and the
+        content-hash skip makes that nearly free. Stamping first would instead
+        lose a period's worth of freshness silently, which is the failure worth
+        avoiding."""
+        ...
+
+
 class InMemoryFlowProvider:
     """Static flow source for tests, the CLI local runner, and goldens."""
 
@@ -924,7 +988,25 @@ class InMemoryObjectStore:
         self._times[key] = when
 
 
-_KEY_SEGMENT = re.compile(r"^[A-Za-z0-9._-]+$")
+# One object-key segment (the text between two `/`). `:` is in the charset
+# deliberately: step ids are namespaced with it — a loop pass is `{node}:{k}`
+# (D-L5, see `PipelineWorkflow._run_loop`) and a crew delegation is
+# `delegate:{turn}:{member}` — and those ids are what `step_output_key` /
+# `nested_trigger_input_key` interpolate. Leaving `:` out silently made *every*
+# Loop node unrunnable against a real backend (`FileObjectStore`/`S3ObjectStore`
+# and the `WorkspaceObjectStore` fence all enforce this); only
+# `InMemoryObjectStore`, which validates nothing, let the loop tests pass.
+# `:` is a legal S3 key character and a legal POSIX filename character, and the
+# only deploy/CI target is Linux (plus macOS for dev) — no Windows path exists.
+# The traversal fence is unaffected: it rests on `/` splitting plus the
+# `set(part) == {"."}` dot-segment check, neither of which `:` touches.
+_KEY_SEGMENT = re.compile(r"^[A-Za-z0-9._:-]+$")
+
+# The tenant root (`ws/{workspace_id}/…`) stays on the pre-`:` charset: nothing
+# namespaces a workspace id with a colon, and keeping the fence's own root
+# segment as strict as it has always been scopes the widening above to the
+# step-id segments that actually needed it.
+_WORKSPACE_ID = re.compile(r"^[A-Za-z0-9._-]+$")
 
 # Download streaming chunk (R4): read/emit large objects a megabyte at a time
 # rather than buffering the whole object in memory.
@@ -993,7 +1075,7 @@ class WorkspaceObjectStore:
     still swap by config with no key rewrites."""
 
     def __init__(self, inner: ObjectStore, workspace_id: str) -> None:
-        if not _KEY_SEGMENT.match(workspace_id) or set(workspace_id) == {"."}:
+        if not _WORKSPACE_ID.match(workspace_id) or set(workspace_id) == {"."}:
             raise ObjectStoreTenantError(f"invalid workspace id {workspace_id!r}")
         self._inner = inner
         self._workspace_id = workspace_id

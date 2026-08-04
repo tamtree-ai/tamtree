@@ -24,6 +24,7 @@ import { CONTROL_CLASS, toText } from '../../editor/controls';
 import type { ParamField } from '../../editor/types';
 import { listCredentials, oauthAuthorizeUrl } from '../../lib/credentials';
 import { loadParamOptions } from '../../lib/extensions';
+import { listKnowledgeBases } from '../../lib/knowledge';
 import { cn } from '../../lib/utils';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 
@@ -71,7 +72,22 @@ export function parseJsonParam(raw: string): unknown {
  */
 export type LoadOptionsFn = () => Promise<{ value: string; label: string }[]>;
 
-export const LOAD_OPTIONS_METHODS: Record<string, LoadOptionsFn> = {};
+export const LOAD_OPTIONS_METHODS: Record<string, LoadOptionsFn> = {
+  // P2.2 (D-K10): the RAG node's `kb_id` picker. A first-party lookup against
+  // Tamtree's own API, so it belongs here rather than in H5's declarative
+  // `load_options` spec, which exists to call a *vendor's* API.
+  listKnowledgeBases: async () =>
+    (await listKnowledgeBases()).items.map((kb) => ({ value: kb.id, label: kb.name })),
+  // P9.3: the P6.2 `tamtree.retrieve` node asks for `knowledge_bases`, a name
+  // nothing ever registered — so its picker sat on "Loading choices…"
+  // permanently, in the very palette group this task assembles. Registered as
+  // an alias rather than renamed in the manifest, because the manifest is a
+  // shipped node's published contract and stored flows refer to it. This does
+  // not disturb G9's reverted behaviour: an *unregistered* method still shows
+  // the loading placeholder, which is the case that revert was about.
+  knowledge_bases: async () =>
+    (await listKnowledgeBases()).items.map((kb) => ({ value: kb.id, label: kb.name })),
+};
 
 export function loadOptionsMethod(name: string | null | undefined): LoadOptionsFn | undefined {
   return name ? LOAD_OPTIONS_METHODS[name] : undefined;
@@ -168,7 +184,15 @@ export function SelectControl({
   // when no loader is registered for it yet. That is the state the panel has
   // shown since P2.6 and the one an author wiring a new method sees first;
   // "No choices available" would tell them their loader ran and found nothing.
-  const failed = Boolean(spec) && fromSpec.isError;
+  //
+  // The registry path gained a failure state in P2.2, and it does not disturb
+  // the placeholder above: an unregistered method leaves the query `enabled:
+  // false`, so it can never be `isError` and still reads "Loading choices…".
+  // Only a loader that ran and threw lands here — a distinction worth drawing,
+  // because "no knowledge bases yet" and "the request failed" call for
+  // completely different reactions from the author.
+  const registryFailed = Boolean(dynamicLoader) && loaded.isError;
+  const failed = (Boolean(spec) && fromSpec.isError) || registryFailed;
   const placeholder = failed
     ? 'Could not load choices'
     : spec
@@ -205,10 +229,27 @@ export function SelectControl({
   return (
     <div className="flex flex-col gap-1">
       {select}
-      {failed && (
-        <p role="alert" className="text-[11px] text-critical-ink">
-          {fromSpec.error instanceof Error ? fromSpec.error.message : 'Could not load choices.'}
+      {registryFailed ? (
+        // Retryable, unlike the spec path: this is one call to Tamtree's own
+        // API, so the fix is nearly always "try again" rather than "correct the
+        // manifest" — and an author who has just created a knowledge base in
+        // another tab should not have to reselect the step to see it.
+        <p role="alert" className="flex items-center gap-1.5 text-[11px] text-critical-ink">
+          Couldn&rsquo;t load {field.label.toLowerCase()} choices.
+          <button
+            type="button"
+            onClick={() => void loaded.refetch()}
+            className="font-semibold text-brand hover:underline"
+          >
+            Retry
+          </button>
         </p>
+      ) : (
+        failed && (
+          <p role="alert" className="text-[11px] text-critical-ink">
+            {fromSpec.error instanceof Error ? fromSpec.error.message : 'Could not load choices.'}
+          </p>
+        )
       )}
       {skipped > 0 && (
         <p className="text-[11px] text-ink-2">

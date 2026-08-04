@@ -21,13 +21,16 @@ from temporalio.common import RetryPolicy, WorkflowIDReusePolicy
 from temporalio.exceptions import (
     ActivityError,
     ApplicationError,
+    CancelledError,
     ChildWorkflowError,
     WorkflowAlreadyStartedError,
 )
 
 with workflow.unsafe.imports_passed_through():
+    from tamtree_sdk.errors import ErrorCategory, RunError
     from tamtree_sdk.items import BinaryRef
 
+    from tamtree_engine.activities.boundary import run_error_of
     from tamtree_engine.activities.codepackages import CodePackageActivities
     from tamtree_engine.activities.composer import ComposerActivities
     from tamtree_engine.activities.crew import CrewActivities
@@ -70,6 +73,9 @@ with workflow.unsafe.imports_passed_through():
         KbIngestComplete,
         KbIngestFail,
         KbIngestInput,
+        KbSyncScan,
+        KbSyncSweepInput,
+        KbSyncSweepResult,
         LoopFailure,
         NodeStepInput,
         OnlineEvalTickInput,
@@ -111,6 +117,12 @@ with workflow.unsafe.imports_passed_through():
         WorkflowPlan,
     )
 
+    # P6.1: the sweep names the ingest queue directly. Every other child start
+    # here is a *run*, whose queue is chosen per flow by an activity (§6.11);
+    # an ingest has no flow and has always been TQ_HEAVY, so there is nothing
+    # to decide and nothing to carry through history.
+    from tamtree_engine.runtime import TQ_HEAVY
+
 __all__ = [
     "BinaryGcWorkflow",
     "CodePackageResolveWorkflow",
@@ -118,6 +130,7 @@ __all__ = [
     "EvalRunWorkflow",
     "GuardrailDriftWorkflow",
     "KbIngestWorkflow",
+    "KbSyncSweepWorkflow",
     "OnlineEvalWorkflow",
     "PartitionMaintenanceWorkflow",
     "PipelineWorkflow",
@@ -137,8 +150,56 @@ _INGEST_HEARTBEAT = timedelta(seconds=90)
 
 _CONTINUE_AS_NEW_TURNS = 40  # §6.4: Continue-As-New threshold (fixed)
 
+# T2.4 — what `maximum_attempts` now means.
+#
+# Since T1.3, a non-retryable `ApplicationError` short-circuits Temporal's
+# retries whatever the policy says, and every deterministic classification is
+# non-retryable. So an attempt budget is no longer "how many times to repeat
+# any failure" — it is "how many times to repeat a `transient.*` one", which
+# is what these numbers were always trying to express.
+#
+# Worth recording because the plan for this task assumed the opposite: these
+# policies were said to specify "only `maximum_attempts`" and therefore to hot-
+# retry. They do not. `RetryPolicy(maximum_attempts=N)` already carries
+# temporalio's defaults of a 1 s initial interval and a 2.0 backoff
+# coefficient, so the backoff the plan wanted to add has been there all along.
+# The one thing genuinely missing was a ceiling: with no `maximum_interval`,
+# raising an attempt budget later would stretch the wait without bound.
+_RETRY_CEILING = timedelta(seconds=30)
+
+#: DB/network-dominated work: retry a `transient.*` a handful of times with
+#: backoff. The default for anything that mostly talks to Postgres.
+_TRANSIENT_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=1),
+    backoff_coefficient=2.0,
+    maximum_interval=_RETRY_CEILING,
+    maximum_attempts=5,
+)
+
+#: One crew segment. Safe to retry because the harness resumes from its last
+#: `TenantCheckpointer` checkpoint (§6.4.1) rather than replaying the turn —
+#: and after T1.3 only a `transient.*` gets here at all, which is what makes
+#: three attempts a reasonable budget instead of three identical failures.
+_SEGMENT_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=1),
+    backoff_coefficient=2.0,
+    maximum_interval=_RETRY_CEILING,
+    maximum_attempts=3,
+)
+
+#: A polling trigger's fetch reaches a tenant's own endpoint, so it backs off
+#: further before giving up and recording a fail-soft health error (I8).
+_POLL_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=2),
+    backoff_coefficient=2.0,
+    maximum_interval=_RETRY_CEILING,
+    maximum_attempts=3,
+)
+
 _HOUSEKEEPING_TIMEOUT = timedelta(seconds=30)
-_HOUSEKEEPING_RETRY = RetryPolicy(maximum_attempts=5)
+# Housekeeping is exactly that shape — a short transaction against the run
+# tables — so it takes the transient policy unchanged.
+_HOUSEKEEPING_RETRY = _TRANSIENT_RETRY
 # T9.2 GC sweeps the whole `ws/` listing (bounded by `max_deletes` deletes, but
 # the listing itself can be large), so it gets a roomier start-to-close than the
 # per-workspace housekeeping calls.
@@ -267,6 +328,69 @@ def _error_message(error: ActivityError) -> str:
     return str(cause.message) if isinstance(cause, ApplicationError) else str(cause or error)
 
 
+def _run_error(error: BaseException) -> RunError:
+    """The classified `RunError` behind a failure, rehydrated.
+
+    The activity boundary put it in the `ApplicationError`'s details, so this
+    walks the Temporal cause chain looking for it. A cause that predates the
+    boundary — an in-flight run across a deploy, or a failure raised by
+    workflow code itself — has none, and falls back to a sanitized
+    `platform.unexpected`: the safe default, and never the raw text.
+    """
+    seen: set[int] = set()
+    cause: BaseException | None = error
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
+        found = run_error_of(cause)
+        if found is not None:
+            return found
+        cause = getattr(cause, "cause", None) or cause.__cause__
+    return RunError.sanitized("platform.unexpected")
+
+
+async def _fail_undispatched_run(run: RunInput, error: BaseException) -> None:
+    """Terminalize a run row whose workflow never started (T2.1).
+
+    The trigger workflows commit the run row in an activity and *then* start
+    the child. Between those two steps the run belongs to nobody: if the
+    dispatch fails, no `PipelineWorkflow` exists to finalize it. Best-effort —
+    the fire is failing anyway, and a second failure here helps no one.
+    """
+    err = _run_error(error)
+    try:
+        await workflow.execute_activity_method(
+            PipelineActivities.finalize_run,
+            FinalizeRunInput(run=run, status="failed", error=err),
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+    except Exception:
+        workflow.logger.warning(
+            "could not finalize undispatched run %s (ref=%s)", run.run_id, err.ref, exc_info=True
+        )
+
+
+def _child_run_error(message: str | None) -> RunError:
+    """A classified record for a child outcome that carries only prose.
+
+    Every child that reached an activity has its `RunOutput.run_error` set by
+    the boundary; this covers the ones that never did — the nesting-depth
+    guard, a staged-input contract violation, a loop that ran out of passes.
+    All of those are authoring defects, so they keep their sentence.
+    """
+    return RunError.of("workflow.invalid_definition", message or "the run failed")
+
+
+def _is_tenant_fault(error: RunError) -> bool:
+    """D-E9: whose failure this is, and therefore whether the *workflow*
+    failed or merely reported a business outcome.
+
+    A tenant's typo and our schema drift must not look the same in Temporal's
+    workflow-failure metrics — otherwise you cannot alert on either.
+    """
+    return error.category in (ErrorCategory.WORKFLOW, ErrorCategory.RESOURCE)
+
+
 def _child_error_message(error: BaseException) -> str:
     """The innermost sentence a failed child workflow carries.
 
@@ -301,20 +425,30 @@ class ScheduleFireWorkflow:
         )
         if start is None:  # deactivated/unpublished between fire and run
             return None
-        # A replayed fire may find its run already started — idempotent.
-        with contextlib.suppress(WorkflowAlreadyStartedError):
-            await workflow.start_child_workflow(
-                PipelineWorkflow.run,
-                RunInput(
-                    run_id=start.run_id,
-                    flow_id=inp.flow_id,
-                    flow_version=start.flow_version,
-                    workspace_id=inp.workspace_id,
-                ),
-                id=f"run-{start.run_id}",
-                task_queue=start.task_queue,
-                parent_close_policy=workflow.ParentClosePolicy.ABANDON,
-            )
+        run = RunInput(
+            run_id=start.run_id,
+            flow_id=inp.flow_id,
+            flow_version=start.flow_version,
+            workspace_id=inp.workspace_id,
+        )
+        try:
+            # A replayed fire may find its run already started — idempotent.
+            with contextlib.suppress(WorkflowAlreadyStartedError):
+                await workflow.start_child_workflow(
+                    PipelineWorkflow.run,
+                    run,
+                    id=f"run-{start.run_id}",
+                    task_queue=start.task_queue,
+                    parent_close_policy=workflow.ParentClosePolicy.ABANDON,
+                )
+        except (asyncio.CancelledError, CancelledError):
+            raise
+        except Exception as error:
+            # T2.1: the run row is already committed. If the child never
+            # starts, nothing else will ever finalize it — it would sit
+            # `queued` forever, which every surface reads as "about to run".
+            await _fail_undispatched_run(run, error)
+            raise
         return start.run_id
 
 
@@ -340,7 +474,7 @@ class PollFireWorkflow:
                 PipelineActivities.execute_poll,
                 inp,
                 start_to_close_timeout=timedelta(minutes=5),
-                retry_policy=RetryPolicy(maximum_attempts=3),
+                retry_policy=_POLL_RETRY,
             )
         except ActivityError as error:
             # Bounded retries exhausted: record the sanitized error and complete
@@ -354,21 +488,28 @@ class PollFireWorkflow:
             return []
         started: list[str] = []
         for run in triggered:
-            # A replayed fire may find its run already started — idempotent;
-            # ABANDON keeps the child running so SKIP overlap meters *fires*.
-            with contextlib.suppress(WorkflowAlreadyStartedError):
-                await workflow.start_child_workflow(
-                    PipelineWorkflow.run,
-                    RunInput(
-                        run_id=run.run_id,
-                        flow_id=inp.flow_id,
-                        flow_version=run.flow_version,
-                        workspace_id=inp.workspace_id,
-                    ),
-                    id=f"run-{run.run_id}",
-                    task_queue=run.task_queue,
-                    parent_close_policy=workflow.ParentClosePolicy.ABANDON,
-                )
+            child = RunInput(
+                run_id=run.run_id,
+                flow_id=inp.flow_id,
+                flow_version=run.flow_version,
+                workspace_id=inp.workspace_id,
+            )
+            try:
+                # A replayed fire may find its run already started — idempotent;
+                # ABANDON keeps the child running so SKIP overlap meters *fires*.
+                with contextlib.suppress(WorkflowAlreadyStartedError):
+                    await workflow.start_child_workflow(
+                        PipelineWorkflow.run,
+                        child,
+                        id=f"run-{run.run_id}",
+                        task_queue=run.task_queue,
+                        parent_close_policy=workflow.ParentClosePolicy.ABANDON,
+                    )
+            except (asyncio.CancelledError, CancelledError):
+                raise
+            except Exception as error:  # T2.1 — see `ScheduleFireWorkflow`
+                await _fail_undispatched_run(child, error)
+                raise
             started.append(run.run_id)
         return started
 
@@ -381,18 +522,86 @@ class PipelineWorkflow:
         # answered", so the cross-run approval inbox (§16, post-v1) sits on one
         # mechanism instead of two.
         self._inbox: list[HumanMessage] = []
+        # T2.1: has this workflow already driven the run row to a terminal
+        # status? The outer catch-all uses it so a path that failed *after*
+        # finalizing does not finalize twice.
+        self._finalized = False
 
     @workflow.signal
     def human_input(self, msg: HumanMessage) -> None:
         self._inbox.append(msg)
 
+    async def _finalize(self, fin: FinalizeRunInput) -> RunOutput:
+        """The single terminal-bookkeeping call site (§6.2). Every path that
+        ends this run goes through here, so `_finalized` is always true when
+        the run row has been written."""
+        output = await workflow.execute_activity_method(
+            PipelineActivities.finalize_run,
+            fin,
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+        self._finalized = True
+        return output
+
     @workflow.run
     async def run(self, inp: RunInput) -> RunOutput:
+        """T2.1 outer catch-all: no fault leaves this workflow with the run row
+        non-terminal.
+
+        The per-node handling inside `_execute` covers the node-step failures
+        the on_error matrix describes; this covers everything between them —
+        `load_execution_plan`, the housekeeping activities, finalize itself.
+        Without it a plan-load failure left the run `queued`/`running` forever
+        with nothing in the workspace to explain why.
+        """
+        try:
+            return await self._execute(inp)
+        except (asyncio.CancelledError, CancelledError):
+            raise  # Temporal's own control flow, never a tenant fault
+        except Exception as error:
+            return await self._fail_terminally(inp, error)
+
+    async def _fail_terminally(self, inp: RunInput, error: Exception) -> RunOutput:
+        """Drive the run to `failed`, then decide whether the *workflow* failed.
+
+        D-E9: a tenant's broken config is a business outcome — the workflow
+        completes with a failed `RunOutput`, exactly as the nested-child path
+        already does. Only our faults fail the workflow, so "workflow failed"
+        in the Temporal namespace is a pure operator signal.
+        """
+        err = _run_error(error)
+        if not self._finalized:
+            await self._finalize_failed_best_effort(inp, err)
+        if _is_tenant_fault(err):
+            return RunOutput(
+                run_id=inp.run_id,
+                status="failed",
+                error=err.message,
+                failed_node_id=err.node_id,
+                run_error=err,
+            )
+        raise error
+
+    async def _finalize_failed_best_effort(self, inp: RunInput, err: RunError) -> None:
+        """Last line of defense. If finalize is itself what failed (the DB is
+        down), log and let the §10.4 housekeeping sweep reconcile the run —
+        raising here would only replace one lost run with two."""
+        try:
+            await self._finalize(
+                FinalizeRunInput(run=inp, status="failed", failed_node_id=err.node_id, error=err)
+            )
+        except Exception:
+            workflow.logger.warning(
+                "could not finalize run %s as failed (ref=%s)", inp.run_id, err.ref, exc_info=True
+            )
+
+    async def _execute(self, inp: RunInput) -> RunOutput:
         plan = await workflow.execute_activity_method(
             PipelineActivities.load_execution_plan,
             inp,
             start_to_close_timeout=timedelta(seconds=30),
-            retry_policy=RetryPolicy(maximum_attempts=5),
+            retry_policy=_TRANSIENT_RETRY,  # a plan load is a DB read
         )
         # Pinned upstream outputs arrive pre-completed (P3.4): their docs are
         # already persisted, so downstream nodes read them like any other.
@@ -433,16 +642,13 @@ class PipelineWorkflow:
                     # and lose the branch in silence. The only failures here are
                     # authoring defects (an unreadable message, a gate buried in
                     # a sub-flow), and stopping is the honest answer to those.
-                    await workflow.execute_activity_method(
-                        PipelineActivities.finalize_run,
+                    await self._finalize(
                         FinalizeRunInput(
                             run=inp,
                             status="failed",
                             failed_node_id=node.id,
-                            error=_error_message(error),
-                        ),
-                        start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
-                        retry_policy=_HOUSEKEEPING_RETRY,
+                            error=_run_error(error),
+                        )
                     )
                     await _start_error_flow(
                         inp,
@@ -460,16 +666,13 @@ class PipelineWorkflow:
                     return await self._finalize_budget_cancel(inp)
                 if child.status == "failed":
                     if node.on_error == "stop":
-                        await workflow.execute_activity_method(
-                            PipelineActivities.finalize_run,
+                        await self._finalize(
                             FinalizeRunInput(
                                 run=inp,
                                 status="failed",
                                 failed_node_id=node.id,
-                                error=child.error,
-                            ),
-                            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
-                            retry_policy=_HOUSEKEEPING_RETRY,
+                                error=child.run_error or _child_run_error(child.error),
+                            )
                         )
                         await _start_error_flow(
                             inp,
@@ -511,16 +714,13 @@ class PipelineWorkflow:
                     return await self._finalize_budget_cancel(inp)
                 if child.status == "failed":
                     if node.on_error == "stop":
-                        await workflow.execute_activity_method(
-                            PipelineActivities.finalize_run,
+                        await self._finalize(
                             FinalizeRunInput(
                                 run=inp,
                                 status="failed",
                                 failed_node_id=node.id,
-                                error=child.error,
-                            ),
-                            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
-                            retry_policy=_HOUSEKEEPING_RETRY,
+                                error=child.run_error or _child_run_error(child.error),
+                            )
                         )
                         await _start_error_flow(
                             inp,
@@ -566,16 +766,13 @@ class PipelineWorkflow:
                 if outcome.status == "cancelled" and outcome.error == "budget_exceeded":
                     return await self._finalize_budget_cancel(inp)
                 if node.on_error == "stop":
-                    await workflow.execute_activity_method(
-                        PipelineActivities.finalize_run,
+                    await self._finalize(
                         FinalizeRunInput(
                             run=inp,
                             status="failed",
                             failed_node_id=node.id,
-                            error=outcome.error,
-                        ),
-                        start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
-                        retry_policy=_HOUSEKEEPING_RETRY,
+                            error=outcome.run_error or _child_run_error(outcome.error),
+                        )
                     )
                     await _start_error_flow(
                         inp,
@@ -612,16 +809,13 @@ class PipelineWorkflow:
                 )
             except ActivityError as error:
                 if node.on_error == "stop":
-                    await workflow.execute_activity_method(
-                        PipelineActivities.finalize_run,
+                    await self._finalize(
                         FinalizeRunInput(
                             run=inp,
                             status="failed",
                             failed_node_id=node.id,
-                            error=_error_message(error),
-                        ),
-                        start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
-                        retry_policy=_HOUSEKEEPING_RETRY,
+                            error=_run_error(error),
+                        )
                     )
                     await _start_error_flow(
                         inp,
@@ -665,22 +859,14 @@ class PipelineWorkflow:
                 # workspace budget — cancel at this step boundary instead of
                 # dispatching any further activity.
                 return await self._finalize_budget_cancel(inp)
-        return await workflow.execute_activity_method(
-            PipelineActivities.finalize_run,
-            FinalizeRunInput(run=inp, status="succeeded"),
-            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
-            retry_policy=_HOUSEKEEPING_RETRY,
-        )
+        return await self._finalize(FinalizeRunInput(run=inp, status="succeeded"))
 
     async def _finalize_budget_cancel(self, inp: RunInput) -> RunOutput:
         """P4.9/P4.10 kill-switch: cancel the run at a boundary. For a nested
         pipeline `finalize_run` records nothing (the parent owns the run row)
         but still returns `cancelled`, so the calling crew propagates up."""
-        return await workflow.execute_activity_method(
-            PipelineActivities.finalize_run,
-            FinalizeRunInput(run=inp, status="cancelled", error="budget_exceeded"),
-            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
-            retry_policy=_HOUSEKEEPING_RETRY,
+        return await self._finalize(
+            FinalizeRunInput(run=inp, status="cancelled", cancel_reason="budget_exceeded")
         )
 
     async def _run_crew_child(self, inp: RunInput, plan: WorkflowPlan, node: PlanNode) -> RunOutput:
@@ -826,6 +1012,7 @@ class PipelineWorkflow:
                     retry_policy=_HOUSEKEEPING_RETRY,
                 )
             )
+            self._finalized = True
             raise
         if timed_out:
             decision = node.approval_on_timeout
@@ -1020,6 +1207,8 @@ class CrewWorkflow:
 
     def __init__(self) -> None:
         self._inbox: list[HumanMessage] = []
+        # T2.1: see `PipelineWorkflow._finalized`.
+        self._finalized = False
 
     @workflow.signal
     def human_input(self, msg: HumanMessage) -> None:
@@ -1032,6 +1221,7 @@ class CrewWorkflow:
             start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
             retry_policy=_HOUSEKEEPING_RETRY,
         )
+        self._finalized = True
         # §6.9 finalize_conversation: clear the routing pointer so the next
         # message starts a fresh workflow instead of signaling a finished one
         # (the stale-pointer fallback covers the gap either way).
@@ -1053,7 +1243,7 @@ class CrewWorkflow:
         run: RunInput,
         status: RunStatus,
         *,
-        error: str | None = None,
+        cancel_reason: str | None = None,
         answer: str | None = None,
         binary: dict[str, BinaryRef] | None = None,
     ) -> RunOutput:
@@ -1061,17 +1251,22 @@ class CrewWorkflow:
         parent run row and has a synthetic thread, so it records no terminal
         status or conversation pointer — it returns the outcome (with the
         final answer and any P14 T6 binary refs) for the parent pipeline to
-        persist as the node output."""
+        persist as the node output.
+
+        Only the success and cancel endings come through here; a failure goes
+        through `_fail_terminally`, which has a classified `RunError` to carry
+        (T2.2). `cancel_reason` is prose because a cancel is not a fault."""
         if inp.nested:
             return RunOutput(
                 run_id=inp.run_id,
                 status=status,
-                error=error,
+                error=cancel_reason,
                 answer=answer,
                 binary=binary or {},
             )
         output = await self._finalize(
-            FinalizeRunInput(run=run, status=status, error=error), inp.conversation_id
+            FinalizeRunInput(run=run, status=status, cancel_reason=cancel_reason),
+            inp.conversation_id,
         )
         # P6.4 per-end-user memory: on a successful chat run with a resolved
         # end user, extract durable facts into scope=user memory. This check
@@ -1125,6 +1320,53 @@ class CrewWorkflow:
 
     @workflow.run
     async def run(self, inp: CrewRunInput) -> RunOutput:
+        """T2.1 outer catch-all — the `load_crew` gap, closed.
+
+        The inner per-segment handler finalizes what it sees (and fires the
+        P9.2 error flow with node context). It never saw `load_crew`, the
+        park/resume activities, or `_finish` itself: a failure there left the
+        run row non-terminal forever, with nothing in the workspace at all.
+        """
+        try:
+            return await self._execute(inp)
+        except (asyncio.CancelledError, CancelledError):
+            raise  # Temporal's own control flow, never a tenant fault
+        except Exception as error:
+            return await self._fail_terminally(inp, error)
+
+    async def _fail_terminally(self, inp: CrewRunInput, error: Exception) -> RunOutput:
+        """Terminalize, then decide whether the workflow itself failed (D-E9).
+
+        A nested crew shares the parent's run row, so it only reports the
+        outcome upward — the parent owns the lifecycle, exactly as `_finish`
+        already does for the success path.
+        """
+        err = _run_error(error)
+        if not inp.nested and not self._finalized:
+            run = RunInput(
+                run_id=inp.run_id,
+                flow_id=inp.flow_id,
+                flow_version=inp.flow_version,
+                workspace_id=inp.workspace_id,
+                step_prefix=inp.step_prefix,
+            )
+            try:
+                await self._finalize(
+                    FinalizeRunInput(run=run, status="failed", error=err),
+                    inp.conversation_id,
+                )
+            except Exception:
+                workflow.logger.warning(
+                    "could not finalize crew run %s as failed (ref=%s)",
+                    inp.run_id,
+                    err.ref,
+                    exc_info=True,
+                )
+        if _is_tenant_fault(err):
+            return RunOutput(run_id=inp.run_id, status="failed", error=err.message, run_error=err)
+        raise error
+
+    async def _execute(self, inp: CrewRunInput) -> RunOutput:
         # finalize_run takes the plain §6.2 run coordinates.
         run = RunInput(
             run_id=inp.run_id,
@@ -1137,7 +1379,7 @@ class CrewWorkflow:
             CrewActivities.load_crew,
             inp,
             start_to_close_timeout=timedelta(seconds=30),
-            retry_policy=RetryPolicy(maximum_attempts=5),
+            retry_policy=_TRANSIENT_RETRY,  # a crew load is a DB read
         )
         turns, resume = inp.start_turns, inp.resume_value  # set on Continue-As-New
         answer: str | None = None
@@ -1162,12 +1404,12 @@ class CrewWorkflow:
                     ),
                     start_to_close_timeout=timedelta(minutes=30),
                     heartbeat_timeout=timedelta(seconds=90),
-                    retry_policy=RetryPolicy(maximum_attempts=3),  # safe: checkpoint-resume (§5.1)
+                    retry_policy=_SEGMENT_RETRY,
                 )
             except ActivityError as error:
                 if not inp.nested:  # nested: let the parent finalize the shared run
                     await self._finalize(
-                        FinalizeRunInput(run=run, status="failed", error=_error_message(error)),
+                        FinalizeRunInput(run=run, status="failed", error=_run_error(error)),
                         inp.conversation_id,
                     )
                     await _start_error_flow(
@@ -1183,7 +1425,7 @@ class CrewWorkflow:
             if seg.budget_exceeded:
                 # P4.9 kill-switch: cancel at the segment boundary — never
                 # start another segment once the workspace budget is spent.
-                return await self._finish(inp, run, "cancelled", error="budget_exceeded")
+                return await self._finish(inp, run, "cancelled", cancel_reason="budget_exceeded")
             if seg.kind == "final_answer":
                 answer = seg.answer
                 break
@@ -1254,7 +1496,7 @@ class CrewWorkflow:
             return {"error": plan.error}
         child = await self._run_pipeline_child(inp, plan)
         if child.status == "cancelled" and child.error == "budget_exceeded":
-            return await self._finish(inp, run, "cancelled", error="budget_exceeded")
+            return await self._finish(inp, run, "cancelled", cancel_reason="budget_exceeded")
         if child.status == "failed":
             return {"error": child.error or "pipeline call failed"}
         result: PipelineCallResult = await workflow.execute_activity_method(
@@ -1314,6 +1556,64 @@ class KbIngestWorkflow:
             retry_policy=_HOUSEKEEPING_RETRY,
         )
         return result
+
+
+@workflow.defn
+class KbSyncSweepWorkflow:
+    """P6.1 (D-K7) scheduled KB re-sync (tamtree-system): every 30 minutes, find
+    the knowledge bases whose sync period has elapsed and start one
+    `KbIngestWorkflow` per re-fetchable document.
+
+    **One schedule for all knowledge bases, not one Schedule each.** Per-KB
+    Temporal Schedules would put a create/update/delete/drift-repair lifecycle
+    behind a setting whose finest grain is six hours — real ops surface bought
+    for no precision. The sweep is the same shape as
+    `PartitionMaintenanceWorkflow`: a system tick, overlap SKIP, an idempotent
+    scan.
+
+    **The children are abandoned on purpose.** An ingest is a document's own
+    durable unit of work — it owns its status machine and its retries — so it
+    must outlive the tick that noticed it was due. `ParentClosePolicy.ABANDON`
+    says exactly that, and it is what makes a slow sweep safe to skip.
+
+    Fanning out here rather than inside the scan activity is what keeps the seam
+    a *query*: `KbSyncScanner` reads rows and stamps rows, and never needs a
+    Temporal client of its own.
+    """
+
+    @workflow.run
+    async def run(self, inp: KbSyncSweepInput) -> KbSyncSweepResult:
+        scan: KbSyncScan = await workflow.execute_activity_method(
+            KbIngestActivities.scan_due_kbs,
+            inp,
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+        started = 0
+        for kb in scan.kbs:
+            for document_id in kb.document_ids:
+                # Deterministic per (document, tick): a replay re-derives the
+                # same id and the suppression makes the second attempt a no-op,
+                # so a worker lost mid-fan-out cannot double-ingest a document
+                # it had already started.
+                with contextlib.suppress(WorkflowAlreadyStartedError):
+                    await workflow.start_child_workflow(
+                        KbIngestWorkflow.run,
+                        KbIngestInput(workspace_id=kb.workspace_id, document_id=document_id),
+                        id=f"kb-sync-{document_id}-{workflow.info().run_id}",
+                        task_queue=TQ_HEAVY,
+                        parent_close_policy=workflow.ParentClosePolicy.ABANDON,
+                    )
+                started += 1
+        # Stamped last: see `mark_kbs_synced`. A tick that dies here leaves the
+        # KBs due, and the content-hash skip makes the repeat nearly free.
+        await workflow.execute_activity_method(
+            KbIngestActivities.mark_kbs_synced,
+            scan,
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+        return KbSyncSweepResult(knowledge_bases=len(scan.kbs), documents=started)
 
 
 @workflow.defn

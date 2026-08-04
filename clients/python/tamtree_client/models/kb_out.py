@@ -7,6 +7,7 @@ from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
 if TYPE_CHECKING:
+    from ..models.kb_out_prep import KbOutPrep
     from ..models.kb_out_retriever_filters import KbOutRetrieverFilters
 
 
@@ -17,46 +18,82 @@ T = TypeVar("T", bound="KbOut")
 class KbOut:
     """
     Attributes:
+        active_document_count (int):
         chunk_count (int):
         chunk_overlap_pct (int):
+        chunk_strategy (str):
         chunk_target_tokens (int):
         created_at (datetime.datetime):
         description (str):
+        distance_metric (str):
         document_count (int):
         embed_dim (int):
+        embed_model (str):
         embed_profile (str):
+        error_document_count (int):
+        graph_enabled (bool):
+        graph_entity_count (int):
+        graph_profile (str):
         id (str):
+        last_synced_at (Union[None, datetime.datetime]):
         name (str):
+        prep (KbOutPrep):
+        rerank_profile (str):
+        rerank_top_n (Union[None, int]):
         retriever_filters (KbOutRetrieverFilters):
+        retriever_hybrid_alpha (Union[None, float]):
         retriever_min_score (Union[None, float]):
         retriever_mode (str):
+        retriever_neighbor_radius (int):
         retriever_top_k (int):
+        sync_frequency (str):
         updated_at (datetime.datetime):
         vector_store (str):
+        vector_store_connection_id (Union[None, str]):
     """
 
+    active_document_count: int
     chunk_count: int
     chunk_overlap_pct: int
+    chunk_strategy: str
     chunk_target_tokens: int
     created_at: datetime.datetime
     description: str
+    distance_metric: str
     document_count: int
     embed_dim: int
+    embed_model: str
     embed_profile: str
+    error_document_count: int
+    graph_enabled: bool
+    graph_entity_count: int
+    graph_profile: str
     id: str
+    last_synced_at: Union[None, datetime.datetime]
     name: str
+    prep: "KbOutPrep"
+    rerank_profile: str
+    rerank_top_n: Union[None, int]
     retriever_filters: "KbOutRetrieverFilters"
+    retriever_hybrid_alpha: Union[None, float]
     retriever_min_score: Union[None, float]
     retriever_mode: str
+    retriever_neighbor_radius: int
     retriever_top_k: int
+    sync_frequency: str
     updated_at: datetime.datetime
     vector_store: str
+    vector_store_connection_id: Union[None, str]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        active_document_count = self.active_document_count
+
         chunk_count = self.chunk_count
 
         chunk_overlap_pct = self.chunk_overlap_pct
+
+        chunk_strategy = self.chunk_strategy
 
         chunk_target_tokens = self.chunk_target_tokens
 
@@ -64,49 +101,100 @@ class KbOut:
 
         description = self.description
 
+        distance_metric = self.distance_metric
+
         document_count = self.document_count
 
         embed_dim = self.embed_dim
 
+        embed_model = self.embed_model
+
         embed_profile = self.embed_profile
+
+        error_document_count = self.error_document_count
+
+        graph_enabled = self.graph_enabled
+
+        graph_entity_count = self.graph_entity_count
+
+        graph_profile = self.graph_profile
 
         id = self.id
 
+        last_synced_at: Union[None, str]
+        if isinstance(self.last_synced_at, datetime.datetime):
+            last_synced_at = self.last_synced_at.isoformat()
+        else:
+            last_synced_at = self.last_synced_at
+
         name = self.name
 
+        prep = self.prep.to_dict()
+
+        rerank_profile = self.rerank_profile
+
+        rerank_top_n: Union[None, int]
+        rerank_top_n = self.rerank_top_n
+
         retriever_filters = self.retriever_filters.to_dict()
+
+        retriever_hybrid_alpha: Union[None, float]
+        retriever_hybrid_alpha = self.retriever_hybrid_alpha
 
         retriever_min_score: Union[None, float]
         retriever_min_score = self.retriever_min_score
 
         retriever_mode = self.retriever_mode
 
+        retriever_neighbor_radius = self.retriever_neighbor_radius
+
         retriever_top_k = self.retriever_top_k
+
+        sync_frequency = self.sync_frequency
 
         updated_at = self.updated_at.isoformat()
 
         vector_store = self.vector_store
 
+        vector_store_connection_id: Union[None, str]
+        vector_store_connection_id = self.vector_store_connection_id
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
+                "active_document_count": active_document_count,
                 "chunk_count": chunk_count,
                 "chunk_overlap_pct": chunk_overlap_pct,
+                "chunk_strategy": chunk_strategy,
                 "chunk_target_tokens": chunk_target_tokens,
                 "created_at": created_at,
                 "description": description,
+                "distance_metric": distance_metric,
                 "document_count": document_count,
                 "embed_dim": embed_dim,
+                "embed_model": embed_model,
                 "embed_profile": embed_profile,
+                "error_document_count": error_document_count,
+                "graph_enabled": graph_enabled,
+                "graph_entity_count": graph_entity_count,
+                "graph_profile": graph_profile,
                 "id": id,
+                "last_synced_at": last_synced_at,
                 "name": name,
+                "prep": prep,
+                "rerank_profile": rerank_profile,
+                "rerank_top_n": rerank_top_n,
                 "retriever_filters": retriever_filters,
+                "retriever_hybrid_alpha": retriever_hybrid_alpha,
                 "retriever_min_score": retriever_min_score,
                 "retriever_mode": retriever_mode,
+                "retriever_neighbor_radius": retriever_neighbor_radius,
                 "retriever_top_k": retriever_top_k,
+                "sync_frequency": sync_frequency,
                 "updated_at": updated_at,
                 "vector_store": vector_store,
+                "vector_store_connection_id": vector_store_connection_id,
             }
         )
 
@@ -114,12 +202,17 @@ class KbOut:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.kb_out_prep import KbOutPrep
         from ..models.kb_out_retriever_filters import KbOutRetrieverFilters
 
         d = dict(src_dict)
+        active_document_count = d.pop("active_document_count")
+
         chunk_count = d.pop("chunk_count")
 
         chunk_overlap_pct = d.pop("chunk_overlap_pct")
+
+        chunk_strategy = d.pop("chunk_strategy")
 
         chunk_target_tokens = d.pop("chunk_target_tokens")
 
@@ -127,17 +220,62 @@ class KbOut:
 
         description = d.pop("description")
 
+        distance_metric = d.pop("distance_metric")
+
         document_count = d.pop("document_count")
 
         embed_dim = d.pop("embed_dim")
 
+        embed_model = d.pop("embed_model")
+
         embed_profile = d.pop("embed_profile")
+
+        error_document_count = d.pop("error_document_count")
+
+        graph_enabled = d.pop("graph_enabled")
+
+        graph_entity_count = d.pop("graph_entity_count")
+
+        graph_profile = d.pop("graph_profile")
 
         id = d.pop("id")
 
+        def _parse_last_synced_at(data: object) -> Union[None, datetime.datetime]:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                last_synced_at_type_0 = isoparse(data)
+
+                return last_synced_at_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union[None, datetime.datetime], data)
+
+        last_synced_at = _parse_last_synced_at(d.pop("last_synced_at"))
+
         name = d.pop("name")
 
+        prep = KbOutPrep.from_dict(d.pop("prep"))
+
+        rerank_profile = d.pop("rerank_profile")
+
+        def _parse_rerank_top_n(data: object) -> Union[None, int]:
+            if data is None:
+                return data
+            return cast(Union[None, int], data)
+
+        rerank_top_n = _parse_rerank_top_n(d.pop("rerank_top_n"))
+
         retriever_filters = KbOutRetrieverFilters.from_dict(d.pop("retriever_filters"))
+
+        def _parse_retriever_hybrid_alpha(data: object) -> Union[None, float]:
+            if data is None:
+                return data
+            return cast(Union[None, float], data)
+
+        retriever_hybrid_alpha = _parse_retriever_hybrid_alpha(d.pop("retriever_hybrid_alpha"))
 
         def _parse_retriever_min_score(data: object) -> Union[None, float]:
             if data is None:
@@ -148,29 +286,56 @@ class KbOut:
 
         retriever_mode = d.pop("retriever_mode")
 
+        retriever_neighbor_radius = d.pop("retriever_neighbor_radius")
+
         retriever_top_k = d.pop("retriever_top_k")
+
+        sync_frequency = d.pop("sync_frequency")
 
         updated_at = isoparse(d.pop("updated_at"))
 
         vector_store = d.pop("vector_store")
 
+        def _parse_vector_store_connection_id(data: object) -> Union[None, str]:
+            if data is None:
+                return data
+            return cast(Union[None, str], data)
+
+        vector_store_connection_id = _parse_vector_store_connection_id(d.pop("vector_store_connection_id"))
+
         kb_out = cls(
+            active_document_count=active_document_count,
             chunk_count=chunk_count,
             chunk_overlap_pct=chunk_overlap_pct,
+            chunk_strategy=chunk_strategy,
             chunk_target_tokens=chunk_target_tokens,
             created_at=created_at,
             description=description,
+            distance_metric=distance_metric,
             document_count=document_count,
             embed_dim=embed_dim,
+            embed_model=embed_model,
             embed_profile=embed_profile,
+            error_document_count=error_document_count,
+            graph_enabled=graph_enabled,
+            graph_entity_count=graph_entity_count,
+            graph_profile=graph_profile,
             id=id,
+            last_synced_at=last_synced_at,
             name=name,
+            prep=prep,
+            rerank_profile=rerank_profile,
+            rerank_top_n=rerank_top_n,
             retriever_filters=retriever_filters,
+            retriever_hybrid_alpha=retriever_hybrid_alpha,
             retriever_min_score=retriever_min_score,
             retriever_mode=retriever_mode,
+            retriever_neighbor_radius=retriever_neighbor_radius,
             retriever_top_k=retriever_top_k,
+            sync_frequency=sync_frequency,
             updated_at=updated_at,
             vector_store=vector_store,
+            vector_store_connection_id=vector_store_connection_id,
         )
 
         kb_out.additional_properties = d

@@ -16,6 +16,7 @@ from tamtree_engine import (
     TQ_DEFAULT,
     BinaryGcInput,
     GuardrailDriftInput,
+    KbSyncSweepInput,
     OnlineEvalTickInput,
     PartitionMaintenanceInput,
     TraceRetentionInput,
@@ -23,6 +24,7 @@ from tamtree_engine import (
 from tamtree_engine.workflows import (
     BinaryGcWorkflow,
     GuardrailDriftWorkflow,
+    KbSyncSweepWorkflow,
     OnlineEvalWorkflow,
     PartitionMaintenanceWorkflow,
     TraceRetentionWorkflow,
@@ -41,11 +43,13 @@ from temporalio.client import (
 __all__ = [
     "BINARY_GC_SCHEDULE_ID",
     "GUARDRAIL_DRIFT_SCHEDULE_ID",
+    "KB_SYNC_SCHEDULE_ID",
     "ONLINE_EVAL_SCHEDULE_ID",
     "PARTITION_MAINTENANCE_SCHEDULE_ID",
     "TRACE_RETENTION_SCHEDULE_ID",
     "ensure_binary_gc_schedule",
     "ensure_guardrail_drift_schedule",
+    "ensure_kb_sync_schedule",
     "ensure_online_eval_schedule",
     "ensure_partition_maintenance_schedule",
     "ensure_trace_retention_schedule",
@@ -197,6 +201,44 @@ async def ensure_binary_gc_schedule(client: Client, *, ttl_days: int = 30) -> No
                 ),
                 spec=ScheduleSpec(
                     intervals=[ScheduleIntervalSpec(every=timedelta(hours=_GC_INTERVAL_HOURS))]
+                ),
+                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+            ),
+        )
+
+
+KB_SYNC_SCHEDULE_ID = "tamtree-kb-sync"
+
+# P6.1 (D-K7): a 30-minute tick against frequencies whose finest grain is six
+# hours. The mismatch is deliberate and is the same reasoning as the partition
+# roll's — the tick is sized for how many chances a due KB gets, not for how
+# often the work is needed. A six-hourly KB becomes due at some arbitrary
+# moment, so a tick matched to the period would sync it up to a period late;
+# ticking twelve times more often bounds the lag at 30 minutes. Each no-op tick
+# is one small indexed query per workspace.
+_KB_SYNC_INTERVAL_MINUTES = 30
+
+
+async def ensure_kb_sync_schedule(client: Client) -> None:
+    """Create the 30-minute KB re-sync Schedule if it does not exist yet
+    (P6.1). Overlap SKIP: a sweep still fanning out must not be doubled, and
+    the next tick re-derives what is due from `last_synced_at`, so skipping
+    loses nothing — a KB the skipped tick would have caught is simply still due
+    when the next one runs."""
+    with contextlib.suppress(ScheduleAlreadyRunningError):
+        await client.create_schedule(
+            KB_SYNC_SCHEDULE_ID,
+            Schedule(
+                action=ScheduleActionStartWorkflow(
+                    KbSyncSweepWorkflow.run,
+                    KbSyncSweepInput(),
+                    id="kb-sync-sweep",
+                    task_queue=TQ_DEFAULT,
+                ),
+                spec=ScheduleSpec(
+                    intervals=[
+                        ScheduleIntervalSpec(every=timedelta(minutes=_KB_SYNC_INTERVAL_MINUTES))
+                    ]
                 ),
                 policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
             ),

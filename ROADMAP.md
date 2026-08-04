@@ -517,6 +517,35 @@
 
 ## Session notes
 
+**2026-08-03 — `make kernel-smoke` was red: the API could no longer boot
+without its plugins (§20.1).** `knowledge_api.py` imported `STRATEGIES`,
+`PREP_MODES` and the crawl bounds from `tamtree_nodes` at module level to build
+its DTO patterns, and `local_volume.py` — a `tamtree.plugins` entry point, so
+plugin discovery imports it on every boot — imported the source it registers
+before it had decided whether to register anything. Neither is on the sanctioned
+list (§20.2 rule 4 permits the dependency; §20.1 forbids paying for it at
+import), so `create_app` simply died in the kernel-only venv.
+
+Fix: the three vocabularies moved to `tamtree_sdk.kb_config`, the package both
+sides may import, and `tamtree_nodes` re-exports each under its old spelling —
+which keeps the single-source-of-truth those imports existed for (the DTO
+pattern, the chunker, and migration 0074's CHECK still cannot drift) without the
+boot-time dependency. `local_volume.register` now reads
+`TAMTREE_KB_VOLUME_ROOTS` first and imports only if roots were configured.
+`CONTRACTS_VERSION` 1.21.0 → 1.22.0 (new importable surface, same objects).
+
+The deeper problem was that nothing said so: the smoke builds its own venv and
+runs nowhere else, so it had been red since 2026-08-02 (P6.2 and P7.1 each added
+one, P7.3 today added the third). `packages/server/tests/test_kernel_boundary.py`
+now makes the same claim statically in the ordinary `pytest` run — it walks
+`app.py` plus the server's own entry points and fails on any import-time plugin
+import, honouring the three sanctioned shapes (function-local, `TYPE_CHECKING`,
+`try/except ModuleNotFoundError`). Verified by reintroducing the original import
+and watching it fail.
+Deviations: none — no behaviour changed, and `schemas-check`/`clients-check` are
+byte-identical (the DTO patterns are the same strings).
+Next action: unchanged — the next unchecked roadmap task.
+
 **2026-07-27 — SEC-C1 follow-up #2: the *worker* role, the audit 0053 left
 undone (migration 0057).** `make worker` logged two
 `InsufficientPrivilegeError`s: `permission denied for table

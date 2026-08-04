@@ -60,6 +60,37 @@ describe('groupByCategory', () => {
 });
 
 describe('NodePalette', () => {
+  it('offers the knowledge search step and finds it by plain-language search (P2.2)', () => {
+    // Palette entries are manifest-driven, so this pins the *copy* rather than
+    // any code path: an author looking for RAG searches "knowledge base", not
+    // "retrieval", and the description is what has to match it.
+    const rag = manifest({
+      name: 'tamtree.knowledge_search',
+      display_name: 'Knowledge search',
+      category: 'Core',
+      description: 'Look up your knowledge base and pass the best matches to the next step.',
+    });
+    const manifests = new Map([...CATALOG, rag].map((entry) => [entry.name, entry]));
+    render(
+      <NodePalette
+        flowType="pipeline"
+        definition={PIPELINE_DEF}
+        manifests={manifests}
+        onAdd={() => {}}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Knowledge search' })).toHaveAttribute(
+      'title',
+      rag.description,
+    );
+
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search steps' }), {
+      target: { value: 'knowledge base' },
+    });
+    expect(screen.getByRole('button', { name: 'Knowledge search' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'HTTP Request' })).toBeNull();
+  });
+
   it('renders every category group and step', () => {
     render(
       <NodePalette

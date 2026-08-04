@@ -23,18 +23,23 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../components/ui/select';
+import { FilterBuilder, type FilterMap } from '../components/knowledge/FilterBuilder';
+import { listKnowledgeBases } from '../lib/knowledge';
+import { Slider } from '../components/ui/slider';
 import { Switch } from '../components/ui/switch';
 import { cn } from '../lib/utils';
 import { CodeEditor, type CodeLanguage } from './CodeEditor';
 import { CodeGenSection, useCodeGen } from './CodeGenSection';
 import { DeclarativeNodeTest } from './DeclarativeNodeTest';
 import { CodeRunSection, useCodeRun } from './CodeRunSection';
+import { isKnowledgeBound } from './knowledge-nodes';
 import { assetKindLabel, listAssets } from '../lib/assets';
 import { importSnippet, listFlowPackages, type PackageSet } from '../lib/packages';
 import { listCredentialTypes } from '../lib/credentials';
 import type { TriggerHealth } from '../lib/flows';
 import { AgentReferenceControl } from './AgentReferenceControl';
 import { CrewReferenceControl } from './CrewReferenceControl';
+import { LoopBodyReferenceControl } from './LoopBodyReferenceControl';
 import { CONTROL_CLASS, toText } from './controls';
 // The reusable half of the param renderers lives in `components/fields` so the
 // extension config form (G9) uses these exact controls rather than a second
@@ -101,6 +106,7 @@ const COMMITS_ON_CHANGE = new Set<ParamField['type']>([
   'credential',
   'agent_reference',
   'crew_reference',
+  'loop_body_reference',
   'notice',
 ]);
 
@@ -186,6 +192,9 @@ function FieldControl(props: FieldControlProps) {
 
     case 'crew_reference':
       return <CrewReferenceControl value={value} onChange={onChange} />;
+
+    case 'loop_body_reference':
+      return <LoopBodyReferenceControl value={value} onChange={onChange} />;
 
     case 'notice':
       return null; // rendered as a callout by the row, no control
@@ -277,6 +286,47 @@ function AssetPickerRow({
         </Link>
       </p>
     </div>
+  );
+}
+
+/** P9.1/P9.3: "Indexes into <knowledge base>" — or "Searches" — above a
+ *  KB-bound step's fields, with a link into the base.
+ *
+ *  Resolved from the same list the `kb_id` dropdown is fed by, so the two can
+ *  never disagree, and rendered as a link because the next question after
+ *  "which one?" is always "what is in it?".
+ *
+ *  Three states, all of them said plainly rather than left blank: no knowledge
+ *  base chosen, one chosen that the list does not contain (deleted, or an
+ *  expression this panel cannot resolve), and the ordinary case. A silent gap
+ *  would read as "still loading" for as long as the author kept looking — which
+ *  is exactly why the canvas card, read at a glance rather than configured,
+ *  makes the opposite choice and shows nothing until it knows. */
+function KnowledgeTargetNotice({ nodeType, kbId }: { nodeType: string; kbId: string | null }) {
+  const bases = useQuery({ queryKey: ['knowledge-bases'], queryFn: listKnowledgeBases });
+  const name = bases.data?.items.find((kb) => kb.id === kbId)?.name;
+  const writes = nodeType === 'tamtree.knowledge_upsert';
+
+  return (
+    <p className="rounded-[8px] bg-surface-2 px-3 py-2 text-[12px] text-ink-2">
+      {!kbId ? (
+        writes
+          ? 'Choose a knowledge base — it decides how the text is split and which embedding model is used.'
+          : 'Choose a knowledge base to search.'
+      ) : name ? (
+        <>
+          {writes ? 'Indexes into' : 'Searches'}{' '}
+          <Link to={`/knowledge/${kbId}`} className="font-semibold text-brand hover:underline">
+            {name}
+          </Link>
+          .
+        </>
+      ) : bases.isPending ? (
+        `${writes ? 'Indexes into' : 'Searches'} the knowledge base below.`
+      ) : (
+        'This knowledge base is no longer in your workspace — choose another one.'
+      )}
+    </p>
   );
 }
 
@@ -737,6 +787,133 @@ function ModelPickerRow({
   );
 }
 
+/** P2.2 (D-K1): the RAG node's `alpha` renders as the "Keywords ↔ Meaning"
+ *  slider the playground and the KB's own retrieval card already use, rather
+ *  than as the bare number box its `number` type would otherwise get.
+ *
+ *  A number between 0 and 1 is exactly the value nobody can guess the effect of
+ *  by typing — the slider makes the two ends of the scale legible, which is the
+ *  whole of BC's plain-language rule applied to one field. The manifest already
+ *  labels it and already hides it outside hybrid mode
+ *  (`display_options.show.mode`), so this row supplies presentation only.
+ *
+ *  `null` is a real value here and not merely "unset": it means *use the
+ *  knowledge base's own balance*, so the row keeps a way back to it once the
+ *  slider has been moved. */
+function AlphaSliderRow({
+  field,
+  value,
+  onInput,
+  onCommit,
+}: {
+  field: ParamField;
+  value: unknown;
+  onInput: (value: unknown) => void;
+  onCommit: () => void;
+}) {
+  const alpha = typeof value === 'number' ? value : null;
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center justify-between gap-2">
+        <Label>{field.label}</Label>
+        {alpha !== null && (
+          <button
+            type="button"
+            onClick={() => {
+              onInput(null);
+              onCommit();
+            }}
+            className="text-[11px] font-semibold text-brand hover:underline"
+          >
+            Use the knowledge base&rsquo;s balance
+          </button>
+        )}
+      </div>
+      <Slider
+        aria-label="Keywords to Meaning"
+        min={0}
+        max={1}
+        step={0.05}
+        value={[alpha ?? 0.5]}
+        onValueChange={([next]) => onInput(next)}
+        // A drag is one edit, not forty: the intermediate values update the
+        // draft live and the release records the single history entry, which is
+        // the same bargain the text fields strike on blur (P10.22).
+        onValueCommit={onCommit}
+      />
+      <div className="flex justify-between text-[11px] text-ink-3">
+        <span>Keywords</span>
+        <span>
+          {alpha === null
+            ? 'Knowledge base default'
+            : `${Math.round(alpha * 100)}% meaning`}
+        </span>
+        <span>Meaning</span>
+      </div>
+      {field.description && <p className="text-[12px] text-ink-3">{field.description}</p>}
+    </div>
+  );
+}
+
+/** P4.2 (D-K10): the RAG node's `filters` renders as the same key/value builder
+ *  the knowledge base's own retrieval card and the playground use, fed by that
+ *  KB's real metadata keys.
+ *
+ *  The JSON editor stays reachable rather than being replaced. A filter is
+ *  often the one thing in a flow that *should* come from upstream data —
+ *  `{"customer": "{{ steps.lookup.id }}"}` — and a key/value builder cannot
+ *  express an expression that produces the whole object. So the two modes are
+ *  explicit: an object edits as rows, a string edits as text, and the toggle
+ *  says which is which rather than leaving the author to discover that typing a
+ *  brace made the rows disappear. */
+function FiltersRow({
+  field,
+  kbId,
+  value,
+  onChange,
+}: {
+  field: ParamField;
+  kbId: string | null;
+  value: unknown;
+  onChange: (name: string, value: unknown) => void;
+}) {
+  const asExpression = typeof value === 'string';
+  const filters =
+    !asExpression && value !== null && typeof value === 'object' && !Array.isArray(value)
+      ? (value as FilterMap)
+      : {};
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <Label>{field.label}</Label>
+        <button
+          type="button"
+          onClick={() => onChange('filters', asExpression ? {} : '')}
+          className="text-[11px] font-semibold text-brand hover:underline"
+        >
+          {asExpression ? 'Use the filter builder' : 'Use an expression'}
+        </button>
+      </div>
+      {asExpression ? (
+        <JsonControl field={field} value={value} onChange={(next) => onChange('filters', next)} />
+      ) : (
+        <FilterBuilder
+          // Remounted per knowledge base: the builder seeds its rows once, and
+          // carrying another KB's half-typed keys across the switch would
+          // suggest fields this one has never had.
+          key={kbId ?? 'no-kb'}
+          value={filters}
+          onChange={(next) => onChange('filters', next)}
+          kbId={kbId}
+          idPrefix="node-filter"
+        />
+      )}
+      {field.description && <p className="text-[12px] text-ink-3">{field.description}</p>}
+    </div>
+  );
+}
+
 /** Per-string-field ƒx toggle (P10.20) — flips the pill view to a raw
  *  expression editor. Render-mode only; never persisted. */
 function FxToggle({ pressed, onToggle }: { pressed: boolean; onToggle: () => void }) {
@@ -992,6 +1169,19 @@ export function ParamPanel({
   const isLoadAsset = manifest.name === 'tamtree.load_asset';
   // CN2: the Code node's `input_data` collection renders as key/value rows.
   const isCodeNode = manifest.name === 'tamtree.code';
+  // P2.2: the RAG node's `alpha` renders as the shared Keywords ↔ Meaning
+  // slider. Keyed on the node as well as the field name because `alpha` is a
+  // common enough parameter name that a future node could mean something else
+  // by it; widening this to the next node that means the same thing is one
+  // membership test.
+  const isKnowledgeSearch = manifest.name === 'tamtree.knowledge_search';
+  // P9.1/P9.3: a KB-bound step names the base it is bound to, in words, above
+  // its fields. An id in a dropdown is not an answer to "which knowledge base
+  // is this filling?", and indexing into the wrong one is expensive to notice
+  // and expensive to undo. Membership comes from the one list (D-K17), not from
+  // a name test here, so a step cannot be KB-bound on the canvas and not in the
+  // inspector.
+  const isKnowledgeBoundNode = isKnowledgeBound(manifest.name);
   const visible = manifest.params
     .filter((field) => isFieldVisible(field, values, manifest.params))
     .filter((field) => !(hasModelTier && field.name === 'model_tier'));
@@ -1048,6 +1238,12 @@ export function ParamPanel({
           />
         ))}
         {slots.length > 0 && visible.length > 0 && <hr className="border-hairline" />}
+        {isKnowledgeBoundNode && (
+          <KnowledgeTargetNotice
+            nodeType={manifest.name}
+            kbId={typeof values.kb_id === 'string' && values.kb_id ? values.kb_id : null}
+          />
+        )}
         {visible.length === 0 && slots.length === 0 ? (
           <p className="text-[13px] text-ink-3">This step has nothing to configure.</p>
         ) : (
@@ -1060,6 +1256,22 @@ export function ParamPanel({
                 tierValue={values.model_tier ?? ''}
                 hasTier={hasModelTier}
                 onChange={onChange}
+              />
+            ) : isKnowledgeSearch && field.name === 'filters' ? (
+              <FiltersRow
+                key={`${instance.id}:${field.name}`}
+                field={field}
+                kbId={typeof values.kb_id === 'string' ? values.kb_id : null}
+                value={values.filters ?? field.default ?? null}
+                onChange={onChange}
+              />
+            ) : isKnowledgeSearch && field.name === 'alpha' ? (
+              <AlphaSliderRow
+                key={`${instance.id}:${field.name}`}
+                field={field}
+                value={values.alpha ?? field.default ?? null}
+                onInput={(value) => (onInput ?? onChange)('alpha', value)}
+                onCommit={() => onCommit?.()}
               />
             ) : isLoadAsset && field.name === 'asset_id' ? (
               <AssetPickerRow

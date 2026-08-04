@@ -20,21 +20,65 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     import subprocess
+    from datetime import datetime
 
     import httpx
     from tamtree_engine import RuntimeContext
     from tamtree_sdk.plugin_manifest import PluginManifest
 
+    from tamtree_server.errorstore import StoredErrorReport
     from tamtree_server.template_io import PackageGrants
 
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
 
 
-def _db_upgrade() -> None:
+def _db_upgrade() -> int:
+    """Apply the packaged migrations, refusing to run against a forked history.
+
+    Two branches that each add a migration from the same parent merge clean —
+    the filenames differ — and only fail here, where alembic's own error names
+    neither head nor the remedy. The boot preflight stays warn-only on multiple
+    heads on purpose (a guard must not fail closed on its own uncertainty), so
+    this is the place that says it out loud.
+    """
+    import sys
+
     from alembic import command
     from alembic.config import Config
 
+    from tamtree_server.db.preflight import packaged_heads
     from tamtree_server.settings import Settings
+
+    heads = packaged_heads(MIGRATIONS_DIR)
+    if heads is not None and len(heads) > 1:
+        # Two files claiming the *same* revision id land here too: alembic only
+        # warns about that and reports the id once per file, so `heads` comes
+        # back like ("0085", "0085"). Different fault, different remedy — say
+        # which one it is rather than telling someone to re-point a
+        # down_revision that is already correct.
+        duplicated = sorted({head for head in heads if heads.count(head) > 1})
+        if duplicated:
+            print(
+                f"duplicate migration revision id(s): {', '.join(duplicated)}\n"
+                "Two migration files declare the same `revision`, so the chain is "
+                "ambiguous.\n"
+                "Fix: give YOUR branch's migration a fresh id — `make migration "
+                'm="slug"`\n'
+                "     mints a Unix-timestamp one — and rerun.",
+                file=sys.stderr,
+            )
+            return 1
+        print(
+            f"{len(heads)} migration heads: {', '.join(sorted(heads))}\n"
+            "Two branches added migrations from the same parent revision.\n"
+            "Fix (one line, in YOUR branch's migration — never the one already on main):\n"
+            '  set  down_revision = "<the other head above>"  and rerun.',
+            file=sys.stderr,
+        )
+        return 1
+    # heads is None → the scripts cannot be read at all (duplicate revision ids,
+    # a syntax error). Fall through and let alembic fail loudly on its own, as
+    # it does today: for that case its message is the more useful one.
 
     database_url = Settings().database_url
 
@@ -42,6 +86,7 @@ def _db_upgrade() -> None:
     config.set_main_option("script_location", str(MIGRATIONS_DIR))
     config.set_main_option("sqlalchemy.url", database_url)
     command.upgrade(config, "head")
+    return 0
 
 
 # The non-owner runtime roles the migrations create (§10.1). `provision-roles`
@@ -126,6 +171,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_server.crypto import EnvelopeCrypto, resolve_root_key
     from tamtree_server.db import create_engine
     from tamtree_server.declarative_extensions import PostgresDeclarativeNodeGate
+    from tamtree_server.errorstore import PostgresErrorReporter
     from tamtree_server.events import RedisRunEventStream
     from tamtree_server.flowprovider import PostgresFlowProvider
     from tamtree_server.guardrail_gateway import PgGuardrailGateway
@@ -209,8 +255,10 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_server.partitions import PgPartitionMaintainer
 
     partitions = PgPartitionMaintainer(db_engine)
+    from tamtree_server.kb_sync import PgKbSyncScanner
+    from tamtree_server.knowledge_indexing import EngineIndexer, KnowledgeIndexService
     from tamtree_server.knowledge_ingest import PostgresKbStore, ServerIngestor
-    from tamtree_server.knowledge_search import PgRetriever
+    from tamtree_server.knowledge_retrieval import EngineRetriever, KnowledgeRetrievalService
     from tamtree_server.tool_runtime_wiring import build_tool_runtime
 
     tool_runtime = build_tool_runtime(
@@ -288,6 +336,9 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         object_store=object_store,
         flows=flows,
         runs=PostgresRunStore(db_engine),
+        # D-E7: where the activity error boundary files its full capture, so
+        # the `ERR-` ref on a tenant's banner resolves to a traceback.
+        errors=PostgresErrorReporter(db_engine),
         plugins=PostgresPluginGate(db_engine),
         # H6: the workspace's declarative nodes. The engine plans and dispatches
         # them like any other step; this is the seam that interprets the spec,
@@ -309,6 +360,10 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         tool_runtime=tool_runtime,
         composer=composer,
         knowledge=PostgresKbStore(db_engine),
+        # P6.1 (D-K7): the 30-minute re-sync scan. Takes the registry as well
+        # as the engine because re-syncability is asked of each document's
+        # registered source rather than matched against a list of kinds.
+        kb_sync=PgKbSyncScanner(db_engine, registry),
         ingestor=ServerIngestor(
             engine=db_engine,
             registry=registry,
@@ -316,10 +371,6 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
             models=models,
             block_private=settings.egress_block_private_effective(),
         ),
-        # P6.2 `ctx.knowledge_search` for `tamtree.retrieve` — the same search
-        # the managed `knowledge.search` tool runs for an agent, so a node and
-        # an agent can never see one knowledge base differently.
-        retriever=PgRetriever(engine=db_engine, registry=registry, models=models),
         guardrails=guardrails,
         evals=evals,
         promotions=promotions,
@@ -330,6 +381,24 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         # `ctx.assets` (`DbAssetStore` sets RLS `app.workspace_id` per txn;
         # migration 0044 grants the engine role INSERT + SELECT on `assets`).
         asset_db=db_engine.begin,
+        # P2.1 (D-K10): the retrieval seam behind both knowledge nodes — the
+        # `knowledge_search` node through `ctx.knowledge()`, and P6.2's
+        # `tamtree.retrieve` through `ctx.knowledge_search()`. The same service
+        # the agent tool and the search endpoint go through, so a node and an
+        # agent asking the same knowledge base the same question get the same
+        # answer — which is the point of extracting it in P1.2.
+        retriever=EngineRetriever(
+            KnowledgeRetrievalService(engine=db_engine, registry=registry, models=models)
+        ),
+        # P9.1 (D-K11): the write half, behind `ctx.indexing()`. Shares
+        # `ChunkWriter` with the `ingestor` above, so a document a pipeline
+        # indexes and one an upload indexes are the same kind of document — same
+        # chunks, same vectors, same drift guard. It is also the *only* vector
+        # write a workflow can reach (D-K17): there is no seam here for naming a
+        # model or a store.
+        indexer=EngineIndexer(
+            KnowledgeIndexService(engine=db_engine, registry=registry, models=models)
+        ),
     )
 
 
@@ -351,6 +420,7 @@ def _start_debugpy(env: str, host: str = "127.0.0.1", port: int = 5678) -> None:
 def _run_worker(queues: list[str], namespace: str | None, debug: bool = False) -> None:
     import asyncio
 
+    from tamtree_engine import ALL_TASK_QUEUES
     from tamtree_engine.temporal import run_worker
 
     from tamtree_server.audit_sink import record_plugin_inventory
@@ -358,6 +428,11 @@ def _run_worker(queues: list[str], namespace: str | None, debug: bool = False) -
     from tamtree_server.settings import Settings
 
     settings = Settings()
+    # Argument validation before any boot I/O: a typo in `--queues` should say
+    # so, not surface as whatever the first network call happens to hit.
+    for queue in queues:
+        if queue not in ALL_TASK_QUEUES:
+            raise SystemExit(f"unknown task queue {queue!r}; expected one of {ALL_TASK_QUEUES}")
     if debug:
         _start_debugpy(settings.env)
     if settings.metrics_port > 0:
@@ -372,11 +447,15 @@ def _run_worker(queues: list[str], namespace: str | None, debug: bool = False) -
         # SEC-C1 boot guard: refuse to serve activities as an RLS-bypassing role
         # in prod (mirrors the API lifespan guard). Best-effort if the DB is not
         # yet reachable — the worker will fail its first activity anyway.
-        from tamtree_server.db import create_engine, require_non_superuser
+        from tamtree_server.db import check_schema_revision, create_engine, require_non_superuser
 
         guard_engine = create_engine(settings.worker_database_url())
         try:
             await require_non_superuser(guard_engine, component="worker", env=settings.env)
+            # D-E5: a worker that starts is a worker whose queries can run.
+            # Refuse the whole `platform.schema_drift` class up front rather
+            # than discovering it one failed tenant run at a time.
+            await check_schema_revision(guard_engine, component="worker", fatal=True)
         except RuntimeError:
             raise
         except Exception as exc:
@@ -473,6 +552,127 @@ def _rotate_keys(keys_command: str, workspace_id: str | None) -> int:
 
     asyncio.run(_run())
     return 0
+
+
+def _parse_since(value: str) -> "datetime":
+    """`--since` as an operator types it: `2h`, `7d`, `90m`, a bare number of
+    days, or an ISO timestamp. Relative wins the coin toss on ambiguity because
+    triage is nearly always "since the incident started", not "since a date"."""
+    from datetime import UTC, datetime, timedelta
+
+    raw = value.strip()
+    units = {"m": "minutes", "h": "hours", "d": "days", "w": "weeks"}
+    if raw and raw[-1].lower() in units and raw[:-1].replace(".", "", 1).isdigit():
+        amount = float(raw[:-1])
+        return datetime.now(UTC) - timedelta(**{units[raw[-1].lower()]: amount})
+    if raw.replace(".", "", 1).isdigit():
+        return datetime.now(UTC) - timedelta(days=float(raw))
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        raise SystemExit(
+            f"--since {value!r} is neither a window (2h, 7d, 30) nor an ISO timestamp"
+        ) from None
+    # A bare date is a wall-clock instant to whoever typed it; UTC is the only
+    # timezone this process can honestly assume for it.
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+def _format_report(report: "StoredErrorReport") -> str:
+    """`tamtree errors show` — the whole capture, traceback last.
+
+    Coordinates first: whoever is reading this arrived with a ref off a support
+    ticket and needs to know *which run, in which workspace* before any of the
+    Python means anything."""
+    import json
+
+    fields = [
+        ("ref", report.ref),
+        ("captured", report.created_at.isoformat()),
+        ("code", report.code),
+        ("category", report.category),
+        ("workspace", report.workspace_id or "—"),
+        ("run", report.run_id or "—"),
+        ("activity", report.activity or "—"),
+        ("attempt", str(report.attempt)),
+        ("exception", report.exception_class),
+    ]
+    width = max(len(label) for label, _ in fields)
+    lines = [f"{label.rjust(width)}  {value}" for label, value in fields]
+    lines += ["", report.message]
+    if report.context:
+        lines += ["", "context:", json.dumps(report.context, indent=2, default=str)]
+    lines += ["", report.traceback.rstrip()]
+    return "\n".join(lines)
+
+
+def _format_report_row(report: "StoredErrorReport") -> str:
+    """One report per line for triage. The message is cut to its first line: a
+    list is for spotting the shape of an incident, and `show` is one paste away
+    for any row that looks like it."""
+    when = report.created_at.strftime("%Y-%m-%d %H:%M:%S")
+    head = report.message.strip().splitlines()[0] if report.message.strip() else ""
+    if len(head) > 60:
+        head = f"{head[:59]}…"
+    run = (report.run_id or "—")[:8]
+    return f"{when}  {report.ref}  {report.code:<28}  run={run}  {head}"
+
+
+def _errors(args: "argparse.Namespace") -> int:
+    """D-E7/T3.2b: `tamtree errors show <ref>` / `tamtree errors list …` — the
+    operator's side of a failure the tenant only ever saw sanitized.
+
+    A CLI rather than an HTTP endpoint on purpose: these rows hold tracebacks,
+    tracebacks hold tenant data, and no runtime role can read the table at all
+    (migration 0083). Shell access to the owner connection *is* the
+    authorization here, and that is exactly the audience an `ERR-` reference
+    was minted for.
+    """
+    import asyncio
+    import sys
+
+    from tamtree_server.db import create_engine
+    from tamtree_server.errorstore import PostgresErrorReportReader
+    from tamtree_server.settings import Settings
+
+    # Parsed before connecting: a typo'd window should be a usage error, not a
+    # database round-trip that then rejects it.
+    since = _parse_since(args.since) if getattr(args, "since", None) else None
+
+    async def _run() -> int:
+        engine = create_engine(Settings().database_url)
+        try:
+            reader = PostgresErrorReportReader(engine)
+            if args.errors_command == "show":
+                report = await reader.get(args.ref)
+                if report is None:
+                    # Not a crash of ours: a ref can legitimately be gone,
+                    # swept by the §10.4 retention pass.
+                    print(
+                        f"no report for {args.ref} — check the reference, or it may"
+                        " have passed the retention window",
+                        file=sys.stderr,
+                    )
+                    return 1
+                print(_format_report(report))
+                return 0
+            reports = await reader.search(
+                workspace_id=args.workspace,
+                run_id=args.run,
+                category=args.category,
+                since=since,
+                limit=args.limit,
+            )
+            if not reports:
+                print("no reports matched")
+                return 0
+            for report in reports:
+                print(_format_report_row(report))
+            return 0
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(_run())
 
 
 def _seed(ollama: bool) -> int:
@@ -2172,6 +2372,28 @@ def build_parser() -> argparse.ArgumentParser:
     rotate_dek = keys_sub.add_parser("rotate-dek", help="rotate one workspace's DEK")
     rotate_dek.add_argument("--workspace", required=True, help="workspace id to rotate")
 
+    errors = subparsers.add_parser(
+        "errors", help="operator lookup for captured run failures (D-E7, §6.14)"
+    )
+    errors_sub = errors.add_subparsers(dest="errors_command", required=True)
+    errors_show = errors_sub.add_parser(
+        "show", help="print the full capture an ERR- reference resolves to"
+    )
+    errors_show.add_argument("ref", help="the ERR- reference off the run banner or support ticket")
+    errors_list = errors_sub.add_parser("list", help="triage: recent captures, newest first")
+    errors_list.add_argument("--workspace", default=None, help="workspace id to scope to")
+    errors_list.add_argument("--run", default=None, help="run id — one run's whole retry history")
+    errors_list.add_argument(
+        "--category",
+        default=None,
+        choices=["workflow", "resource", "platform", "transient"],
+        help="taxonomy category (platform = ours to fix)",
+    )
+    errors_list.add_argument(
+        "--since", default=None, help="window (2h, 7d, 30 = days) or an ISO timestamp"
+    )
+    errors_list.add_argument("--limit", type=int, default=20, help="rows to print (default 20)")
+
     template = subparsers.add_parser("template", help="template packages (P9.4, §17.9)")
     template_sub = template.add_subparsers(dest="template_command", required=True)
     package = template_sub.add_parser("package", help="export a flow + closure as a template zip")
@@ -2402,7 +2624,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "webhook":
         _run_webhook(args.host, args.port, args.reload)
     elif args.command == "db" and args.db_command == "upgrade":
-        _db_upgrade()
+        return _db_upgrade()
     elif args.command == "db" and args.db_command == "provision-roles":
         _provision_roles()
     elif args.command == "all":
@@ -2419,6 +2641,8 @@ def main(argv: list[str] | None = None) -> int:
         return _seed(args.ollama)
     elif args.command == "keys":
         return _rotate_keys(args.keys_command, getattr(args, "workspace", None))
+    elif args.command == "errors":
+        return _errors(args)
     elif args.command == "template":
         return _template(args)
     elif args.command == "login":

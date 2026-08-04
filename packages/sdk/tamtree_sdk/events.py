@@ -9,7 +9,9 @@ stream only.
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, TypeAdapter
+from pydantic import BaseModel, Field, TypeAdapter, model_validator
+
+from tamtree_sdk.errors import ErrorCategory, category_of
 
 #: The `step_id` a crew segment's events carry. A crew segment is one agent
 #: loop, not a graph node: it records no `StepRecord`, so nothing downstream may
@@ -117,9 +119,31 @@ class RunCompleteEvent(_Base):
 
 
 class RunFailedEvent(_Base):
+    """The terminal failure event (§17.4).
+
+    T3.1: `error_code` is a taxonomy code (`tamtree_sdk.errors.CODE_CATEGORIES`)
+    and `message` is the audience-appropriate sentence — sanitized already for
+    `platform`/`transient`, so this payload is tenant-safe by construction.
+    `category` is *derived* from the code rather than passed in: a consumer
+    switching on blame can never be told something the code contradicts, and an
+    emitter that predates the taxonomy (`composer_failed`) still classifies.
+    """
+
     event: Literal["run_failed"] = "run_failed"
     error_code: str
     message: str
+    # Additive: absent on payloads from a pre-T3.1 worker, which is why the
+    # frontend falls back to deriving it from `error_code` too.
+    category: ErrorCategory | None = None
+    ref: str | None = None  # the ERR- support handle (D-E7), copyable in the UI
+    node_id: str | None = None  # the failing node, when the fault has coordinates
+    attempt: int = 1  # attempts made — what "after N tries" in the UI counts
+
+    @model_validator(mode="after")
+    def _derive_category(self) -> "RunFailedEvent":
+        if self.category is None:
+            self.category = category_of(self.error_code)
+        return self
 
 
 class LlmCallEvent(_Base):

@@ -8,6 +8,9 @@ agent changes every crew that uses it, the next time each one runs.
 The agent page's **Instructions (System Prompt)** section is that system
 prompt — what the agent reads before every reply.
 
+![The Agents list: a stat strip (agent count, runs, average run time, spend), a search and filter toolbar, and a card grid showing each agent's tool/skill/knowledge counts](assets/screenshots/agents-list-light.png#only-light)
+![The Agents list: a stat strip (agent count, runs, average run time, spend), a search and filter toolbar, and a card grid showing each agent's tool/skill/knowledge counts](assets/screenshots/agents-list-dark.png#only-dark)
+
 ## The attach model
 
 An agent's capabilities are additive rows, not a single blob:

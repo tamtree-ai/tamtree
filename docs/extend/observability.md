@@ -50,6 +50,9 @@ before that would be telling you it was free.
 
 Open any run and you get the complete story, whether it finished seconds or months ago.
 
+![A workflow run's detail page: progress, duration and usage tiles, a per-step timeline bar, the step-by-step list on the left, and one step's output on the right](../assets/screenshots/run-detail-light.png#only-light)
+![A workflow run's detail page: progress, duration and usage tiles, a per-step timeline bar, the step-by-step list on the left, and one step's output on the right](../assets/screenshots/run-detail-dark.png#only-dark)
+
 **Two shapes of run, two shapes of story.** A **workflow** run is a sequence of steps, so it gets
 a timeline and a step list. A **crew** run is one agent loop rather than a series of nodes — it
 records no steps at all — so it skips both and leads with the agent's own trace (§4.3). The

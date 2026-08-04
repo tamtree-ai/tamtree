@@ -6,6 +6,9 @@ want — "fetch this feed every morning and post new items to Slack", "add a res
 it changes your draft and stops. Nothing runs, nothing is published, and nothing is saved
 anywhere until you save the flow yourself.
 
+![A crew editor with the Composer panel open on the right: suggested prompts, a text input to describe a change, and the canvas on the left showing a lead agent delegating to two crew members](assets/screenshots/composer-light.png#only-light)
+![A crew editor with the Composer panel open on the right: suggested prompts, a text input to describe a change, and the canvas on the left showing a lead agent delegating to two crew members](assets/screenshots/composer-dark.png#only-dark)
+
 ---
 
 ## 1. Where it is

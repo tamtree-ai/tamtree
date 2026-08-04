@@ -5,7 +5,7 @@
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
-.PHONY: help bootstrap infra infra-down dev worker worker-runs worker-system kill-workers provision-roles migration migrations-check gates test lint kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check journey docs docs-build clean monitoring-sync monitoring-sync-check
+.PHONY: help bootstrap infra infra-down dev worker worker-runs worker-system kill-workers provision-roles migration migrations-check gates test lint kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check journey docs docs-build docs-shots clean monitoring-sync monitoring-sync-check
 
 # A bare `make` lists the targets rather than running the first one — nobody
 # wants `make` to mean `make bootstrap` by accident. Every target's `## text`
@@ -204,6 +204,13 @@ docs: ## serve docs/ with hot reload on http://127.0.0.1:8001
 
 docs-build: ## P10.6 release gate: build the docs into site/ the way CI does
 	uv run --with mkdocs-material mkdocs build --strict
+
+# Not a CI gate — needs a live `make dev` + `make provision-roles` + `tamtree
+# seed --dev` first, same as `make journey`. Regenerate on UI change, never
+# hand-retouch: an image that no longer matches the app is a bug in the app
+# or the doc, and a hand-edit would hide that instead of catching it.
+docs-shots: ## regenerate docs/assets/screenshots/ from the seeded dev stack (needs `make dev`)
+	SHOT_DIR=$(CURDIR)/docs/assets/screenshots pnpm --filter @tamtree/e2e exec playwright test docs-shots.spec.ts
 
 lint: ## ruff + mypy + import-linter + migration history + pnpm lint/typecheck
 	uv run ruff check .

@@ -11,10 +11,10 @@
       
       
       
-        <link rel="prev" href="../contributing/">
+        <link rel="prev" href="../internals/repo-map/">
       
       
-        <link rel="next" href="../reference/node-types/">
+        <link rel="next" href="../internals/data-model/">
       
       
         
@@ -1666,6 +1666,34 @@
                 
   
   
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/repo-map/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Repository map
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
     
   
   
@@ -1727,6 +1755,17 @@
       Table of contents
     </label>
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#readers-map" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reader's map
+      
+    </span>
+  </a>
+  
+</li>
       
         <li class="md-nav__item">
   <a href="#1-decision-record-locked" class="md-nav__link">
@@ -2850,6 +2889,146 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/data-model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Data model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/engine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engine internals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/frontend/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Frontend
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/gates-and-boundaries/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Gates and boundaries
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/releasing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Releasing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -3504,6 +3683,17 @@
       Table of contents
     </label>
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#readers-map" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reader's map
+      
+    </span>
+  </a>
+  
+</li>
       
         <li class="md-nav__item">
   <a href="#1-decision-record-locked" class="md-nav__link">
@@ -4647,6 +4837,66 @@
 <p><strong>Audience note:</strong> this document is written to be executed by an implementing agent (<strong>Claude Opus</strong>) without further architectural decisions. Normative contracts are in §17, configuration in §18, the executor protocol (mission &amp; goals §19.0, per-task loop §19.1, Definition of Done §19.2, decision defaults §19.3, prohibitions §19.4, end-to-end verification §19.5) in §19, and the architectural-extensibility rules (kernel, plugins, OCP enforcement) in §20. The security controls in §7.1 are decision-complete: if one is ambiguous, <strong>stop and ask — never improvise a security choice</strong> (the §19.3 default ladder does not apply inside §7.1). Where this document and <code>ROADMAP.md</code> differ in task detail, <code>ROADMAP.md</code> wins for <em>sequencing</em>, this document wins for <em>behavior</em>.</p>
 </blockquote>
 <hr />
+<h2 id="readers-map">Reader's map<a class="headerlink" href="#readers-map" title="Permanent link">&para;</a></h2>
+<p>This document is normative and self-contained by design (v1.4), which is
+also why it runs to 21 sections — it was written for an implementing agent
+reading start to end, not for a Core developer looking up one thing.
+<a href="../internals/repo-map/"><code>docs/internals/</code></a> is the orientation layer built on
+top of it: shorter, task-shaped pages that link back into the section below
+they need rather than restating it. Start there; come here for the
+column-level, contract-level detail those pages don't repeat.</p>
+<table>
+<thead>
+<tr>
+<th>If you're changing…</th>
+<th>Start at</th>
+<th>Orientation page</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>how a flow or crew actually runs</td>
+<td>§6 Execution Model</td>
+<td><a href="../internals/engine/">Engine internals</a></td>
+</tr>
+<tr>
+<td>a table, a migration, an RLS policy</td>
+<td>§10 Data Model</td>
+<td><a href="../internals/data-model/">Data model</a></td>
+</tr>
+<tr>
+<td>which package owns what</td>
+<td>§12 Repository Layout</td>
+<td><a href="../internals/repo-map/">Repository map</a></td>
+</tr>
+<tr>
+<td>a Studio page</td>
+<td>— (not specified here)</td>
+<td><a href="../internals/frontend/">Frontend</a></td>
+</tr>
+<tr>
+<td>what CI actually enforces</td>
+<td>§13 Testing Strategy, §20</td>
+<td><a href="../internals/gates-and-boundaries/">Gates and boundaries</a></td>
+</tr>
+<tr>
+<td>a node, tool, or plugin</td>
+<td>§17 Normative Contracts, §20</td>
+<td><a href="../package/extension-contracts/">Extension contracts</a></td>
+</tr>
+<tr>
+<td>how to cut a version</td>
+<td>— (not specified here)</td>
+<td><a href="../internals/releasing/">Releasing</a></td>
+</tr>
+</tbody>
+</table>
+<p>If you're driving Tamtree from outside it rather than changing it, this
+document is probably the wrong starting point — see
+<a href="../extend/">Building on Tamtree</a> or <a href="../package/">Packaging</a>
+instead, both of which link back here only where the normative detail
+actually lives here.</p>
+<hr />
 <h2 id="1-decision-record-locked">1. Decision Record (locked)<a class="headerlink" href="#1-decision-record-locked" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -5785,8 +6035,8 @@ visual editor → <code>{{ }}</code> expressions → code nodes (sandboxed Pytho
   <em>Accept:</em> byte-identical-prompt unit test (WS3) updated with delimiters; injection-corpus eval shows the wrapped variant strictly reduces successful instruction-following from chunk content vs. unwrapped baseline.</li>
 <li><strong>SEC-F3 — Channel trust levels gate side effects.</strong> Specified in §6.8 (untrusted-channel runs default to HiL approval for side-effecting tools; per-tool audited <code>allow_autonomous</code> opt-out).
   <em>Accept:</em> see §6.8 validation.</li>
-<li><strong>SEC-F4 — MCP supply-chain controls.</strong> Registering an external MCP server: <code>admin</code>/<code>editor</code> role only; HTTPS with certificate verification (no insecure flag exists); the registered tool list is snapshotted, and on re-sync any changed tool name/description/schema is flagged for re-approval before use (rug-pull detection); MCP tools default <code>side_effecting=true</code> until an admin marks them read-only.
-  <em>Accept:</em> description-drift test — mutate the mock MCP server's tool description, assert the tool is suspended pending re-approval; plaintext <code>http://</code> registration rejected.</li>
+<li><strong>SEC-F4 — MCP supply-chain controls.</strong> Registering an external MCP server: <code>admin</code>/<code>editor</code> role only; HTTPS with certificate verification (no insecure flag exists); the registered tool list is snapshotted, and on re-sync any changed tool name/description/schema is flagged for re-approval before use (rug-pull detection); MCP tools default <code>side_effecting=true</code> until an admin marks them read-only. The snapshot also captures the four MCP annotation hints (<code>readOnlyHint</code>, <code>destructiveHint</code>, <code>idempotentHint</code>, <code>openWorldHint</code>), normalized, with malformed input dropped rather than trusted (<code>tools.annotations</code>, migration 0071) — a server flipping <code>readOnlyHint</code> between syncs trips the same rug-pull detection as a changed description. These hints are advisory only: they sort and pre-select a human's review of gated tools (the MCP server detail page's bulk-triage action marks the declared-read-only subset, behind a dialog stating the claim is unverified) and <strong>never auto-downgrade</strong> a tool's <code>side_effecting</code> flag — there is deliberately no setting that would let them.
+  <em>Accept:</em> description-drift test — mutate the mock MCP server's tool description, assert the tool is suspended pending re-approval; plaintext <code>http://</code> registration rejected; a server that flips <code>readOnlyHint</code> on re-sync also suspends the affected tool.</li>
 <li><strong>SEC-F5 — Scanning covers all imported prompt-bearing content.</strong> The WS3 quarantine scanner runs not only on skills but on <strong>template-imported</strong> agent instructions, policy documents, and flow node parameters of prompt type (the import pipeline §17.9 already flags Code nodes; extend the same pass).
   <em>Accept:</em> template with an injection payload in an agent instruction imports with that agent quarantined-equivalent (draft flagged, cannot publish until reviewed).</li>
 </ul>
@@ -6287,7 +6537,7 @@ Case passes iff all assertions pass; suite score = pass-rate (per-case weights d
 <p><strong>Admission is an API write (normative, migration 0053).</strong> The API is the <em>admission</em> writer for engine- and ai-owned rows, and the split is by verb, not by table: the request path creates the row, the worker moves it through its lifecycle. <code>tamtree_app</code> therefore holds <code>INSERT</code> on <code>runs</code> (every entry surface — <code>/v1/flows/{id}/run</code>, the studio test run, the webhook receiver, the MCP server, a chat message), <code>conversations</code> (studio test chat, widget), <code>flow_versions</code> (publish stages the immutable candidate), and <code>triggers</code>/<code>trigger_state</code>/<code>webhooks</code> (registration follows publish); <code>DELETE</code> on <code>flows</code>/<code>triggers</code>/<code>webhooks</code>; and a <strong>column-scoped</strong> <code>UPDATE</code> on <code>flows</code> (<code>name</code>, <code>folder_id</code>, <code>is_active</code>, <code>active_version_id</code>, <code>updated_at</code>, plus <code>draft_definition</code>/<code>flow_type</code>/<code>task_queue</code> from 0037 and <code>managed_by</code> from 0050), <code>conversations</code> (<code>current_workflow_id</code>, <code>last_active_at</code>, <code>updated_at</code>, <code>end_user_id</code>), and <code>triggers</code> (<code>temporal_schedule_id</code>). What stays out of reach is the point: the app role cannot write a run's <code>status</code>, a <code>run_steps</code> row, a <code>flow_versions</code> <code>definition</code>, or any row's <code>workspace_id</code>. The API process connects on exactly one engine (<code>runtime_database_url()</code>), so there is no second role to fall back on — an ungranted request-path write is a 500, not a downgrade.</p>
 <p><strong>There is no ai process (normative, migration 0057).</strong> <code>tamtree_ai</code> names a <em>package's</em> tables in the map above, not a role anything connects as: the AI harness runs inside the worker, so its writes land as <code>tamtree_engine</code> (<code>provision-roles</code> mints logins for <code>tamtree_app</code>, <code>tamtree_engine</code> and <code>tamtree_threads</code> only). Where an ai-owned table is on a worker path it needs the engine grant too — <code>idempotency_keys</code>, which every side-effecting tool call reads before it executes. The ai role's grants stay in place for the day the harness is extracted; until then they are the specification, not the enforcement point.</p>
 <p><em>Validation:</em> a grants test connects as each role and asserts a write to a non-owned table fails at the DB layer; the app role's full admission matrix (positive <em>and</em> denied) is exercised as <code>tamtree_app</code> in <code>test_app_role_admission_grants.py</code>, and the worker's runtime writes as <code>tamtree_engine</code> in <code>test_worker_role_runtime_grants.py</code>, because the rest of the suite connects as the schema owner, where a missing grant is invisible. Adding a table without an ownership row fails a CI schema-inventory check (§19.4).</p>
-<p><strong>Migration head.</strong> The ledger runs to <strong><code>0070_mcp_server_expects_auth</code></strong> (70 revisions). §10.2 below specifies the <em>core</em> tables column-by-column; feature tables introduced by later revisions are specified where their behavior is — <code>trigger_state</code> in §10.2's trigger note, <code>declarative_extensions</code> and <code>plugin_set</code> in §17.8/§17.10, <code>mcp_servers</code> in WS2, <code>promotion_gates</code> in WS4. Cite the revision that introduced a table when its behavior is normative, so a reader can date a claim against the schema.</p>
+<p><strong>Migration head.</strong> The ledger runs to <strong><code>0072_agent_tools_allow_autonomous</code></strong> (72 revisions) as of this revision of the document — check <code>packages/server/tamtree_server/migrations/versions/</code> for the live count rather than trusting this number, which drifts weekly; see <a href="../internals/data-model/">Data model</a>. §10.2 below specifies the <em>core</em> tables column-by-column; feature tables introduced by later revisions are specified where their behavior is — <code>trigger_state</code> in §10.2's trigger note, <code>declarative_extensions</code> and <code>plugin_set</code> in §17.8/§17.10, <code>mcp_servers</code> in WS2, <code>promotion_gates</code> in WS4. Cite the revision that introduced a table when its behavior is normative, so a reader can date a claim against the schema.</p>
 <h3 id="102-core-tables-column-level-normative">10.2 Core tables (column-level, normative)<a class="headerlink" href="#102-core-tables-column-level-normative" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><span class="n">workspaces</span><span class="p">(</span><span class="n">id</span><span class="p">,</span><span class="w"> </span><span class="n">name</span><span class="p">,</span><span class="w"> </span><span class="n">slug</span><span class="w"> </span><span class="k">UNIQUE</span><span class="p">,</span><span class="w"> </span><span class="n">settings</span><span class="w"> </span><span class="n">jsonb</span><span class="p">,</span><span class="w"> </span><span class="n">created_at</span><span class="p">,</span><span class="w"> </span><span class="n">updated_at</span><span class="p">)</span>
 <span class="w">  </span><span class="c1">-- settings keys include: retention_days (§10.4), capture_prompts (WS3)</span>

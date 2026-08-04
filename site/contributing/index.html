@@ -14,7 +14,7 @@
         <link rel="prev" href="../package/cloud-extensibility/">
       
       
-        <link rel="next" href="../architecture/">
+        <link rel="next" href="../internals/repo-map/">
       
       
         
@@ -1723,17 +1723,6 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#other-release-gates" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Other release gates
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
   <a href="#where-things-live" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1760,6 +1749,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../internals/repo-map/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Repository map
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../architecture/" class="md-nav__link">
         
   
@@ -1768,6 +1785,146 @@
     
   
     Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/data-model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Data model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/engine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engine internals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/frontend/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Frontend
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/gates-and-boundaries/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Gates and boundaries
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/releasing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Releasing
   
 
     
@@ -2459,17 +2616,6 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#other-release-gates" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Other release gates
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
   <a href="#where-things-live" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2547,18 +2693,24 @@ change</strong> that moves the contract, or CI's determinism gate goes red:</p>
 <p>Docs have their own release gate: <code>make docs-build</code> runs <code>mkdocs build --strict</code>,
 so a broken internal link fails the build. <code>make docs</code> serves the site locally on
 :8001.</p>
-<h2 id="other-release-gates">Other release gates<a class="headerlink" href="#other-release-gates" title="Permanent link">&para;</a></h2>
+<p>The full picture — every CI job, the 7 import-linter contracts, coverage
+floors per package, and two things that look like gates and aren't
+(<code>journey.sh</code> isn't release-blocking; the three determinism checks
+regenerate before diffing, so they catch staleness, not a hand-edit) — is on
+<a href="../internals/gates-and-boundaries/">Gates and boundaries</a>.</p>
 <ul>
 <li><code>make security-smoke</code> — fires the hostile Code-node payloads at a running
-  instance.</li>
-<li><code>make journey</code> — the build → run → inspect walkthrough, end to end.</li>
+  instance. This one <em>is</em> release-blocking, alongside <code>kernel-smoke</code>.</li>
+<li><code>make journey</code> — the build → run → inspect walkthrough. Useful, not a gate.</li>
 </ul>
 <h2 id="where-things-live">Where things live<a class="headerlink" href="#where-things-live" title="Permanent link">&para;</a></h2>
 <ul>
-<li><code>packages/</code> — 13 Python and TypeScript packages: <code>engine</code> and <code>ai</code> are the
-  kernel; <code>nodes</code>, <code>guardrails</code>, <code>evals</code> are the built-in extension set; <code>sdk</code>
-  and <code>plugin-sdk</code> are the contracts; <code>server</code>, <code>frontend</code>, <code>widget</code>, <code>runner</code>,
-  <code>authoring</code>, <code>testkit</code> are the rest.</li>
+<li><code>packages/</code> — 13 Python and TypeScript packages, each with its own
+  <code>README.md</code>. See <a href="../internals/repo-map/">Repository map</a> for how they fit
+  together: <code>engine</code> and <code>ai</code> are the kernel; <code>nodes</code>, <code>guardrails</code>, <code>evals</code>
+  are the built-in extension set; <code>sdk</code> and <code>plugin-sdk</code> are the contracts;
+  <code>server</code>, <code>frontend</code>, <code>widget</code>, <code>runner</code>, <code>authoring</code>, <code>testkit</code> are the
+  rest.</li>
 <li><code>docs/</code> — this site. Anything unpublished belongs in <code>planning/</code>, not here.</li>
 <li><code>examples/</code> — the flow corpus, template packages, and the worked
   <code>support-triage-suite</code> that CI runs end to end.</li>
@@ -2568,10 +2720,11 @@ so a broken internal link fails the build. <code>make docs</code> serves the sit
 the mechanically-enforced rules (coverage gates, import boundaries, license
 policy) — is in
 <strong><a href="https://github.com/tamtree/tamtree/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a></strong>
-at the repo root; releases are in
-<strong><a href="https://github.com/tamtree/tamtree/blob/main/RELEASING.md">RELEASING.md</a></strong>.
-See also <a href="../extend/authoring-nodes/">Authoring nodes &amp; tools</a>, <a href="../package/">Packaging</a>,
-and <a href="../architecture/">Architecture</a>.</p>
+at the repo root; releases are in <a href="../internals/releasing/">Releasing</a>.
+See also <a href="../extend/authoring-nodes/">Authoring nodes &amp; tools</a>,
+<a href="../package/">Packaging</a>, and <a href="../architecture/">Architecture</a>, whose
+<a href="../architecture/#readers-map">reader's map</a> points at the rest of
+<code>internals/</code>.</p>
 
 
 

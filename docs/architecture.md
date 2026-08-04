@@ -18,6 +18,34 @@
 
 ---
 
+## Reader's map
+
+This document is normative and self-contained by design (v1.4), which is
+also why it runs to 21 sections — it was written for an implementing agent
+reading start to end, not for a Core developer looking up one thing.
+[`docs/internals/`](internals/repo-map.md) is the orientation layer built on
+top of it: shorter, task-shaped pages that link back into the section below
+they need rather than restating it. Start there; come here for the
+column-level, contract-level detail those pages don't repeat.
+
+| If you're changing… | Start at | Orientation page |
+|---|---|---|
+| how a flow or crew actually runs | §6 Execution Model | [Engine internals](internals/engine.md) |
+| a table, a migration, an RLS policy | §10 Data Model | [Data model](internals/data-model.md) |
+| which package owns what | §12 Repository Layout | [Repository map](internals/repo-map.md) |
+| a Studio page | — (not specified here) | [Frontend](internals/frontend.md) |
+| what CI actually enforces | §13 Testing Strategy, §20 | [Gates and boundaries](internals/gates-and-boundaries.md) |
+| a node, tool, or plugin | §17 Normative Contracts, §20 | [Extension contracts](package/extension-contracts.md) |
+| how to cut a version | — (not specified here) | [Releasing](internals/releasing.md) |
+
+If you're driving Tamtree from outside it rather than changing it, this
+document is probably the wrong starting point — see
+[Building on Tamtree](extend/index.md) or [Packaging](package/index.md)
+instead, both of which link back here only where the normative detail
+actually lives here.
+
+---
+
 ## 1. Decision Record (locked)
 
 | # | Decision | Choice | Rationale |
@@ -623,8 +651,8 @@ Six features fetch user-supplied URLs from inside the deployment (HTTP Request n
   *Accept:* byte-identical-prompt unit test (WS3) updated with delimiters; injection-corpus eval shows the wrapped variant strictly reduces successful instruction-following from chunk content vs. unwrapped baseline.
 - **SEC-F3 — Channel trust levels gate side effects.** Specified in §6.8 (untrusted-channel runs default to HiL approval for side-effecting tools; per-tool audited `allow_autonomous` opt-out).
   *Accept:* see §6.8 validation.
-- **SEC-F4 — MCP supply-chain controls.** Registering an external MCP server: `admin`/`editor` role only; HTTPS with certificate verification (no insecure flag exists); the registered tool list is snapshotted, and on re-sync any changed tool name/description/schema is flagged for re-approval before use (rug-pull detection); MCP tools default `side_effecting=true` until an admin marks them read-only.
-  *Accept:* description-drift test — mutate the mock MCP server's tool description, assert the tool is suspended pending re-approval; plaintext `http://` registration rejected.
+- **SEC-F4 — MCP supply-chain controls.** Registering an external MCP server: `admin`/`editor` role only; HTTPS with certificate verification (no insecure flag exists); the registered tool list is snapshotted, and on re-sync any changed tool name/description/schema is flagged for re-approval before use (rug-pull detection); MCP tools default `side_effecting=true` until an admin marks them read-only. The snapshot also captures the four MCP annotation hints (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), normalized, with malformed input dropped rather than trusted (`tools.annotations`, migration 0071) — a server flipping `readOnlyHint` between syncs trips the same rug-pull detection as a changed description. These hints are advisory only: they sort and pre-select a human's review of gated tools (the MCP server detail page's bulk-triage action marks the declared-read-only subset, behind a dialog stating the claim is unverified) and **never auto-downgrade** a tool's `side_effecting` flag — there is deliberately no setting that would let them.
+  *Accept:* description-drift test — mutate the mock MCP server's tool description, assert the tool is suspended pending re-approval; plaintext `http://` registration rejected; a server that flips `readOnlyHint` on re-sync also suspends the affected tool.
 - **SEC-F5 — Scanning covers all imported prompt-bearing content.** The WS3 quarantine scanner runs not only on skills but on **template-imported** agent instructions, policy documents, and flow node parameters of prompt type (the import pipeline §17.9 already flags Code nodes; extend the same pass).
   *Accept:* template with an injection payload in an agent instruction imports with that agent quarantined-equivalent (draft flagged, cannot publish until reviewed).
 
@@ -861,7 +889,7 @@ snake_case; plural table names; PK `id uuid` (UUIDv7); `created_at/updated_at ti
 
 *Validation:* a grants test connects as each role and asserts a write to a non-owned table fails at the DB layer; the app role's full admission matrix (positive *and* denied) is exercised as `tamtree_app` in `test_app_role_admission_grants.py`, and the worker's runtime writes as `tamtree_engine` in `test_worker_role_runtime_grants.py`, because the rest of the suite connects as the schema owner, where a missing grant is invisible. Adding a table without an ownership row fails a CI schema-inventory check (§19.4).
 
-**Migration head.** The ledger runs to **`0070_mcp_server_expects_auth`** (70 revisions). §10.2 below specifies the *core* tables column-by-column; feature tables introduced by later revisions are specified where their behavior is — `trigger_state` in §10.2's trigger note, `declarative_extensions` and `plugin_set` in §17.8/§17.10, `mcp_servers` in WS2, `promotion_gates` in WS4. Cite the revision that introduced a table when its behavior is normative, so a reader can date a claim against the schema.
+**Migration head.** The ledger runs to **`0072_agent_tools_allow_autonomous`** (72 revisions) as of this revision of the document — check `packages/server/tamtree_server/migrations/versions/` for the live count rather than trusting this number, which drifts weekly; see [Data model](internals/data-model.md). §10.2 below specifies the *core* tables column-by-column; feature tables introduced by later revisions are specified where their behavior is — `trigger_state` in §10.2's trigger note, `declarative_extensions` and `plugin_set` in §17.8/§17.10, `mcp_servers` in WS2, `promotion_gates` in WS4. Cite the revision that introduced a table when its behavior is normative, so a reader can date a claim against the schema.
 
 ### 10.2 Core tables (column-level, normative)
 

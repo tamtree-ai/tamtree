@@ -96,6 +96,49 @@ async def test_an_empty_alembic_version_is_drift(admin_engine: AsyncEngine) -> N
             await check_schema_revision(admin_engine, component="worker", fatal=True)
 
 
+# -- as the roles that actually run it ----------------------------------------
+#
+# Every test above connects as the migration owner, which is the one role the
+# preflight never runs as: the API checks as `tamtree_app` and the worker as
+# `tamtree_engine`. `alembic_version` is alembic's own table and had no grant to
+# either, so the real boot path took the "cannot conclude" branch on every start
+# — the worker's fatal guard silently degraded to a warning. Reading it as the
+# runtime roles is the assertion that was missing.
+
+
+@pytest.fixture(params=["app_engine", "engine_role_engine"])
+def runtime_engine(request: pytest.FixtureRequest) -> AsyncEngine:
+    """The API's role and the worker's role, both non-owner (§10.1)."""
+    return request.getfixturevalue(request.param)
+
+
+async def test_a_runtime_role_can_read_the_revision(
+    runtime_engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    await check_schema_revision(runtime_engine, component="worker", fatal=True)
+    assert not any("skipping preflight" in record.getMessage() for record in caplog.records)
+
+
+async def test_drift_stops_a_worker_connected_as_its_own_role(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """The whole point: the fatal guard has to fire on the connection the worker
+    boots with, not just on the owner's."""
+    async with at_revision(admin_engine, "0001"):
+        with pytest.raises(SchemaDriftError):
+            await check_schema_revision(engine_role_engine, component="worker", fatal=True)
+
+
+async def test_a_runtime_role_cannot_rewrite_the_revision(runtime_engine: AsyncEngine) -> None:
+    """SELECT only. A role that could stamp `alembic_version` could silence its
+    own drift guard; alembic writes it as the owner during `db upgrade`."""
+    from sqlalchemy.exc import ProgrammingError
+
+    with pytest.raises(ProgrammingError):
+        async with runtime_engine.begin() as conn:
+            await conn.execute(text("UPDATE alembic_version SET version_num = '0001'"))
+
+
 # -- the escape hatch ---------------------------------------------------------
 
 

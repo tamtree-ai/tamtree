@@ -14,9 +14,12 @@ two checks the product applies:
   evaluator** against representative items, so a typo in a subscript path is
   caught here rather than three paid vendor calls into a run.
 
-The live half — install into a workspace, publish the body, run it against a
-real image API — is the README's setup walkthrough, because it needs a running
-instance and a funded API key.
+Execution is covered next door, in
+`packages/engine/tests/test_topic_to_video_loop_run.py`: the shipped loop body
+runs on a real Temporal workflow against a local fixture image API, which is
+what proves the passes, the boundary crossing and `on_item_error: skip`. Only
+the *paid* half — a real chat model behind Extract, a funded image key — is
+left to the README's setup walkthrough.
 """
 
 from __future__ import annotations

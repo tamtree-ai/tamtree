@@ -10,7 +10,7 @@ import contextlib
 import json
 import logging
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -191,6 +191,40 @@ _POLL_CONFIG_KEYS = frozenset(
         "input_schema",
     }
 )
+
+
+# A node step is scheduled with `heartbeat_timeout=30s` (`workflows.py`), which
+# exists so a crashed worker is noticed in 30 s rather than after the whole
+# `start_to_close` window. But `_execute_step` used to heartbeat only on entry
+# and on return, so that 30 s doubled as an undocumented ceiling on how long a
+# node may run — it killed any step slower than 30 s regardless of the author's
+# `timeout_s` (default 120 s, and the Media node's own ffmpeg budget is 300 s).
+# Confirmed by a prod-mode run against a real Temporal, not just read off the
+# code. The fix is the standard long-activity pattern: heartbeat from a
+# background task for as long as the node is running, so crash detection keeps
+# its 30 s and duration is bounded by `timeout_s` alone.
+_STEP_HEARTBEAT_S = 10.0
+
+
+@contextlib.asynccontextmanager
+async def _heartbeating(interval_s: float) -> AsyncIterator[None]:
+    """Heartbeat the current activity every `interval_s` for the duration of the
+    block. Only valid inside an activity (both `_execute_step` callers are
+    activities). Heartbeating with no heartbeat timeout set — the dev-mode
+    scheduling path — is a no-op server-side, so this needs no dev branch."""
+
+    async def beat() -> None:
+        while True:
+            await asyncio.sleep(interval_s)
+            activity.heartbeat()
+
+    task = asyncio.ensure_future(beat())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
 
 
 def _node_role(node: NodeInstance, manifest: NodeManifest) -> NodeRole:
@@ -1016,16 +1050,21 @@ class PipelineActivities:
             workspace_id=inp.run.workspace_id,
         )
         try:
-            if guard is not None:
-                # WS4 in-pass inside the failure envelope: a guardrail block
-                # records/publishes its decision, then fails the step through
-                # the same path as any node error (ledger + failed StepRecord).
-                exec_ctx.replace_inputs(await guard.check_inputs(inputs))
-            outputs = await impl.execute(exec_ctx)
-            if guard is not None:
-                outputs = await guard.check_outputs(
-                    outputs, regenerate=lambda: impl.execute(exec_ctx)
-                )
+            # Heartbeat in the background for as long as the node runs: the
+            # 30 s heartbeat timeout is worker-crash detection, not a duration
+            # ceiling (see `_heartbeating`). Covers the guardrail passes too —
+            # a detector calling out to a gateway is just as slow as a node.
+            async with _heartbeating(_STEP_HEARTBEAT_S):
+                if guard is not None:
+                    # WS4 in-pass inside the failure envelope: a guardrail block
+                    # records/publishes its decision, then fails the step through
+                    # the same path as any node error (ledger + failed StepRecord).
+                    exec_ctx.replace_inputs(await guard.check_inputs(inputs))
+                outputs = await impl.execute(exec_ctx)
+                if guard is not None:
+                    outputs = await guard.check_outputs(
+                        outputs, regenerate=lambda: impl.execute(exec_ctx)
+                    )
             # §6.7 `$vars`: check what the step wrote against the flow's
             # declarations, inside the failure envelope — a variable written
             # with the wrong type fails the step like any other node error,

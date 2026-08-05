@@ -1,0 +1,288 @@
+/**
+ * The tile's contract, pinned. Three groups matter most, because all three are
+ * rules a later change could quietly break while everything still *looks*
+ * fine: constant geometry, the badge-corner assignment, and state precedence.
+ *
+ * jsdom computes no layout, so "constant geometry" is asserted on the declared
+ * box (inline width/height) and on the absence of size-changing classes in any
+ * state — the browser-side check lives in `e2e/canvas-v4-pr2.spec.ts`.
+ */
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ReactFlow, ReactFlowProvider } from '@xyflow/react';
+import { render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+
+import type { CanvasNode, TamtreeNodeData } from './convert';
+import { TamtreeNode } from './TamtreeNode';
+import { LABEL_COLLAPSE_ZOOM, TILE_SIZE } from './tiles';
+import { DEFAULT_NODE_SETTINGS, type NodeManifest } from './types';
+
+const LOOP_MANIFEST: NodeManifest = {
+  name: 'tamtree.loop',
+  display_name: 'Loop',
+  description: 'Runs another flow repeatedly.',
+  category: 'Flow',
+  kind: 'action',
+  inputs: [{ name: 'main', type: 'main', required: true }],
+  outputs: [
+    { name: 'main', type: 'main', required: false },
+    { name: 'failed', type: 'error', required: false },
+  ],
+  params: [],
+};
+
+function nodeData(overrides: Partial<TamtreeNodeData> = {}): TamtreeNodeData {
+  return {
+    instance: {
+      id: 'each_ticket',
+      type: 'tamtree.loop',
+      type_version: 1,
+      params: {},
+      position: [0, 0],
+      settings: DEFAULT_NODE_SETTINGS,
+      credentials: {},
+    },
+    manifest: LOOP_MANIFEST,
+    runStatus: 'idle',
+    ...overrides,
+  };
+}
+
+function renderNode(data: Partial<TamtreeNodeData> = {}, selected = false, zoom = 1) {
+  const node: CanvasNode = {
+    id: 'each_ticket',
+    type: 'tamtree',
+    position: { x: 0, y: 0 },
+    width: TILE_SIZE,
+    height: TILE_SIZE,
+    selected,
+    data: nodeData(data),
+  };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const result = render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <ReactFlowProvider>
+          <ReactFlow
+            nodes={[node]}
+            edges={[]}
+            nodeTypes={{ tamtree: TamtreeNode }}
+            defaultViewport={{ x: 0, y: 0, zoom }}
+            minZoom={0.1}
+          />
+        </ReactFlowProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  return result;
+}
+
+/** The tile itself — the element carrying `data-state`. */
+const tile = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-state]')!;
+
+describe('tile geometry', () => {
+  it('declares a constant 72×72 box', () => {
+    const { container } = renderNode();
+    const wrapper = tile(container).parentElement!;
+    expect(wrapper.style.width).toBe('72px');
+    expect(wrapper.style.height).toBe('72px');
+  });
+
+  /* Selection is a ring, a shadow and a GPU scale — never a size change. If it
+     ever became one, every label pill below would reflow and a whole row of
+     tiles would shift the moment you clicked one. */
+  it('never changes its declared box across states', () => {
+    const states: Partial<TamtreeNodeData>[] = [
+      {},
+      { runStatus: 'running' },
+      { runStatus: 'succeeded' },
+      { runStatus: 'failed' },
+      { lintMessage: 'a dead step' },
+    ];
+    for (const state of states) {
+      const { container, unmount } = renderNode(state);
+      const wrapper = tile(container).parentElement!;
+      expect(wrapper.style.width).toBe('72px');
+      expect(wrapper.style.height).toBe('72px');
+      unmount();
+    }
+    const { container } = renderNode({}, true);
+    const wrapper = tile(container).parentElement!;
+    expect(wrapper.style.width).toBe('72px');
+    expect(wrapper.style.height).toBe('72px');
+    expect(tile(container).className).toContain('scale-[1.06]');
+  });
+
+  /* Chrome floors fractional border widths, so a "bold" 2.5px outcome border
+     rendered identical to the 1.5px resting hairline and the signal vanished.
+     Outcome borders are whole pixels on purpose. */
+  it('uses whole-pixel 3px borders for run outcomes', () => {
+    for (const status of ['running', 'succeeded', 'failed'] as const) {
+      const { container, unmount } = renderNode({ runStatus: status });
+      expect(tile(container).className, status).toContain('border-[3px]');
+      unmount();
+    }
+  });
+});
+
+describe('badge corners', () => {
+  it('puts pinned top-left, lint top-right and run status bottom-right', () => {
+    const { container } = renderNode({
+      pinned: true,
+      lintMessage: 'this step is unreachable',
+      runStatus: 'succeeded',
+    });
+    const pin = screen.getByLabelText('Pinned');
+    const lint = screen.getByRole('alert');
+    const status = screen.getByLabelText('Succeeded');
+    expect(pin.className).toContain('-left-[7px]');
+    expect(pin.className).toContain('-top-[7px]');
+    expect(lint.className).toContain('-right-[7px]');
+    expect(lint.className).toContain('-top-[7px]');
+    expect(status.className).toContain('-right-[7px]');
+    expect(status.className).toContain('-bottom-[7px]');
+    // One badge per corner, and bottom-left stays free for the future note.
+    expect(within(tile(container)).queryByTestId('note')).toBeNull();
+  });
+
+  it('shows exactly one run-status badge at a time', () => {
+    const { container, unmount } = renderNode({ runStatus: 'running' });
+    expect(screen.getByLabelText('Running')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Succeeded')).toBeNull();
+    expect(screen.queryByLabelText('Failed')).toBeNull();
+    expect(container).toBeTruthy();
+    unmount();
+
+    renderNode({ runStatus: 'failed' });
+    expect(screen.getByLabelText('Failed')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Running')).toBeNull();
+  });
+});
+
+describe('state precedence', () => {
+  /* running > errored > warning > selected > succeeded > hover > idle.
+     The ordering is the point: a step that failed while selected reads as
+     failed, because selection is information you already have. */
+  it('resolves each conflict in favour of the more urgent state', () => {
+    const cases: [Partial<TamtreeNodeData>, boolean, string][] = [
+      [{ runStatus: 'running', lintMessage: 'x' }, true, 'running'],
+      [{ runStatus: 'failed', lintMessage: 'x' }, true, 'errored'],
+      [{ lintMessage: 'x' }, true, 'warning'],
+      [{ runStatus: 'succeeded' }, true, 'selected'],
+      [{ runStatus: 'succeeded' }, false, 'succeeded'],
+      [{}, false, 'idle'],
+    ];
+    for (const [data, selected, expected] of cases) {
+      const { container, unmount } = renderNode(data, selected);
+      expect(tile(container).dataset.state, expected).toBe(expected);
+      unmount();
+    }
+  });
+});
+
+describe('the label pill', () => {
+  /* Three "Set Fields" steps are told apart only by their ids, and ids are
+     what expressions reference — so the pill names the instance and the icon
+     carries the type. */
+  it('names the instance, and the tooltip names the type', () => {
+    const { container } = renderNode();
+    expect(screen.getByText('each_ticket')).toBeInTheDocument();
+    expect(tile(container).title).toBe('Loop · each_ticket');
+  });
+
+  it('falls back to the raw type when the manifest is missing', () => {
+    const { container } = renderNode({ manifest: undefined });
+    expect(tile(container).title).toBe('tamtree.loop · each_ticket');
+  });
+});
+
+describe('tags', () => {
+  function loopWith(params: Record<string, unknown>) {
+    return renderNode({
+      instance: { ...nodeData().instance, params },
+    });
+  }
+
+  it('renders derived tags under the name', () => {
+    loopWith({ mode: 'batch', batch_size: 25 });
+    expect(screen.getByText('batch')).toBeInTheDocument();
+    expect(screen.getByText('batch 25')).toBeInTheDocument();
+  });
+
+  it('collapses the remainder into a +N chip that lists them', () => {
+    loopWith({ mode: 'batch', batch_size: 25, max_iterations: 100 });
+    const more = screen.getByText('+1');
+    expect(more.title).toBe('max 100');
+  });
+
+  it('renders no tag strip at all when nothing is derived', () => {
+    loopWith({});
+    expect(screen.queryByText('batch')).toBeNull();
+  });
+});
+
+describe('the failure surface', () => {
+  /* A red tile that won't say what went wrong is the worst version of an
+     error state, and a tooltip is the worst place to say it. */
+  it('states the reason on the canvas and links to the trace', () => {
+    renderNode({ runStatus: 'failed', runError: 'Missing field: ticket.email', runId: 'run-9' });
+    expect(screen.getByText('Missing field: ticket.email')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Open trace/ })).toHaveAttribute('href', '/runs/run-9');
+  });
+
+  it('shows no chip when the worker blamed no node', () => {
+    renderNode({ runStatus: 'failed', runId: 'run-9' });
+    expect(screen.queryByRole('link', { name: /Open trace/ })).toBeNull();
+    // The tile still reads as failed — the badge and border carry that.
+    expect(screen.getByLabelText('Failed')).toBeInTheDocument();
+  });
+});
+
+describe('signals carried over from the old card', () => {
+  it('keeps the knowledge subtitle, the lint message and the trigger dot', () => {
+    renderNode({
+      lintMessage: 'this step is unreachable',
+      health: {
+        trigger_id: 't1',
+        kind: 'schedule',
+        node_id: 'each_ticket',
+        enabled: true,
+        last_fire_at: new Date().toISOString(),
+        last_status: 'error',
+        last_error: 'the endpoint could not be reached',
+        fired_count: 1,
+        filtered_count: 0,
+        next_fire_at: null,
+        last_sample: null,
+      },
+    });
+    expect(screen.getByRole('alert').title).toBe('this step is unreachable');
+    expect(screen.getByLabelText(/^Trigger:/)).toBeInTheDocument();
+  });
+
+  it('labels multi-output ports', () => {
+    const { container } = renderNode();
+    // Loop declares two outputs, so both are named beside the tile.
+    expect(within(container).getByText('main')).toBeInTheDocument();
+    expect(within(container).getByText('failed')).toBeInTheDocument();
+  });
+});
+
+describe('zoomed out', () => {
+  /* Below the threshold the pill's 12px text is unreadable, and a canvas of
+     unreadable pills is worse than a canvas of icons — at that zoom you are
+     looking at the *shape* of the workflow, which the tiles carry alone. */
+  it('collapses the pill to a single letter and drops the trimmings', () => {
+    renderNode({ instance: { ...nodeData().instance, params: { mode: 'batch', batch_size: 25 } } }, false, 0.4);
+    expect(screen.getByText('e')).toBeInTheDocument();
+    expect(screen.queryByText('each_ticket')).toBeNull();
+    expect(screen.queryByText('batch')).toBeNull();
+  });
+
+  it('keeps the full name just above the threshold', () => {
+    renderNode({}, false, LABEL_COLLAPSE_ZOOM + 0.01);
+    expect(screen.getByText('each_ticket')).toBeInTheDocument();
+  });
+});

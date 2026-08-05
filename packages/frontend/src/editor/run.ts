@@ -11,6 +11,12 @@ export interface NodeRunState {
   outputRef: string | null;
   durationMs: number | null;
   stepStatus: string | null;
+  /** Why this step failed, from `run_failed`'s `message` when the worker
+   *  blamed this node (`node_id`). Null everywhere else — including on a
+   *  `step_complete` failure, which carries no reason on the wire. The canvas
+   *  shows this beside the failed tile; without it the tile can only say
+   *  "something here went wrong", which is not worth a colour. */
+  error: string | null;
 }
 
 export type ChatRunStatus = 'idle' | 'running' | 'awaiting_human' | 'succeeded' | 'failed';
@@ -299,6 +305,26 @@ function parseHumanContent(content: string): string {
   return content;
 }
 
+/** Attach a run-level failure reason to the node the worker blamed. */
+function blameNode(
+  nodes: Record<string, NodeRunState>,
+  nodeId: string | null | undefined,
+  message: string,
+): Record<string, NodeRunState> {
+  if (!nodeId) return nodes;
+  const existing = nodes[nodeId];
+  return {
+    ...nodes,
+    [nodeId]: {
+      status: 'failed',
+      outputRef: existing?.outputRef ?? null,
+      durationMs: existing?.durationMs ?? null,
+      stepStatus: existing?.stepStatus ?? null,
+      error: message,
+    },
+  };
+}
+
 /** Fold one SSE `data:` payload (already JSON-parsed) into the progress. */
 export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress {
   if (!isKnownEvent(data)) return progress;
@@ -313,6 +339,7 @@ export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress
             outputRef: null,
             durationMs: null,
             stepStatus: null,
+            error: null,
           },
         },
       };
@@ -327,6 +354,7 @@ export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress
             outputRef: data.output_ref,
             durationMs: data.duration_ms,
             stepStatus: data.status,
+            error: null,
           },
         },
       };
@@ -353,6 +381,13 @@ export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress
         status: 'failed',
         chatStatus: 'failed',
         error: data.message,
+        /* T3.1 gives `run_failed` the node it blamed. That was being dropped:
+           the reason reached the chat banner but never the step it was about,
+           so the canvas could only colour a tile red. Fold it onto that node —
+           and mark it failed, since a run can die before the step ever emits a
+           `step_complete`. `node_id` is optional (runs from before T3.1 carry
+           none), so a payload without it leaves the node map alone. */
+        nodes: blameNode(progress.nodes, data.node_id, data.message),
         awaitingHuman: null,
         messages: [
           ...finalizeAssistantStream(progress.messages),

@@ -1,32 +1,103 @@
 /**
- * Canvas node, styled after the demo's `.node` (190px card, icon tile,
- * title/subtitle, status ring). Handles are generated from the §17.2
- * manifest: data ports (`main`/`error`) enter left and leave right; `ai_*`
- * cluster ports enter at the bottom (Agent root) and leave from the top
- * (sub-nodes). Port accents come from PORT_COLORS — the error port reads
- * critical; the run-status ring uses the reserved status colors.
+ * Canvas node — a 72×72 icon tile with its name on a pill below it.
+ *
+ * It used to be a 190px card carrying an icon, a title, a subtitle, an id row
+ * and a lint banner. A canvas of those is a canvas of paragraphs: at eight
+ * steps you are reading, not seeing, and the shape of the workflow — the thing
+ * the canvas exists to show — is buried in text. The tile inverts that. Colour
+ * and drawing carry identity, the pill carries the name, and everything else
+ * is a badge, a chip, or nothing at all.
+ *
+ * ## Geometry is constant
+ *
+ * 72×72, radius 18, in every single state. Selection is a ring, a shadow and a
+ * GPU `transform: scale()`; run outcomes swap the border *colour and width*
+ * within the same box. Nothing here ever changes layout size, so the label pill
+ * never reflows and a row of tiles never shifts as a run walks through it.
+ *
+ * ## Badge corners — one badge per corner, fixed
+ *
+ *     top-left      pinned
+ *     top-right     lint / warning
+ *     bottom-right  run status (running · succeeded · failed)
+ *     bottom-left   RESERVED — the note affordance (deferred: `NodeInstance`
+ *                   has no UI-metadata field, so a note is a FlowDefinition
+ *                   schema change, not presentation). Left empty on purpose so
+ *                   notes can land later without a redesign.
+ *
+ * Trigger health is the one signal that is *not* a corner badge — it is a
+ * status dot on the label pill, because it describes the trigger's standing
+ * over time rather than this run, and the corners are about this run.
+ *
+ * ## State precedence — exactly one state is active
+ *
+ *     running > errored > warning > selected > succeeded > hover > idle
+ *
+ * A step that failed while selected reads as failed. Selection is recoverable
+ * information (you clicked it, you know); a failure is not.
+ *
+ * ## Ports
+ *
+ * Unchanged in behaviour from the card: data ports (`main`/`error`) enter left
+ * and leave right, `ai_*` cluster ports enter at the bottom and leave from the
+ * top, accents from `PORT_COLORS`. Only the box they are anchored to changed.
  */
 
-import { Handle, Position, type NodeProps } from '@xyflow/react';
+import { Handle, Position, useStore, type NodeProps } from '@xyflow/react';
 import { useQuery } from '@tanstack/react-query';
 import { memo } from 'react';
+import { Link } from 'react-router';
 
 import { listKnowledgeBases } from '../lib/knowledge';
 import { cn } from '../lib/utils';
 import type { CanvasNode } from './convert';
 import { isKnowledgeBound, knowledgeSubtitle } from './knowledge-nodes';
+import { Glyph, NodeIcon } from './node-icons';
 import { PORT_COLORS } from './ports';
-import { KIND_TILE } from './tiles';
+import { splitTags, tileTags } from './tile-tags';
+import { LABEL_COLLAPSE_ZOOM, TILE_RADIUS, TILE_SIZE, tileFor } from './tiles';
 import { TONE_DOT, healthBadge } from './trigger-health';
 import type { PortSpec, RunStatus } from './types';
 
 const DATA_PORT_TYPES = new Set(['main', 'error']);
 
-const STATUS_RING: Record<RunStatus, string | null> = {
-  idle: null,
-  running: 'bg-running',
-  succeeded: 'bg-good',
-  failed: 'bg-critical',
+/** The icon:tile ratio. 44 on 72 — an earlier 30px read as timid, a decorative
+ *  mark on a coloured square rather than the thing the tile is *of*. */
+const ICON_SIZE = 44;
+
+type TileState =
+  | 'running'
+  | 'errored'
+  | 'warning'
+  | 'selected'
+  | 'succeeded'
+  | 'idle';
+
+/** The single active state, in precedence order (see the header). `hover` is
+ *  left to CSS — it is the one state that doesn't need to beat anything. */
+function tileState(runStatus: RunStatus, lint: boolean, selected: boolean): TileState {
+  if (runStatus === 'running') return 'running';
+  if (runStatus === 'failed') return 'errored';
+  if (lint) return 'warning';
+  if (selected) return 'selected';
+  if (runStatus === 'succeeded') return 'succeeded';
+  return 'idle';
+}
+
+/** Border and shadow per state. Outcome borders are **3px whole pixels**:
+ *  Chrome floors fractional widths, so a 2.5px "bold" border rendered
+ *  indistinguishable from the resting hairline and the whole signal was lost.
+ *  The resting border is a plain 1px for the same reason — `1.5px` computes to
+ *  1px anyway, and a class that lies about its own value is worse than one
+ *  that doesn't. Widths never move the box: `box-sizing: border-box` means the
+ *  1px→3px swap happens inside the same constant 72×72. */
+const STATE_CLASS: Record<TileState, string> = {
+  running: 'border-[3px] border-brand tamtree-tile-running',
+  errored: 'border-[3px] border-critical shadow-[0_0_0_3px_var(--critical-soft)]',
+  warning: 'border-[3px] border-warning',
+  selected: 'border border-brand shadow-[0_0_0_2px_var(--brand),var(--shadow-lg)] scale-[1.06]',
+  succeeded: 'border-[3px] border-good',
+  idle: 'border hover:border-brand hover:shadow-[0_0_0_1px_var(--brand)]',
 };
 
 function offsetPercent(index: number, count: number): string {
@@ -75,17 +146,21 @@ function PortHandle({
           border: `2px solid ${PORT_COLORS[port.type]}`,
         }}
       />
+      {/* Multi-port labels sit *outside* the tile now — inside a 72px box they
+          would collide with the icon. They keep their existing geometry
+          (offset along the edge, centred on the handle), only the anchor
+          changed. */}
       {labeled && (
         <span
-          className="pointer-events-none absolute text-[9.5px] font-semibold text-ink-3"
+          className="pointer-events-none absolute whitespace-nowrap text-[9.5px] font-semibold text-ink-3"
           style={
             position === Position.Right
-              ? { right: 10, top: offset, transform: 'translateY(-50%)' }
+              ? { left: TILE_SIZE + 8, top: offset, transform: 'translateY(-50%)' }
               : position === Position.Left
-                ? { left: 10, top: offset, transform: 'translateY(-50%)' }
+                ? { right: TILE_SIZE + 8, top: offset, transform: 'translateY(-50%)' }
                 : position === Position.Bottom
-                  ? { left: offset, bottom: 8, transform: 'translateX(-50%)' }
-                  : { left: offset, top: 8, transform: 'translateX(-50%)' }
+                  ? { left: offset, top: TILE_SIZE + 8, transform: 'translateX(-50%)' }
+                  : { left: offset, bottom: TILE_SIZE + 8, transform: 'translateX(-50%)' }
           }
         >
           {port.name}
@@ -95,22 +170,65 @@ function PortHandle({
   );
 }
 
-export const TamtreeNode = memo(function TamtreeNode({
-  data,
-  selected,
-}: NodeProps<CanvasNode>) {
-  const { instance, manifest, runStatus, pinned, health, lintMessage } = data;
-  const tile = KIND_TILE[manifest?.kind ?? 'action'];
-  const ring = STATUS_RING[runStatus];
+/** One corner badge. 19px circles ringed in the canvas colour so they read as
+ *  applied *to* the tile rather than floating beside it. */
+function Badge({
+  corner,
+  className,
+  title,
+  role,
+  ariaLabel,
+  children,
+}: {
+  corner: 'tl' | 'tr' | 'br';
+  className: string;
+  title?: string;
+  role?: string;
+  ariaLabel?: string;
+  children: React.ReactNode;
+}) {
+  const place =
+    corner === 'tl'
+      ? '-left-[7px] -top-[7px]'
+      : corner === 'tr'
+        ? '-right-[7px] -top-[7px]'
+        : '-right-[7px] -bottom-[7px]';
+  return (
+    <span
+      role={role}
+      aria-label={ariaLabel}
+      title={title}
+      className={cn(
+        'absolute z-[2] flex h-[19px] w-[19px] items-center justify-center rounded-full border-2 border-page',
+        place,
+        className,
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodeProps<CanvasNode>) {
+  const { instance, manifest, runStatus, pinned, health, lintMessage, runError, runId } = data;
+  const tile = manifest ? tileFor(manifest) : tileFor({ category: '', kind: 'action' });
+  const state = tileState(runStatus, Boolean(lintMessage), Boolean(selected));
+
+  // Below `LABEL_COLLAPSE_ZOOM` the pill's text is unreadable anyway, so it
+  // becomes a single letter. Subscribing to the transform here (rather than
+  // threading zoom down from FlowCanvas) keeps the read local; React Flow's
+  // store is already the source of truth and only re-renders on change.
+  const zoom = useStore((store) => store.transform[2]);
+  const collapsed = zoom < LABEL_COLLAPSE_ZOOM;
+
   // P12.2 TR10e: only registered triggers carry health, so the dot's presence
   // is itself the "this is live" signal.
   const badge = health ? healthBadge(health) : null;
-  // P9.3: a KB-bound step names the base it is bound to, in place of its
-  // category — "indexes into Support docs" is the fact somebody scanning a
-  // canvas needs, and "Knowledge" is one they can already see from the tile.
-  // `enabled` keeps a flow with no knowledge step from fetching the list at
-  // all; every node that does want it shares one query through TanStack, so a
-  // canvas of ten makes one request.
+  // P9.3: a KB-bound step names the base it is bound to — "indexes into
+  // Support docs" is the fact somebody scanning a canvas needs. `enabled`
+  // keeps a flow with no knowledge step from fetching the list at all; every
+  // node that does want it shares one query, so a canvas of ten makes one
+  // request.
   const bound = isKnowledgeBound(instance.type);
   const bases = useQuery({
     queryKey: ['knowledge-bases'],
@@ -125,6 +243,16 @@ export const TamtreeNode = memo(function TamtreeNode({
       )
     : null;
 
+  /* The pill names the *instance*, not the type. Three "Set Fields" steps are
+     distinguishable only by their ids — which are also what expressions
+     reference (`$node("seed")`) — so the id is the useful label and the type
+     is carried by the icon, the colour and the tooltip. The old card showed
+     both, which is exactly the paragraph the tile is getting rid of. */
+  const typeName = manifest?.display_name ?? instance.type;
+  const label = instance.id;
+  const tooltip = `${typeName} · ${instance.id}`;
+  const { shown, overflow } = splitTags(tileTags(instance));
+
   const inputs = manifest?.inputs ?? [];
   const outputs = manifest?.outputs ?? [];
   const dataIn = inputs.filter((port) => DATA_PORT_TYPES.has(port.type));
@@ -133,75 +261,157 @@ export const TamtreeNode = memo(function TamtreeNode({
   const aiOut = outputs.filter((port) => !DATA_PORT_TYPES.has(port.type));
 
   return (
-    <div
-      className={cn(
-        'relative w-[190px] rounded-[12px] border-[1.5px] border-hairline-2 bg-surface text-[12.5px] shadow-card',
-        lintMessage && 'border-warning',
-        selected && 'border-brand shadow-card-lg ring-[3px] ring-brand-soft-2',
-      )}
-    >
-      <div className="flex items-center gap-2 px-[11px] py-[9px]">
-        <span
-          aria-hidden
-          className={cn(
-            'flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[7px] text-[13px]',
-            tile.className,
-          )}
-        >
-          {tile.glyph}
-        </span>
-        <span className="min-w-0">
-          <span className="block leading-[1.25] font-[650] text-ink">
-            {manifest?.display_name ?? instance.type}
-          </span>
-          <span className="block truncate text-[11px] text-ink-3" title={subtitle ?? undefined}>
-            {subtitle ?? manifest?.category ?? 'Unknown type'}
-          </span>
-        </span>
-      </div>
-      {lintMessage && (
-        <div
-          role="alert"
-          title={lintMessage}
-          className="flex items-start gap-1.5 border-t border-warning-soft bg-warning-soft px-[11px] py-[6px] text-[11px] leading-[1.35] font-medium text-warning-ink"
-        >
-          <span aria-hidden>⚠</span>
-          <span className="min-w-0">{lintMessage}</span>
-        </div>
-      )}
-      <div className="flex items-center gap-1.5 border-t border-hairline px-[11px] py-[7px] font-mono text-[11px] text-ink-3">
-        <span className="min-w-0 truncate">{instance.id}</span>
+    /* The wrapper is exactly the tile. Everything below it is absolutely
+       positioned and so contributes nothing to React Flow's measured node
+       size — which is what keeps edges anchored to the tile's edges and keeps
+       a long name from changing where a connection lands. */
+    <div className="relative" style={{ width: TILE_SIZE, height: TILE_SIZE }}>
+      <div
+        data-state={state}
+        title={tooltip}
+        className={cn(
+          'relative flex h-full w-full items-center justify-center border-solid',
+          'transition-[transform,box-shadow,border-color,border-width] duration-short ease-standard',
+          STATE_CLASS[state],
+        )}
+        style={{
+          borderRadius: TILE_RADIUS,
+          background: tile.soft,
+          color: tile.ink,
+          /* The resting border is the category ink dialled well back, so nine
+             categories side by side read as one system rather than nine
+             alerts. Set inline (not as a class) so the state classes above,
+             which set `border-color`, always win. */
+          ...(state === 'idle' || state === 'selected'
+            ? { borderColor: `color-mix(in srgb, ${tile.ink} 30%, transparent)` }
+            : {}),
+        }}
+      >
+        <NodeIcon type={instance.type} manifest={manifest} size={ICON_SIZE} />
+
+        {/* -- badges: one per corner, ever (see header) -------------------- */}
         {pinned && (
-          <span
+          <Badge
+            corner="tl"
             title="Test runs reuse this step’s pinned output"
-            className="ml-auto shrink-0 rounded-full bg-brand-soft-2 px-1.5 font-sans text-[10px] font-semibold text-brand-ink"
+            ariaLabel="Pinned"
+            role="img"
+            className="border-page bg-surface text-ink-3 shadow-card"
           >
-            📌 Pinned
-          </span>
+            <Glyph name="pin" size={10} strokeWidth={2} />
+          </Badge>
         )}
-        {badge && (
-          <span
-            role="status"
-            aria-label={`Trigger: ${badge.label}`}
-            title={badge.tooltip}
-            className={cn(
-              'shrink-0 rounded-full',
-              !pinned && 'ml-auto',
-              'h-2 w-2',
-              TONE_DOT[badge.tone],
-            )}
-          />
+        {lintMessage && (
+          <Badge corner="tr" role="alert" title={lintMessage} ariaLabel={lintMessage} className="bg-warning text-white">
+            <Glyph name="warn" size={11} strokeWidth={2.4} />
+          </Badge>
         )}
+        {runStatus === 'running' && (
+          <Badge corner="br" role="status" ariaLabel="Running" className="bg-brand text-white">
+            <span className="h-[11px] w-[11px] animate-spin rounded-full border-2 border-white/40 border-t-white" />
+          </Badge>
+        )}
+        {runStatus === 'succeeded' && (
+          <Badge corner="br" role="status" ariaLabel="Succeeded" className="bg-good text-white">
+            <Glyph name="check" size={11} strokeWidth={2.6} />
+          </Badge>
+        )}
+        {runStatus === 'failed' && (
+          <Badge corner="br" role="status" ariaLabel="Failed" className="bg-critical text-white">
+            <Glyph name="cross" size={10} strokeWidth={2.6} />
+          </Badge>
+        )}
+        {/* bottom-left is reserved for the note affordance — see header. */}
       </div>
 
-      {ring && (
+      {/* -- the name, on a pill below the tile ---------------------------- */}
+      <div
+        className="pointer-events-none absolute left-1/2 z-[3] flex -translate-x-1/2 flex-col items-center gap-[5px]"
+        style={{ top: TILE_SIZE + 12 }}
+      >
         <span
           className={cn(
-            'absolute -top-[5px] -right-[5px] h-3 w-3 rounded-full border-2 border-surface',
-            ring,
+            'flex max-w-[150px] items-center gap-1 rounded-[9px] border border-hairline-2 bg-surface px-[9px] py-[3.5px]',
+            'text-[12px] font-[650] leading-none tracking-[-0.012em] text-ink shadow-card',
+            collapsed ? 'justify-center' : 'whitespace-nowrap',
           )}
-        />
-      )}
+          title={tooltip}
+        >
+          {/* Zoomed out, the pill's text is unreadable — so it says one letter
+              and the tiles carry the shape of the workflow on their own. */}
+          <span className={collapsed ? '' : 'truncate'}>{collapsed ? label.charAt(0) : label}</span>
+          {badge && !collapsed && (
+            <span
+              role="status"
+              aria-label={`Trigger: ${badge.label}`}
+              title={badge.tooltip}
+              className={cn('h-2 w-2 shrink-0 rounded-full', TONE_DOT[badge.tone])}
+            />
+          )}
+        </span>
+
+        {/* The KB a knowledge step is bound to — a second, quieter pill. It is
+            the one subtitle worth the vertical space: which base this step
+            reads or writes is not derivable from anything else on screen. */}
+        {subtitle && !collapsed && (
+          <span
+            className="max-w-[150px] truncate rounded-[7px] bg-surface-2 px-[7px] py-[2px] text-[10px] font-medium text-ink-2"
+            title={subtitle}
+          >
+            {subtitle}
+          </span>
+        )}
+
+        {!collapsed && shown.length > 0 && (
+          <span className="flex flex-nowrap items-center gap-1">
+            {shown.map((tag) => (
+              <span
+                key={tag}
+                title={tag}
+                style={{ background: tile.soft, color: tile.ink }}
+                className={cn(
+                  'max-w-[108px] overflow-hidden text-ellipsis whitespace-nowrap rounded-[7px] px-[7px] py-[2px]',
+                  'text-[9.5px] font-bold leading-[1.5]',
+                  // A hairline from the tag's own ink: without it the neutral
+                  // Data wash has no edge at all and stops reading as a pill.
+                  'border border-[color-mix(in_srgb,currentColor_22%,transparent)]',
+                )}
+              >
+                {tag}
+              </span>
+            ))}
+            {overflow.length > 0 && (
+              <span
+                title={overflow.join(' · ')}
+                className="rounded-[7px] border border-hairline-2 bg-surface px-[7px] py-[2px] text-[9.5px] font-bold leading-[1.5] tabular-nums text-ink-3"
+              >
+                +{overflow.length}
+              </span>
+            )}
+          </span>
+        )}
+
+        {/* A failure states itself on the canvas rather than in a tooltip: the
+            whole point of a red tile is that you then need to know *what*, and
+            hunting for it in a hover is the worst version of that. Deliberately
+            not mirrored as field-level highlighting in the inspector — one
+            error surface, not two. */}
+        {runStatus === 'failed' && runError && !collapsed && (
+          <span className="pointer-events-auto max-w-[250px] rounded-[9px] border border-critical-soft bg-critical-soft px-[10px] py-[6px] text-center shadow-card">
+            <span className="block text-[10.5px] font-semibold leading-[1.4] text-critical-ink">
+              {runError}
+            </span>
+            {runId && (
+              <Link
+                to={`/runs/${runId}`}
+                className="mt-1 inline-block text-[10.5px] font-bold text-critical hover:underline"
+              >
+                Open trace →
+              </Link>
+            )}
+          </span>
+        )}
+      </div>
 
       {dataIn.map((port, index) => (
         <PortHandle

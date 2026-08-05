@@ -72,20 +72,51 @@
   --canvas-dot: #3b3129;
 }
 
+/* The running tile's pulse. A halo that expands and fades out of the tile's
+   own border, rather than a spinner or a colour cycle: it reads at any zoom,
+   costs one composited property, and doesn't compete with the spinner badge in
+   the corner (which says *which* signal this is; the pulse says "live"). */
+@keyframes tamtree-run-pulse {
+  0% {
+    box-shadow:
+      0 0 0 0 rgba(var(--brand-rgb), 0.45),
+      0 0 0 2px var(--brand);
+  }
+  70% {
+    box-shadow:
+      0 0 0 12px rgba(var(--brand-rgb), 0),
+      0 0 0 2px var(--brand);
+  }
+  100% {
+    box-shadow:
+      0 0 0 0 rgba(var(--brand-rgb), 0),
+      0 0 0 2px var(--brand);
+  }
+}
+.tamtree-tile-running {
+  animation: tamtree-run-pulse var(--motion-duration-slow) var(--motion-easing-standard) infinite;
+}
+
 /* Reduced motion. index.css already clamps every duration globally, which
    handles transitions; it does *not* stop a looping keyframe animation from
    running (an `animation-duration` of 0.01ms with `infinite` still animates,
    just imperceptibly fast — and it still burns a compositor frame budget).
    Zeroing the tokens here means anything built on them is inert at the source,
-   and `animation: none` on the named canvas keyframes stops the loops outright.
-   The keyframes themselves land with the PRs that introduce them (run pulse and
-   edge dash-flow in PR 3); the selectors are listed there, not pre-declared
-   here, so this block never claims to disable something that doesn't exist. */
+   and `animation: none` on each named canvas keyframe stops the loop outright.
+   Every looping animation added by the canvas work must be listed below — a
+   token at 0ms is not enough on its own. */
 @media (prefers-reduced-motion: reduce) {
   :root {
     --motion-duration-micro: 0ms;
     --motion-duration-short: 0ms;
     --motion-duration-moderate: 0ms;
     --motion-duration-slow: 0ms;
+  }
+  /* The pulse becomes the static halo it would otherwise animate towards, so
+     "this step is running" is still visible — reduced motion means less
+     movement, not less information. */
+  .tamtree-tile-running {
+    animation: none;
+    box-shadow: 0 0 0 3px var(--brand);
   }
 }

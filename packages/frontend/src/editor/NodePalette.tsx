@@ -17,7 +17,8 @@ import {
   type PaletteItem,
   type PaletteNodeItem,
 } from './palette-mode';
-import { KIND_TILE } from './tiles';
+import { NodeIcon } from './node-icons';
+import { KIND_TILE, tileFor } from './tiles';
 import type { FlowDefinition, NodeManifest } from './types';
 
 export const PALETTE_DRAG_TYPE = 'application/tamtree-node';
@@ -85,7 +86,9 @@ export function NodePalette({
       );
     }
 
-    const tile = KIND_TILE[item.manifest.kind];
+    // Category colour and the type's own drawing — the same lookup the canvas
+    // uses, so a step looks the same in the palette as it will on the canvas.
+    const tile = tileFor(item.manifest);
     return (
       <button
         key={item.manifest.name}
@@ -103,7 +106,7 @@ export function NodePalette({
         onClick={() => !item.disabled && onAdd(item.manifest)}
       >
         <span aria-hidden className={cn(TILE_CLASS, tile.className)}>
-          {tile.glyph}
+          <NodeIcon type={item.manifest.name} manifest={item.manifest} size={16} />
         </span>
         <span className="min-w-0 flex-1 truncate">{item.manifest.display_name}</span>
         {item.manifest.tier === 'declarative' && (

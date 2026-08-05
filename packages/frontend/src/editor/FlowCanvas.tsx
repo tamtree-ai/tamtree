@@ -39,6 +39,7 @@ import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCa
 import { listFlows, listTriggerHealth, type TriggerHealth } from '../lib/flows';
 import type { UpstreamRef } from './InsertDataMenu';
 import { CanvasFurniture } from './CanvasFurniture';
+import { TILE_SIZE } from './tiles';
 import {
   crewMemberGraph,
   edgeId,
@@ -91,8 +92,9 @@ type DisplayNode = CanvasNode | MemberCanvasNode;
 
 const NODE_TYPES = { tamtree: TamtreeNode, member: MemberNode };
 
-/* Land the pointer on the node's header rather than its corner. */
-const DROP_OFFSET = { x: 95, y: 24 };
+/** Half a tile, so a click or drop lands the step *centred* on the pointer.
+ *  Was `{95, 24}` — half the old 190px card. */
+const DROP_OFFSET = { x: TILE_SIZE / 2, y: TILE_SIZE / 2 };
 
 function handleName(handle: string | null | undefined, prefix: 'in-' | 'out-'): string {
   if (!handle) return 'main';
@@ -638,13 +640,23 @@ function FlowCanvasInner({
     [composerBusy],
   );
 
-  /* Live run progress → node status rings. */
+  /* Live run progress → the tile's state layer, plus the failure reason and
+     the run it belongs to (so the failed tile's chip can link to the trace). */
   useEffect(() => {
     setNodes((current) =>
       current.map((node) => {
-        const status = run?.nodes[node.id]?.status ?? 'idle';
-        if (node.data.runStatus === status) return node;
-        return { ...node, data: { ...node.data, runStatus: status } };
+        const state = run?.nodes[node.id];
+        const status = state?.status ?? 'idle';
+        const runError = state?.error ?? undefined;
+        const runId = run?.runId;
+        if (
+          node.data.runStatus === status &&
+          node.data.runError === runError &&
+          node.data.runId === runId
+        ) {
+          return node;
+        }
+        return { ...node, data: { ...node.data, runStatus: status, runError, runId } };
       }),
     );
   }, [run, setNodes]);
@@ -1403,6 +1415,13 @@ function FlowCanvasInner({
           attributionPosition="bottom-left"
           fitView
           fitViewOptions={{ maxZoom: 1 }}
+          /* React Flow's default floor of 0.5 is too close for a workflow of
+             any size: you can never get far enough out to see its shape, which
+             is the one thing the tile redesign is for. 0.25 is roughly where a
+             30-step flow fits a laptop screen — and it's the range the label
+             pills collapse in (`LABEL_COLLAPSE_ZOOM`), which is dead code at a
+             0.5 floor. */
+          minZoom={0.25}
           className="bg-page"
         >
           {/* 24px grid — one step up from the old 22, so the dots line up with

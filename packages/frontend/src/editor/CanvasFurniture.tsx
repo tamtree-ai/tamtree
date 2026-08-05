@@ -98,18 +98,18 @@ export function CanvasFurniture({ selectedId, showMiniMap = true }: CanvasFurnit
         />
       )}
       <div className="pointer-events-auto flex items-center gap-0.5 rounded-md border border-hairline bg-surface/95 p-1 shadow-card backdrop-blur">
-        <button type="button" aria-label="Zoom out" title="Zoom out" className={BUTTON_CLASS} onClick={() => zoomOut({ duration: 120 })}>
+        <button type="button" aria-label="Zoom out" title="Zoom out" className={BUTTON_CLASS} onClick={() => zoomOut()}>
           −
         </button>
         <button
           type="button"
           title="Reset zoom to 100%"
           className={`${BUTTON_CLASS} min-w-11 tabular-nums`}
-          onClick={() => zoomTo(1, { duration: 120 })}
+          onClick={() => zoomTo(1, { duration: 160 })}
         >
           {Math.round(zoom * 100)}%
         </button>
-        <button type="button" aria-label="Zoom in" title="Zoom in" className={BUTTON_CLASS} onClick={() => zoomIn({ duration: 120 })}>
+        <button type="button" aria-label="Zoom in" title="Zoom in" className={BUTTON_CLASS} onClick={() => zoomIn()}>
           +
         </button>
         <span aria-hidden className="mx-0.5 h-4 w-px bg-hairline-2" />

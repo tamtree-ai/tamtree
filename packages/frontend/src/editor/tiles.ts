@@ -27,6 +27,18 @@
 import { CATEGORY_ORDER } from './palette-mode';
 import type { NodeManifest } from './types';
 
+/** Tile geometry, constant in every state (see `TamtreeNode`). Selection is a
+ *  ring, a shadow and a GPU `scale()` — never a size change, so the label pill
+ *  below never reflows and a row of tiles never shifts. */
+export const TILE_SIZE = 72;
+export const TILE_RADIUS = 18;
+
+/** Below this zoom the label pill collapses to a single letter. Chosen because
+ *  the pill's 12px text stops being readable around here, and a canvas of
+ *  unreadable pills is worse than a canvas of icons: at that zoom you are
+ *  looking at the *shape* of the workflow, and the tiles alone carry it. */
+export const LABEL_COLLAPSE_ZOOM = 0.6;
+
 export interface Tile {
   /** A representative glyph. Real per-type icons arrive in PR 2's
    *  `node-icons`; this stays as that module's last-resort fallback. */

@@ -24,7 +24,7 @@ import { RunTimeline } from '../components/RunTimeline';
 import { Button } from '../components/ui/button';
 import { fieldClass } from '../components/ui/input';
 import { Modal } from '../components/ui/modal';
-import { KIND_TILE } from '../editor/tiles';
+import { KIND_TILE, tileFor } from '../editor/tiles';
 import type { NodeManifest } from '../editor/types';
 import { useRunStream } from '../hooks/useRunStream';
 import { ApiError, api } from '../lib/api';
@@ -792,7 +792,7 @@ export function RunDetailPage() {
           <div data-testid="step-list">
             {steps.map((step, index) => {
               const manifest = manifests.get(step.node_type);
-              const tile = KIND_TILE[manifest?.kind ?? 'action'];
+              const tile = manifest ? tileFor(manifest) : KIND_TILE.action;
               const isSelected = selected?.node_id === step.node_id && step.node_id != null;
               return (
                 <button

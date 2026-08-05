@@ -37,6 +37,15 @@ export interface TamtreeNodeData {
   /** Task 1.2: a crew lint problem anchored to this node (dead step, second
    *  lead, trigger-in-crew), shown as a warning chip. Undefined when clean. */
   lintMessage?: string;
+  /** Why this step failed, as the worker reported it (`run_failed`'s `message`,
+   *  matched on its `node_id`). Rendered on the canvas beside the failed tile
+   *  rather than in a tooltip — a red tile that won't say what went wrong is
+   *  the worst version of an error state. Undefined unless this node is the
+   *  one the worker blamed. */
+  runError?: string;
+  /** The run the status came from, so the failure chip can link to its trace.
+   *  Undefined outside a run. */
+  runId?: string;
   [key: string]: unknown;
 }
 

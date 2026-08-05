@@ -55,7 +55,7 @@ import {
 import { ExpressionModeField } from './ExpressionModeField';
 import { ModelPickerControl } from './ModelPickerControl';
 import type { UpstreamRef } from './InsertDataMenu';
-import { KIND_TILE } from './tiles';
+import { tileFor } from './tiles';
 import { TONE_DOT, healthBadge } from './trigger-health';
 import type {
   CredentialRequirement,
@@ -1159,7 +1159,7 @@ export function ParamPanel({
     );
   }
 
-  const tile = KIND_TILE[manifest.kind];
+  const tile = tileFor(manifest);
   const values = instance.params;
   // P10.18: `model_profile` (+`model_tier`) render as one unified picker.
   const hasModelPicker = manifest.params.some((field) => field.name === 'model_profile');

@@ -42,7 +42,7 @@ import { CanvasFurniture } from './CanvasFurniture';
 import { EDGE_TYPES } from './DataEdge';
 import { edgePortLabel, edgeRunState } from './edge-run-state';
 import { runSummary } from './run-progress';
-import { TILE_SIZE } from './tiles';
+import { NODE_SLOT_W, TILE_SIZE } from './tiles';
 import {
   crewMemberGraph,
   edgeId,
@@ -82,9 +82,16 @@ import type { MemberFacet } from './member-readthrough';
 import { OutputDrawer } from './OutputDrawer';
 import { ParamPanel } from './ParamPanel';
 import { arePortsCompatible } from './ports';
-import type { RunProgress } from './run';
+import type { NodeRunState, RunProgress } from './run';
 import { TamtreeNode } from './TamtreeNode';
-import type { FlowDefinition, NodeManifest, PinnedData, PinnedItem, PortType } from './types';
+import type {
+  FlowDefinition,
+  NodeManifest,
+  NodeSettings,
+  PinnedData,
+  PinnedItem,
+  PortType,
+} from './types';
 import type { AgentFacet } from '../components/attachments/agent-anchors';
 import { listAgents } from '../lib/agents';
 import { cn } from '../lib/utils';
@@ -225,6 +232,12 @@ export interface EditorSidePanelProps {
   memberFocus?: { facet: MemberFacet; nonce: number } | null;
   onRunFrom?: (nodeId: string) => void;
   runPending?: boolean;
+  /** §17.10 per-node settings (retries / on_error / timeout). */
+  onSettingsChange?: (patch: Partial<NodeSettings>) => void;
+  /** The selected step's state in the current run, for the inspector header. */
+  selectedRunState?: NodeRunState;
+  onDuplicateNode?: () => void;
+  onDeleteNode?: () => void;
 }
 
 /** The Build | Test strip's buttons — the `CodeRunSection` tab idiom. */
@@ -295,6 +308,10 @@ export function EditorSidePanel({
   memberFocus,
   onRunFrom,
   runPending,
+  onSettingsChange,
+  selectedRunState,
+  onDuplicateNode,
+  onDeleteNode,
 }: EditorSidePanelProps) {
   const tabbed = showCrewChat && showComposer;
   const [panelTab, setPanelTab] = useState<'build' | 'test'>('build');
@@ -397,6 +414,11 @@ export function EditorSidePanel({
             onRunFrom && selectedId && !showCrewChat ? () => onRunFrom(selectedId) : undefined
           }
           runFromDisabled={runPending}
+          runFromDisabledReason={runPending ? 'A run is already in flight' : undefined}
+          onSettingsChange={onSettingsChange}
+          runState={selectedRunState}
+          onDuplicate={onDuplicateNode}
+          onDelete={onDeleteNode}
         />
       )}
     </>
@@ -1018,19 +1040,25 @@ function FlowCanvasInner({
     [setNodes, composerBusy],
   );
 
-  /* Palette click: drop near the canvas center, staggered so repeated adds
-     don't stack. */
+  /* Palette click: drop near the canvas centre, laid out on a small grid so
+     repeated adds never land on top of each other. The old 26px diagonal
+     stagger was smaller than a tile, so consecutive adds overlapped — with the
+     190px card that was merely untidy; at 72px the second tile covered enough
+     of the first that clicking it hit the wrong node (found in the browser).
+     The step is `NODE_SLOT_W`, not the tile width: the label pill below a tile
+     is wider than the tile, and two names running together is what actually
+     makes a canvas unreadable. */
   const onPaletteAdd = useCallback(
     (manifest: NodeManifest) => {
       const bounds = wrapper.current?.getBoundingClientRect();
       const screen = bounds
         ? { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }
         : { x: 480, y: 360 };
-      const stagger = (clickDrops.current = (clickDrops.current + 1) % 8);
+      const slot = (clickDrops.current = (clickDrops.current + 1) % 8);
       const center = screenToFlowPosition(screen);
       addNode(manifest, {
-        x: center.x - DROP_OFFSET.x + stagger * 26,
-        y: center.y - DROP_OFFSET.y + stagger * 26,
+        x: center.x - DROP_OFFSET.x + (slot % 4) * NODE_SLOT_W,
+        y: center.y - DROP_OFFSET.y + Math.floor(slot / 4) * (TILE_SIZE + 72),
       });
     },
     [addNode, screenToFlowPosition],
@@ -1314,6 +1342,77 @@ function FlowCanvasInner({
     dispatchHistory({ type: 'commit', definition: latestDraft.current });
   }, []);
 
+  /* §17.10 node settings (retries / on_error / timeout). Same shape as a param
+     edit — one discrete undo entry per change, since each is a single
+     deliberate toggle rather than a stream of keystrokes. */
+  const onSettingsChange = useCallback(
+    (patch: Partial<NodeSettings>) => {
+      if (!selectedId || composerBusy) return;
+      setNodes((current) =>
+        current.map((node) =>
+          node.id === selectedId
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  instance: {
+                    ...node.data.instance,
+                    settings: { ...node.data.instance.settings, ...patch },
+                  },
+                },
+              }
+            : node,
+        ),
+      );
+      pendingCommit.current = true;
+    },
+    [selectedId, setNodes, composerBusy],
+  );
+
+  /* Duplicate: a copy of the step, offset so it doesn't land underneath the
+     original, unconnected, and *selected* — the copy is what you want to edit,
+     and leaving the original selected would have you editing the wrong one.
+     `newNodeInstance` mints the id against the existing set, so the copy can
+     never collide with a node an expression already references. */
+  const onDuplicateNode = useCallback(() => {
+    if (!selectedId || composerBusy) return;
+    setNodes((current) => {
+      const source = current.find((node) => node.id === selectedId);
+      if (!source || !source.data.manifest) return current;
+      const position = { x: source.position.x + NODE_SLOT_W, y: source.position.y + 24 };
+      const existing = new Set(current.map((node) => node.id));
+      const instance = {
+        ...newNodeInstance(source.data.manifest, position, existing),
+        // Everything the user configured comes along; only identity changes.
+        params: structuredClone(source.data.instance.params),
+        settings: { ...source.data.instance.settings },
+        credentials: { ...source.data.instance.credentials },
+      };
+      return [
+        ...current.map((node) => (node.selected ? { ...node, selected: false } : node)),
+        {
+          id: instance.id,
+          type: 'tamtree' as const,
+          position,
+          selected: true,
+          data: { instance, manifest: source.data.manifest, runStatus: 'idle' as const },
+        },
+      ];
+    });
+    pendingCommit.current = true;
+  }, [selectedId, setNodes, composerBusy]);
+
+  /* Delete: the same thing Backspace does, said out loud. The keyboard route
+     is undiscoverable and unavailable to anyone who can't reach that key. */
+  const onDeleteNode = useCallback(() => {
+    if (!selectedId || composerBusy) return;
+    setNodes((current) => current.filter((node) => node.id !== selectedId));
+    setEdges((current) =>
+      current.filter((edge) => edge.source !== selectedId && edge.target !== selectedId),
+    );
+    pendingCommit.current = true;
+  }, [selectedId, setNodes, setEdges, composerBusy]);
+
   /* Manifest credential slots bind like params, but into the §17.10
    * `NodeInstance.credentials` map (slot type -> stored credential id). */
   const onCredentialChange = useCallback(
@@ -1556,6 +1655,10 @@ function FlowCanvasInner({
         memberFocus={memberFocus}
         onRunFrom={onRunFrom}
         runPending={runPending}
+        onSettingsChange={onSettingsChange}
+        selectedRunState={selectedId ? run?.nodes[selectedId] : undefined}
+        onDuplicateNode={selectedId ? onDuplicateNode : undefined}
+        onDeleteNode={selectedId ? onDeleteNode : undefined}
       />
     </div>
   );

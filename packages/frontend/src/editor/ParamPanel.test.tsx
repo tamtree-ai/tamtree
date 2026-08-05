@@ -11,6 +11,7 @@ import {
   type CredentialRequirement,
   type NodeInstance,
   type NodeManifest,
+  type NodeSettings,
   type ParamField,
 } from './types';
 
@@ -30,6 +31,11 @@ interface PanelOptions {
   /** P2.2: what `/api/knowledge-bases` returns for the `listKnowledgeBases`
    *  registry entry — `'error'` makes the call fail instead. */
   knowledgeBases?: { id: string; name: string }[] | 'error';
+  /** Node-level settings on the instance (retries / on_error / timeout). */
+  settings?: Partial<NodeSettings>;
+  /** Extra props under test — the footer actions, the settings editor, and
+   *  the header's last-run line all appear only when their prop is supplied. */
+  props?: Partial<Parameters<typeof ParamPanel>[0]>;
 }
 
 function panel(
@@ -55,7 +61,7 @@ function panel(
     type_version: 1,
     params: values,
     position: [0, 0],
-    settings: DEFAULT_NODE_SETTINGS,
+    settings: { ...DEFAULT_NODE_SETTINGS, ...options.settings },
     credentials: options.bound ?? {},
   };
   const onChange = vi.fn();
@@ -95,6 +101,7 @@ function panel(
           upstreamNames={upstream}
           onChange={onChange}
           onCredentialChange={onCredentialChange}
+          {...options.props}
         />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -749,5 +756,167 @@ describe('knowledge upsert inspector (P9.1)', () => {
       knowledgeBases: [{ id: 'kb-1', name: 'Support docs' }],
     });
     expect(screen.queryByText(/indexes into/i)).toBeNull();
+  });
+});
+
+/* PR 4 — the Setup/Advanced restructure. What matters is that the split is
+   driven by the field's own shape rather than per-node code, that neither
+   section is ever empty-but-present, and that everything the panel used to do
+   still happens. */
+describe('Setup / Advanced', () => {
+  const required: ParamField = { name: 'flow_id', label: 'Flow', type: 'string', required: true };
+  const mode: ParamField = { name: 'mode', label: 'Mode', type: 'string', required: true };
+  const gated: ParamField = {
+    name: 'batch_size',
+    label: 'Batch size',
+    type: 'number',
+    display_options: { show: { mode: ['batch'] } },
+  };
+
+  it('shows Setup fields directly and hides Advanced ones behind a disclosure', () => {
+    panel([required, mode, gated], { mode: 'batch' });
+    expect(screen.getByText('Flow')).toBeInTheDocument();
+    const advanced = screen.getByText('Advanced');
+    expect(advanced).toBeInTheDocument();
+    // `<details>`: the content is in the DOM but the section is closed, which
+    // is what "collapsed by default" means for find-in-page and screen readers.
+    expect(advanced.closest('details')!.open).toBe(false);
+  });
+
+  it('renders no Advanced section when there is nothing to put in it', () => {
+    panel([required, mode]);
+    expect(screen.queryByText('Advanced')).toBeNull();
+  });
+
+  /* Conditional visibility runs first and is untouched: a field the node has
+     ruled out must not appear in a section at all. */
+  it('leaves conditional visibility alone', () => {
+    panel([required, mode, gated], { mode: 'while' });
+    expect(screen.queryByText('Batch size')).toBeNull();
+  });
+
+  it('keeps the empty state for a node with nothing to configure', () => {
+    panel([]);
+    expect(screen.getByText('This step has nothing to configure.')).toBeInTheDocument();
+    expect(screen.queryByText('Advanced')).toBeNull();
+  });
+});
+
+describe('error handling & retries', () => {
+  const onSettingsChange = vi.fn();
+
+  it('offers the §17.10 node settings under Advanced', () => {
+    panel([], {}, [], { props: { onSettingsChange } });
+    const advanced = screen.getByText('Advanced').closest('details')!;
+    expect(advanced).toBeInTheDocument();
+    expect(screen.getByLabelText('Retry if it fails')).toBeInTheDocument();
+    expect(screen.getByLabelText('Give up after')).toBeInTheDocument();
+  });
+
+  it('is absent when the caller cannot persist a change', () => {
+    // Better no control than one that silently does nothing.
+    panel([]);
+    expect(screen.queryByLabelText('Retry if it fails')).toBeNull();
+  });
+
+  it('reveals the retry count only once retries are on', () => {
+    panel([], {}, [], { props: { onSettingsChange } });
+    expect(screen.queryByLabelText('How many times')).toBeNull();
+    panel([], {}, [], { settings: { retry_on_fail: true }, props: { onSettingsChange } });
+    expect(screen.getByLabelText('How many times')).toBeInTheDocument();
+  });
+
+  it('reports a change as a patch', () => {
+    const spy = vi.fn();
+    panel([], {}, [], { props: { onSettingsChange: spy } });
+    fireEvent.click(screen.getByLabelText('Retry if it fails'));
+    expect(spy).toHaveBeenCalledWith({ retry_on_fail: true });
+  });
+
+  it('treats an empty timeout as no limit, not zero', () => {
+    const spy = vi.fn();
+    panel([], {}, [], { settings: { timeout_s: 30 }, props: { onSettingsChange: spy } });
+    fireEvent.change(screen.getByLabelText('Give up after'), { target: { value: '' } });
+    expect(spy).toHaveBeenCalledWith({ timeout_s: null });
+  });
+
+  it('never lets the retry count contradict the switch', () => {
+    const spy = vi.fn();
+    panel([], {}, [], { settings: { retry_on_fail: true }, props: { onSettingsChange: spy } });
+    fireEvent.change(screen.getByLabelText('How many times'), { target: { value: '0' } });
+    expect(spy).toHaveBeenCalledWith({ max_retries: 1 });
+  });
+});
+
+describe('the header and the footer', () => {
+  it('says a step has not run yet, rather than showing nothing', () => {
+    panel([]);
+    expect(screen.getByText('Hasn’t run yet')).toBeInTheDocument();
+  });
+
+  /* Only what the run actually recorded. `NodeRunState` has no cost field, so
+     there is no cost line — a made-up number in the panel people use to debug
+     money-spending steps is the worst possible invention. */
+  it('reports the last run from real data only', () => {
+    panel([], {}, [], {
+      props: {
+        runState: {
+          status: 'succeeded',
+          outputRef: null,
+          durationMs: 4_200,
+          stepStatus: 'succeeded',
+          error: null,
+        },
+      },
+    });
+    expect(screen.getByText(/Succeeded · 4s/)).toBeInTheDocument();
+    expect(screen.queryByText(/\$/)).toBeNull();
+  });
+
+  it('names the failure reason when there is one', () => {
+    panel([], {}, [], {
+      props: {
+        runState: {
+          status: 'failed',
+          outputRef: null,
+          durationMs: 900,
+          stepStatus: 'failed',
+          error: 'credential expired',
+        },
+      },
+    });
+    expect(screen.getByText(/credential expired/)).toBeInTheDocument();
+  });
+
+  it('collects the step actions into one persistent footer', () => {
+    const onRunFrom = vi.fn();
+    const onDuplicate = vi.fn();
+    const onDelete = vi.fn();
+    panel([], {}, [], { props: { onRunFrom, onDuplicate, onDelete } });
+    fireEvent.click(screen.getByRole('button', { name: /Run from here/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Duplicate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(onRunFrom).toHaveBeenCalled();
+    expect(onDuplicate).toHaveBeenCalled();
+    expect(onDelete).toHaveBeenCalled();
+  });
+
+  /* A control that refuses without explaining is worse than no control. */
+  it('says why Run from here is unavailable', () => {
+    panel([], {}, [], {
+      props: {
+        onRunFrom: vi.fn(),
+        runFromDisabled: true,
+        runFromDisabledReason: 'A run is already in flight',
+      },
+    });
+    const button = screen.getByRole('button', { name: /Run from here/ });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('title', 'A run is already in flight');
+  });
+
+  it('shows no footer at all when there are no actions to offer', () => {
+    const { container } = panel([]);
+    expect(container.querySelector('footer')).toBeNull();
   });
 });

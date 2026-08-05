@@ -33,6 +33,12 @@ import type { NodeManifest } from './types';
 export const TILE_SIZE = 72;
 export const TILE_RADIUS = 18;
 
+/** Horizontal room one step occupies. Wider than the tile because the *pill*
+ *  below it is what's widest — space two tiles a tile's width apart and their
+ *  names run into each other, which is what actually makes a canvas unreadable
+ *  (the tiles themselves are fine). Matches the pill's own `max-w`. */
+export const NODE_SLOT_W = 170;
+
 /** Below this zoom the label pill collapses to a single letter. Chosen because
  *  the pill's 12px text stops being readable around here, and a canvas of
  *  unreadable pills is worse than a canvas of icons: at that zoom you are

@@ -81,8 +81,16 @@ split_scenes → per_scene (Loop, batch_size 1) → save_image → …
 failed scene to the loop's `failed` output and carries on.
 
 From `save_image` onward the two flows are **identical** — deliberately, and a
-test enforces it. The only edit is the transformation itself, which is exactly
-what the editor's "extract steps into a Loop" action does for you.
+test enforces it. The only edit is the transformation itself, which is what the
+editor's **"Move into a loop"** action does for you — body flow, publish,
+rewiring and all ([the ramp](../../../docs/two-loops.md#from-one-to-the-other)).
+
+Try it on flow 1 and it teaches the second detail below on its own. Selecting
+`generate_image → fetch_image → save_image` is **refused**, naming the reason:
+`save_image` reads `$node('split_scenes')`, which stays outside the loop. The
+action will not silently move an expression it would break — and the fix is
+exactly what flow 2 does, carry the title inside the pass (`label_image`), so
+nothing has to reach back across the boundary at all.
 
 Two details in flow 2 worth copying:
 

@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, afterEach } from 'vitest';
 
-import { applyRunEvent, newRunProgress, type RunProgress } from './run';
+import { applyRunEvent, newRunProgress, setRunClock, type RunProgress } from './run';
 
 const base = (): RunProgress => newRunProgress('run-1');
 
@@ -31,6 +31,9 @@ describe('applyRunEvent', () => {
       outputRef: 'ws/w/runs/r/steps/greet/output.json',
       durationMs: 12,
       stepStatus: 'succeeded',
+      // `step_complete` carries no reason on the wire, even when it failed —
+      // only `run_failed` does. See the blame tests below.
+      error: null,
     });
   });
 
@@ -211,5 +214,108 @@ describe('applyRunEvent — composer turns (§20.3)', () => {
     const progress = play([{ event: 'not_a_thing', whatever: 1 }]);
     expect(progress.messages).toHaveLength(0);
     expect(progress.composerResult).toBeUndefined();
+  });
+});
+
+/* T3.1 gives `run_failed` the node it blamed and the reason. Both used to stop
+   at the chat banner, so the canvas could colour a tile red and say nothing
+   about why — which is the least useful possible error state. */
+describe('applyRunEvent — run_failed blames a node', () => {
+  it('attaches the reason to the node the worker named', () => {
+    const progress = play([
+      { event: 'step_start', step_id: 'fetch' },
+      {
+        event: 'run_failed',
+        error_code: 'node_error',
+        message: 'Missing field: ticket.email',
+        node_id: 'fetch',
+      },
+    ]);
+    expect(progress.nodes.fetch.status).toBe('failed');
+    expect(progress.nodes.fetch.error).toBe('Missing field: ticket.email');
+    expect(progress.status).toBe('failed');
+  });
+
+  it('marks a node that never reached step_complete', () => {
+    // A run can die before the step reports anything at all; the tile still
+    // has to show which step it died on.
+    const progress = play([
+      {
+        event: 'run_failed',
+        error_code: 'node_error',
+        message: 'credential expired',
+        node_id: 'never_started',
+      },
+    ]);
+    expect(progress.nodes.never_started).toEqual({
+      status: 'failed',
+      outputRef: null,
+      durationMs: null,
+      stepStatus: null,
+      error: 'credential expired',
+    });
+  });
+
+  it('leaves the node map alone when no node is named', () => {
+    // Runs from before T3.1 carry no `node_id`; the run still fails, but
+    // nothing gets blamed for it.
+    const progress = play([
+      { event: 'step_complete', step_id: 'a', status: 'succeeded', duration_ms: 1, output_ref: null },
+      { event: 'run_failed', error_code: 'infra', message: 'worker lost' },
+    ]);
+    expect(progress.status).toBe('failed');
+    expect(progress.error).toBe('worker lost');
+    expect(progress.nodes.a.status).toBe('succeeded');
+    expect(progress.nodes.a.error).toBeNull();
+  });
+
+  it('keeps what the step had already reported', () => {
+    const progress = play([
+      { event: 'step_complete', step_id: 'a', status: 'failed', duration_ms: 90, output_ref: 'ref' },
+      { event: 'run_failed', error_code: 'node_error', message: 'boom', node_id: 'a' },
+    ]);
+    expect(progress.nodes.a).toEqual({
+      status: 'failed',
+      outputRef: 'ref',
+      durationMs: 90,
+      stepStatus: 'failed',
+      error: 'boom',
+    });
+  });
+});
+
+/* The run readout has to freeze the moment the run does. `endedAt` is stamped
+   from the terminal event's arrival, so elapsed stops climbing every time
+   something unrelated re-renders the chip. */
+describe('applyRunEvent — the terminal timestamp', () => {
+  afterEach(() => setRunClock(() => Date.now()));
+
+  it('is null while the run is in flight', () => {
+    const progress = play([{ event: 'step_start', step_id: 'a' }]);
+    expect(progress.endedAt).toBeNull();
+  });
+
+  it('is stamped on run_complete', () => {
+    setRunClock(() => 4_242);
+    const progress = play([{ event: 'run_complete', status: 'succeeded' }]);
+    expect(progress.endedAt).toBe(4_242);
+  });
+
+  it('is stamped on run_failed', () => {
+    setRunClock(() => 99);
+    const progress = play([{ event: 'run_failed', error_code: 'x', message: 'boom' }]);
+    expect(progress.endedAt).toBe(99);
+  });
+});
+
+describe('newRunProgress', () => {
+  /* The denominator is fixed at run start on purpose — the canvas stays
+     editable mid-run, and letting it drive the count would turn "3 of 5" into
+     "3 of 6" because someone dropped a node while watching. */
+  it('records the step total and start time of the flow as submitted', () => {
+    const progress = newRunProgress('r1', 7, 1_000);
+    expect(progress.totalSteps).toBe(7);
+    expect(progress.startedAt).toBe(1_000);
+    expect(progress.endedAt).toBeNull();
   });
 });

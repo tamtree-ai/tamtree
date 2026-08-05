@@ -16,28 +16,63 @@ import { expect, test, type Page } from '@playwright/test';
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
 
+/** A canvas tile, by the *type* it is an instance of.
+ *
+ *  Canvas v4 stopped printing the type on the tile: the label pill names the
+ *  **instance** (`set_2`), because three "Set Fields" steps are told apart only
+ *  by their ids and ids are what expressions reference. The type survives in
+ *  the tile's tooltip, `"{display name} · {id}"` — which is what this matches,
+ *  so every call site can go on naming the type, which is what they mean. */
 const canvasNode = (page: Page, text: string) =>
-  page.locator('.react-flow__node', { hasText: text });
+  page.locator('.react-flow__node').filter({ has: page.locator(`[title^="${text} · "]`) });
 
+/** Add a step, unconnected.
+ *
+ *  Canvas v4's library rail appends a click-added step **after the current
+ *  selection** and wires it main→main, which is what you want when building
+ *  forwards — but this test lays its four steps out and draws the connections
+ *  itself, so it clears the selection first and keeps the graph its own. */
 async function addStep(page: Page, search: string, name: string) {
+  await clearSelection(page);
   await page.getByLabel('Search steps').fill(search);
   await page.getByRole('button', { name, exact: true }).click();
   await expect(canvasNode(page, name)).toBeVisible();
 }
 
-const fitView = (page: Page) => page.getByRole('button', { name: 'fit view' }).click();
+/* Canvas v4 replaced React Flow's stock `<Controls>` (whose button was
+   labelled "fit view") with the canvas furniture's own Fit. */
+const fitView = (page: Page) => page.getByRole('button', { name: 'Fit', exact: true }).click();
 
 /** React Flow leaves a multi-selection alone when you click a node that is
- *  already in it, so a fresh selection has to start from an empty pane. */
-const clearSelection = (page: Page) =>
-  page.locator('.react-flow__pane').click({ position: { x: 320, y: 620 } });
+ *  already in it, so a fresh selection has to start from an empty pane.
+ *
+ *  Down the left edge at mid height: clear of the undo/redo bar (top-left), of
+ *  React Flow's attribution (bottom-left), of the zoom furniture (bottom-right)
+ *  and of the two columns of steps this test lays out. */
+async function clearSelection(page: Page) {
+  const pane = await page.locator('.react-flow__pane').boundingBox();
+  if (!pane) throw new Error('canvas pane not visible');
+  await page.mouse.click(pane.x + 40, pane.y + pane.height / 2);
+}
 
-async function moveNode(page: Page, text: string, x: number, y: number) {
+/** Drag a step to a point given as a **fraction of the canvas**, not as screen
+ *  pixels.
+ *
+ *  Absolute coordinates were pinned to a four-column editor — app nav, a 240px
+ *  step palette, canvas, inspector — and canvas v4 deleted the palette column
+ *  and docked a node-library rail above the canvas instead. Every one of the
+ *  old numbers then pointed at chrome rather than canvas, and the steps landed
+ *  where their ports could not be reached. Measuring the canvas keeps this
+ *  honest through the next layout change as well. */
+async function moveNode(page: Page, text: string, fx: number, fy: number) {
+  const canvas = await page.locator('.react-flow').boundingBox();
   const box = await canvasNode(page, text).boundingBox();
-  if (!box) throw new Error(`node not visible: ${text}`);
+  if (!canvas || !box) throw new Error(`node not visible: ${text}`);
   await page.mouse.move(box.x + box.width / 2, box.y + 10);
   await page.mouse.down();
-  await page.mouse.move(x, y, { steps: 10 });
+  await page.mouse.move(canvas.x + canvas.width * fx, canvas.y + canvas.height * fy, {
+    steps: 10,
+  });
   await page.mouse.up();
 }
 
@@ -76,15 +111,13 @@ test('a run of steps moves into a Loop, and the rewritten flow still runs', asyn
   await addStep(page, 'set fields', 'Set Fields');
   await addStep(page, 'no operation', 'No Operation');
   await addStep(page, 'wait', 'Wait');
-  /* The canvas is the narrow middle of four columns — app nav (240) + step
-     palette (240) + canvas + inspector (320) — so on a 1440×900 viewport it
-     only spans x ∈ [480, 1120]. Dropping a node outside that band puts it
-     under a panel AND starts React Flow's auto-pan, which slides the rest of
-     the graph off screen; two columns inside the band is what fits. */
-  await moveNode(page, 'Manual Trigger', 600, 180);
-  await moveNode(page, 'Set Fields', 980, 180);
-  await moveNode(page, 'No Operation', 600, 480);
-  await moveNode(page, 'Wait', 980, 480);
+  /* Two columns and two rows, well inside the canvas. Dropping a step outside
+     it puts the step under chrome AND starts React Flow's auto-pan, which
+     slides the rest of the graph off screen. */
+  await moveNode(page, 'Manual Trigger', 0.25, 0.28);
+  await moveNode(page, 'Set Fields', 0.68, 0.28);
+  await moveNode(page, 'No Operation', 0.25, 0.72);
+  await moveNode(page, 'Wait', 0.68, 0.72);
   await connect(page, 'Manual Trigger', 'Set Fields');
   await expect(page.locator('.react-flow__edge')).toHaveCount(1);
   await connect(page, 'Set Fields', 'No Operation');
@@ -150,5 +183,11 @@ test('a run of steps moves into a Loop, and the rewritten flow still runs', asyn
   await page.goto(parentUrl);
   await expect(canvasNode(page, 'Loop')).toBeVisible();
   await page.getByRole('button', { name: /Test run/ }).click();
-  await expect(page.getByText('Run succeeded')).toBeVisible({ timeout: 120_000 });
+  /* Canvas v4's run chip states what actually happened rather than a verdict:
+     "Ran in 4s · 2 of 2 steps" on success, "Run failed · 4s" otherwise (see
+     `run-progress.ts`). So "Ran in" *is* the success assertion, and the step
+     count makes it say the whole rewritten flow ran, not just the first step. */
+  await expect(page.getByText(/^Ran in .+ · \d+ of \d+ steps$/)).toBeVisible({
+    timeout: 120_000,
+  });
 });

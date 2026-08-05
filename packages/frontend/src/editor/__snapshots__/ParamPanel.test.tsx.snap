@@ -6,27 +6,46 @@ exports[`ParamPanel field rendering > renders the boolean field 1`] = `
     class="flex h-full w-full flex-col border-l border-hairline bg-surface"
   >
     <header
-      class="flex items-center gap-2.5 border-b border-hairline px-4 py-3"
+      class="flex items-start gap-2.5 border-b border-hairline px-4 py-3"
     >
       <span
         aria-hidden="true"
-        class="flex size-6 items-center justify-center rounded-[6px] text-[13px] bg-running-soft text-running-ink"
+        class="flex size-8 shrink-0 items-center justify-center rounded-[8px] bg-running-soft text-running-ink"
       >
-        ◇
+        <span
+          aria-hidden="true"
+          style="font-size: 11.78px; line-height: 1; width: 19px; text-align: center;"
+        >
+          ◇
+        </span>
       </span>
       <div
-        class="min-w-0"
+        class="min-w-0 flex-1"
       >
         <div
-          class="truncate text-[14px] font-[650] text-ink"
+          class="flex items-center gap-1.5"
         >
-          Demo Step
+          <span
+            class="truncate text-[14px] font-[650] text-ink"
+          >
+            Demo Step
+          </span>
+          <span
+            class="shrink-0 rounded-full px-1.5 py-px text-[10px] font-semibold bg-running-soft text-running-ink"
+          >
+            Core
+          </span>
         </div>
         <div
           class="truncate font-mono text-[11px] text-ink-3"
         >
           demo_1
         </div>
+        <p
+          class="mt-1 text-[11px] text-ink-3"
+        >
+          Hasn’t run yet
+        </p>
       </div>
     </header>
     <div
@@ -72,27 +91,46 @@ exports[`ParamPanel field rendering > renders the code field 1`] = `
     class="flex h-full w-full flex-col border-l border-hairline bg-surface"
   >
     <header
-      class="flex items-center gap-2.5 border-b border-hairline px-4 py-3"
+      class="flex items-start gap-2.5 border-b border-hairline px-4 py-3"
     >
       <span
         aria-hidden="true"
-        class="flex size-6 items-center justify-center rounded-[6px] text-[13px] bg-running-soft text-running-ink"
+        class="flex size-8 shrink-0 items-center justify-center rounded-[8px] bg-running-soft text-running-ink"
       >
-        ◇
+        <span
+          aria-hidden="true"
+          style="font-size: 11.78px; line-height: 1; width: 19px; text-align: center;"
+        >
+          ◇
+        </span>
       </span>
       <div
-        class="min-w-0"
+        class="min-w-0 flex-1"
       >
         <div
-          class="truncate text-[14px] font-[650] text-ink"
+          class="flex items-center gap-1.5"
         >
-          Demo Step
+          <span
+            class="truncate text-[14px] font-[650] text-ink"
+          >
+            Demo Step
+          </span>
+          <span
+            class="shrink-0 rounded-full px-1.5 py-px text-[10px] font-semibold bg-running-soft text-running-ink"
+          >
+            Core
+          </span>
         </div>
         <div
           class="truncate font-mono text-[11px] text-ink-3"
         >
           demo_1
         </div>
+        <p
+          class="mt-1 text-[11px] text-ink-3"
+        >
+          Hasn’t run yet
+        </p>
       </div>
     </header>
     <div
@@ -187,27 +225,46 @@ exports[`ParamPanel field rendering > renders the collection field 1`] = `
     class="flex h-full w-full flex-col border-l border-hairline bg-surface"
   >
     <header
-      class="flex items-center gap-2.5 border-b border-hairline px-4 py-3"
+      class="flex items-start gap-2.5 border-b border-hairline px-4 py-3"
     >
       <span
         aria-hidden="true"
-        class="flex size-6 items-center justify-center rounded-[6px] text-[13px] bg-running-soft text-running-ink"
+        class="flex size-8 shrink-0 items-center justify-center rounded-[8px] bg-running-soft text-running-ink"
       >
-        ◇
+        <span
+          aria-hidden="true"
+          style="font-size: 11.78px; line-height: 1; width: 19px; text-align: center;"
+        >
+          ◇
+        </span>
       </span>
       <div
-        class="min-w-0"
+        class="min-w-0 flex-1"
       >
         <div
-          class="truncate text-[14px] font-[650] text-ink"
+          class="flex items-center gap-1.5"
         >
-          Demo Step
+          <span
+            class="truncate text-[14px] font-[650] text-ink"
+          >
+            Demo Step
+          </span>
+          <span
+            class="shrink-0 rounded-full px-1.5 py-px text-[10px] font-semibold bg-running-soft text-running-ink"
+          >
+            Core
+          </span>
         </div>
         <div
           class="truncate font-mono text-[11px] text-ink-3"
         >
           demo_1
         </div>
+        <p
+          class="mt-1 text-[11px] text-ink-3"
+        >
+          Hasn’t run yet
+        </p>
       </div>
     </header>
     <div
@@ -240,27 +297,46 @@ exports[`ParamPanel field rendering > renders the credential field 1`] = `
     class="flex h-full w-full flex-col border-l border-hairline bg-surface"
   >
     <header
-      class="flex items-center gap-2.5 border-b border-hairline px-4 py-3"
+      class="flex items-start gap-2.5 border-b border-hairline px-4 py-3"
     >
       <span
         aria-hidden="true"
-        class="flex size-6 items-center justify-center rounded-[6px] text-[13px] bg-running-soft text-running-ink"
+        class="flex size-8 shrink-0 items-center justify-center rounded-[8px] bg-running-soft text-running-ink"
       >
-        ◇
+        <span
+          aria-hidden="true"
+          style="font-size: 11.78px; line-height: 1; width: 19px; text-align: center;"
+        >
+          ◇
+        </span>
       </span>
       <div
-        class="min-w-0"
+        class="min-w-0 flex-1"
       >
         <div
-          class="truncate text-[14px] font-[650] text-ink"
+          class="flex items-center gap-1.5"
         >
-          Demo Step
+          <span
+            class="truncate text-[14px] font-[650] text-ink"
+          >
+            Demo Step
+          </span>
+          <span
+            class="shrink-0 rounded-full px-1.5 py-px text-[10px] font-semibold bg-running-soft text-running-ink"
+          >
+            Core
+          </span>
         </div>
         <div
           class="truncate font-mono text-[11px] text-ink-3"
         >
           demo_1
         </div>
+        <p
+          class="mt-1 text-[11px] text-ink-3"
+        >
+          Hasn’t run yet
+        </p>
       </div>
     </header>
     <div
@@ -336,27 +412,46 @@ exports[`ParamPanel field rendering > renders the json field 1`] = `
     class="flex h-full w-full flex-col border-l border-hairline bg-surface"
   >
     <header
-      class="flex items-center gap-2.5 border-b border-hairline px-4 py-3"
+      class="flex items-start gap-2.5 border-b border-hairline px-4 py-3"
     >
       <span
         aria-hidden="true"
-        class="flex size-6 items-center justify-center rounded-[6px] text-[13px] bg-running-soft text-running-ink"
+        class="flex size-8 shrink-0 items-center justify-center rounded-[8px] bg-running-soft text-running-ink"
       >
-        ◇
+        <span
+          aria-hidden="true"
+          style="font-size: 11.78px; line-height: 1; width: 19px; text-align: center;"
+        >
+          ◇
+        </span>
       </span>
       <div
-        class="min-w-0"
+        class="min-w-0 flex-1"
       >
         <div
-          class="truncate text-[14px] font-[650] text-ink"
+          class="flex items-center gap-1.5"
         >
-          Demo Step
+          <span
+            class="truncate text-[14px] font-[650] text-ink"
+          >
+            Demo Step
+          </span>
+          <span
+            class="shrink-0 rounded-full px-1.5 py-px text-[10px] font-semibold bg-running-soft text-running-ink"
+          >
+            Core
+          </span>
         </div>
         <div
           class="truncate font-mono text-[11px] text-ink-3"
         >
           demo_1
         </div>
+        <p
+          class="mt-1 text-[11px] text-ink-3"
+        >
+          Hasn’t run yet
+        </p>
       </div>
     </header>
     <div
@@ -389,27 +484,46 @@ exports[`ParamPanel field rendering > renders the load_options field 1`] = `
     class="flex h-full w-full flex-col border-l border-hairline bg-surface"
   >
     <header
-      class="flex items-center gap-2.5 border-b border-hairline px-4 py-3"
+      class="flex items-start gap-2.5 border-b border-hairline px-4 py-3"
     >
       <span
         aria-hidden="true"
-        class="flex size-6 items-center justify-center rounded-[6px] text-[13px] bg-running-soft text-running-ink"
+        class="flex size-8 shrink-0 items-center justify-center rounded-[8px] bg-running-soft text-running-ink"
       >
-        ◇
+        <span
+          aria-hidden="true"
+          style="font-size: 11.78px; line-height: 1; width: 19px; text-align: center;"
+        >
+          ◇
+        </span>
       </span>
       <div
-        class="min-w-0"
+        class="min-w-0 flex-1"
       >
         <div
-          class="truncate text-[14px] font-[650] text-ink"
+          class="flex items-center gap-1.5"
         >
-          Demo Step
+          <span
+            class="truncate text-[14px] font-[650] text-ink"
+          >
+            Demo Step
+          </span>
+          <span
+            class="shrink-0 rounded-full px-1.5 py-px text-[10px] font-semibold bg-running-soft text-running-ink"
+          >
+            Core
+          </span>
         </div>
         <div
           class="truncate font-mono text-[11px] text-ink-3"
         >
           demo_1
         </div>
+        <p
+          class="mt-1 text-[11px] text-ink-3"
+        >
+          Hasn’t run yet
+        </p>
       </div>
     </header>
     <div
@@ -469,27 +583,46 @@ exports[`ParamPanel field rendering > renders the multi_options field 1`] = `
     class="flex h-full w-full flex-col border-l border-hairline bg-surface"
   >
     <header
-      class="flex items-center gap-2.5 border-b border-hairline px-4 py-3"
+      class="flex items-start gap-2.5 border-b border-hairline px-4 py-3"
     >
       <span
         aria-hidden="true"
-        class="flex size-6 items-center justify-center rounded-[6px] text-[13px] bg-running-soft text-running-ink"
+        class="flex size-8 shrink-0 items-center justify-center rounded-[8px] bg-running-soft text-running-ink"
       >
-        ◇
+        <span
+          aria-hidden="true"
+          style="font-size: 11.78px; line-height: 1; width: 19px; text-align: center;"
+        >
+          ◇
+        </span>
       </span>
       <div
-        class="min-w-0"
+        class="min-w-0 flex-1"
       >
         <div
-          class="truncate text-[14px] font-[650] text-ink"
+          class="flex items-center gap-1.5"
         >
-          Demo Step
+          <span
+            class="truncate text-[14px] font-[650] text-ink"
+          >
+            Demo Step
+          </span>
+          <span
+            class="shrink-0 rounded-full px-1.5 py-px text-[10px] font-semibold bg-running-soft text-running-ink"
+          >
+            Core
+          </span>
         </div>
         <div
           class="truncate font-mono text-[11px] text-ink-3"
         >
           demo_1
         </div>
+        <p
+          class="mt-1 text-[11px] text-ink-3"
+        >
+          Hasn’t run yet
+        </p>
       </div>
     </header>
     <div
@@ -537,27 +670,46 @@ exports[`ParamPanel field rendering > renders the notice field 1`] = `
     class="flex h-full w-full flex-col border-l border-hairline bg-surface"
   >
     <header
-      class="flex items-center gap-2.5 border-b border-hairline px-4 py-3"
+      class="flex items-start gap-2.5 border-b border-hairline px-4 py-3"
     >
       <span
         aria-hidden="true"
-        class="flex size-6 items-center justify-center rounded-[6px] text-[13px] bg-running-soft text-running-ink"
+        class="flex size-8 shrink-0 items-center justify-center rounded-[8px] bg-running-soft text-running-ink"
       >
-        ◇
+        <span
+          aria-hidden="true"
+          style="font-size: 11.78px; line-height: 1; width: 19px; text-align: center;"
+        >
+          ◇
+        </span>
       </span>
       <div
-        class="min-w-0"
+        class="min-w-0 flex-1"
       >
         <div
-          class="truncate text-[14px] font-[650] text-ink"
+          class="flex items-center gap-1.5"
         >
-          Demo Step
+          <span
+            class="truncate text-[14px] font-[650] text-ink"
+          >
+            Demo Step
+          </span>
+          <span
+            class="shrink-0 rounded-full px-1.5 py-px text-[10px] font-semibold bg-running-soft text-running-ink"
+          >
+            Core
+          </span>
         </div>
         <div
           class="truncate font-mono text-[11px] text-ink-3"
         >
           demo_1
         </div>
+        <p
+          class="mt-1 text-[11px] text-ink-3"
+        >
+          Hasn’t run yet
+        </p>
       </div>
     </header>
     <div
@@ -586,27 +738,46 @@ exports[`ParamPanel field rendering > renders the number field 1`] = `
     class="flex h-full w-full flex-col border-l border-hairline bg-surface"
   >
     <header
-      class="flex items-center gap-2.5 border-b border-hairline px-4 py-3"
+      class="flex items-start gap-2.5 border-b border-hairline px-4 py-3"
     >
       <span
         aria-hidden="true"
-        class="flex size-6 items-center justify-center rounded-[6px] text-[13px] bg-running-soft text-running-ink"
+        class="flex size-8 shrink-0 items-center justify-center rounded-[8px] bg-running-soft text-running-ink"
       >
-        ◇
+        <span
+          aria-hidden="true"
+          style="font-size: 11.78px; line-height: 1; width: 19px; text-align: center;"
+        >
+          ◇
+        </span>
       </span>
       <div
-        class="min-w-0"
+        class="min-w-0 flex-1"
       >
         <div
-          class="truncate text-[14px] font-[650] text-ink"
+          class="flex items-center gap-1.5"
         >
-          Demo Step
+          <span
+            class="truncate text-[14px] font-[650] text-ink"
+          >
+            Demo Step
+          </span>
+          <span
+            class="shrink-0 rounded-full px-1.5 py-px text-[10px] font-semibold bg-running-soft text-running-ink"
+          >
+            Core
+          </span>
         </div>
         <div
           class="truncate font-mono text-[11px] text-ink-3"
         >
           demo_1
         </div>
+        <p
+          class="mt-1 text-[11px] text-ink-3"
+        >
+          Hasn’t run yet
+        </p>
       </div>
     </header>
     <div
@@ -637,27 +808,46 @@ exports[`ParamPanel field rendering > renders the options field 1`] = `
     class="flex h-full w-full flex-col border-l border-hairline bg-surface"
   >
     <header
-      class="flex items-center gap-2.5 border-b border-hairline px-4 py-3"
+      class="flex items-start gap-2.5 border-b border-hairline px-4 py-3"
     >
       <span
         aria-hidden="true"
-        class="flex size-6 items-center justify-center rounded-[6px] text-[13px] bg-running-soft text-running-ink"
+        class="flex size-8 shrink-0 items-center justify-center rounded-[8px] bg-running-soft text-running-ink"
       >
-        ◇
+        <span
+          aria-hidden="true"
+          style="font-size: 11.78px; line-height: 1; width: 19px; text-align: center;"
+        >
+          ◇
+        </span>
       </span>
       <div
-        class="min-w-0"
+        class="min-w-0 flex-1"
       >
         <div
-          class="truncate text-[14px] font-[650] text-ink"
+          class="flex items-center gap-1.5"
         >
-          Demo Step
+          <span
+            class="truncate text-[14px] font-[650] text-ink"
+          >
+            Demo Step
+          </span>
+          <span
+            class="shrink-0 rounded-full px-1.5 py-px text-[10px] font-semibold bg-running-soft text-running-ink"
+          >
+            Core
+          </span>
         </div>
         <div
           class="truncate font-mono text-[11px] text-ink-3"
         >
           demo_1
         </div>
+        <p
+          class="mt-1 text-[11px] text-ink-3"
+        >
+          Hasn’t run yet
+        </p>
       </div>
     </header>
     <div
@@ -717,27 +907,46 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
     class="flex h-full w-full flex-col border-l border-hairline bg-surface"
   >
     <header
-      class="flex items-center gap-2.5 border-b border-hairline px-4 py-3"
+      class="flex items-start gap-2.5 border-b border-hairline px-4 py-3"
     >
       <span
         aria-hidden="true"
-        class="flex size-6 items-center justify-center rounded-[6px] text-[13px] bg-running-soft text-running-ink"
+        class="flex size-8 shrink-0 items-center justify-center rounded-[8px] bg-running-soft text-running-ink"
       >
-        ◇
+        <span
+          aria-hidden="true"
+          style="font-size: 11.78px; line-height: 1; width: 19px; text-align: center;"
+        >
+          ◇
+        </span>
       </span>
       <div
-        class="min-w-0"
+        class="min-w-0 flex-1"
       >
         <div
-          class="truncate text-[14px] font-[650] text-ink"
+          class="flex items-center gap-1.5"
         >
-          Demo Step
+          <span
+            class="truncate text-[14px] font-[650] text-ink"
+          >
+            Demo Step
+          </span>
+          <span
+            class="shrink-0 rounded-full px-1.5 py-px text-[10px] font-semibold bg-running-soft text-running-ink"
+          >
+            Core
+          </span>
         </div>
         <div
           class="truncate font-mono text-[11px] text-ink-3"
         >
           demo_1
         </div>
+        <p
+          class="mt-1 text-[11px] text-ink-3"
+        >
+          Hasn’t run yet
+        </p>
       </div>
     </header>
     <div
@@ -804,27 +1013,46 @@ exports[`manifest credential slots > matches the snapshot for a credential slot 
     class="flex h-full w-full flex-col border-l border-hairline bg-surface"
   >
     <header
-      class="flex items-center gap-2.5 border-b border-hairline px-4 py-3"
+      class="flex items-start gap-2.5 border-b border-hairline px-4 py-3"
     >
       <span
         aria-hidden="true"
-        class="flex size-6 items-center justify-center rounded-[6px] text-[13px] bg-running-soft text-running-ink"
+        class="flex size-8 shrink-0 items-center justify-center rounded-[8px] bg-running-soft text-running-ink"
       >
-        ◇
+        <span
+          aria-hidden="true"
+          style="font-size: 11.78px; line-height: 1; width: 19px; text-align: center;"
+        >
+          ◇
+        </span>
       </span>
       <div
-        class="min-w-0"
+        class="min-w-0 flex-1"
       >
         <div
-          class="truncate text-[14px] font-[650] text-ink"
+          class="flex items-center gap-1.5"
         >
-          Demo Step
+          <span
+            class="truncate text-[14px] font-[650] text-ink"
+          >
+            Demo Step
+          </span>
+          <span
+            class="shrink-0 rounded-full px-1.5 py-px text-[10px] font-semibold bg-running-soft text-running-ink"
+          >
+            Core
+          </span>
         </div>
         <div
           class="truncate font-mono text-[11px] text-ink-3"
         >
           demo_1
         </div>
+        <p
+          class="mt-1 text-[11px] text-ink-3"
+        >
+          Hasn’t run yet
+        </p>
       </div>
     </header>
     <div

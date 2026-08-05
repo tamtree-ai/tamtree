@@ -1,0 +1,101 @@
+/**
+ * What a run's progress can honestly be said to be.
+ *
+ * The one rule here is negative: **there is no percentage of time.** A run's
+ * total duration is unknowable — a step can call a model, wait on a human, or
+ * poll for an hour — so any "63%" derived from elapsed time is a number the UI
+ * made up. The mock could do it because its runs were scripted with known
+ * durations; real ones aren't.
+ *
+ * What *is* knowable, and so what this reports:
+ *
+ * - **elapsed** — the client's own clock since the run started. A fact.
+ * - **completed of total** — steps that reached a terminal state, over the
+ *   steps in the flow. Also a fact, and the number people actually want.
+ * - **fraction** — completed/total, for the hairline bar. It is a fraction *of
+ *   steps*, never of time, and the bar stops where the run stopped.
+ *
+ * Every consumer (the toolbar chip, the canvas bar) reads this, so they can
+ * never disagree about how far along a run is.
+ */
+
+import type { RunProgress } from './run';
+
+export interface RunSummary {
+  status: RunProgress['status'];
+  /** Steps that reached a terminal state (succeeded or failed). */
+  completed: number;
+  /** Steps in the flow. Zero when the caller doesn't know yet. */
+  total: number;
+  /** Completed / total, clamped to 0–1. The hairline bar's width. */
+  fraction: number;
+  /** Milliseconds since the run started, by the client's clock. */
+  elapsedMs: number;
+  /** True once a step has failed — the bar stops here and turns critical. */
+  failed: boolean;
+  /** Plain-language elapsed, e.g. `4s`, `1m 12s`. */
+  elapsed: string;
+  /** The whole chip in one string, e.g. `12s · 3 of 5 steps`. */
+  label: string;
+}
+
+/** `4s`, `59s`, `1m 12s`, `2h 5m`. Never a bare number of milliseconds — the
+ *  chip is read at a glance and a unit is what makes that possible. */
+export function formatElapsed(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  // A run that finished in 400ms reading "Ran in 0s" says it took no time at
+  // all, which is both wrong and slightly unnerving. Sub-second gets its own
+  // phrasing; rounding up to 1s would be a small lie told constantly.
+  if (ms > 0 && seconds === 0) return '<1s';
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+/**
+ * Fold a live `RunProgress` into what the UI is allowed to claim.
+ *
+ * `total` is the number of steps in the flow, which `RunProgress` cannot know
+ * — it only holds the steps that have reported. Pass the canvas's node count.
+ */
+export function runSummary(
+  progress: RunProgress,
+  total: number,
+  startedAt: number,
+  now: number = Date.now(),
+): RunSummary {
+  // A finished run's elapsed time is fixed. `endedAt` is stamped when the
+  // terminal event arrives, so the readout stops the moment the run does
+  // rather than drifting on every unrelated re-render.
+  const at = progress.endedAt ?? now;
+  const states = Object.values(progress.nodes);
+  const completed = states.filter(
+    (state) => state.status === 'succeeded' || state.status === 'failed',
+  ).length;
+  const failed = states.some((state) => state.status === 'failed') || progress.status === 'failed';
+  // A run that reports more steps than the flow has (a loop's inner steps, a
+  // stale count) must not drive the bar past full or below empty.
+  const fraction = total > 0 ? Math.min(1, Math.max(0, completed / total)) : 0;
+  const elapsedMs = Math.max(0, at - startedAt);
+  const elapsed = formatElapsed(elapsedMs);
+
+  const steps = total > 0 ? `${Math.min(completed, total)} of ${total} steps` : `${completed} steps`;
+  const label =
+    progress.status === 'failed'
+      ? `Run failed · ${elapsed}`
+      : progress.status === 'succeeded'
+        ? `Ran in ${elapsed} · ${steps}`
+        : `${elapsed} · ${steps}`;
+
+  return {
+    status: progress.status,
+    completed,
+    total,
+    fraction,
+    elapsedMs,
+    failed,
+    elapsed,
+    label,
+  };
+}

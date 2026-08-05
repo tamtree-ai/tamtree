@@ -12,7 +12,6 @@ import {
   addEdge,
   Background,
   BackgroundVariant,
-  Controls,
   ReactFlow,
   ReactFlowProvider,
   useEdgesState,
@@ -49,6 +48,25 @@ import {
   type TriggerHealth,
 } from '../lib/flows';
 import type { UpstreamRef } from './InsertDataMenu';
+import { CanvasFurniture } from './CanvasFurniture';
+import { CommandPalette, type Command } from './CommandPalette';
+import { EmptyCanvasState } from './EmptyCanvasState';
+import { NodeLibraryRail } from './NodeLibraryRail';
+import { NodePickerPopover } from './NodePickerPopover';
+import { EDGE_TYPES } from './DataEdge';
+import {
+  downstreamOf,
+  EdgeInsertContext,
+  insertEligibility,
+  insertLayout,
+  insertPorts,
+  isInsertableEdge,
+  spliceEdges,
+  type EdgeInsertTarget,
+} from './edge-insert';
+import { edgePortLabel, edgeRunState } from './edge-run-state';
+import { runSummary } from './run-progress';
+import { NODE_SLOT_W, TILE_SIZE } from './tiles';
 import {
   crewMemberGraph,
   edgeId,
@@ -95,9 +113,16 @@ import type { MemberFacet } from './member-readthrough';
 import { OutputDrawer } from './OutputDrawer';
 import { ParamPanel } from './ParamPanel';
 import { arePortsCompatible } from './ports';
-import type { RunProgress } from './run';
+import type { NodeRunState, RunProgress } from './run';
 import { TamtreeNode } from './TamtreeNode';
-import type { FlowDefinition, NodeManifest, PinnedData, PinnedItem, PortType } from './types';
+import type {
+  FlowDefinition,
+  NodeManifest,
+  NodeSettings,
+  PinnedData,
+  PinnedItem,
+  PortType,
+} from './types';
 import type { AgentFacet } from '../components/attachments/agent-anchors';
 import { listAgents } from '../lib/agents';
 import { cn } from '../lib/utils';
@@ -108,8 +133,9 @@ type DisplayNode = CanvasNode | MemberCanvasNode;
 
 const NODE_TYPES = { tamtree: TamtreeNode, member: MemberNode };
 
-/* Land the pointer on the node's header rather than its corner. */
-const DROP_OFFSET = { x: 95, y: 24 };
+/** Half a tile, so a click or drop lands the step *centred* on the pointer.
+ *  Was `{95, 24}` — half the old 190px card. */
+const DROP_OFFSET = { x: TILE_SIZE / 2, y: TILE_SIZE / 2 };
 
 function handleName(handle: string | null | undefined, prefix: 'in-' | 'out-'): string {
   if (!handle) return 'main';
@@ -131,6 +157,46 @@ const TEXTLESS_INPUT_TYPES = new Set([
   'color',
   'file',
 ]);
+
+/**
+ * A hairline across the top of the canvas while a run is in flight.
+ *
+ * It advances by **completed steps**, never by elapsed time — a run's total
+ * duration is unknowable, so a time-based bar is a number the UI invented (see
+ * `run-progress.ts`). On failure it stops exactly where the run stopped and
+ * turns critical: the position is itself the information, so animating it to
+ * full or resetting it to zero would destroy the one thing it has to say.
+ *
+ * Deliberately a bare 2px line and nothing else. The step count and elapsed
+ * time live in the header chip, which is where a number belongs; a second
+ * numeric readout on the canvas would compete with the tiles.
+ */
+function RunProgressBar({ run }: { run: RunProgress | null | undefined }) {
+  // Elapsed is not shown here, so this only needs to re-render when the run
+  // does — no timer.
+  if (!run) return null;
+  const summary = runSummary(run, run.totalSteps, run.startedAt);
+  const done = run.status === 'succeeded';
+  return (
+    <div
+      role="progressbar"
+      aria-label="Run progress"
+      aria-valuemin={0}
+      aria-valuemax={run.totalSteps}
+      aria-valuenow={summary.completed}
+      aria-valuetext={summary.label}
+      className="pointer-events-none absolute inset-x-0 top-0 z-20 h-[2px] bg-hairline-2"
+    >
+      <div
+        className={cn(
+          'h-full transition-[width] duration-moderate ease-standard',
+          summary.failed ? 'bg-critical' : done ? 'bg-good' : 'bg-brand',
+        )}
+        style={{ width: `${summary.fraction * 100}%` }}
+      />
+    </div>
+  );
+}
 
 /** True when a keystroke landed inside something that owns its own text undo —
  * a text field, a contentEditable (PillInput), or a CodeMirror surface (the ƒx
@@ -197,6 +263,12 @@ export interface EditorSidePanelProps {
   memberFocus?: { facet: MemberFacet; nonce: number } | null;
   onRunFrom?: (nodeId: string) => void;
   runPending?: boolean;
+  /** §17.10 per-node settings (retries / on_error / timeout). */
+  onSettingsChange?: (patch: Partial<NodeSettings>) => void;
+  /** The selected step's state in the current run, for the inspector header. */
+  selectedRunState?: NodeRunState;
+  onDuplicateNode?: () => void;
+  onDeleteNode?: () => void;
 }
 
 /** The Build | Test strip's buttons — the `CodeRunSection` tab idiom. */
@@ -267,6 +339,10 @@ export function EditorSidePanel({
   memberFocus,
   onRunFrom,
   runPending,
+  onSettingsChange,
+  selectedRunState,
+  onDuplicateNode,
+  onDeleteNode,
 }: EditorSidePanelProps) {
   const tabbed = showCrewChat && showComposer;
   const [panelTab, setPanelTab] = useState<'build' | 'test'>('build');
@@ -369,6 +445,11 @@ export function EditorSidePanel({
             onRunFrom && selectedId && !showCrewChat ? () => onRunFrom(selectedId) : undefined
           }
           runFromDisabled={runPending}
+          runFromDisabledReason={runPending ? 'A run is already in flight' : undefined}
+          onSettingsChange={onSettingsChange}
+          runState={selectedRunState}
+          onDuplicate={onDuplicateNode}
+          onDelete={onDeleteNode}
         />
       )}
     </>
@@ -396,6 +477,11 @@ export interface FlowCanvasProps {
   onRunFrom?: (nodeId: string) => void;
   /** Disables "Run from here" while a run is already in flight. */
   runPending?: boolean;
+  /** Fires the whole draft — the header's "Test run", reachable from ⌘K so a
+   *  build/run loop never needs the mouse. Undefined for a crew, which has no
+   *  test run at all (the backend 409s); the command is then absent, not
+   *  disabled, because it is not a thing a crew can do. */
+  onTestRun?: () => void;
   /** T3.2: a step to select on arrival — a failed run's banner links here with
    *  the node its failure names, and the point of the link is landing on that
    *  node's params rather than on the graph in general. */
@@ -413,13 +499,14 @@ function FlowCanvasInner({
   run,
   onRunFrom,
   runPending,
+  onTestRun,
   focusNodeId,
 }: FlowCanvasProps) {
   const initial = useMemo(() => flowToGraph(definition, manifests), [definition, manifests]);
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>(initial.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initial.edges);
   const [pinnedData, setPinnedData] = useState<PinnedData>(definition.pinned_data ?? {});
-  const { screenToFlowPosition } = useReactFlow();
+  const { screenToFlowPosition, fitView } = useReactFlow();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const wrapper = useRef<HTMLDivElement>(null);
@@ -616,6 +703,58 @@ function FlowCanvasInner({
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [undo, redo]);
 
+  /* Space arms panning — mirrored onto the wrapper as `data-pan-armed` purely
+     so CSS can show the `grab` cursor (index.css). React Flow does the panning
+     itself off `panActivationKeyCode`, but it exposes no "the key is down" state
+     to style from, and a pointer that never changes shape gives no hint the
+     mode exists. Cursor sequence: default → grab (space held) → grabbing
+     (dragging). `isEditableTarget` keeps a space typed into the inspector from
+     arming the canvas; the blur/visibility reset stops the class sticking when
+     the tab is switched away mid-hold. */
+  const [pickerOpen, setPickerOpen] = useState(false);
+  /* Search text the picker opens with — ⌘K hands over a query that matched no
+     command rather than dead-ending on it. Cleared with the picker. */
+  const [pickerQuery, setPickerQuery] = useState<string | undefined>(undefined);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  /* Two pieces of canvas furniture ⌘K can toggle. Both live here rather than
+     inside their components so a command and a click are the same edit. */
+  const [railOpen, setRailOpen] = useState(true);
+  const [showMiniMap, setShowMiniMap] = useState(true);
+  /* The connection a "+" was clicked on. Non-null puts the one picker into
+     insert mode rather than opening a second one — same surface, different
+     question. */
+  const [insertTarget, setInsertTarget] = useState<EdgeInsertTarget | null>(null);
+  /* "This step has more than one output — connect one to continue." Set by a
+     splice that could only wire its upstream half; cleared as soon as the step
+     has an outgoing connection, by any route. */
+  const [insertHint, setInsertHint] = useState<{
+    nodeId: string;
+    targetId: string;
+    name: string;
+  } | null>(null);
+  const [panArmed, setPanArmed] = useState(false);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.code !== 'Space' || event.repeat) return;
+      if (isEditableTarget(event.target)) return;
+      setPanArmed(true);
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.code === 'Space') setPanArmed(false);
+    };
+    const disarm = () => setPanArmed(false);
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', disarm);
+    document.addEventListener('visibilitychange', disarm);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', disarm);
+      document.removeEventListener('visibilitychange', disarm);
+    };
+  }, []);
+
   /* Pin state → node badges. */
   useEffect(() => {
     setNodes((current) =>
@@ -649,13 +788,23 @@ function FlowCanvasInner({
     [composerBusy],
   );
 
-  /* Live run progress → node status rings. */
+  /* Live run progress → the tile's state layer, plus the failure reason and
+     the run it belongs to (so the failed tile's chip can link to the trace). */
   useEffect(() => {
     setNodes((current) =>
       current.map((node) => {
-        const status = run?.nodes[node.id]?.status ?? 'idle';
-        if (node.data.runStatus === status) return node;
-        return { ...node, data: { ...node.data, runStatus: status } };
+        const state = run?.nodes[node.id];
+        const status = state?.status ?? 'idle';
+        const runError = state?.error ?? undefined;
+        const runId = run?.runId;
+        if (
+          node.data.runStatus === status &&
+          node.data.runError === runError &&
+          node.data.runId === runId
+        ) {
+          return node;
+        }
+        return { ...node, data: { ...node.data, runStatus: status, runError, runId } };
       }),
     );
   }, [run, setNodes]);
@@ -946,7 +1095,8 @@ function FlowCanvasInner({
         to_node: connection.target,
         to_port: handleName(connection.targetHandle, 'in-'),
       });
-      setEdges((current) => addEdge({ ...connection, id }, current));
+      // `type: 'data'` — same renderer as every edge from `flowToGraph`.
+      setEdges((current) => addEdge({ ...connection, id, type: 'data' }, current));
       pendingCommit.current = true;
     },
     [setEdges, composerBusy],
@@ -959,11 +1109,15 @@ function FlowCanvasInner({
         const existing = new Set(current.map((node) => node.id));
         const instance = newNodeInstance(manifest, position, existing);
         return [
-          ...current,
+          // The new step takes the selection: it is the one you are about to
+          // configure, and a drop that left the previous selection intact sent
+          // your next inspector edit to the wrong node.
+          ...current.map((node) => (node.selected ? { ...node, selected: false } : node)),
           {
             id: instance.id,
             type: 'tamtree' as const,
             position,
+            selected: true,
             data: { instance, manifest, runStatus: 'idle' as const },
           },
         ];
@@ -973,22 +1127,252 @@ function FlowCanvasInner({
     [setNodes, composerBusy],
   );
 
-  /* Palette click: drop near the canvas center, staggered so repeated adds
-     don't stack. */
+  /* Add a step immediately after `anchor` and wire it up, as one undo entry.
+     Only `main`→`main` is connected: those are the ports that mean "and then",
+     and guessing at an If's `true`/`false` or an error output would wire the
+     flow wrongly while looking like it had helped. If either side has no main
+     port, the step still lands — unconnected and lint-flagged, which is the
+     honest outcome and exactly what a drag-drop produces. */
+  const appendAfter = useCallback(
+    (anchor: CanvasNode, manifest: NodeManifest) => {
+      const position = { x: anchor.position.x + NODE_SLOT_W, y: anchor.position.y };
+      const canChain =
+        (anchor.data.manifest?.outputs ?? []).some((port) => port.name === 'main') &&
+        manifest.inputs.some((port) => port.name === 'main');
+      setNodes((current) => {
+        const existing = new Set(current.map((node) => node.id));
+        const instance = newNodeInstance(manifest, position, existing);
+        if (canChain) {
+          const connection = {
+            from_node: anchor.id,
+            from_port: 'main',
+            to_node: instance.id,
+            to_port: 'main',
+          };
+          setEdges((edges) => [
+            ...edges,
+            {
+              id: edgeId(connection),
+              type: 'data' as const,
+              source: anchor.id,
+              sourceHandle: 'out-main',
+              target: instance.id,
+              targetHandle: 'in-main',
+            },
+          ]);
+        }
+        return [
+          ...current.map((node) => (node.selected ? { ...node, selected: false } : node)),
+          {
+            id: instance.id,
+            type: 'tamtree' as const,
+            position,
+            // The new step is what you want to configure next.
+            selected: true,
+            data: { instance, manifest, runStatus: 'idle' as const },
+          },
+        ];
+      });
+      pendingCommit.current = true;
+    },
+    [setNodes, setEdges],
+  );
+
+  /* Splice a step into an existing connection, as **one** undo entry.
+     `edge-insert.ts` owns every decision; this owns the state.
+
+     The node id is minted here, before either updater runs, and passed to
+     both. `addNode` mints its id *inside* a `setNodes` updater and never gives
+     it back, which is fine when nothing else needs it — but the edges cannot
+     be built without it, and reading it back out of a state update is exactly
+     the race that would split the splice into two history entries (or wire the
+     second half to a stale id). One mint, two pure updaters, one commit.
+
+     Both `setNodes` and `setEdges` fire in the same event handler, so React
+     batches them into a single render and the effect that emits the draft sees
+     the finished graph — which is what makes the coalesced `pendingCommit`
+     produce exactly one snapshot. */
+  const insertIntoEdge = useCallback(
+    (target: EdgeInsertTarget, manifest: NodeManifest) => {
+      if (composerBusy) return; // soft freeze (§20.3)
+      const from = nodes.find((node) => node.id === target.source);
+      const to = nodes.find((node) => node.id === target.target);
+      if (!from || !to) return;
+      const ports = insertPorts(manifest);
+      if (!ports.in) return; // the picker disables these; belt and braces
+
+      const { position, shift } = insertLayout(from.position, to.position);
+      const instance = newNodeInstance(manifest, position, new Set(nodes.map((node) => node.id)));
+      /* A tight pair has no room for a third tile, so the downstream half of
+         the flow slides right. `stopAt` the source so a loop back to it moves
+         nothing. */
+      const moving =
+        shift > 0 ? downstreamOf(target.target, edges, new Set([target.source])) : new Set<string>();
+
+      setNodes((current) => [
+        ...current.map((node) => ({
+          ...node,
+          ...(node.selected ? { selected: false } : {}),
+          ...(moving.has(node.id)
+            ? { position: { x: node.position.x + shift, y: node.position.y } }
+            : {}),
+        })),
+        {
+          id: instance.id,
+          type: 'tamtree' as const,
+          position,
+          // The step you just inserted is the one you configure next.
+          selected: true,
+          data: { instance, manifest, runStatus: 'idle' as const, entering: true },
+        },
+      ]);
+      setEdges((current) => spliceEdges(current, target, instance.id, ports));
+      pendingCommit.current = true;
+
+      /* No `main` output — an If, a Switch, an Approval. The old connection is
+         gone and we refuse to guess which branch replaces it, so say so:
+         a silently orphaned step is the failure mode this prompt exists to
+         prevent. */
+      setInsertHint(
+        ports.out
+          ? null
+          : { nodeId: instance.id, targetId: target.target, name: manifest.display_name },
+      );
+    },
+    [composerBusy, nodes, edges, setNodes, setEdges],
+  );
+
+  /* Pan to a step and select it. The zoom cap keeps a one-step jump from
+     filling the screen with a 72px tile; the padding leaves its neighbours
+     visible, because "where is this step" is usually really "what is around
+     it". Same options as the furniture's Focus button — one behaviour, two
+     doors. */
+  const jumpToNode = useCallback(
+    (nodeId: string) => {
+      selectNodeById(nodeId);
+      void fitView({ nodes: [{ id: nodeId }], maxZoom: 1.2, padding: 0.4, duration: 200 });
+    },
+    [selectNodeById, fitView],
+  );
+
+  /* What ⌘K can do right now. Built here because only the canvas knows: a crew
+     has no test run, a run already in flight can't start another, and the list
+     of steps is the graph. `disabledReason` rather than omission wherever the
+     command *exists* but can't fire — "why isn't Test run here?" has to have an
+     answer, and a list that changes length as you work is one you stop
+     trusting. */
+  const commands = useMemo<Command[]>(() => {
+    const actions: Command[] = [
+      {
+        id: 'add-step',
+        group: 'Actions',
+        label: 'Add a step',
+        hint: 'browse the library',
+        run: () => setPickerOpen(true),
+      },
+    ];
+    if (onTestRun) {
+      actions.push({
+        id: 'test-run',
+        group: 'Actions',
+        label: 'Test run',
+        disabledReason: runPending ? 'a run is already in flight' : null,
+        run: onTestRun,
+      });
+    }
+    actions.push(
+      {
+        id: 'fit-view',
+        group: 'Actions',
+        label: 'Fit the whole workflow on screen',
+        run: () => void fitView({ padding: 0.18, maxZoom: 1, duration: 200 }),
+      },
+      {
+        id: 'toggle-rail',
+        group: 'Actions',
+        label: railOpen ? 'Hide the node library' : 'Show the node library',
+        run: () => setRailOpen((value) => !value),
+      },
+      {
+        id: 'toggle-minimap',
+        group: 'Actions',
+        label: showMiniMap ? 'Hide the minimap' : 'Show the minimap',
+        run: () => setShowMiniMap((value) => !value),
+      },
+    );
+    const steps: Command[] = nodes.map((node) => ({
+      id: `jump-${node.id}`,
+      group: 'Steps in this workflow',
+      // The id, because that is what the tile's pill says and what expressions
+      // reference; the type is the hint, for when you only remember that.
+      label: node.data.instance.id,
+      hint: node.data.manifest?.display_name ?? node.data.instance.type,
+      run: () => jumpToNode(node.id),
+    }));
+    return [...actions, ...steps];
+  }, [onTestRun, runPending, railOpen, showMiniMap, nodes, fitView, jumpToNode]);
+
+  /* ⌘K is claimed by the editor, and only the editor: this listener exists
+     only while the canvas is mounted, so the shortcut cannot leak to any other
+     route. Not suppressed inside text inputs — a modified key is not something
+     you type, and having to leave a param field before you can reach a command
+     is exactly the friction the palette is for. It does stand aside for an
+     open dialog, though: stacking a palette on the step picker would be two
+     searches at once. */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'k' || !(event.metaKey || event.ctrlKey)) return;
+      if (pickerOpen || insertTarget) return;
+      event.preventDefault();
+      setPaletteOpen((value) => !value);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [pickerOpen, insertTarget]);
+
+  /* The prompt has done its job the moment the step is wired to anything, and
+     it must not outlive the step itself (undo of the splice). Watching the
+     graph rather than the click means it clears however the connection was
+     made — dragged by hand, undone, or replaced by the composer. */
+  useEffect(() => {
+    if (!insertHint) return;
+    const gone = !nodes.some((node) => node.id === insertHint.nodeId);
+    if (gone || edges.some((edge) => edge.source === insertHint.nodeId)) setInsertHint(null);
+  }, [nodes, edges, insertHint]);
+
+  /* Click-to-add: **append after the selection**. Building a flow is a
+     sequence of "and then…", so a click on a library tile means "next" far
+     more often than it means "somewhere on the canvas, unattached". Placing it
+     one slot to the right of the selected step and wiring main→main saves the
+     drag that otherwise follows every single add.
+
+     With nothing selected there is no "after", so it falls back to a small
+     grid near the canvas centre. The grid step is `NODE_SLOT_W`, not the tile
+     width: the label pill below a tile is wider than the tile, and two names
+     running together is what actually makes a canvas unreadable. (The previous
+     26px diagonal stagger was smaller than a tile — untidy with the 190px
+     card, and at 72px the second tile covered enough of the first that
+     clicking it selected the wrong node.) */
   const onPaletteAdd = useCallback(
     (manifest: NodeManifest) => {
+      if (composerBusy) return;
+      const anchor = nodes.find((node) => node.id === selectedId);
+      if (anchor) {
+        appendAfter(anchor, manifest);
+        return;
+      }
       const bounds = wrapper.current?.getBoundingClientRect();
       const screen = bounds
         ? { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }
         : { x: 480, y: 360 };
-      const stagger = (clickDrops.current = (clickDrops.current + 1) % 8);
+      const slot = (clickDrops.current = (clickDrops.current + 1) % 8);
       const center = screenToFlowPosition(screen);
       addNode(manifest, {
-        x: center.x - DROP_OFFSET.x + stagger * 26,
-        y: center.y - DROP_OFFSET.y + stagger * 26,
+        x: center.x - DROP_OFFSET.x + (slot % 4) * NODE_SLOT_W,
+        y: center.y - DROP_OFFSET.y + Math.floor(slot / 4) * (TILE_SIZE + 72),
       });
     },
-    [addNode, screenToFlowPosition],
+    [addNode, appendAfter, composerBusy, nodes, screenToFlowPosition, selectedId],
   );
 
   const onDragOver = useCallback(
@@ -1086,10 +1470,47 @@ function FlowCanvasInner({
       }),
     ];
   }, [nodes, memberGraph, selectedId, memberDims]);
-  const displayEdges = useMemo(
-    () => (memberGraph.edges.length === 0 ? edges : [...edges, ...memberGraph.edges]),
-    [edges, memberGraph],
-  );
+  /* Edge run state is decided once, here, from the same `RunProgress` the tiles
+     read (`edge-run-state.ts` owns the rules). Deriving it inside `DataEdge`
+     would let the edges and the tiles tell different stories about one run. */
+  const displayEdges = useMemo(() => {
+    /* One pass over the nodes rather than a `find` per edge end: this memo
+       re-runs on every frame of a node drag (it depends on `nodes` for the
+       port types), and O(edges × nodes) there is a real cost on a big flow. */
+    const manifestById = new Map(nodes.map((node) => [node.id, node.data.manifest]));
+    const typeOf = (id: string, handle: string | null | undefined, side: 'inputs' | 'outputs') =>
+      manifestById
+        .get(id)
+        ?.[side].find((port) => port.name === handleName(handle, side === 'inputs' ? 'in-' : 'out-'))
+        ?.type;
+    const decorated = edges.map((edge) => {
+      const runState = edgeRunState(edge, run?.nodes);
+      const portLabel = edgePortLabel(edge.sourceHandle);
+      /* Whether a step can be spliced in here. Decided from the *port types*
+         at both ends, so an Agent's `ai_model` attachment never offers one —
+         there is no "between" in a 1:1 reference. Frozen with the rest of the
+         canvas while the composer is mid-turn (§20.3): the graph is about to
+         be replaced wholesale. */
+      const insertable =
+        !composerBusy &&
+        isInsertableEdge(
+          typeOf(edge.source, edge.sourceHandle, 'outputs'),
+          typeOf(edge.target, edge.targetHandle, 'inputs'),
+        );
+      const data = edge.data as
+        | { runState?: string; portLabel?: string; insertable?: boolean }
+        | undefined;
+      if (
+        data?.runState === runState &&
+        data?.portLabel === portLabel &&
+        data?.insertable === insertable
+      ) {
+        return edge;
+      }
+      return { ...edge, data: { ...edge.data, runState, portLabel, insertable } };
+    });
+    return memberGraph.edges.length === 0 ? decorated : [...decorated, ...memberGraph.edges];
+  }, [edges, nodes, memberGraph, run, composerBusy]);
   const selectedMember = useMemo(
     () => memberGraph.nodes.find((node) => node.id === selectedId) ?? null,
     [memberGraph, selectedId],
@@ -1262,6 +1683,77 @@ function FlowCanvasInner({
     dispatchHistory({ type: 'commit', definition: latestDraft.current });
   }, []);
 
+  /* §17.10 node settings (retries / on_error / timeout). Same shape as a param
+     edit — one discrete undo entry per change, since each is a single
+     deliberate toggle rather than a stream of keystrokes. */
+  const onSettingsChange = useCallback(
+    (patch: Partial<NodeSettings>) => {
+      if (!selectedId || composerBusy) return;
+      setNodes((current) =>
+        current.map((node) =>
+          node.id === selectedId
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  instance: {
+                    ...node.data.instance,
+                    settings: { ...node.data.instance.settings, ...patch },
+                  },
+                },
+              }
+            : node,
+        ),
+      );
+      pendingCommit.current = true;
+    },
+    [selectedId, setNodes, composerBusy],
+  );
+
+  /* Duplicate: a copy of the step, offset so it doesn't land underneath the
+     original, unconnected, and *selected* — the copy is what you want to edit,
+     and leaving the original selected would have you editing the wrong one.
+     `newNodeInstance` mints the id against the existing set, so the copy can
+     never collide with a node an expression already references. */
+  const onDuplicateNode = useCallback(() => {
+    if (!selectedId || composerBusy) return;
+    setNodes((current) => {
+      const source = current.find((node) => node.id === selectedId);
+      if (!source || !source.data.manifest) return current;
+      const position = { x: source.position.x + NODE_SLOT_W, y: source.position.y + 24 };
+      const existing = new Set(current.map((node) => node.id));
+      const instance = {
+        ...newNodeInstance(source.data.manifest, position, existing),
+        // Everything the user configured comes along; only identity changes.
+        params: structuredClone(source.data.instance.params),
+        settings: { ...source.data.instance.settings },
+        credentials: { ...source.data.instance.credentials },
+      };
+      return [
+        ...current.map((node) => (node.selected ? { ...node, selected: false } : node)),
+        {
+          id: instance.id,
+          type: 'tamtree' as const,
+          position,
+          selected: true,
+          data: { instance, manifest: source.data.manifest, runStatus: 'idle' as const },
+        },
+      ];
+    });
+    pendingCommit.current = true;
+  }, [selectedId, setNodes, composerBusy]);
+
+  /* Delete: the same thing Backspace does, said out loud. The keyboard route
+     is undiscoverable and unavailable to anyone who can't reach that key. */
+  const onDeleteNode = useCallback(() => {
+    if (!selectedId || composerBusy) return;
+    setNodes((current) => current.filter((node) => node.id !== selectedId));
+    setEdges((current) =>
+      current.filter((edge) => edge.source !== selectedId && edge.target !== selectedId),
+    );
+    pendingCommit.current = true;
+  }, [selectedId, setNodes, setEdges, composerBusy]);
+
   /* Manifest credential slots bind like params, but into the §17.10
    * `NodeInstance.credentials` map (slot type -> stored credential id). */
   const onCredentialChange = useCallback(
@@ -1421,23 +1913,47 @@ function FlowCanvasInner({
       className={
         showCrewChat
           ? 'grid h-full grid-rows-[minmax(0,1fr)] grid-cols-[240px_1fr_380px]'
-          : 'grid h-full grid-rows-[minmax(0,1fr)] grid-cols-[240px_1fr_320px]'
+          : /* Pipeline: the 240px palette column is gone — the node library is
+               the rail docked above the canvas instead, inside the canvas
+               column, so its right edge stops exactly at the inspector. Crew
+               keeps its three columns and its (trivial) palette: a crew's
+               palette offers a lead and "Add member", which is a two-item list
+               with nothing to browse. */
+            'grid h-full grid-rows-[minmax(0,1fr)] grid-cols-[1fr_320px]'
       }
     >
-      <NodePalette
-        flowType={definition.flow_type}
-        definition={definition}
-        manifests={manifests}
-        onAdd={onPaletteAdd}
-        onAddMember={onAddMember}
-      />
+      {showCrewChat && (
+        <NodePalette
+          flowType={definition.flow_type}
+          definition={definition}
+          manifests={manifests}
+          onAdd={onPaletteAdd}
+          onAddMember={onAddMember}
+        />
+      )}
       {/* `min-h-0` alongside `min-w-0`: a grid item defaults to `min-height:auto`
           and so refuses to shrink below its content, which let this column
           overflow the editor's grid row by ~40px. Nothing showed until the
           read-through strip wrapped to two rows — its bottom row then sat below
           the viewport, and after 3.2b those tiles are the only way to reach
           persona/memory/guardrails config. */}
-      <div ref={wrapper} className="relative min-h-0 min-w-0">
+      <div className="flex min-h-0 min-w-0 flex-col">
+        {!showCrewChat && (
+          <NodeLibraryRail
+            manifests={manifests}
+            excludeTypes={CREW_LEAD_TYPES}
+            onAdd={onPaletteAdd}
+            onBrowseAll={() => setPickerOpen(true)}
+            open={railOpen}
+            onOpenChange={setRailOpen}
+          />
+        )}
+        <div
+          ref={wrapper}
+          className="relative min-h-0 min-w-0 flex-1"
+          data-pan-armed={panArmed || undefined}
+        >
+        <RunProgressBar run={run} />
         <div className="absolute left-3 top-3 z-10 flex items-center gap-1 rounded-md border border-hairline bg-surface/95 p-1 shadow-card backdrop-blur">
           <button
             type="button"
@@ -1522,6 +2038,11 @@ function FlowCanvasInner({
             </button>
           </div>
         )}
+        {/* An edge's "+" is drawn deep inside React Flow's own edge layer, so
+            the request comes back up by context rather than through a dozen
+            props. `null` while the composer holds the freeze — the affordance
+            is already hidden, this is the second lock. */}
+        <EdgeInsertContext.Provider value={composerBusy ? null : setInsertTarget}>
         <ReactFlow
           // Member nodes are dispatched to `MemberNode` by their `type` string
           // at runtime; the cast keeps React Flow's node generic as `CanvasNode`
@@ -1529,6 +2050,7 @@ function FlowCanvasInner({
           nodes={displayNodes as CanvasNode[]}
           edges={displayEdges}
           nodeTypes={NODE_TYPES}
+          edgeTypes={EDGE_TYPES}
           onNodesChange={handleNodesChange}
           onEdgesChange={onEdgesChange}
           onConnect={onConnect}
@@ -1559,20 +2081,77 @@ function FlowCanvasInner({
              stray Backspace mid-turn cannot remove a node the composer is
              about to hand back in its definition. */
           deleteKeyCode={composerBusy ? null : ['Backspace', 'Delete']}
-          defaultEdgeOptions={{ style: { stroke: 'var(--hairline-2)', strokeWidth: 2 } }}
+          /* Edges get their own token, not `--hairline-2`: that is a *border*
+             colour, and once tiles carry borders of their own an edge drawn in
+             the same value stops reading as a connection. */
+          defaultEdgeOptions={{ style: { stroke: 'var(--edge)', strokeWidth: 2 } }}
+          /* Pan/zoom conventions, matching Figma / Miro / tldraw / n8n and
+             React Flow's own defaults. The pointer is the resting tool: a plain
+             click on blank canvas *deselects* (which the inspector's empty
+             state depends on), so left-drag is deliberately not a pan.
+             `[1]` = middle mouse button; space-hold is `panActivationKeyCode`.
+             With `panOnScroll` on, a two-finger scroll pans and React Flow's
+             own wheel handler zooms at the pointer under the zoom activation
+             key — so `zoomActivationKeyCode` is pinned here rather than left
+             to a platform default, and `zoomOnScroll` is deliberately *not*
+             touched (it only gates the wheel filter, which `panOnScroll`
+             already owns). */
+          panOnDrag={[1]}
+          panActivationKeyCode="Space"
+          panOnScroll
+          zoomActivationKeyCode={['Meta', 'Control']}
           proOptions={{ hideAttribution: false }}
+          /* The furniture now owns the bottom-right corner the attribution used
+             to sit in, and the two overlapped. Bottom-left is free — the
+             undo/redo bar is top-left. */
+          attributionPosition="bottom-left"
           fitView
           fitViewOptions={{ maxZoom: 1 }}
+          /* React Flow's default floor of 0.5 is too close for a workflow of
+             any size: you can never get far enough out to see its shape, which
+             is the one thing the tile redesign is for. 0.25 is roughly where a
+             30-step flow fits a laptop screen — and it's the range the label
+             pills collapse in (`LABEL_COLLAPSE_ZOOM`), which is dead code at a
+             0.5 floor. */
+          minZoom={0.25}
           className="bg-page"
         >
-          <Background
-            variant={BackgroundVariant.Dots}
-            gap={22}
-            size={1}
-            color="var(--hairline-2)"
-          />
-          <Controls position="bottom-left" showInteractive={false} />
+          {/* 24px grid — one step up from the old 22, so the dots line up with
+              the 72px tile module (3 dots to a tile) instead of drifting. */}
+          <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--canvas-dot)" />
+          <CanvasFurniture selectedId={selectedId} showMiniMap={showMiniMap} />
         </ReactFlow>
+        </EdgeInsertContext.Provider>
+        {/* Pipeline only: a crew keeps its sidebar palette, which carries its
+            own "Build your crew" empty state, and two competing empty states
+            on one screen is worse than either. */}
+        {!showCrewChat && nodes.length === 0 && (
+          <EmptyCanvasState onAddStep={() => setPickerOpen(true)} />
+        )}
+        {insertHint && (
+          /* Bottom-centre, above the attribution and clear of the furniture in
+             the opposite corner. It stays until the step is wired or dismissed:
+             this is an unfinished edit, not a notification, and a toast that
+             times out would leave a silently disconnected flow behind. */
+          <div
+            role="status"
+            className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-hairline bg-surface/95 py-1.5 pl-3.5 pr-1.5 text-[12px] text-ink-2 shadow-card backdrop-blur"
+          >
+            <span>
+              <strong className="font-semibold text-ink">{insertHint.name}</strong> has more than
+              one output — connect one to{' '}
+              <strong className="font-semibold text-ink">{insertHint.targetId}</strong> to continue.
+            </span>
+            <button
+              type="button"
+              aria-label="Dismiss"
+              onClick={() => setInsertHint(null)}
+              className="rounded-full px-2 py-0.5 text-[13px] text-ink-3 hover:bg-surface-2 hover:text-ink-2"
+            >
+              ✕
+            </button>
+          </div>
+        )}
         {run && selectedId && run.nodes[selectedId] && (
           <OutputDrawer
             runId={run.runId}
@@ -1608,7 +2187,44 @@ function FlowCanvasInner({
             onOpenAgentFacet={(agentId, tile) => setConfigFacet({ agentId, facet: tile.kind })}
           />
         )}
+        </div>
       </div>
+      {/* One popup, two questions. The rail's "More" tile asks "what can I
+          add?"; an edge's "+" asks "what goes *here*?" — same catalogue, same
+          search, same keyboard, plus the eligibility rule for the position.
+          A second browsing UI for the second question is how you end up with
+          two things to learn and two places for a bug to live. */}
+      <NodePickerPopover
+        open={pickerOpen || insertTarget !== null}
+        onClose={() => {
+          setPickerOpen(false);
+          setPickerQuery(undefined);
+          setInsertTarget(null);
+        }}
+        manifests={manifests}
+        excludeTypes={CREW_LEAD_TYPES}
+        initialQuery={pickerQuery}
+        title={
+          insertTarget
+            ? `Insert a step between ${insertTarget.source} and ${insertTarget.target}`
+            : undefined
+        }
+        eligibility={insertTarget ? insertEligibility : undefined}
+        onPick={
+          insertTarget ? (manifest) => insertIntoEdge(insertTarget, manifest) : onPaletteAdd
+        }
+      />
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        commands={commands}
+        /* A query that matched no command is handed to the picker rather than
+           dropped — the words were almost always a step name. */
+        onSearchSteps={(query) => {
+          setPickerQuery(query);
+          setPickerOpen(true);
+        }}
+      />
       {configFacet && (
         <AgentConfigDrawer
           agentId={configFacet.agentId}
@@ -1645,6 +2261,10 @@ function FlowCanvasInner({
         memberFocus={memberFocus}
         onRunFrom={onRunFrom}
         runPending={runPending}
+        onSettingsChange={onSettingsChange}
+        selectedRunState={selectedId ? run?.nodes[selectedId] : undefined}
+        onDuplicateNode={selectedId ? onDuplicateNode : undefined}
+        onDeleteNode={selectedId ? onDeleteNode : undefined}
       />
     </div>
   );

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui/toast';
 import type { CanvasNode } from './convert';
 import { EditorSidePanel, FlowCanvas, isEditableTarget } from './FlowCanvas';
+import { applyRunEvent, newRunProgress, type RunProgress } from './run';
 import type { FlowDefinition } from './types';
 import { DEFAULT_NODE_SETTINGS, type NodeInstance, type NodeManifest } from './types';
 
@@ -1408,5 +1409,361 @@ describe('FlowCanvas "Move into a loop" (T3.1)', () => {
     );
     expect(await screen.findByText(/isn’t published/)).toBeInTheDocument();
     expect(screen.getByText(/Publish it before this loop can run/)).toBeInTheDocument();
+  });
+});
+
+/* PR 1 — canvas furniture and pan/zoom conventions. These pin the *decisions*
+   (the pointer is the resting tool; the hand belongs to panning), not React
+   Flow's implementation of them, because the decisions are the part a future
+   refactor would quietly reverse. */
+describe('canvas furniture and pan conventions', () => {
+  function renderCanvas() {
+    stubResizeObserver();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ToastProvider>
+            <FlowCanvas
+              flowId="flow-1"
+              definition={triggerOnlyDefinition()}
+              manifests={CANVAS_MANIFESTS}
+            />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('replaces the stock controls with the zoom readout, Fit and Focus', async () => {
+    renderCanvas();
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    expect(screen.getByTitle('Reset zoom to 100%')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Fit' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Focus' })).toBeInTheDocument();
+    // React Flow's own control bar is gone, not merely restyled.
+    expect(document.querySelector('.react-flow__controls')).toBeNull();
+  });
+
+  it('shows the minimap on every graph, however small', async () => {
+    // No auto-hide threshold: furniture that appears and disappears on a node
+    // count reads as instability, and the rule is never discovered anyway.
+    renderCanvas();
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    expect(screen.getByLabelText('Workflow minimap')).toBeInTheDocument();
+  });
+
+  it('arms panning while space is held and disarms on release', async () => {
+    const { container } = renderCanvas();
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    const wrapper = container.querySelector('[data-pan-armed]');
+    expect(wrapper).toBeNull(); // pointer is the resting tool
+
+    fireEvent.keyDown(document, { code: 'Space' });
+    expect(container.querySelector('[data-pan-armed]')).not.toBeNull();
+
+    fireEvent.keyUp(document, { code: 'Space' });
+    expect(container.querySelector('[data-pan-armed]')).toBeNull();
+  });
+
+  it('does not arm panning on a space typed into a field', async () => {
+    const { container } = renderCanvas();
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    const field = document.createElement('input');
+    document.body.appendChild(field);
+    fireEvent.keyDown(field, { code: 'Space' });
+    expect(container.querySelector('[data-pan-armed]')).toBeNull();
+    field.remove();
+  });
+
+  it('disarms when the window loses focus mid-hold', async () => {
+    const { container } = renderCanvas();
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    fireEvent.keyDown(document, { code: 'Space' });
+    expect(container.querySelector('[data-pan-armed]')).not.toBeNull();
+    // Otherwise a ⌘-Tab away while panning leaves the hand cursor stuck on,
+    // because the keyup lands in another window.
+    fireEvent.blur(window);
+    expect(container.querySelector('[data-pan-armed]')).toBeNull();
+  });
+});
+
+/* PR 3's gate: a synthetic SSE sequence has to drive the whole live-run
+   surface — the tiles, the edges and the progress bar — from one `RunProgress`.
+   Fed through `applyRunEvent` rather than hand-built state, so the test breaks
+   if the wire shapes and the UI ever stop agreeing. */
+describe('the live run layer', () => {
+  function twoStepDefinition(): FlowDefinition {
+    return {
+      api_version: 'tamtree.dev/v1',
+      flow_type: 'pipeline',
+      nodes: [
+        {
+          id: 'trigger_1',
+          type: 'tamtree.manual_trigger',
+          type_version: 1,
+          params: {},
+          position: [0, 0],
+          settings: DEFAULT_NODE_SETTINGS,
+          credentials: {},
+        },
+        {
+          id: 'greet',
+          type: 'tamtree.set',
+          type_version: 1,
+          params: {},
+          position: [200, 0],
+          settings: DEFAULT_NODE_SETTINGS,
+          credentials: {},
+        },
+      ],
+      connections: [
+        { from_node: 'trigger_1', from_port: 'main', to_node: 'greet', to_port: 'main' },
+      ],
+      nodes_in_order: ['trigger_1', 'greet'],
+    } as unknown as FlowDefinition;
+  }
+
+  function play(events: unknown[]) {
+    return events.reduce<RunProgress>(applyRunEvent, newRunProgress('run-1', 2, 1_000));
+  }
+
+  function renderWithRun(run: RunProgress | null) {
+    stubResizeObserver();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ToastProvider>
+            <FlowCanvas
+              flowId="flow-1"
+              definition={twoStepDefinition()}
+              manifests={CANVAS_MANIFESTS}
+              run={run}
+            />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('shows no progress bar until a run starts', async () => {
+    renderWithRun(null);
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    expect(screen.queryByRole('progressbar')).toBeNull();
+  });
+
+  it('advances the bar by completed steps, never by elapsed time', async () => {
+    const run = play([
+      { event: 'step_start', step_id: 'trigger_1' },
+      {
+        event: 'step_complete',
+        step_id: 'trigger_1',
+        status: 'succeeded',
+        duration_ms: 5,
+        output_ref: null,
+      },
+      { event: 'step_start', step_id: 'greet' },
+    ]);
+    renderWithRun(run);
+    await waitFor(() => expect(screen.getByRole('progressbar')).toBeInTheDocument());
+    const bar = screen.getByRole('progressbar');
+    expect(bar.getAttribute('aria-valuenow')).toBe('1');
+    expect(bar.getAttribute('aria-valuemax')).toBe('2');
+    expect(bar.getAttribute('aria-valuetext')).toMatch(/1 of 2 steps$/);
+    expect(bar.getAttribute('aria-valuetext')).not.toMatch(/%/);
+    expect((bar.firstElementChild as HTMLElement).style.width).toBe('50%');
+  });
+
+  it('stops the bar where the run stopped and turns it critical', async () => {
+    const run = play([
+      {
+        event: 'step_complete',
+        step_id: 'trigger_1',
+        status: 'succeeded',
+        duration_ms: 5,
+        output_ref: null,
+      },
+      { event: 'run_failed', error_code: 'node_error', message: 'boom', node_id: 'greet' },
+    ]);
+    renderWithRun(run);
+    await waitFor(() => expect(screen.getByRole('progressbar')).toBeInTheDocument());
+    const fill = screen.getByRole('progressbar').firstElementChild as HTMLElement;
+    // Two of two reported (one succeeded, one blamed) — but the bar's colour
+    // is what says the run did not finish well.
+    expect(fill.className).toContain('bg-critical');
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuetext')).toMatch(/^Run failed/);
+  });
+
+  it('drives the tile state layer from the same events', async () => {
+    const run = play([{ event: 'step_start', step_id: 'greet' }]);
+    const { container } = renderWithRun(run);
+    await waitFor(() => expect(screen.getByText('greet')).toBeInTheDocument());
+    const states = [...container.querySelectorAll('[data-state]')].map(
+      (el) => (el as HTMLElement).dataset.state,
+    );
+    expect(states).toContain('running');
+    expect(screen.getByLabelText('Running')).toBeInTheDocument();
+  });
+});
+
+/* PR 8 — the empty canvas and ⌘K. Both are ordinary DOM, so unlike the edge
+   affordance they are testable here; the e2e spec covers the parts that need a
+   real viewport (the jump-to pan, the overlay stacking). */
+describe('canvas empty state and command palette', () => {
+  function emptyDefinition(): FlowDefinition {
+    return {
+      api_version: 'tamtree.dev/v1',
+      flow_type: 'pipeline',
+      nodes: [],
+      connections: [],
+      nodes_in_order: [],
+    } as unknown as FlowDefinition;
+  }
+
+  function renderCanvas(definition: FlowDefinition, props: Record<string, unknown> = {}) {
+    stubResizeObserver();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ToastProvider>
+            <FlowCanvas
+              flowId="flow-1"
+              definition={definition}
+              manifests={CANVAS_MANIFESTS}
+              {...props}
+            />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('prompts on a canvas with nothing on it, and not otherwise', async () => {
+    renderCanvas(emptyDefinition());
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { name: /What are you trying to build/ })).toBeInTheDocument(),
+    );
+  });
+
+  it('stays out of the way as soon as there is a step', async () => {
+    renderCanvas(triggerOnlyDefinition());
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    expect(screen.queryByRole('heading', { name: /What are you trying to build/ })).toBeNull();
+  });
+
+  it('routes the empty state through the same picker as everything else', async () => {
+    renderCanvas(emptyDefinition());
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /Add the first step/ })).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Add the first step/ }));
+    expect(screen.getByRole('dialog', { name: 'Add a step' })).toBeInTheDocument();
+  });
+
+  it('opens on ⌘K and closes on it again', async () => {
+    renderCanvas(triggerOnlyDefinition());
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+
+    fireEvent.keyDown(document, { key: 'k', metaKey: true });
+    expect(screen.getByRole('dialog', { name: 'Command palette' })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'k', metaKey: true });
+    expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
+  });
+
+  /* Two searches at once is nobody's idea of a shortcut. */
+  it('stands aside while the step picker is open', async () => {
+    renderCanvas(emptyDefinition());
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /Add the first step/ })).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Add the first step/ }));
+    fireEvent.keyDown(document, { key: 'k', metaKey: true });
+    expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
+  });
+
+  it('lists every step in the workflow, by the id its tile shows', async () => {
+    renderCanvas(triggerOnlyDefinition());
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    fireEvent.keyDown(document, { key: 'k', metaKey: true });
+    const palette = screen.getByRole('dialog', { name: 'Command palette' });
+    expect(within(palette).getByRole('button', { name: /trigger_1/ })).toBeInTheDocument();
+    expect(within(palette).getByRole('heading', { name: 'Steps in this workflow' })).toBeInTheDocument();
+  });
+
+  /* A crew has no test run at all — the backend 409s — so the command is
+     absent rather than disabled: it is not a thing a crew can do. */
+  it('offers Test run only when the page supplies one', async () => {
+    const { unmount } = renderCanvas(triggerOnlyDefinition());
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    fireEvent.keyDown(document, { key: 'k', metaKey: true });
+    expect(
+      within(screen.getByRole('dialog', { name: 'Command palette' })).queryByRole('button', {
+        name: /Test run/,
+      }),
+    ).toBeNull();
+    unmount();
+
+    renderCanvas(triggerOnlyDefinition(), { onTestRun: vi.fn() });
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    fireEvent.keyDown(document, { key: 'k', metaKey: true });
+    expect(
+      within(screen.getByRole('dialog', { name: 'Command palette' })).getByRole('button', {
+        name: /Test run/,
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it('fires the run and closes', async () => {
+    const onTestRun = vi.fn();
+    renderCanvas(triggerOnlyDefinition(), { onTestRun });
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    fireEvent.keyDown(document, { key: 'k', metaKey: true });
+    fireEvent.click(
+      within(screen.getByRole('dialog', { name: 'Command palette' })).getByRole('button', {
+        name: /Test run/,
+      }),
+    );
+    expect(onTestRun).toHaveBeenCalled();
+    expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
+  });
+
+  it('toggles the node library, and says which way it will go', async () => {
+    renderCanvas(triggerOnlyDefinition());
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    expect(screen.getAllByRole('tab').length).toBeGreaterThan(0); // rail is open
+
+    fireEvent.keyDown(document, { key: 'k', metaKey: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Hide the node library' }));
+    expect(screen.queryAllByRole('tab')).toHaveLength(0);
+
+    fireEvent.keyDown(document, { key: 'k', metaKey: true });
+    expect(screen.getByRole('button', { name: 'Show the node library' })).toBeInTheDocument();
+  });
+
+  it('toggles the minimap', async () => {
+    renderCanvas(triggerOnlyDefinition());
+    await waitFor(() => expect(screen.getByLabelText('Workflow minimap')).toBeInTheDocument());
+    fireEvent.keyDown(document, { key: 'k', metaKey: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Hide the minimap' }));
+    expect(screen.queryByLabelText('Workflow minimap')).toBeNull();
+  });
+
+  /* Typing a step name and pressing Enter should never mean nothing: the
+     query goes to the one surface that can act on it, already typed in. */
+  it('hands an unmatched query to the step picker, prefilled', async () => {
+    renderCanvas(triggerOnlyDefinition());
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    fireEvent.keyDown(document, { key: 'k', metaKey: true });
+    const palette = screen.getByRole('dialog', { name: 'Command palette' });
+    fireEvent.change(within(palette).getByLabelText('Search commands'), {
+      target: { value: 'set fields' },
+    });
+    fireEvent.keyDown(palette, { key: 'Enter' });
+
+    const picker = await screen.findByRole('dialog', { name: 'Add a step' });
+    expect(within(picker).getByLabelText('Search all steps')).toHaveValue('set fields');
+    expect(within(picker).getByRole('button', { name: /Set fields/i })).toBeInTheDocument();
   });
 });

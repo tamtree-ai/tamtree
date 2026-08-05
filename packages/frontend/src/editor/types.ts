@@ -52,6 +52,12 @@ export interface ParamField {
   /** §17.2: `{ show: { <paramName>: [<value>, …] } }` — render this field only
    *  when the named sibling param currently holds one of the listed values. */
   display_options?: { show?: Record<string, unknown[]> } | null;
+  /** Which inspector section this field belongs in. Additive and optional: a
+   *  node author who knows better than the fallback can say so here, next to
+   *  the field. Everything without it is bucketed by `param-groups.ts` from
+   *  the field's own shape, so no manifest has to change for the split to
+   *  work. */
+  group?: 'setup' | 'advanced';
   /** Names a loader in the frontend's `LOAD_OPTIONS_METHODS` registry. Still
    *  the right tool for a first-party lookup against Tamtree's own API; see
    *  `load_options` for third-party ones. */

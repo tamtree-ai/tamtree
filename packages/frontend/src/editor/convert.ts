@@ -37,6 +37,20 @@ export interface TamtreeNodeData {
   /** Task 1.2: a crew lint problem anchored to this node (dead step, second
    *  lead, trigger-in-crew), shown as a warning chip. Undefined when clean. */
   lintMessage?: string;
+  /** Why this step failed, as the worker reported it (`run_failed`'s `message`,
+   *  matched on its `node_id`). Rendered on the canvas beside the failed tile
+   *  rather than in a tooltip — a red tile that won't say what went wrong is
+   *  the worst version of an error state. Undefined unless this node is the
+   *  one the worker blamed. */
+  runError?: string;
+  /** The run the status came from, so the failure chip can link to its trace.
+   *  Undefined outside a run. */
+  runId?: string;
+  /** This step was just spliced into a connection — play the entrance once.
+   *  Presentation only; never serialised (only `data.instance` is), so it does
+   *  not survive an undo/redo round trip, which is the right answer: restoring
+   *  a graph is not the same event as building one. */
+  entering?: boolean;
   [key: string]: unknown;
 }
 
@@ -64,6 +78,11 @@ export function flowToGraph(
   }));
   const edges: Edge[] = definition.connections.map((connection) => ({
     id: edgeId(connection),
+    // `data` is the registered `DataEdge` (see `EDGE_TYPES`). Tagged here and
+    // in `onConnect` so every edge on the canvas has the same renderer —
+    // an untagged edge silently falls back to React Flow's default bezier,
+    // which is how you end up with two visual languages in one graph.
+    type: 'data',
     source: connection.from_node,
     sourceHandle: `out-${connection.from_port}`,
     target: connection.to_node,

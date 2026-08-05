@@ -6,6 +6,10 @@
    data-theme override that wins over the OS. */
 
 @import 'tailwindcss';
+/* Canvas v4 motion + edge tokens. Kept in the editor folder because that's
+   who consumes them; imported here so they resolve app-wide and so the
+   `@theme inline` block below can map them to utilities. */
+@import './editor/tokens.css';
 
 :root {
   /* Chrome & ink (warm-brown neutrals) */
@@ -315,6 +319,8 @@
   --color-running-soft: var(--running-soft);
   --color-running-ink: var(--running-ink);
   --color-neutral-soft: var(--neutral-soft);
+  --color-edge: var(--edge);
+  --color-edge-done: var(--edge-done);
   --color-identity-0-soft: var(--identity-0-soft);
   --color-identity-0-ink: var(--identity-0-ink);
   --color-identity-1-soft: var(--identity-1-soft);
@@ -339,6 +345,20 @@
   --color-identity-10-ink: var(--identity-10-ink);
   --color-identity-11-soft: var(--identity-11-soft);
   --color-identity-11-ink: var(--identity-11-ink);
+
+  /* Motion (editor/tokens.css) as utilities: `duration-micro`, `ease-standard`,
+     … . `--transition-duration-*` and `--ease-*` are Tailwind v4's namespaces
+     for these — `--duration-*` is not one, and silently produces no utility.
+     `inline` matters here: each utility emits `var(--motion-duration-*)`
+     rather than the resolved number, so the reduced-motion block that zeroes
+     those variables still reaches every class built on them. */
+  --transition-duration-micro: var(--motion-duration-micro);
+  --transition-duration-short: var(--motion-duration-short);
+  --transition-duration-moderate: var(--motion-duration-moderate);
+  --transition-duration-slow: var(--motion-duration-slow);
+  --ease-standard: var(--motion-easing-standard);
+  --ease-enter: var(--motion-easing-enter);
+  --ease-exit: var(--motion-easing-exit);
 
   /* Tailwind v4 maps the bare `rounded` utility to `--radius` — `--radius-DEFAULT`
      isn't a real token name in v4 (that was v3's JS `borderRadius.DEFAULT`), so
@@ -562,6 +582,30 @@ body::before {
 .react-flow__attribution {
   background: transparent;
   color: var(--ink-3);
+}
+
+/* Canvas cursor: default → grab → grabbing.
+   The pointer is the resting tool (Figma, Miro, tldraw, n8n): a plain click on
+   blank canvas deselects, so no hand is shown promising a left-drag pan that
+   deliberately isn't there. The hand appears only once panning is actually
+   armed — `data-pan-armed` while space is held (FlowCanvas mirrors the key
+   state onto the wrapper for exactly this), and `.dragging` while a pan is in
+   flight, which covers the middle-drag route too.
+   The resting rule is stated on the bare pane rather than React Flow's own
+   `.draggable`: that class only appears when `panOnDrag` is literally `true`,
+   which for us is the *armed* case — space-hold flips `panOnDrag` to true, and
+   the stock rule would then show `grab` for the right reason but by accident.
+   Both armed rules below outrank this one on source order at equal
+   specificity. */
+.react-flow__pane {
+  cursor: default;
+}
+[data-pan-armed] .react-flow__pane {
+  cursor: grab;
+}
+.react-flow__pane.dragging,
+[data-pan-armed] .react-flow__pane.dragging {
+  cursor: grabbing;
 }
 
 /* TipTap instructions editor (task 2.1). ProseMirror emits real `h2`/`ul`/`pre`

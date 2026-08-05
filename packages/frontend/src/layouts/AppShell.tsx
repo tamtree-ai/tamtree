@@ -170,6 +170,11 @@ function initialsOf(name: string, email: string): string {
   return email.slice(0, 2).toUpperCase();
 }
 
+/** The workflow canvas, which owns ⌘K for its command palette. */
+function isEditorRoute(pathname: string): boolean {
+  return /^\/flows\/[^/]+\/edit\/?$/.test(pathname);
+}
+
 function crumbFor(pathname: string): string {
   // Before the `/settings` prefix, which would otherwise claim it.
   if (pathname.startsWith('/settings/observability')) return 'Observability';
@@ -622,9 +627,16 @@ export function AppShell() {
           <span className="flex w-[300px] items-center gap-2 rounded-[10px] border border-hairline-2 bg-nested px-3 py-1.5 text-[13px] text-ink-3">
             <Search className="h-4 w-4" aria-hidden />
             Search flows, agents, runs…
-            <kbd className="ml-auto rounded-[4px] border border-hairline-2 bg-surface px-[5px] font-sans text-[11px]">
-              ⌘K
-            </kbd>
+            {/* The search behind this chip was never wired, so the ⌘K hint is
+                a label for a shortcut nothing handles. On the canvas the
+                editor *does* handle ⌘K — for its own command palette — so the
+                hint comes off there rather than pointing at the wrong thing.
+                It goes back the moment this search becomes real. */}
+            {!isEditorRoute(location.pathname) && (
+              <kbd className="ml-auto rounded-[4px] border border-hairline-2 bg-surface px-[5px] font-sans text-[11px]">
+                ⌘K
+              </kbd>
+            )}
           </span>
           <button
             type="button"

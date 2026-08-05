@@ -55,12 +55,19 @@ import {
 import { ExpressionModeField } from './ExpressionModeField';
 import { ModelPickerControl } from './ModelPickerControl';
 import type { UpstreamRef } from './InsertDataMenu';
-import { KIND_TILE } from './tiles';
+import { tileFor } from './tiles';
 import { TONE_DOT, healthBadge } from './trigger-health';
+import { Disclosure } from '../components/ui/disclosure';
+import { NodeIcon } from './node-icons';
+import { NodeSettingsSection } from './NodeSettingsSection';
+import { groupParams } from './param-groups';
+import { formatElapsed } from './run-progress';
+import type { NodeRunState } from './run';
 import type {
   CredentialRequirement,
   NodeInstance,
   NodeManifest,
+  NodeSettings,
   ParamField,
   PinnedData,
 } from './types';
@@ -1069,6 +1076,34 @@ function TriggerActivity({ health }: { health: TriggerHealth }) {
   );
 }
 
+/**
+ * How this step did, last time it ran — from the run's own record and nothing
+ * else. `NodeRunState` carries a status and a duration; it does **not** carry a
+ * cost, so no cost is shown. (The mock's inspector had a "$0.008" line; there
+ * is no field behind it, and a made-up number in a panel people use to debug
+ * money-spending steps is the worst possible invention.)
+ */
+function LastRunLine({ state }: { state?: NodeRunState }) {
+  if (!state || state.status === 'idle') {
+    return <p className="mt-1 text-[11px] text-ink-3">Hasn’t run yet</p>;
+  }
+  const tone =
+    state.status === 'failed'
+      ? 'text-critical-ink'
+      : state.status === 'running'
+        ? 'text-running-ink'
+        : 'text-good-ink';
+  const verb =
+    state.status === 'running' ? 'Running' : state.status === 'failed' ? 'Failed' : 'Succeeded';
+  return (
+    <p className={cn('mt-1 truncate text-[11px] font-medium', tone)}>
+      {verb}
+      {state.durationMs != null && ` · ${formatElapsed(state.durationMs)}`}
+      {state.error && ` · ${state.error}`}
+    </p>
+  );
+}
+
 export interface ParamPanelProps {
   instance: NodeInstance | null;
   manifest: NodeManifest | null;
@@ -1096,6 +1131,19 @@ export interface ParamPanelProps {
   /** Partial execution (P3.4): run the flow from this step only. */
   onRunFrom?: () => void;
   runFromDisabled?: boolean;
+  /** Why "Run from here" is unavailable, said out loud on the disabled button.
+   *  A control that refuses without explaining is worse than no control. */
+  runFromDisabledReason?: string;
+  /** §17.10 per-node settings (retries, on_error, timeout) — the Advanced
+   *  section's "Error handling & retries" group. Omit and the group is hidden
+   *  (non-canvas callers that can't persist a settings change). */
+  onSettingsChange?: (patch: Partial<NodeSettings>) => void;
+  /** This step's state in the last/current run, for the header's summary line.
+   *  Undefined when the step has never run. */
+  runState?: NodeRunState;
+  /** Duplicate / delete this step. Rendered in the footer when provided. */
+  onDuplicate?: () => void;
+  onDelete?: () => void;
   /** §20.3 soft freeze: a composer turn is editing this flow, so the user's own
    *  edits are held until it lands. `inert` (React 19) takes the whole body out
    *  of pointer *and* keyboard reach in one call — putting `disabled` on each
@@ -1119,6 +1167,11 @@ export function ParamPanel({
   onCredentialChange,
   onRunFrom,
   runFromDisabled,
+  runFromDisabledReason,
+  onSettingsChange,
+  runState,
+  onDuplicate,
+  onDelete,
   readOnly,
 }: ParamPanelProps) {
   // Stable identity so PillInput's relabel effect fires only on an actual
@@ -1159,7 +1212,7 @@ export function ParamPanel({
     );
   }
 
-  const tile = KIND_TILE[manifest.kind];
+  const tile = tileFor(manifest);
   const values = instance.params;
   // P10.18: `model_profile` (+`model_tier`) render as one unified picker.
   const hasModelPicker = manifest.params.some((field) => field.name === 'model_profile');
@@ -1185,69 +1238,20 @@ export function ParamPanel({
   const visible = manifest.params
     .filter((field) => isFieldVisible(field, values, manifest.params))
     .filter((field) => !(hasModelTier && field.name === 'model_tier'));
+  // Conditional visibility runs first and is untouched (`isFieldVisible`); the
+  // split is applied to what survives it, so a field that isn't shown at all
+  // can't land in a section and leave it looking half-empty.
+  const { setup, advanced } = groupParams(visible);
   const slots = manifest.credentials ?? [];
+  // Node-level settings render inside Advanced, so Advanced exists whenever
+  // they can be edited even if every param happened to bucket into Setup.
+  const hasAdvanced = advanced.length > 0 || Boolean(onSettingsChange);
 
-  return (
-    <aside className="flex h-full w-full flex-col border-l border-hairline bg-surface">
-      <header className="flex items-center gap-2.5 border-b border-hairline px-4 py-3">
-        <span
-          className={cn(
-            'flex size-6 items-center justify-center rounded-[6px] text-[13px]',
-            tile.className,
-          )}
-          aria-hidden
-        >
-          {tile.glyph}
-        </span>
-        <div className="min-w-0">
-          <div className="truncate text-[14px] font-[650] text-ink">{manifest.display_name}</div>
-          <div className="truncate font-mono text-[11px] text-ink-3">{instance.id}</div>
-        </div>
-        {onRunFrom && (
-          <button
-            type="button"
-            onClick={onRunFrom}
-            disabled={runFromDisabled}
-            title="Run only this step and everything after it — earlier steps must have pinned outputs"
-            className="ml-auto shrink-0 rounded-[8px] border border-hairline-2 px-2.5 py-1 text-[12px] font-semibold text-ink-2 hover:bg-surface-2 disabled:opacity-50"
-          >
-            ▶ Run from here
-          </button>
-        )}
-      </header>
+  /* One renderer, used by both sections — the field-type special cases (model
+     picker, code editor, asset picker, …) are unchanged and simply render
+     inside whichever section their field bucketed into. */
+  const renderField = (field: ParamField) =>
 
-      {readOnly && (
-        <p className="border-b border-hairline bg-surface-2 px-4 py-2 text-[12px] text-ink-3">
-          The Composer is editing this flow — your changes are paused.
-        </p>
-      )}
-
-      <div
-        inert={readOnly || undefined}
-        className={cn(
-          'flex flex-1 flex-col gap-4 overflow-y-auto p-4',
-          readOnly && 'opacity-60',
-        )}
-      >
-        {slots.map((requirement) => (
-          <CredentialSlotRow
-            key={`${instance.id}:credential:${requirement.type}`}
-            requirement={requirement}
-            value={instance.credentials[requirement.type] ?? null}
-            onChange={(credentialId) => onCredentialChange?.(requirement.type, credentialId)}
-          />
-        ))}
-        {slots.length > 0 && visible.length > 0 && <hr className="border-hairline" />}
-        {isKnowledgeBoundNode && (
-          <KnowledgeTargetNotice
-            nodeType={manifest.name}
-            kbId={typeof values.kb_id === 'string' && values.kb_id ? values.kb_id : null}
-          />
-        )}
-        {visible.length === 0 && slots.length === 0 ? (
-          <p className="text-[13px] text-ink-3">This step has nothing to configure.</p>
-        ) : (
-          visible.map((field) =>
             hasModelPicker && field.name === 'model_profile' ? (
               <ModelPickerRow
                 key={`${instance.id}:${field.name}`}
@@ -1335,8 +1339,102 @@ export function ParamPanel({
                 }
                 onCommit={onCommit}
               />
-            ),
-          )
+            );
+
+  return (
+    <aside className="flex h-full w-full flex-col border-l border-hairline bg-surface">
+      {/* Header: what this step is, which one it is, and how it last did.
+          "Run from here" moved to the persistent footer — it is an action on
+          the step, and actions live together at the bottom where they stay
+          reachable however far the fields scroll. */}
+      <header className="flex items-start gap-2.5 border-b border-hairline px-4 py-3">
+        <span
+          className={cn(
+            'flex size-8 shrink-0 items-center justify-center rounded-[8px]',
+            tile.className,
+          )}
+          aria-hidden
+        >
+          <NodeIcon type={manifest.name} manifest={manifest} size={19} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className="truncate text-[14px] font-[650] text-ink">
+              {manifest.display_name}
+            </span>
+            <span
+              className={cn(
+                'shrink-0 rounded-full px-1.5 py-px text-[10px] font-semibold',
+                tile.className,
+              )}
+            >
+              {manifest.category}
+            </span>
+          </div>
+          <div className="truncate font-mono text-[11px] text-ink-3">{instance.id}</div>
+          <LastRunLine state={runState} />
+        </div>
+      </header>
+
+      {readOnly && (
+        <p className="border-b border-hairline bg-surface-2 px-4 py-2 text-[12px] text-ink-3">
+          The Composer is editing this flow — your changes are paused.
+        </p>
+      )}
+
+      <div
+        inert={readOnly || undefined}
+        className={cn(
+          'flex flex-1 flex-col gap-4 overflow-y-auto p-4',
+          readOnly && 'opacity-60',
+        )}
+      >
+        {slots.map((requirement) => (
+          <CredentialSlotRow
+            key={`${instance.id}:credential:${requirement.type}`}
+            requirement={requirement}
+            value={instance.credentials[requirement.type] ?? null}
+            onChange={(credentialId) => onCredentialChange?.(requirement.type, credentialId)}
+          />
+        ))}
+        {slots.length > 0 && visible.length > 0 && <hr className="border-hairline" />}
+        {isKnowledgeBoundNode && (
+          <KnowledgeTargetNotice
+            nodeType={manifest.name}
+            kbId={typeof values.kb_id === 'string' && values.kb_id ? values.kb_id : null}
+          />
+        )}
+        {/* "Nothing to configure" only when that is actually true. A node with
+            no params of its own still has retries and a timeout, so the empty
+            state must not swallow the Advanced section — it did, and a whole
+            class of node lost access to its settings. */}
+        {visible.length === 0 && slots.length === 0 && !hasAdvanced ? (
+          <p className="text-[13px] text-ink-3">This step has nothing to configure.</p>
+        ) : (
+          <>
+            {setup.map(renderField)}
+            {hasAdvanced && (
+              <Disclosure
+                title="Advanced"
+                description="Fine-tuning, and what happens when this step fails."
+              >
+                <div className="flex flex-col gap-4 px-4 pb-4">
+                  {advanced.map(renderField)}
+                  {onSettingsChange && (
+                    <div className="flex flex-col gap-3 border-t border-hairline pt-4">
+                      <h4 className="text-[12px] font-semibold tracking-[0.04em] text-ink-3 uppercase">
+                        Error handling &amp; retries
+                      </h4>
+                      <NodeSettingsSection
+                        settings={instance.settings}
+                        onChange={onSettingsChange}
+                      />
+                    </div>
+                  )}
+                </div>
+              </Disclosure>
+            )}
+          </>
         )}
         {isCodeNode && <CodeGenSection gen={codeGen} />}
         {isCodeNode && (
@@ -1358,6 +1456,55 @@ export function ParamPanel({
         )}
         {health && <TriggerActivity health={health} />}
       </div>
+
+      {/* Actions on the step, together and always reachable. They used to be
+          scattered — "Run from here" in the header, delete only on the
+          keyboard, duplicate nowhere — so how you act on a step depended on
+          which one you had scrolled to. A footer outside the scrolling body
+          fixes the answer at "down there, always". */}
+      {(onRunFrom || onDuplicate || onDelete) && (
+        <footer className="flex items-center gap-2 border-t border-hairline bg-surface-2 px-4 py-2.5">
+          {onRunFrom && (
+            <button
+              type="button"
+              onClick={onRunFrom}
+              disabled={runFromDisabled || readOnly}
+              title={
+                runFromDisabled
+                  ? (runFromDisabledReason ??
+                    'Earlier steps need pinned outputs before this step can run on its own')
+                  : 'Run only this step and everything after it'
+              }
+              className="rounded-[8px] border border-hairline-2 bg-surface px-2.5 py-1 text-[12px] font-semibold text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              ▶ Run from here
+            </button>
+          )}
+          <span className="ml-auto" />
+          {onDuplicate && (
+            <button
+              type="button"
+              onClick={onDuplicate}
+              disabled={readOnly}
+              title="Add a copy of this step"
+              className="rounded-[8px] px-2.5 py-1 text-[12px] font-medium text-ink-2 hover:bg-surface disabled:opacity-50"
+            >
+              Duplicate
+            </button>
+          )}
+          {onDelete && (
+            <button
+              type="button"
+              onClick={onDelete}
+              disabled={readOnly}
+              title="Remove this step from the workflow"
+              className="rounded-[8px] px-2.5 py-1 text-[12px] font-medium text-critical-ink hover:bg-critical-soft disabled:opacity-50"
+            >
+              Delete
+            </button>
+          )}
+        </footer>
+      )}
     </aside>
   );
 }

@@ -11,6 +11,12 @@ export interface NodeRunState {
   outputRef: string | null;
   durationMs: number | null;
   stepStatus: string | null;
+  /** Why this step failed, from `run_failed`'s `message` when the worker
+   *  blamed this node (`node_id`). Null everywhere else — including on a
+   *  `step_complete` failure, which carries no reason on the wire. The canvas
+   *  shows this beside the failed tile; without it the tile can only say
+   *  "something here went wrong", which is not worth a colour. */
+  error: string | null;
 }
 
 export type ChatRunStatus = 'idle' | 'running' | 'awaiting_human' | 'succeeded' | 'failed';
@@ -73,6 +79,20 @@ export interface ComposerResult {
 export interface RunProgress {
   runId: string;
   status: 'running' | 'succeeded' | 'failed';
+  /** When the client started this run (`Date.now()`), so elapsed time is a
+   *  measured fact rather than something inferred from step durations. The
+   *  wire carries no start timestamp the editor can trust for this — the
+   *  worker's clock is not the viewer's. */
+  startedAt: number;
+  /** When the terminal event arrived, or null while the run is in flight. A
+   *  finished run's elapsed time is a fixed number; without this the readout
+   *  would keep counting whenever anything else re-rendered it. */
+  endedAt: number | null;
+  /** Steps in the flow *as submitted*. Fixed at run start on purpose: the live
+   *  canvas is editable mid-run, and letting it drive the denominator would
+   *  move "3 of 5" to "3 of 6" because someone dropped a node while watching.
+   *  It also means the header chip and the canvas bar cannot disagree. */
+  totalSteps: number;
   nodes: Record<string, NodeRunState>;
   error: string | null;
   chatStatus: ChatRunStatus;
@@ -196,9 +216,16 @@ function chatId(prefix: string): string {
   return `${prefix}-${chatSeq}`;
 }
 
-export function newRunProgress(runId: string): RunProgress {
+export function newRunProgress(
+  runId: string,
+  totalSteps = 0,
+  startedAt: number = Date.now(),
+): RunProgress {
   return {
     runId,
+    startedAt,
+    endedAt: null,
+    totalSteps,
     status: 'running',
     nodes: {},
     error: null,
@@ -210,9 +237,12 @@ export function newRunProgress(runId: string): RunProgress {
 }
 
 /** Idle chat transcript before the first crew test message lands. */
-export function idleChatProgress(): RunProgress {
+export function idleChatProgress(startedAt: number = Date.now()): RunProgress {
   return {
     runId: '',
+    startedAt,
+    endedAt: null,
+    totalSteps: 0,
     status: 'running',
     nodes: {},
     error: null,
@@ -299,6 +329,34 @@ function parseHumanContent(content: string): string {
   return content;
 }
 
+/** Injectable clock, so the reducer stays deterministic under test. */
+let now = (): number => Date.now();
+
+/** Test seam: pin the clock `applyRunEvent` stamps terminal events with. */
+export function setRunClock(clock: () => number): void {
+  now = clock;
+}
+
+/** Attach a run-level failure reason to the node the worker blamed. */
+function blameNode(
+  nodes: Record<string, NodeRunState>,
+  nodeId: string | null | undefined,
+  message: string,
+): Record<string, NodeRunState> {
+  if (!nodeId) return nodes;
+  const existing = nodes[nodeId];
+  return {
+    ...nodes,
+    [nodeId]: {
+      status: 'failed',
+      outputRef: existing?.outputRef ?? null,
+      durationMs: existing?.durationMs ?? null,
+      stepStatus: existing?.stepStatus ?? null,
+      error: message,
+    },
+  };
+}
+
 /** Fold one SSE `data:` payload (already JSON-parsed) into the progress. */
 export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress {
   if (!isKnownEvent(data)) return progress;
@@ -313,6 +371,7 @@ export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress
             outputRef: null,
             durationMs: null,
             stepStatus: null,
+            error: null,
           },
         },
       };
@@ -327,6 +386,7 @@ export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress
             outputRef: data.output_ref,
             durationMs: data.duration_ms,
             stepStatus: data.status,
+            error: null,
           },
         },
       };
@@ -335,6 +395,7 @@ export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress
       return {
         ...progress,
         status: terminal,
+        endedAt: now(),
         chatStatus: terminal,
         awaitingHuman: null,
         messages: [
@@ -351,8 +412,16 @@ export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress
       return {
         ...progress,
         status: 'failed',
+        endedAt: now(),
         chatStatus: 'failed',
         error: data.message,
+        /* T3.1 gives `run_failed` the node it blamed. That was being dropped:
+           the reason reached the chat banner but never the step it was about,
+           so the canvas could only colour a tile red. Fold it onto that node —
+           and mark it failed, since a run can die before the step ever emits a
+           `step_complete`. `node_id` is optional (runs from before T3.1 carry
+           none), so a payload without it leaves the node map alone. */
+        nodes: blameNode(progress.nodes, data.node_id, data.message),
         awaitingHuman: null,
         messages: [
           ...finalizeAssistantStream(progress.messages),

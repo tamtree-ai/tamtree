@@ -10,6 +10,7 @@ const state = (overrides: Partial<NodeRunState> = {}): NodeRunState => ({
   outputRef: 'ref',
   durationMs: 42,
   stepStatus: 'succeeded',
+  error: null,
   ...overrides,
 });
 

@@ -39,6 +39,7 @@ import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCa
 import { listFlows, listTriggerHealth, type TriggerHealth } from '../lib/flows';
 import type { UpstreamRef } from './InsertDataMenu';
 import { CanvasFurniture } from './CanvasFurniture';
+import { NodeLibraryRail } from './NodeLibraryRail';
 import { EDGE_TYPES } from './DataEdge';
 import { edgePortLabel, edgeRunState } from './edge-run-state';
 import { runSummary } from './run-progress';
@@ -1026,11 +1027,15 @@ function FlowCanvasInner({
         const existing = new Set(current.map((node) => node.id));
         const instance = newNodeInstance(manifest, position, existing);
         return [
-          ...current,
+          // The new step takes the selection: it is the one you are about to
+          // configure, and a drop that left the previous selection intact sent
+          // your next inspector edit to the wrong node.
+          ...current.map((node) => (node.selected ? { ...node, selected: false } : node)),
           {
             id: instance.id,
             type: 'tamtree' as const,
             position,
+            selected: true,
             data: { instance, manifest, runStatus: 'idle' as const },
           },
         ];
@@ -1040,16 +1045,78 @@ function FlowCanvasInner({
     [setNodes, composerBusy],
   );
 
-  /* Palette click: drop near the canvas centre, laid out on a small grid so
-     repeated adds never land on top of each other. The old 26px diagonal
-     stagger was smaller than a tile, so consecutive adds overlapped — with the
-     190px card that was merely untidy; at 72px the second tile covered enough
-     of the first that clicking it hit the wrong node (found in the browser).
-     The step is `NODE_SLOT_W`, not the tile width: the label pill below a tile
-     is wider than the tile, and two names running together is what actually
-     makes a canvas unreadable. */
+  /* Add a step immediately after `anchor` and wire it up, as one undo entry.
+     Only `main`→`main` is connected: those are the ports that mean "and then",
+     and guessing at an If's `true`/`false` or an error output would wire the
+     flow wrongly while looking like it had helped. If either side has no main
+     port, the step still lands — unconnected and lint-flagged, which is the
+     honest outcome and exactly what a drag-drop produces. */
+  const appendAfter = useCallback(
+    (anchor: CanvasNode, manifest: NodeManifest) => {
+      const position = { x: anchor.position.x + NODE_SLOT_W, y: anchor.position.y };
+      const canChain =
+        (anchor.data.manifest?.outputs ?? []).some((port) => port.name === 'main') &&
+        manifest.inputs.some((port) => port.name === 'main');
+      setNodes((current) => {
+        const existing = new Set(current.map((node) => node.id));
+        const instance = newNodeInstance(manifest, position, existing);
+        if (canChain) {
+          const connection = {
+            from_node: anchor.id,
+            from_port: 'main',
+            to_node: instance.id,
+            to_port: 'main',
+          };
+          setEdges((edges) => [
+            ...edges,
+            {
+              id: edgeId(connection),
+              type: 'data' as const,
+              source: anchor.id,
+              sourceHandle: 'out-main',
+              target: instance.id,
+              targetHandle: 'in-main',
+            },
+          ]);
+        }
+        return [
+          ...current.map((node) => (node.selected ? { ...node, selected: false } : node)),
+          {
+            id: instance.id,
+            type: 'tamtree' as const,
+            position,
+            // The new step is what you want to configure next.
+            selected: true,
+            data: { instance, manifest, runStatus: 'idle' as const },
+          },
+        ];
+      });
+      pendingCommit.current = true;
+    },
+    [setNodes, setEdges],
+  );
+
+  /* Click-to-add: **append after the selection**. Building a flow is a
+     sequence of "and then…", so a click on a library tile means "next" far
+     more often than it means "somewhere on the canvas, unattached". Placing it
+     one slot to the right of the selected step and wiring main→main saves the
+     drag that otherwise follows every single add.
+
+     With nothing selected there is no "after", so it falls back to a small
+     grid near the canvas centre. The grid step is `NODE_SLOT_W`, not the tile
+     width: the label pill below a tile is wider than the tile, and two names
+     running together is what actually makes a canvas unreadable. (The previous
+     26px diagonal stagger was smaller than a tile — untidy with the 190px
+     card, and at 72px the second tile covered enough of the first that
+     clicking it selected the wrong node.) */
   const onPaletteAdd = useCallback(
     (manifest: NodeManifest) => {
+      if (composerBusy) return;
+      const anchor = nodes.find((node) => node.id === selectedId);
+      if (anchor) {
+        appendAfter(anchor, manifest);
+        return;
+      }
       const bounds = wrapper.current?.getBoundingClientRect();
       const screen = bounds
         ? { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }
@@ -1061,7 +1128,7 @@ function FlowCanvasInner({
         y: center.y - DROP_OFFSET.y + Math.floor(slot / 4) * (TILE_SIZE + 72),
       });
     },
-    [addNode, screenToFlowPosition],
+    [addNode, appendAfter, composerBusy, nodes, screenToFlowPosition, selectedId],
   );
 
   const onDragOver = useCallback(
@@ -1463,23 +1530,43 @@ function FlowCanvasInner({
       className={
         showCrewChat
           ? 'grid h-full grid-rows-[minmax(0,1fr)] grid-cols-[240px_1fr_380px]'
-          : 'grid h-full grid-rows-[minmax(0,1fr)] grid-cols-[240px_1fr_320px]'
+          : /* Pipeline: the 240px palette column is gone — the node library is
+               the rail docked above the canvas instead, inside the canvas
+               column, so its right edge stops exactly at the inspector. Crew
+               keeps its three columns and its (trivial) palette: a crew's
+               palette offers a lead and "Add member", which is a two-item list
+               with nothing to browse. */
+            'grid h-full grid-rows-[minmax(0,1fr)] grid-cols-[1fr_320px]'
       }
     >
-      <NodePalette
-        flowType={definition.flow_type}
-        definition={definition}
-        manifests={manifests}
-        onAdd={onPaletteAdd}
-        onAddMember={onAddMember}
-      />
+      {showCrewChat && (
+        <NodePalette
+          flowType={definition.flow_type}
+          definition={definition}
+          manifests={manifests}
+          onAdd={onPaletteAdd}
+          onAddMember={onAddMember}
+        />
+      )}
       {/* `min-h-0` alongside `min-w-0`: a grid item defaults to `min-height:auto`
           and so refuses to shrink below its content, which let this column
           overflow the editor's grid row by ~40px. Nothing showed until the
           read-through strip wrapped to two rows — its bottom row then sat below
           the viewport, and after 3.2b those tiles are the only way to reach
           persona/memory/guardrails config. */}
-      <div ref={wrapper} className="relative min-h-0 min-w-0" data-pan-armed={panArmed || undefined}>
+      <div className="flex min-h-0 min-w-0 flex-col">
+        {!showCrewChat && (
+          <NodeLibraryRail
+            manifests={manifests}
+            excludeTypes={CREW_LEAD_TYPES}
+            onAdd={onPaletteAdd}
+          />
+        )}
+        <div
+          ref={wrapper}
+          className="relative min-h-0 min-w-0 flex-1"
+          data-pan-armed={panArmed || undefined}
+        >
         <RunProgressBar run={run} />
         <div className="absolute left-3 top-3 z-10 flex items-center gap-1 rounded-md border border-hairline bg-surface/95 p-1 shadow-card backdrop-blur">
           <button
@@ -1618,6 +1705,7 @@ function FlowCanvasInner({
             onOpenAgentFacet={(agentId, tile) => setConfigFacet({ agentId, facet: tile.kind })}
           />
         )}
+        </div>
       </div>
       {configFacet && (
         <AgentConfigDrawer

@@ -100,6 +100,59 @@ execution wants it; the canvas stays acyclic. The body is a separate published
 flow that starts with a Sub-workflow Trigger; `examples/loop-while.flow.json`
 and `examples/loop-body.flow.json` are the pair.
 
+### From one to the other
+
+Those first two are the same job built two ways, and the honest question is not
+"which is better" but "when does the first stop being enough". The implicit item
+loop is the right default: it costs nothing, needs no second flow, and most
+flows never outgrow it. Three symptoms say you have:
+
+**One bad item loses the good ones.** A step runs once per input item but fails
+as a *whole* — a vendor 500 on scene 47 of 50 throws away the 46 that already
+worked, and re-running pays for all 50 again. A Loop with `on_item_error: skip`
+sends scene 47 to the `failed` port and carries on with the rest.
+
+**A retry re-does everything.** `retry_on_fail` on an implicit step retries the
+step, which means all N items. That is fine for a read and expensive for
+anything that costs money or writes somewhere. Inside a Loop the retry is a
+retry of *one pass*, so it re-does one item's work.
+
+**The step's budget is N items long.** A step's `timeout_s` has to cover the
+whole batch, so the number you set is a guess about the slowest possible run of
+all N. (This is a budgeting problem, not a ceiling: a long step is no longer
+killed at 30 s by its own heartbeat — the engine heartbeats in the background
+for as long as a step runs, so `timeout_s` is the only limit.) A Loop's body
+runs once per item, so its timeout is one item's budget, which is a number you
+can actually reason about.
+
+**No progress until it ends.** An implicit step is one row in the run: running,
+then succeeded or failed. A Loop records a pass at a time, so "34 of 50 done"
+is something you can watch rather than infer.
+
+None of those is a reason to start with a Loop. They are reasons to move to one
+when you hit them — and moving is a button, not a rebuild:
+
+> **Select the steps on the canvas and choose "Move into a loop".** The editor
+> creates a new flow named `<workflow> — loop body` holding those steps behind a
+> Sub-workflow Trigger, publishes it, and replaces them on the parent canvas
+> with a single Loop step wired to whatever fed them and whatever they fed. One
+> undo puts the canvas back; the created flow stays.
+
+The action refuses rather than guesses. It wants a **connected, single-entry,
+single-exit run of ordinary steps**, so it declines a selection that includes
+the trigger, a branch or a join, a step with a model or tools attached, a step
+that is already another flow, or a gap in the middle — each with a one-line
+reason on the button. It also declines when a `{{ }}` expression would break
+across the new boundary: references *between* the moved steps keep working
+(their ids come across unchanged), but a moved step reading one that stays
+behind — or a step left behind reading one that moved — is refused by name, for
+you to point at `$json` first. A refusal you can read beats a rewrite that
+quietly breaks at 3am.
+
+One thing to know before the first run: a Loop resolves its body's **published**
+version, so a body that has been edited since needs publishing again — the run
+fails with a message naming the flow if it has not been.
+
 **A full state machine — the trampoline recipe** (Loop + workflow variables).
 The classic encoding of any finite state machine is a state value, a loop, and
 a switch:

@@ -594,6 +594,81 @@ describe('RunDetailPage', () => {
     expect(link.getAttribute('href')).toBe('/flows/flow-1/edit?node=greet');
   });
 
+  // --- the loop ramp: what a many-item failure cost, and what to do about it ----
+
+  /** A failed run whose failed step was carrying `items`, as the worker records
+   *  it on `run_steps.error` (jsonb, every value a string). */
+  const failedWithItems = (items: string | null, category = 'workflow') =>
+    baseRoutes({
+      [`/api/runs/${RUN_ID}`]: failedRun({
+        code: `${category}.invalid_expression`,
+        category,
+        message: 'The vendor refused the request.',
+        ref: 'ERR-0300',
+        attempt: '1',
+        node_id: 'greet',
+      }),
+      [`/api/runs/${RUN_ID}/steps`]: {
+        items: [
+          step({}),
+          step({
+            step_index: 1,
+            node_id: 'greet',
+            node_type: 'tamtree.set',
+            status: 'failed',
+            error: {
+              code: 'RuntimeError',
+              message: 'boom',
+              ...(items === null ? {} : { input_items: items }),
+            },
+          }),
+        ],
+      },
+    });
+
+  it('says how much a many-item step lost, and names the action that would keep it', async () => {
+    stubApi(failedWithItems('50'));
+    mount();
+
+    const hint = await screen.findByTestId('run-failure-batch-loss');
+    expect(hint.textContent).toContain('50 items');
+    expect(hint.textContent).toContain('all 50 were lost');
+    // The fix is a button in the editor this banner already links to, so the
+    // sentence names it rather than sending the reader off to read a page.
+    expect(hint.textContent).toContain('Move into a loop');
+  });
+
+  it('stays quiet for a step that was only carrying one item', async () => {
+    // One item lost is one item lost — there is no batch to save, so the
+    // suggestion would be noise on the banner that matters.
+    stubApi(failedWithItems('1'));
+    mount();
+
+    await screen.findByTestId('run-failure-banner');
+    expect(screen.queryByTestId('run-failure-batch-loss')).toBeNull();
+  });
+
+  it('says it on a platform fault too — 50 items is 50 items, whoever is to blame', async () => {
+    // Losing the batch is a statement about blast radius, not about fault. And
+    // the commonest many-item failure there is — a vendor that will not answer
+    // — lands as `platform.unexpected` today (httpx's `ConnectError` misses
+    // `classify`'s `transient.network` arm), so suppressing here would have
+    // hidden the hint from exactly the runs that most need it.
+    stubApi(failedWithItems('50', 'platform'));
+    mount();
+
+    const hint = await screen.findByTestId('run-failure-batch-loss');
+    expect(hint.textContent).toContain('all 50 were lost');
+  });
+
+  it('stays quiet for a run from before the count was recorded', async () => {
+    stubApi(failedWithItems(null));
+    mount();
+
+    await screen.findByTestId('run-failure-banner');
+    expect(screen.queryByTestId('run-failure-batch-loss')).toBeNull();
+  });
+
   // --- T3.2b / D-E8: the operator's capture, when the deployment serves it ------
 
   it('keeps the technical details collapsed under the banner when they are served', async () => {

@@ -388,6 +388,100 @@ async def test_crew_step_is_in_the_export_closure_and_re_points_on_import(
     assert crew_step["params"]["crew_flow_id"] != seeded["flow_id"]
 
 
+async def test_loop_body_is_in_the_export_closure_and_re_points_on_import(
+    exporter: httpx.AsyncClient, importer: httpx.AsyncClient
+) -> None:
+    """A `tamtree.loop` names its body in `flow_id`, exactly as a sub-workflow
+    does, so the body must travel in the closure and the installed parent must
+    re-point at it. Missing from both halves of the rewrite until the
+    topic-to-video showcase tried to package a loop: the parent installed with
+    the exporter's flow id still in it, and every pass failed at run time.
+    """
+    body = await exporter.post(
+        "/api/flows",
+        json={
+            "name": "Generate one scene",
+            "definition": {
+                "flow_type": "pipeline",
+                "nodes": [
+                    {
+                        "id": "start",
+                        "type": "tamtree.subworkflow_trigger",
+                        "position": [0.0, 0.0],
+                        "params": {},
+                    },
+                    {
+                        "id": "shape",
+                        "type": "tamtree.set",
+                        "position": [260.0, 0.0],
+                        "params": {"fields": {"seen": "yes"}},
+                    },
+                ],
+                "connections": [{"from_node": "start", "from_port": "main", "to_node": "shape"}],
+                "nodes_in_order": ["start", "shape"],
+            },
+        },
+        headers=CSRF,
+    )
+    assert body.status_code == 201, body.text
+    body_id = body.json()["id"]
+
+    parent = await exporter.post(
+        "/api/flows",
+        json={
+            "name": "Every scene",
+            "definition": {
+                "flow_type": "pipeline",
+                "nodes": [
+                    {
+                        "id": "start",
+                        "type": "tamtree.manual_trigger",
+                        "position": [0.0, 0.0],
+                        "params": {},
+                    },
+                    {
+                        "id": "per_scene",
+                        "type": "tamtree.loop",
+                        "position": [260.0, 0.0],
+                        "params": {
+                            "flow_id": body_id,
+                            "mode": "for_each",
+                            "batch_size": 1,
+                            "on_item_error": "skip",
+                        },
+                    },
+                ],
+                "connections": [
+                    {"from_node": "start", "from_port": "main", "to_node": "per_scene"}
+                ],
+                "nodes_in_order": ["start", "per_scene"],
+            },
+        },
+        headers=CSRF,
+    )
+    assert parent.status_code == 201, parent.text
+
+    export = await exporter.get(f"/api/flows/{parent.json()['id']}/export")
+    assert export.status_code == 200, export.text
+
+    imported = await importer.post(
+        "/api/templates/import", json={"data_base64": _b64(export.content)}, headers=CSRF
+    )
+    assert imported.status_code == 201, imported.text
+    created = imported.json()
+
+    # the body travelled, reachable only through the loop step
+    assert set(created["flows"]) == {"every-scene", "generate-one-scene"}
+
+    installed = await importer.get(f"/api/flows/{created['flows']['every-scene']}")
+    assert installed.status_code == 200, installed.text
+    loop_step = next(
+        node for node in installed.json()["definition"]["nodes"] if node["type"] == "tamtree.loop"
+    )
+    assert loop_step["params"]["flow_id"] == created["flows"]["generate-one-scene"]
+    assert loop_step["params"]["flow_id"] != body_id
+
+
 async def test_agent_step_pulls_its_agent_into_the_closure_and_re_points(
     exporter: httpx.AsyncClient, importer: httpx.AsyncClient
 ) -> None:

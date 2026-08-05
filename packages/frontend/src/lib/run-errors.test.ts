@@ -96,6 +96,15 @@ describe('failureCopy', () => {
     expect(lead).toMatch(/re-publish/i);
   });
 
+  it('sends a blocked address to the person who can allow it', () => {
+    // The worker's sentence names the host but speaks allowlist; the author's
+    // next move may be to ask for it rather than to edit anything.
+    const copy = copyFor('workflow.egress_blocked');
+    expect(copy.tone).toBe('warning'); // theirs to resolve, not our outage
+    expect(copy.showMessage).toBe(true); // the sentence names the host
+    expect(copy.lead).toMatch(/ask an administrator/i);
+  });
+
   it('degrades an unknown code to its category rather than rendering nothing', () => {
     // This is what keeps the taxonomy append-only: a code shipped by a newer
     // worker reads correctly here with no frontend release behind it.

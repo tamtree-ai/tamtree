@@ -68,6 +68,50 @@ async def _ctx_with_clips(
     return ctx
 
 
+def _make_image(path: str, color: str = "red") -> bytes:
+    """Render a tiny single-frame PNG with ffmpeg (a stand-in for a
+    fal.ai-generated scene image in the topic-to-video workflow)."""
+    subprocess.run(
+        [
+            _FFMPEG or "ffmpeg",
+            "-nostdin",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            f"color=c={color}:s=320x240",
+            "-frames:v",
+            "1",
+            path,
+        ],
+        check=True,
+        capture_output=True,
+    )
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
+async def _ctx_with_images(
+    images: list[bytes], *, attachment: str = "image", **params: object
+) -> NodeTestContext:
+    base: dict[str, object] = {
+        "preset": "slideshow",
+        "container": "mp4",
+        "width": 320,
+        "height": 240,
+        "fps": 10,
+        "seconds_per_image": 0.5,
+    }
+    base.update(params)
+    ctx = NodeTestContext(inputs={"main": []}, params=base)
+    items = []
+    for i, blob in enumerate(images):
+        ref = await ctx.put_binary(blob, "image/png", f"scene{i}.png")
+        items.append(Item(binary={attachment: ref}))
+    ctx._inputs = {"main": items}
+    return ctx
+
+
 @needs_ffmpeg
 async def test_concat_joins_two_clips_into_one_output_attachment(tmp_path: Path) -> None:
     clips = [_make_clip(str(tmp_path / f"c{i}.mp4")) for i in range(2)]
@@ -100,6 +144,34 @@ async def test_concat_without_audio_still_renders(tmp_path: Path) -> None:
 async def test_needs_at_least_two_inputs() -> None:
     ctx = await _ctx_with_clips([b"only-one"])
     with pytest.raises(RuntimeError, match="at least two"):
+        await MediaNode().execute(ctx)
+
+
+@needs_ffmpeg
+async def test_slideshow_combines_images_into_one_video(tmp_path: Path) -> None:
+    colors = ["red", "green", "blue"]
+    images = [_make_image(str(tmp_path / f"s{i}.png"), color) for i, color in enumerate(colors)]
+    ctx = await _ctx_with_images(images)
+    outputs = await MediaNode().execute(ctx)
+
+    assert len(outputs["main"]) == 1
+    ref = outputs["main"][0].binary["media"]  # type: ignore[index]
+    assert ref.mime_type == "video/mp4"
+    data = await ctx.get_binary(ref)
+    assert b"ftyp" in data[:64]
+
+
+@needs_ffmpeg
+async def test_slideshow_accepts_a_single_image(tmp_path: Path) -> None:
+    images = [_make_image(str(tmp_path / "solo.png"))]
+    ctx = await _ctx_with_images(images)
+    outputs = await MediaNode().execute(ctx)
+    assert len(await ctx.get_binary(outputs["main"][0].binary["media"])) > 0  # type: ignore[index]
+
+
+async def test_slideshow_needs_at_least_one_image() -> None:
+    ctx = await _ctx_with_images([])
+    with pytest.raises(RuntimeError, match="at least one"):
         await MediaNode().execute(ctx)
 
 

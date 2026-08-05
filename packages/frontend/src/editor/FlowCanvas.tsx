@@ -23,6 +23,7 @@ import {
   type IsValidConnection,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
+import { Repeat2 } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -31,13 +32,22 @@ import {
   useRef,
   useState,
   type DragEvent,
+  type MouseEvent as ReactMouseEvent,
 } from 'react';
 
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useAttachedTools } from '../components/attachments/useAttachedTools';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
-import { listFlows, listTriggerHealth, type TriggerHealth } from '../lib/flows';
+import { useToast } from '../components/ui/toast';
+import {
+  createFlow,
+  listFlows,
+  listTriggerHealth,
+  publishFlow,
+  type StudioFlow,
+  type TriggerHealth,
+} from '../lib/flows';
 import type { UpstreamRef } from './InsertDataMenu';
 import {
   crewMemberGraph,
@@ -62,6 +72,13 @@ import {
   CREW_LEAD_TYPES,
   type FlowLintIssue,
 } from './flow-lint';
+import {
+  extractionEligibility,
+  loopBodyDefinition,
+  loopStepInstance,
+  replaceChainWithLoop,
+  LOOP_TYPE,
+} from './extract-loop';
 import { canRedo, canUndo, historyReducer, initHistory } from './history';
 import { memberToolIds } from './member-capabilities';
 import { mergeMemberDims, partitionMemberChanges, type MemberDims } from './member-dims';
@@ -363,6 +380,9 @@ export interface FlowCanvasProps {
   manifests: Map<string, NodeManifest>;
   /** Persisted flow id — crew chat threads are keyed on this. */
   flowId: string;
+  /** This workflow's name, used to name the flow "Move into a loop" creates
+   *  (T3.1). Optional so non-page callers (tests, storyboards) can skip it. */
+  flowName?: string;
   /** Bumped by the header's "Test chat" control to focus the crew chat input. */
   chatFocusSignal?: number;
   /** Called with the serialized draft after every graph edit (P2.6 save). */
@@ -386,6 +406,7 @@ function FlowCanvasInner({
   definition,
   manifests,
   flowId,
+  flowName,
   chatFocusSignal,
   onDefinitionChange,
   onLintChange,
@@ -399,9 +420,19 @@ function FlowCanvasInner({
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initial.edges);
   const [pinnedData, setPinnedData] = useState<PinnedData>(definition.pinned_data ?? {});
   const { screenToFlowPosition } = useReactFlow();
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
   const wrapper = useRef<HTMLDivElement>(null);
   const clickDrops = useRef(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  /* T3.1: the whole selection, not just the inspector's node — "Move into a
+     loop" turns a run of selected steps into a Loop + body flow. */
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  /* The right-click menu's anchor, in wrapper-relative pixels (null = closed). */
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
+  /* True while the body flow is being created and published — the action is two
+     server round trips, and a second click mid-flight would make two bodies. */
+  const [extracting, setExtracting] = useState(false);
   /* Measured dimensions of the synthetic member nodes, captured from React Flow's
      ResizeObserver and fed back as `measured` (member-dims.ts). Without this the
      member nodes — merged into the display graph but never into `nodes` state —
@@ -487,6 +518,11 @@ function FlowCanvasInner({
       const memberIds = crewMemberGraph(snapshot.flow_type, graph.nodes).nodes;
       const validIds = new Set([...graph.nodes, ...memberIds].map((node) => node.id));
       setSelectedId((current) => (current && validIds.has(current) ? current : null));
+      /* Same reconciliation for T3.1's multi-selection. `flowToGraph` builds
+         nodes with no `selected` flag, so React Flow reports an empty selection
+         on the next tick anyway — clearing here keeps the two in step in the
+         frame before that, when the toolbar button is still readable. */
+      setSelectedIds((current) => current.filter((id) => validIds.has(id)));
     },
     [manifests, setNodes, setEdges, setPinnedData],
   );
@@ -559,6 +595,12 @@ function FlowCanvasInner({
      still excludes text-input contexts (PillInput / CodeMirror own their undo). */
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      /* Escape closes the right-click menu wherever focus is — a menu that
+         only a click can dismiss is a trap for keyboard users. */
+      if (event.key === 'Escape') {
+        setMenuAt(null);
+        return;
+      }
       if (!(event.metaKey || event.ctrlKey)) return;
       if (isEditableTarget(event.target)) return;
       const key = event.key.toLowerCase();
@@ -1006,11 +1048,13 @@ function FlowCanvasInner({
   );
 
   /* Track selection for the inspector; React Flow reports the full selection,
-     we edit one node at a time so take the first. */
-  const onSelectionChange = useCallback(
-    ({ nodes: sel }: { nodes: { id: string }[] }) => setSelectedId(sel[0]?.id ?? null),
-    [],
-  );
+     we edit one node at a time so take the first. The whole set is kept
+     alongside it for T3.1 — "Move into a loop" acts on a run of steps, and it
+     is the only thing on this canvas that reads more than one selected node. */
+  const onSelectionChange = useCallback(({ nodes: sel }: { nodes: { id: string }[] }) => {
+    setSelectedId(sel[0]?.id ?? null);
+    setSelectedIds(sel.map((node) => node.id));
+  }, []);
 
   const selected = useMemo(
     () => nodes.find((node) => node.id === selectedId) ?? null,
@@ -1257,6 +1301,115 @@ function FlowCanvasInner({
     pendingCommit.current = true;
   }, []);
 
+  /* ------------------------------------------------------------------ T3.1 --
+     "Move into a loop": turn the selected run of steps into a published body
+     flow plus one Loop step that runs it once per item. The ramp from the
+     implicit item loop (invisible, all-or-nothing) to the explicit Loop node
+     (per-item failure isolation, per-pass retries, visible progress) — see
+     docs/two-loops.md. The rule and the rewrite are pure (`extract-loop.ts`);
+     everything React or server-side lives here. */
+  const extraction = useMemo(
+    () =>
+      definition.flow_type === 'pipeline'
+        ? extractionEligibility(nodes, edges, selectedIds)
+        : ({ ok: false, reason: 'Loops are a pipeline step.' } as const),
+    [definition.flow_type, nodes, edges, selectedIds],
+  );
+
+  const moveIntoLoop = useCallback(async () => {
+    if (composerBusy || extracting || !extraction.ok) return;
+    setMenuAt(null);
+    const loopManifest = manifests.get(LOOP_TYPE);
+    const body = loopBodyDefinition(nodes, extraction.chain, manifests);
+    if (!loopManifest || !body) {
+      toast('Step types are still loading — try again in a moment.', 'error');
+      return;
+    }
+    const head = nodes.find((node) => node.id === extraction.chain[0])!;
+    const bodyName = `${flowName ?? 'Workflow'} — loop body`;
+
+    setExtracting(true);
+    let created: StudioFlow;
+    try {
+      created = await createFlow(bodyName, body, 'pipeline');
+    } catch (error) {
+      setExtracting(false);
+      toast(
+        `Couldn’t create the loop body: ${error instanceof Error ? error.message : 'the workflow was not created.'}`,
+        'error',
+      );
+      return; // nothing was changed — the canvas is exactly as the author left it
+    }
+    /* A Loop resolves its body's *published* version at plan time, so the body
+       is published here rather than left as a draft the author must remember
+       to publish. A gate can legitimately refuse; the canvas rewrite still
+       happens (the body exists and is referenced either way) and the toast says
+       what is left to do rather than pretending the step is ready to run. */
+    let publishFailure: string | null = null;
+    try {
+      await publishFlow(created.id);
+    } catch (error) {
+      publishFailure = error instanceof Error ? error.message : 'publishing was refused.';
+    }
+    queryClient.invalidateQueries({ queryKey: ['flows'] }); // the body-picker's list
+
+    const loop = loopStepInstance(
+      loopManifest,
+      created.id,
+      { x: head.position.x, y: head.position.y },
+      new Set(nodes.map((node) => node.id)),
+    );
+    const next = replaceChainWithLoop(nodes, edges, extraction.chain, loop, loopManifest);
+    setNodes(next.nodes);
+    setEdges(next.edges);
+    setSelectedId(loop.id);
+    setSelectedIds([loop.id]);
+    /* One flagged commit for the whole rewrite: ⌘Z puts the steps back on this
+       canvas in one go. The body flow it created is a separate workflow and
+       stays — undo is a canvas history, not a server one, and the toast says so
+       rather than letting the author discover the leftover later. */
+    pendingCommit.current = true;
+    setExtracting(false);
+
+    const count = extraction.chain.length;
+    const moved = `Moved ${count} step${count === 1 ? '' : 's'} into “${created.name}”`;
+    toast(
+      publishFailure === null
+        ? `${moved}, which now runs once per item. Undo puts them back here — the new workflow stays.`
+        : `${moved}, but it isn’t published: ${publishFailure} Publish it before this loop can run.`,
+      publishFailure === null ? 'success' : 'error',
+    );
+  }, [
+    composerBusy,
+    extracting,
+    extraction,
+    manifests,
+    nodes,
+    edges,
+    flowName,
+    queryClient,
+    setNodes,
+    setEdges,
+    toast,
+  ]);
+
+  /* Right-click opens the same action at the pointer. Right-clicking a step
+     that is not part of the current selection selects it first — otherwise the
+     menu would answer about whatever happened to be selected elsewhere. */
+  const openMenu = useCallback(
+    (event: ReactMouseEvent, nodeId?: string) => {
+      if (definition.flow_type !== 'pipeline') return;
+      event.preventDefault();
+      const bounds = wrapper.current?.getBoundingClientRect();
+      if (nodeId && !selectedIds.includes(nodeId)) selectNodeById(nodeId);
+      setMenuAt({
+        x: event.clientX - (bounds?.left ?? 0),
+        y: event.clientY - (bounds?.top ?? 0),
+      });
+    },
+    [definition.flow_type, selectedIds, selectNodeById],
+  );
+
   return (
     <div
       /* `grid-rows-[minmax(0,1fr)]` pins the single row to the container's own
@@ -1306,7 +1459,57 @@ function FlowCanvasInner({
           >
             ↷
           </button>
+          {/* T3.1. Always on a pipeline canvas, never hidden when it can't
+              fire: the disabled tooltip is how an author finds out the action
+              exists at all, and then why this particular selection isn't a loop
+              body yet. `title` carries the reason verbatim from the pure rule. */}
+          {definition.flow_type === 'pipeline' && (
+            <>
+              <span className="mx-0.5 h-4 w-px bg-hairline" aria-hidden />
+              <button
+                type="button"
+                title={
+                  extraction.ok
+                    ? 'Run these steps once per item, in a loop of their own'
+                    : extraction.reason
+                }
+                disabled={composerBusy || extracting || !extraction.ok}
+                onClick={() => void moveIntoLoop()}
+                className="flex items-center gap-1.5 rounded px-2 py-1 text-[13px] font-medium text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+              >
+                <Repeat2 className="h-[14px] w-[14px]" aria-hidden />
+                {extracting ? 'Moving…' : 'Move into a loop'}
+              </button>
+            </>
+          )}
         </div>
+        {/* The same action at the pointer. One item, because one action is all
+            the canvas has — a menu that only ever shows what it can do beats a
+            list of greyed-out verbs. */}
+        {menuAt && (
+          <div
+            className="absolute z-20 min-w-[210px] rounded-md border border-hairline bg-surface p-1 shadow-card-lg"
+            style={{ left: menuAt.x, top: menuAt.y }}
+            role="menu"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              title={extraction.ok ? undefined : extraction.reason}
+              disabled={composerBusy || extracting || !extraction.ok}
+              onClick={() => void moveIntoLoop()}
+              className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[13px] font-medium text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+            >
+              <Repeat2 className="h-[14px] w-[14px] shrink-0" aria-hidden />
+              Move into a loop
+            </button>
+            {!extraction.ok && (
+              <p className="max-w-[260px] px-2 pb-1 pt-0.5 text-[11.5px] leading-snug text-ink-3">
+                {extraction.reason}
+              </p>
+            )}
+          </div>
+        )}
         {composerBusy && (
           <div className="absolute left-1/2 top-3 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-hairline bg-surface/95 py-1 pl-3.5 pr-1.5 text-[12px] text-ink-2 shadow-card backdrop-blur">
             <span className="animate-pulse">Composer is editing</span>
@@ -1333,6 +1536,16 @@ function FlowCanvasInner({
           onNodesDelete={onDeleteCommit}
           onEdgesDelete={onDeleteCommit}
           onSelectionChange={onSelectionChange}
+          /* T3.1: right-click on a step, on a multi-node selection, or on the
+             canvas all reach the same one-item menu; any left click dismisses
+             it. `multiSelectionKeyCode` is React Flow's default (⌘/Ctrl-click)
+             and box-select is Shift-drag — both already work here, so the
+             selection this action reads needs no new wiring. */
+          onNodeContextMenu={(event, node) => openMenu(event, node.id)}
+          onSelectionContextMenu={(event) => openMenu(event)}
+          onPaneContextMenu={(event) => openMenu(event as ReactMouseEvent)}
+          onPaneClick={() => setMenuAt(null)}
+          onNodeClick={() => setMenuAt(null)}
           isValidConnection={isValidConnection}
           /* Soft freeze (§20.3): a drag mid-turn is silently thrown away —
              the composed definition carries the worker's own layout and is

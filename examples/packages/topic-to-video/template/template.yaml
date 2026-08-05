@@ -1,0 +1,36 @@
+apiVersion: tamtree.dev/v1
+kind: Template
+metadata:
+  name: topic-to-video
+  version: 2.0.0
+  description: >-
+    Give it a topic, get back a 5-scene slideshow video — built twice, on
+    shipped nodes only. "Topic to video (the simple way)" runs the five image
+    calls as one fanned-out step; "Topic to video (the resilient way)" runs
+    them through an explicit Loop over the "Generate one scene" body flow, so
+    each scene gets its own budget, its own retry, and its own failure. The
+    package README compares them and says when to reach for which. Requires a
+    fal.ai API key (or any image API — nothing here is vendor-specific in
+    code) and, for the video step, a self-hosted worker with ffmpeg.
+  license: Apache-2.0
+  publisher: tamtree-examples
+spec:
+  requires:
+    # The importer binds this to their own fal.ai API key at install; nothing
+    # here names the key itself (that would fail the package secret scan).
+    # The key is stored whole, so it goes in as `Key <token>` — the generic
+    # api_key credential's value is the header value.
+    credentials:
+      - type: api_key
+        slot: fal_ai
+    plugins:
+      - name: tamtree-nodes
+        contracts:
+          plugin: "^0.1"
+      - name: tamtree-ai
+        contracts:
+          plugin: "^0.1"
+  resources:
+    - flows/generate-one-scene.yaml
+    - flows/topic-to-video.yaml
+    - flows/topic-to-video-loop.yaml

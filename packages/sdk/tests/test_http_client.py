@@ -6,6 +6,7 @@ import socket
 
 import httpx
 import pytest
+from tamtree_sdk.errors import ErrorCategory, classify
 from tamtree_sdk.http_client import (
     EgressPolicyError,
     ResponseTooLargeError,
@@ -206,6 +207,51 @@ async def test_rejects_oversized_response(monkeypatch: pytest.MonkeyPatch) -> No
     )
     with pytest.raises(ResponseTooLargeError):
         await client.request("GET", "http://public.example/big")
+
+
+# -- how a refusal is reported ----------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_refused_request_is_blamed_on_the_workflow_end_to_end() -> None:
+    """The pin that matters: not what this module raises, but what the tenant is
+    told once the boundary classifies it.
+
+    Every refusal here is the author's own URL failing our policy. Left
+    unclassified they read as `platform.unexpected` — "an internal error, not
+    caused by your workflow" — with the sentence naming the host stripped out
+    and replaced by a support ref, which is precisely backwards.
+    """
+    refusals = [
+        SafeHttpClient(block_private=True).request("GET", "ftp://example.com/"),
+        SafeHttpClient(block_private=True).request("GET", "http://127.0.0.1/"),
+        SafeHttpClient(egress_allowlist=["api.allowed.example"]).request(
+            "GET", "https://fal.run/model"
+        ),
+    ]
+    for refusal in refusals:
+        with pytest.raises(EgressPolicyError) as raised:
+            await refusal
+        error = classify(raised.value)
+        assert error.category is ErrorCategory.WORKFLOW
+        assert error.code == "workflow.egress_blocked"
+        assert error.message == str(raised.value)
+
+
+@pytest.mark.asyncio
+async def test_an_unreachable_host_is_still_ours_and_still_retryable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The other half of the same rule. A host that does not resolve is *not* a
+    policy refusal even though it arrives as one — the `gaierror` cause survives
+    the conversion and keeps it `transient`, so a DNS blip is retried rather
+    than reported to the author as their mistake."""
+    _patch_getaddrinfo_gaierror(monkeypatch)
+    with pytest.raises(EgressPolicyError) as raised:
+        await SafeHttpClient(block_private=True).request("GET", "https://vendor.invalid/x")
+    error = classify(raised.value)
+    assert error.code == "transient.network"
+    assert error.retryable is True
 
 
 def test_ip_blocked_covers_cgnat_and_ula() -> None:

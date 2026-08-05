@@ -63,6 +63,8 @@ CODE_CATEGORIES: dict[str, ErrorCategory] = {
     "workflow.invalid_definition": ErrorCategory.WORKFLOW,
     "workflow.missing_agent_root": ErrorCategory.WORKFLOW,
     "workflow.invalid_expression": ErrorCategory.WORKFLOW,
+    "workflow.egress_blocked": ErrorCategory.WORKFLOW,
+    "workflow.response_too_large": ErrorCategory.WORKFLOW,
     # referenced entities the tenant owns but that do not resolve
     "resource.agent_unresolvable": ErrorCategory.RESOURCE,
     "resource.flow_unpublished": ErrorCategory.RESOURCE,
@@ -312,6 +314,18 @@ _NETWORK_MODULES = ("httpx", "aiohttp", "httpcore", "urllib3", "requests")
 #: an answer we did not like (a 4xx is not transient).
 _NETWORK_TRANSIENT_MARKERS = ("Timeout", "Connect", "Network", "Disconnect", "Proxy", "Read")
 
+#: `SafeHttpClient`'s own refusals (SEC-C1/C2), matched by name for the reason
+#: in this module's docstring — importing `http_client` here would drag httpx
+#: into the taxonomy. These are the *tenant's* fault, not ours: the workflow
+#: pointed at a scheme we don't speak, a host off the egress allowlist, a
+#: private address, or a response past the size cap. Their messages name the
+#: host, scheme or byte cap and never a URL, query string or header, so
+#: `workflow` category showing the sentence verbatim leaks nothing.
+_EGRESS_REFUSAL_CODES = {
+    "EgressPolicyError": "workflow.egress_blocked",
+    "ResponseTooLargeError": "workflow.response_too_large",
+}
+
 
 def _module_root(exc: BaseException) -> str:
     return type(exc).__module__.split(".", 1)[0]
@@ -352,6 +366,16 @@ def _code_for(exc: BaseException, *, hint: str | None) -> str | None:
         if any(marker in name for marker in _NETWORK_TRANSIENT_MARKERS):
             return "transient.network"
         return "platform.unexpected"
+
+    # Our egress guard refusing the tenant's own URL is the tenant's to fix.
+    # Unclassified, these read as `platform.unexpected` — we apologise for an
+    # outage that never happened, mark it non-retryable, and *sanitize away* the
+    # one sentence that says which host was blocked. Note this is only reached
+    # when the refusal is the innermost link: `_resolve_host` chains a real
+    # `gaierror` underneath, and innermost-wins keeps an unresolvable host
+    # `transient.network`, where a retry can genuinely help.
+    if module == "tamtree_sdk" and name in _EGRESS_REFUSAL_CODES:
+        return _EGRESS_REFUSAL_CODES[name]
 
     # Real pydantic ValidationErrors are raised from the Rust core, so their
     # `__module__` is `pydantic_core._pydantic_core`, not `pydantic`.

@@ -20,6 +20,7 @@ from tamtree_engine.stores import (
     Retriever,
     WorkspaceObjectStore,
     step_output_key,
+    trigger_input_key,
 )
 from tamtree_engine.temporal import create_worker
 from tamtree_engine.workflows import PipelineWorkflow
@@ -43,6 +44,7 @@ async def run_flow_locally(
     *,
     registry: PluginRegistry | None = None,
     run_id: str | None = None,
+    trigger_input: dict[str, Any] | None = None,
     retriever: Retriever | None = None,
     indexer: Indexer | None = None,
 ) -> LocalRunResult:
@@ -59,6 +61,12 @@ async def run_flow_locally(
     `indexer` binds `ctx.indexing()` for a flow containing a `knowledge_upsert`
     node (P9.1), on exactly the same terms and for a sharper version of the same
     reason: a default fake would accept every document and store it nowhere.
+
+    `trigger_input` is the payload the flow's trigger node receives, staged the
+    way every other ingress stages one (§17.1 — one item on `main`). Without it
+    a flow whose Manual Trigger expects data can only be run from the editor,
+    which is what made `tamtree run` unscriptable for exactly the flows most
+    worth scripting.
     """
     if registry is None:
         registry = PluginRegistry()
@@ -82,6 +90,10 @@ async def run_flow_locally(
         retriever=retriever,
         indexer=indexer,
     )
+    if trigger_input is not None:
+        await store.put_json(
+            trigger_input_key(LOCAL_WORKSPACE_ID, run_id), {"main": [{"json": trigger_input}]}
+        )
     task_queue = f"tq-local-{run_id}"
     async with create_worker(client, ctx, task_queue):
         output = await client.execute_workflow(

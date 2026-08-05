@@ -18,7 +18,14 @@ from fastapi import FastAPI
 from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_engine import TQ_DEFAULT, EngineSettings, InMemoryObjectStore, RuntimeContext
+from tamtree_engine import (
+    TQ_DEFAULT,
+    EngineSettings,
+    InMemoryObjectStore,
+    RuntimeContext,
+    step_output_key,
+    trigger_input_key,
+)
 from tamtree_engine.temporal import create_worker
 from tamtree_sdk import PluginRegistry
 from tamtree_server.app import create_app
@@ -77,18 +84,27 @@ async def workspace_id(admin_engine: AsyncEngine) -> str:
 
 
 @pytest.fixture
+def object_store() -> InMemoryObjectStore:
+    """One store across both halves of the stack, as in a real deployment: the
+    API stages a run's trigger payload and the worker reads it back. Two
+    instances would let a test pass while nothing crossed between them."""
+    return InMemoryObjectStore()
+
+
+@pytest.fixture
 async def stack(
     temporal_env: WorkflowEnvironment,
     registry: PluginRegistry,
     engine_role_engine: AsyncEngine,
     redis_client: Redis,
     workspace_id: str,
+    object_store: InMemoryObjectStore,
 ) -> AsyncIterator[tuple[FastAPI, str]]:
     """The full P1.8 vertical: an app wired to real deps and a live worker."""
     worker_ctx = RuntimeContext(
         registry=registry,
         settings=EngineSettings(),
-        object_store=InMemoryObjectStore(),
+        object_store=object_store,
         flows=PostgresFlowProvider(engine_role_engine),
         runs=PostgresRunStore(engine_role_engine),
         events=RedisRunEventStream(redis_client),
@@ -100,6 +116,7 @@ async def stack(
             workspace_id=workspace_id,
             temporal=temporal_env.client,
             events=RedisRunEventStream(redis_client),
+            object_store=object_store,
         )
     )
     async with create_worker(temporal_env.client, worker_ctx, TQ_DEFAULT):
@@ -233,6 +250,86 @@ async def test_run_endpoint_rejects_crew_flow(api: httpx.AsyncClient) -> None:
     error = response.json()["error"]
     assert error["code"] == "conflict"
     assert "conversation" in error["message"]
+
+
+# -- a run's trigger payload ---------------------------------------------------
+
+#: `manual_trigger → set`, where Set echoes a field off the trigger item. If the
+#: payload never arrives the expression resolves empty, so the assertion is on
+#: the value, not merely on the run succeeding.
+ECHO_DEFINITION: dict[str, Any] = {
+    "flow_type": "pipeline",
+    "nodes": [
+        {"id": "start", "type": "tamtree.manual_trigger", "position": [0.0, 0.0]},
+        {
+            "id": "echo",
+            "type": "tamtree.set",
+            "position": [1.0, 0.0],
+            "params": {"fields": {"seen": "{{ $json['topic'] }}"}},
+        },
+    ],
+    "connections": [{"from_node": "start", "to_node": "echo"}],
+    "nodes_in_order": ["start", "echo"],
+}
+
+
+async def _echo_flow(api: httpx.AsyncClient) -> dict[str, Any]:
+    response = await api.post("/v1/flows", json={"name": "echo", "definition": ECHO_DEFINITION})
+    assert response.status_code == 201, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+async def test_a_run_can_carry_a_trigger_payload(
+    api: httpx.AsyncClient, stack: tuple[FastAPI, str], object_store: InMemoryObjectStore
+) -> None:
+    """The whole point: a Manual Trigger flow that needs data was editor-only
+    before this, because the endpoint read no body at all.
+
+    Asserted by reading the value back out of the run's own step output — the
+    only proof that the object the API staged is the object the worker injected,
+    rather than the run merely having succeeded.
+    """
+    flow = await _echo_flow(api)
+    response = await api.post(
+        f"/v1/flows/{flow['id']}/run", json={"input": {"topic": "sea otters"}}
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["run"]["status"] == "succeeded"
+
+    _, workspace_id = stack
+    run_id = body["run"]["id"]
+    # Staged as a ref (§6.2), in the shape every other ingress uses.
+    assert await object_store.get_json(trigger_input_key(workspace_id, run_id)) == {
+        "main": [{"json": {"topic": "sea otters"}}]
+    }
+    outputs = await object_store.get_json(step_output_key(workspace_id, run_id, "echo"))
+    assert outputs is not None
+    assert [item["json"]["seen"] for item in outputs["main"]] == ["sea otters"]
+
+
+async def test_a_run_without_a_payload_is_unchanged(
+    api: httpx.AsyncClient, stack: tuple[FastAPI, str], object_store: InMemoryObjectStore
+) -> None:
+    """The body stays optional. A flow triggered with nothing gets the empty
+    item a Manual Trigger has always produced, and stages nothing."""
+    flow = await _echo_flow(api)
+    body = (await api.post(f"/v1/flows/{flow['id']}/run")).json()
+    assert body["run"]["status"] == "succeeded"
+    _, workspace_id = stack
+    assert await object_store.get_json(trigger_input_key(workspace_id, body["run"]["id"])) is None
+
+
+async def test_an_unwrapped_payload_is_refused_rather_than_silently_dropped(
+    api: httpx.AsyncClient,
+) -> None:
+    """`{"topic": …}` instead of `{"input": {"topic": …}}` is the mistake this
+    shape invites. Ignoring the stray key would start a run with an empty
+    trigger and report success — a wrong answer dressed as a right one."""
+    flow = await _echo_flow(api)
+    response = await api.post(f"/v1/flows/{flow['id']}/run", json={"topic": "sea otters"})
+    assert response.status_code == 422, response.text
 
 
 async def test_idempotent_replay_returns_the_original_run(api: httpx.AsyncClient) -> None:

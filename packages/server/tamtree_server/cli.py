@@ -481,7 +481,7 @@ def _run_worker(queues: list[str], namespace: str | None, debug: bool = False) -
     asyncio.run(_main())
 
 
-def _run_flow_file(path: str) -> int:
+def _run_flow_file(path: str, *, trigger_input: "dict[str, Any] | None" = None) -> int:
     """`tamtree run <flow.json>` (§11): execute one flow definition on an
     ephemeral in-process worker against the configured Temporal server."""
     import asyncio
@@ -498,7 +498,7 @@ def _run_flow_file(path: str) -> int:
 
     async def _execute() -> int:
         client = await connect(settings.temporal_address, settings.temporal_namespace_runs)
-        result = await run_flow_locally(client, definition)
+        result = await run_flow_locally(client, definition, trigger_input=trigger_input)
         print(
             json.dumps(
                 {
@@ -727,6 +727,36 @@ def _render_grants(grants: "PackageGrants") -> str:
     for addition in grants.adds:
         lines.append(f"  • add the {addition.kind} {addition.name!r} (v{addition.version})")
     return "\n".join([*lines, ""])
+
+
+def _parse_trigger_input(raw: str | None) -> dict[str, Any] | None:
+    """`--input` as inline JSON or `@path/to/file.json`.
+
+    Must be a JSON *object*: it becomes one item's `json`, and a list or a bare
+    scalar has no meaning there. Saying so beats letting the run start and fail
+    three nodes in on a trigger item that is not the shape the flow expects.
+    """
+    import json
+
+    if raw is None:
+        return None
+    text = raw
+    if raw.startswith("@"):
+        path = Path(raw[1:])
+        if not path.is_file():
+            raise SystemExit(f"--input: no such file {str(path)!r}")
+        text = path.read_text()
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError as error:
+        source = f"{raw[1:]!r}" if raw.startswith("@") else "--input"
+        raise SystemExit(f"--input: {source} is not valid JSON: {error}") from error
+    if not isinstance(payload, dict):
+        raise SystemExit(
+            f"--input must be a JSON object, got {type(payload).__name__} —"
+            ' it becomes the trigger item\'s fields, e.g. \'{"topic": "otters"}\''
+        )
+    return payload
 
 
 def _parse_mappings(pairs: list[str], flag: str) -> dict[str, str]:
@@ -1176,6 +1206,7 @@ def _run_remote_flow(
     timeout_s: float,
     no_wait: bool,
     watch: bool = False,
+    trigger_input: "dict[str, Any] | None" = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> int:
     """Trigger a flow on the logged-in instance and (unless `no_wait`) poll it to
@@ -1183,7 +1214,11 @@ def _run_remote_flow(
     the run is terminal; HTTP 202 = still running, so we poll `/v1/runs/{id}`."""
     wall_start = time.monotonic()
     flow_id = _resolve_flow_id(client, flow_ref)
-    response = client.post(f"/v1/flows/{flow_id}/run")
+    # No body at all when there is no payload: the endpoint's body is optional,
+    # and posting `{"input": null}` would differ from the historical call shape
+    # for no gain.
+    body = {"input": trigger_input} if trigger_input is not None else None
+    response = client.post(f"/v1/flows/{flow_id}/run", json=body)
     response.raise_for_status()
     run = response.json()["run"]
     run_id = run["id"]
@@ -1222,8 +1257,9 @@ def _run(args: "argparse.Namespace") -> int:
 
     from tamtree_server import contexts
 
+    trigger_input = _parse_trigger_input(getattr(args, "input", None))
     if Path(args.flow).is_file():
-        return _run_flow_file(args.flow)
+        return _run_flow_file(args.flow, trigger_input=trigger_input)
 
     ctx = contexts.resolve(getattr(args, "context", None))
     base_url, api_key = ctx.url, ctx.api_key
@@ -1238,6 +1274,7 @@ def _run(args: "argparse.Namespace") -> int:
                 timeout_s=args.timeout,
                 no_wait=args.no_wait,
                 watch=args.watch,
+                trigger_input=trigger_input,
             )
     except httpx.HTTPStatusError as error:
         return _report_http_error(error)
@@ -2350,6 +2387,15 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument(
         "flow",
         help="path to a flow definition JSON file, or a flow id/name on the logged-in instance",
+    )
+    run.add_argument(
+        "--input",
+        default=None,
+        metavar="JSON",
+        help=(
+            "trigger payload as a JSON object, or @file.json — the fields the"
+            ' flow\'s trigger node receives, e.g. \'{"topic": "sea otters"}\''
+        ),
     )
     run.add_argument(
         "--timeout", type=float, default=600, help="seconds to wait for a remote run (default 600)"

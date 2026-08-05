@@ -642,6 +642,12 @@ export function RunDetailPage() {
   // T3.2: null unless the run row carries a classified failure — a cancel's
   // reason lives in the same column and is not a fault to assign blame for.
   const failure = run.status === 'failed' ? parseRunFailure(run.error) : null;
+  /* Loop ramp: how many items the failed step was working through, read off
+     that step's own error bag. The failed `run_steps` row is the only place
+     that count exists — the run row records which node failed, never how much
+     it was carrying — and a run from before the field simply has none, which
+     reads as "no hint" rather than as "zero items". */
+  const failedItems = Number(steps[failedIndex]?.error?.input_items);
   const progressDetail =
     run.status === 'running' || run.status === 'queued'
       ? 'still working…'
@@ -732,6 +738,7 @@ export function RunDetailPage() {
           // D-E8: only ever populated by a deployment that set
           // `TAMTREE_SHOW_ERROR_DETAILS`; elsewhere the API does not send it.
           details={run.error_details}
+          inputItems={Number.isFinite(failedItems) ? failedItems : undefined}
         />
       )}
 

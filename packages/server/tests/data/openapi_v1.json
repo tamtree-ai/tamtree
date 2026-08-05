@@ -10959,6 +10959,26 @@
         "title": "RunEventPayloadOut",
         "type": "object"
       },
+      "RunFlowIn": {
+        "additionalProperties": false,
+        "description": "Optional run body: `input` is the payload the flow's trigger node\nreceives, exactly as the webhook ingress and the MCP `run_flow` tool stage\ntheirs (\u00a717.1 \u2014 one item on `main`, the object as its `json`).\n\nWrapped rather than posted bare so the body has somewhere to grow, and\n`extra=\"forbid\"` so a caller who posts their payload *unwrapped* is told to\nwrap it. Ignoring the extra keys instead would start the run with an empty\ntrigger and report success, which is the failure this endpoint had before:\nthe body was read by nobody at all.",
+        "properties": {
+          "input": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input"
+          }
+        },
+        "title": "RunFlowIn",
+        "type": "object"
+      },
       "RunOut": {
         "properties": {
           "completed_at": {
@@ -14242,7 +14262,7 @@
     },
     "/v1/flows/{flow_id}/run": {
       "post": {
-        "description": "Start a run. Waits up to the flow's `sync_timeout_ms` for a terminal\nstatus (200), else returns the accepted run (202). An `Idempotency-Key`\nreplay returns the original run without starting a new one.",
+        "description": "Start a run, optionally with a trigger payload. Waits up to the flow's\n`sync_timeout_ms` for a terminal status (200), else returns the accepted run\n(202). An `Idempotency-Key` replay returns the original run without starting\na new one.",
         "operationId": "run_flow_v1_flows__flow_id__run_post",
         "parameters": [
           {
@@ -14255,6 +14275,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RunFlowIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {

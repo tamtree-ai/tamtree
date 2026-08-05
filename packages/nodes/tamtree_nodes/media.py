@@ -1,11 +1,12 @@
 """Media node (P14 T7b) — curated video stitching over ffmpeg.
 
 A first-party node whose implementation is a *curated* ffmpeg invocation
-(v1: concat), executed behind `CuratedCliToolRuntime` — not user code, not an
-arbitrary command line. The node itself is thin: it gathers the input
-attachments, hands the curated runtime a validated request, and attaches the
-rendered file to its output item. All the isolation, gating, and limits live in
-the runtime; all the ffmpeg specifics live in `FfmpegBackend`.
+(concat, and slideshow — `changes/2026-08-04-topic-to-image-workflow`),
+executed behind `CuratedCliToolRuntime` — not user code, not an arbitrary
+command line. The node itself is thin: it gathers the input attachments, hands
+the curated runtime a validated request, and attaches the rendered file to its
+output item. All the isolation, gating, and limits live in the runtime; all the
+ffmpeg specifics live in `FfmpegBackend`.
 
 Fairness (decision D-c): concurrent renders per workspace are capped in-process
 by a `WorkspaceConcurrencyGate`, so one tenant's burst can't starve light
@@ -60,8 +61,9 @@ class MediaNode:
         display_name="Media",
         category="Files & media",
         description=(
-            "Stitches video clips together. Give it two or more incoming "
-            "attachments and it joins them in order into one video. Self-hosted "
+            "Stitches video clips together, or turns a run of still images into "
+            "a slideshow video. Give it two or more incoming attachments (clips) "
+            "or one or more (images) and it combines them in order. Self-hosted "
             "only."
         ),
         params=[
@@ -70,7 +72,10 @@ class MediaNode:
                 "label": "Operation",
                 "type": "options",
                 "default": "concat",
-                "options": [{"value": "concat", "label": "Join clips in order"}],
+                "options": [
+                    {"value": "concat", "label": "Join clips in order"},
+                    {"value": "slideshow", "label": "Turn images into a slideshow video"},
+                ],
             },
             {
                 "name": "attachment",
@@ -101,6 +106,15 @@ class MediaNode:
                 "type": "boolean",
                 "default": True,
                 "description": "Include each clip's audio in the joined video.",
+                "display_options": {"show": {"preset": ["concat"]}},
+            },
+            {
+                "name": "seconds_per_image",
+                "label": "Seconds per image",
+                "type": "number",
+                "default": 3,
+                "description": "How long each image is shown for in the slideshow.",
+                "display_options": {"show": {"preset": ["slideshow"]}},
             },
         ],
     )
@@ -133,23 +147,33 @@ class MediaNode:
         return refs
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        preset = str(ctx.param("preset") or "concat")
         attachment = str(ctx.param("attachment") or "").strip()
         refs = self._collect_input_refs(ctx, attachment)
-        if len(refs) < 2:
+        # Concat joins existing clips, so it needs at least two to be
+        # meaningful; a slideshow of one image is a legitimate (if pointless)
+        # render, so only concat enforces the floor.
+        min_required = 1 if preset == "slideshow" else 2
+        if len(refs) < min_required:
+            word = "one" if min_required == 1 else "two"
             raise RuntimeError(
-                f"Media node needs at least two incoming attachments to join — found {len(refs)}."
+                f"Media node needs at least {word} incoming attachment"
+                f"{'s' if min_required > 1 else ''} for {preset!r} — found {len(refs)}."
             )
 
-        params = {
+        params: dict[str, Any] = {
             "width": int(ctx.param("width") or 1080),
             "height": int(ctx.param("height") or 1920),
             "fps": int(ctx.param("fps") or 30),
             "container": str(ctx.param("container") or "mp4"),
-            "include_audio": bool(ctx.param("include_audio")),
         }
+        if preset == "slideshow":
+            params["seconds_per_image"] = float(ctx.param("seconds_per_image") or 3.0)
+        else:
+            params["include_audio"] = bool(ctx.param("include_audio"))
         tool_input = {
             "backend": _BACKEND_ID,
-            "preset": str(ctx.param("preset") or "concat"),
+            "preset": preset,
             "params": params,
             "inputs": refs,
         }

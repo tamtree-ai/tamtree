@@ -1035,6 +1035,35 @@ async def test_steps_carry_the_usage_and_timings_the_timeline_draws(
     assert (finished_at - started_at).total_seconds() == pytest.approx(0.250, abs=0.001)
 
 
+async def test_a_failed_steps_whole_error_bag_reaches_the_client(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """The loop ramp reads `input_items` off the failed step — how many items
+    went down with it — so nothing between the worker and the browser may be a
+    per-key allowlist: a key the worker starts writing has to arrive without a
+    server release. `run_steps.error` is jsonb and `StepOut` types it as an open
+    dict; this test is what keeps that true."""
+    flow = await _create_flow(api)
+    started = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    finished = await _wait_terminal(api, started["id"])
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE run_steps SET status = 'failed', error = CAST(:error AS jsonb)"
+                " WHERE run_id = :run AND node_id = 'greet'"
+            ),
+            {
+                "run": finished["id"],
+                "error": '{"code": "RuntimeError", "message": "boom", "input_items": "50"}',
+            },
+        )
+
+    steps = (await api.get(f"/api/runs/{finished['id']}/steps")).json()["items"]
+    greet = next(step for step in steps if step["node_id"] == "greet")
+
+    assert greet["error"] == {"code": "RuntimeError", "message": "boom", "input_items": "50"}
+
+
 async def test_a_step_with_no_duration_reports_no_window(
     api: httpx.AsyncClient, admin_engine: AsyncEngine
 ) -> None:

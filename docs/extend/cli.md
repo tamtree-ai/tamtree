@@ -120,7 +120,7 @@ stored with `tamtree login` for that URL, or `$TAMTREE_API_KEY`.
 | Command | What it does |
 |---|---|
 | `tamtree dev [dir] [--context NAME] [--interval S] [--once]` | Watch a Git-sync tree or code project; on change, validate and live-push drafts to the context workspace. `--once` does a single validate-and-push pass and exits — the CI form. Default debounce 1.0s. |
-| `tamtree run <flow> [--watch] [--no-wait] [--timeout S] [--context NAME]` | Run a flow. `flow` is a path to a local flow-definition JSON file, or a flow id/name on the instance. `--watch` streams the run's think/act/observe events with per-step token and cost. Default timeout 600s. |
+| `tamtree run <flow> [--input JSON] [--watch] [--no-wait] [--timeout S] [--context NAME]` | Run a flow. `flow` is a path to a local flow-definition JSON file, or a flow id/name on the instance. `--input` supplies the trigger payload, as a JSON object or `@file.json`. `--watch` streams the run's think/act/observe events with per-step token and cost. Default timeout 600s. |
 | `tamtree chat <flow> [--context NAME]` | A terminal chat harness against a crew flow on the instance, with human-in-the-loop approval prompts inline. |
 | `tamtree replay <run> --from <node-id> [--watch] [--timeout S] [--context NAME]` | Re-execute a run from one node, reusing the upstream results. Default timeout 120s. |
 | `tamtree eval run <suite> --flow F [--min-score N] [--json] [--timeout S] [--context NAME]` | Run an eval suite against a published flow and gate on its weighted score. Exits non-zero below `--min-score` (default `1.0`) — the CI gate primitive. `--json` prints a machine-readable verdict. Default timeout 300s. |
@@ -131,6 +131,19 @@ validates.
 
 **Gotcha — `eval run` needs a published flow.** Evals gate promotion, so the suite
 runs against the published version, not your working draft.
+
+**A flow whose trigger expects data needs `--input`.** Without it the Manual
+Trigger produces one empty item, and expressions like `{{ $json['topic'] }}`
+resolve to nothing — the run generally succeeds and does the wrong work rather
+than failing. Pass the fields the trigger expects:
+
+```bash
+tamtree run topic-to-video --input '{"topic": "sea otters"}'
+tamtree run topic-to-video --input @topic.json     # same, from a file
+```
+
+It must be a JSON **object**: it becomes one item's fields. A list or a bare
+string is refused before the run starts.
 
 ## Packaging
 

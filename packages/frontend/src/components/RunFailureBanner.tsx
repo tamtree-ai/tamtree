@@ -35,6 +35,7 @@ export function RunFailureBanner({
   failure,
   flowId,
   details,
+  inputItems,
 }: {
   failure: RunFailure;
   /** Enables the "Open the step" link — omit where there is no canvas to open. */
@@ -46,6 +47,12 @@ export function RunFailureBanner({
    * banner is still what a reader meets first.
    */
   details?: RunErrorDetails | null;
+  /**
+   * T3.2 (loop ramp): how many items the failed step was working through,
+   * from that step's own error bag. Undefined for a run that predates the
+   * field, or a failure with no step behind it.
+   */
+  inputItems?: number;
 }) {
   const copy = failureCopy(failure);
   const tone = TONE[copy.tone];
@@ -66,6 +73,7 @@ export function RunFailureBanner({
           {failure.message}
         </p>
       )}
+      <BatchLoss inputItems={inputItems} />
       <div className="mt-2.5 flex flex-wrap items-center gap-3 text-[12.5px]">
         {failure.ref && (
           <span className="text-ink-3">
@@ -88,6 +96,44 @@ export function RunFailureBanner({
       </div>
       {details && <TechnicalDetails details={details} />}
     </div>
+  );
+}
+
+/**
+ * T3.2 (loop ramp): the sentence a many-item failure earns.
+ *
+ * Every step already runs once per input item, invisibly — and it fails as a
+ * whole, so a failure on item 47 of 50 throws away the 46 that worked. That is
+ * the moment the implicit item loop stops being enough, and the moment to say
+ * so: the reader is looking at the damage and asking what to do differently.
+ * Passive — it explains and links, it never offers to restructure the flow.
+ *
+ * Shown whatever the category, including `platform`. The first draft suppressed
+ * it there — that banner's message is "this was not your workflow's fault", and
+ * a suggestion to restructure the workflow looked like taking the blame back.
+ * Two things settled it the other way. The sentence is about **blast radius**,
+ * not fault: it says what would have survived, and that is equally true (and
+ * equally worth knowing) when the fault was ours. And the commonest many-item
+ * failure of all — a vendor that will not answer — classifies as
+ * `platform.unexpected` today, because httpx's `ConnectError` is not Python's
+ * builtin `ConnectionError` and so misses `classify`'s `transient.network`
+ * arm. Suppressing on `platform` would have hidden this hint from exactly the
+ * runs that most need it.
+ *
+ * It names the editor's "Move into a loop" action rather than linking a docs
+ * page, for the plain reason that the action exists and a published docs site
+ * does not — and naming the button puts the fix one click from the "Open the
+ * step that failed" link directly beneath this sentence.
+ */
+function BatchLoss({ inputItems }: { inputItems?: number }) {
+  if (inputItems === undefined || inputItems < 2) return null;
+  return (
+    <p className="mt-2 text-[13px] text-ink-2" data-testid="run-failure-batch-loss">
+      This step was working through {inputItems} items, and all {inputItems} were lost — a step
+      fails as a whole, however far through it got. To keep the ones that worked, select these
+      steps on the canvas and choose <strong className="font-semibold">Move into a loop</strong>:
+      they then run once per item, and a failure costs one item instead of all {inputItems}.
+    </p>
   );
 }
 

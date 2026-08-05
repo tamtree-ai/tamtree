@@ -264,10 +264,11 @@ def test_run_403_on_list_tells_user_to_pass_id() -> None:
 def test_run_local_file_dispatches_to_flow_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    captured: dict[str, str] = {}
+    captured: dict[str, object] = {}
 
-    def fake_run_flow_file(path: str) -> int:
+    def fake_run_flow_file(path: str, *, trigger_input: dict[str, object] | None = None) -> int:
         captured["path"] = path
+        captured["trigger_input"] = trigger_input
         return 0
 
     monkeypatch.setattr("tamtree_server.cli._run_flow_file", fake_run_flow_file)
@@ -275,3 +276,71 @@ def test_run_local_file_dispatches_to_flow_file(
     flow_file.write_text("{}")
     assert main(["run", str(flow_file)]) == 0
     assert captured["path"] == str(flow_file)
+    assert captured["trigger_input"] is None
+
+
+# -- `--input`: a trigger payload from the command line -------------------------
+
+
+def _capture_run_body(payloads: list[object]) -> Callable[[httpx.Request], httpx.Response]:
+    def handler(request: httpx.Request) -> httpx.Response:
+        payloads.append(json.loads(request.content) if request.content else None)
+        return httpx.Response(200, json={"run": {"id": _RUN_ID, "status": "succeeded"}})
+
+    return handler
+
+
+def test_run_input_reaches_the_instance_as_the_trigger_payload() -> None:
+    payloads: list[object] = []
+    rc = _run_remote_flow(
+        _client(_capture_run_body(payloads)),
+        _RUN_ID,
+        timeout_s=600,
+        no_wait=False,
+        trigger_input={"topic": "sea otters"},
+    )
+    assert rc == 0
+    assert payloads == [{"input": {"topic": "sea otters"}}]
+
+
+def test_run_without_input_still_posts_no_body() -> None:
+    """The historical call shape. A flow with no trigger input must not start
+    sending `{"input": null}` just because the flag exists."""
+    payloads: list[object] = []
+    _run_remote_flow(_client(_capture_run_body(payloads)), _RUN_ID, timeout_s=600, no_wait=False)
+    assert payloads == [None]
+
+
+def test_run_input_accepts_a_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_run_flow_file(path: str, *, trigger_input: dict[str, object] | None = None) -> int:
+        captured["trigger_input"] = trigger_input
+        return 0
+
+    monkeypatch.setattr("tamtree_server.cli._run_flow_file", fake_run_flow_file)
+    flow_file = tmp_path / "flow.json"
+    flow_file.write_text("{}")
+    payload_file = tmp_path / "payload.json"
+    payload_file.write_text('{"topic": "kelp forests"}')
+
+    assert main(["run", str(flow_file), "--input", f"@{payload_file}"]) == 0
+    assert captured["trigger_input"] == {"topic": "kelp forests"}
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        ("not json", "not valid JSON"),
+        ("[1, 2]", "must be a JSON object"),
+        ('"otters"', "must be a JSON object"),
+        ("@/nonexistent/payload.json", "no such file"),
+    ],
+)
+def test_run_input_refuses_what_cannot_be_a_trigger_item(raw: str, message: str) -> None:
+    """Refused before the run starts. The alternative is a run that begins, does
+    real work, and fails several nodes in on a trigger item of the wrong shape."""
+    from tamtree_server.cli import _parse_trigger_input
+
+    with pytest.raises(SystemExit, match=message):
+        _parse_trigger_input(raw)

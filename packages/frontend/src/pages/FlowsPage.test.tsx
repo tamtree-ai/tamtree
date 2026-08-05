@@ -1,14 +1,32 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState, type ReactNode } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { NodeManifest, PortSpec } from '../editor/types';
+import { PageHeaderContext } from '../layouts/AppShell';
 import {
   crewStarterDefinition,
   pipelineStarterDefinition,
   starterDefinitionFor,
 } from './FlowsPage';
+
+// Same harness as AgentsPage.test.tsx: FlowsPage hands its title + "New
+// workflow" action to the shell header via `usePageHeader`, so a bare mount
+// of the page renders neither — mirror just enough of `AppShell`'s header.
+function HeaderHarness({ children }: { children: ReactNode }) {
+  const [header, setHeader] = useState<{ title: string; action?: ReactNode } | null>(null);
+  return (
+    <PageHeaderContext.Provider value={setHeader}>
+      <header>
+        {header && <h1>{header.title}</h1>}
+        {header?.action}
+      </header>
+      {children}
+    </PageHeaderContext.Provider>
+  );
+}
 
 function port(name: string, type: PortSpec['type']): PortSpec {
   return { name, type, required: false, max_connections: null };
@@ -101,7 +119,11 @@ function stubFlowsApi() {
 
 afterEach(() => vi.unstubAllGlobals());
 
-function stubOrganizeApi() {
+function openMenu(trigger: HTMLElement) {
+  fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
+}
+
+function stubOrganizeApi(extraFlows: Record<string, unknown>[] = []) {
   const flowRow = {
     id: 'flow-1',
     name: 'Support triage',
@@ -111,6 +133,7 @@ function stubOrganizeApi() {
     is_active: true,
     publish_status: 'idle',
     folder_id: null,
+    description: null,
     tags: [],
     created_at: '2026-07-01T10:00:00',
     updated_at: '2026-07-01T10:00:00',
@@ -142,11 +165,27 @@ function stubOrganizeApi() {
       return Promise.resolve(
         json({ items: [{ id: 'tag-1', name: 'production', created_at: '2026-07-01T10:00:00' }] }),
       );
+    if (path.endsWith('/api/flows/rollup'))
+      return Promise.resolve(
+        json({
+          window_days: Number(new URL(String(input)).searchParams.get('days') ?? 7),
+          totals: {
+            flows_total: 1 + extraFlows.length,
+            added_this_month: 0,
+            runs: 0,
+            runs_prev: 0,
+            avg_run_ms: null,
+            spend_usd: 0,
+            spend_prev: 0,
+          },
+          items: [],
+        }),
+      );
     if (path.endsWith('/api/flows/flow-1/organization') && init?.method === 'PUT')
       return Promise.resolve(
         json({ ...flowRow, folder_id: 'folder-1', tags: [{ id: 'tag-1', name: 'production' }] }),
       );
-    if (path.endsWith('/api/flows')) return Promise.resolve(json({ items: [flowRow] }));
+    if (path.endsWith('/api/flows')) return Promise.resolve(json({ items: [flowRow, ...extraFlows] }));
     return Promise.resolve(json({ items: [] }));
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -162,7 +201,9 @@ describe('FlowsPage organize dialog', () => {
     render(
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={['/flows']}>
-          <FlowsPage />
+          <HeaderHarness>
+            <FlowsPage />
+          </HeaderHarness>
         </MemoryRouter>
       </QueryClientProvider>,
     );
@@ -190,29 +231,60 @@ describe('FlowsPage organize dialog', () => {
     await waitFor(() => expect(screen.queryByText('Organize workflow')).toBeNull());
   });
 
-  it('filters the list by folder', async () => {
-    const fetchMock = stubOrganizeApi();
+  it('filters the list by folder — client-side, over the one unfiltered fetch', async () => {
+    stubOrganizeApi([
+      {
+        id: 'flow-2',
+        name: 'Unfiled flow',
+        flow_type: 'pipeline',
+        definition: { flow_type: 'pipeline', nodes: [], connections: [] },
+        published_version: 0,
+        is_active: false,
+        publish_status: 'idle',
+        folder_id: null,
+        description: null,
+        tags: [],
+        created_at: '2026-07-01T10:00:00',
+        updated_at: '2026-07-01T10:00:00',
+      },
+      {
+        id: 'flow-3',
+        name: 'Filed flow',
+        flow_type: 'pipeline',
+        definition: { flow_type: 'pipeline', nodes: [], connections: [] },
+        published_version: 0,
+        is_active: false,
+        publish_status: 'idle',
+        folder_id: 'folder-1',
+        description: null,
+        tags: [],
+        created_at: '2026-07-01T10:00:00',
+        updated_at: '2026-07-01T10:00:00',
+      },
+    ]);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const { FlowsPage } = await import('./FlowsPage');
 
     render(
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={['/flows']}>
-          <FlowsPage />
+          <HeaderHarness>
+            <FlowsPage />
+          </HeaderHarness>
         </MemoryRouter>
       </QueryClientProvider>,
     );
 
-    await screen.findByRole('option', { name: 'Operations' });
-    fireEvent.change(screen.getByLabelText('Filter by folder'), {
-      target: { value: 'folder-1' },
-    });
-    await waitFor(() => {
-      const filtered = fetchMock.mock.calls.find(([url]) =>
-        String(url).includes('/api/flows?folder_id=folder-1'),
-      );
-      expect(filtered).toBeTruthy();
-    });
+    await screen.findByText('Unfiled flow');
+    expect(screen.getByText('Filed flow')).toBeTruthy();
+
+    openMenu(screen.getByRole('button', { name: /^Folder/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Operations' }));
+
+    expect(screen.getByText('Filed flow')).toBeTruthy();
+    expect(screen.queryByText('Unfiled flow')).toBeNull();
+    // "Support triage" (flow-1) has no folder either, so it's filtered out too.
+    expect(screen.queryByText('Support triage')).toBeNull();
   });
 });
 
@@ -225,7 +297,9 @@ describe('FlowsPage create dialog', () => {
     render(
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={['/flows']}>
-          <FlowsPage />
+          <HeaderHarness>
+            <FlowsPage />
+          </HeaderHarness>
         </MemoryRouter>
       </QueryClientProvider>,
     );
@@ -292,7 +366,9 @@ describe('FlowsPage duplicate', () => {
     render(
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={['/flows']}>
-          <FlowsPage />
+          <HeaderHarness>
+            <FlowsPage />
+          </HeaderHarness>
         </MemoryRouter>
       </QueryClientProvider>,
     );
@@ -380,7 +456,9 @@ describe('FlowsPage export', () => {
       render(
         <QueryClientProvider client={client}>
           <MemoryRouter initialEntries={['/flows']}>
-            <FlowsPage />
+            <HeaderHarness>
+              <FlowsPage />
+            </HeaderHarness>
           </MemoryRouter>
         </QueryClientProvider>,
       );
@@ -418,7 +496,9 @@ describe('FlowsPage export', () => {
     render(
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={['/flows']}>
-          <FlowsPage />
+          <HeaderHarness>
+            <FlowsPage />
+          </HeaderHarness>
         </MemoryRouter>
       </QueryClientProvider>,
     );
@@ -431,5 +511,247 @@ describe('FlowsPage export', () => {
       ),
     ).toBeTruthy();
     expect(screen.getByText(/Found in: skills\/escalation-basics\.yaml/)).toBeTruthy();
+  });
+});
+
+function flow(overrides: Partial<Record<string, unknown>> & { id: string; name: string }) {
+  return {
+    flow_type: 'pipeline',
+    definition: { flow_type: 'pipeline', nodes: [], connections: [] },
+    published_version: 0,
+    is_active: false,
+    publish_status: 'idle',
+    folder_id: null,
+    description: null,
+    tags: [],
+    created_at: '2026-07-01T10:00:00',
+    updated_at: '2026-07-01T10:00:00',
+    ...overrides,
+  };
+}
+
+function stubListingApi({
+  flows,
+  rollup7,
+  rollup30,
+}: {
+  flows: Record<string, unknown>[];
+  rollup7?: { totals: Record<string, unknown>; items: Record<string, unknown>[] };
+  rollup30?: { items: Record<string, unknown>[] };
+}) {
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  const defaultRollup = {
+    totals: {
+      flows_total: flows.length,
+      added_this_month: 0,
+      runs: 0,
+      runs_prev: 0,
+      avg_run_ms: null,
+      spend_usd: 0,
+      spend_prev: 0,
+    },
+    items: [],
+  };
+  const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+    const url = new URL(String(input), 'http://test');
+    if (url.pathname.endsWith('/api/node-types')) return Promise.resolve(json({ items: [] }));
+    if (url.pathname.endsWith('/api/folders')) return Promise.resolve(json({ items: [] }));
+    if (url.pathname.endsWith('/api/tags')) return Promise.resolve(json({ items: [] }));
+    if (url.pathname.endsWith('/api/flows/rollup')) {
+      const days = url.searchParams.get('days');
+      const body = days === '30' ? { window_days: 30, ...(rollup30 ?? defaultRollup) } : { window_days: 7, ...(rollup7 ?? defaultRollup) };
+      return Promise.resolve(json(body));
+    }
+    if (url.pathname.endsWith('/api/flows')) return Promise.resolve(json({ items: flows }));
+    return Promise.resolve(json({ items: [] }));
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+function mountFlowsPage() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return import('./FlowsPage').then(({ FlowsPage }) =>
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/flows']}>
+          <HeaderHarness>
+            <FlowsPage />
+          </HeaderHarness>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    ),
+  );
+}
+
+describe('FlowsPage page frame', () => {
+  it('hands its title to the shell header, not a second h1', async () => {
+    stubListingApi({ flows: [flow({ id: 'f1', name: 'Support triage' })] });
+    await mountFlowsPage();
+
+    expect(await screen.findByRole('heading', { name: 'Workflows' })).toBeTruthy();
+    expect(screen.getByText(/Build a pipeline or crew on the canvas/)).toBeTruthy();
+  });
+
+  it('shows real stat strip figures from the 7-day rollup, not zeroes', async () => {
+    stubListingApi({
+      flows: [flow({ id: 'f1', name: 'Support triage' })],
+      rollup7: {
+        totals: {
+          flows_total: 1,
+          added_this_month: 1,
+          runs: 12,
+          runs_prev: 8,
+          avg_run_ms: 2400,
+          spend_usd: 3.5,
+          spend_prev: 1.2,
+        },
+        items: [],
+      },
+    });
+    await mountFlowsPage();
+
+    expect(await screen.findByText('12')).toBeTruthy();
+    expect(screen.getByText('$3.50')).toBeTruthy();
+  });
+
+  it('degrades the stat strip to — on a rollup failure without blanking the list', async () => {
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://test');
+      const json = (body: unknown, status = 200) =>
+        Promise.resolve(
+          new Response(JSON.stringify(body), {
+            status,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      if (url.pathname.endsWith('/api/flows/rollup')) {
+        return Promise.resolve(new Response('nope', { status: 500 }));
+      }
+      if (url.pathname.endsWith('/api/flows')) {
+        return json({ items: [flow({ id: 'f1', name: 'Support triage' })] });
+      }
+      return json({ items: [] });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await mountFlowsPage();
+
+    expect(await screen.findByText('Support triage')).toBeTruthy();
+    await waitFor(() => expect(screen.getAllByText('—').length).toBeGreaterThan(0));
+  });
+
+  it('searches by name and description', async () => {
+    stubListingApi({
+      flows: [
+        flow({ id: 'f1', name: 'Support triage', description: 'Handles tickets' }),
+        flow({ id: 'f2', name: 'Refund crew', description: null }),
+      ],
+    });
+    await mountFlowsPage();
+
+    await screen.findByText('Refund crew');
+    fireEvent.change(screen.getByLabelText('Search workflows'), { target: { value: 'ticket' } });
+
+    expect(screen.getByText('Support triage')).toBeTruthy();
+    expect(screen.queryByText('Refund crew')).toBeNull();
+  });
+
+  it('sorts by highest spend', async () => {
+    stubListingApi({
+      flows: [
+        flow({ id: 'f1', name: 'Low spender' }),
+        flow({ id: 'f2', name: 'High spender' }),
+      ],
+      rollup7: {
+        totals: {
+          flows_total: 2,
+          added_this_month: 0,
+          runs: 0,
+          runs_prev: 0,
+          avg_run_ms: null,
+          spend_usd: 0,
+          spend_prev: 0,
+        },
+        items: [
+          { flow_id: 'f1', runs: 1, runs_by_day: [0, 0, 0, 0, 0, 0, 1], last_run_at: null, spend_usd: 1, failed_runs: 0 },
+          { flow_id: 'f2', runs: 1, runs_by_day: [0, 0, 0, 0, 0, 0, 1], last_run_at: null, spend_usd: 9, failed_runs: 0 },
+        ],
+      },
+    });
+    await mountFlowsPage();
+
+    await screen.findByText('Low spender');
+    openMenu(screen.getByRole('button', { name: /^Sort/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Highest spend' }));
+
+    const rows = screen.getAllByRole('row').slice(1); // drop the header row
+    expect(rows[0]?.textContent).toContain('High spender');
+    expect(rows[1]?.textContent).toContain('Low spender');
+  });
+
+  it('the "Recently run" tab shows only flows the 7-day rollup says have run, with a live count', async () => {
+    stubListingApi({
+      flows: [flow({ id: 'f1', name: 'Never run' }), flow({ id: 'f2', name: 'Ran recently' })],
+      rollup7: {
+        totals: {
+          flows_total: 2,
+          added_this_month: 0,
+          runs: 1,
+          runs_prev: 0,
+          avg_run_ms: null,
+          spend_usd: 0,
+          spend_prev: 0,
+        },
+        items: [
+          { flow_id: 'f1', runs: 0, runs_by_day: [0, 0, 0, 0, 0, 0, 0], last_run_at: null, spend_usd: 0, failed_runs: 0 },
+          {
+            flow_id: 'f2',
+            runs: 1,
+            runs_by_day: [0, 0, 0, 0, 0, 0, 1],
+            last_run_at: '2026-08-06T10:00:00',
+            spend_usd: 0,
+            failed_runs: 0,
+          },
+        ],
+      },
+    });
+    await mountFlowsPage();
+
+    await screen.findByText('Never run');
+    const recentTab = screen.getByRole('tab', { name: /Recently run/ });
+    expect(recentTab.textContent).toContain('1');
+
+    fireEvent.mouseDown(recentTab, { button: 0 });
+    fireEvent.click(recentTab);
+
+    expect(screen.getByText('Ran recently')).toBeTruthy();
+    expect(screen.queryByText('Never run')).toBeNull();
+  });
+
+  it('shows a distinct empty-filter state with a Clear filters action that restores the list', async () => {
+    stubListingApi({ flows: [flow({ id: 'f1', name: 'Support triage' })] });
+    await mountFlowsPage();
+
+    await screen.findByText('Support triage');
+    fireEvent.change(screen.getByLabelText('Search workflows'), {
+      target: { value: 'nothing matches this' },
+    });
+
+    expect(await screen.findByText('No workflows match these filters.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+
+    expect(await screen.findByText('Support triage')).toBeTruthy();
+  });
+
+  it('shows the empty-workspace state with a path to create the first workflow', async () => {
+    stubListingApi({ flows: [] });
+    await mountFlowsPage();
+
+    expect(await screen.findByText('No workflows yet.')).toBeTruthy();
+    expect(screen.getByRole('link', { name: /workflow templates/ })).toBeTruthy();
   });
 });

@@ -4,19 +4,48 @@
  * or crew → starter draft → straight into the canvas). P9.3 adds organization:
  * a folder/tag filter bar, folder + tag chips per row, and an Organize dialog
  * that files a flow and edits its tags (with inline tag/folder create).
+ *
+ * Listing conformance (PR2 of the `/flows` conformance plan): the page frame
+ * — shell header, lede, stat strip, toolbar, tabs — converges onto the shared
+ * listing-page shape (`AgentsPage.tsx` is the benchmark). The Results zone
+ * (cards/table/`FlowActionsMenu`) is deliberately **not** touched here: it
+ * stays the pre-existing hand-rolled table, now fed by the shared
+ * `visibleFlows` array so the new toolbar/tabs actually filter it. A
+ * `ViewToggle`/cards option is deferred to PR3 alongside `CardGrid` +
+ * `EntityCard` — shipping a toggle to a view with no renderer would be a
+ * half-finished control. D1: create stays the `NewWorkflowDialog` modal (the
+ * pipeline/crew fork needs explanatory copy no inline field captures, and
+ * ~20 e2e specs depend on it) — the header action always reads "New workflow"
+ * with a `Plus` icon, no `Plus`/`X` toggle, since nothing inline opens.
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { GitBranch, Plus } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { Button } from '../components/ui/button';
+import { EmptyState } from '../components/ui/empty-state';
+import { FilterChip } from '../components/ui/filter-chip';
 import { fieldClass, Input } from '../components/ui/input';
+import { ListToolbar } from '../components/ui/list-toolbar';
 import { Modal } from '../components/ui/modal';
+import { Skeleton } from '../components/ui/skeleton';
+import { StatStrip } from '../components/ui/stat-strip';
+import { StatTile } from '../components/ui/stat-tile';
+import { TabCount, Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { newNodeInstance } from '../editor/convert';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
+import { usePageHeader } from '../layouts/AppShell';
 import { api, ApiError } from '../lib/api';
-import { createFlow, duplicateFlow, listFlows, type StudioFlow } from '../lib/flows';
+import {
+  createFlow,
+  duplicateFlow,
+  getFlowsRollup,
+  listFlows,
+  type FlowRollupTotals,
+  type StudioFlow,
+} from '../lib/flows';
 import { relativeTime } from '../lib/format';
 import {
   createFolder,
@@ -29,6 +58,102 @@ import {
 } from '../lib/organization';
 import { downloadFlowExport } from '../lib/templates';
 import { NewWorkflowDialog } from './NewWorkflowDialog';
+
+const nf = new Intl.NumberFormat('en-US');
+const money = (value: string | number) => `$${Number(value).toFixed(2)}`;
+const formatRunTime = (ms: number | null): string => (ms == null ? '—' : `${(ms / 1000).toFixed(1)}s`);
+
+type Delta = { label: string; direction: 'up' | 'down' | 'flat' };
+
+function countDelta(current: number, prev: number): Delta {
+  const diff = current - prev;
+  if (diff === 0) return { label: '0', direction: 'flat' };
+  return { label: `${diff > 0 ? '+' : ''}${nf.format(diff)}`, direction: diff > 0 ? 'up' : 'down' };
+}
+
+function spendDelta(current: number, prev: number): Delta {
+  const diff = current - prev;
+  if (Math.abs(diff) < 0.005) return { label: '$0.00', direction: 'flat' };
+  return {
+    label: `${diff > 0 ? '+' : '-'}$${Math.abs(diff).toFixed(2)}`,
+    direction: diff > 0 ? 'up' : 'down',
+  };
+}
+
+/** Zone 4: the stat strip, factored so the loading branch (`totals`
+ *  `undefined`) and the loaded branch render the exact same shape — a rollup
+ *  failure degrades to `—` and must never blank the list underneath it. */
+function FlowsStatStrip({
+  totals,
+  rollupFailed,
+}: {
+  totals: FlowRollupTotals | undefined;
+  rollupFailed: boolean;
+}) {
+  const pending = <Skeleton className="h-[26px] w-10" />;
+  const pendingDetail = <Skeleton className="h-3 w-24" />;
+  const fallback = rollupFailed ? '—' : pending;
+  const fallbackDetail = rollupFailed ? '—' : pendingDetail;
+
+  return (
+    <StatStrip className="mt-6">
+      <StatTile
+        label="Workflows"
+        value={totals ? nf.format(totals.flows_total) : fallback}
+        detail={totals ? `${nf.format(totals.added_this_month)} added this month` : fallbackDetail}
+      />
+      <StatTile
+        label="Runs · last 7 days"
+        value={totals ? nf.format(totals.runs) : fallback}
+        delta={totals ? countDelta(totals.runs, totals.runs_prev) : undefined}
+        detail={totals ? `${nf.format(totals.runs_prev)} in the previous 7 days` : fallbackDetail}
+      />
+      <StatTile
+        label="Avg run time"
+        value={totals ? formatRunTime(totals.avg_run_ms) : fallback}
+        detail={
+          !totals
+            ? fallbackDetail
+            : totals.avg_run_ms == null
+              ? 'No completed runs in the last 7 days'
+              : `Across ${nf.format(totals.runs)} runs`
+        }
+      />
+      <StatTile
+        label="Spend · last 7 days"
+        value={totals ? money(totals.spend_usd) : fallback}
+        delta={totals ? spendDelta(totals.spend_usd, totals.spend_prev) : undefined}
+        detail={totals ? `${money(totals.spend_prev)} in the previous 7 days` : fallbackDetail}
+      />
+    </StatStrip>
+  );
+}
+
+type TabKey = 'all' | 'recent' | 'updated' | 'stale';
+
+const TABS: { key: TabKey; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'recent', label: 'Recently run' },
+  { key: 'updated', label: 'Recently updated' },
+  { key: 'stale', label: 'Not run in 30 days' },
+];
+
+const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+
+function matchesSearch(flow: StudioFlow, needle: string): boolean {
+  if (!needle) return true;
+  const hay = `${flow.name} ${flow.description ?? ''}`.toLowerCase();
+  return hay.includes(needle);
+}
+
+type SortKey = 'name' | 'updated' | 'used' | 'spend';
+
+const SORT_OPTIONS: { value: SortKey; label: string }[] = [
+  { value: 'name', label: 'Name' },
+  { value: 'updated', label: 'Recently updated' },
+  { value: 'used', label: 'Most run' },
+  { value: 'spend', label: 'Highest spend' },
+];
 
 const TRIGGER_TYPE = 'tamtree.manual_trigger';
 const AGENT_TYPE = 'tamtree.agent';
@@ -265,15 +390,17 @@ export function FlowsPage() {
   const queryClient = useQueryClient();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [kind, setKind] = useState<WorkflowKind>('pipeline');
-  const [folderFilter, setFolderFilter] = useState('');
-  const [tagFilter, setTagFilter] = useState('');
   const [organizing, setOrganizing] = useState<StudioFlow | null>(null);
 
-  const flows = useQuery({
-    queryKey: ['flows', { folderId: folderFilter, tagId: tagFilter }],
-    queryFn: () =>
-      listFlows({ folderId: folderFilter || undefined, tagId: tagFilter || undefined }),
-  });
+  // Filtering moved client-side (listing conformance): one unfiltered
+  // workspace fetch, filtered/sorted/searched in the browser. `list_flows`
+  // keeps its `folder_id`/`tag_id` server params for other callers, but this
+  // page no longer passes them, so the query key drops the filter object.
+  const flows = useQuery({ queryKey: ['flows'], queryFn: () => listFlows() });
+  const rollup7 = useQuery({ queryKey: ['flows-rollup', 7], queryFn: () => getFlowsRollup(7) });
+  // Only the "Not run in 30 days" tab needs this — its definition is pinned
+  // to a 30-day window independent of the page's 7-day headline figures.
+  const rollup30 = useQuery({ queryKey: ['flows-rollup', 30], queryFn: () => getFlowsRollup(30) });
   const folders = useQuery({ queryKey: ['folders'], queryFn: listFolders });
   const tags = useQuery({ queryKey: ['tags'], queryFn: listTags });
   const manifestsQuery = useQuery({
@@ -281,6 +408,12 @@ export function FlowsPage() {
     queryFn: () => api<{ items: NodeManifest[] }>('/api/node-types'),
     staleTime: 5 * 60_000,
   });
+
+  const [search, setSearch] = useState('');
+  const [folderFilter, setFolderFilter] = useState('');
+  const [tagFilter, setTagFilter] = useState('');
+  const [tab, setTab] = useState<TabKey>('all');
+  const [sort, setSort] = useState<SortKey>('name');
 
   const folderName = (id: string | null): string | null =>
     id ? (folders.data?.items.find((folder) => folder.id === id)?.name ?? null) : null;
@@ -320,103 +453,207 @@ export function FlowsPage() {
     setDialogOpen(true);
   };
 
-  const hasFilter = folderFilter !== '' || tagFilter !== '';
+  // D1: create stays a modal — the header action always reads "New workflow"
+  // with a `Plus` icon (no `Plus`/`X` toggle, since nothing inline opens).
+  const headerAction = useMemo(
+    () => (
+      <Button
+        onClick={openDialog}
+        disabled={create.isPending || !manifestsQuery.data}
+        icon={<Plus className="h-4 w-4" aria-hidden />}
+      >
+        New workflow
+      </Button>
+    ),
+    [create.isPending, manifestsQuery.data],
+  );
+  usePageHeader({ title: 'Workflows', icon: GitBranch, action: headerAction });
+
+  const allFlows = useMemo(() => flows.data?.items ?? [], [flows.data]);
+
+  const rollup7ById = useMemo(
+    () => new Map((rollup7.data?.items ?? []).map((entry) => [entry.flow_id, entry])),
+    [rollup7.data],
+  );
+  const rollup30ById = useMemo(
+    () => new Map((rollup30.data?.items ?? []).map((entry) => [entry.flow_id, entry])),
+    [rollup30.data],
+  );
+
+  const matchesTab = useMemo(
+    () =>
+      (flow: StudioFlow, key: TabKey): boolean => {
+        switch (key) {
+          case 'all':
+            return true;
+          case 'recent':
+            return rollup7ById.get(flow.id)?.last_run_at != null;
+          case 'updated':
+            return Date.now() - new Date(flow.updated_at).getTime() <= SEVEN_DAYS_MS;
+          case 'stale': {
+            const entry = rollup30ById.get(flow.id);
+            return entry != null && entry.last_run_at == null;
+          }
+        }
+      },
+    [rollup7ById, rollup30ById],
+  );
+
+  const tabCounts = useMemo(
+    () => ({
+      all: allFlows.length,
+      recent: allFlows.filter((f) => matchesTab(f, 'recent')).length,
+      updated: allFlows.filter((f) => matchesTab(f, 'updated')).length,
+      stale: allFlows.filter((f) => matchesTab(f, 'stale')).length,
+    }),
+    [allFlows, matchesTab],
+  );
+
+  function compareFlows(a: StudioFlow, b: StudioFlow): number {
+    switch (sort) {
+      case 'name':
+        return a.name.localeCompare(b.name);
+      case 'updated':
+        return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
+      case 'used':
+        return (rollup7ById.get(b.id)?.runs ?? 0) - (rollup7ById.get(a.id)?.runs ?? 0);
+      case 'spend':
+        return (rollup7ById.get(b.id)?.spend_usd ?? 0) - (rollup7ById.get(a.id)?.spend_usd ?? 0);
+    }
+  }
+
+  /** The filter-empty state's "Clear filters" action. Leaves `sort` alone —
+   *  an ordering choice never causes an empty result, so resetting it would
+   *  be a surprising no-op from the user's perspective. */
+  function clearFilters() {
+    setSearch('');
+    setFolderFilter('');
+    setTagFilter('');
+    setTab('all');
+  }
+
+  const needle = search.trim().toLowerCase();
+  const visibleFlows = useMemo(() => {
+    const filtered = allFlows.filter(
+      (flow) =>
+        matchesSearch(flow, needle) &&
+        (folderFilter === '' || flow.folder_id === folderFilter) &&
+        (tagFilter === '' || flow.tags.some((tag) => tag.id === tagFilter)) &&
+        matchesTab(flow, tab),
+    );
+    return [...filtered].sort(compareFlows);
+  }, [allFlows, needle, folderFilter, tagFilter, tab, sort, matchesTab, rollup7ById]);
+
+  const totals = rollup7.data?.totals;
 
   return (
     <div className="p-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="font-display text-xl font-semibold text-ink">Workflows</h1>
-          <p className="mt-1 text-sm text-ink-3">
-            Build a pipeline or crew on the canvas, test it, then publish it.
-          </p>
-        </div>
-        <Button onClick={openDialog} disabled={create.isPending || !manifestsQuery.data}>
-          New workflow
-        </Button>
-      </div>
-
-      <div className="mt-5 flex flex-wrap items-center gap-2.5">
-        <div className="w-[180px]">
-          <select
-            aria-label="Filter by folder"
-            className={fieldClass}
-            value={folderFilter}
-            onChange={(event) => setFolderFilter(event.target.value)}
-          >
-            <option value="">All folders</option>
-            {(folders.data?.items ?? []).map((folder) => (
-              <option key={folder.id} value={folder.id}>
-                {folder.name}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="w-[180px]">
-          <select
-            aria-label="Filter by tag"
-            className={fieldClass}
-            value={tagFilter}
-            onChange={(event) => setTagFilter(event.target.value)}
-          >
-            <option value="">All tags</option>
-            {(tags.data?.items ?? []).map((tag) => (
-              <option key={tag.id} value={tag.id}>
-                {tag.name}
-              </option>
-            ))}
-          </select>
-        </div>
-        {hasFilter && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              setFolderFilter('');
-              setTagFilter('');
-            }}
-          >
-            Clear filters
-          </Button>
-        )}
-      </div>
+      <p className="max-w-2xl text-sm text-ink-3">
+        Build a pipeline or crew on the canvas, test it, then publish it.
+      </p>
 
       {exportError && <p className="mt-4 text-sm text-critical-ink">{exportError}</p>}
 
-      {flows.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
+      {flows.isLoading && <FlowsStatStrip totals={undefined} rollupFailed={false} />}
       {flows.isError && (
         <p className="mt-6 text-sm text-critical-ink">
           Couldn’t load your workflows — refresh to try again.
         </p>
       )}
+      {/* A bare "Loading…" line for the results themselves: the Results zone
+       *  stays the pre-existing table until PR3 introduces CardGrid/EntityCard
+       *  skeletons shaped to match it. */}
+      {flows.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
 
-      {flows.data && flows.data.items.length === 0 && !hasFilter && (
-        <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-hairline-2 bg-surface px-6 py-16 text-center">
-          <p className="text-sm text-ink-2">No workflows yet.</p>
-          <p className="mt-1 text-xs text-ink-3">
-            Start from scratch, or{' '}
-            <Link className="underline underline-offset-2 hover:text-ink" to="/templates">
-              install a template
-            </Link>
-            .
-          </p>
-          <Button
-            className="mt-4"
-            variant="soft"
-            onClick={openDialog}
-            disabled={create.isPending || !manifestsQuery.data}
+      {flows.data && allFlows.length === 0 && (
+        <EmptyState
+          className="mt-6"
+          title="No workflows yet."
+          detail="A workflow is a pipeline or crew you build on the canvas, test, then publish."
+          action={
+            <div className="mt-4 flex flex-col items-center gap-2">
+              <Button
+                variant="soft"
+                onClick={openDialog}
+                disabled={create.isPending || !manifestsQuery.data}
+              >
+                Create your first workflow
+              </Button>
+              <Link to="/templates" className="text-xs text-ink-3 underline hover:text-ink-2">
+                Or browse workflow templates
+              </Link>
+            </div>
+          }
+        />
+      )}
+
+      {flows.data && allFlows.length > 0 && (
+        <>
+          <FlowsStatStrip totals={totals} rollupFailed={rollup7.isError} />
+
+          <ListToolbar
+            className="mt-6"
+            search={{
+              value: search,
+              onChange: setSearch,
+              placeholder: 'Search workflows…',
+              label: 'Search workflows',
+            }}
+            trailing={
+              <FilterChip
+                label={`Sort: ${SORT_OPTIONS.find((o) => o.value === sort)?.label}`}
+                options={SORT_OPTIONS}
+                selected={sort}
+                onSelect={(value) => setSort(value as SortKey)}
+              />
+            }
           >
-            Create your first workflow
-          </Button>
-        </div>
-      )}
+            <FilterChip
+              label="Folder"
+              options={[
+                { value: '', label: 'Any folder' },
+                ...(folders.data?.items ?? []).map((folder) => ({
+                  value: folder.id,
+                  label: folder.name,
+                })),
+              ]}
+              selected={folderFilter || undefined}
+              onSelect={setFolderFilter}
+            />
+            <FilterChip
+              label="Tag"
+              options={[
+                { value: '', label: 'Any tag' },
+                ...(tags.data?.items ?? []).map((tag) => ({ value: tag.id, label: tag.name })),
+              ]}
+              selected={tagFilter || undefined}
+              onSelect={setTagFilter}
+            />
+          </ListToolbar>
 
-      {flows.data && flows.data.items.length === 0 && hasFilter && (
-        <p className="mt-6 text-sm text-ink-3">No workflows match these filters.</p>
-      )}
+          <Tabs className="mt-3" value={tab} onValueChange={(value) => setTab(value as TabKey)}>
+            <TabsList aria-label="Workflow activity" variant="underline">
+              {TABS.map((entry) => (
+                <TabsTrigger key={entry.key} value={entry.key}>
+                  {entry.label} <TabCount count={tabCounts[entry.key]} active={tab === entry.key} />
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
 
-      {flows.data && flows.data.items.length > 0 && (
-        <div className="mt-6 overflow-hidden rounded border border-hairline bg-surface shadow-card">
+          {visibleFlows.length === 0 ? (
+            <EmptyState
+              className="mt-6"
+              title="No workflows match these filters."
+              detail="Try a different search, tab, or filter."
+              action={
+                <Button className="mt-4" variant="soft" onClick={clearFilters}>
+                  Clear filters
+                </Button>
+              }
+            />
+          ) : (
+        <div className="mt-4 overflow-hidden rounded border border-hairline bg-surface shadow-card">
           <table className="w-full text-left text-[13.5px]">
             <thead>
               <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
@@ -429,7 +666,7 @@ export function FlowsPage() {
               </tr>
             </thead>
             <tbody>
-              {flows.data.items.map((flow) => (
+              {visibleFlows.map((flow) => (
                 <tr
                   key={flow.id}
                   className="cursor-pointer border-b border-hairline last:border-b-0 hover:bg-surface-2"
@@ -522,6 +759,8 @@ export function FlowsPage() {
             </tbody>
           </table>
         </div>
+          )}
+        </>
       )}
 
       {organizing && (

@@ -3,15 +3,22 @@
  * Flow only renders an edge once it knows where both handles are, and jsdom
  * measures nothing, so a mounted flow renders zero edges. The component's own
  * contract — tokens per run state, the animation as a *class*, the arrowhead,
- * the port chip — is what matters here; that it is wired up at all is covered
- * by `FlowCanvas.test.tsx` and the e2e spec.
+ * the port chip, the insert affordance — is what matters here; that it is
+ * wired up at all is covered by `FlowCanvas.test.tsx` and the e2e spec.
+ *
+ * The label layer used to be out of reach here, which is why PR 3 pushed the
+ * port chip out to e2e. It isn't: `EdgeLabelRenderer` looks its portal target
+ * up through the store's `domNode`, so mounting an empty `<ReactFlow>` beside
+ * the edge (see `renderEdge`) is enough — no nodes, no measurement, no edges of
+ * its own. Everything in the label layer is testable from here.
  */
 
-import { Position, ReactFlowProvider } from '@xyflow/react';
-import { render } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { Position, ReactFlow, ReactFlowProvider } from '@xyflow/react';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 
 import { DataEdge, EDGE_TYPES, type DataEdgeData } from './DataEdge';
+import { EdgeInsertContext, type EdgeInsertTarget } from './edge-insert';
 
 const BASE = {
   id: 'a->b',
@@ -25,18 +32,31 @@ const BASE = {
   targetPosition: Position.Left,
 } as const;
 
-function renderEdge(data: DataEdgeData = {}, selected = false) {
-  const result = render(
+/**
+ * An empty `<ReactFlow>` alongside the edge under test.
+ *
+ * `EdgeLabelRenderer` portals into `.react-flow__edgelabel-renderer`, which it
+ * finds through the store's `domNode` — a hand-rolled div of that class is
+ * invisible to it, because the lookup is scoped to the mounted flow. Mounting
+ * one with no nodes costs nothing and makes the whole label layer (the port
+ * chip, the insert "+") reachable, which had been e2e-only.
+ */
+function renderEdge(
+  data: DataEdgeData = {},
+  selected = false,
+  onInsert: ((target: EdgeInsertTarget) => void) | null = null,
+) {
+  return render(
     <ReactFlowProvider>
-      <svg>
-        {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
-        <DataEdge {...(BASE as any)} data={data} selected={selected} />
-      </svg>
-      {/* The portal target `EdgeLabelRenderer` writes into. */}
-      <div className="react-flow__edgelabel-renderer" />
+      <ReactFlow nodes={[]} edges={[]} />
+      <EdgeInsertContext.Provider value={onInsert}>
+        <svg>
+          {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
+          <DataEdge {...(BASE as any)} data={data} selected={selected} />
+        </svg>
+      </EdgeInsertContext.Provider>
     </ReactFlowProvider>,
   );
-  return result;
 }
 
 const path = (container: HTMLElement) =>
@@ -87,11 +107,102 @@ describe('DataEdge', () => {
     expect(path(container).style.stroke).toBe('var(--brand)');
   });
 
-  /* The port chip goes through `EdgeLabelRenderer`, which portals into a
-     container only a mounted `<ReactFlow>` provides — and a mounted flow
-     renders no edges in jsdom (see the header). So the *decision* is tested in
-     `edge-run-state.test.ts` (`edgePortLabel`) and the *rendering* in
-     `e2e/canvas-v4-pr3.spec.ts`, against a real If node. */
+  it('names the source port when it is not the default', () => {
+    renderEdge({ portLabel: 'true' });
+    expect(screen.getByText('true')).toBeInTheDocument();
+  });
+
+  describe('the insert affordance', () => {
+    const insertable: DataEdgeData = { insertable: true };
+    const plus = () => screen.queryByRole('button', { name: /Insert a step/ });
+    /* The hover is armed on the group wrapping the edge, because the thing
+       actually under the pointer is the fat invisible interaction path. */
+    const hoverPath = (container: HTMLElement, over: boolean) =>
+      fireEvent[over ? 'mouseEnter' : 'mouseLeave'](container.querySelector('g')!);
+
+    it('offers nothing on an edge that cannot host one', () => {
+      renderEdge({}, false, vi.fn());
+      expect(plus()).toBeNull();
+    });
+
+    /* No canvas listening means no insert to request — a "+" that opens
+       nothing is worse than no "+". */
+    it('offers nothing with no handler in context', () => {
+      renderEdge(insertable, false, null);
+      expect(plus()).toBeNull();
+    });
+
+    it('is present but inert until the edge is hovered', () => {
+      const { container } = renderEdge(insertable, false, vi.fn());
+      // Inert matters: a live 24px target at every edge midpoint would eat the
+      // blank-canvas clicks the inspector's empty state depends on.
+      expect(plus()).toHaveClass('pointer-events-none', 'opacity-0');
+      hoverPath(container, true);
+      expect(plus()).toHaveClass('pointer-events-auto', 'opacity-100');
+    });
+
+    it('thickens and tints the line while it is hovered', () => {
+      const { container } = renderEdge(insertable, false, vi.fn());
+      hoverPath(container, true);
+      expect(path(container).style.stroke).toBe('var(--brand)');
+      expect(path(container).style.strokeWidth).toBe('var(--edge-w-hot)');
+      hoverPath(container, false);
+      expect(path(container).style.stroke).toBe('var(--edge)');
+    });
+
+    /* The "+" lives in the label layer, *above* the edge svg, so reaching for
+       it fires the line's mouseleave. One shared hover flag and the pill would
+       vanish from under the cursor. */
+    it('survives the pointer moving from the line onto the pill', () => {
+      const { container } = renderEdge(insertable, false, vi.fn());
+      hoverPath(container, true);
+      fireEvent.mouseEnter(plus()!);
+      hoverPath(container, false);
+      expect(plus()).toHaveClass('opacity-100');
+      fireEvent.mouseLeave(plus()!);
+      expect(plus()).toHaveClass('opacity-0');
+    });
+
+    it('asks for the connection it is on, ports and all', () => {
+      const onInsert = vi.fn();
+      const { container } = renderEdge(insertable, false, onInsert);
+      hoverPath(container, true);
+      fireEvent.click(plus()!);
+      expect(onInsert).toHaveBeenCalledWith({
+        edgeId: 'a->b',
+        source: 'a',
+        sourcePort: 'main',
+        target: 'b',
+        targetPort: 'main',
+      });
+    });
+
+    /* Both sit at the path midpoint: the name at rest, the action on hover.
+       Offsetting one would put the affordance somewhere different depending on
+       whether the edge happened to be labelled. */
+    it('hides the port chip while the "+" is showing', () => {
+      const { container } = renderEdge({ ...insertable, portLabel: 'true' }, false, vi.fn());
+      expect(screen.getByText('true')).not.toHaveClass('opacity-0');
+      hoverPath(container, true);
+      expect(screen.getByText('true')).toHaveClass('opacity-0');
+    });
+  });
+
+  /* A newly spliced connection draws itself on. `pathLength` is what lets one
+     dash length mean "however long this edge is"; it is set only while
+     revealing, because it would also rescale the run's dash-flow pattern. */
+  it('reveals a just-spliced connection, and only then normalises pathLength', () => {
+    const { container } = renderEdge({ entering: true });
+    expect(path(container).classList.contains('tamtree-edge-entering')).toBe(true);
+    expect(path(container).getAttribute('pathLength')).toBe('1');
+    expect(path(renderEdge().container).getAttribute('pathLength')).toBeNull();
+  });
+
+  it('never reveals and runs at the same time', () => {
+    const { container } = renderEdge({ entering: true, runState: 'flowing' });
+    expect(path(container).classList.contains('tamtree-edge-entering')).toBe(false);
+    expect(path(container).classList.contains('tamtree-edge-flowing')).toBe(true);
+  });
 
   /* Right angles, not a bezier: a workflow is a diagram, and orthogonal
      routing is what makes parallel branches stay parallel. */

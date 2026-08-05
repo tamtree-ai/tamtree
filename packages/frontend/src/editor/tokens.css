@@ -110,6 +110,52 @@
   animation: tamtree-edge-flow var(--motion-duration-slow) linear infinite;
 }
 
+/* A step spliced into an existing connection, and the connections it was wired
+   with. Both are *entrances*, not loops: they run once, on the frame the graph
+   changed, and exist so an edit that rearranges three things at once reads as
+   one movement instead of a jump cut.
+
+   The removed connection is not animated out. Fading it would mean keeping a
+   deleted edge in canvas state for 200ms, and canvas state is what
+   `graphToFlow` serialises — the stale connection would land in the emitted
+   draft and in the undo snapshot, which is precisely the single-⌘Z guarantee
+   the splice exists to keep. Not worth 200ms. */
+/* No `to`. The implicit final keyframe is the element's own computed value, so
+   a tile that is *also* selected (and so carries `scale(1.06)`) grows into that
+   rather than to 1 and then snapping. Writing the `to` out longhand is what
+   would break it. */
+@keyframes tamtree-tile-in {
+  from {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+}
+/* Goes on the tile box, never on the node's outer element. React Flow measures
+   each handle's offset *within* the node, so a transform on anything the
+   handles sit inside is measured along with them: a tile caught mid-entrance
+   reports its handles ~11px inside itself and anchors its edges there for
+   good, arrowheads buried under the tile. (Found in the browser; nothing in
+   jsdom can see it — React Flow renders no edges there at all.) */
+.tamtree-tile-in {
+  animation: tamtree-tile-in var(--motion-duration-moderate) var(--motion-easing-enter);
+}
+
+/* Drawn on, from source to target, so the eye follows the direction the data
+   will. Needs `pathLength="1"` on the path (set by `DataEdge`) — that is what
+   lets one dash length mean "however long this particular edge is". */
+@keyframes tamtree-edge-reveal {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.tamtree-edge-entering {
+  stroke-dasharray: 1;
+  animation: tamtree-edge-reveal var(--motion-duration-moderate) var(--motion-easing-enter);
+}
+
 /* Reduced motion. index.css already clamps every duration globally, which
    handles transitions; it does *not* stop a looping keyframe animation from
    running (an `animation-duration` of 0.01ms with `infinite` still animates,
@@ -136,6 +182,15 @@
      weight `DataEdge` already gave it, so "this is the live edge" survives
      without anything moving. A solid line, not a frozen dash pattern. */
   .tamtree-edge-flowing {
+    animation: none;
+    stroke-dasharray: none;
+  }
+  /* The entrances are pure decoration — the graph is already correct on the
+     frame they start. Nothing to preserve, so they simply don't run. */
+  .tamtree-tile-in {
+    animation: none;
+  }
+  .tamtree-edge-entering {
     animation: none;
     stroke-dasharray: none;
   }

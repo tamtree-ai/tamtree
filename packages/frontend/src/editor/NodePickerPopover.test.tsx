@@ -198,6 +198,10 @@ describe('NodePickerPopover', () => {
 
   it('takes a caller-supplied title for insert mode', () => {
     renderPicker({ title: 'Insert a step between start and finish' });
-    expect(screen.getByRole('dialog', { name: 'Insert a step between start and finish' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('dialog', { name: 'Insert a step between start and finish' }),
+    ).toBeInTheDocument();
+    // The search keeps its own name — the dialog is what the title describes.
+    expect(screen.getByLabelText('Search all steps')).toBeInTheDocument();
   });
 });

@@ -42,6 +42,16 @@ import { CanvasFurniture } from './CanvasFurniture';
 import { NodeLibraryRail } from './NodeLibraryRail';
 import { NodePickerPopover } from './NodePickerPopover';
 import { EDGE_TYPES } from './DataEdge';
+import {
+  downstreamOf,
+  EdgeInsertContext,
+  insertEligibility,
+  insertLayout,
+  insertPorts,
+  isInsertableEdge,
+  spliceEdges,
+  type EdgeInsertTarget,
+} from './edge-insert';
 import { edgePortLabel, edgeRunState } from './edge-run-state';
 import { runSummary } from './run-progress';
 import { NODE_SLOT_W, TILE_SIZE } from './tiles';
@@ -652,6 +662,18 @@ function FlowCanvasInner({
      arming the canvas; the blur/visibility reset stops the class sticking when
      the tab is switched away mid-hold. */
   const [pickerOpen, setPickerOpen] = useState(false);
+  /* The connection a "+" was clicked on. Non-null puts the one picker into
+     insert mode rather than opening a second one — same surface, different
+     question. */
+  const [insertTarget, setInsertTarget] = useState<EdgeInsertTarget | null>(null);
+  /* "This step has more than one output — connect one to continue." Set by a
+     splice that could only wire its upstream half; cleared as soon as the step
+     has an outgoing connection, by any route. */
+  const [insertHint, setInsertHint] = useState<{
+    nodeId: string;
+    targetId: string;
+    name: string;
+  } | null>(null);
   const [panArmed, setPanArmed] = useState(false);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1098,6 +1120,80 @@ function FlowCanvasInner({
     [setNodes, setEdges],
   );
 
+  /* Splice a step into an existing connection, as **one** undo entry.
+     `edge-insert.ts` owns every decision; this owns the state.
+
+     The node id is minted here, before either updater runs, and passed to
+     both. `addNode` mints its id *inside* a `setNodes` updater and never gives
+     it back, which is fine when nothing else needs it — but the edges cannot
+     be built without it, and reading it back out of a state update is exactly
+     the race that would split the splice into two history entries (or wire the
+     second half to a stale id). One mint, two pure updaters, one commit.
+
+     Both `setNodes` and `setEdges` fire in the same event handler, so React
+     batches them into a single render and the effect that emits the draft sees
+     the finished graph — which is what makes the coalesced `pendingCommit`
+     produce exactly one snapshot. */
+  const insertIntoEdge = useCallback(
+    (target: EdgeInsertTarget, manifest: NodeManifest) => {
+      if (composerBusy) return; // soft freeze (§20.3)
+      const from = nodes.find((node) => node.id === target.source);
+      const to = nodes.find((node) => node.id === target.target);
+      if (!from || !to) return;
+      const ports = insertPorts(manifest);
+      if (!ports.in) return; // the picker disables these; belt and braces
+
+      const { position, shift } = insertLayout(from.position, to.position);
+      const instance = newNodeInstance(manifest, position, new Set(nodes.map((node) => node.id)));
+      /* A tight pair has no room for a third tile, so the downstream half of
+         the flow slides right. `stopAt` the source so a loop back to it moves
+         nothing. */
+      const moving =
+        shift > 0 ? downstreamOf(target.target, edges, new Set([target.source])) : new Set<string>();
+
+      setNodes((current) => [
+        ...current.map((node) => ({
+          ...node,
+          ...(node.selected ? { selected: false } : {}),
+          ...(moving.has(node.id)
+            ? { position: { x: node.position.x + shift, y: node.position.y } }
+            : {}),
+        })),
+        {
+          id: instance.id,
+          type: 'tamtree' as const,
+          position,
+          // The step you just inserted is the one you configure next.
+          selected: true,
+          data: { instance, manifest, runStatus: 'idle' as const, entering: true },
+        },
+      ]);
+      setEdges((current) => spliceEdges(current, target, instance.id, ports));
+      pendingCommit.current = true;
+
+      /* No `main` output — an If, a Switch, an Approval. The old connection is
+         gone and we refuse to guess which branch replaces it, so say so:
+         a silently orphaned step is the failure mode this prompt exists to
+         prevent. */
+      setInsertHint(
+        ports.out
+          ? null
+          : { nodeId: instance.id, targetId: target.target, name: manifest.display_name },
+      );
+    },
+    [composerBusy, nodes, edges, setNodes, setEdges],
+  );
+
+  /* The prompt has done its job the moment the step is wired to anything, and
+     it must not outlive the step itself (undo of the splice). Watching the
+     graph rather than the click means it clears however the connection was
+     made — dragged by hand, undone, or replaced by the composer. */
+  useEffect(() => {
+    if (!insertHint) return;
+    const gone = !nodes.some((node) => node.id === insertHint.nodeId);
+    if (gone || edges.some((edge) => edge.source === insertHint.nodeId)) setInsertHint(null);
+  }, [nodes, edges, insertHint]);
+
   /* Click-to-add: **append after the selection**. Building a flow is a
      sequence of "and then…", so a click on a library tile means "next" far
      more often than it means "somewhere on the canvas, unattached". Placing it
@@ -1230,15 +1326,43 @@ function FlowCanvasInner({
      read (`edge-run-state.ts` owns the rules). Deriving it inside `DataEdge`
      would let the edges and the tiles tell different stories about one run. */
   const displayEdges = useMemo(() => {
+    /* One pass over the nodes rather than a `find` per edge end: this memo
+       re-runs on every frame of a node drag (it depends on `nodes` for the
+       port types), and O(edges × nodes) there is a real cost on a big flow. */
+    const manifestById = new Map(nodes.map((node) => [node.id, node.data.manifest]));
+    const typeOf = (id: string, handle: string | null | undefined, side: 'inputs' | 'outputs') =>
+      manifestById
+        .get(id)
+        ?.[side].find((port) => port.name === handleName(handle, side === 'inputs' ? 'in-' : 'out-'))
+        ?.type;
     const decorated = edges.map((edge) => {
       const runState = edgeRunState(edge, run?.nodes);
       const portLabel = edgePortLabel(edge.sourceHandle);
-      const data = edge.data as { runState?: string; portLabel?: string } | undefined;
-      if (data?.runState === runState && data?.portLabel === portLabel) return edge;
-      return { ...edge, data: { ...edge.data, runState, portLabel } };
+      /* Whether a step can be spliced in here. Decided from the *port types*
+         at both ends, so an Agent's `ai_model` attachment never offers one —
+         there is no "between" in a 1:1 reference. Frozen with the rest of the
+         canvas while the composer is mid-turn (§20.3): the graph is about to
+         be replaced wholesale. */
+      const insertable =
+        !composerBusy &&
+        isInsertableEdge(
+          typeOf(edge.source, edge.sourceHandle, 'outputs'),
+          typeOf(edge.target, edge.targetHandle, 'inputs'),
+        );
+      const data = edge.data as
+        | { runState?: string; portLabel?: string; insertable?: boolean }
+        | undefined;
+      if (
+        data?.runState === runState &&
+        data?.portLabel === portLabel &&
+        data?.insertable === insertable
+      ) {
+        return edge;
+      }
+      return { ...edge, data: { ...edge.data, runState, portLabel, insertable } };
     });
     return memberGraph.edges.length === 0 ? decorated : [...decorated, ...memberGraph.edges];
-  }, [edges, memberGraph, run]);
+  }, [edges, nodes, memberGraph, run, composerBusy]);
   const selectedMember = useMemo(
     () => memberGraph.nodes.find((node) => node.id === selectedId) ?? null,
     [memberGraph, selectedId],
@@ -1605,6 +1729,11 @@ function FlowCanvasInner({
             </button>
           </div>
         )}
+        {/* An edge's "+" is drawn deep inside React Flow's own edge layer, so
+            the request comes back up by context rather than through a dozen
+            props. `null` while the composer holds the freeze — the affordance
+            is already hidden, this is the second lock. */}
+        <EdgeInsertContext.Provider value={composerBusy ? null : setInsertTarget}>
         <ReactFlow
           // Member nodes are dispatched to `MemberNode` by their `type` string
           // at runtime; the cast keeps React Flow's node generic as `CanvasNode`
@@ -1673,6 +1802,31 @@ function FlowCanvasInner({
           <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--canvas-dot)" />
           <CanvasFurniture selectedId={selectedId} />
         </ReactFlow>
+        </EdgeInsertContext.Provider>
+        {insertHint && (
+          /* Bottom-centre, above the attribution and clear of the furniture in
+             the opposite corner. It stays until the step is wired or dismissed:
+             this is an unfinished edit, not a notification, and a toast that
+             times out would leave a silently disconnected flow behind. */
+          <div
+            role="status"
+            className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-hairline bg-surface/95 py-1.5 pl-3.5 pr-1.5 text-[12px] text-ink-2 shadow-card backdrop-blur"
+          >
+            <span>
+              <strong className="font-semibold text-ink">{insertHint.name}</strong> has more than
+              one output — connect one to{' '}
+              <strong className="font-semibold text-ink">{insertHint.targetId}</strong> to continue.
+            </span>
+            <button
+              type="button"
+              aria-label="Dismiss"
+              onClick={() => setInsertHint(null)}
+              className="rounded-full px-2 py-0.5 text-[13px] text-ink-3 hover:bg-surface-2 hover:text-ink-2"
+            >
+              ✕
+            </button>
+          </div>
+        )}
         {run && selectedId && run.nodes[selectedId] && (
           <OutputDrawer
             runId={run.runId}
@@ -1710,14 +1864,28 @@ function FlowCanvasInner({
         )}
         </div>
       </div>
-      {/* One popup, opened from the rail's "More" tile today and from
-          edge-insert and ⌘K later — never a second browsing UI. */}
+      {/* One popup, two questions. The rail's "More" tile asks "what can I
+          add?"; an edge's "+" asks "what goes *here*?" — same catalogue, same
+          search, same keyboard, plus the eligibility rule for the position.
+          A second browsing UI for the second question is how you end up with
+          two things to learn and two places for a bug to live. */}
       <NodePickerPopover
-        open={pickerOpen}
-        onClose={() => setPickerOpen(false)}
+        open={pickerOpen || insertTarget !== null}
+        onClose={() => {
+          setPickerOpen(false);
+          setInsertTarget(null);
+        }}
         manifests={manifests}
         excludeTypes={CREW_LEAD_TYPES}
-        onPick={onPaletteAdd}
+        title={
+          insertTarget
+            ? `Insert a step between ${insertTarget.source} and ${insertTarget.target}`
+            : undefined
+        }
+        eligibility={insertTarget ? insertEligibility : undefined}
+        onPick={
+          insertTarget ? (manifest) => insertIntoEdge(insertTarget, manifest) : onPaletteAdd
+        }
       />
       {configFacet && (
         <AgentConfigDrawer

@@ -53,13 +53,11 @@ import { cn } from '../lib/utils';
 import type { CanvasNode } from './convert';
 import { isKnowledgeBound, knowledgeSubtitle } from './knowledge-nodes';
 import { Glyph, NodeIcon } from './node-icons';
-import { PORT_COLORS } from './ports';
+import { DATA_PORT_TYPES, PORT_COLORS } from './ports';
 import { splitTags, tileTags } from './tile-tags';
 import { LABEL_COLLAPSE_ZOOM, TILE_RADIUS, TILE_SIZE, tileFor } from './tiles';
 import { TONE_DOT, healthBadge } from './trigger-health';
 import type { PortSpec, RunStatus } from './types';
-
-const DATA_PORT_TYPES = new Set(['main', 'error']);
 
 /** The icon:tile ratio. 44 on 72 — an earlier 30px read as timid, a decorative
  *  mark on a coloured square rather than the thing the tile is *of*. */
@@ -210,7 +208,8 @@ function Badge({
 }
 
 export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodeProps<CanvasNode>) {
-  const { instance, manifest, runStatus, pinned, health, lintMessage, runError, runId } = data;
+  const { instance, manifest, runStatus, pinned, health, lintMessage, runError, runId, entering } =
+    data;
   const tile = manifest ? tileFor(manifest) : tileFor({ category: '', kind: 'action' });
   const state = tileState(runStatus, Boolean(lintMessage), Boolean(selected));
 
@@ -273,6 +272,19 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
           'relative flex h-full w-full items-center justify-center border-solid',
           'transition-[transform,box-shadow,border-color,border-width] duration-short ease-standard',
           STATE_CLASS[state],
+          /* The entrance scales *this* box, never the wrapper. React Flow
+             measures each handle's offset inside the node element, so a
+             transform on anything the handles sit inside is measured along
+             with them — and a tile caught mid-entrance anchors its edges
+             inside itself, permanently. The handles are siblings of this div,
+             so they are out of its way. */
+          entering && 'tamtree-tile-in',
+          /* The entrance scales *this* box, never the wrapper. React Flow
+             measures each handle's offset inside the node element, so a
+             transform on anything the handles sit inside is measured along
+             with them — and a tile caught mid-entrance anchors its edges
+             inside itself, permanently. The handles are siblings of this div,
+             so they are out of its way. */
         )}
         style={{
           borderRadius: TILE_RADIUS,

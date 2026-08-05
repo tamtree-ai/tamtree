@@ -46,6 +46,11 @@ export interface TamtreeNodeData {
   /** The run the status came from, so the failure chip can link to its trace.
    *  Undefined outside a run. */
   runId?: string;
+  /** This step was just spliced into a connection — play the entrance once.
+   *  Presentation only; never serialised (only `data.instance` is), so it does
+   *  not survive an undo/redo round trip, which is the right answer: restoring
+   *  a graph is not the same event as building one. */
+  entering?: boolean;
   [key: string]: unknown;
 }
 

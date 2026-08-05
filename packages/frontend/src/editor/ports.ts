@@ -6,7 +6,12 @@
 
 import type { PortType } from './types';
 
-const DATA_PORT_TYPES: ReadonlySet<PortType> = new Set(['main', 'error']);
+/** The ports data actually flows along, as opposed to the `ai_*` cluster
+ *  attachments. Exported because "is this a data connection?" is the same
+ *  question in the node's port layout, the edge insert affordance and the
+ *  topological sort — and three private copies of the set is how those three
+ *  answers drift apart. */
+export const DATA_PORT_TYPES: ReadonlySet<PortType> = new Set(['main', 'error']);
 
 export function arePortsCompatible(fromType: PortType, toType: PortType): boolean {
   if (DATA_PORT_TYPES.has(fromType) || DATA_PORT_TYPES.has(toType)) {

@@ -100,7 +100,12 @@ test.describe('canvas v4 live run layer', () => {
     expect(done.width).toBeGreaterThan(2);
     expect(done.width).toBeLessThan(2.5);
     expect(done.stroke).toBe('var(--edge-done)');
-    expect(await chip.textContent()).toMatch(/^Ran in \d+/);
+    // `<1s` is a real answer, not a missing one — a three-step flow of local
+    // nodes finishes inside a second on a warm machine, and `formatElapsed`
+    // says so rather than rounding to a dishonest "0s". Asserting `\d` alone
+    // made this test fail on exactly the runs it should have been happiest
+    // about.
+    expect(await chip.textContent()).toMatch(/^Ran in (<1s|\d+)/);
     await page.screenshot({ path: `${SHOT_DIR}/after-run.png` });
   });
 

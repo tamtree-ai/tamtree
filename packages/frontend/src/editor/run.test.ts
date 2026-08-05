@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, afterEach } from 'vitest';
 
-import { applyRunEvent, newRunProgress, type RunProgress } from './run';
+import { applyRunEvent, newRunProgress, setRunClock, type RunProgress } from './run';
 
 const base = (): RunProgress => newRunProgress('run-1');
 
@@ -281,5 +281,41 @@ describe('applyRunEvent — run_failed blames a node', () => {
       stepStatus: 'failed',
       error: 'boom',
     });
+  });
+});
+
+/* The run readout has to freeze the moment the run does. `endedAt` is stamped
+   from the terminal event's arrival, so elapsed stops climbing every time
+   something unrelated re-renders the chip. */
+describe('applyRunEvent — the terminal timestamp', () => {
+  afterEach(() => setRunClock(() => Date.now()));
+
+  it('is null while the run is in flight', () => {
+    const progress = play([{ event: 'step_start', step_id: 'a' }]);
+    expect(progress.endedAt).toBeNull();
+  });
+
+  it('is stamped on run_complete', () => {
+    setRunClock(() => 4_242);
+    const progress = play([{ event: 'run_complete', status: 'succeeded' }]);
+    expect(progress.endedAt).toBe(4_242);
+  });
+
+  it('is stamped on run_failed', () => {
+    setRunClock(() => 99);
+    const progress = play([{ event: 'run_failed', error_code: 'x', message: 'boom' }]);
+    expect(progress.endedAt).toBe(99);
+  });
+});
+
+describe('newRunProgress', () => {
+  /* The denominator is fixed at run start on purpose — the canvas stays
+     editable mid-run, and letting it drive the count would turn "3 of 5" into
+     "3 of 6" because someone dropped a node while watching. */
+  it('records the step total and start time of the flow as submitted', () => {
+    const progress = newRunProgress('r1', 7, 1_000);
+    expect(progress.totalSteps).toBe(7);
+    expect(progress.startedAt).toBe(1_000);
+    expect(progress.endedAt).toBeNull();
   });
 });

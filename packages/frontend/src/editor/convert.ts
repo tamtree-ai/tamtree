@@ -73,6 +73,11 @@ export function flowToGraph(
   }));
   const edges: Edge[] = definition.connections.map((connection) => ({
     id: edgeId(connection),
+    // `data` is the registered `DataEdge` (see `EDGE_TYPES`). Tagged here and
+    // in `onConnect` so every edge on the canvas has the same renderer —
+    // an untagged edge silently falls back to React Flow's default bezier,
+    // which is how you end up with two visual languages in one graph.
+    type: 'data',
     source: connection.from_node,
     sourceHandle: `out-${connection.from_port}`,
     target: connection.to_node,

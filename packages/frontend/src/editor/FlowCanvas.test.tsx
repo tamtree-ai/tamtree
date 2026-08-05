@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { CanvasNode } from './convert';
 import { EditorSidePanel, FlowCanvas, isEditableTarget } from './FlowCanvas';
+import { applyRunEvent, newRunProgress, type RunProgress } from './run';
 import type { FlowDefinition } from './types';
 import { DEFAULT_NODE_SETTINGS, type NodeInstance, type NodeManifest } from './types';
 
@@ -1233,5 +1234,122 @@ describe('canvas furniture and pan conventions', () => {
     // because the keyup lands in another window.
     fireEvent.blur(window);
     expect(container.querySelector('[data-pan-armed]')).toBeNull();
+  });
+});
+
+/* PR 3's gate: a synthetic SSE sequence has to drive the whole live-run
+   surface — the tiles, the edges and the progress bar — from one `RunProgress`.
+   Fed through `applyRunEvent` rather than hand-built state, so the test breaks
+   if the wire shapes and the UI ever stop agreeing. */
+describe('the live run layer', () => {
+  function twoStepDefinition(): FlowDefinition {
+    return {
+      api_version: 'tamtree.dev/v1',
+      flow_type: 'pipeline',
+      nodes: [
+        {
+          id: 'trigger_1',
+          type: 'tamtree.manual_trigger',
+          type_version: 1,
+          params: {},
+          position: [0, 0],
+          settings: DEFAULT_NODE_SETTINGS,
+          credentials: {},
+        },
+        {
+          id: 'greet',
+          type: 'tamtree.set',
+          type_version: 1,
+          params: {},
+          position: [200, 0],
+          settings: DEFAULT_NODE_SETTINGS,
+          credentials: {},
+        },
+      ],
+      connections: [
+        { from_node: 'trigger_1', from_port: 'main', to_node: 'greet', to_port: 'main' },
+      ],
+      nodes_in_order: ['trigger_1', 'greet'],
+    } as unknown as FlowDefinition;
+  }
+
+  function play(events: unknown[]) {
+    return events.reduce<RunProgress>(applyRunEvent, newRunProgress('run-1', 2, 1_000));
+  }
+
+  function renderWithRun(run: RunProgress | null) {
+    stubResizeObserver();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <FlowCanvas
+            flowId="flow-1"
+            definition={twoStepDefinition()}
+            manifests={CANVAS_MANIFESTS}
+            run={run}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('shows no progress bar until a run starts', async () => {
+    renderWithRun(null);
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    expect(screen.queryByRole('progressbar')).toBeNull();
+  });
+
+  it('advances the bar by completed steps, never by elapsed time', async () => {
+    const run = play([
+      { event: 'step_start', step_id: 'trigger_1' },
+      {
+        event: 'step_complete',
+        step_id: 'trigger_1',
+        status: 'succeeded',
+        duration_ms: 5,
+        output_ref: null,
+      },
+      { event: 'step_start', step_id: 'greet' },
+    ]);
+    renderWithRun(run);
+    await waitFor(() => expect(screen.getByRole('progressbar')).toBeInTheDocument());
+    const bar = screen.getByRole('progressbar');
+    expect(bar.getAttribute('aria-valuenow')).toBe('1');
+    expect(bar.getAttribute('aria-valuemax')).toBe('2');
+    expect(bar.getAttribute('aria-valuetext')).toMatch(/1 of 2 steps$/);
+    expect(bar.getAttribute('aria-valuetext')).not.toMatch(/%/);
+    expect((bar.firstElementChild as HTMLElement).style.width).toBe('50%');
+  });
+
+  it('stops the bar where the run stopped and turns it critical', async () => {
+    const run = play([
+      {
+        event: 'step_complete',
+        step_id: 'trigger_1',
+        status: 'succeeded',
+        duration_ms: 5,
+        output_ref: null,
+      },
+      { event: 'run_failed', error_code: 'node_error', message: 'boom', node_id: 'greet' },
+    ]);
+    renderWithRun(run);
+    await waitFor(() => expect(screen.getByRole('progressbar')).toBeInTheDocument());
+    const fill = screen.getByRole('progressbar').firstElementChild as HTMLElement;
+    // Two of two reported (one succeeded, one blamed) — but the bar's colour
+    // is what says the run did not finish well.
+    expect(fill.className).toContain('bg-critical');
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuetext')).toMatch(/^Run failed/);
+  });
+
+  it('drives the tile state layer from the same events', async () => {
+    const run = play([{ event: 'step_start', step_id: 'greet' }]);
+    const { container } = renderWithRun(run);
+    await waitFor(() => expect(screen.getByText('greet')).toBeInTheDocument());
+    const states = [...container.querySelectorAll('[data-state]')].map(
+      (el) => (el as HTMLElement).dataset.state,
+    );
+    expect(states).toContain('running');
+    expect(screen.getByLabelText('Running')).toBeInTheDocument();
   });
 });

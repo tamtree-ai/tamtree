@@ -79,6 +79,20 @@ export interface ComposerResult {
 export interface RunProgress {
   runId: string;
   status: 'running' | 'succeeded' | 'failed';
+  /** When the client started this run (`Date.now()`), so elapsed time is a
+   *  measured fact rather than something inferred from step durations. The
+   *  wire carries no start timestamp the editor can trust for this — the
+   *  worker's clock is not the viewer's. */
+  startedAt: number;
+  /** When the terminal event arrived, or null while the run is in flight. A
+   *  finished run's elapsed time is a fixed number; without this the readout
+   *  would keep counting whenever anything else re-rendered it. */
+  endedAt: number | null;
+  /** Steps in the flow *as submitted*. Fixed at run start on purpose: the live
+   *  canvas is editable mid-run, and letting it drive the denominator would
+   *  move "3 of 5" to "3 of 6" because someone dropped a node while watching.
+   *  It also means the header chip and the canvas bar cannot disagree. */
+  totalSteps: number;
   nodes: Record<string, NodeRunState>;
   error: string | null;
   chatStatus: ChatRunStatus;
@@ -202,9 +216,16 @@ function chatId(prefix: string): string {
   return `${prefix}-${chatSeq}`;
 }
 
-export function newRunProgress(runId: string): RunProgress {
+export function newRunProgress(
+  runId: string,
+  totalSteps = 0,
+  startedAt: number = Date.now(),
+): RunProgress {
   return {
     runId,
+    startedAt,
+    endedAt: null,
+    totalSteps,
     status: 'running',
     nodes: {},
     error: null,
@@ -216,9 +237,12 @@ export function newRunProgress(runId: string): RunProgress {
 }
 
 /** Idle chat transcript before the first crew test message lands. */
-export function idleChatProgress(): RunProgress {
+export function idleChatProgress(startedAt: number = Date.now()): RunProgress {
   return {
     runId: '',
+    startedAt,
+    endedAt: null,
+    totalSteps: 0,
     status: 'running',
     nodes: {},
     error: null,
@@ -305,6 +329,14 @@ function parseHumanContent(content: string): string {
   return content;
 }
 
+/** Injectable clock, so the reducer stays deterministic under test. */
+let now = (): number => Date.now();
+
+/** Test seam: pin the clock `applyRunEvent` stamps terminal events with. */
+export function setRunClock(clock: () => number): void {
+  now = clock;
+}
+
 /** Attach a run-level failure reason to the node the worker blamed. */
 function blameNode(
   nodes: Record<string, NodeRunState>,
@@ -363,6 +395,7 @@ export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress
       return {
         ...progress,
         status: terminal,
+        endedAt: now(),
         chatStatus: terminal,
         awaitingHuman: null,
         messages: [
@@ -379,6 +412,7 @@ export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress
       return {
         ...progress,
         status: 'failed',
+        endedAt: now(),
         chatStatus: 'failed',
         error: data.message,
         /* T3.1 gives `run_failed` the node it blamed. That was being dropped:

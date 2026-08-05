@@ -27,6 +27,7 @@ import {
 import { blockingLint, type FlowLintIssue } from '../editor/flow-lint';
 import { FlowIssuesBanner } from '../editor/FlowIssuesBanner';
 import { applyRunEvent, newRunProgress, type RunProgress } from '../editor/run';
+import { RunChip } from '../editor/RunChip';
 import { runAffordance } from '../editor/run-affordance';
 import type {
   FlowDefinition,
@@ -49,18 +50,6 @@ import {
   type StudioFlow,
 } from '../lib/flows';
 import { starterDefinitionFor } from './FlowsPage';
-
-const RUN_LABEL: Record<RunProgress['status'], string> = {
-  running: 'Running…',
-  succeeded: 'Run succeeded',
-  failed: 'Run failed',
-};
-
-const RUN_CHIP: Record<RunProgress['status'], string> = {
-  running: 'bg-running-soft text-running-ink',
-  succeeded: 'bg-good-soft text-good-ink',
-  failed: 'bg-critical-soft text-critical-ink',
-};
 
 export function FlowEditorPage() {
   const { id = '' } = useParams();
@@ -231,7 +220,11 @@ export function FlowEditorPage() {
       return startTestRun(id, startNodeId);
     },
     onSuccess: (started) => {
-      setProgress(newRunProgress(started.id));
+      // `draft.current` is only populated once the canvas has emitted a
+      // change, so a run started on a freshly loaded flow would otherwise
+      // report "0 steps" and leave the progress bar meaningless.
+      const steps = (draft.current ?? flowQuery.data?.definition)?.nodes.length ?? 0;
+      setProgress(newRunProgress(started.id, steps));
       setActiveRunId(started.id);
     },
   });
@@ -380,13 +373,7 @@ export function FlowEditorPage() {
             ⚠ {issue.message}
           </span>
         ))}
-        {progress && (
-          <span
-            className={`rounded-full px-2 py-0.5 text-[12px] font-semibold ${RUN_CHIP[progress.status]}`}
-          >
-            {RUN_LABEL[progress.status]}
-          </span>
-        )}
+        {progress && <RunChip progress={progress} />}
         {progress?.error && (
           <span className="truncate text-[12.5px] text-critical-ink">{progress.error}</span>
         )}

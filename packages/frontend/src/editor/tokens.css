@@ -97,6 +97,19 @@
   animation: tamtree-run-pulse var(--motion-duration-slow) var(--motion-easing-standard) infinite;
 }
 
+/* The edge feeding the step that is running right now. A marching dash rather
+   than a pulse or a glow: it has a *direction*, which is the whole point —
+   following the moving line is how you read where a run has got to. */
+@keyframes tamtree-edge-flow {
+  to {
+    stroke-dashoffset: -26;
+  }
+}
+.tamtree-edge-flowing {
+  stroke-dasharray: 7 8;
+  animation: tamtree-edge-flow var(--motion-duration-slow) linear infinite;
+}
+
 /* Reduced motion. index.css already clamps every duration globally, which
    handles transitions; it does *not* stop a looping keyframe animation from
    running (an `animation-duration` of 0.01ms with `infinite` still animates,
@@ -118,5 +131,12 @@
   .tamtree-tile-running {
     animation: none;
     box-shadow: 0 0 0 3px var(--brand);
+  }
+  /* The dash goes too — but the edge keeps the brand colour and the hot
+     weight `DataEdge` already gave it, so "this is the live edge" survives
+     without anything moving. A solid line, not a frozen dash pattern. */
+  .tamtree-edge-flowing {
+    animation: none;
+    stroke-dasharray: none;
   }
 }

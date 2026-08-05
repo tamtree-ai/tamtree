@@ -39,6 +39,9 @@ import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCa
 import { listFlows, listTriggerHealth, type TriggerHealth } from '../lib/flows';
 import type { UpstreamRef } from './InsertDataMenu';
 import { CanvasFurniture } from './CanvasFurniture';
+import { EDGE_TYPES } from './DataEdge';
+import { edgePortLabel, edgeRunState } from './edge-run-state';
+import { runSummary } from './run-progress';
 import { TILE_SIZE } from './tiles';
 import {
   crewMemberGraph,
@@ -116,6 +119,46 @@ const TEXTLESS_INPUT_TYPES = new Set([
   'color',
   'file',
 ]);
+
+/**
+ * A hairline across the top of the canvas while a run is in flight.
+ *
+ * It advances by **completed steps**, never by elapsed time — a run's total
+ * duration is unknowable, so a time-based bar is a number the UI invented (see
+ * `run-progress.ts`). On failure it stops exactly where the run stopped and
+ * turns critical: the position is itself the information, so animating it to
+ * full or resetting it to zero would destroy the one thing it has to say.
+ *
+ * Deliberately a bare 2px line and nothing else. The step count and elapsed
+ * time live in the header chip, which is where a number belongs; a second
+ * numeric readout on the canvas would compete with the tiles.
+ */
+function RunProgressBar({ run }: { run: RunProgress | null | undefined }) {
+  // Elapsed is not shown here, so this only needs to re-render when the run
+  // does — no timer.
+  if (!run) return null;
+  const summary = runSummary(run, run.totalSteps, run.startedAt);
+  const done = run.status === 'succeeded';
+  return (
+    <div
+      role="progressbar"
+      aria-label="Run progress"
+      aria-valuemin={0}
+      aria-valuemax={run.totalSteps}
+      aria-valuenow={summary.completed}
+      aria-valuetext={summary.label}
+      className="pointer-events-none absolute inset-x-0 top-0 z-20 h-[2px] bg-hairline-2"
+    >
+      <div
+        className={cn(
+          'h-full transition-[width] duration-moderate ease-standard',
+          summary.failed ? 'bg-critical' : done ? 'bg-good' : 'bg-brand',
+        )}
+        style={{ width: `${summary.fraction * 100}%` }}
+      />
+    </div>
+  );
+}
 
 /** True when a keystroke landed inside something that owns its own text undo —
  * a text field, a contentEditable (PillInput), or a CodeMirror surface (the ƒx
@@ -947,7 +990,8 @@ function FlowCanvasInner({
         to_node: connection.target,
         to_port: handleName(connection.targetHandle, 'in-'),
       });
-      setEdges((current) => addEdge({ ...connection, id }, current));
+      // `type: 'data'` — same renderer as every edge from `flowToGraph`.
+      setEdges((current) => addEdge({ ...connection, id, type: 'data' }, current));
       pendingCommit.current = true;
     },
     [setEdges, composerBusy],
@@ -1085,10 +1129,19 @@ function FlowCanvasInner({
       }),
     ];
   }, [nodes, memberGraph, selectedId, memberDims]);
-  const displayEdges = useMemo(
-    () => (memberGraph.edges.length === 0 ? edges : [...edges, ...memberGraph.edges]),
-    [edges, memberGraph],
-  );
+  /* Edge run state is decided once, here, from the same `RunProgress` the tiles
+     read (`edge-run-state.ts` owns the rules). Deriving it inside `DataEdge`
+     would let the edges and the tiles tell different stories about one run. */
+  const displayEdges = useMemo(() => {
+    const decorated = edges.map((edge) => {
+      const runState = edgeRunState(edge, run?.nodes);
+      const portLabel = edgePortLabel(edge.sourceHandle);
+      const data = edge.data as { runState?: string; portLabel?: string } | undefined;
+      if (data?.runState === runState && data?.portLabel === portLabel) return edge;
+      return { ...edge, data: { ...edge.data, runState, portLabel } };
+    });
+    return memberGraph.edges.length === 0 ? decorated : [...decorated, ...memberGraph.edges];
+  }, [edges, memberGraph, run]);
   const selectedMember = useMemo(
     () => memberGraph.nodes.find((node) => node.id === selectedId) ?? null,
     [memberGraph, selectedId],
@@ -1328,6 +1381,7 @@ function FlowCanvasInner({
           the viewport, and after 3.2b those tiles are the only way to reach
           persona/memory/guardrails config. */}
       <div ref={wrapper} className="relative min-h-0 min-w-0" data-pan-armed={panArmed || undefined}>
+        <RunProgressBar run={run} />
         <div className="absolute left-3 top-3 z-10 flex items-center gap-1 rounded-md border border-hairline bg-surface/95 p-1 shadow-card backdrop-blur">
           <button
             type="button"
@@ -1369,6 +1423,7 @@ function FlowCanvasInner({
           nodes={displayNodes as CanvasNode[]}
           edges={displayEdges}
           nodeTypes={NODE_TYPES}
+          edgeTypes={EDGE_TYPES}
           onNodesChange={handleNodesChange}
           onEdgesChange={onEdgesChange}
           onConnect={onConnect}

@@ -463,6 +463,7 @@ export function FlowEditorPage() {
         <FlowCanvas
           key={flow!.flow_type}
           flowId={id}
+          flowName={flow!.name}
           definition={editorDefinition}
           manifests={manifests}
           chatFocusSignal={chatFocusSignal}

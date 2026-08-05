@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { ToastProvider } from '../components/ui/toast';
 import type { CanvasNode } from './convert';
 import { EditorSidePanel, FlowCanvas, isEditableTarget } from './FlowCanvas';
 import type { FlowDefinition } from './types';
@@ -82,18 +83,20 @@ function renderPanel(props: Partial<Parameters<typeof EditorSidePanel>[0]> = {})
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <EditorSidePanel
-          showCrewChat={false}
-          flowId="flow-1"
-          selected={null}
-          selectedId={null}
-          upstreamNames={[]}
-          upstreamSteps={[]}
-          pinnedData={{}}
-          onParamChange={vi.fn()}
-          onCredentialChange={vi.fn()}
-          {...props}
-        />
+        <ToastProvider>
+          <EditorSidePanel
+            showCrewChat={false}
+            flowId="flow-1"
+            selected={null}
+            selectedId={null}
+            upstreamNames={[]}
+            upstreamSteps={[]}
+            pinnedData={{}}
+            onParamChange={vi.fn()}
+            onCredentialChange={vi.fn()}
+            {...props}
+          />
+        </ToastProvider>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -255,19 +258,21 @@ describe('EditorSidePanel', () => {
     rerender(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <MemoryRouter>
-          <EditorSidePanel
-            showCrewChat
-            showComposer
-            flowId="flow-1"
-            chatFocusSignal={1}
-            selected={null}
-            selectedId={null}
-            upstreamNames={[]}
-            upstreamSteps={[]}
-            pinnedData={{}}
-            onParamChange={vi.fn()}
-            onCredentialChange={vi.fn()}
-          />
+          <ToastProvider>
+            <EditorSidePanel
+              showCrewChat
+              showComposer
+              flowId="flow-1"
+              chatFocusSignal={1}
+              selected={null}
+              selectedId={null}
+              upstreamNames={[]}
+              upstreamSteps={[]}
+              pinnedData={{}}
+              onParamChange={vi.fn()}
+              onCredentialChange={vi.fn()}
+            />
+          </ToastProvider>
         </MemoryRouter>
       </QueryClientProvider>,
     );
@@ -439,12 +444,14 @@ describe('FlowCanvas undo/redo', () => {
     const { container } = render(
       <QueryClientProvider client={client}>
         <MemoryRouter>
-          <FlowCanvas
-            flowId="flow-1"
-            definition={triggerOnlyDefinition()}
-            manifests={CANVAS_MANIFESTS}
-            onDefinitionChange={(definition) => drafts.push(definition)}
-          />
+          <ToastProvider>
+            <FlowCanvas
+              flowId="flow-1"
+              definition={triggerOnlyDefinition()}
+              manifests={CANVAS_MANIFESTS}
+              onDefinitionChange={(definition) => drafts.push(definition)}
+            />
+          </ToastProvider>
         </MemoryRouter>
       </QueryClientProvider>,
     );
@@ -479,12 +486,14 @@ describe('FlowCanvas undo/redo', () => {
     const { container } = render(
       <QueryClientProvider client={client}>
         <MemoryRouter>
-          <FlowCanvas
-            flowId="flow-1"
-            definition={triggerOnlyDefinition()}
-            manifests={CANVAS_MANIFESTS}
-            onDefinitionChange={(definition) => drafts.push(definition)}
-          />
+          <ToastProvider>
+            <FlowCanvas
+              flowId="flow-1"
+              definition={triggerOnlyDefinition()}
+              manifests={CANVAS_MANIFESTS}
+              onDefinitionChange={(definition) => drafts.push(definition)}
+            />
+          </ToastProvider>
         </MemoryRouter>
       </QueryClientProvider>,
     );
@@ -601,12 +610,14 @@ describe('the Composer on the canvas (§20.3)', () => {
     return render(
       <QueryClientProvider client={client}>
         <MemoryRouter>
-          <FlowCanvas
-            flowId="flow-1"
-            definition={triggerOnlyDefinition()}
-            manifests={CANVAS_MANIFESTS}
-            onDefinitionChange={(definition) => drafts.push(definition)}
-          />
+          <ToastProvider>
+            <FlowCanvas
+              flowId="flow-1"
+              definition={triggerOnlyDefinition()}
+              manifests={CANVAS_MANIFESTS}
+              onDefinitionChange={(definition) => drafts.push(definition)}
+            />
+          </ToastProvider>
         </MemoryRouter>
       </QueryClientProvider>,
     );
@@ -858,12 +869,14 @@ describe('the Composer on the canvas (§20.3)', () => {
     return render(
       <QueryClientProvider client={client}>
         <MemoryRouter>
-          <FlowCanvas
-            flowId="flow-1"
-            definition={crewLeadOnly()}
-            manifests={CREW_MANIFESTS}
-            onDefinitionChange={(definition) => drafts.push(definition)}
-          />
+          <ToastProvider>
+            <FlowCanvas
+              flowId="flow-1"
+              definition={crewLeadOnly()}
+              manifests={CREW_MANIFESTS}
+              onDefinitionChange={(definition) => drafts.push(definition)}
+            />
+          </ToastProvider>
         </MemoryRouter>
       </QueryClientProvider>,
     );
@@ -985,12 +998,14 @@ describe('crew members on the canvas (Task 2.2)', () => {
     render(
       <QueryClientProvider client={client}>
         <MemoryRouter>
-          <FlowCanvas
-            flowId="flow-1"
-            definition={crewWithLead()}
-            manifests={new Map([[AGENT_MANIFEST.name, AGENT_MANIFEST]])}
-            onDefinitionChange={(definition) => drafts.push(definition)}
-          />
+          <ToastProvider>
+            <FlowCanvas
+              flowId="flow-1"
+              definition={crewWithLead()}
+              manifests={new Map([[AGENT_MANIFEST.name, AGENT_MANIFEST]])}
+              onDefinitionChange={(definition) => drafts.push(definition)}
+            />
+          </ToastProvider>
         </MemoryRouter>
       </QueryClientProvider>,
     );
@@ -1054,11 +1069,13 @@ describe('trigger health on the canvas (P12.2 TR10e)', () => {
     return render(
       <QueryClientProvider client={client}>
         <MemoryRouter>
-          <FlowCanvas
-            flowId="flow-1"
-            definition={triggerOnlyDefinition()}
-            manifests={CANVAS_MANIFESTS}
-          />
+          <ToastProvider>
+            <FlowCanvas
+              flowId="flow-1"
+              definition={triggerOnlyDefinition()}
+              manifests={CANVAS_MANIFESTS}
+            />
+          </ToastProvider>
         </MemoryRouter>
       </QueryClientProvider>,
     );
@@ -1127,12 +1144,14 @@ describe('FlowCanvas focusNodeId', () => {
     return render(
       <QueryClientProvider client={client}>
         <MemoryRouter>
-          <FlowCanvas
-            flowId="flow-1"
-            definition={twoNodeDefinition()}
-            manifests={CANVAS_MANIFESTS}
-            focusNodeId={focusNodeId}
-          />
+          <ToastProvider>
+            <FlowCanvas
+              flowId="flow-1"
+              definition={twoNodeDefinition()}
+              manifests={CANVAS_MANIFESTS}
+              focusNodeId={focusNodeId}
+            />
+          </ToastProvider>
         </MemoryRouter>
       </QueryClientProvider>,
     );
@@ -1159,5 +1178,235 @@ describe('FlowCanvas focusNodeId', () => {
     // nothing is selected, rather than the params of some other step.
     const panel = [...container.querySelectorAll('aside')].at(-1) as HTMLElement;
     expect(within(panel).queryByText('Set fields')).toBeNull();
+  });
+});
+
+/* T3.1 "Move into a loop" — the rule and the graph rewrite are unit tested in
+   extract-loop.test.ts; what is tested here is the wiring only a mounted canvas
+   can show: that the button reports its refusal, that a real click creates AND
+   publishes a body flow before touching the canvas, and that the whole rewrite
+   lands as ONE undo entry. */
+describe('FlowCanvas "Move into a loop" (T3.1)', () => {
+  const LOOP_MANIFEST: NodeManifest = {
+    name: 'tamtree.loop',
+    display_name: 'Loop',
+    description: 'Runs another flow repeatedly.',
+    category: 'Flow',
+    kind: 'action',
+    inputs: [{ name: 'main', type: 'main', required: false }],
+    outputs: [
+      { name: 'main', type: 'main', required: false },
+      { name: 'failed', type: 'main', required: false },
+    ],
+    params: [
+      { name: 'flow_id', label: 'Loop body', type: 'loop_body_reference' },
+      { name: 'mode', label: 'Repeat', type: 'options', default: 'for_each' },
+      { name: 'batch_size', label: 'Items per pass', type: 'number', default: 1 },
+      { name: 'on_item_error', label: 'When a pass fails', type: 'options', default: 'stop' },
+    ],
+  };
+  const BODY_TRIGGER_MANIFEST: NodeManifest = {
+    name: 'tamtree.subworkflow_trigger',
+    display_name: 'Sub-workflow Trigger',
+    description: 'Starts the flow when another flow runs it as a step.',
+    category: 'Triggers',
+    kind: 'trigger',
+    inputs: [],
+    outputs: [{ name: 'main', type: 'main', required: false }],
+    params: [{ name: 'input_schema', label: 'Expected input', type: 'json' }],
+  };
+  const MANIFESTS = new Map<string, NodeManifest>([
+    ...CANVAS_MANIFESTS,
+    [LOOP_MANIFEST.name, LOOP_MANIFEST],
+    [BODY_TRIGGER_MANIFEST.name, BODY_TRIGGER_MANIFEST],
+  ]);
+
+  /* Manual Trigger → Set Fields, wired. One step is a legal chain, and it is
+     the only selection a jsdom canvas can make on its own (via `focusNodeId`,
+     which selects exactly the node it names). */
+  function connectedPair(): FlowDefinition {
+    return {
+      api_version: 'tamtree.dev/v1',
+      flow_type: 'pipeline',
+      nodes: [
+        {
+          id: 'trigger_1',
+          type: 'tamtree.manual_trigger',
+          type_version: 1,
+          params: {},
+          position: [0, 0],
+          settings: DEFAULT_NODE_SETTINGS,
+          credentials: {},
+        },
+        {
+          id: 'greet',
+          type: 'tamtree.set',
+          type_version: 1,
+          params: { fields: { hello: 'world' } },
+          position: [200, 0],
+          settings: DEFAULT_NODE_SETTINGS,
+          credentials: {},
+        },
+      ],
+      connections: [{ from_node: 'trigger_1', from_port: 'main', to_node: 'greet', to_port: 'main' }],
+      nodes_in_order: ['trigger_1', 'greet'],
+    } as unknown as FlowDefinition;
+  }
+
+  /** Records every request so the test can assert the *order* of create then
+   *  publish — a body that is referenced before it is published cannot run. */
+  function stubFlowApi(publishStatus = 200) {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? 'GET';
+        calls.push(`${method} ${url.replace(/^https?:\/\/[^/]+/, '')}`);
+        if (url.endsWith('/api/flows') && method === 'POST') {
+          return Promise.resolve(
+            new Response(JSON.stringify({ id: 'body-1', name: 'Scenes — loop body' }), {
+              status: 201,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        }
+        if (url.endsWith('/publish')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify(
+                publishStatus === 200
+                  ? { id: 'body-1', published_version: 1 }
+                  : { code: 'gate_blocked', message: 'its eval gate did not pass.' },
+              ),
+              { status: publishStatus, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ items: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }),
+    );
+    return calls;
+  }
+
+  function renderCanvas(drafts: FlowDefinition[], focusNodeId: string | null) {
+    stubResizeObserver();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ToastProvider>
+            <FlowCanvas
+              flowId="flow-1"
+              flowName="Scenes"
+              definition={connectedPair()}
+              manifests={MANIFESTS}
+              focusNodeId={focusNodeId}
+              onDefinitionChange={(definition) => drafts.push(definition)}
+            />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  const button = () => screen.getByRole('button', { name: /Move into a loop/ });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('is offered but refused — with the reason — when nothing is selected', async () => {
+    stubFlowApi();
+    renderCanvas([], null);
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    expect(button()).toBeDisabled();
+    expect(button()).toHaveAttribute(
+      'title',
+      'Select the steps that should run once per item.',
+    );
+  });
+
+  it('refuses a trigger with a reason an author can act on', async () => {
+    stubFlowApi();
+    renderCanvas([], 'trigger_1');
+    await waitFor(() => expect(button()).toBeDisabled());
+    expect(button().getAttribute('title')).toContain('starts the flow');
+  });
+
+  it('creates the body, publishes it, then swaps the step for a Loop in one undo entry', async () => {
+    const drafts: FlowDefinition[] = [];
+    const calls = stubFlowApi();
+    const { container } = renderCanvas(drafts, 'greet');
+
+    await waitFor(() => expect(button()).toBeEnabled());
+    const before = drafts.length;
+    fireEvent.click(button());
+
+    await waitFor(() => expect(drafts.length).toBeGreaterThan(before));
+    // Create, then publish — in that order.
+    expect(calls.filter((call) => call.startsWith('POST'))).toEqual([
+      'POST /api/flows',
+      'POST /api/flows/body-1/publish',
+    ]);
+    // The body carries the moved step behind a Sub-workflow Trigger.
+    const created = JSON.parse(
+      (vi.mocked(fetch).mock.calls.find(
+        ([, init]) => (init as RequestInit | undefined)?.method === 'POST',
+      )![1] as RequestInit).body as string,
+    );
+    expect(created.name).toBe('Scenes — loop body');
+    expect(created.definition.nodes.map((node: { type: string }) => node.type)).toEqual([
+      'tamtree.subworkflow_trigger',
+      'tamtree.set',
+    ]);
+    expect(created.definition.nodes[1].params).toEqual({ fields: { hello: 'world' } });
+
+    // The parent now runs the body once per item, still fed by the trigger.
+    const draft = drafts.at(-1)!;
+    const loop = draft.nodes.find((node) => node.type === 'tamtree.loop')!;
+    expect(draft.nodes.map((node) => node.type)).toEqual([
+      'tamtree.manual_trigger',
+      'tamtree.loop',
+    ]);
+    expect(loop.params).toMatchObject({
+      flow_id: 'body-1',
+      mode: 'for_each',
+      batch_size: 1,
+      on_item_error: 'skip',
+    });
+    expect(draft.connections).toEqual([
+      { from_node: 'trigger_1', from_port: 'main', to_node: loop.id, to_port: 'main' },
+    ]);
+
+    // One undo entry for the whole move: ⌘Z puts the step back, in one go.
+    const wrapper = container.querySelector('div.relative.min-w-0') as HTMLElement;
+    fireEvent.keyDown(wrapper, { key: 'z', metaKey: true });
+    await waitFor(() =>
+      expect(drafts.at(-1)!.nodes.map((node) => node.type)).toEqual([
+        'tamtree.manual_trigger',
+        'tamtree.set',
+      ]),
+    );
+  });
+
+  it('still rewires the canvas when the body cannot be published, and says so', async () => {
+    const drafts: FlowDefinition[] = [];
+    stubFlowApi(422);
+    renderCanvas(drafts, 'greet');
+
+    await waitFor(() => expect(button()).toBeEnabled());
+    fireEvent.click(button());
+
+    // The body flow exists and is referenced either way — leaving the canvas
+    // half-moved would be worse than a loop whose body needs publishing.
+    await waitFor(() =>
+      expect(drafts.at(-1)!.nodes.some((node) => node.type === 'tamtree.loop')).toBe(true),
+    );
+    expect(await screen.findByText(/isn’t published/)).toBeInTheDocument();
+    expect(screen.getByText(/Publish it before this loop can run/)).toBeInTheDocument();
   });
 });

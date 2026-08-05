@@ -9,6 +9,7 @@ against.
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import cast
 
 import pytest
 from sqlalchemy import text
@@ -109,7 +110,9 @@ async def test_an_empty_alembic_version_is_drift(admin_engine: AsyncEngine) -> N
 @pytest.fixture(params=["app_engine", "engine_role_engine"])
 def runtime_engine(request: pytest.FixtureRequest) -> AsyncEngine:
     """The API's role and the worker's role, both non-owner (§10.1)."""
-    return request.getfixturevalue(request.param)
+    # `getfixturevalue` is untyped (`Any`), and returning it bare trips mypy's
+    # no-any-return under this file's declared return type.
+    return cast(AsyncEngine, request.getfixturevalue(request.param))
 
 
 async def test_a_runtime_role_can_read_the_revision(

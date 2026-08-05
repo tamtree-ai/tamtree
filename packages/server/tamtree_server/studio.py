@@ -36,7 +36,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any, Literal, cast
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import text
@@ -129,11 +129,13 @@ class StudioFlowCreate(BaseModel):
     name: str
     flow_type: Literal["pipeline", "crew"] = "pipeline"
     definition: FlowDefinition
+    description: str | None = None
 
 
 class StudioFlowUpdate(BaseModel):
     name: str | None = None
     definition: FlowDefinition | None = None
+    description: str | None = None
     # DP-B/B4: saving a hand-edit to a `managed_by: code` flow requires an explicit
     # override — the repo is its source of truth, so the studio confirms first.
     override_managed: bool = False
@@ -173,6 +175,7 @@ class StudioFlowOut(BaseModel):
     is_active: bool
     publish_status: Literal["idle", "pending_gate", "blocked"] = "idle"
     folder_id: str | None = None  # flow organization (P9.3)
+    description: str | None = None  # EntityCard's description slot (listing conformance)
     tags: list[FlowTagOut] = []
     # DP-B/B4: "code" ⇒ compiled from a code project; the editor shows a banner and
     # requires an explicit override before saving hand-edits. None = studio-managed.
@@ -288,6 +291,34 @@ class FlowVersionPage(BaseModel):
 
 class StudioFlowPage(BaseModel):
     items: list[StudioFlowOut]
+
+
+class FlowRollupEntry(BaseModel):
+    """One flow's window figures, for the `/flows` listing's stat strip,
+    sparklines and "most run"/"highest spend" sorts (listing conformance)."""
+
+    flow_id: str
+    runs: int
+    runs_by_day: list[int]
+    last_run_at: datetime | None = None
+    spend_usd: float
+    failed_runs: int
+
+
+class FlowRollupTotals(BaseModel):
+    flows_total: int
+    added_this_month: int
+    runs: int
+    runs_prev: int
+    avg_run_ms: float | None = None
+    spend_usd: float
+    spend_prev: float
+
+
+class FlowRollup(BaseModel):
+    window_days: int
+    totals: FlowRollupTotals
+    items: list[FlowRollupEntry]
 
 
 class StudioStepOut(StepOut):
@@ -423,7 +454,8 @@ class NodeOutputOut(BaseModel):
 
 _FLOW_SELECT = (
     "SELECT f.id, f.name, f.flow_type, f.draft_definition, f.task_queue, f.is_active,"
-    " f.created_at, f.updated_at, f.folder_id, COALESCE(v.version, 0) AS published_version,"
+    " f.created_at, f.updated_at, f.folder_id, f.description,"
+    " COALESCE(v.version, 0) AS published_version,"
     " (SELECT lv.status FROM flow_versions lv WHERE lv.flow_id = f.id"
     "  ORDER BY lv.version DESC LIMIT 1) AS latest_status,"
     " (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', t.id, 'name', t.name)"
@@ -460,6 +492,7 @@ def _flow_out(row: Any) -> StudioFlowOut:
         is_active=row.is_active,
         publish_status=_publish_status(getattr(row, "latest_status", None)),
         folder_id=str(row.folder_id) if row.folder_id is not None else None,
+        description=row.description,
         tags=[FlowTagOut(id=str(t["id"]), name=t["name"]) for t in row.tags],
         managed_by=row.managed_by,
         created_at=row.created_at,
@@ -529,9 +562,9 @@ async def create_flow(body: StudioFlowCreate, ctx: WorkspaceDep, deps: DepsDep) 
         await conn.execute(
             text(
                 "INSERT INTO flows (id, workspace_id, name, flow_type, task_queue,"
-                " draft_definition)"
+                " draft_definition, description)"
                 " VALUES (:id, :ws, :name, :flow_type, :task_queue,"
-                " CAST(:definition AS jsonb))"
+                " CAST(:definition AS jsonb), :description)"
             ),
             {
                 "id": flow_id,
@@ -540,6 +573,7 @@ async def create_flow(body: StudioFlowCreate, ctx: WorkspaceDep, deps: DepsDep) 
                 "flow_type": flow_type,
                 "task_queue": task_queue,
                 "definition": json.dumps(body.definition.model_dump(mode="json", by_alias=True)),
+                "description": body.description,
             },
         )
         # CN6/T3.1: package sets are ensured after the definition is written, so
@@ -576,6 +610,136 @@ async def list_flows(
             await conn.execute(text(f"{_FLOW_SELECT}{where} ORDER BY f.updated_at DESC"), params)
         ).all()
     return StudioFlowPage(items=[_flow_out(row) for row in rows])
+
+
+# -- rollup (listing conformance) --------------------------------------------
+#
+# Simpler than the agents rollup: `runs.flow_id` is a direct FK column, so
+# attribution is a plain `GROUP BY flow_id` — no LATERAL scan through a flow
+# definition's JSON nodes, because that machinery exists only to dig agent
+# references out of a *different* flow's definition, not to find a run's own
+# flow.
+
+_ROLLUP_FLOWS_TOTALS = (
+    "SELECT count(*) AS flows_total,"
+    " count(*) filter (where created_at >= date_trunc('month', now())) AS added_this_month"
+    " FROM flows WHERE workspace_id = :ws"
+)
+
+# `:days2` (`2 * days`, bound by the caller) both drives `runs_prev` and
+# bounds the outer `WHERE` so the planner can prune.
+_ROLLUP_FLOW_RUN_WINDOW_TOTALS = (
+    "SELECT"
+    " count(*) filter (where created_at >= now() - make_interval(days => :days)) AS runs,"
+    " count(*) filter (where created_at >= now() - make_interval(days => :days2)"
+    "   and created_at < now() - make_interval(days => :days)) AS runs_prev,"
+    " avg(extract(epoch from (completed_at - started_at)) * 1000)"
+    "   filter (where completed_at is not null and started_at is not null"
+    "     and created_at >= now() - make_interval(days => :days)) AS avg_ms"
+    " FROM runs"
+    " WHERE workspace_id = :ws AND created_at >= now() - make_interval(days => :days2)"
+)
+
+_ROLLUP_FLOW_SPEND_WINDOW_TOTALS = (
+    "SELECT"
+    " COALESCE(SUM(cost_usd) filter (where created_at >= now() - make_interval(days => :days)), 0)"
+    "   AS spend_usd,"
+    " COALESCE(SUM(cost_usd) filter (where created_at >= now() - make_interval(days => :days2)"
+    "   and created_at < now() - make_interval(days => :days)), 0) AS spend_prev"
+    " FROM usage_ledger"
+    " WHERE workspace_id = :ws AND created_at >= now() - make_interval(days => :days2)"
+)
+
+# One row per flow (LEFT JOIN from the full `flows` set) — a flow with no
+# runs in the window still gets a row of zeros/nulls, never gets dropped.
+_ROLLUP_FLOW_RUN_TOTALS = (
+    "WITH run_totals AS ("
+    "  SELECT flow_id, count(*) AS runs, max(created_at) AS last_run_at,"
+    "    count(*) filter (where status = 'failed') AS failed_runs"
+    "  FROM runs"
+    "  WHERE workspace_id = :ws AND created_at >= now() - make_interval(days => :days)"
+    "  GROUP BY flow_id"
+    "), spend_totals AS ("
+    "  SELECT r.flow_id, COALESCE(SUM(u.cost_usd), 0) AS spend_usd"
+    "  FROM runs r JOIN usage_ledger u ON u.run_id = r.id"
+    "  WHERE u.workspace_id = :ws AND u.created_at >= now() - make_interval(days => :days)"
+    "  GROUP BY r.flow_id"
+    ")"
+    " SELECT f.id AS flow_id, COALESCE(rt.runs, 0) AS runs, rt.last_run_at,"
+    " COALESCE(rt.failed_runs, 0) AS failed_runs, COALESCE(st.spend_usd, 0) AS spend_usd"
+    " FROM flows f"
+    " LEFT JOIN run_totals rt ON rt.flow_id = f.id"
+    " LEFT JOIN spend_totals st ON st.flow_id = f.id"
+    " WHERE f.workspace_id = :ws"
+    " ORDER BY f.id"
+)
+
+# Every flow x every day in the window, zero-filled — a shorter array would
+# silently shift the client's sparkline.
+_ROLLUP_FLOW_RUNS_BY_DAY = (
+    "WITH day_series AS ("
+    "  SELECT generate_series("
+    "    (now() AT TIME ZONE 'UTC')::date - (:days - 1),"
+    "    (now() AT TIME ZONE 'UTC')::date,"
+    "    interval '1 day'"
+    "  )::date AS day"
+    "), run_days AS ("
+    "  SELECT flow_id, (created_at AT TIME ZONE 'UTC')::date AS day, count(*) AS runs"
+    "  FROM runs"
+    "  WHERE workspace_id = :ws AND created_at >= now() - make_interval(days => :days)"
+    "  GROUP BY flow_id, day"
+    ")"
+    " SELECT f.id AS flow_id, d.day, COALESCE(rd.runs, 0) AS runs"
+    " FROM flows f"
+    " CROSS JOIN day_series d"
+    " LEFT JOIN run_days rd ON rd.flow_id = f.id AND rd.day = d.day"
+    " WHERE f.workspace_id = :ws"
+    " ORDER BY f.id, d.day"
+)
+
+
+# Registered ahead of `/{flow_id}` below — Starlette matches routes in
+# registration order, and `/{flow_id}` would otherwise swallow `/rollup` as
+# flow_id="rollup" (same trap `agents_api.py` documents).
+@studio_flows_router.get("/flows/rollup")
+async def get_flows_rollup(
+    ctx: WorkspaceDep, deps: DepsDep, days: int = Query(7, ge=1, le=90)
+) -> FlowRollup:
+    params = {"ws": ctx.workspace_id, "days": days, "days2": days * 2}
+    async with _tx(deps, ctx.workspace_id) as conn:
+        flows_totals = (await conn.execute(text(_ROLLUP_FLOWS_TOTALS), params)).one()
+        run_window = (await conn.execute(text(_ROLLUP_FLOW_RUN_WINDOW_TOTALS), params)).one()
+        spend_window = (await conn.execute(text(_ROLLUP_FLOW_SPEND_WINDOW_TOTALS), params)).one()
+        run_totals = (await conn.execute(text(_ROLLUP_FLOW_RUN_TOTALS), params)).all()
+        day_rows = (await conn.execute(text(_ROLLUP_FLOW_RUNS_BY_DAY), params)).all()
+
+    runs_by_day: dict[str, list[int]] = {}
+    for row in day_rows:
+        runs_by_day.setdefault(str(row.flow_id), []).append(int(row.runs))
+
+    return FlowRollup(
+        window_days=days,
+        totals=FlowRollupTotals(
+            flows_total=int(flows_totals.flows_total),
+            added_this_month=int(flows_totals.added_this_month),
+            runs=int(run_window.runs),
+            runs_prev=int(run_window.runs_prev),
+            avg_run_ms=None if run_window.avg_ms is None else float(run_window.avg_ms),
+            spend_usd=float(spend_window.spend_usd),
+            spend_prev=float(spend_window.spend_prev),
+        ),
+        items=[
+            FlowRollupEntry(
+                flow_id=str(row.flow_id),
+                runs=int(row.runs),
+                runs_by_day=runs_by_day.get(str(row.flow_id), [0] * days),
+                last_run_at=row.last_run_at,
+                spend_usd=float(row.spend_usd),
+                failed_runs=int(row.failed_runs),
+            )
+            for row in run_totals
+        ],
+    )
 
 
 @studio_flows_router.get("/flows/{flow_id}")
@@ -668,6 +832,13 @@ async def update_flow(
                 text("UPDATE flows SET name = :name, updated_at = now() WHERE id = :id"),
                 {"name": body.name, "id": flow_id},
             )
+        if body.description is not None:
+            await conn.execute(
+                text(
+                    "UPDATE flows SET description = :description, updated_at = now() WHERE id = :id"
+                ),
+                {"description": body.description, "id": flow_id},
+            )
         if body.definition is not None:
             flow_type, task_queue = _flow_routing(body.definition)
             await conn.execute(
@@ -755,9 +926,9 @@ async def duplicate_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Stud
         await conn.execute(
             text(
                 "INSERT INTO flows (id, workspace_id, name, flow_type, task_queue,"
-                " folder_id, draft_definition)"
+                " folder_id, draft_definition, description)"
                 " SELECT :new_id, workspace_id, :name, flow_type, task_queue,"
-                " folder_id, draft_definition"
+                " folder_id, draft_definition, description"
                 " FROM flows WHERE id = :src AND workspace_id = :ws"
             ),
             {"new_id": new_id, "name": new_name, "src": flow_id, "ws": ctx.workspace_id},

@@ -18,6 +18,7 @@ const flow = (overrides: Partial<StudioFlow> & { id: string; name: string }): St
   is_active: true,
   publish_status: 'idle',
   folder_id: null,
+  description: null,
   tags: [],
   managed_by: null,
   created_at: '2026-07-29T10:00:00',

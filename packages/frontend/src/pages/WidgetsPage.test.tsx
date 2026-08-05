@@ -16,6 +16,7 @@ const flow = (overrides: Partial<StudioFlow>): StudioFlow => ({
   is_active: true,
   publish_status: 'idle',
   folder_id: null,
+  description: null,
   tags: [],
   managed_by: null,
   created_at: '2026-07-14T10:00:00',

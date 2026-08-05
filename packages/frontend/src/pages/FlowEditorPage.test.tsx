@@ -71,6 +71,7 @@ function flow(flowType: 'pipeline' | 'crew'): StudioFlow {
     is_active: false,
     publish_status: 'idle',
     folder_id: null,
+    description: null,
     tags: [],
     managed_by: null,
     created_at: '2026-07-18T00:00:00Z',

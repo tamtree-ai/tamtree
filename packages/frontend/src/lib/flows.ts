@@ -19,6 +19,9 @@ export interface StudioFlow {
   publish_status: 'idle' | 'pending_gate' | 'blocked';
   /** P9.3 organization: the flow's folder, or `null` when unfiled. */
   folder_id: string | null;
+  /** `EntityCard`'s description slot; `null` renders the "No description yet"
+   *  fallback (listing conformance). */
+  description: string | null;
   /** P9.3 organization: the tags attached to this flow. */
   tags: { id: string; name: string }[];
   /** DP-B/B4: `'code'` ⇒ compiled from a code project (repo is source of truth);
@@ -200,6 +203,40 @@ export const listFlows = (
   return api<{ items: StudioFlow[] }>(`/api/flows${query ? `?${query}` : ''}`);
 };
 
+/** One flow's window figures (server `FlowRollupEntry`) — runs, sparkline,
+ *  spend and failures over `window_days`, zero-filled per day. */
+export interface FlowRollupEntry {
+  flow_id: string;
+  runs: number;
+  runs_by_day: number[];
+  last_run_at: string | null;
+  spend_usd: number;
+  failed_runs: number;
+}
+
+/** Workspace-wide window totals (server `FlowRollupTotals`) for the stat strip. */
+export interface FlowRollupTotals {
+  flows_total: number;
+  added_this_month: number;
+  runs: number;
+  runs_prev: number;
+  avg_run_ms: number | null;
+  spend_usd: number;
+  spend_prev: number;
+}
+
+/** `GET /api/flows/rollup` (server `FlowRollup`) — one batched query set for
+ *  the whole `/flows` listing: stat strip, sparklines, "most run"/"highest
+ *  spend" sorts, and the "recently run"/"not run in N days" tabs. */
+export interface FlowRollup {
+  window_days: number;
+  totals: FlowRollupTotals;
+  items: FlowRollupEntry[];
+}
+
+export const getFlowsRollup = (days = 7) =>
+  api<FlowRollup>(`/api/flows/rollup?days=${days}`);
+
 export const getFlow = (id: string) => api<StudioFlow>(`/api/flows/${id}`);
 
 export const createFlow = (
@@ -214,7 +251,12 @@ export const createFlow = (
 
 export const updateFlow = (
   id: string,
-  body: { name?: string; definition?: FlowDefinition; override_managed?: boolean },
+  body: {
+    name?: string;
+    definition?: FlowDefinition;
+    description?: string;
+    override_managed?: boolean;
+  },
 ) => api<StudioFlow>(`/api/flows/${id}`, { method: 'PUT', body });
 
 /** P10.21 (G2): clone a flow's draft into a fresh, independent draft flow.

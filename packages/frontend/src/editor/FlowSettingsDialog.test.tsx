@@ -18,6 +18,7 @@ const flow = (id: string, name: string, flowType: flows.StudioFlow['flow_type'])
   is_active: false,
   publish_status: 'idle',
   folder_id: null,
+  description: null,
   tags: [],
   managed_by: null,
   created_at: '2026-07-01T00:00:00Z',

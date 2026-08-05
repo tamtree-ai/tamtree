@@ -7,17 +7,31 @@ from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.http_validation_error import HTTPValidationError
 from ...models.run_detail import RunDetail
+from ...models.run_flow_in import RunFlowIn
 from ...types import Response
 
 
 def _get_kwargs(
     flow_id: str,
+    *,
+    body: Union["RunFlowIn", None],
 ) -> dict[str, Any]:
+    headers: dict[str, Any] = {}
+
     _kwargs: dict[str, Any] = {
         "method": "post",
         "url": f"/v1/flows/{flow_id}/run",
     }
 
+    _kwargs["json"]: Union[None, dict[str, Any]]
+    if isinstance(body, RunFlowIn):
+        _kwargs["json"] = body.to_dict()
+    else:
+        _kwargs["json"] = body
+
+    headers["Content-Type"] = "application/json"
+
+    _kwargs["headers"] = headers
     return _kwargs
 
 
@@ -53,15 +67,18 @@ def sync_detailed(
     flow_id: str,
     *,
     client: Union[AuthenticatedClient, Client],
+    body: Union["RunFlowIn", None],
 ) -> Response[Union[HTTPValidationError, RunDetail]]:
     """Run Flow
 
-     Start a run. Waits up to the flow's `sync_timeout_ms` for a terminal
-    status (200), else returns the accepted run (202). An `Idempotency-Key`
-    replay returns the original run without starting a new one.
+     Start a run, optionally with a trigger payload. Waits up to the flow's
+    `sync_timeout_ms` for a terminal status (200), else returns the accepted run
+    (202). An `Idempotency-Key` replay returns the original run without starting
+    a new one.
 
     Args:
         flow_id (str):
+        body (Union['RunFlowIn', None]):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -73,6 +90,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         flow_id=flow_id,
+        body=body,
     )
 
     response = client.get_httpx_client().request(
@@ -86,15 +104,18 @@ def sync(
     flow_id: str,
     *,
     client: Union[AuthenticatedClient, Client],
+    body: Union["RunFlowIn", None],
 ) -> Optional[Union[HTTPValidationError, RunDetail]]:
     """Run Flow
 
-     Start a run. Waits up to the flow's `sync_timeout_ms` for a terminal
-    status (200), else returns the accepted run (202). An `Idempotency-Key`
-    replay returns the original run without starting a new one.
+     Start a run, optionally with a trigger payload. Waits up to the flow's
+    `sync_timeout_ms` for a terminal status (200), else returns the accepted run
+    (202). An `Idempotency-Key` replay returns the original run without starting
+    a new one.
 
     Args:
         flow_id (str):
+        body (Union['RunFlowIn', None]):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -107,6 +128,7 @@ def sync(
     return sync_detailed(
         flow_id=flow_id,
         client=client,
+        body=body,
     ).parsed
 
 
@@ -114,15 +136,18 @@ async def asyncio_detailed(
     flow_id: str,
     *,
     client: Union[AuthenticatedClient, Client],
+    body: Union["RunFlowIn", None],
 ) -> Response[Union[HTTPValidationError, RunDetail]]:
     """Run Flow
 
-     Start a run. Waits up to the flow's `sync_timeout_ms` for a terminal
-    status (200), else returns the accepted run (202). An `Idempotency-Key`
-    replay returns the original run without starting a new one.
+     Start a run, optionally with a trigger payload. Waits up to the flow's
+    `sync_timeout_ms` for a terminal status (200), else returns the accepted run
+    (202). An `Idempotency-Key` replay returns the original run without starting
+    a new one.
 
     Args:
         flow_id (str):
+        body (Union['RunFlowIn', None]):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -134,6 +159,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         flow_id=flow_id,
+        body=body,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -145,15 +171,18 @@ async def asyncio(
     flow_id: str,
     *,
     client: Union[AuthenticatedClient, Client],
+    body: Union["RunFlowIn", None],
 ) -> Optional[Union[HTTPValidationError, RunDetail]]:
     """Run Flow
 
-     Start a run. Waits up to the flow's `sync_timeout_ms` for a terminal
-    status (200), else returns the accepted run (202). An `Idempotency-Key`
-    replay returns the original run without starting a new one.
+     Start a run, optionally with a trigger payload. Waits up to the flow's
+    `sync_timeout_ms` for a terminal status (200), else returns the accepted run
+    (202). An `Idempotency-Key` replay returns the original run without starting
+    a new one.
 
     Args:
         flow_id (str):
+        body (Union['RunFlowIn', None]):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -167,5 +196,6 @@ async def asyncio(
         await asyncio_detailed(
             flow_id=flow_id,
             client=client,
+            body=body,
         )
     ).parsed

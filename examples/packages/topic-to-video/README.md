@@ -182,9 +182,20 @@ runs. Skipping this gives you `loop node 'per_scene' references flow …, which
 has no published version` — the error is accurate, and this is why it happens.
 Flow 1 has no body flow and needs no publish step.
 
-**3. Run it** from the editor's Run panel with `{"topic": "the water cycle"}`.
+**3. Run it** with `{"topic": "the water cycle"}` — from the editor's Run panel,
+or from a shell:
+
+```bash
+tamtree run topic-to-video --input '{"topic": "the water cycle"}'
+```
+
 Try flow 1 first, then flow 2, and compare the run timelines: one step versus
 five passes.
+
+The `--input` is not optional here. Without it the Manual Trigger emits one
+empty item, `{{ $json['topic'] }}` resolves to nothing, and the Extract step
+cheerfully invents scenes about nothing in particular — a run that succeeds and
+bills you for five images of the wrong thing.
 
 **Cost and latency.** This package is **not** hermetic — every run makes five
 real image-generation calls and costs real money. Five images plus the

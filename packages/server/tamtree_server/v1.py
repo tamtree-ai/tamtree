@@ -29,7 +29,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.routing import APIRoute
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
@@ -50,6 +50,7 @@ from tamtree_engine import (
     partial_run_nodes,
     run_options_key,
     step_output_key,
+    trigger_input_key,
     validate_flow,
 )
 from tamtree_sdk import RESOURCE_API_VERSION, FlowDefinition, Item, PluginRegistry
@@ -1021,14 +1022,40 @@ async def _wait_terminal(deps: V1Deps, run_id: str, timeout_ms: int) -> bool:
     return await _run_status(deps, run_id) in TERMINAL_STATUSES
 
 
+class RunFlowIn(BaseModel):
+    """Optional run body: `input` is the payload the flow's trigger node
+    receives, exactly as the webhook ingress and the MCP `run_flow` tool stage
+    theirs (§17.1 — one item on `main`, the object as its `json`).
+
+    Wrapped rather than posted bare so the body has somewhere to grow, and
+    `extra="forbid"` so a caller who posts their payload *unwrapped* is told to
+    wrap it. Ignoring the extra keys instead would start the run with an empty
+    trigger and report success, which is the failure this endpoint had before:
+    the body was read by nobody at all.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    input: dict[str, Any] | None = None
+
+
 @router.post("/flows/{flow_id}/run", dependencies=[scope("run:flow")])
 async def run_flow(
-    flow_id: str, request: Request, response: Response, deps: DepsDep, context: V1AuthDep
+    flow_id: str,
+    request: Request,
+    response: Response,
+    deps: DepsDep,
+    context: V1AuthDep,
+    body: RunFlowIn | None = None,
 ) -> RunDetail:
-    """Start a run. Waits up to the flow's `sync_timeout_ms` for a terminal
-    status (200), else returns the accepted run (202). An `Idempotency-Key`
-    replay returns the original run without starting a new one."""
+    """Start a run, optionally with a trigger payload. Waits up to the flow's
+    `sync_timeout_ms` for a terminal status (200), else returns the accepted run
+    (202). An `Idempotency-Key` replay returns the original run without starting
+    a new one."""
     idempotency_key = request.headers.get("Idempotency-Key")
+    payload = body.input if body is not None else None
+    if payload is not None and deps.object_store is None:
+        raise ApiError(500, "internal", "object store is unavailable")
     async with _tx(deps) as conn:
         flow = (
             await conn.execute(
@@ -1062,6 +1089,13 @@ async def run_flow(
                 return await _fetch_run_detail(deps, str(existing.id))
         await check_budget(conn, deps.workspace_id)  # P4.9: 402 before the INSERT
     run_id = str(uuid7())
+    # Staged before the INSERT so the row never points at an object that is not
+    # there yet; the engine reads this key when it runs the trigger node. An
+    # idempotent replay returned above, so this cannot double-write.
+    input_ref: str | None = None
+    if payload is not None and deps.object_store is not None:
+        input_ref = trigger_input_key(deps.workspace_id, run_id)
+        await deps.object_store.put_json(input_ref, {"main": [{"json": payload}]})
     try:
         async with _tx(deps) as conn:
             # P9.7: 429 in the INSERT's own transaction (advisory-lock exact).
@@ -1069,8 +1103,9 @@ async def run_flow(
             await conn.execute(
                 text(
                     "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
-                    " trigger_type, idempotency_key)"
-                    " VALUES (:id, :workspace_id, :flow_id, :version, 'queued', 'api', :key)"
+                    " trigger_type, idempotency_key, input_ref)"
+                    " VALUES (:id, :workspace_id, :flow_id, :version, 'queued', 'api', :key,"
+                    " :input_ref)"
                 ),
                 {
                     "id": run_id,
@@ -1078,6 +1113,7 @@ async def run_flow(
                     "flow_id": flow_id,
                     "version": flow.version,
                     "key": idempotency_key,
+                    "input_ref": input_ref,
                 },
             )
             # SEC-H1 run trigger, atomic with the run row (an idempotent

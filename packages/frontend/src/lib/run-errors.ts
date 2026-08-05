@@ -148,6 +148,17 @@ const CODE_COPY: Record<string, Partial<FailureCopy>> = {
     title: 'This run failed because an agent could not be resolved',
     lead: () => 'The agent it names is missing, archived, or not available to this workspace.',
   },
+  // The worker's sentence is accurate but speaks instance-admin ("not on the
+  // egress allowlist", "egress to '…' is blocked"), and the author's next move
+  // is not to edit the workflow — it is to check the address or ask for it to
+  // be allowed. Without this, the category lead ("fix it and run again") sends
+  // them looking for a mistake in a URL that may be perfectly correct.
+  'workflow.egress_blocked': {
+    title: 'This run failed because it could not reach an address',
+    lead: () =>
+      'The workflow tried to reach an address this instance does not allow. Check the' +
+      ' address, or ask an administrator to allow it.',
+  },
 };
 
 export interface ResolvedFailureCopy extends Omit<FailureCopy, 'lead'> {

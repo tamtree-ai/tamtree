@@ -194,6 +194,52 @@ def test_tamtree_run_error_wins_from_inside_a_chain() -> None:
         assert classify(raised).code == "resource.flow_unpublished"
 
 
+# -- our own egress refusals ------------------------------------------------
+#
+# These import the real classes rather than spoofing `__module__`: the
+# classifier matches them by name, so a rename must break loudly here instead
+# of silently dropping every egress refusal back to `platform.unexpected`.
+
+
+def test_egress_policy_refusal_is_the_tenants_not_ours() -> None:
+    from tamtree_sdk.http_client import EgressPolicyError
+
+    error = classify(EgressPolicyError("host 'fal.run' is not on the egress allowlist"))
+    assert error.code == "workflow.egress_blocked"
+    assert error.category is ErrorCategory.WORKFLOW
+    # WORKFLOW keeps the sentence, which is the whole point: it names the host.
+    assert error.message == "host 'fal.run' is not on the egress allowlist"
+    assert error.retryable is False
+
+
+def test_an_oversized_response_is_the_tenants_too() -> None:
+    from tamtree_sdk.http_client import ResponseTooLargeError
+
+    error = classify(ResponseTooLargeError("response exceeded max size of 26214400 bytes"))
+    assert error.code == "workflow.response_too_large"
+    assert error.category is ErrorCategory.WORKFLOW
+    assert "26214400" in error.message
+
+
+def test_an_unresolvable_host_stays_transient_under_the_wrapper() -> None:
+    # `_resolve_host` converts `gaierror` into an `EgressPolicyError`, but the
+    # cause survives and innermost-wins picks it — DNS that failed once is
+    # worth retrying, unlike a policy refusal that will refuse identically.
+    import socket
+
+    from tamtree_sdk.http_client import EgressPolicyError
+
+    try:
+        try:
+            raise socket.gaierror("Name or service not known")
+        except socket.gaierror as inner:
+            raise EgressPolicyError("could not resolve host 'vendor.example'") from inner
+    except EgressPolicyError as raised:
+        error = classify(raised)
+    assert error.code == "transient.network"
+    assert error.retryable is True
+
+
 # -- messages by audience ---------------------------------------------------
 
 

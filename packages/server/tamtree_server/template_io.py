@@ -513,6 +513,12 @@ async def export_flow_package(
         for node in definition.nodes:
             if node.type == "tamtree.subworkflow" and node.params.get("flow_id"):
                 queue.append(str(node.params["flow_id"]))
+            # A loop's body is a flow dependency exactly as a sub-workflow's is
+            # — the loop just runs it repeatedly. Without this the export left
+            # the body behind and the package installed a parent pointing at
+            # nothing.
+            if node.type == "tamtree.loop" and node.params.get("flow_id"):
+                queue.append(str(node.params["flow_id"]))
             if node.type == "tamtree.crew" and node.params.get("crew_flow_id"):
                 queue.append(str(node.params["crew_flow_id"]))
 
@@ -763,7 +769,9 @@ async def export_flow_package(
             # exist, which fails at run time rather than at install.
             if declares_kb_param(manifest) and node["params"].get("kb_id"):
                 node["params"]["kb_id"] = kb_slugs[str(node["params"]["kb_id"])]
-            if node["type"] == "tamtree.subworkflow" and node["params"].get("flow_id"):
+            if node["type"] in ("tamtree.subworkflow", "tamtree.loop") and node["params"].get(
+                "flow_id"
+            ):
                 node["params"]["flow_id"] = flow_slugs[str(node["params"]["flow_id"])]
             if node["type"] == "tamtree.crew" and node["params"].get("crew_flow_id"):
                 node["params"]["crew_flow_id"] = flow_slugs[str(node["params"]["crew_flow_id"])]
@@ -1281,7 +1289,12 @@ async def _install_template_package(
                     result.knowledge_bases,
                     "knowledge base",
                 )
-            if node["type"] == "tamtree.subworkflow" and node["params"].get("flow_id"):
+            # Both node types name their child flow in the same param, and both
+            # halves of the slug round-trip have to agree — a loop whose body
+            # arrived as a slug would fail at run time, not at install.
+            if node["type"] in ("tamtree.subworkflow", "tamtree.loop") and node["params"].get(
+                "flow_id"
+            ):
                 node["params"]["flow_id"] = _resolve_flow_ref(
                     flow.metadata.name, str(node["params"]["flow_id"]), result.flows
                 )

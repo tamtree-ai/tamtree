@@ -264,6 +264,11 @@ export const updateFlow = (
 export const duplicateFlow = (id: string) =>
   api<StudioFlow>(`/api/flows/${id}/duplicate`, { method: 'POST' });
 
+/** Listing conformance: the `FlowActionsMenu` danger item — confirm-gated,
+ *  menu-last. The FK cascade removes trigger rows server-side; Temporal
+ *  Schedules are deregistered before the row is deleted. */
+export const deleteFlow = (id: string) => api<void>(`/api/flows/${id}`, { method: 'DELETE' });
+
 /** P3.1 lifecycle: draft → publish (immutable version) → activate (triggers on). */
 export const publishFlow = (id: string) =>
   api<StudioFlow>(`/api/flows/${id}/publish`, { method: 'POST' });

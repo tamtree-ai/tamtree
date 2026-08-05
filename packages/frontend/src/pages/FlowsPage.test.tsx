@@ -208,7 +208,8 @@ describe('FlowsPage organize dialog', () => {
       </QueryClientProvider>,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Organize' }));
+    openMenu(await screen.findByRole('button', { name: 'Actions for Support triage' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Organize' }));
     fireEvent.change(await screen.findByLabelText('Folder'), {
       target: { value: 'folder-1' },
     });
@@ -373,7 +374,8 @@ describe('FlowsPage duplicate', () => {
       </QueryClientProvider>,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Duplicate' }));
+    openMenu(await screen.findByRole('button', { name: 'Actions for Support triage' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Duplicate' }));
 
     await waitFor(() => {
       const post = fetchMock.mock.calls.find(
@@ -463,12 +465,16 @@ describe('FlowsPage export', () => {
         </QueryClientProvider>,
       );
 
-      fireEvent.click(await screen.findByRole('button', { name: 'Export' }));
+      openMenu(await screen.findByRole('button', { name: 'Actions for Support triage' }));
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Export' }));
 
       await waitFor(() => expect(downloads).toEqual(['support-triage-template.zip']));
       expect(objectUrls.revokeObjectURL).toHaveBeenCalledWith('blob:mock');
-      // the row action settles back from its pending state
-      expect(await screen.findByRole('button', { name: 'Export' })).toBeEnabled();
+      // the row action settles back from its pending state — reopening the
+      // menu and exporting again must not be blocked by a stuck disabled item.
+      openMenu(await screen.findByRole('button', { name: 'Actions for Support triage' }));
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Export' }));
+      await waitFor(() => expect(downloads).toHaveLength(2));
     } finally {
       click.mockRestore();
       delete objectUrls.createObjectURL;
@@ -503,7 +509,8 @@ describe('FlowsPage export', () => {
       </QueryClientProvider>,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Export' }));
+    openMenu(await screen.findByRole('button', { name: 'Actions for Support triage' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Export' }));
 
     expect(
       await screen.findByText(
@@ -688,9 +695,10 @@ describe('FlowsPage page frame', () => {
     openMenu(screen.getByRole('button', { name: /^Sort/ }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Highest spend' }));
 
-    const rows = screen.getAllByRole('row').slice(1); // drop the header row
-    expect(rows[0]?.textContent).toContain('High spender');
-    expect(rows[1]?.textContent).toContain('Low spender');
+    // Cards is the default view: the card title is the stretched `<Link>`.
+    const titles = screen.getAllByRole('link', { name: /spender/ });
+    expect(titles[0]?.textContent).toBe('High spender');
+    expect(titles[1]?.textContent).toBe('Low spender');
   });
 
   it('the "Recently run" tab shows only flows the 7-day rollup says have run, with a live count', async () => {
@@ -753,5 +761,142 @@ describe('FlowsPage page frame', () => {
 
     expect(await screen.findByText('No workflows yet.')).toBeTruthy();
     expect(screen.getByRole('link', { name: /workflow templates/ })).toBeTruthy();
+  });
+});
+
+describe('FlowsPage results', () => {
+  it('shows "No description yet" for a flow with no description, and omits the sparkline with no runs', async () => {
+    stubListingApi({ flows: [flow({ id: 'f1', name: 'Support triage', description: null })] });
+    await mountFlowsPage();
+
+    await screen.findByText('Support triage');
+    expect(screen.getByText('No description yet')).toBeTruthy();
+    expect(screen.queryByRole('img', { name: /run.*over the last 7 days/ })).toBeNull();
+  });
+
+  it('renders the same flow set under the same filter in both Cards and Table view', async () => {
+    stubListingApi({
+      flows: [flow({ id: 'f1', name: 'Support triage' }), flow({ id: 'f2', name: 'Refund crew' })],
+    });
+    await mountFlowsPage();
+
+    await screen.findByText('Support triage');
+    expect(screen.getByText('Refund crew')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Table' }));
+
+    expect(await screen.findByRole('table')).toBeTruthy();
+    expect(screen.getByText('Support triage')).toBeTruthy();
+    expect(screen.getByText('Refund crew')).toBeTruthy();
+  });
+
+  it('table view exposes the actions menu by accessible name, and opening it does not navigate', async () => {
+    stubListingApi({ flows: [flow({ id: 'f1', name: 'Support triage' })] });
+    await mountFlowsPage();
+
+    await screen.findByText('Support triage');
+    fireEvent.click(screen.getByRole('radio', { name: 'Table' }));
+    await screen.findByRole('table');
+
+    openMenu(screen.getByRole('button', { name: 'Actions for Support triage' }));
+    expect(await screen.findByRole('menuitem', { name: 'Open' })).toBeTruthy();
+    // still on /flows — the menu trigger's row click never fired
+    expect(screen.getByText('Support triage')).toBeTruthy();
+  });
+
+  it('removes a workflow only after confirming', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const fetchMock = stubListingApi({ flows: [flow({ id: 'f1', name: 'Support triage' })] });
+    await mountFlowsPage();
+
+    openMenu(await screen.findByRole('button', { name: 'Actions for Support triage' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Remove' }));
+
+    expect(confirmSpy).toHaveBeenCalled();
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([url, init]) =>
+          String(url).endsWith('/api/flows/f1') && (init as RequestInit | undefined)?.method === 'DELETE',
+      );
+      expect(call).toBeTruthy();
+    });
+    confirmSpy.mockRestore();
+  });
+
+  it('does not delete when the confirm is dismissed', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const fetchMock = stubListingApi({ flows: [flow({ id: 'f1', name: 'Support triage' })] });
+    await mountFlowsPage();
+
+    openMenu(await screen.findByRole('button', { name: 'Actions for Support triage' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Remove' }));
+
+    expect(confirmSpy).toHaveBeenCalled();
+    const deleteCall = fetchMock.mock.calls.find(
+      ([, init]) => (init as RequestInit | undefined)?.method === 'DELETE',
+    );
+    expect(deleteCall).toBeUndefined();
+    confirmSpy.mockRestore();
+  });
+
+  it('persists the Cards/Table choice across a remount', async () => {
+    stubListingApi({ flows: [flow({ id: 'f1', name: 'Support triage' })] });
+    const { unmount } = await mountFlowsPage();
+    await screen.findByText('Support triage');
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Table' }));
+    await screen.findByRole('table');
+    unmount();
+
+    await mountFlowsPage();
+    expect(await screen.findByRole('table')).toBeTruthy();
+  });
+
+  it('falls back to Cards when localStorage holds garbage, without crashing', async () => {
+    localStorage.setItem('tamtree.flows.view', 'not-a-real-view');
+    stubListingApi({ flows: [flow({ id: 'f1', name: 'Support triage' })] });
+    await mountFlowsPage();
+
+    await screen.findByText('Support triage');
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.getByRole('radio', { name: 'Cards', checked: true })).toBeTruthy();
+  });
+
+  it('sorts a pinned flow above everything else, under every sort mode — pinning reorders, never filters', async () => {
+    stubListingApi({
+      flows: [flow({ id: 'f1', name: 'Alpha' }), flow({ id: 'f2', name: 'Zulu' })],
+    });
+    await mountFlowsPage();
+
+    await screen.findByText('Alpha');
+    fireEvent.click(screen.getByRole('radio', { name: 'Table' }));
+    await screen.findByRole('table');
+
+    openMenu(screen.getByRole('button', { name: 'Actions for Zulu' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Pin' }));
+
+    const namesInOrder = () => screen.getAllByRole('row').slice(1).map((row) => row.textContent ?? '');
+    expect(namesInOrder()[0]).toContain('Zulu');
+    expect(namesInOrder()[1]).toContain('Alpha');
+
+    // Still true under a different sort — pinning reorders within the sort,
+    // never instead of it.
+    openMenu(screen.getByRole('button', { name: /^Sort/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Recently updated' }));
+    expect(namesInOrder()[0]).toContain('Zulu');
+  });
+
+  it('hides a pinned flow once a filter excludes it — pinning changes order, never membership', async () => {
+    stubListingApi({ flows: [flow({ id: 'f1', name: 'Alpha' })] });
+    await mountFlowsPage();
+
+    await screen.findByText('Alpha');
+    fireEvent.click(screen.getByRole('radio', { name: 'Table' }));
+    await screen.findByRole('table');
+    openMenu(await screen.findByRole('button', { name: 'Actions for Alpha' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Pin' }));
+
+    fireEvent.change(screen.getByLabelText('Search workflows'), { target: { value: 'nothing here' } });
+    expect(screen.queryByText('Alpha')).toBeNull();
   });
 });

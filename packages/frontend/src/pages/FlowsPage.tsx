@@ -5,44 +5,58 @@
  * a folder/tag filter bar, folder + tag chips per row, and an Organize dialog
  * that files a flow and edits its tags (with inline tag/folder create).
  *
- * Listing conformance (PR2 of the `/flows` conformance plan): the page frame
- * — shell header, lede, stat strip, toolbar, tabs — converges onto the shared
- * listing-page shape (`AgentsPage.tsx` is the benchmark). The Results zone
- * (cards/table/`FlowActionsMenu`) is deliberately **not** touched here: it
- * stays the pre-existing hand-rolled table, now fed by the shared
- * `visibleFlows` array so the new toolbar/tabs actually filter it. A
- * `ViewToggle`/cards option is deferred to PR3 alongside `CardGrid` +
- * `EntityCard` — shipping a toggle to a view with no renderer would be a
- * half-finished control. D1: create stays the `NewWorkflowDialog` modal (the
- * pipeline/crew fork needs explanatory copy no inline field captures, and
- * ~20 e2e specs depend on it) — the header action always reads "New workflow"
- * with a `Plus` icon, no `Plus`/`X` toggle, since nothing inline opens.
+ * Listing conformance: the whole page converges onto the shared listing-page
+ * shape (`AgentsPage.tsx` is the benchmark) — shell header, lede, stat strip,
+ * toolbar, tabs, and now the Results zone: one `visibleFlows` array feeding
+ * both `CardGrid`/`EntityCard` and the table, `FlowActionsMenu` shared by
+ * both views, and client-side pinning via `usePinned('flows')`.
+ *
+ * D1: create stays the `NewWorkflowDialog` modal (the pipeline/crew fork
+ * needs explanatory copy no inline field captures, and ~20 e2e specs depend
+ * on it) — the header action always reads "New workflow" with a permanent
+ * `Plus` icon, no `Plus`/`X` toggle, since nothing inline opens.
+ *
+ * D3: `FlowActionsMenu`'s `Remove` is new destructive surface — the listing
+ * previously exposed no delete. Confirm-gated and menu-last, same shape as
+ * `AgentActionsMenu`'s.
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { GitBranch, Plus } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { GitBranch, LayoutGrid, MoreVertical, Pin, Plus, Table2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
+import { FlowInitialTile } from '../components/flows/FlowInitialTile';
+import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
+import { CardGrid } from '../components/ui/card-grid';
+import { CountChip } from '../components/ui/count-chip';
 import { EmptyState } from '../components/ui/empty-state';
+import { EntityCard } from '../components/ui/entity-card';
 import { FilterChip } from '../components/ui/filter-chip';
+import { Identifier } from '../components/ui/identifier';
 import { fieldClass, Input } from '../components/ui/input';
 import { ListToolbar } from '../components/ui/list-toolbar';
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../components/ui/menu';
 import { Modal } from '../components/ui/modal';
 import { Skeleton } from '../components/ui/skeleton';
+import { Sparkline } from '../components/ui/sparkline';
 import { StatStrip } from '../components/ui/stat-strip';
 import { StatTile } from '../components/ui/stat-tile';
 import { TabCount, Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
+import { ViewToggle } from '../components/ui/view-toggle';
 import { newNodeInstance } from '../editor/convert';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
 import { usePageHeader } from '../layouts/AppShell';
 import { api, ApiError } from '../lib/api';
+import { flowChips, flowStatus, flowTypeLabel } from '../lib/flow-card';
 import {
   createFlow,
+  deleteFlow,
   duplicateFlow,
   getFlowsRollup,
   listFlows,
+  type FlowRollupEntry,
   type FlowRollupTotals,
   type StudioFlow,
 } from '../lib/flows';
@@ -56,7 +70,9 @@ import {
   type Folder,
   type Tag,
 } from '../lib/organization';
+import { usePinned } from '../lib/pinned';
 import { downloadFlowExport } from '../lib/templates';
+import { cn } from '../lib/utils';
 import { NewWorkflowDialog } from './NewWorkflowDialog';
 
 const nf = new Intl.NumberFormat('en-US');
@@ -129,6 +145,35 @@ function FlowsStatStrip({
   );
 }
 
+/** One placeholder card, shape-matched to `EntityCard` so the loading→loaded
+ *  swap doesn't jump the layout. Mirrors `AgentCardSkeleton`. */
+function FlowCardSkeleton() {
+  return (
+    <div
+      aria-hidden
+      className="flex min-h-[128px] flex-col gap-3 rounded border border-hairline bg-surface p-4 shadow-card"
+    >
+      <div className="flex items-start gap-3">
+        <Skeleton className="h-10 w-10 shrink-0 rounded-[10px]" />
+        <div className="min-w-0 flex-1 space-y-1.5 pt-0.5">
+          <Skeleton className="h-3.5 w-2/3" />
+          <Skeleton className="h-3 w-full" />
+        </div>
+      </div>
+      <div className="flex gap-1.5">
+        <Skeleton className="h-5 w-16 rounded-full" />
+        <Skeleton className="h-5 w-14 rounded-full" />
+      </div>
+      <div className="mt-auto flex items-center justify-between gap-2">
+        <Skeleton className="h-3 w-20" />
+        <Skeleton className="h-3 w-10" />
+      </div>
+    </div>
+  );
+}
+
+const LOADING_CARD_COUNT = 6;
+
 type TabKey = 'all' | 'recent' | 'updated' | 'stale';
 
 const TABS: { key: TabKey; label: string }[] = [
@@ -153,6 +198,32 @@ const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: 'updated', label: 'Recently updated' },
   { value: 'used', label: 'Most run' },
   { value: 'spend', label: 'Highest spend' },
+];
+
+type ViewMode = 'cards' | 'table';
+
+const VIEW_KEY = 'tamtree.flows.view';
+
+function storedView(): ViewMode {
+  try {
+    const value = localStorage.getItem(VIEW_KEY);
+    return value === 'cards' || value === 'table' ? value : 'cards';
+  } catch {
+    return 'cards';
+  }
+}
+
+function persistView(view: ViewMode) {
+  try {
+    localStorage.setItem(VIEW_KEY, view);
+  } catch {
+    // storage unavailable: the choice still applies for this page view
+  }
+}
+
+const VIEW_OPTIONS: { value: ViewMode; label: string; icon: typeof LayoutGrid }[] = [
+  { value: 'cards', label: 'Cards', icon: LayoutGrid },
+  { value: 'table', label: 'Table', icon: Table2 },
 ];
 
 const TRIGGER_TYPE = 'tamtree.manual_trigger';
@@ -385,6 +456,287 @@ function OrganizeDialog({
   );
 }
 
+/** The one action-menu surface for both the card and table views (D3): Open,
+ *  Pin/Unpin, Duplicate, Export, Organize, then a confirm-gated destructive
+ *  Remove — new surface, since the listing exposed no delete before this.
+ *  `triggerClassName` differs by context, same as `AgentActionsMenu`. */
+function FlowActionsMenu({
+  flow,
+  pinned,
+  onOpen,
+  onTogglePin,
+  onDuplicate,
+  duplicating,
+  onExport,
+  exporting,
+  onOrganize,
+  onRemove,
+  removing,
+  triggerClassName,
+}: {
+  flow: StudioFlow;
+  pinned: boolean;
+  onOpen: () => void;
+  onTogglePin: () => void;
+  onDuplicate: () => void;
+  duplicating: boolean;
+  onExport: () => void;
+  exporting: boolean;
+  onOrganize: () => void;
+  onRemove: () => void;
+  removing: boolean;
+  triggerClassName?: string;
+}) {
+  return (
+    <Menu>
+      <MenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={`Actions for ${flow.name}`}
+          className={
+            triggerClassName ??
+            'rounded-[8px] bg-surface p-1.5 text-ink-3 shadow-card hover:bg-hover hover:text-ink'
+          }
+        >
+          <MoreVertical size={15} aria-hidden />
+        </button>
+      </MenuTrigger>
+      <MenuContent align="end">
+        <MenuItem onSelect={onOpen}>Open</MenuItem>
+        <MenuItem onSelect={onTogglePin}>{pinned ? 'Unpin' : 'Pin'}</MenuItem>
+        <MenuItem disabled={duplicating} onSelect={onDuplicate}>
+          {duplicating ? 'Duplicating…' : 'Duplicate'}
+        </MenuItem>
+        <MenuItem disabled={exporting} onSelect={onExport}>
+          {exporting ? 'Exporting…' : 'Export'}
+        </MenuItem>
+        <MenuItem onSelect={onOrganize}>Organize</MenuItem>
+        <MenuSeparator />
+        <MenuItem
+          danger
+          disabled={removing}
+          onSelect={() => {
+            if (window.confirm(`Delete “${flow.name}”? This can’t be undone.`)) onRemove();
+          }}
+        >
+          Remove
+        </MenuItem>
+      </MenuContent>
+    </Menu>
+  );
+}
+
+/** The card-only pin affordance — visible on hover/focus like
+ *  `FlowActionsMenu`, but stays visible once pinned. Mirrors `PinToggle` on
+ *  `AgentsPage`. */
+function FlowPinToggle({
+  flow,
+  pinned,
+  onToggle,
+}: {
+  flow: StudioFlow;
+  pinned: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={pinned}
+      aria-label={pinned ? `Unpin ${flow.name}` : `Pin ${flow.name}`}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onToggle();
+      }}
+      className={cn(
+        'rounded-[8px] bg-surface p-1.5 shadow-card transition-opacity hover:bg-hover',
+        pinned
+          ? 'text-brand opacity-100'
+          : 'text-ink-3 opacity-0 hover:text-ink group-hover:opacity-100 group-focus-within:opacity-100',
+      )}
+    >
+      <Pin size={15} aria-hidden fill={pinned ? 'currentColor' : 'none'} />
+    </button>
+  );
+}
+
+function FlowCard({
+  flow,
+  entry,
+  pinned,
+  onTogglePin,
+  onDuplicate,
+  duplicating,
+  onExport,
+  exporting,
+  onOrganize,
+  onRemove,
+  removing,
+}: {
+  flow: StudioFlow;
+  entry: FlowRollupEntry | undefined;
+  pinned: boolean;
+  onTogglePin: () => void;
+  onDuplicate: () => void;
+  duplicating: boolean;
+  onExport: () => void;
+  exporting: boolean;
+  onOrganize: () => void;
+  onRemove: () => void;
+  removing: boolean;
+}) {
+  const navigate = useNavigate();
+  const status = flowStatus(flow);
+  const runs = entry?.runs ?? 0;
+  const hasRuns = (entry?.runs_by_day ?? []).some((v) => v > 0);
+
+  return (
+    <EntityCard
+      to={`/flows/${flow.id}/edit`}
+      tone={status.tone === 'critical' ? 'critical' : 'neutral'}
+      leading={<FlowInitialTile flow={flow} />}
+      title={flow.name}
+      badge={<Identifier>v{flow.published_version}</Identifier>}
+      description={
+        flow.description ? flow.description : <span className="italic">No description yet</span>
+      }
+      chips={
+        <>
+          <Badge tone={status.tone}>{status.label}</Badge>
+          {flow.managed_by === 'code' && <Badge tone="neutral">Code-managed</Badge>}
+          {flowChips(flow, entry).map((chip) => (
+            <CountChip key={chip.label} count={chip.count} label={chip.label} tone={chip.tone} />
+          ))}
+        </>
+      }
+      footer={
+        <>
+          <span className="truncate">{flowTypeLabel(flow)}</span>
+          {hasRuns && (
+            <div className="mx-2 w-14 shrink-0">
+              <Sparkline
+                values={entry?.runs_by_day ?? []}
+                ariaLabel={`${runs} run${runs === 1 ? '' : 's'} over the last 7 days`}
+                formatValue={(v) => `${v} run${v === 1 ? '' : 's'}`}
+              />
+            </div>
+          )}
+          <span className="shrink-0 tabular-nums">
+            {runs} run{runs === 1 ? '' : 's'}
+          </span>
+        </>
+      }
+      pin={<FlowPinToggle flow={flow} pinned={pinned} onToggle={onTogglePin} />}
+      actions={
+        <FlowActionsMenu
+          flow={flow}
+          pinned={pinned}
+          onOpen={() => navigate(`/flows/${flow.id}/edit`)}
+          onTogglePin={onTogglePin}
+          onDuplicate={onDuplicate}
+          duplicating={duplicating}
+          onExport={onExport}
+          exporting={exporting}
+          onOrganize={onOrganize}
+          onRemove={onRemove}
+          removing={removing}
+        />
+      }
+    />
+  );
+}
+
+function FlowsTable({
+  flows,
+  pinned,
+  onTogglePin,
+  onDuplicate,
+  duplicatingId,
+  onExport,
+  exportingId,
+  onOrganize,
+  onRemove,
+  removingId,
+}: {
+  flows: StudioFlow[];
+  pinned: Set<string>;
+  onTogglePin: (id: string) => void;
+  onDuplicate: (flow: StudioFlow) => void;
+  duplicatingId: string | undefined;
+  onExport: (flow: StudioFlow) => void;
+  exportingId: string | undefined;
+  onOrganize: (flow: StudioFlow) => void;
+  onRemove: (id: string) => void;
+  removingId: string | undefined;
+}) {
+  const navigate = useNavigate();
+  return (
+    <div className="mt-4 overflow-hidden rounded border border-hairline bg-surface shadow-card">
+      <table className="w-full text-left text-[13.5px]">
+        <thead>
+          <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
+            <th className="px-4.5 py-2.5 font-semibold">Name</th>
+            <th className="px-4.5 py-2.5 font-semibold">Description</th>
+            <th className="px-4.5 py-2.5 font-semibold">Type</th>
+            <th className="px-4.5 py-2.5 font-semibold">Status</th>
+            <th className="px-4.5 py-2.5 font-semibold">Updated</th>
+            <th className="px-4.5 py-2.5" />
+          </tr>
+        </thead>
+        <tbody>
+          {flows.map((flow) => {
+            const status = flowStatus(flow);
+            return (
+              <tr
+                key={flow.id}
+                className="cursor-pointer border-b border-hairline last:border-b-0 hover:bg-surface-2"
+                onClick={() => navigate(`/flows/${flow.id}/edit`)}
+              >
+                <td className="px-4.5 py-3 font-medium text-ink">
+                  <div className="flex items-center gap-2.5">
+                    <FlowInitialTile flow={flow} size="sm" />
+                    <span className="truncate">{flow.name}</span>
+                    {pinned.has(flow.id) && (
+                      <>
+                        <Pin size={13} aria-hidden fill="currentColor" className="shrink-0 text-brand" />
+                        <span className="sr-only">Pinned</span>
+                      </>
+                    )}
+                  </div>
+                </td>
+                <td className="max-w-xs truncate px-4.5 py-3 text-ink-3">
+                  {flow.description || <span className="italic">No description yet</span>}
+                </td>
+                <td className="px-4.5 py-3 text-ink-2">{flowTypeLabel(flow)}</td>
+                <td className="px-4.5 py-3">
+                  <Badge tone={status.tone}>{status.label}</Badge>
+                </td>
+                <td className="px-4.5 py-3 text-ink-2">{relativeTime(flow.updated_at)}</td>
+                <td className="px-4.5 py-3 text-right" onClick={(event) => event.stopPropagation()}>
+                  <FlowActionsMenu
+                    flow={flow}
+                    pinned={pinned.has(flow.id)}
+                    onOpen={() => navigate(`/flows/${flow.id}/edit`)}
+                    onTogglePin={() => onTogglePin(flow.id)}
+                    onDuplicate={() => onDuplicate(flow)}
+                    duplicating={duplicatingId === flow.id}
+                    onExport={() => onExport(flow)}
+                    exporting={exportingId === flow.id}
+                    onOrganize={() => onOrganize(flow)}
+                    onRemove={() => onRemove(flow.id)}
+                    removing={removingId === flow.id}
+                    triggerClassName="rounded-[8px] p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+                  />
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function FlowsPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -414,9 +766,10 @@ export function FlowsPage() {
   const [tagFilter, setTagFilter] = useState('');
   const [tab, setTab] = useState<TabKey>('all');
   const [sort, setSort] = useState<SortKey>('name');
+  const [view, setView] = useState<ViewMode>(storedView);
+  const { pinned, toggle: togglePin, prune: prunePinned } = usePinned('flows');
 
-  const folderName = (id: string | null): string | null =>
-    id ? (folders.data?.items.find((folder) => folder.id === id)?.name ?? null) : null;
+  const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['flows'] });
 
   const create = useMutation({
     mutationFn: (workflowKind: WorkflowKind) => {
@@ -428,7 +781,7 @@ export function FlowsPage() {
     },
     onSuccess: (flow) => {
       setDialogOpen(false);
-      void queryClient.invalidateQueries({ queryKey: ['flows'] });
+      invalidate();
       void navigate(`/flows/${flow.id}/edit`);
     },
   });
@@ -443,9 +796,14 @@ export function FlowsPage() {
   const duplicate = useMutation({
     mutationFn: (flow: StudioFlow) => duplicateFlow(flow.id),
     onSuccess: (copy) => {
-      void queryClient.invalidateQueries({ queryKey: ['flows'] });
+      invalidate();
       void navigate(`/flows/${copy.id}/edit`);
     },
+  });
+
+  const remove = useMutation({
+    mutationFn: (id: string) => deleteFlow(id),
+    onSuccess: invalidate,
   });
 
   const openDialog = () => {
@@ -470,6 +828,12 @@ export function FlowsPage() {
   usePageHeader({ title: 'Workflows', icon: GitBranch, action: headerAction });
 
   const allFlows = useMemo(() => flows.data?.items ?? [], [flows.data]);
+
+  // A pin surviving the flow it points to is harmless (it just never
+  // matches), but worth sweeping once the real roster is known.
+  useEffect(() => {
+    if (flows.data) prunePinned(allFlows.map((flow) => flow.id));
+  }, [flows.data, allFlows, prunePinned]);
 
   const rollup7ById = useMemo(
     () => new Map((rollup7.data?.items ?? []).map((entry) => [entry.flow_id, entry])),
@@ -541,8 +905,13 @@ export function FlowsPage() {
         (tagFilter === '' || flow.tags.some((tag) => tag.id === tagFilter)) &&
         matchesTab(flow, tab),
     );
-    return [...filtered].sort(compareFlows);
-  }, [allFlows, needle, folderFilter, tagFilter, tab, sort, matchesTab, rollup7ById]);
+    // Pinned flows sort above everything else within the current sort, never
+    // instead of it — partition, sort each half, concatenate. Filters still
+    // apply first, so a filtered-out pinned flow stays hidden.
+    const pinnedFlows = filtered.filter((flow) => pinned.has(flow.id)).sort(compareFlows);
+    const unpinnedFlows = filtered.filter((flow) => !pinned.has(flow.id)).sort(compareFlows);
+    return [...pinnedFlows, ...unpinnedFlows];
+  }, [allFlows, needle, folderFilter, tagFilter, tab, sort, matchesTab, rollup7ById, pinned]);
 
   const totals = rollup7.data?.totals;
 
@@ -554,16 +923,21 @@ export function FlowsPage() {
 
       {exportError && <p className="mt-4 text-sm text-critical-ink">{exportError}</p>}
 
-      {flows.isLoading && <FlowsStatStrip totals={undefined} rollupFailed={false} />}
+      {flows.isLoading && (
+        <>
+          <FlowsStatStrip totals={undefined} rollupFailed={false} />
+          <CardGrid className="mt-6">
+            {Array.from({ length: LOADING_CARD_COUNT }).map((_, index) => (
+              <FlowCardSkeleton key={index} />
+            ))}
+          </CardGrid>
+        </>
+      )}
       {flows.isError && (
         <p className="mt-6 text-sm text-critical-ink">
           Couldn’t load your workflows — refresh to try again.
         </p>
       )}
-      {/* A bare "Loading…" line for the results themselves: the Results zone
-       *  stays the pre-existing table until PR3 introduces CardGrid/EntityCard
-       *  skeletons shaped to match it. */}
-      {flows.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
 
       {flows.data && allFlows.length === 0 && (
         <EmptyState
@@ -600,12 +974,23 @@ export function FlowsPage() {
               label: 'Search workflows',
             }}
             trailing={
-              <FilterChip
-                label={`Sort: ${SORT_OPTIONS.find((o) => o.value === sort)?.label}`}
-                options={SORT_OPTIONS}
-                selected={sort}
-                onSelect={(value) => setSort(value as SortKey)}
-              />
+              <>
+                <ViewToggle
+                  value={view}
+                  onChange={(value) => {
+                    setView(value);
+                    persistView(value);
+                  }}
+                  options={VIEW_OPTIONS}
+                  aria-label="Workflows view"
+                />
+                <FilterChip
+                  label={`Sort: ${SORT_OPTIONS.find((o) => o.value === sort)?.label}`}
+                  options={SORT_OPTIONS}
+                  selected={sort}
+                  onSelect={(value) => setSort(value as SortKey)}
+                />
+              </>
             }
           >
             <FilterChip
@@ -652,113 +1037,38 @@ export function FlowsPage() {
                 </Button>
               }
             />
-          ) : (
-        <div className="mt-4 overflow-hidden rounded border border-hairline bg-surface shadow-card">
-          <table className="w-full text-left text-[13.5px]">
-            <thead>
-              <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
-                <th className="px-4.5 py-2.5 font-semibold">Name</th>
-                <th className="px-4.5 py-2.5 font-semibold">Type</th>
-                <th className="px-4.5 py-2.5 font-semibold">Status</th>
-                <th className="px-4.5 py-2.5 font-semibold">Folder &amp; tags</th>
-                <th className="px-4.5 py-2.5 font-semibold">Last change</th>
-                <th className="px-4.5 py-2.5" />
-              </tr>
-            </thead>
-            <tbody>
+          ) : view === 'cards' ? (
+            <CardGrid className="mt-4">
               {visibleFlows.map((flow) => (
-                <tr
+                <FlowCard
                   key={flow.id}
-                  className="cursor-pointer border-b border-hairline last:border-b-0 hover:bg-surface-2"
-                  onClick={() => void navigate(`/flows/${flow.id}/edit`)}
-                >
-                  <td className="px-4.5 py-3 font-medium text-ink">{flow.name}</td>
-                  <td className="px-4.5 py-3">
-                    <span
-                      className={
-                        flow.flow_type === 'crew'
-                          ? 'rounded-full bg-brand-soft px-2 py-0.5 text-[12px] font-semibold text-brand-ink'
-                          : 'rounded-full bg-running-soft px-2 py-0.5 text-[12px] font-semibold text-running-ink'
-                      }
-                    >
-                      {flow.flow_type === 'crew' ? 'AI crew' : 'Step-by-step'}
-                    </span>
-                  </td>
-                  <td className="px-4.5 py-3">
-                    {flow.published_version > 0 ? (
-                      <span className="rounded-full bg-good-soft px-2 py-0.5 text-[12px] font-semibold text-good-ink">
-                        Published v{flow.published_version}
-                      </span>
-                    ) : (
-                      <span className="rounded-full bg-neutral-soft px-2 py-0.5 text-[12px] font-semibold text-ink-2">
-                        Draft
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-4.5 py-3">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {folderName(flow.folder_id) && (
-                        <span className="text-[12.5px] text-ink-2">
-                          {folderName(flow.folder_id)}
-                        </span>
-                      )}
-                      {flow.tags.map((tag) => (
-                        <span
-                          key={tag.id}
-                          className="rounded-full bg-surface-2 px-2 py-0.5 text-[12px] font-medium text-ink-2"
-                        >
-                          {tag.name}
-                        </span>
-                      ))}
-                      {!flow.folder_id && flow.tags.length === 0 && (
-                        <span className="text-[12.5px] text-ink-3">—</span>
-                      )}
-                    </div>
-                  </td>
-                  <td className="px-4.5 py-3 text-ink-3">{relativeTime(flow.updated_at)}</td>
-                  <td className="px-4.5 py-3 text-right">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={exportFlow.isPending && exportFlow.variables?.id === flow.id}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        exportFlow.mutate(flow);
-                      }}
-                    >
-                      {exportFlow.isPending && exportFlow.variables?.id === flow.id
-                        ? 'Exporting…'
-                        : 'Export'}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={duplicate.isPending && duplicate.variables?.id === flow.id}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        duplicate.mutate(flow);
-                      }}
-                    >
-                      {duplicate.isPending && duplicate.variables?.id === flow.id
-                        ? 'Duplicating…'
-                        : 'Duplicate'}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setOrganizing(flow);
-                      }}
-                    >
-                      Organize
-                    </Button>
-                  </td>
-                </tr>
+                  flow={flow}
+                  entry={rollup7ById.get(flow.id)}
+                  pinned={pinned.has(flow.id)}
+                  onTogglePin={() => togglePin(flow.id)}
+                  onDuplicate={() => duplicate.mutate(flow)}
+                  duplicating={duplicate.isPending && duplicate.variables?.id === flow.id}
+                  onExport={() => exportFlow.mutate(flow)}
+                  exporting={exportFlow.isPending && exportFlow.variables?.id === flow.id}
+                  onOrganize={() => setOrganizing(flow)}
+                  onRemove={() => remove.mutate(flow.id)}
+                  removing={remove.isPending && remove.variables === flow.id}
+                />
               ))}
-            </tbody>
-          </table>
-        </div>
+            </CardGrid>
+          ) : (
+            <FlowsTable
+              flows={visibleFlows}
+              pinned={pinned}
+              onTogglePin={togglePin}
+              onDuplicate={(flow) => duplicate.mutate(flow)}
+              duplicatingId={duplicate.isPending ? duplicate.variables?.id : undefined}
+              onExport={(flow) => exportFlow.mutate(flow)}
+              exportingId={exportFlow.isPending ? exportFlow.variables?.id : undefined}
+              onOrganize={setOrganizing}
+              onRemove={(id) => remove.mutate(id)}
+              removingId={remove.isPending ? remove.variables : undefined}
+            />
           )}
         </>
       )}

@@ -62,11 +62,13 @@ test('P9.4 templates surface end-to-end', async ({ page }) => {
   await expect(page.getByText('Support crew').first()).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/4-canvas.png` });
 
-  // -- FlowsPage export: per-row button downloads the zip ---------------------
+  // -- FlowsPage export: per-row action downloads the zip ---------------------
   await page.goto('/flows');
+  await page.getByRole('radio', { name: 'Table' }).click();
   const flowRow = page.getByRole('row', { name: /Support crew/ }).first();
   const downloadEvent = page.waitForEvent('download');
-  await flowRow.getByRole('button', { name: 'Export' }).click();
+  await flowRow.getByRole('button', { name: /^Actions for/ }).click();
+  await page.getByRole('menuitem', { name: 'Export' }).click();
   const download = await downloadEvent;
   expect(download.suggestedFilename()).toMatch(/-template\.zip$/);
   const zipPath = `${SHOTS}/${download.suggestedFilename()}`;

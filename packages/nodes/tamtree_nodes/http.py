@@ -10,17 +10,68 @@ bytes via `ctx.put_binary` and emits a `BinaryRef` (both already
 workspace-scoped post-T1), so a downstream `Save Asset` can persist a
 generated file without the bytes ever entering Temporal history (§6.2). The
 response size cap is the one `SafeHttpClient` already enforces while streaming
-(SEC-C1/C2) — no second client, no second cap."""
+(SEC-C1/C2) — no second client, no second cap.
+
+R1: `auth` binds a stored API-key credential (§7) instead of asking the author
+to paste a key into `headers`. It exists *alongside* the headers param rather
+than through it because expressions deliberately have no credential namespace —
+params are persisted per run step, so a secret reachable from `{{ }}` would land
+in run history."""
 
 from typing import Any, ClassVar
 
 from tamtree_sdk import ExecutionContext, Item, NodeManifest
+from tamtree_sdk.http_client import credential_auth_headers
 
 from tamtree_nodes.utility import _manifest
 
 __all__ = ["HttpRequestNode"]
 
 _METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD")
+
+
+_AUTH_MODES = ("none", "credential")
+
+
+async def _credential_headers(ctx: ExecutionContext) -> dict[str, str]:
+    """The auth header the step's bound API-key credential contributes.
+
+    A missing binding or an empty key is an error for the reason `declarative.py`
+    gives for its own refusal: an empty Authorization header produces an
+    unauthenticated request the author believes is authenticated, and the 401
+    that follows points at the wrong thing."""
+    try:
+        data = await ctx.credential("api_key")
+    except KeyError as exc:
+        raise ValueError(
+            "'Authentication' is set to 'Use a saved API key', but no API key is "
+            "attached to this step — attach one, or set Authentication back to 'None'"
+        ) from exc
+    headers = credential_auth_headers("api_key", data)
+    if not any(value.strip() for value in headers.values()):
+        raise ValueError(
+            "the attached API key is empty — refusing to send an unauthenticated "
+            "request this step declares as authenticated"
+        )
+    return headers
+
+
+def _merge_auth(headers: dict[str, str], auth: dict[str, str]) -> None:
+    """Add the credential's header, refusing a collision rather than picking a winner.
+
+    Either winner is silent: the author reads their own `Authorization` in the
+    editor while a different value goes out, or the key they attached never
+    ships. Naming both sources once beats debugging that. Case-insensitive, like
+    the `Content-Type` check on the send-binary path below."""
+    for name, value in auth.items():
+        collision = next((key for key in headers if key.lower() == name.lower()), None)
+        if collision is not None:
+            raise ValueError(
+                f"header {collision!r} is set under 'Headers' and is also the header the "
+                "attached API key uses — remove it from 'Headers', or set "
+                "'Authentication' back to 'None'"
+            )
+        headers[name] = value
 
 
 def _response_mime(response: Any) -> str:
@@ -36,6 +87,9 @@ class HttpRequestNode:
         display_name="HTTP Request",
         description="Calls a URL once per input item and outputs the response.",
         category="Flow",
+        # Optional: a flow that calls a public URL needs no credential, and the
+        # editor renders the slot from this declaration alone (ParamPanel).
+        credentials=[{"type": "api_key", "required": False}],
         params=[
             {
                 "name": "method",
@@ -47,6 +101,21 @@ class HttpRequestNode:
             {"name": "url", "label": "URL", "type": "string", "required": True},
             {"name": "query", "label": "Query parameters", "type": "json", "default": {}},
             {"name": "headers", "label": "Headers", "type": "json", "default": {}},
+            {
+                "name": "auth",
+                "label": "Authentication",
+                "type": "options",
+                "default": "none",
+                "options": [
+                    {"value": "none", "label": "None"},
+                    {"value": "credential", "label": "Use a saved API key"},
+                ],
+                "description": (
+                    "Pick 'Use a saved API key' to attach a key from your saved "
+                    "credentials instead of typing it into Headers. The key is never "
+                    "stored in the flow and never appears in run history."
+                ),
+            },
             {"name": "body", "label": "JSON body", "type": "json", "default": None},
             {
                 "name": "binary_property",
@@ -82,6 +151,9 @@ class HttpRequestNode:
         items = ctx.input_items() or [Item()]
         client = ctx.http()
         outputs: list[Item] = []
+        # Fetched at most once per step, not per item: the credential is bound to
+        # the step, and each read writes a SEC-H1 decrypt-audit row.
+        auth_headers: dict[str, str] | None = None
         for item in items:
             url = ctx.param("url", item=item)
             if not isinstance(url, str) or not url:
@@ -91,6 +163,14 @@ class HttpRequestNode:
                 raise ValueError(f"unsupported HTTP method {method!r}")
             headers = dict(ctx.param("headers", item=item) or {})
             query = ctx.param("query", item=item) or {}
+
+            auth_mode = str(ctx.param("auth", item=item) or "none").lower()
+            if auth_mode not in _AUTH_MODES:
+                raise ValueError(f"unsupported authentication mode {auth_mode!r}")
+            if auth_mode == "credential":
+                if auth_headers is None:
+                    auth_headers = await _credential_headers(ctx)
+                _merge_auth(headers, auth_headers)
 
             # Egress: an input attachment becomes the raw request body (§Gap D
             # upload path). Its MIME rides Content-Type unless the caller set one.

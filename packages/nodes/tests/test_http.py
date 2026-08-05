@@ -135,3 +135,114 @@ async def test_missing_input_attachment_is_a_clear_error() -> None:
     )
     with pytest.raises(ValueError, match="no binary attachment 'file'"):
         await kit.run()
+
+
+# -- R1: credential-backed auth ------------------------------------------------
+
+
+async def test_credential_auth_injects_the_header_without_touching_the_flow() -> None:
+    kit = (
+        NodeTestKit(HttpRequestNode())
+        .params(method="POST", url="https://api.test/generate", auth="credential")
+        .credentials({"api_key": {"api_key": "sk-secret"}})
+        .responses([httpx.Response(200, json={"ok": True})])
+    )
+    await kit.run()
+    assert kit.requests[0].headers["authorization"] == "sk-secret"
+
+
+async def test_credential_auth_honours_the_credential_header_name() -> None:
+    kit = (
+        NodeTestKit(HttpRequestNode())
+        .params(url="https://api.test/things", auth="credential")
+        .credentials({"api_key": {"api_key": "k1", "header_name": "x-api-key"}})
+        .responses([httpx.Response(200, json={})])
+    )
+    await kit.run()
+    assert kit.requests[0].headers["x-api-key"] == "k1"
+    assert "authorization" not in kit.requests[0].headers
+
+
+async def test_auth_none_is_unchanged_and_reads_no_credential() -> None:
+    kit = (
+        NodeTestKit(HttpRequestNode())
+        .params(url="https://api.test/things", headers={"x-api-key": "typed"}, auth="none")
+        .responses([httpx.Response(200, json={})])
+    )
+    await kit.run()  # no credential seeded: reading one would raise
+    assert kit.requests[0].headers["x-api-key"] == "typed"
+
+
+async def test_credential_auth_without_a_binding_is_a_clear_error() -> None:
+    kit = (
+        NodeTestKit(HttpRequestNode())
+        .params(url="https://api.test/things", auth="credential")
+        .responses([])
+    )
+    with pytest.raises(ValueError, match="no API key is attached"):
+        await kit.run()
+
+
+async def test_an_empty_credential_refuses_rather_than_sending_it_unauthenticated() -> None:
+    kit = (
+        NodeTestKit(HttpRequestNode())
+        .params(url="https://api.test/things", auth="credential")
+        .credentials({"api_key": {"api_key": "   "}})
+        .responses([])
+    )
+    with pytest.raises(ValueError, match="API key is empty"):
+        await kit.run()
+
+
+async def test_a_header_colliding_with_the_credential_refuses_case_insensitively() -> None:
+    kit = (
+        NodeTestKit(HttpRequestNode())
+        .params(
+            url="https://api.test/things",
+            headers={"AUTHORIZATION": "Bearer typed-by-hand"},
+            auth="credential",
+        )
+        .credentials({"api_key": {"api_key": "sk-secret"}})
+        .responses([])
+    )
+    with pytest.raises(ValueError, match="'AUTHORIZATION' is set under 'Headers'"):
+        await kit.run()
+
+
+async def test_a_non_colliding_header_survives_alongside_the_credential() -> None:
+    kit = (
+        NodeTestKit(HttpRequestNode())
+        .params(
+            url="https://api.test/things",
+            headers={"Accept": "application/json"},
+            auth="credential",
+        )
+        .credentials({"api_key": {"api_key": "k1", "header_name": "x-api-key"}})
+        .responses([httpx.Response(200, json={})])
+    )
+    await kit.run()
+    assert kit.requests[0].headers["accept"] == "application/json"
+    assert kit.requests[0].headers["x-api-key"] == "k1"
+
+
+async def test_the_credential_is_read_once_for_all_items() -> None:
+    kit = (
+        NodeTestKit(HttpRequestNode())
+        .inputs("main", [Item.model_validate({"json": {"id": n}}) for n in (1, 2, 3)])
+        .params(url="https://api.test/things", auth="credential")
+        .credentials({"api_key": {"api_key": "k1"}})
+        .responses([httpx.Response(200, json={}) for _ in range(3)])
+    )
+    ctx = kit.context()
+    reads = 0
+    original = ctx.credential
+
+    async def counting(type_: str) -> dict[str, str]:
+        nonlocal reads
+        reads += 1
+        return await original(type_)
+
+    ctx.credential = counting  # type: ignore[method-assign]
+    await HttpRequestNode().execute(ctx)
+    assert reads == 1
+    assert [request.headers["authorization"] for request in kit.requests] == ["k1"] * 3

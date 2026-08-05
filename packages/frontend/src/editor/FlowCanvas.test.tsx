@@ -1161,3 +1161,77 @@ describe('FlowCanvas focusNodeId', () => {
     expect(within(panel).queryByText('Set fields')).toBeNull();
   });
 });
+
+/* PR 1 — canvas furniture and pan/zoom conventions. These pin the *decisions*
+   (the pointer is the resting tool; the hand belongs to panning), not React
+   Flow's implementation of them, because the decisions are the part a future
+   refactor would quietly reverse. */
+describe('canvas furniture and pan conventions', () => {
+  function renderCanvas() {
+    stubResizeObserver();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <FlowCanvas
+            flowId="flow-1"
+            definition={triggerOnlyDefinition()}
+            manifests={CANVAS_MANIFESTS}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('replaces the stock controls with the zoom readout, Fit and Focus', async () => {
+    renderCanvas();
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    expect(screen.getByTitle('Reset zoom to 100%')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Fit' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Focus' })).toBeInTheDocument();
+    // React Flow's own control bar is gone, not merely restyled.
+    expect(document.querySelector('.react-flow__controls')).toBeNull();
+  });
+
+  it('shows the minimap on every graph, however small', async () => {
+    // No auto-hide threshold: furniture that appears and disappears on a node
+    // count reads as instability, and the rule is never discovered anyway.
+    renderCanvas();
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    expect(screen.getByLabelText('Workflow minimap')).toBeInTheDocument();
+  });
+
+  it('arms panning while space is held and disarms on release', async () => {
+    const { container } = renderCanvas();
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    const wrapper = container.querySelector('[data-pan-armed]');
+    expect(wrapper).toBeNull(); // pointer is the resting tool
+
+    fireEvent.keyDown(document, { code: 'Space' });
+    expect(container.querySelector('[data-pan-armed]')).not.toBeNull();
+
+    fireEvent.keyUp(document, { code: 'Space' });
+    expect(container.querySelector('[data-pan-armed]')).toBeNull();
+  });
+
+  it('does not arm panning on a space typed into a field', async () => {
+    const { container } = renderCanvas();
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    const field = document.createElement('input');
+    document.body.appendChild(field);
+    fireEvent.keyDown(field, { code: 'Space' });
+    expect(container.querySelector('[data-pan-armed]')).toBeNull();
+    field.remove();
+  });
+
+  it('disarms when the window loses focus mid-hold', async () => {
+    const { container } = renderCanvas();
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    fireEvent.keyDown(document, { code: 'Space' });
+    expect(container.querySelector('[data-pan-armed]')).not.toBeNull();
+    // Otherwise a ⌘-Tab away while panning leaves the hand cursor stuck on,
+    // because the keyup lands in another window.
+    fireEvent.blur(window);
+    expect(container.querySelector('[data-pan-armed]')).toBeNull();
+  });
+});

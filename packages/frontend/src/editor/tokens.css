@@ -1,0 +1,91 @@
+/* Canvas v4 tokens — motion and edge weights.
+   ------------------------------------------------------------------------
+   Imported by `src/index.css` (which owns every other token). Two families
+   live here because both are new vocabulary the rest of the app doesn't have
+   yet, and both are consumed almost entirely by the editor:
+
+   - **Motion**: four durations and three easings, from the canvas v4 mock's
+     `:root`. The app already had `--dur-fast`/`--dur-base`/`--ease` (A5); those
+     stay for their existing consumers, and these supersede them for new work —
+     they name the *job* (micro/short/moderate/slow), which is what makes a
+     canvas full of independently-animating parts feel like one system.
+   - **Edges**: React Flow connections used `--hairline-2`, which is a *border*
+     colour. Once tiles gained borders of their own (PR 2), an edge drawn in the
+     same value stopped reading as a connection at all. Edges get their own
+     tokens and their own weight scale.
+
+   Every value is defined for both themes. The mock was light-only by an
+   explicit scope cut; the product is not.
+
+   Colour note: `--edge`/`--edge-done` are meaningful graphics, not decoration,
+   so they clear WCAG 1.4.11's 3:1 against the canvas backdrop (`--page`) in
+   both themes — verified with the relative-luminance formula, the same way
+   `--ink-3` and `--good`/`--warning` were (see index.css). Light `--edge`
+   lands at 3.09:1; dark `--edge` at 3.21:1. Do not lighten either without
+   redoing that arithmetic. */
+
+:root {
+  /* Motion — duration names the job, not the number, so a canvas full of
+     independently-animating parts moves as one system.
+       micro    hover, focus, edge state change
+       short    popup, tooltip, inspector swap
+       moderate splice, modal, tile enter
+       slow     run pulse, edge dash-flow (looping) */
+  --motion-duration-micro: 100ms;
+  --motion-duration-short: 200ms;
+  --motion-duration-moderate: 350ms;
+  --motion-duration-slow: 600ms;
+  --motion-easing-standard: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --motion-easing-enter: cubic-bezier(0, 0, 0.2, 1);
+  --motion-easing-exit: cubic-bezier(0.4, 0, 1, 1);
+
+  /* Edges — resting, traversed-by-a-run, and the hot/insert state. The three
+     weights are the mock's; 2.25px for traversed is deliberate (it reads as
+     "heavier" beside 2px without the jump to 3px, which is reserved for hot). */
+  --edge: #948a7e;
+  --edge-done: #6b6157;
+  --edge-w: 2px;
+  --edge-w-done: 2.25px;
+  --edge-w-hot: 3px;
+
+  /* The canvas dot grid. Not `--grid`: that token is shared with the chart
+     gridlines on /trust and the insights bars, where near-invisible is the
+     correct answer. A canvas needs its ground to actually read as ground —
+     it's what tells you the surface is infinite and gives panning something to
+     move against — so it gets its own value, a step darker. */
+  --canvas-dot: #ded8d1;
+}
+
+/* Dark — the two blocks below must stay identical to each other (copy-paste
+   between them, never retype; same rule as every token block in index.css).
+   Durations and easings are theme-independent and so appear in neither. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --edge: #6b6157;
+    --edge-done: #9c8f7f;
+    --canvas-dot: #3b3129;
+  }
+}
+:root[data-theme='dark'] {
+  --edge: #6b6157;
+  --edge-done: #9c8f7f;
+  --canvas-dot: #3b3129;
+}
+
+/* Reduced motion. index.css already clamps every duration globally, which
+   handles transitions; it does *not* stop a looping keyframe animation from
+   running (an `animation-duration` of 0.01ms with `infinite` still animates,
+   just imperceptibly fast — and it still burns a compositor frame budget).
+   Zeroing the tokens here means anything built on them is inert at the source,
+   and `animation: none` on the named canvas keyframes stops the loops outright.
+   The keyframes themselves land with the PRs that introduce them (run pulse and
+   edge dash-flow in PR 3); the selectors are listed there, not pre-declared
+   here, so this block never claims to disable something that doesn't exist. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-duration-micro: 0ms;
+    --motion-duration-short: 0ms;
+    --motion-duration-moderate: 0ms;
+    --motion-duration-slow: 0ms;
+  }
+}

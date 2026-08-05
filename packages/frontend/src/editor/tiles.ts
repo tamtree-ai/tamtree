@@ -1,14 +1,151 @@
 /**
- * Kind → icon-tile mapping shared by the canvas node and the palette,
- * mirroring the demo's `.ic` classes (status colors stay reserved for
- * state; the tiles use the soft chrome accents).
+ * Icon-tile colour, shared by the canvas node, the palette, the node library
+ * rail, the picker popup, the minimap and the inspector header.
+ *
+ * Two maps, one lookup contract (`tileFor`): **category wins, kind is the
+ * fallback**. Category is the axis users actually navigate — the palette groups
+ * by it (`CATEGORY_ORDER`), so colouring by it makes the canvas and the palette
+ * the same picture. `kind` is a four-value engine concept (trigger/action/
+ * ai_root/ai_sub) that can't tell Slack from a CSV, and it stays as the
+ * graceful degradation for plugin and declarative nodes whose category isn't
+ * one we ship — never hard-code a plugin category into `CATEGORY_TILE`.
+ *
+ * Each entry carries the pair twice: `className` for Tailwind (literal class
+ * names — the build-time scanner only sees classes written as text, so these
+ * cannot be assembled from a template string, same constraint as
+ * `lib/identity.ts`), and `soft`/`ink` as raw custom properties for the places
+ * a class can't reach: React Flow's `MiniMap` `nodeColor` prop, SVG strokes,
+ * and the `color-mix()` that derives a tile's resting border.
+ *
+ * The hues are borrowed from the 12-step identity ramp rather than invented, so
+ * they already have audited dark-mode values and letter-on-wash contrast. AI
+ * takes the brand itself — the agent story is the product's centre of gravity —
+ * and Data takes the neutral wash, because "some data moved" is the one thing
+ * on a canvas that shouldn't shout.
  */
 
+import { CATEGORY_ORDER } from './palette-mode';
 import type { NodeManifest } from './types';
 
-export const KIND_TILE: Record<NodeManifest['kind'], { glyph: string; className: string }> = {
-  trigger: { glyph: '⚡', className: 'bg-warning-soft text-warning-ink' },
-  action: { glyph: '◇', className: 'bg-running-soft text-running-ink' },
-  ai_root: { glyph: '✦', className: 'bg-brand-soft text-brand-ink' },
-  ai_sub: { glyph: '◈', className: 'bg-neutral-soft text-ink-2' },
+export interface Tile {
+  /** A representative glyph. Real per-type icons arrive in PR 2's
+   *  `node-icons`; this stays as that module's last-resort fallback. */
+  glyph: string;
+  /** Tailwind literals: soft background + ink foreground. */
+  className: string;
+  /** The soft/wash value as a CSS custom property reference. */
+  soft: string;
+  /** The ink/accent value as a CSS custom property reference. */
+  ink: string;
+}
+
+export const KIND_TILE: Record<NodeManifest['kind'], Tile> = {
+  trigger: {
+    glyph: '⚡',
+    className: 'bg-warning-soft text-warning-ink',
+    soft: 'var(--warning-soft)',
+    ink: 'var(--warning-ink)',
+  },
+  action: {
+    glyph: '◇',
+    className: 'bg-running-soft text-running-ink',
+    soft: 'var(--running-soft)',
+    ink: 'var(--running-ink)',
+  },
+  ai_root: {
+    glyph: '✦',
+    className: 'bg-brand-soft text-brand-ink',
+    soft: 'var(--brand-soft)',
+    ink: 'var(--brand-ink)',
+  },
+  ai_sub: {
+    glyph: '◈',
+    className: 'bg-neutral-soft text-ink-2',
+    soft: 'var(--neutral-soft)',
+    ink: 'var(--ink-2)',
+  },
 };
+
+/** Keyed on the `CATEGORY_ORDER` strings. Deliberately a plain string-keyed
+ *  record, not a map over `CATEGORY_ORDER` — the point of `tileFor`'s fallback
+ *  is that a category *absent* from this table is a supported case. */
+export const CATEGORY_TILE: Record<string, Tile> = {
+  // What starts a flow — warm amber, the one "something arrived" colour.
+  Triggers: {
+    glyph: '⚡',
+    className: 'bg-identity-1-soft text-identity-1-ink',
+    soft: 'var(--identity-1-soft)',
+    ink: 'var(--identity-1-ink)',
+  },
+  // The brand itself: this is what the product is for.
+  AI: {
+    glyph: '✦',
+    className: 'bg-brand-soft text-brand-ink',
+    soft: 'var(--brand-soft)',
+    ink: 'var(--brand-ink)',
+  },
+  Knowledge: {
+    glyph: '◍',
+    className: 'bg-identity-5-soft text-identity-5-ink',
+    soft: 'var(--identity-5-soft)',
+    ink: 'var(--identity-5-ink)',
+  },
+  Logic: {
+    glyph: '⑂',
+    className: 'bg-identity-9-soft text-identity-9-ink',
+    soft: 'var(--identity-9-soft)',
+    ink: 'var(--identity-9-ink)',
+  },
+  // Neutral on purpose — "data moved" is the quietest thing on a canvas.
+  Data: {
+    glyph: '▤',
+    className: 'bg-neutral-soft text-ink-2',
+    soft: 'var(--neutral-soft)',
+    ink: 'var(--ink-2)',
+  },
+  Human: {
+    glyph: '☺',
+    className: 'bg-identity-11-soft text-identity-11-ink',
+    soft: 'var(--identity-11-soft)',
+    ink: 'var(--identity-11-ink)',
+  },
+  Connectors: {
+    glyph: '⇄',
+    className: 'bg-identity-7-soft text-identity-7-ink',
+    soft: 'var(--identity-7-soft)',
+    ink: 'var(--identity-7-ink)',
+  },
+  'Files & media': {
+    glyph: '▣',
+    className: 'bg-identity-6-soft text-identity-6-ink',
+    soft: 'var(--identity-6-soft)',
+    ink: 'var(--identity-6-ink)',
+  },
+  Flow: {
+    glyph: '↻',
+    className: 'bg-identity-8-soft text-identity-8-ink',
+    soft: 'var(--identity-8-soft)',
+    ink: 'var(--identity-8-ink)',
+  },
+};
+
+/** The lookup contract, in one place: category first, kind as the fallback.
+ *  Call this rather than indexing either map directly. */
+export function tileFor(manifest: Pick<NodeManifest, 'category' | 'kind'>): Tile {
+  return CATEGORY_TILE[manifest.category] ?? KIND_TILE[manifest.kind];
+}
+
+/** The tile for a category name alone (rail tabs, popup category rail, group
+ *  headers) — no manifest, so no kind to fall back to. Unknown categories get
+ *  the neutral wash, which is what a plugin category should look like until
+ *  someone gives it a colour. */
+export function categoryTile(category: string): Tile {
+  return CATEGORY_TILE[category] ?? KIND_TILE.ai_sub;
+}
+
+/** Every category we ship a colour for, in palette order. Exported so a test
+ *  can pin the two lists together — a category added to `CATEGORY_ORDER`
+ *  without a tile here would silently fall back to grey. */
+export const TILED_CATEGORIES: readonly string[] = CATEGORY_ORDER.filter(
+  (category) => category in CATEGORY_TILE,
+);

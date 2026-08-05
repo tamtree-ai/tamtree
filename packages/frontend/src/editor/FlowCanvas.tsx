@@ -12,7 +12,6 @@ import {
   addEdge,
   Background,
   BackgroundVariant,
-  Controls,
   ReactFlow,
   ReactFlowProvider,
   useEdgesState,
@@ -39,6 +38,7 @@ import { useAttachedTools } from '../components/attachments/useAttachedTools';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
 import { listFlows, listTriggerHealth, type TriggerHealth } from '../lib/flows';
 import type { UpstreamRef } from './InsertDataMenu';
+import { CanvasFurniture } from './CanvasFurniture';
 import {
   crewMemberGraph,
   edgeId,
@@ -573,6 +573,37 @@ function FlowCanvasInner({
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [undo, redo]);
+
+  /* Space arms panning — mirrored onto the wrapper as `data-pan-armed` purely
+     so CSS can show the `grab` cursor (index.css). React Flow does the panning
+     itself off `panActivationKeyCode`, but it exposes no "the key is down" state
+     to style from, and a pointer that never changes shape gives no hint the
+     mode exists. Cursor sequence: default → grab (space held) → grabbing
+     (dragging). `isEditableTarget` keeps a space typed into the inspector from
+     arming the canvas; the blur/visibility reset stops the class sticking when
+     the tab is switched away mid-hold. */
+  const [panArmed, setPanArmed] = useState(false);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.code !== 'Space' || event.repeat) return;
+      if (isEditableTarget(event.target)) return;
+      setPanArmed(true);
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.code === 'Space') setPanArmed(false);
+    };
+    const disarm = () => setPanArmed(false);
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', disarm);
+    document.addEventListener('visibilitychange', disarm);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', disarm);
+      document.removeEventListener('visibilitychange', disarm);
+    };
+  }, []);
 
   /* Pin state → node badges. */
   useEffect(() => {
@@ -1284,7 +1315,7 @@ function FlowCanvasInner({
           read-through strip wrapped to two rows — its bottom row then sat below
           the viewport, and after 3.2b those tiles are the only way to reach
           persona/memory/guardrails config. */}
-      <div ref={wrapper} className="relative min-h-0 min-w-0">
+      <div ref={wrapper} className="relative min-h-0 min-w-0" data-pan-armed={panArmed || undefined}>
         <div className="absolute left-3 top-3 z-10 flex items-center gap-1 rounded-md border border-hairline bg-surface/95 p-1 shadow-card backdrop-blur">
           <button
             type="button"
@@ -1346,19 +1377,38 @@ function FlowCanvasInner({
              stray Backspace mid-turn cannot remove a node the composer is
              about to hand back in its definition. */
           deleteKeyCode={composerBusy ? null : ['Backspace', 'Delete']}
-          defaultEdgeOptions={{ style: { stroke: 'var(--hairline-2)', strokeWidth: 2 } }}
+          /* Edges get their own token, not `--hairline-2`: that is a *border*
+             colour, and once tiles carry borders of their own an edge drawn in
+             the same value stops reading as a connection. */
+          defaultEdgeOptions={{ style: { stroke: 'var(--edge)', strokeWidth: 2 } }}
+          /* Pan/zoom conventions, matching Figma / Miro / tldraw / n8n and
+             React Flow's own defaults. The pointer is the resting tool: a plain
+             click on blank canvas *deselects* (which the inspector's empty
+             state depends on), so left-drag is deliberately not a pan.
+             `[1]` = middle mouse button; space-hold is `panActivationKeyCode`.
+             With `panOnScroll` on, a two-finger scroll pans and React Flow's
+             own wheel handler zooms at the pointer under the zoom activation
+             key — so `zoomActivationKeyCode` is pinned here rather than left
+             to a platform default, and `zoomOnScroll` is deliberately *not*
+             touched (it only gates the wheel filter, which `panOnScroll`
+             already owns). */
+          panOnDrag={[1]}
+          panActivationKeyCode="Space"
+          panOnScroll
+          zoomActivationKeyCode={['Meta', 'Control']}
           proOptions={{ hideAttribution: false }}
+          /* The furniture now owns the bottom-right corner the attribution used
+             to sit in, and the two overlapped. Bottom-left is free — the
+             undo/redo bar is top-left. */
+          attributionPosition="bottom-left"
           fitView
           fitViewOptions={{ maxZoom: 1 }}
           className="bg-page"
         >
-          <Background
-            variant={BackgroundVariant.Dots}
-            gap={22}
-            size={1}
-            color="var(--hairline-2)"
-          />
-          <Controls position="bottom-left" showInteractive={false} />
+          {/* 24px grid — one step up from the old 22, so the dots line up with
+              the 72px tile module (3 dots to a tile) instead of drifting. */}
+          <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--canvas-dot)" />
+          <CanvasFurniture selectedId={selectedId} />
         </ReactFlow>
         {run && selectedId && run.nodes[selectedId] && (
           <OutputDrawer

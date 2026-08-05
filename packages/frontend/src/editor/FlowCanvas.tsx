@@ -40,6 +40,7 @@ import { listFlows, listTriggerHealth, type TriggerHealth } from '../lib/flows';
 import type { UpstreamRef } from './InsertDataMenu';
 import { CanvasFurniture } from './CanvasFurniture';
 import { NodeLibraryRail } from './NodeLibraryRail';
+import { NodePickerPopover } from './NodePickerPopover';
 import { EDGE_TYPES } from './DataEdge';
 import { edgePortLabel, edgeRunState } from './edge-run-state';
 import { runSummary } from './run-progress';
@@ -650,6 +651,7 @@ function FlowCanvasInner({
      (dragging). `isEditableTarget` keeps a space typed into the inspector from
      arming the canvas; the blur/visibility reset stops the class sticking when
      the tab is switched away mid-hold. */
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [panArmed, setPanArmed] = useState(false);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1560,6 +1562,7 @@ function FlowCanvasInner({
             manifests={manifests}
             excludeTypes={CREW_LEAD_TYPES}
             onAdd={onPaletteAdd}
+            onBrowseAll={() => setPickerOpen(true)}
           />
         )}
         <div
@@ -1707,6 +1710,15 @@ function FlowCanvasInner({
         )}
         </div>
       </div>
+      {/* One popup, opened from the rail's "More" tile today and from
+          edge-insert and ⌘K later — never a second browsing UI. */}
+      <NodePickerPopover
+        open={pickerOpen}
+        onClose={() => setPickerOpen(false)}
+        manifests={manifests}
+        excludeTypes={CREW_LEAD_TYPES}
+        onPick={onPaletteAdd}
+      />
       {configFacet && (
         <AgentConfigDrawer
           agentId={configFacet.agentId}

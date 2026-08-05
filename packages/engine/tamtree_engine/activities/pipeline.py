@@ -1087,7 +1087,18 @@ class PipelineActivities:
                     step_index=step_index,
                     status="failed",
                     duration_ms=duration_ms,
-                    error={"code": type(error).__name__, "message": str(error)},
+                    error={
+                        "code": type(error).__name__,
+                        "message": str(error),
+                        # T3.2: how many items went down with this step. A step
+                        # runs once per input item and fails as a whole, so a
+                        # failure at item 47 of 50 loses the 46 that worked —
+                        # the run detail's banner turns this number into the
+                        # nudge toward a Loop. Stringified like every other
+                        # value in this bag (and in `runs.error`), so the shape
+                        # existing readers see is unchanged.
+                        "input_items": str(len(inputs.get("main", []))),
+                    },
                     tokens_in=usage.tokens_in,
                     tokens_out=usage.tokens_out,
                     cost_usd=usage.cost_usd,

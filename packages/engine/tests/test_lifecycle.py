@@ -172,6 +172,15 @@ class BoomNode:
         raise RuntimeError("boom")
 
 
+class FanOutNode:
+    """Three items out of one trigger — the shape the loop ramp is about."""
+
+    manifest: ClassVar[NodeManifest] = _manifest(name="test.fanout", kind="trigger", inputs=[])
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        return {"main": [Item.model_validate({"json": {"n": n}}) for n in range(3)]}
+
+
 class StaticFlowProvider:
     def __init__(self, definition: FlowDefinition) -> None:
         self._definition = definition
@@ -195,12 +204,28 @@ FLOW = FlowDefinition.model_validate(
     }
 )
 
+#: The same two-step shape, but the trigger fans out — so `boom` fails holding
+#: three items rather than one (the loop-ramp hint below).
+FANOUT_FLOW = FlowDefinition.model_validate(
+    {
+        "flow_type": "pipeline",
+        "nodes": [
+            {"id": "fanout", "type": "test.fanout", "position": (0.0, 0.0)},
+            {"id": "boom", "type": "test.boom", "position": (0.0, 0.0)},
+        ],
+        "connections": [{"from_node": "fanout", "to_node": "boom"}],
+        "nodes_in_order": ["fanout", "boom"],
+    }
+)
+
 RUN = RunInput(run_id="run-1", flow_id="flow-1", flow_version=1, workspace_id="ws-1")
 
 
-def _wired_activities() -> tuple[PipelineActivities, FakeRunStore, FakeEventPublisher]:
+def _wired_activities(
+    definition: FlowDefinition = FLOW,
+) -> tuple[PipelineActivities, FakeRunStore, FakeEventPublisher]:
     registry = PluginRegistry()
-    for impl in (EmitNode(), BoomNode()):
+    for impl in (EmitNode(), BoomNode(), FanOutNode()):
         registry.register(GROUP_NODES, impl.manifest.name, impl, plugin="test-plugin")
     runs = FakeRunStore()
     events = FakeEventPublisher()
@@ -208,7 +233,7 @@ def _wired_activities() -> tuple[PipelineActivities, FakeRunStore, FakeEventPubl
         registry=registry,
         settings=EngineSettings(),
         object_store=InMemoryObjectStore(),
-        flows=StaticFlowProvider(FLOW),
+        flows=StaticFlowProvider(definition),
         runs=runs,
         events=events,
     )
@@ -276,13 +301,36 @@ async def test_failing_node_records_failed_step_and_run() -> None:
     assert runs.transitions == ["running", "failed"]
     boom_steps = [record for record in runs.steps if record.node_id == "boom"]
     assert [record.status for record in boom_steps] == ["running", "failed"]
-    assert boom_steps[-1].error == {"code": "RuntimeError", "message": "boom"}
+    assert boom_steps[-1].error == {
+        "code": "RuntimeError",
+        "message": "boom",
+        # T3.2: how much went down with the step, for the run detail's hint.
+        "input_items": "1",
+    }
 
     assert events.events[-1].event == "run_failed"
     assert events.events[-1].message == "boom"
     step_completes = [event for event in events.events if event.event == "step_complete"]
     assert [event.status for event in step_completes] == ["succeeded", "failed"]
     assert events.closed == ["run-1"]
+
+
+async def test_failed_step_records_how_many_items_went_down_with_it() -> None:
+    """The loop ramp's evidence. A step runs once per input item and fails as a
+    whole, so a failure three items in loses all three — the run detail turns
+    this number into the nudge toward a Loop, and it exists nowhere else (the
+    run row records *which* node failed, never how much it was carrying)."""
+    activities, runs, _ = _wired_activities(FANOUT_FLOW)
+    env = ActivityEnvironment()
+
+    await env.run(activities.load_execution_plan, RUN)
+    await env.run(activities.run_node, NodeStepInput(run=RUN, node_id="fanout"))
+    with pytest.raises(ApplicationError):
+        await env.run(activities.run_node, NodeStepInput(run=RUN, node_id="boom"))
+
+    failed = [record for record in runs.steps if record.status == "failed"][-1]
+    assert failed.error is not None
+    assert failed.error["input_items"] == "3"
 
 
 async def test_run_failed_event_carries_the_same_record_as_the_run_row() -> None:

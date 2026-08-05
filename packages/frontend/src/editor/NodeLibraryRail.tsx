@@ -52,6 +52,11 @@ export interface NodeLibraryRailProps {
   /** Opens the picker popup (PR 6). The "More" tile renders only with this. */
   onBrowseAll?: () => void;
   flowType?: FlowDefinition['flow_type'];
+  /** Controlled collapse. Omit both and the rail owns its own state, which is
+   *  what every test and the default mount do; supply both and something else
+   *  can toggle it too (⌘K's "Toggle node library"). */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
 
 interface Group {
@@ -65,10 +70,17 @@ export function NodeLibraryRail({
   excludeTypes,
   onAdd,
   onBrowseAll,
+  open: openProp,
+  onOpenChange,
 }: NodeLibraryRailProps) {
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<string>(ALL);
-  const [open, setOpen] = useState(true);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(true);
+  const open = openProp ?? uncontrolledOpen;
+  const toggle = () => {
+    if (onOpenChange) onOpenChange(!open);
+    else setUncontrolledOpen((value) => !value);
+  };
   /** The manifest under the pointer, whose description takes over the subtitle
    *  — descriptions cost no chrome this way, and the header row was otherwise
    *  half empty. */
@@ -159,7 +171,7 @@ export function NodeLibraryRail({
       <div className="flex items-center gap-3 px-4 pt-2">
         <button
           type="button"
-          onClick={() => setOpen((value) => !value)}
+          onClick={toggle}
           aria-expanded={open}
           className="flex shrink-0 items-center gap-1.5 text-[13px] font-[650] text-ink hover:text-brand-ink"
         >

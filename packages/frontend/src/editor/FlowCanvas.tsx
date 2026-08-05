@@ -39,6 +39,8 @@ import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCa
 import { listFlows, listTriggerHealth, type TriggerHealth } from '../lib/flows';
 import type { UpstreamRef } from './InsertDataMenu';
 import { CanvasFurniture } from './CanvasFurniture';
+import { CommandPalette, type Command } from './CommandPalette';
+import { EmptyCanvasState } from './EmptyCanvasState';
 import { NodeLibraryRail } from './NodeLibraryRail';
 import { NodePickerPopover } from './NodePickerPopover';
 import { EDGE_TYPES } from './DataEdge';
@@ -455,6 +457,11 @@ export interface FlowCanvasProps {
   onRunFrom?: (nodeId: string) => void;
   /** Disables "Run from here" while a run is already in flight. */
   runPending?: boolean;
+  /** Fires the whole draft — the header's "Test run", reachable from ⌘K so a
+   *  build/run loop never needs the mouse. Undefined for a crew, which has no
+   *  test run at all (the backend 409s); the command is then absent, not
+   *  disabled, because it is not a thing a crew can do. */
+  onTestRun?: () => void;
   /** T3.2: a step to select on arrival — a failed run's banner links here with
    *  the node its failure names, and the point of the link is landing on that
    *  node's params rather than on the graph in general. */
@@ -471,13 +478,14 @@ function FlowCanvasInner({
   run,
   onRunFrom,
   runPending,
+  onTestRun,
   focusNodeId,
 }: FlowCanvasProps) {
   const initial = useMemo(() => flowToGraph(definition, manifests), [definition, manifests]);
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>(initial.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initial.edges);
   const [pinnedData, setPinnedData] = useState<PinnedData>(definition.pinned_data ?? {});
-  const { screenToFlowPosition } = useReactFlow();
+  const { screenToFlowPosition, fitView } = useReactFlow();
   const wrapper = useRef<HTMLDivElement>(null);
   const clickDrops = useRef(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -662,6 +670,14 @@ function FlowCanvasInner({
      arming the canvas; the blur/visibility reset stops the class sticking when
      the tab is switched away mid-hold. */
   const [pickerOpen, setPickerOpen] = useState(false);
+  /* Search text the picker opens with — ⌘K hands over a query that matched no
+     command rather than dead-ending on it. Cleared with the picker. */
+  const [pickerQuery, setPickerQuery] = useState<string | undefined>(undefined);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  /* Two pieces of canvas furniture ⌘K can toggle. Both live here rather than
+     inside their components so a command and a click are the same edit. */
+  const [railOpen, setRailOpen] = useState(true);
+  const [showMiniMap, setShowMiniMap] = useState(true);
   /* The connection a "+" was clicked on. Non-null puts the one picker into
      insert mode rather than opening a second one — same surface, different
      question. */
@@ -1184,6 +1200,94 @@ function FlowCanvasInner({
     [composerBusy, nodes, edges, setNodes, setEdges],
   );
 
+  /* Pan to a step and select it. The zoom cap keeps a one-step jump from
+     filling the screen with a 72px tile; the padding leaves its neighbours
+     visible, because "where is this step" is usually really "what is around
+     it". Same options as the furniture's Focus button — one behaviour, two
+     doors. */
+  const jumpToNode = useCallback(
+    (nodeId: string) => {
+      selectNodeById(nodeId);
+      void fitView({ nodes: [{ id: nodeId }], maxZoom: 1.2, padding: 0.4, duration: 200 });
+    },
+    [selectNodeById, fitView],
+  );
+
+  /* What ⌘K can do right now. Built here because only the canvas knows: a crew
+     has no test run, a run already in flight can't start another, and the list
+     of steps is the graph. `disabledReason` rather than omission wherever the
+     command *exists* but can't fire — "why isn't Test run here?" has to have an
+     answer, and a list that changes length as you work is one you stop
+     trusting. */
+  const commands = useMemo<Command[]>(() => {
+    const actions: Command[] = [
+      {
+        id: 'add-step',
+        group: 'Actions',
+        label: 'Add a step',
+        hint: 'browse the library',
+        run: () => setPickerOpen(true),
+      },
+    ];
+    if (onTestRun) {
+      actions.push({
+        id: 'test-run',
+        group: 'Actions',
+        label: 'Test run',
+        disabledReason: runPending ? 'a run is already in flight' : null,
+        run: onTestRun,
+      });
+    }
+    actions.push(
+      {
+        id: 'fit-view',
+        group: 'Actions',
+        label: 'Fit the whole workflow on screen',
+        run: () => void fitView({ padding: 0.18, maxZoom: 1, duration: 200 }),
+      },
+      {
+        id: 'toggle-rail',
+        group: 'Actions',
+        label: railOpen ? 'Hide the node library' : 'Show the node library',
+        run: () => setRailOpen((value) => !value),
+      },
+      {
+        id: 'toggle-minimap',
+        group: 'Actions',
+        label: showMiniMap ? 'Hide the minimap' : 'Show the minimap',
+        run: () => setShowMiniMap((value) => !value),
+      },
+    );
+    const steps: Command[] = nodes.map((node) => ({
+      id: `jump-${node.id}`,
+      group: 'Steps in this workflow',
+      // The id, because that is what the tile's pill says and what expressions
+      // reference; the type is the hint, for when you only remember that.
+      label: node.data.instance.id,
+      hint: node.data.manifest?.display_name ?? node.data.instance.type,
+      run: () => jumpToNode(node.id),
+    }));
+    return [...actions, ...steps];
+  }, [onTestRun, runPending, railOpen, showMiniMap, nodes, fitView, jumpToNode]);
+
+  /* ⌘K is claimed by the editor, and only the editor: this listener exists
+     only while the canvas is mounted, so the shortcut cannot leak to any other
+     route. Not suppressed inside text inputs — a modified key is not something
+     you type, and having to leave a param field before you can reach a command
+     is exactly the friction the palette is for. It does stand aside for an
+     open dialog, though: stacking a palette on the step picker would be two
+     searches at once. */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'k' || !(event.metaKey || event.ctrlKey)) return;
+      if (pickerOpen || insertTarget) return;
+      event.preventDefault();
+      setPaletteOpen((value) => !value);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [pickerOpen, insertTarget]);
+
   /* The prompt has done its job the moment the step is wired to anything, and
      it must not outlive the step itself (undo of the splice). Watching the
      graph rather than the click means it clears however the connection was
@@ -1687,6 +1791,8 @@ function FlowCanvasInner({
             excludeTypes={CREW_LEAD_TYPES}
             onAdd={onPaletteAdd}
             onBrowseAll={() => setPickerOpen(true)}
+            open={railOpen}
+            onOpenChange={setRailOpen}
           />
         )}
         <div
@@ -1800,9 +1906,15 @@ function FlowCanvasInner({
           {/* 24px grid — one step up from the old 22, so the dots line up with
               the 72px tile module (3 dots to a tile) instead of drifting. */}
           <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--canvas-dot)" />
-          <CanvasFurniture selectedId={selectedId} />
+          <CanvasFurniture selectedId={selectedId} showMiniMap={showMiniMap} />
         </ReactFlow>
         </EdgeInsertContext.Provider>
+        {/* Pipeline only: a crew keeps its sidebar palette, which carries its
+            own "Build your crew" empty state, and two competing empty states
+            on one screen is worse than either. */}
+        {!showCrewChat && nodes.length === 0 && (
+          <EmptyCanvasState onAddStep={() => setPickerOpen(true)} />
+        )}
         {insertHint && (
           /* Bottom-centre, above the attribution and clear of the furniture in
              the opposite corner. It stays until the step is wired or dismissed:
@@ -1873,10 +1985,12 @@ function FlowCanvasInner({
         open={pickerOpen || insertTarget !== null}
         onClose={() => {
           setPickerOpen(false);
+          setPickerQuery(undefined);
           setInsertTarget(null);
         }}
         manifests={manifests}
         excludeTypes={CREW_LEAD_TYPES}
+        initialQuery={pickerQuery}
         title={
           insertTarget
             ? `Insert a step between ${insertTarget.source} and ${insertTarget.target}`
@@ -1886,6 +2000,17 @@ function FlowCanvasInner({
         onPick={
           insertTarget ? (manifest) => insertIntoEdge(insertTarget, manifest) : onPaletteAdd
         }
+      />
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        commands={commands}
+        /* A query that matched no command is handed to the picker rather than
+           dropped — the words were almost always a step name. */
+        onSearchSteps={(query) => {
+          setPickerQuery(query);
+          setPickerOpen(true);
+        }}
       />
       {configFacet && (
         <AgentConfigDrawer

@@ -1353,3 +1353,162 @@ describe('the live run layer', () => {
     expect(screen.getByLabelText('Running')).toBeInTheDocument();
   });
 });
+
+/* PR 8 — the empty canvas and ⌘K. Both are ordinary DOM, so unlike the edge
+   affordance they are testable here; the e2e spec covers the parts that need a
+   real viewport (the jump-to pan, the overlay stacking). */
+describe('canvas empty state and command palette', () => {
+  function emptyDefinition(): FlowDefinition {
+    return {
+      api_version: 'tamtree.dev/v1',
+      flow_type: 'pipeline',
+      nodes: [],
+      connections: [],
+      nodes_in_order: [],
+    } as unknown as FlowDefinition;
+  }
+
+  function renderCanvas(definition: FlowDefinition, props: Record<string, unknown> = {}) {
+    stubResizeObserver();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <FlowCanvas
+            flowId="flow-1"
+            definition={definition}
+            manifests={CANVAS_MANIFESTS}
+            {...props}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('prompts on a canvas with nothing on it, and not otherwise', async () => {
+    renderCanvas(emptyDefinition());
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { name: /What are you trying to build/ })).toBeInTheDocument(),
+    );
+  });
+
+  it('stays out of the way as soon as there is a step', async () => {
+    renderCanvas(triggerOnlyDefinition());
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    expect(screen.queryByRole('heading', { name: /What are you trying to build/ })).toBeNull();
+  });
+
+  it('routes the empty state through the same picker as everything else', async () => {
+    renderCanvas(emptyDefinition());
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /Add the first step/ })).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Add the first step/ }));
+    expect(screen.getByRole('dialog', { name: 'Add a step' })).toBeInTheDocument();
+  });
+
+  it('opens on ⌘K and closes on it again', async () => {
+    renderCanvas(triggerOnlyDefinition());
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+
+    fireEvent.keyDown(document, { key: 'k', metaKey: true });
+    expect(screen.getByRole('dialog', { name: 'Command palette' })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'k', metaKey: true });
+    expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
+  });
+
+  /* Two searches at once is nobody's idea of a shortcut. */
+  it('stands aside while the step picker is open', async () => {
+    renderCanvas(emptyDefinition());
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /Add the first step/ })).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Add the first step/ }));
+    fireEvent.keyDown(document, { key: 'k', metaKey: true });
+    expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
+  });
+
+  it('lists every step in the workflow, by the id its tile shows', async () => {
+    renderCanvas(triggerOnlyDefinition());
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    fireEvent.keyDown(document, { key: 'k', metaKey: true });
+    const palette = screen.getByRole('dialog', { name: 'Command palette' });
+    expect(within(palette).getByRole('button', { name: /trigger_1/ })).toBeInTheDocument();
+    expect(within(palette).getByRole('heading', { name: 'Steps in this workflow' })).toBeInTheDocument();
+  });
+
+  /* A crew has no test run at all — the backend 409s — so the command is
+     absent rather than disabled: it is not a thing a crew can do. */
+  it('offers Test run only when the page supplies one', async () => {
+    const { unmount } = renderCanvas(triggerOnlyDefinition());
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    fireEvent.keyDown(document, { key: 'k', metaKey: true });
+    expect(
+      within(screen.getByRole('dialog', { name: 'Command palette' })).queryByRole('button', {
+        name: /Test run/,
+      }),
+    ).toBeNull();
+    unmount();
+
+    renderCanvas(triggerOnlyDefinition(), { onTestRun: vi.fn() });
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    fireEvent.keyDown(document, { key: 'k', metaKey: true });
+    expect(
+      within(screen.getByRole('dialog', { name: 'Command palette' })).getByRole('button', {
+        name: /Test run/,
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it('fires the run and closes', async () => {
+    const onTestRun = vi.fn();
+    renderCanvas(triggerOnlyDefinition(), { onTestRun });
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    fireEvent.keyDown(document, { key: 'k', metaKey: true });
+    fireEvent.click(
+      within(screen.getByRole('dialog', { name: 'Command palette' })).getByRole('button', {
+        name: /Test run/,
+      }),
+    );
+    expect(onTestRun).toHaveBeenCalled();
+    expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
+  });
+
+  it('toggles the node library, and says which way it will go', async () => {
+    renderCanvas(triggerOnlyDefinition());
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    expect(screen.getAllByRole('tab').length).toBeGreaterThan(0); // rail is open
+
+    fireEvent.keyDown(document, { key: 'k', metaKey: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Hide the node library' }));
+    expect(screen.queryAllByRole('tab')).toHaveLength(0);
+
+    fireEvent.keyDown(document, { key: 'k', metaKey: true });
+    expect(screen.getByRole('button', { name: 'Show the node library' })).toBeInTheDocument();
+  });
+
+  it('toggles the minimap', async () => {
+    renderCanvas(triggerOnlyDefinition());
+    await waitFor(() => expect(screen.getByLabelText('Workflow minimap')).toBeInTheDocument());
+    fireEvent.keyDown(document, { key: 'k', metaKey: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Hide the minimap' }));
+    expect(screen.queryByLabelText('Workflow minimap')).toBeNull();
+  });
+
+  /* Typing a step name and pressing Enter should never mean nothing: the
+     query goes to the one surface that can act on it, already typed in. */
+  it('hands an unmatched query to the step picker, prefilled', async () => {
+    renderCanvas(triggerOnlyDefinition());
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    fireEvent.keyDown(document, { key: 'k', metaKey: true });
+    const palette = screen.getByRole('dialog', { name: 'Command palette' });
+    fireEvent.change(within(palette).getByLabelText('Search commands'), {
+      target: { value: 'set fields' },
+    });
+    fireEvent.keyDown(palette, { key: 'Enter' });
+
+    const picker = await screen.findByRole('dialog', { name: 'Add a step' });
+    expect(within(picker).getByLabelText('Search all steps')).toHaveValue('set fields');
+    expect(within(picker).getByRole('button', { name: /Set fields/i })).toBeInTheDocument();
+  });
+});

@@ -61,6 +61,10 @@ export interface NodePickerPopoverProps {
   eligibility?: EligibilityCheck;
   /** Replaces the default heading, e.g. "Insert a step between A and B". */
   title?: string;
+  /** Search text to open with. ⌘K hands over whatever you typed when it
+   *  matched no command, so "I typed a word and pressed Enter" carries
+   *  through to the one surface that can act on it. Read once, on open. */
+  initialQuery?: string;
 }
 
 export function NodePickerPopover({
@@ -71,8 +75,13 @@ export function NodePickerPopover({
   onPick,
   eligibility,
   title,
+  initialQuery,
 }: NodePickerPopoverProps) {
   const [query, setQuery] = useState('');
+  /* Read on the open transition only. Watching the prop instead would retype
+     the search under the user's fingers whenever the caller re-rendered. */
+  const opensWith = useRef(initialQuery);
+  opensWith.current = initialQuery;
   const [category, setCategory] = useState<string>(ALL);
   const [cursor, setCursor] = useState(0);
   const panel = useRef<HTMLDivElement>(null);
@@ -114,8 +123,10 @@ export function NodePickerPopover({
   }, [searched, category]);
 
   useEffect(() => {
-    if (open) search.current?.focus();
-    else {
+    if (open) {
+      setQuery(opensWith.current ?? '');
+      search.current?.focus();
+    } else {
       setQuery('');
       setCategory(ALL);
     }

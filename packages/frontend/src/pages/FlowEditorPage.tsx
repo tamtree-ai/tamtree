@@ -462,6 +462,10 @@ export function FlowEditorPage() {
           onRunFrom={
             affordance.kind === 'test_run' ? (nodeId) => run.mutate(nodeId) : undefined
           }
+          // The whole-draft run, for ⌘K. Behind the same affordance helper, so
+          // a crew editor still has no route to `startTestRun` at all — not
+          // from a control and not from a keystroke.
+          onTestRun={affordance.kind === 'test_run' ? () => run.mutate(undefined) : undefined}
           runPending={run.isPending || running}
           focusNodeId={issueFocusNodeId ?? focusNodeId}
         />

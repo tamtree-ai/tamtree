@@ -117,7 +117,10 @@ function stubFlowsApi() {
   return fetchMock;
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  localStorage.clear();
+});
 
 function openMenu(trigger: HTMLElement) {
   fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
@@ -541,10 +544,12 @@ function stubListingApi({
   flows,
   rollup7,
   rollup30,
+  tags,
 }: {
   flows: Record<string, unknown>[];
   rollup7?: { totals: Record<string, unknown>; items: Record<string, unknown>[] };
   rollup30?: { items: Record<string, unknown>[] };
+  tags?: Record<string, unknown>[];
 }) {
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), {
@@ -567,7 +572,7 @@ function stubListingApi({
     const url = new URL(String(input), 'http://test');
     if (url.pathname.endsWith('/api/node-types')) return Promise.resolve(json({ items: [] }));
     if (url.pathname.endsWith('/api/folders')) return Promise.resolve(json({ items: [] }));
-    if (url.pathname.endsWith('/api/tags')) return Promise.resolve(json({ items: [] }));
+    if (url.pathname.endsWith('/api/tags')) return Promise.resolve(json({ items: tags ?? [] }));
     if (url.pathname.endsWith('/api/flows/rollup')) {
       const days = url.searchParams.get('days');
       const body = days === '30' ? { window_days: 30, ...(rollup30 ?? defaultRollup) } : { window_days: 7, ...(rollup7 ?? defaultRollup) };
@@ -762,6 +767,54 @@ describe('FlowsPage page frame', () => {
     expect(await screen.findByText('No workflows yet.')).toBeTruthy();
     expect(screen.getByRole('link', { name: /workflow templates/ })).toBeTruthy();
   });
+
+  it('shows skeleton cards while the flows list is still loading', async () => {
+    let resolveFlows!: (response: Response) => void;
+    const pendingFlows = new Promise<Response>((resolve) => {
+      resolveFlows = resolve;
+    });
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://test');
+      if (url.pathname.endsWith('/api/node-types')) return Promise.resolve(json({ items: [] }));
+      if (url.pathname.endsWith('/api/folders')) return Promise.resolve(json({ items: [] }));
+      if (url.pathname.endsWith('/api/tags')) return Promise.resolve(json({ items: [] }));
+      if (url.pathname.endsWith('/api/flows/rollup')) {
+        const days = url.searchParams.get('days');
+        return Promise.resolve(
+          json({
+            window_days: Number(days ?? 7),
+            totals: {
+              flows_total: 0,
+              added_this_month: 0,
+              runs: 0,
+              runs_prev: 0,
+              avg_run_ms: null,
+              spend_usd: 0,
+              spend_prev: 0,
+            },
+            items: [],
+          }),
+        );
+      }
+      if (url.pathname.endsWith('/api/flows')) return pendingFlows;
+      return Promise.resolve(json({ items: [] }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { container } = await mountFlowsPage();
+
+    // Still pending: skeleton cards render, never a real flow name.
+    expect(container.querySelectorAll('.skeleton').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Support triage')).toBeNull();
+
+    resolveFlows(json({ items: [flow({ id: 'f1', name: 'Support triage' })] }));
+    expect(await screen.findByText('Support triage')).toBeTruthy();
+  });
 });
 
 describe('FlowsPage results', () => {
@@ -898,5 +951,105 @@ describe('FlowsPage results', () => {
 
     fireEvent.change(screen.getByLabelText('Search workflows'), { target: { value: 'nothing here' } });
     expect(screen.queryByText('Alpha')).toBeNull();
+  });
+
+  it('filters by tag facet', async () => {
+    stubListingApi({
+      flows: [
+        flow({ id: 'f1', name: 'Tagged flow', tags: [{ id: 'tag-1', name: 'production' }] }),
+        flow({ id: 'f2', name: 'Untagged flow', tags: [] }),
+      ],
+      tags: [{ id: 'tag-1', name: 'production', created_at: '2026-07-01T10:00:00' }],
+    });
+    await mountFlowsPage();
+
+    await screen.findByText('Untagged flow');
+    openMenu(screen.getByRole('button', { name: /^Tag/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'production' }));
+
+    expect(screen.getByText('Tagged flow')).toBeTruthy();
+    expect(screen.queryByText('Untagged flow')).toBeNull();
+  });
+
+  it('sorts by recently updated', async () => {
+    stubListingApi({
+      flows: [
+        flow({ id: 'f1', name: 'Old edit', updated_at: '2026-01-01T10:00:00' }),
+        flow({ id: 'f2', name: 'Fresh edit', updated_at: '2026-08-01T10:00:00' }),
+      ],
+    });
+    await mountFlowsPage();
+
+    await screen.findByText('Old edit');
+    openMenu(screen.getByRole('button', { name: /^Sort/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Recently updated' }));
+
+    const titles = screen.getAllByRole('link', { name: /edit/ });
+    expect(titles[0]?.textContent).toBe('Fresh edit');
+    expect(titles[1]?.textContent).toBe('Old edit');
+  });
+
+  it('tabs filter by recently updated and not-run-in-30-days, each with a live count', async () => {
+    stubListingApi({
+      flows: [
+        flow({ id: 'f1', name: 'Just edited', updated_at: new Date().toISOString() }),
+        flow({ id: 'f2', name: 'Old and idle', updated_at: '2020-01-01T10:00:00' }),
+      ],
+      rollup30: {
+        items: [
+          { flow_id: 'f1', runs: 0, runs_by_day: Array(30).fill(0), last_run_at: null, spend_usd: 0, failed_runs: 0 },
+          { flow_id: 'f2', runs: 0, runs_by_day: Array(30).fill(0), last_run_at: null, spend_usd: 0, failed_runs: 0 },
+        ],
+      },
+    });
+    await mountFlowsPage();
+
+    await screen.findByText('Just edited');
+
+    const updatedTab = screen.getByRole('tab', { name: /Recently updated/ });
+    expect(updatedTab.textContent).toContain('1');
+    fireEvent.mouseDown(updatedTab, { button: 0 });
+    fireEvent.click(updatedTab);
+    expect(screen.getByText('Just edited')).toBeTruthy();
+    expect(screen.queryByText('Old and idle')).toBeNull();
+
+    const staleTab = screen.getByRole('tab', { name: /Not run in 30 days/ });
+    expect(staleTab.textContent).toContain('2');
+    fireEvent.mouseDown(staleTab, { button: 0 });
+    fireEvent.click(staleTab);
+    expect(screen.getByText('Just edited')).toBeTruthy();
+    expect(screen.getByText('Old and idle')).toBeTruthy();
+  });
+
+  it('renders the list fine when localStorage throws on read or write', async () => {
+    const getItemSpy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('unavailable');
+    });
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('unavailable');
+    });
+    stubListingApi({ flows: [flow({ id: 'f1', name: 'Support triage' })] });
+    await mountFlowsPage();
+
+    expect(await screen.findByText('Support triage')).toBeTruthy();
+    expect(() =>
+      fireEvent.click(screen.getByRole('button', { name: 'Pin Support triage' })),
+    ).not.toThrow();
+
+    getItemSpy.mockRestore();
+    setItemSpy.mockRestore();
+  });
+
+  it('also exposes Pin/Unpin from the actions menu, shared with the table view', async () => {
+    stubListingApi({ flows: [flow({ id: 'f1', name: 'Support triage' })] });
+    await mountFlowsPage();
+    await screen.findByText('Support triage');
+
+    openMenu(screen.getByRole('button', { name: 'Actions for Support triage' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Pin' }));
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Unpin Support triage' })).toBeTruthy(),
+    );
   });
 });

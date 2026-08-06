@@ -156,8 +156,10 @@ test('P9.3 admin surface end-to-end', async ({ page, browser }) => {
   await page.getByRole('menuitem', { name: `Ops ${STAMP}` }).click();
   await expect(page.locator('tbody tr')).toHaveCount(1);
   await page.screenshot({ path: `${SHOTS}/8-flows-filtered.png` });
-  // filter by a folder with no flows? clear instead
-  await page.getByRole('button', { name: 'Clear filters' }).click();
+  // reset the folder filter (the "Clear filters" empty-state action only
+  // renders when a filter yields zero results, which one match does not)
+  await page.getByRole('button', { name: /^Folder/ }).click();
+  await page.getByRole('menuitem', { name: 'Any folder' }).click();
 
   // -- audit log shows this session's actions ----------------------------------
   await page.getByRole('link', { name: 'Settings' }).click();

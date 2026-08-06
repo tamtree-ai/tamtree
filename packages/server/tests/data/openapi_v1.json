@@ -4658,6 +4658,129 @@
         "title": "FlowPublishOut",
         "type": "object"
       },
+      "FlowRollup": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FlowRollupEntry"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/FlowRollupTotals"
+          },
+          "window_days": {
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "window_days",
+          "totals",
+          "items"
+        ],
+        "title": "FlowRollup",
+        "type": "object"
+      },
+      "FlowRollupEntry": {
+        "description": "One flow's window figures, for the `/flows` listing's stat strip,\nsparklines and \"most run\"/\"highest spend\" sorts (listing conformance).",
+        "properties": {
+          "failed_runs": {
+            "title": "Failed Runs",
+            "type": "integer"
+          },
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          },
+          "runs_by_day": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Runs By Day",
+            "type": "array"
+          },
+          "spend_usd": {
+            "title": "Spend Usd",
+            "type": "number"
+          }
+        },
+        "required": [
+          "flow_id",
+          "runs",
+          "runs_by_day",
+          "spend_usd",
+          "failed_runs"
+        ],
+        "title": "FlowRollupEntry",
+        "type": "object"
+      },
+      "FlowRollupTotals": {
+        "properties": {
+          "added_this_month": {
+            "title": "Added This Month",
+            "type": "integer"
+          },
+          "avg_run_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Run Ms"
+          },
+          "flows_total": {
+            "title": "Flows Total",
+            "type": "integer"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          },
+          "runs_prev": {
+            "title": "Runs Prev",
+            "type": "integer"
+          },
+          "spend_prev": {
+            "title": "Spend Prev",
+            "type": "number"
+          },
+          "spend_usd": {
+            "title": "Spend Usd",
+            "type": "number"
+          }
+        },
+        "required": [
+          "flows_total",
+          "added_this_month",
+          "runs",
+          "runs_prev",
+          "spend_usd",
+          "spend_prev"
+        ],
+        "title": "FlowRollupTotals",
+        "type": "object"
+      },
       "FlowSettings": {
         "additionalProperties": false,
         "description": "Flow-level settings (WS7). `error_flow_id` names the pipeline flow to\ninvoke with the error payload when a top-level run of this flow fails\n(P9.2 error workflows); the payload arrives at that flow's Error Trigger\nnode. An error run never dispatches a further error run (no cascades).",
@@ -11581,6 +11704,17 @@
           "definition": {
             "$ref": "#/components/schemas/FlowDefinition"
           },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
           "flow_type": {
             "default": "pipeline",
             "enum": [
@@ -11621,6 +11755,17 @@
               }
             ],
             "title": "Definition"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
           },
           "flow_type": {
             "title": "Flow Type",
@@ -11729,6 +11874,17 @@
                 "type": "null"
               }
             ]
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
           },
           "name": {
             "anyOf": [

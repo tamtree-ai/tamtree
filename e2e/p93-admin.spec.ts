@@ -132,8 +132,11 @@ test('P9.3 admin surface end-to-end', async ({ page, browser }) => {
   // -- flows: organize dialog + filter -----------------------------------------
   await page.getByRole('link', { name: 'Workflows' }).click();
   await page.waitForURL('**/flows');
-  const firstOrganize = page.getByRole('button', { name: 'Organize' }).first();
-  await firstOrganize.click();
+  // Table view for stable row-scoped locators below (Cards is the default).
+  await page.getByRole('radio', { name: 'Table' }).click();
+  const firstActions = page.getByRole('button', { name: /^Actions for/ }).first();
+  await firstActions.click();
+  await page.getByRole('menuitem', { name: 'Organize' }).click();
   await expect(page.getByText('Organize workflow')).toBeVisible();
   await page.getByLabel('New folder name').fill(`Ops ${STAMP}`);
   await page.getByRole('button', { name: 'Add', exact: true }).click();
@@ -147,15 +150,16 @@ test('P9.3 admin surface end-to-end', async ({ page, browser }) => {
   await page.screenshot({ path: `${SHOTS}/7-organize-dialog.png` });
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText('Organize workflow')).toHaveCount(0);
-  // row shows folder + tag chips
-  await expect(page.locator('tbody').getByText(`Ops ${STAMP}`)).toBeVisible();
-  await expect(page.locator('tbody').getByText(`prod-${STAMP}`)).toBeVisible();
-  // filter by the new folder → exactly one row
-  await page.getByLabel('Filter by folder').selectOption({ label: `Ops ${STAMP}` });
+  // filter by the new folder → exactly one row (the listing shows counts,
+  // not names, on the row/card itself — the filter is the honest check)
+  await page.getByRole('button', { name: /^Folder/ }).click();
+  await page.getByRole('menuitem', { name: `Ops ${STAMP}` }).click();
   await expect(page.locator('tbody tr')).toHaveCount(1);
   await page.screenshot({ path: `${SHOTS}/8-flows-filtered.png` });
-  // filter by a folder with no flows? clear instead
-  await page.getByRole('button', { name: 'Clear filters' }).click();
+  // reset the folder filter (the "Clear filters" empty-state action only
+  // renders when a filter yields zero results, which one match does not)
+  await page.getByRole('button', { name: /^Folder/ }).click();
+  await page.getByRole('menuitem', { name: 'Any folder' }).click();
 
   // -- audit log shows this session's actions ----------------------------------
   await page.getByRole('link', { name: 'Settings' }).click();

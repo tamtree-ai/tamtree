@@ -18,11 +18,13 @@ class StudioFlowUpdate:
     """
     Attributes:
         definition (Union['FlowDefinition', None, Unset]):
+        description (Union[None, Unset, str]):
         name (Union[None, Unset, str]):
         override_managed (Union[Unset, bool]):  Default: False.
     """
 
     definition: Union["FlowDefinition", None, Unset] = UNSET
+    description: Union[None, Unset, str] = UNSET
     name: Union[None, Unset, str] = UNSET
     override_managed: Union[Unset, bool] = False
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -38,6 +40,12 @@ class StudioFlowUpdate:
         else:
             definition = self.definition
 
+        description: Union[None, Unset, str]
+        if isinstance(self.description, Unset):
+            description = UNSET
+        else:
+            description = self.description
+
         name: Union[None, Unset, str]
         if isinstance(self.name, Unset):
             name = UNSET
@@ -51,6 +59,8 @@ class StudioFlowUpdate:
         field_dict.update({})
         if definition is not UNSET:
             field_dict["definition"] = definition
+        if description is not UNSET:
+            field_dict["description"] = description
         if name is not UNSET:
             field_dict["name"] = name
         if override_managed is not UNSET:
@@ -81,6 +91,15 @@ class StudioFlowUpdate:
 
         definition = _parse_definition(d.pop("definition", UNSET))
 
+        def _parse_description(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        description = _parse_description(d.pop("description", UNSET))
+
         def _parse_name(data: object) -> Union[None, Unset, str]:
             if data is None:
                 return data
@@ -94,6 +113,7 @@ class StudioFlowUpdate:
 
         studio_flow_update = cls(
             definition=definition,
+            description=description,
             name=name,
             override_managed=override_managed,
         )

@@ -199,6 +199,8 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # -- flows (P2.6/P7.5/P9.1) -----------------------------------------------
     ("GET", "/api/flows"): _VIEWER,
     ("POST", "/api/flows"): _EDITOR,
+    # one batched query set for the whole listing, same footing as agents/rollup
+    ("GET", "/api/flows/rollup"): _VIEWER,
     ("DELETE", "/api/flows/{flow_id}"): _EDITOR,
     ("GET", "/api/flows/{flow_id}"): _VIEWER,
     ("POST", "/api/flows/{flow_id}/duplicate"): _EDITOR,

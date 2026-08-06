@@ -37,6 +37,7 @@ class StudioFlowOut:
             name (str):
             published_version (int):
             updated_at (datetime.datetime):
+            description (Union[None, Unset, str]):
             folder_id (Union[None, Unset, str]):
             managed_by (Union[Literal['code'], None, Unset]):
             publish_status (Union[Unset, StudioFlowOutPublishStatus]):  Default: StudioFlowOutPublishStatus.IDLE.
@@ -51,6 +52,7 @@ class StudioFlowOut:
     name: str
     published_version: int
     updated_at: datetime.datetime
+    description: Union[None, Unset, str] = UNSET
     folder_id: Union[None, Unset, str] = UNSET
     managed_by: Union[Literal["code"], None, Unset] = UNSET
     publish_status: Union[Unset, StudioFlowOutPublishStatus] = StudioFlowOutPublishStatus.IDLE
@@ -79,6 +81,12 @@ class StudioFlowOut:
         published_version = self.published_version
 
         updated_at = self.updated_at.isoformat()
+
+        description: Union[None, Unset, str]
+        if isinstance(self.description, Unset):
+            description = UNSET
+        else:
+            description = self.description
 
         folder_id: Union[None, Unset, str]
         if isinstance(self.folder_id, Unset):
@@ -117,6 +125,8 @@ class StudioFlowOut:
                 "updated_at": updated_at,
             }
         )
+        if description is not UNSET:
+            field_dict["description"] = description
         if folder_id is not UNSET:
             field_dict["folder_id"] = folder_id
         if managed_by is not UNSET:
@@ -163,6 +173,15 @@ class StudioFlowOut:
 
         updated_at = isoparse(d.pop("updated_at"))
 
+        def _parse_description(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        description = _parse_description(d.pop("description", UNSET))
+
         def _parse_folder_id(data: object) -> Union[None, Unset, str]:
             if data is None:
                 return data
@@ -208,6 +227,7 @@ class StudioFlowOut:
             name=name,
             published_version=published_version,
             updated_at=updated_at,
+            description=description,
             folder_id=folder_id,
             managed_by=managed_by,
             publish_status=publish_status,

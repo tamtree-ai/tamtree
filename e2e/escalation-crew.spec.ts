@@ -83,6 +83,7 @@ test('Support escalation crew: install, the crew canvas, and a streamed reply', 
 
   // -- 2. the crew editor is visibly a crew ------------------------------------
   await page.goto('/flows');
+  await page.getByRole('radio', { name: 'Table' }).click();
   const crewRow = page.getByRole('row', { name: /Escalation crew/ }).first();
   await expect(crewRow).toBeVisible();
   // FlowsPage shows the "AI crew" type on the row (DoD-2, plain language).

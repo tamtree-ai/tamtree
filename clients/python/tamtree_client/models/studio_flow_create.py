@@ -1,5 +1,5 @@
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar, Union
+from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -20,11 +20,13 @@ class StudioFlowCreate:
     Attributes:
         definition (FlowDefinition):
         name (str):
+        description (Union[None, Unset, str]):
         flow_type (Union[Unset, StudioFlowCreateFlowType]):  Default: StudioFlowCreateFlowType.PIPELINE.
     """
 
     definition: "FlowDefinition"
     name: str
+    description: Union[None, Unset, str] = UNSET
     flow_type: Union[Unset, StudioFlowCreateFlowType] = StudioFlowCreateFlowType.PIPELINE
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -32,6 +34,12 @@ class StudioFlowCreate:
         definition = self.definition.to_dict()
 
         name = self.name
+
+        description: Union[None, Unset, str]
+        if isinstance(self.description, Unset):
+            description = UNSET
+        else:
+            description = self.description
 
         flow_type: Union[Unset, str] = UNSET
         if not isinstance(self.flow_type, Unset):
@@ -45,6 +53,8 @@ class StudioFlowCreate:
                 "name": name,
             }
         )
+        if description is not UNSET:
+            field_dict["description"] = description
         if flow_type is not UNSET:
             field_dict["flow_type"] = flow_type
 
@@ -59,6 +69,15 @@ class StudioFlowCreate:
 
         name = d.pop("name")
 
+        def _parse_description(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        description = _parse_description(d.pop("description", UNSET))
+
         _flow_type = d.pop("flow_type", UNSET)
         flow_type: Union[Unset, StudioFlowCreateFlowType]
         if isinstance(_flow_type, Unset):
@@ -69,6 +88,7 @@ class StudioFlowCreate:
         studio_flow_create = cls(
             definition=definition,
             name=name,
+            description=description,
             flow_type=flow_type,
         )
 

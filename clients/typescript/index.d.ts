@@ -233,9 +233,10 @@ export interface paths {
         put?: never;
         /**
          * Run Flow
-         * @description Start a run. Waits up to the flow's `sync_timeout_ms` for a terminal
-         *     status (200), else returns the accepted run (202). An `Idempotency-Key`
-         *     replay returns the original run without starting a new one.
+         * @description Start a run, optionally with a trigger payload. Waits up to the flow's
+         *     `sync_timeout_ms` for a terminal status (200), else returns the accepted run
+         *     (202). An `Idempotency-Key` replay returns the original run without starting
+         *     a new one.
          */
         post: operations["run_flow_v1_flows__flow_id__run_post"];
         delete?: never;
@@ -2329,6 +2330,50 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** FlowRollup */
+        FlowRollup: {
+            /** Items */
+            items: components["schemas"]["FlowRollupEntry"][];
+            totals: components["schemas"]["FlowRollupTotals"];
+            /** Window Days */
+            window_days: number;
+        };
+        /**
+         * FlowRollupEntry
+         * @description One flow's window figures, for the `/flows` listing's stat strip,
+         *     sparklines and "most run"/"highest spend" sorts (listing conformance).
+         */
+        FlowRollupEntry: {
+            /** Failed Runs */
+            failed_runs: number;
+            /** Flow Id */
+            flow_id: string;
+            /** Last Run At */
+            last_run_at?: string | null;
+            /** Runs */
+            runs: number;
+            /** Runs By Day */
+            runs_by_day: number[];
+            /** Spend Usd */
+            spend_usd: number;
+        };
+        /** FlowRollupTotals */
+        FlowRollupTotals: {
+            /** Added This Month */
+            added_this_month: number;
+            /** Avg Run Ms */
+            avg_run_ms?: number | null;
+            /** Flows Total */
+            flows_total: number;
+            /** Runs */
+            runs: number;
+            /** Runs Prev */
+            runs_prev: number;
+            /** Spend Prev */
+            spend_prev: number;
+            /** Spend Usd */
+            spend_usd: number;
+        };
         /**
          * FlowSettings
          * @description Flow-level settings (WS7). `error_flow_id` names the pipeline flow to
@@ -4198,7 +4243,7 @@ export interface components {
              * Type
              * @enum {string}
              */
-            type: "string" | "number" | "boolean" | "options" | "multi_options" | "json" | "code" | "credential" | "agent_reference" | "crew_reference" | "notice" | "collection";
+            type: "string" | "number" | "boolean" | "options" | "multi_options" | "json" | "code" | "credential" | "agent_reference" | "crew_reference" | "loop_body_reference" | "notice" | "collection";
         };
         /** ParamOption */
         ParamOption: {
@@ -4827,6 +4872,24 @@ export interface components {
             /** Truncated */
             truncated: boolean;
         };
+        /**
+         * RunFlowIn
+         * @description Optional run body: `input` is the payload the flow's trigger node
+         *     receives, exactly as the webhook ingress and the MCP `run_flow` tool stage
+         *     theirs (§17.1 — one item on `main`, the object as its `json`).
+         *
+         *     Wrapped rather than posted bare so the body has somewhere to grow, and
+         *     `extra="forbid"` so a caller who posts their payload *unwrapped* is told to
+         *     wrap it. Ignoring the extra keys instead would start the run with an empty
+         *     trigger and report success, which is the failure this endpoint had before:
+         *     the body was read by nobody at all.
+         */
+        RunFlowIn: {
+            /** Input */
+            input?: {
+                [key: string]: unknown;
+            } | null;
+        };
         /** RunOut */
         RunOut: {
             /** Completed At */
@@ -5050,6 +5113,8 @@ export interface components {
         /** StudioFlowCreate */
         StudioFlowCreate: {
             definition: components["schemas"]["FlowDefinition"];
+            /** Description */
+            description?: string | null;
             /**
              * Flow Type
              * @default pipeline
@@ -5080,6 +5145,8 @@ export interface components {
             definition: {
                 [key: string]: unknown;
             } | null;
+            /** Description */
+            description?: string | null;
             /** Flow Type */
             flow_type: string;
             /** Folder Id */
@@ -5119,6 +5186,8 @@ export interface components {
         /** StudioFlowUpdate */
         StudioFlowUpdate: {
             definition?: components["schemas"]["FlowDefinition"] | null;
+            /** Description */
+            description?: string | null;
             /** Name */
             name?: string | null;
             /**
@@ -6337,7 +6406,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RunFlowIn"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

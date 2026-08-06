@@ -236,6 +236,44 @@ async def test_crew_flow_cannot_be_test_run(api: httpx.AsyncClient) -> None:
     assert "conversation" in error["message"]
 
 
+async def test_flow_description_create_update_duplicate(api: httpx.AsyncClient) -> None:
+    """`description` (listing conformance): settable on create, updatable in
+    place, and carried byte-for-byte into a duplicate — the same "copied
+    verbatim" contract `draft_definition` already gets."""
+    created = await api.post(
+        "/api/flows",
+        json={
+            "name": "described flow",
+            "definition": DRAFT_DEFINITION,
+            "description": "Handles support triage.",
+        },
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    flow = created.json()
+    assert flow["description"] == "Handles support triage."
+
+    fetched = await api.get(f"/api/flows/{flow['id']}")
+    assert fetched.json()["description"] == "Handles support triage."
+
+    updated = await api.put(
+        f"/api/flows/{flow['id']}", json={"description": "Escalates refunds."}, headers=CSRF
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["description"] == "Escalates refunds."
+
+    duplicated = await api.post(f"/api/flows/{flow['id']}/duplicate", headers=CSRF)
+    assert duplicated.status_code == 201, duplicated.text
+    assert duplicated.json()["description"] == "Escalates refunds."
+
+
+async def test_flow_description_defaults_to_none(api: httpx.AsyncClient) -> None:
+    """No backfill: a flow created without a description reads `None`, the
+    honest render `EntityCard` falls back to "No description yet" for."""
+    flow = await _create_flow(api, name="undescribed flow")
+    assert flow["description"] is None
+
+
 async def test_type_switch_reroutes_and_flips_run_guard(
     api: httpx.AsyncClient, admin_engine: AsyncEngine
 ) -> None:

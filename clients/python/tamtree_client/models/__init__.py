@@ -449,6 +449,10 @@ from .trigger_attention_out import TriggerAttentionOut
 from .trigger_attention_page import TriggerAttentionPage
 from .trigger_health_out import TriggerHealthOut
 from .trigger_health_page import TriggerHealthPage
+from .update_import_out import UpdateImportOut
+from .update_preview_out import UpdatePreviewOut
+from .upstream_check_in import UpstreamCheckIn
+from .upstream_check_out import UpstreamCheckOut
 from .usage_summary_out import UsageSummaryOut
 from .used_config_out import UsedConfigOut
 from .validation_error import ValidationError
@@ -925,6 +929,10 @@ __all__ = (
     "TriggerAttentionPage",
     "TriggerHealthOut",
     "TriggerHealthPage",
+    "UpdateImportOut",
+    "UpdatePreviewOut",
+    "UpstreamCheckIn",
+    "UpstreamCheckOut",
     "UsageSummaryOut",
     "UsedConfigOut",
     "ValidationError",

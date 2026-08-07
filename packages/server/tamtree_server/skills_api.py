@@ -4,7 +4,7 @@ import json
 import uuid
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol, cast
 
 from fastapi import APIRouter, Depends, Response
@@ -25,6 +25,12 @@ from tamtree_server.skill_provenance import (
     repo_directory,
     upsert_source_ref,
 )
+from tamtree_server.skill_upstream import (
+    UPSTREAM_CHECK_TTL_HOURS,
+    UpstreamError,
+    ls_remote,
+)
+from tamtree_server.skill_upstream import redact as redact_upstream
 from tamtree_server.skillgen_gateway import (
     SkillGenerateIn,
     SkillGenerateOut,
@@ -508,6 +514,291 @@ async def import_skills_from_source(
     for version_id in version_ids:
         await _dispatch_skill_scan(deps, ctx.workspace_id, version_id)
     return SkillImportOut(created=created, updated=updated, items=[_skill_out(r) for r in rows])
+
+
+# -- upstream updates (T6, D-SK4) -----------------------------------------------
+
+
+class UpstreamCheckIn(BaseModel):
+    #: Ignore the 24h throttle. The button the user pressed, not the page load.
+    force: bool = False
+
+
+class UpstreamCheckOut(BaseModel):
+    state: str
+    imported_commit_sha: str | None = None
+    upstream_commit_sha: str | None = None
+    checked_at: datetime | None = None
+    #: True when the stored answer was returned without a network call.
+    throttled: bool = False
+
+
+class UpdatePreviewOut(BaseModel):
+    current_md: str
+    upstream_md: str
+    upstream_commit: str | None = None
+    unchanged: bool
+
+
+class UpdateImportOut(BaseModel):
+    skill: SkillOut
+    #: False when upstream turned out to hold the same bytes — the ref row is
+    #: refreshed but no version is created, because a version that differs from
+    #: its predecessor in nothing is history nobody wants.
+    updated: bool
+
+
+class _GitOrigin(Protocol):
+    repo_url: str | None
+    repo_ref: str | None
+    repo_path: str | None
+    imported_commit_sha: str | None
+    upstream_commit_sha: str | None
+    upstream_state: str
+    last_checked_at: datetime | None
+    name: str
+
+
+async def _git_origin(conn: AsyncConnection, skill_id: str) -> _GitOrigin:
+    """The provenance row for a git-imported skill, or a plain 409.
+
+    Update tracking only means anything for a skill with a repository behind it;
+    for everything else there is no upstream to be newer than."""
+    await _require_skill(conn, skill_id)
+    row = (
+        await conn.execute(
+            text(
+                "SELECT r.repo_url, r.repo_ref, r.repo_path, r.imported_commit_sha,"
+                " r.upstream_commit_sha, r.upstream_state::text AS upstream_state,"
+                " r.last_checked_at, s.name"
+                " FROM skill_source_refs r JOIN skills s ON s.id = r.skill_id"
+                " WHERE r.skill_id = :id AND r.kind = 'git'"
+            ),
+            {"id": skill_id},
+        )
+    ).first()
+    if row is None:
+        raise ApiError(409, "not_git_imported", "this skill wasn't imported from a repository")
+    return cast(_GitOrigin, row)
+
+
+def _git_source(deps: V1Deps) -> Any:
+    source = deps.registry.skill_sources().get("git")
+    if source is None:
+        raise ApiError(
+            409, "unknown_skill_source", "the git skill source isn't installed on this instance"
+        )
+    return source
+
+
+async def _fetch_upstream_document(deps: V1Deps, origin: _GitOrigin) -> tuple[str, str | None]:
+    """The upstream copy of this one skill: `(content_md, commit_sha)`.
+
+    Refetches through the registered source with the stored coordinates, then
+    matches on the frontmatter name — the same key the import upserts by, so
+    "the same skill" means the same thing on both sides."""
+    source = _git_source(deps)
+    url = str(origin.repo_url or "")
+    # IS7, re-checked at the point of use: the stored URL is data, and this is
+    # where it becomes a network call.
+    if not url.startswith("https://") and not getattr(source, "allow_local_urls", False):
+        raise ApiError(
+            422,
+            "skill_source_error",
+            f"only https:// repository URLs are allowed, got {redact_upstream(url)!r}",
+        )
+    config = {"url": url, "ref": origin.repo_ref or "", "path": origin.repo_path or ""}
+    try:
+        documents = await source.fetch(config)
+    except Exception as error:  # a plugin boundary: anything may come out
+        raise ApiError(422, "skill_source_error", str(error)) from error
+    for document in documents:
+        try:
+            parsed = parse_skill_markdown(document.content_md)
+        except SkillMarkdownError:
+            continue
+        if parsed.name == origin.name:
+            return document.content_md, document.source_commit
+    raise ApiError(409, "gone_upstream", "this skill no longer exists in the repository")
+
+
+@skills_router.post("/{skill_id}/check-upstream")
+async def check_skill_upstream(
+    skill_id: str, body: UpstreamCheckIn, ctx: WorkspaceDep, deps: DepsDep
+) -> UpstreamCheckOut:
+    """Has the repository moved since this skill was imported?
+
+    One `git ls-remote`, throttled to once a day unless forced, so the page can
+    ask for every git skill it lists without turning a page load into a burst of
+    network calls.
+
+    **Repo-level granularity.** A moved HEAD means the repository changed, not
+    necessarily this skill's file — the file-level answer costs a clone and lives
+    in `preview-update`, which the user asks for explicitly. Saying "update
+    available" and then showing an identical diff is the honest failure mode
+    here; the reverse would be silence about a real change."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        origin = await _git_origin(conn, skill_id)
+    fresh = origin.last_checked_at is not None and (
+        datetime.now(UTC) - origin.last_checked_at < timedelta(hours=UPSTREAM_CHECK_TTL_HOURS)
+    )
+    if fresh and not body.force:
+        return UpstreamCheckOut(
+            state=origin.upstream_state,
+            imported_commit_sha=origin.imported_commit_sha,
+            upstream_commit_sha=origin.upstream_commit_sha,
+            checked_at=origin.last_checked_at,
+            throttled=True,
+        )
+
+    allow_local = getattr(_git_source(deps), "allow_local_urls", False)
+    try:
+        upstream_sha = await ls_remote(
+            str(origin.repo_url or ""), str(origin.repo_ref or ""), allow_local_urls=allow_local
+        )
+    except UpstreamError as error:
+        raise ApiError(422, "skill_source_error", str(error)) from error
+
+    if not origin.imported_commit_sha or not upstream_sha:
+        # Imported before update tracking, or a ref that no longer resolves.
+        # Either way we cannot compare, and claiming "current" would be a lie
+        # that hides a real update.
+        state = "unknown"
+    elif upstream_sha == origin.imported_commit_sha:
+        state = "current"
+    else:
+        state = "update_available"
+
+    async with _tx(deps, ctx.workspace_id) as conn:
+        checked_at = (
+            await conn.execute(
+                text(
+                    "UPDATE skill_source_refs"
+                    " SET upstream_commit_sha = :sha,"
+                    "     upstream_state = CAST(:state AS skill_upstream_state),"
+                    "     last_checked_at = now(), updated_at = now()"
+                    " WHERE skill_id = :id RETURNING last_checked_at"
+                ),
+                {"sha": upstream_sha, "state": state, "id": skill_id},
+            )
+        ).scalar_one()
+    return UpstreamCheckOut(
+        state=state,
+        imported_commit_sha=origin.imported_commit_sha,
+        upstream_commit_sha=upstream_sha,
+        checked_at=checked_at,
+    )
+
+
+@skills_router.post("/{skill_id}/preview-update")
+async def preview_skill_update(skill_id: str, ctx: WorkspaceDep, deps: DepsDep) -> UpdatePreviewOut:
+    """The upstream copy of this skill, side by side with the stored one. Writes
+    nothing — the user decides after seeing the diff, which is the point."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        origin = await _git_origin(conn, skill_id)
+        row = await _fetch_skill(conn, skill_id)
+    if row is None:  # pragma: no cover - _git_origin already required it
+        raise ApiError(404, "not_found", f"skill {skill_id} not found")
+    upstream_md, upstream_commit = await _fetch_upstream_document(deps, origin)
+    current_md = str(row.content_md or "")
+    return UpdatePreviewOut(
+        current_md=current_md,
+        upstream_md=upstream_md,
+        upstream_commit=upstream_commit,
+        unchanged=upstream_md == current_md,
+    )
+
+
+@skills_router.post("/{skill_id}/import-update")
+async def import_skill_update(skill_id: str, ctx: WorkspaceDep, deps: DepsDep) -> UpdateImportOut:
+    """Take the upstream copy as a new version — through the funnel (IS3).
+
+    **An update can quarantine, and that is the feature working.** Upstream
+    content is untrusted every time it arrives, not only the first time; a repo
+    that grows a leaked key between imports is exactly the case D6 exists for.
+    Agents keep the clean version they pinned until someone attaches the new
+    one, so a bad update costs a review, not an outage."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        origin = await _git_origin(conn, skill_id)
+        row = await _fetch_skill(conn, skill_id)
+    if row is None:  # pragma: no cover - _git_origin already required it
+        raise ApiError(404, "not_found", f"skill {skill_id} not found")
+    upstream_md, upstream_commit = await _fetch_upstream_document(deps, origin)
+
+    if upstream_md == str(row.content_md or ""):
+        # Nothing to import. Record that we looked, so the badge clears.
+        async with _tx(deps, ctx.workspace_id) as conn:
+            await conn.execute(
+                text(
+                    "UPDATE skill_source_refs"
+                    " SET imported_commit_sha = COALESCE(:sha, imported_commit_sha),"
+                    "     upstream_commit_sha = :sha,"
+                    "     upstream_state = 'current', last_checked_at = now(),"
+                    "     updated_at = now()"
+                    " WHERE skill_id = :id"
+                ),
+                {"sha": upstream_commit, "id": skill_id},
+            )
+            refreshed = await _fetch_skill(conn, skill_id)
+        assert refreshed is not None
+        return UpdateImportOut(skill=_skill_out(refreshed), updated=False)
+
+    parsed, scan = _parse_and_scan(upstream_md)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        next_version = (
+            await conn.execute(
+                text(
+                    "SELECT COALESCE(MAX(version), 0) + 1 AS v"
+                    " FROM skill_versions WHERE skill_id = :id"
+                ),
+                {"id": skill_id},
+            )
+        ).scalar_one()
+        version_id = str(uuid7())
+        await conn.execute(
+            text("UPDATE skills SET name = :name, updated_at = now() WHERE id = :id"),
+            {"name": parsed.name, "id": skill_id},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO skill_versions"
+                " (id, workspace_id, skill_id, version, content_md, description,"
+                " scan_status, scan_findings)"
+                " VALUES (:id, :workspace_id, :skill_id, :version, :content_md,"
+                " :description, :scan_status, CAST(:scan_findings AS jsonb))"
+            ),
+            {
+                "id": version_id,
+                "workspace_id": ctx.workspace_id,
+                "skill_id": skill_id,
+                "version": next_version,
+                "content_md": upstream_md,
+                "description": parsed.description,
+                "scan_status": scan.status,
+                "scan_findings": json.dumps([f.model_dump() for f in scan.findings]),
+            },
+        )
+        await conn.execute(
+            text(
+                "UPDATE skills SET active_version_id = :version_id, updated_at = now()"
+                " WHERE id = :id"
+            ),
+            {"version_id": version_id, "id": skill_id},
+        )
+        await conn.execute(
+            text(
+                "UPDATE skill_source_refs"
+                " SET imported_commit_sha = :sha, upstream_commit_sha = :sha,"
+                "     upstream_state = 'current', last_checked_at = now(), updated_at = now()"
+                " WHERE skill_id = :id"
+            ),
+            {"sha": upstream_commit, "id": skill_id},
+        )
+        refreshed = await _fetch_skill(conn, skill_id)
+    if refreshed is None:  # pragma: no cover
+        raise ApiError(500, "internal", "skill update failed")
+    await _dispatch_skill_scan(deps, ctx.workspace_id, version_id)
+    return UpdateImportOut(skill=_skill_out(refreshed), updated=True)
 
 
 @skills_router.patch("/{skill_id}")

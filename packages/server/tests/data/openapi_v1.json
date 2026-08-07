@@ -13466,6 +13466,120 @@
         "title": "TriggerHealthPage",
         "type": "object"
       },
+      "UpdateImportOut": {
+        "properties": {
+          "skill": {
+            "$ref": "#/components/schemas/SkillOut"
+          },
+          "updated": {
+            "title": "Updated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "skill",
+          "updated"
+        ],
+        "title": "UpdateImportOut",
+        "type": "object"
+      },
+      "UpdatePreviewOut": {
+        "properties": {
+          "current_md": {
+            "title": "Current Md",
+            "type": "string"
+          },
+          "unchanged": {
+            "title": "Unchanged",
+            "type": "boolean"
+          },
+          "upstream_commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upstream Commit"
+          },
+          "upstream_md": {
+            "title": "Upstream Md",
+            "type": "string"
+          }
+        },
+        "required": [
+          "current_md",
+          "upstream_md",
+          "unchanged"
+        ],
+        "title": "UpdatePreviewOut",
+        "type": "object"
+      },
+      "UpstreamCheckIn": {
+        "properties": {
+          "force": {
+            "default": false,
+            "title": "Force",
+            "type": "boolean"
+          }
+        },
+        "title": "UpstreamCheckIn",
+        "type": "object"
+      },
+      "UpstreamCheckOut": {
+        "properties": {
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "imported_commit_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Commit Sha"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "throttled": {
+            "default": false,
+            "title": "Throttled",
+            "type": "boolean"
+          },
+          "upstream_commit_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upstream Commit Sha"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "UpstreamCheckOut",
+        "type": "object"
+      },
       "UsageSummaryOut": {
         "properties": {
           "budget": {

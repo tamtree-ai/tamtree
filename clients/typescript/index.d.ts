@@ -5816,6 +5816,47 @@ export interface components {
              */
             items: components["schemas"]["TriggerHealthOut"][];
         };
+        /** UpdateImportOut */
+        UpdateImportOut: {
+            skill: components["schemas"]["SkillOut"];
+            /** Updated */
+            updated: boolean;
+        };
+        /** UpdatePreviewOut */
+        UpdatePreviewOut: {
+            /** Current Md */
+            current_md: string;
+            /** Unchanged */
+            unchanged: boolean;
+            /** Upstream Commit */
+            upstream_commit?: string | null;
+            /** Upstream Md */
+            upstream_md: string;
+        };
+        /** UpstreamCheckIn */
+        UpstreamCheckIn: {
+            /**
+             * Force
+             * @default false
+             */
+            force: boolean;
+        };
+        /** UpstreamCheckOut */
+        UpstreamCheckOut: {
+            /** Checked At */
+            checked_at?: string | null;
+            /** Imported Commit Sha */
+            imported_commit_sha?: string | null;
+            /** State */
+            state: string;
+            /**
+             * Throttled
+             * @default false
+             */
+            throttled: boolean;
+            /** Upstream Commit Sha */
+            upstream_commit_sha?: string | null;
+        };
         /** UsageSummaryOut */
         UsageSummaryOut: {
             budget: components["schemas"]["BudgetOut"] | null;

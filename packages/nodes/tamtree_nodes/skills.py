@@ -55,7 +55,12 @@ class GitSkillSource:
     name: ClassVar[str] = "git"
 
     def __init__(self, *, allow_local_urls: bool = False, timeout_s: float = 60.0) -> None:
-        self._allow_local_urls = allow_local_urls
+        # Public: the skills API re-checks the URL scheme itself before every
+        # update fetch (IS7) and has to apply the *same* posture as the source
+        # it is about to call, or a test fixture repo would pass one guard and
+        # fail the other. A source that does not declare the relaxation gets the
+        # strict guard, which is the safe default.
+        self.allow_local_urls = allow_local_urls
         self._timeout_s = timeout_s
 
     async def fetch(self, config: dict[str, Any]) -> list[SkillDocument]:
@@ -64,7 +69,7 @@ class GitSkillSource:
         subdir = str(config.get("path") or "").strip()
         if not url:
             raise SkillSourceError("the git source needs a repository 'url'")
-        if not url.startswith("https://") and not self._allow_local_urls:
+        if not url.startswith("https://") and not self.allow_local_urls:
             raise SkillSourceError(
                 f"only https:// repository URLs are allowed, got {_redact(url)!r}"
             )

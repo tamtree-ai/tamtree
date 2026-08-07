@@ -72,12 +72,13 @@ class GitSkillSource:
         clone_dir = Path(tempfile.mkdtemp(prefix="tamtree-skill-git-"))
         try:
             await self._clone(url, ref, clone_dir)
+            commit = await self._head_sha(clone_dir)
             root = (clone_dir / subdir).resolve() if subdir else clone_dir.resolve()
             if not root.is_relative_to(clone_dir.resolve()):
                 raise SkillSourceError(f"'path' must stay inside the repository: {subdir!r}")
             if not root.is_dir():
                 raise SkillSourceError(f"the repository has no directory {subdir!r}")
-            return self._collect(url, ref, root)
+            return self._collect(url, ref, root, commit)
         finally:
             await asyncio.to_thread(shutil.rmtree, clone_dir, ignore_errors=True)
 
@@ -115,7 +116,43 @@ class GitSkillSource:
                 + (f": {detail[-1]}" if detail else "")
             )
 
-    def _collect(self, url: str, ref: str, root: Path) -> list[SkillDocument]:
+    async def _head_sha(self, dest: Path) -> str | None:
+        """The commit the clone landed on, for upstream update tracking (D-SK4).
+
+        Best-effort by contract: skills in the wild version themselves in a
+        README, not in git tags (the humanizer repo is the reference case), so
+        the SHA is the only comparable revision — but failing a whole import
+        because `rev-parse` did not answer would trade a working fetch for a
+        nice-to-have. Every failure returns None and the ref row records
+        "imported before update tracking"."""
+        env = os.environ | {"GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "true"}
+        try:
+            process = await asyncio.create_subprocess_exec(
+                "git",
+                "-C",
+                str(dest),
+                "rev-parse",
+                "HEAD",
+                env=env,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+        except OSError:
+            return None
+        try:
+            stdout, _ = await asyncio.wait_for(process.communicate(), timeout=self._timeout_s)
+        except TimeoutError:
+            process.kill()
+            await process.wait()
+            return None
+        if process.returncode != 0:
+            return None
+        sha = stdout.decode("utf-8", errors="replace").strip()
+        return sha or None
+
+    def _collect(
+        self, url: str, ref: str, root: Path, commit: str | None = None
+    ) -> list[SkillDocument]:
         files = sorted(path for path in root.rglob("SKILL.md") if path.is_file())
         flat = not files
         if flat:  # WS7 skills/ export layout: one flat .md per skill
@@ -143,6 +180,7 @@ class GitSkillSource:
                     name=name,
                     content_md=content,
                     source_ref=f"{_redact(url)}@{ref or 'HEAD'}:{relative}",
+                    source_commit=commit,
                 )
             )
         return documents

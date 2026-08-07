@@ -59,6 +59,7 @@ from tamtree_server.declarative_extensions import (
     declarative_node_manifests_on,
     upsert_declarative_extension,
 )
+from tamtree_server.skill_provenance import upsert_source_ref
 
 MANIFEST_PATH = "template.yaml"
 MAX_PACKAGE_BYTES = 5 * 1024 * 1024  # compressed and per decompressed member
@@ -1090,6 +1091,9 @@ async def _install_template_package(
             text("UPDATE skills SET active_version_id = :vid WHERE id = :id"),
             {"vid": version_id, "id": skill_id},
         )
+        # D-SK4 provenance: "from template" is a server-set kind, recorded here
+        # so the skills page can say where an installed skill came from.
+        await upsert_source_ref(conn, workspace_id, skill_id, kind="template")
         result.skills[skill.metadata.name] = skill_id
         result.skill_versions[skill.metadata.name] = version_id
 

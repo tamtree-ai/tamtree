@@ -15,6 +15,15 @@ from tamtree_ai.skillscan import ScanResult, scan_skill_markdown
 from tamtree_sdk.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.skill_provenance import (
+    CLIENT_SOURCE_KINDS,
+    SourceKind,
+    frontmatter_version,
+    redact_repo_url,
+    relative_from_source_ref,
+    repo_directory,
+    upsert_source_ref,
+)
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 __all__ = ["skills_router"]
@@ -39,6 +48,10 @@ class ScanFindingOut(BaseModel):
 
 class SkillCreate(BaseModel):
     content_md: str
+    #: Where this content came from, for the provenance line in the UI (D-SK4).
+    #: Only the client-declarable kinds — `git` and `template` are server-set,
+    #: so a client can never forge a "from Git" trust cue (422 if it tries).
+    origin: str = "inline"
 
 
 class SkillUpdate(BaseModel):
@@ -158,6 +171,14 @@ async def list_skills(ctx: WorkspaceDep, deps: DepsDep) -> SkillPage:
 @skills_router.post("", status_code=201)
 async def create_skill(body: SkillCreate, ctx: WorkspaceDep, deps: DepsDep) -> SkillOut:
     parsed, scan = _parse_and_scan(body.content_md)
+    if body.origin not in CLIENT_SOURCE_KINDS:
+        allowed = ", ".join(CLIENT_SOURCE_KINDS)
+        raise ApiError(
+            422,
+            "validation_error",
+            f"origin must be one of {allowed} — 'git' and 'template' are set by the server",
+        )
+    origin: SourceKind = body.origin
     skill_id = str(uuid7())
     version_id = str(uuid7())
     findings_json = json.dumps([finding.model_dump() for finding in scan.findings])
@@ -191,6 +212,7 @@ async def create_skill(body: SkillCreate, ctx: WorkspaceDep, deps: DepsDep) -> S
             ),
             {"version_id": version_id, "id": skill_id},
         )
+        await upsert_source_ref(conn, ctx.workspace_id, skill_id, kind=origin)
         row = (
             await conn.execute(
                 text(
@@ -250,7 +272,7 @@ async def import_skills_from_source(
 
     # Parse + scan everything before the first write: one bad SKILL.md aborts
     # the whole import (same fail-closed posture as git sync).
-    staged: list[tuple[Any, ScanResult, str]] = []
+    staged: list[tuple[Any, ScanResult, str, Any]] = []
     seen: set[str] = set()
     for document in documents:
         parsed, scan = _parse_and_scan(document.content_md)
@@ -259,14 +281,24 @@ async def import_skills_from_source(
                 422, "validation_error", f"the source has two skills named {parsed.name!r}"
             )
         seen.add(parsed.name)
-        staged.append((parsed, scan, document.content_md))
+        staged.append((parsed, scan, document.content_md, document))
+
+    # D-SK4 provenance is recorded for the `git` source only: `skill_source_kind`
+    # has no member for a third-party source, and inventing one ("plugin") would
+    # put a trust cue in the UI that nothing downstream knows how to check. A
+    # plugin-source skill therefore has no ref row and reads as inline — the
+    # same honest default as a skill imported before this table existed.
+    is_git = body.source == "git"
+    repo_url = redact_repo_url(str(body.config.get("url") or "")) if is_git else None
+    repo_ref = str(body.config.get("ref") or "") if is_git else None
+    config_path = str(body.config.get("path") or "")
 
     created: list[str] = []
     updated: list[str] = []
     version_ids: list[str] = []
     rows: list[SkillRow] = []
     async with _tx(deps, ctx.workspace_id) as conn:
-        for parsed, scan, content_md in staged:
+        for parsed, scan, content_md, document in staged:
             existing = (
                 await conn.execute(
                     text("SELECT id FROM skills WHERE name = :name"), {"name": parsed.name}
@@ -326,6 +358,24 @@ async def import_skills_from_source(
                 ),
                 {"version_id": version_id, "id": skill_id},
             )
+            if is_git:
+                await upsert_source_ref(
+                    conn,
+                    ctx.workspace_id,
+                    skill_id,
+                    kind="git",
+                    repo_url=repo_url,
+                    repo_ref=repo_ref,
+                    repo_path=repo_directory(
+                        config_path, relative_from_source_ref(document.source_ref)
+                    ),
+                    imported_commit_sha=document.source_commit,
+                    imported_frontmatter_version=frontmatter_version(content_md),
+                    # Just fetched: this copy *is* the upstream one, and the
+                    # check is throttled off `last_checked_at` (T6).
+                    upstream_state="current" if document.source_commit else "unknown",
+                    touch_checked_at=True,
+                )
             version_ids.append(version_id)
             row = (
                 await conn.execute(

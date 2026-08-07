@@ -5023,6 +5023,11 @@ export interface components {
         SkillCreate: {
             /** Content Md */
             content_md: string;
+            /**
+             * Origin
+             * @default inline
+             */
+            origin: string;
         };
         /** SkillImportBody */
         SkillImportBody: {

@@ -89,6 +89,45 @@ async def test_fetch_checks_out_the_named_ref(tmp_path: Path, source: GitSkillSo
     assert feature_docs[0].source_ref == f"{url}@feature:skills/hello/SKILL.md"
 
 
+async def test_fetch_stamps_the_head_commit_on_every_document(
+    tmp_path: Path, source: GitSkillSource
+) -> None:
+    """D-SK4: skills in the wild carry no git tags, so the commit SHA is the
+    only comparable revision — every document from one fetch shares it."""
+    root = tmp_path / "repo"
+    url = _make_repo(
+        root,
+        {
+            "skills/hello/SKILL.md": SKILL_MD.format(name="hello"),
+            "skills/other/SKILL.md": SKILL_MD.format(name="other"),
+        },
+    )
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+    documents = await source.fetch({"url": url})
+    assert {d.source_commit for d in documents} == {head}
+    assert len(head) == 40
+
+
+async def test_a_missing_head_sha_does_not_fail_the_fetch(
+    tmp_path: Path, source: GitSkillSource, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Best-effort by contract: losing update tracking must never cost the user
+    the import itself."""
+    url = _make_repo(tmp_path / "repo", {"SKILL.md": SKILL_MD.format(name="hello")})
+
+    async def _no_sha(self: GitSkillSource, dest: Path) -> str | None:
+        return None
+
+    monkeypatch.setattr(GitSkillSource, "_head_sha", _no_sha)
+    documents = await source.fetch({"url": url})
+    assert len(documents) == 1
+    assert "name: hello" in documents[0].content_md
+    assert documents[0].source_commit is None
+
+
 async def test_rejects_non_https_urls_by_default(tmp_path: Path) -> None:
     url = _make_repo(tmp_path / "repo", {"SKILL.md": SKILL_MD.format(name="hello")})
     with pytest.raises(SkillSourceError, match="only https://"):

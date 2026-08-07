@@ -4927,6 +4927,11 @@ export interface components {
             detail: string;
             /** Rule */
             rule: string;
+            /**
+             * Severity
+             * @default block
+             */
+            severity: string;
         };
         /** SearchChunkOut */
         SearchChunkOut: {

@@ -11212,6 +11212,11 @@
           "rule": {
             "title": "Rule",
             "type": "string"
+          },
+          "severity": {
+            "default": "block",
+            "title": "Severity",
+            "type": "string"
           }
         },
         "required": [

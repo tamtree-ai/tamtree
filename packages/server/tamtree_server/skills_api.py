@@ -44,6 +44,10 @@ async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]
 class ScanFindingOut(BaseModel):
     rule: str
     detail: str
+    #: `block` | `warn` | `info` (D-SK3). Defaults to `block` so findings stored
+    #: before the severity tier existed read as what they were — they did
+    #: quarantine. Only `block` affects `scan_status`.
+    severity: str = "block"
 
 
 class SkillCreate(BaseModel):
@@ -100,7 +104,13 @@ def _parse_findings(raw: object) -> list[ScanFindingOut]:
     findings: list[ScanFindingOut] = []
     for item in parsed:
         if isinstance(item, Mapping):
-            findings.append(ScanFindingOut(rule=str(item["rule"]), detail=str(item["detail"])))
+            findings.append(
+                ScanFindingOut(
+                    rule=str(item["rule"]),
+                    detail=str(item["detail"]),
+                    severity=str(item.get("severity") or "block"),
+                )
+            )
     return findings
 
 

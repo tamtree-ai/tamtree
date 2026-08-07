@@ -242,6 +242,11 @@ def scan_package_for_secrets(package: TemplatePackage) -> None:
     for path, resource in package.resources:
         result = scan_skill_markdown(_resource_yaml(resource))
         for finding in result.findings:
+            # Secret material only (D-SK3): the scanner's advisory tier is
+            # authoring feedback for a skill author, and a flow definition that
+            # links to a documentation site is not smuggling a credential.
+            if finding.severity != "block":
+                continue
             if finding.rule == "size" and resource.kind != "Skill":
                 continue
             findings.append(f"{path}: {finding.rule} — {finding.detail}")

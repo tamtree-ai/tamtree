@@ -94,6 +94,44 @@ async def test_create_quarantined_skill(api: httpx.AsyncClient) -> None:
         assert AWS_KEY not in finding["detail"]
 
 
+ADVISORY_SKILL = """---
+name: linky-skill
+description: Links.
+---
+
+Read https://example.com/docs before answering.
+"""
+
+
+async def test_an_advisory_only_skill_is_clean_and_carries_its_severities(
+    api: httpx.AsyncClient,
+) -> None:
+    """D-SK3: warn/info findings reach the client — the report renders them —
+    but the version scans clean and stays attachable."""
+    create = await api.post("/api/skills", json={"content_md": ADVISORY_SKILL}, headers=CSRF)
+    assert create.status_code == 201, create.text
+    skill = create.json()
+    assert skill["scan_status"] == "clean"
+    assert {f["rule"]: f["severity"] for f in skill["scan_findings"]} == {
+        "weak_description": "warn",
+        "external_urls": "info",
+    }
+
+    listed = await api.get("/api/skills")
+    stored = next(item for item in listed.json()["items"] if item["id"] == skill["id"])
+    # the severities survive the JSONB round-trip, not just the write response
+    assert {f["rule"]: f["severity"] for f in stored["scan_findings"]} == {
+        "weak_description": "warn",
+        "external_urls": "info",
+    }
+
+
+async def test_blocking_findings_report_their_severity(api: httpx.AsyncClient) -> None:
+    create = await api.post("/api/skills", json={"content_md": QUARANTINED_SKILL}, headers=CSRF)
+    blocking = [f for f in create.json()["scan_findings"] if f["rule"] == "aws_access_key_id"]
+    assert blocking and blocking[0]["severity"] == "block"
+
+
 async def test_create_missing_frontmatter_rejected(api: httpx.AsyncClient) -> None:
     create = await api.post(
         "/api/skills",

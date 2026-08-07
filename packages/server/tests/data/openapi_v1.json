@@ -11519,6 +11519,11 @@
       },
       "SkillOut": {
         "properties": {
+          "attached_agents": {
+            "default": 0,
+            "title": "Attached Agents",
+            "type": "integer"
+          },
           "content_md": {
             "title": "Content Md",
             "type": "string"
@@ -11554,6 +11559,16 @@
           "skill_version_id": {
             "title": "Skill Version Id",
             "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SkillSourceOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "updated_at": {
             "format": "date-time",
@@ -11596,6 +11611,70 @@
         "title": "SkillPage",
         "type": "object"
       },
+      "SkillSourceOut": {
+        "description": "Where a skill came from (D-SK4). Absent on skills created before\n`skill_source_refs` existed, which the client renders as inline.",
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Checked At"
+          },
+          "repo_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo Path"
+          },
+          "repo_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo Ref"
+          },
+          "repo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo Url"
+          },
+          "upstream_state": {
+            "default": "unknown",
+            "title": "Upstream State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "SkillSourceOut",
+        "type": "object"
+      },
       "SkillUpdate": {
         "properties": {
           "content_md": {
@@ -11607,6 +11686,113 @@
           "content_md"
         ],
         "title": "SkillUpdate",
+        "type": "object"
+      },
+      "SkillVersionDetailOut": {
+        "properties": {
+          "content_md": {
+            "title": "Content Md",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "scan_findings": {
+            "items": {
+              "$ref": "#/components/schemas/ScanFindingOut"
+            },
+            "title": "Scan Findings",
+            "type": "array"
+          },
+          "scan_status": {
+            "title": "Scan Status",
+            "type": "string"
+          },
+          "skill_version_id": {
+            "title": "Skill Version Id",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "skill_version_id",
+          "description",
+          "scan_status",
+          "created_at",
+          "is_active",
+          "content_md",
+          "scan_findings"
+        ],
+        "title": "SkillVersionDetailOut",
+        "type": "object"
+      },
+      "SkillVersionOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "scan_status": {
+            "title": "Scan Status",
+            "type": "string"
+          },
+          "skill_version_id": {
+            "title": "Skill Version Id",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "skill_version_id",
+          "description",
+          "scan_status",
+          "created_at",
+          "is_active"
+        ],
+        "title": "SkillVersionOut",
+        "type": "object"
+      },
+      "SkillVersionPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SkillVersionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "SkillVersionPage",
         "type": "object"
       },
       "StepOut": {

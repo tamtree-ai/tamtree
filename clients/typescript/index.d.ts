@@ -5057,6 +5057,11 @@ export interface components {
         };
         /** SkillOut */
         SkillOut: {
+            /**
+             * Attached Agents
+             * @default 0
+             */
+            attached_agents: number;
             /** Content Md */
             content_md: string;
             /**
@@ -5076,6 +5081,7 @@ export interface components {
             scan_status: string;
             /** Skill Version Id */
             skill_version_id: string;
+            source?: components["schemas"]["SkillSourceOut"] | null;
             /**
              * Updated At
              * Format: date-time
@@ -5089,10 +5095,77 @@ export interface components {
             /** Items */
             items: components["schemas"]["SkillOut"][];
         };
+        /**
+         * SkillSourceOut
+         * @description Where a skill came from (D-SK4). Absent on skills created before
+         *     `skill_source_refs` existed, which the client renders as inline.
+         */
+        SkillSourceOut: {
+            /** Kind */
+            kind: string;
+            /** Last Checked At */
+            last_checked_at?: string | null;
+            /** Repo Path */
+            repo_path?: string | null;
+            /** Repo Ref */
+            repo_ref?: string | null;
+            /** Repo Url */
+            repo_url?: string | null;
+            /**
+             * Upstream State
+             * @default unknown
+             */
+            upstream_state: string;
+        };
         /** SkillUpdate */
         SkillUpdate: {
             /** Content Md */
             content_md: string;
+        };
+        /** SkillVersionDetailOut */
+        SkillVersionDetailOut: {
+            /** Content Md */
+            content_md: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Description */
+            description: string;
+            /** Is Active */
+            is_active: boolean;
+            /** Scan Findings */
+            scan_findings: components["schemas"]["ScanFindingOut"][];
+            /** Scan Status */
+            scan_status: string;
+            /** Skill Version Id */
+            skill_version_id: string;
+            /** Version */
+            version: number;
+        };
+        /** SkillVersionOut */
+        SkillVersionOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Description */
+            description: string;
+            /** Is Active */
+            is_active: boolean;
+            /** Scan Status */
+            scan_status: string;
+            /** Skill Version Id */
+            skill_version_id: string;
+            /** Version */
+            version: number;
+        };
+        /** SkillVersionPage */
+        SkillVersionPage: {
+            /** Items */
+            items: components["schemas"]["SkillVersionOut"][];
         };
         /** StepOut */
         StepOut: {

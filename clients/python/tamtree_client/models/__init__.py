@@ -389,7 +389,11 @@ from .skill_import_body_config import SkillImportBodyConfig
 from .skill_import_out import SkillImportOut
 from .skill_out import SkillOut
 from .skill_page import SkillPage
+from .skill_source_out import SkillSourceOut
 from .skill_update import SkillUpdate
+from .skill_version_detail_out import SkillVersionDetailOut
+from .skill_version_out import SkillVersionOut
+from .skill_version_page import SkillVersionPage
 from .step_out import StepOut
 from .step_out_error_type_0 import StepOutErrorType0
 from .step_page import StepPage
@@ -856,7 +860,11 @@ __all__ = (
     "SkillImportOut",
     "SkillOut",
     "SkillPage",
+    "SkillSourceOut",
     "SkillUpdate",
+    "SkillVersionDetailOut",
+    "SkillVersionOut",
+    "SkillVersionPage",
     "StepOut",
     "StepOutErrorType0",
     "StepPage",

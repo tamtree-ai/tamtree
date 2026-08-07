@@ -11466,6 +11466,55 @@
         "title": "SkillCreate",
         "type": "object"
       },
+      "SkillGenerateIn": {
+        "properties": {
+          "model_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Profile"
+          },
+          "prompt": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Prompt",
+            "type": "string"
+          }
+        },
+        "required": [
+          "prompt"
+        ],
+        "title": "SkillGenerateIn",
+        "type": "object"
+      },
+      "SkillGenerateOut": {
+        "properties": {
+          "model_used": {
+            "title": "Model Used",
+            "type": "string"
+          },
+          "skill_markdown": {
+            "title": "Skill Markdown",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "skill_markdown",
+          "model_used",
+          "source"
+        ],
+        "title": "SkillGenerateOut",
+        "type": "object"
+      },
       "SkillImportBody": {
         "properties": {
           "config": {
@@ -11609,6 +11658,53 @@
           "items"
         ],
         "title": "SkillPage",
+        "type": "object"
+      },
+      "SkillRefineIn": {
+        "properties": {
+          "current_markdown": {
+            "maxLength": 65536,
+            "title": "Current Markdown",
+            "type": "string"
+          },
+          "instruction": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Instruction",
+            "type": "string"
+          },
+          "transcript": {
+            "items": {
+              "$ref": "#/components/schemas/TranscriptTurn"
+            },
+            "maxItems": 20,
+            "title": "Transcript",
+            "type": "array"
+          }
+        },
+        "required": [
+          "current_markdown",
+          "instruction"
+        ],
+        "title": "SkillRefineIn",
+        "type": "object"
+      },
+      "SkillRefineOut": {
+        "properties": {
+          "reply": {
+            "title": "Reply",
+            "type": "string"
+          },
+          "skill_markdown": {
+            "title": "Skill Markdown",
+            "type": "string"
+          }
+        },
+        "required": [
+          "skill_markdown",
+          "reply"
+        ],
+        "title": "SkillRefineOut",
         "type": "object"
       },
       "SkillSourceOut": {
@@ -13147,6 +13243,25 @@
           "url"
         ],
         "title": "TraceLinkOut",
+        "type": "object"
+      },
+      "TranscriptTurn": {
+        "properties": {
+          "content": {
+            "maxLength": 8000,
+            "title": "Content",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "content"
+        ],
+        "title": "TranscriptTurn",
         "type": "object"
       },
       "TriggerAttentionOut": {

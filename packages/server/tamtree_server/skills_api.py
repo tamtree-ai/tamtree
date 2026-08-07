@@ -25,6 +25,13 @@ from tamtree_server.skill_provenance import (
     repo_directory,
     upsert_source_ref,
 )
+from tamtree_server.skillgen_gateway import (
+    SkillGenerateIn,
+    SkillGenerateOut,
+    SkillGenerator,
+    SkillRefineIn,
+    SkillRefineOut,
+)
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 __all__ = ["skills_router"]
@@ -264,6 +271,30 @@ async def _dispatch_skill_scan(deps: V1Deps, workspace_id: str, skill_version_id
         id=f"skill-scan-{skill_version_id}-{uuid7()}",
         task_queue=TQ_DEFAULT,
     )
+
+
+# -- draft generation (T4/T5) ---------------------------------------------------
+#
+# Both routes are stateless (IS5): nothing here writes a `skills` or
+# `skill_versions` row. What they return is text in the user's editor, and it
+# becomes a skill only through `POST`/`PATCH` — which scans it like anything
+# else. They live in this file, next to the funnel, so that "generated content
+# is not privileged content" is visible rather than asserted.
+
+
+@skills_router.post("/generate")
+async def generate_skill(
+    body: SkillGenerateIn, ctx: WorkspaceDep, deps: DepsDep
+) -> SkillGenerateOut:
+    """Draft a SKILL.md from a sentence or two. Persists nothing."""
+    return await SkillGenerator(deps).generate(ctx.workspace_id, body)
+
+
+@skills_router.post("/refine")
+async def refine_skill(body: SkillRefineIn, ctx: WorkspaceDep, deps: DepsDep) -> SkillRefineOut:
+    """Revise a draft through one chat turn. Stateless — the client holds the
+    transcript, so there is no conversation to leak, expire or migrate."""
+    return await SkillGenerator(deps).refine(ctx.workspace_id, body)
 
 
 @skills_router.get("")

@@ -415,6 +415,11 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("POST", "/api/skills/import-source"): _EDITOR,
     ("DELETE", "/api/skills/{skill_id}"): _EDITOR,
     ("PATCH", "/api/skills/{skill_id}"): _EDITOR,
+    # Drafting with a model spends the workspace's model budget and produces
+    # content headed for the editor — an editor's job, even though neither route
+    # writes a row.
+    ("POST", "/api/skills/generate"): _EDITOR,
+    ("POST", "/api/skills/refine"): _EDITOR,
     # History is read-only reference material — a viewer may see what a skill
     # used to say; putting an old version back is an edit.
     ("GET", "/api/skills/{skill_id}/versions"): _VIEWER,

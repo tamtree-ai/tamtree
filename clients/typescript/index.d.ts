@@ -5034,6 +5034,22 @@ export interface components {
              */
             origin: string;
         };
+        /** SkillGenerateIn */
+        SkillGenerateIn: {
+            /** Model Profile */
+            model_profile?: string | null;
+            /** Prompt */
+            prompt: string;
+        };
+        /** SkillGenerateOut */
+        SkillGenerateOut: {
+            /** Model Used */
+            model_used: string;
+            /** Skill Markdown */
+            skill_markdown: string;
+            /** Source */
+            source: string;
+        };
         /** SkillImportBody */
         SkillImportBody: {
             /**
@@ -5094,6 +5110,22 @@ export interface components {
         SkillPage: {
             /** Items */
             items: components["schemas"]["SkillOut"][];
+        };
+        /** SkillRefineIn */
+        SkillRefineIn: {
+            /** Current Markdown */
+            current_markdown: string;
+            /** Instruction */
+            instruction: string;
+            /** Transcript */
+            transcript?: components["schemas"]["TranscriptTurn"][];
+        };
+        /** SkillRefineOut */
+        SkillRefineOut: {
+            /** Reply */
+            reply: string;
+            /** Skill Markdown */
+            skill_markdown: string;
         };
         /**
          * SkillSourceOut
@@ -5695,6 +5727,13 @@ export interface components {
             preset: string;
             /** Url */
             url: string;
+        };
+        /** TranscriptTurn */
+        TranscriptTurn: {
+            /** Content */
+            content: string;
+            /** Role */
+            role: string;
         };
         /**
          * TriggerAttentionOut

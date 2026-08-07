@@ -384,11 +384,15 @@ from .seeded_case_out import SeededCaseOut
 from .session_in import SessionIn
 from .session_out import SessionOut
 from .skill_create import SkillCreate
+from .skill_generate_in import SkillGenerateIn
+from .skill_generate_out import SkillGenerateOut
 from .skill_import_body import SkillImportBody
 from .skill_import_body_config import SkillImportBodyConfig
 from .skill_import_out import SkillImportOut
 from .skill_out import SkillOut
 from .skill_page import SkillPage
+from .skill_refine_in import SkillRefineIn
+from .skill_refine_out import SkillRefineOut
 from .skill_source_out import SkillSourceOut
 from .skill_update import SkillUpdate
 from .skill_version_detail_out import SkillVersionDetailOut
@@ -440,6 +444,7 @@ from .top_flow import TopFlow
 from .totals import Totals
 from .trace_export_status import TraceExportStatus
 from .trace_link_out import TraceLinkOut
+from .transcript_turn import TranscriptTurn
 from .trigger_attention_out import TriggerAttentionOut
 from .trigger_attention_page import TriggerAttentionPage
 from .trigger_health_out import TriggerHealthOut
@@ -855,11 +860,15 @@ __all__ = (
     "SessionIn",
     "SessionOut",
     "SkillCreate",
+    "SkillGenerateIn",
+    "SkillGenerateOut",
     "SkillImportBody",
     "SkillImportBodyConfig",
     "SkillImportOut",
     "SkillOut",
     "SkillPage",
+    "SkillRefineIn",
+    "SkillRefineOut",
     "SkillSourceOut",
     "SkillUpdate",
     "SkillVersionDetailOut",
@@ -911,6 +920,7 @@ __all__ = (
     "Totals",
     "TraceExportStatus",
     "TraceLinkOut",
+    "TranscriptTurn",
     "TriggerAttentionOut",
     "TriggerAttentionPage",
     "TriggerHealthOut",

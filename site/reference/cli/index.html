@@ -2325,6 +2325,45 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#errors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        errors
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="errors">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#errors-show" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        errors show
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#errors-list" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        errors list
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#eval" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3267,6 +3306,45 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#errors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        errors
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="errors">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#errors-show" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        errors show
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#errors-list" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        errors list
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#eval" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3648,7 +3726,7 @@
 
 <h1 id="cli">CLI<a class="headerlink" href="#cli" title="Permanent link">&para;</a></h1>
 <p>Every command and flag, generated from the <code>tamtree</code> argument parser. For the same surface arranged by the job you are doing — with the gotchas — read <a href="../../extend/cli/">CLI reference</a> instead; this page is the exhaustive list.</p>
-<p><strong>24 top-level commands.</strong></p>
+<p><strong>25 top-level commands.</strong></p>
 <table>
 <thead>
 <tr>
@@ -3688,6 +3766,10 @@
 <tr>
 <td><a href="#diff"><code>diff</code></a></td>
 <td>show what a push would change on the instance (P9.6)</td>
+</tr>
+<tr>
+<td><a href="#errors"><code>errors</code></a></td>
+<td>operator lookup for captured run failures (D-E7, §6.14)</td>
 </tr>
 <tr>
 <td><a href="#eval"><code>eval</code></a></td>
@@ -3896,6 +3978,69 @@
 <td>no</td>
 <td>—</td>
 <td>CLI context to target (else current)</td>
+</tr>
+</tbody>
+</table>
+<h3 id="errors"><code>errors</code><a class="headerlink" href="#errors" title="Permanent link">&para;</a></h3>
+<h4 id="errors-show"><code>errors show</code><a class="headerlink" href="#errors-show" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>Argument</th>
+<th>Required</th>
+<th>Default</th>
+<th>Help</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ref</code></td>
+<td>yes</td>
+<td>—</td>
+<td>the ERR- reference off the run banner or support ticket</td>
+</tr>
+</tbody>
+</table>
+<h4 id="errors-list"><code>errors list</code><a class="headerlink" href="#errors-list" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>Argument</th>
+<th>Required</th>
+<th>Default</th>
+<th>Help</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--workspace</code></td>
+<td>no</td>
+<td>—</td>
+<td>workspace id to scope to</td>
+</tr>
+<tr>
+<td><code>--run</code></td>
+<td>no</td>
+<td>—</td>
+<td>run id — one run's whole retry history</td>
+</tr>
+<tr>
+<td><code>--category</code></td>
+<td>no</td>
+<td>—</td>
+<td>taxonomy category (platform = ours to fix)</td>
+</tr>
+<tr>
+<td><code>--since</code></td>
+<td>no</td>
+<td>—</td>
+<td>window (2h, 7d, 30 = days) or an ISO timestamp</td>
+</tr>
+<tr>
+<td><code>--limit</code></td>
+<td>no</td>
+<td><code>20</code></td>
+<td>rows to print (default 20)</td>
 </tr>
 </tbody>
 </table>
@@ -4367,6 +4512,12 @@
 <td>yes</td>
 <td>—</td>
 <td>path to a flow definition JSON file, or a flow id/name on the logged-in instance</td>
+</tr>
+<tr>
+<td><code>--input</code></td>
+<td>no</td>
+<td>—</td>
+<td>trigger payload as a JSON object, or @file.json — the fields the flow's trigger node receives, e.g. '{"topic": "sea otters"}'</td>
 </tr>
 <tr>
 <td><code>--timeout</code></td>

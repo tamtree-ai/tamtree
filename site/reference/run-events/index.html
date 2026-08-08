@@ -3070,7 +3070,7 @@
 <tr>
 <td><code>run_failed</code></td>
 <td><code>RunFailedEvent</code></td>
-<td><code>error_code</code>, <code>message</code></td>
+<td><code>error_code</code>, <code>message</code>, <code>category</code>, <code>ref</code>, <code>node_id</code>, <code>attempt</code></td>
 </tr>
 <tr>
 <td><code>llm_call</code></td>
@@ -3421,6 +3421,7 @@
 </tbody>
 </table>
 <h3 id="run_failed"><code>run_failed</code><a class="headerlink" href="#run_failed" title="Permanent link">&para;</a></h3>
+<p>The terminal failure event (§17.4).      T3.1: <code>error_code</code> is a taxonomy code (<code>tamtree_sdk.errors.CODE_CATEGORIES</code>)     and <code>message</code> is the audience-appropriate sentence — sanitized already for     <code>platform</code>/<code>transient</code>, so this payload is tenant-safe by construction.     <code>category</code> is <em>derived</em> from the code rather than passed in: a consumer     switching on blame can never be told something the code contradicts, and an     emitter that predates the taxonomy (<code>composer_failed</code>) still classifies.</p>
 <table>
 <thead>
 <tr>
@@ -3439,6 +3440,26 @@
 <td><code>message</code></td>
 <td><code>str</code></td>
 <td>yes</td>
+</tr>
+<tr>
+<td><code>category</code></td>
+<td><code>tamtree_sdk.errors.ErrorCategory \| None</code></td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>ref</code></td>
+<td><code>str \| None</code></td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>node_id</code></td>
+<td><code>str \| None</code></td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>attempt</code></td>
+<td><code>int</code></td>
+<td>no</td>
 </tr>
 </tbody>
 </table>

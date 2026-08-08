@@ -2517,6 +2517,39 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#tamtreeknowledge_chunk" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        tamtree.knowledge_chunk
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tamtreeknowledge_search" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        tamtree.knowledge_search
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tamtreeknowledge_upsert" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        tamtree.knowledge_upsert
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#tamtreeretrieve" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3753,6 +3786,39 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#tamtreeknowledge_chunk" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        tamtree.knowledge_chunk
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tamtreeknowledge_search" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        tamtree.knowledge_search
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tamtreeknowledge_upsert" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        tamtree.knowledge_upsert
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#tamtreeretrieve" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3956,7 +4022,7 @@
 
 <h1 id="node-types">Node types<a class="headerlink" href="#node-types" title="Permanent link">&para;</a></h1>
 <p>Every node type registered in a stock instance, straight from its <code>NodeManifest</code> — the same manifest that drives the editor's parameter panel, so this page and the palette cannot disagree. Installing a plugin adds to what you see in the app; this page describes the built-in set.</p>
-<p><strong>46 node types</strong> in 9 palette categories.</p>
+<p><strong>49 node types</strong> in 9 palette categories.</p>
 <table>
 <thead>
 <tr>
@@ -3991,7 +4057,7 @@
 </tr>
 <tr>
 <td>Knowledge</td>
-<td>1</td>
+<td>4</td>
 </tr>
 <tr>
 <td>Logic</td>
@@ -4089,6 +4155,13 @@
 <td>no</td>
 <td>—</td>
 <td>What to send the agent. Supports expressions; blank sends the incoming item's text.</td>
+</tr>
+<tr>
+<td><code>dry_run</code></td>
+<td><code>boolean</code></td>
+<td>no</td>
+<td><code>False</code></td>
+<td>Preview mode: emit the input this step would have sent as its output and make no model call, so the step costs nothing while you get the upstream data right.</td>
 </tr>
 <tr>
 <td><code>max_tool_calls</code></td>
@@ -4873,7 +4946,7 @@
 </tbody>
 </table>
 <h3 id="tamtreemedia"><code>tamtree.media</code><a class="headerlink" href="#tamtreemedia" title="Permanent link">&para;</a></h3>
-<p><strong>Media</strong> — Stitches video clips together. Give it two or more incoming attachments and it joins them in order into one video. Self-hosted only.</p>
+<p><strong>Media</strong> — Stitches video clips together, or turns a run of still images into a slideshow video. Give it two or more incoming attachments (clips) or one or more (images) and it combines them in order. Self-hosted only.</p>
 <p><code>kind: action</code> · <code>tier: code</code> · <code>version: 1</code> · inputs: <code>main</code> · outputs: <code>main</code></p>
 <table>
 <thead>
@@ -4934,6 +5007,13 @@
 <td>no</td>
 <td><code>True</code></td>
 <td>Include each clip's audio in the joined video.</td>
+</tr>
+<tr>
+<td><code>seconds_per_image</code></td>
+<td><code>number</code></td>
+<td>no</td>
+<td><code>3</code></td>
+<td>How long each image is shown for in the slideshow.</td>
 </tr>
 </tbody>
 </table>
@@ -5079,7 +5159,7 @@
 </table>
 <h3 id="tamtreehttp_request"><code>tamtree.http_request</code><a class="headerlink" href="#tamtreehttp_request" title="Permanent link">&para;</a></h3>
 <p><strong>HTTP Request</strong> — Calls a URL once per input item and outputs the response.</p>
-<p><code>kind: action</code> · <code>tier: code</code> · <code>version: 1</code> · inputs: <code>main</code> · outputs: <code>main</code></p>
+<p><code>kind: action</code> · <code>tier: code</code> · <code>version: 1</code> · inputs: <code>main</code> · outputs: <code>main</code> · credentials: <code>api_key</code> (optional)</p>
 <table>
 <thead>
 <tr>
@@ -5118,6 +5198,13 @@
 <td>no</td>
 <td><code>{}</code></td>
 <td></td>
+</tr>
+<tr>
+<td><code>auth</code></td>
+<td><code>options</code></td>
+<td>no</td>
+<td><code>none</code></td>
+<td>Pick 'Use a saved API key' to attach a key from your saved credentials instead of typing it into Headers. The key is never stored in the flow and never appears in run history.</td>
 </tr>
 <tr>
 <td><code>body</code></td>
@@ -5165,7 +5252,7 @@
 <tbody>
 <tr>
 <td><code>flow_id</code></td>
-<td><code>string</code></td>
+<td><code>loop_body_reference</code></td>
 <td>yes</td>
 <td>—</td>
 <td>The published flow to run each pass; it must start with a Sub-workflow Trigger.</td>
@@ -5371,6 +5458,194 @@
 </tbody>
 </table>
 <h2 id="knowledge">Knowledge<a class="headerlink" href="#knowledge" title="Permanent link">&para;</a></h2>
+<h3 id="tamtreeknowledge_chunk"><code>tamtree.knowledge_chunk</code><a class="headerlink" href="#tamtreeknowledge_chunk" title="Permanent link">&para;</a></h3>
+<p><strong>Split text</strong> — Break text into pieces the size a knowledge base indexes, one item each.</p>
+<p><code>kind: action</code> · <code>tier: code</code> · <code>version: 1</code> · inputs: <code>main</code> · outputs: <code>main</code></p>
+<table>
+<thead>
+<tr>
+<th>Param</th>
+<th>Type</th>
+<th>Required</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>text</code></td>
+<td><code>string</code></td>
+<td>yes</td>
+<td><code>{{ $json['text'] }}</code></td>
+<td>What to split. Usually an expression over the input item.</td>
+</tr>
+<tr>
+<td><code>strategy</code></td>
+<td><code>options</code></td>
+<td>no</td>
+<td><code>fixed</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>target_tokens</code></td>
+<td><code>number</code></td>
+<td>no</td>
+<td><code>800</code></td>
+<td>Roughly how much text each piece should hold.</td>
+</tr>
+<tr>
+<td><code>overlap_pct</code></td>
+<td><code>number</code></td>
+<td>no</td>
+<td><code>15</code></td>
+<td>How much of each piece repeats the end of the one before, so an answer split across a boundary still reads whole.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="tamtreeknowledge_search"><code>tamtree.knowledge_search</code><a class="headerlink" href="#tamtreeknowledge_search" title="Permanent link">&para;</a></h3>
+<p><strong>Knowledge search</strong> — Look up your knowledge base and pass the best matches to the next step.</p>
+<p><code>kind: action</code> · <code>tier: code</code> · <code>version: 1</code> · inputs: <code>main</code> · outputs: <code>main</code></p>
+<table>
+<thead>
+<tr>
+<th>Param</th>
+<th>Type</th>
+<th>Required</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>kb_id</code></td>
+<td><code>options</code></td>
+<td>yes</td>
+<td>—</td>
+<td>Which knowledge base to search.</td>
+</tr>
+<tr>
+<td><code>query</code></td>
+<td><code>string</code></td>
+<td>yes</td>
+<td><code>{{ $json['query'] }}</code></td>
+<td>What to look up. Usually an expression over the input item.</td>
+</tr>
+<tr>
+<td><code>mode</code></td>
+<td><code>options</code></td>
+<td>no</td>
+<td><code>kb_default</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>top_k</code></td>
+<td><code>number</code></td>
+<td>no</td>
+<td><code>0</code></td>
+<td>How many matches to return. 0 uses the knowledge base's setting.</td>
+</tr>
+<tr>
+<td><code>alpha</code></td>
+<td><code>number</code></td>
+<td>no</td>
+<td>—</td>
+<td>0 leans on keywords, 1 on meaning. Leave empty to use the knowledge base's own balance.</td>
+</tr>
+<tr>
+<td><code>min_score</code></td>
+<td><code>number</code></td>
+<td>no</td>
+<td>—</td>
+<td>Drop matches scoring below this. Leave empty to use the knowledge base's own floor.</td>
+</tr>
+<tr>
+<td><code>neighbor_radius</code></td>
+<td><code>options</code></td>
+<td>no</td>
+<td><code>kb_default</code></td>
+<td>Adds the pieces next to each match, so an answer split across a boundary still reads whole.</td>
+</tr>
+<tr>
+<td><code>rerank</code></td>
+<td><code>options</code></td>
+<td>no</td>
+<td><code>kb_default</code></td>
+<td>Reads each result against the question and reorders them. More accurate, and one extra model call per search.</td>
+</tr>
+<tr>
+<td><code>graph_expand</code></td>
+<td><code>options</code></td>
+<td>no</td>
+<td><code>kb_default</code></td>
+<td>Also returns pieces about things the matches mention, using the knowledge base's graph. Does nothing if it has not built one.</td>
+</tr>
+<tr>
+<td><code>filters</code></td>
+<td><code>json</code></td>
+<td>no</td>
+<td>—</td>
+<td>Only match chunks with this metadata. Merged over the knowledge base's own filters.</td>
+</tr>
+<tr>
+<td><code>output</code></td>
+<td><code>options</code></td>
+<td>no</td>
+<td><code>items</code></td>
+<td>Per-match items fan out to the next step; a single item keeps the matches together for one prompt.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="tamtreeknowledge_upsert"><code>tamtree.knowledge_upsert</code><a class="headerlink" href="#tamtreeknowledge_upsert" title="Permanent link">&para;</a></h3>
+<p><strong>Index into knowledge</strong> — Add or update documents in your knowledge base, so agents and searches can find them.</p>
+<p><code>kind: action</code> · <code>tier: code</code> · <code>version: 1</code> · inputs: <code>main</code> · outputs: <code>main</code></p>
+<table>
+<thead>
+<tr>
+<th>Param</th>
+<th>Type</th>
+<th>Required</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>kb_id</code></td>
+<td><code>options</code></td>
+<td>yes</td>
+<td>—</td>
+<td>Where to index. The knowledge base decides how the text is split and which embedding model is used.</td>
+</tr>
+<tr>
+<td><code>text</code></td>
+<td><code>string</code></td>
+<td>yes</td>
+<td><code>{{ $json['text'] }}</code></td>
+<td>What to index. Usually an expression over the input item.</td>
+</tr>
+<tr>
+<td><code>doc_key</code></td>
+<td><code>string</code></td>
+<td>no</td>
+<td>—</td>
+<td>A stable id for this document — re-running with the same key replaces it instead of adding a copy. Leave empty and the text itself is the key.</td>
+</tr>
+<tr>
+<td><code>metadata</code></td>
+<td><code>json</code></td>
+<td>no</td>
+<td>—</td>
+<td>Extra attributes stored with every piece, so searches can filter on them. A <code>title</code> here names the document.</td>
+</tr>
+<tr>
+<td><code>mode</code></td>
+<td><code>options</code></td>
+<td>no</td>
+<td><code>replace_document</code></td>
+<td>Re-indexing a key replaces what was stored under it.</td>
+</tr>
+</tbody>
+</table>
 <h3 id="tamtreeretrieve"><code>tamtree.retrieve</code><a class="headerlink" href="#tamtreeretrieve" title="Permanent link">&para;</a></h3>
 <p><strong>Search Knowledge</strong> — Finds the most relevant passages in a knowledge base.</p>
 <p><code>kind: action</code> · <code>tier: code</code> · <code>version: 1</code> · inputs: <code>main</code> · outputs: <code>main</code></p>

@@ -20,6 +20,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_nodes.skills import GitSkillSource
 from tamtree_sdk import PluginRegistry
+from tamtree_sdk.extensions import SkillDocument
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.skill_upstream import UpstreamError, ls_remote
@@ -445,6 +446,49 @@ async def test_an_unchanged_import_refreshes_the_ref_without_a_new_version(
     versions = (await api.get(f"/api/skills/{skill['id']}/versions")).json()["items"]
     assert [v["version"] for v in versions] == [1]
     assert versions[0]["skill_version_id"] == skill["skill_version_id"]
+
+
+async def test_an_import_that_cannot_name_a_sha_keeps_the_one_it_knew(
+    api: httpx.AsyncClient, repo: Path, admin_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`SkillDocument.source_commit` is best-effort — a source that cannot
+    resolve a revision leaves it `None`. Writing that `None` over a known SHA
+    would be unrecoverable: with no imported SHA, every later check reports
+    `unknown`, and no later import can put one back. The last known SHA stays."""
+    skill = await _import(api, repo)
+    before = await _ref_row(admin_engine, skill["id"])
+    known = before.imported_commit_sha
+    assert known
+
+    _commit(repo, SKILL_V2)
+    real_fetch = GitSkillSource.fetch
+
+    async def _fetch_without_a_commit(
+        self: GitSkillSource, config: dict[str, Any]
+    ) -> list[SkillDocument]:
+        return [
+            document.model_copy(update={"source_commit": None})
+            for document in await real_fetch(self, config)
+        ]
+
+    monkeypatch.setattr(GitSkillSource, "fetch", _fetch_without_a_commit)
+
+    resp = await api.post(f"/api/skills/{skill['id']}/import-update", json={}, headers=CSRF)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["updated"] is True  # the content still landed
+    assert resp.json()["skill"]["version"] == 2
+
+    row = await _ref_row(admin_engine, skill["id"])
+    assert row.imported_commit_sha == known
+    assert row.upstream_commit_sha == before.upstream_commit_sha  # neither column is nulled
+
+    # And the skill is still comparable: a forced check reads a real answer
+    # rather than being stuck at `unknown` forever.
+    checked = await api.post(
+        f"/api/skills/{skill['id']}/check-upstream", json={"force": True}, headers=CSRF
+    )
+    assert checked.status_code == 200, checked.text
+    assert checked.json()["state"] == "update_available"
 
 
 # -- RLS -------------------------------------------------------------------------

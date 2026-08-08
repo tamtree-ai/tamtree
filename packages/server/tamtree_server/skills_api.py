@@ -737,7 +737,7 @@ async def import_skill_update(skill_id: str, ctx: WorkspaceDep, deps: DepsDep) -
                 text(
                     "UPDATE skill_source_refs"
                     " SET imported_commit_sha = COALESCE(:sha, imported_commit_sha),"
-                    "     upstream_commit_sha = :sha,"
+                    "     upstream_commit_sha = COALESCE(:sha, upstream_commit_sha),"
                     "     upstream_state = 'current', last_checked_at = now(),"
                     "     updated_at = now()"
                     " WHERE skill_id = :id"
@@ -791,9 +791,16 @@ async def import_skill_update(skill_id: str, ctx: WorkspaceDep, deps: DepsDep) -
             {"version_id": version_id, "id": skill_id},
         )
         await conn.execute(
+            # `COALESCE`, as in the unchanged branch above: `source_commit` is
+            # `None` whenever the source could not resolve a SHA, and writing
+            # that over a known one strands the skill in `upstream_state =
+            # 'unknown'` for good — every later check sees no imported SHA to
+            # compare against, and no later import can restore it. Keeping the
+            # last known SHA is the recoverable failure.
             text(
                 "UPDATE skill_source_refs"
-                " SET imported_commit_sha = :sha, upstream_commit_sha = :sha,"
+                " SET imported_commit_sha = COALESCE(:sha, imported_commit_sha),"
+                "     upstream_commit_sha = COALESCE(:sha, upstream_commit_sha),"
                 "     upstream_state = 'current', last_checked_at = now(), updated_at = now()"
                 " WHERE skill_id = :id"
             ),

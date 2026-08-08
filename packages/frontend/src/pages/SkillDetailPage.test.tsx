@@ -1,31 +1,129 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState, type ReactNode } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { Skill } from '../lib/skills';
+import { ToastProvider } from '../components/ui/toast';
+import { PageHeaderContext } from '../layouts/AppShell';
+import type { Skill, SkillSource, SkillVersionSummary } from '../lib/skills';
 import { SkillDetailPage } from './SkillDetailPage';
 
-const skill = (overrides: Partial<Skill>): Skill => ({
-  id: '01980000-0000-7000-8000-000000000001',
-  name: 'Code review',
-  description: 'Reviews pull requests for quality.',
-  content_md: '---\nname: code-review\n---\n\nReview code carefully.',
+const SKILL_ID = '01980000-0000-7000-8000-000000000001';
+
+/** A humanizer-shaped document: extra frontmatter keys the strict parser
+ *  ignores, which is exactly what IS8 has to preserve on an untouched save. */
+const STORED_MD = [
+  '---',
+  'name: humanizer',
+  'description: Rewrite AI-sounding prose so it reads like a person wrote it.',
+  'version: 2.8.2',
+  'license: MIT',
+  '---',
+  '',
+  '# Humanizer',
+  '',
+  '- Cut hedging',
+  '- Vary sentence length',
+  '',
+].join('\n');
+
+const skill = (overrides: Partial<Skill> = {}): Skill => ({
+  id: SKILL_ID,
+  name: 'humanizer',
+  description: 'Rewrite AI-sounding prose so it reads like a person wrote it.',
+  content_md: STORED_MD,
   version: 3,
   skill_version_id: '01980000-0000-7000-8000-000000000010',
   scan_status: 'clean',
   scan_findings: [],
-  created_at: '2026-07-07T10:00:00',
-  updated_at: '2026-07-07T10:00:00',
+  created_at: '2026-07-07T10:00:00Z',
+  updated_at: '2026-07-07T10:00:00Z',
   attached_agents: 0,
   source: null,
   ...overrides,
 });
 
-function stubApi(items: Skill[]) {
-  const fetchMock = vi.fn().mockImplementation((_input: RequestInfo | URL, init?: RequestInit) => {
+const gitSource = (overrides: Partial<SkillSource> = {}): SkillSource => ({
+  kind: 'git',
+  repo_url: 'https://github.com/blader/humanizer.git',
+  repo_ref: 'main',
+  repo_path: '',
+  upstream_state: 'current',
+  last_checked_at: '2026-08-05T10:00:00Z',
+  ...overrides,
+});
+
+const version = (overrides: Partial<SkillVersionSummary> = {}): SkillVersionSummary => ({
+  version: 3,
+  skill_version_id: '01980000-0000-7000-8000-000000000010',
+  description: 'Rewrite AI-sounding prose.',
+  scan_status: 'clean',
+  created_at: '2026-07-07T10:00:00Z',
+  is_active: true,
+  ...overrides,
+});
+
+function HeaderHarness({ children }: { children: ReactNode }) {
+  const [header, setHeader] = useState<{ title: string } | null>(null);
+  return (
+    <PageHeaderContext.Provider value={setHeader}>
+      <header>{header && <span>{header.title}</span>}</header>
+      {children}
+    </PageHeaderContext.Provider>
+  );
+}
+
+function openMenu(trigger: HTMLElement) {
+  fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
+}
+
+interface StubOptions {
+  items: Skill[];
+  versions?: SkillVersionSummary[];
+  deleteResponse?: Response;
+  onPatch?: (body: { content_md: string }) => void;
+}
+
+function stubApi({ items, versions = [version()], deleteResponse, onPatch }: StubOptions) {
+  const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
     if (init?.method === 'DELETE') {
-      return Promise.resolve(new Response(null, { status: 204 }));
+      return Promise.resolve(deleteResponse ?? new Response(null, { status: 204 }));
+    }
+    if (init?.method === 'PATCH') {
+      const body = JSON.parse(String(init.body)) as { content_md: string };
+      onPatch?.(body);
+      return Promise.resolve(
+        new Response(JSON.stringify(skill({ ...items[0], content_md: body.content_md, version: 4 })), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    }
+    if (init?.method === 'POST' && url.includes('/restore')) {
+      return Promise.resolve(
+        new Response(JSON.stringify(skill({ ...items[0], version: 4, scan_status: 'pending' })), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    }
+    if (/\/versions\/\d+$/.test(url)) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ ...version({ version: 2, is_active: false }), content_md: STORED_MD, scan_findings: [] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+    }
+    if (url.endsWith('/versions')) {
+      return Promise.resolve(
+        new Response(JSON.stringify({ items: versions }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
     }
     return Promise.resolve(
       new Response(JSON.stringify({ items }), {
@@ -38,63 +136,234 @@ function stubApi(items: Skill[]) {
   return fetchMock;
 }
 
-function mount(id: string) {
+function mount(id = SKILL_ID) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[`/skills/${id}`]}>
-        <Routes>
-          <Route path="/skills/:id" element={<SkillDetailPage />} />
-          <Route path="/skills" element={<div>Skills list</div>} />
-        </Routes>
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={[`/skills/${id}`]}>
+          <HeaderHarness>
+            <Routes>
+              <Route path="/skills/:id" element={<SkillDetailPage />} />
+              <Route path="/skills" element={<div>Skills list</div>} />
+            </Routes>
+          </HeaderHarness>
+        </MemoryRouter>
+      </ToastProvider>
     </QueryClientProvider>,
   );
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe('SkillDetailPage', () => {
-  it('shows the skill content, version and status', async () => {
-    stubApi([skill({})]);
-    mount('01980000-0000-7000-8000-000000000001');
-    expect(await screen.findByText('Code review')).toBeInTheDocument();
-    expect(screen.getByText('v3')).toBeInTheDocument();
-    expect(screen.getByText('Ready')).toBeInTheDocument();
-    expect(screen.getByText(/Review code carefully/)).toBeInTheDocument();
+  it('splits the stored document into the three fields it is made of', async () => {
+    stubApi({ items: [skill()] });
+    mount();
+
+    expect(await screen.findByLabelText('Name')).toHaveValue('humanizer');
+    expect(screen.getByLabelText('When should agents use this?')).toHaveValue(
+      'Rewrite AI-sounding prose so it reads like a person wrote it.',
+    );
+    // The body reaches the WYSIWYG parsed, not as source text.
+    expect(screen.getByRole('heading', { name: 'Humanizer' })).toBeInTheDocument();
   });
 
-  it('lists every quarantine finding in full, not truncated', async () => {
-    stubApi([
-      skill({
-        scan_status: 'quarantined',
-        scan_findings: [
-          { rule: 'a', detail: 'First reason it is blocked.', severity: 'block' },
-          { rule: 'b', detail: 'Second reason it is blocked.', severity: 'block' },
-        ],
-      }),
-    ]);
-    mount('01980000-0000-7000-8000-000000000001');
-    expect(await screen.findByText('First reason it is blocked.')).toBeInTheDocument();
-    expect(screen.getByText('Second reason it is blocked.')).toBeInTheDocument();
+  it('shows the safety verdict in plain language', async () => {
+    stubApi({
+      items: [
+        skill({
+          scan_status: 'quarantined',
+          scan_findings: [
+            { rule: 'aws_access_key_id', detail: 'matches the aws access key id pattern', severity: 'block' },
+          ],
+        }),
+      ],
+    });
+    mount();
+
+    // Once in the hero's status dot, once on the section's badge.
+    expect(await screen.findAllByText('Quarantined')).toHaveLength(2);
+    expect(screen.getByText(/Tamtree blocked this skill/)).toBeInTheDocument();
+    expect(screen.getByText('matches the aws access key id pattern')).toBeInTheDocument();
+  });
+
+  it('hides the save bar until something actually changes', async () => {
+    stubApi({ items: [skill()] });
+    mount();
+    await screen.findByLabelText('Name');
+
+    expect(screen.queryByRole('region', { name: 'Unsaved changes' })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'humanizer-2' } });
+    expect(await screen.findByRole('region', { name: 'Unsaved changes' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save & re-check' })).toBeEnabled();
+  });
+
+  it('IS8 — opening a skill and saving it back is not even reachable while untouched', async () => {
+    stubApi({ items: [skill()] });
+    mount();
+    await screen.findByLabelText('Name');
+
+    // Nothing was edited, so there is nothing to save: the bar never appears,
+    // and the stored string cannot be rewritten by looking at it.
+    expect(screen.queryByRole('button', { name: 'Save & re-check' })).not.toBeInTheDocument();
+
+    // Edit, then undo the edit by hand — still clean, still nothing to save.
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'humanize' } });
+    expect(await screen.findByRole('region', { name: 'Unsaved changes' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'humanizer' } });
+    await waitFor(() =>
+      expect(screen.queryByRole('region', { name: 'Unsaved changes' })).not.toBeInTheDocument(),
+    );
+  });
+
+  it('composes the frontmatter back on save, and only then drops unknown keys', async () => {
+    const patched: { content_md: string }[] = [];
+    stubApi({ items: [skill()], onPatch: (body) => patched.push(body) });
+    mount();
+    await screen.findByLabelText('Name');
+
+    fireEvent.change(screen.getByLabelText('When should agents use this?'), {
+      target: { value: 'Use when a draft reads like a press release.' },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Save & re-check' }));
+
+    await waitFor(() => expect(patched).toHaveLength(1));
+    expect(patched[0].content_md).toContain('name: humanizer');
+    expect(patched[0].content_md).toContain(
+      'description: Use when a draft reads like a press release.',
+    );
+    expect(patched[0].content_md).toContain('- Cut hedging');
+    // Documented loss, and only once a field was actually edited (D-SK5/IS8).
+    expect(patched[0].content_md).not.toContain('version: 2.8.2');
+  });
+
+  it('discards back to the stored document', async () => {
+    stubApi({ items: [skill()] });
+    mount();
+    await screen.findByLabelText('Name');
+
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'something else' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+
+    await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('humanizer'));
+    expect(screen.queryByRole('region', { name: 'Unsaved changes' })).not.toBeInTheDocument();
+  });
+
+  it('offers a raw-markdown escape hatch over the body', async () => {
+    stubApi({ items: [skill()] });
+    mount();
+    await screen.findByLabelText('Name');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Raw markdown' }));
+    const raw = screen.getByRole('textbox', { name: 'Instructions' });
+    expect(raw.tagName).toBe('TEXTAREA');
+    expect((raw as HTMLTextAreaElement).value).toContain('# Humanizer');
+  });
+
+  it('names where a git-imported skill came from, read-only', async () => {
+    stubApi({ items: [skill({ source: gitSource({ upstream_state: 'update_available' }) })] });
+    mount();
+
+    expect(await screen.findByText('Where it came from')).toBeInTheDocument();
+    expect(screen.getByText('github.com/blader/humanizer')).toBeInTheDocument();
+    expect(screen.getByText('main')).toBeInTheDocument();
+    expect(screen.getByText('A newer version is available upstream.')).toBeInTheDocument();
+  });
+
+  it('hints at re-importing when the skill predates update tracking', async () => {
+    stubApi({
+      items: [skill({ source: gitSource({ last_checked_at: null, upstream_state: 'unknown' }) })],
+    });
+    mount();
+    expect(await screen.findByText(/Imported before update tracking/)).toBeInTheDocument();
+  });
+
+  it('says nothing has attached it rather than showing a zero', async () => {
+    stubApi({ items: [skill({ attached_agents: 0 })] });
+    mount();
+    expect(await screen.findByText('No agent has attached this skill yet')).toBeInTheDocument();
+  });
+
+  it('lists versions and restores one after confirming', async () => {
+    const fetchMock = stubApi({
+      items: [skill()],
+      versions: [version(), version({ version: 2, is_active: false, scan_status: 'clean' })],
+    });
+    mount();
+    await screen.findByLabelText('Name');
+
+    fireEvent.click(await screen.findByRole('button', { name: /^v2 ·/ }));
+    const restoreButton = await screen.findByRole('button', { name: 'Restore this version' });
+    await waitFor(() => expect(restoreButton).toBeEnabled());
+    fireEvent.click(restoreButton);
+
+    expect(await screen.findByText('Restore version 2?')).toBeInTheDocument();
+    expect(screen.getByText(/agents keep the version they pinned/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([url]) => String(url).endsWith('/versions/2/restore')),
+      ).toBe(true),
+    );
+  });
+
+  it('deletes from the overflow menu, after confirming, and returns to the list', async () => {
+    const fetchMock = stubApi({ items: [skill()] });
+    mount();
+    await screen.findByLabelText('Name');
+
+    openMenu(screen.getByRole('button', { name: 'More actions for humanizer' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete skill' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    expect(await screen.findByText('Skills list')).toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === 'DELETE'),
+    ).toBe(true);
+  });
+
+  it('explains the delete guard instead of failing silently', async () => {
+    stubApi({
+      items: [skill({ attached_agents: 2 })],
+      deleteResponse: new Response(
+        JSON.stringify({
+          error: { code: 'skill_attached', message: 'this skill is attached to 2 agents — detach it first' },
+        }),
+        { status: 409, headers: { 'Content-Type': 'application/json' } },
+      ),
+    });
+    mount();
+    await screen.findByLabelText('Name');
+
+    openMenu(screen.getByRole('button', { name: 'More actions for humanizer' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete skill' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    expect(await screen.findByText(/attached to 2 agents — detach it first/)).toBeInTheDocument();
   });
 
   it('shows a not-found message for an unknown id', async () => {
-    stubApi([]);
+    stubApi({ items: [] });
     mount('does-not-exist');
     expect(
       await screen.findByText('This skill doesn’t exist, or it was removed.'),
     ).toBeInTheDocument();
   });
 
-  it('removes the skill and returns to the list', async () => {
-    const fetchMock = stubApi([skill({})]);
-    mount('01980000-0000-7000-8000-000000000001');
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
-    expect(await screen.findByText('Skills list')).toBeInTheDocument();
-    const del = fetchMock.mock.calls.find(
-      ([, init]) => (init as RequestInit | undefined)?.method === 'DELETE',
+  it('keeps the editor usable when the stored document will not parse', async () => {
+    stubApi({ items: [skill({ content_md: 'no frontmatter at all' })] });
+    mount();
+
+    expect(await screen.findByLabelText('Name')).toHaveValue('humanizer');
+    fireEvent.click(screen.getByRole('button', { name: 'Raw markdown' }));
+    expect(screen.getByRole('textbox', { name: 'Instructions' })).toHaveValue(
+      'no frontmatter at all',
     );
-    expect(del?.[0]).toContain('/api/skills/01980000-0000-7000-8000-000000000001');
   });
 });

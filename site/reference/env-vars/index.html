@@ -2923,6 +2923,12 @@
 <td>D-E8 (T3.2b): show the operator's <code>error_reports</code> capture — traceback and all — under a failed run's banner. <strong>A deployment-level statement about the audience, never a workspace setting</strong>: its meaning is "everyone who can open this UI is an operator", which is true of a dev box and of a single-tenant install, and false of anything multi-tenant. Off, the API holds no connection that can read the table at all (§10.1: no runtime role has SELECT on it), so the absence of the traceback is structural rather than a formatting decision.</td>
 </tr>
 <tr>
+<td><code>TAMTREE_SKILL_GEN_RATE_PER_MIN</code></td>
+<td><code>int</code></td>
+<td><code>10</code></td>
+<td>Per-workspace cap on skill drafting (<code>/api/skills/generate</code> + <code>/refine</code>). Same reasoning and same default as the codegen cap: each call buys provider tokens, so the ceiling is lower than a local-CPU one.</td>
+</tr>
+<tr>
 <td><code>TAMTREE_STATIC_DIR</code></td>
 <td><code>str \| None</code></td>
 <td>—</td>
@@ -3021,6 +3027,14 @@
 <td><code>nodes/tamtree_nodes/runtime_base.py</code></td>
 </tr>
 <tr>
+<td><code>TAMTREE_DEV_SKILL_SOURCE_ALLOW_LOCAL_URLS</code></td>
+<td><code>nodes/tamtree_nodes/skills.py</code></td>
+</tr>
+<tr>
+<td><code>TAMTREE_ENV</code></td>
+<td><code>nodes/tamtree_nodes/skills.py</code></td>
+</tr>
+<tr>
 <td><code>TAMTREE_FFMPEG_BIN</code></td>
 <td><code>nodes/tamtree_nodes/ffmpeg.py</code></td>
 </tr>
@@ -3067,6 +3081,10 @@
 <tr>
 <td><code>TAMTREE_SANDBOX_UID</code></td>
 <td><code>nodes/tamtree_nodes/sandbox.py</code></td>
+</tr>
+<tr>
+<td><code>TAMTREE_SKILL_GENERATOR_FLOW_ID</code></td>
+<td><code>server/tamtree_server/skillgen_gateway.py</code></td>
 </tr>
 <tr>
 <td><code>TAMTREE_SKIP_SCHEMA_CHECK</code></td>

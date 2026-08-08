@@ -120,6 +120,27 @@ def test_a_near_threshold_token_warns_instead_of_quarantining() -> None:
     warned = [f for f in result.findings if f.rule == "near_threshold_entropy"]
     assert warned and warned[0].severity == "warn"
     assert sha not in warned[0].detail  # findings never echo what they matched
+    assert len(warned) == 1
+
+
+def test_many_near_threshold_tokens_collapse_into_one_counted_finding() -> None:
+    """A changelog pasted into a skill has one identifier per line. One advisory
+    per token turns the report into a wall nobody reads — and it was unbounded,
+    so a 64 KB document could carry thousands of rows. Same collapse as
+    `external_urls`: one finding, with the count in it."""
+    shas = [f"d31c4c3f8a2b41c09e77aa5b6de0{n:04d}abcd5678" for n in range(40)]
+    body = "\n".join(f"- Commit {sha} did a thing." for sha in shas)
+    result = scan_skill_markdown(_GOOD_SKILL.replace("Confirm", f"{body}\n\nConfirm"))
+
+    warned = [f for f in result.findings if f.rule == "near_threshold_entropy"]
+    assert len(warned) == 1, [f.detail for f in warned]
+    assert warned[0].severity == "warn"
+    assert result.status == "clean"
+
+    detail = warned[0].detail
+    assert detail.startswith("40 strings look unusual")
+    assert "and 35 more" in detail  # five described, the rest counted
+    assert not any(sha in detail for sha in shas)  # still never echoes a match
 
 
 def test_a_missing_description_warns() -> None:

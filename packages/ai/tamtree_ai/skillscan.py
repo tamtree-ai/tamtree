@@ -114,6 +114,10 @@ _URL_HOST_PATTERN = re.compile(r"https?://([A-Za-z0-9.\-]+)", re.IGNORECASE)
 #: How many domains the `external_urls` detail names before it stops listing.
 _MAX_LISTED_DOMAINS = 5
 
+#: How many tokens the `near_threshold_entropy` detail describes before it stops
+#: listing. Same reason as the domains cap: a finding is a sentence, not a dump.
+_MAX_LISTED_TOKENS = 5
+
 Severity = Literal["block", "warn", "info"]
 
 
@@ -148,7 +152,7 @@ def _entropy_findings(content: str) -> tuple[list[ScanFinding], list[ScanFinding
     silence it was, so an author who pasted a real token that happens to look
     like a SHA at least sees it named."""
     blocking: list[ScanFinding] = []
-    advisory: list[ScanFinding] = []
+    near: list[tuple[int, float]] = []
     for word_match in _WORD_PATTERN.finditer(content):
         word = word_match.group()
         if "://" in word:  # URLs carry long low-signal path/query segments
@@ -167,17 +171,50 @@ def _entropy_findings(content: str) -> tuple[list[ScanFinding], list[ScanFinding
                     )
                 )
             elif entropy >= ENTROPY_WARN_THRESHOLD:
-                advisory.append(
-                    ScanFinding(
-                        rule="near_threshold_entropy",
-                        severity="warn",
-                        detail=(
-                            f"a {len(token)}-char string ({entropy:.2f} bits/char) looks "
-                            "unusual — double-check it isn't a credential"
-                        ),
-                    )
-                )
-    return blocking, advisory
+                near.append((len(token), entropy))
+    return blocking, _near_threshold_findings(near)
+
+
+def _near_threshold_findings(near: list[tuple[int, float]]) -> list[ScanFinding]:
+    """One advisory for the whole document, not one per token.
+
+    A document full of hex identifiers — a changelog, a lockfile pasted into a
+    skill — has hundreds of tokens in the warning band, and a report with
+    hundreds of identical rows says less than a report with one row saying
+    "hundreds". `_external_url_findings` collapses the same way, and for the
+    same reason: an advisory exists to be read."""
+    if not near:
+        return []
+    if len(near) == 1:
+        length, entropy = near[0]
+        return [
+            ScanFinding(
+                rule="near_threshold_entropy",
+                severity="warn",
+                detail=(
+                    f"a {length}-char string ({entropy:.2f} bits/char) looks "
+                    "unusual — double-check it isn't a credential"
+                ),
+            )
+        ]
+    listed = ", ".join(
+        f"{length} chars at {entropy:.2f} bits/char"
+        for length, entropy in sorted(near, key=lambda item: (-item[1], -item[0]))[
+            :_MAX_LISTED_TOKENS
+        ]
+    )
+    more = len(near) - _MAX_LISTED_TOKENS
+    suffix = f" and {more} more" if more > 0 else ""
+    return [
+        ScanFinding(
+            rule="near_threshold_entropy",
+            severity="warn",
+            detail=(
+                f"{len(near)} strings look unusual — double-check none is a "
+                f"credential: {listed}{suffix}"
+            ),
+        )
+    ]
 
 
 def _description_findings(content_md: str) -> list[ScanFinding]:

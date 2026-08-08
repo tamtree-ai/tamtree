@@ -10,7 +10,9 @@ skill lands in WS3 quarantine until scanned — the source cannot bypass it
 config:
     url  — required. Repository URL, `https://` only (SEC-C1 posture: a
            server-side fetch must not reach `file://`, ssh remotes, or local
-           paths; tests relax this via ``allow_local_urls``).
+           paths; tests relax this via ``allow_local_urls``, and a dev instance
+           via ``TAMTREE_DEV_SKILL_SOURCE_ALLOW_LOCAL_URLS`` — see
+           ``_allow_local_from_env``).
     ref  — optional branch or tag, passed as ``--branch`` on the shallow clone.
     path — optional subdirectory of the repo to search.
 
@@ -30,7 +32,12 @@ from urllib.parse import urlsplit, urlunsplit
 
 from tamtree_sdk.extensions import SkillDocument
 
-__all__ = ["MAX_SKILL_FILES", "GitSkillSource", "SkillSourceError"]
+__all__ = ["ALLOW_LOCAL_URLS_ENV", "MAX_SKILL_FILES", "GitSkillSource", "SkillSourceError"]
+
+#: Dev-only: let this source clone a `file://` or local-path repository, so an
+#: e2e spec can stand a fixture repo up on disk (T13). Refused under
+#: `TAMTREE_ENV=prod`, the same discipline `TAMTREE_DEV_PLUGINS_DIR` keeps.
+ALLOW_LOCAL_URLS_ENV = "TAMTREE_DEV_SKILL_SOURCE_ALLOW_LOCAL_URLS"
 
 MAX_SKILL_FILES = 200
 # Read guard only — the WS3 scan's 64 KB size rule is the real limit; this
@@ -40,6 +47,30 @@ MAX_SKILL_FILE_BYTES = 512 * 1024
 
 class SkillSourceError(RuntimeError):
     """A fetch that failed for a reason the caller should show the user."""
+
+
+def _allow_local_from_env() -> bool:
+    """`TAMTREE_DEV_SKILL_SOURCE_ALLOW_LOCAL_URLS=1`, and only off production.
+
+    The registry instantiates this source from its entry point with no
+    arguments, so a dev instance has no other way to point an import at a
+    fixture repository on disk — and the e2e git-import walk (import →
+    upstream check → review → import update) has no reachable https remote it
+    can push a second commit to. Reading the flag here rather than adding an
+    argument keeps that path identical to production's in every other respect.
+
+    A truthy value under `TAMTREE_ENV=prod` raises rather than being ignored:
+    an operator who set it meant something by it, and silently keeping the
+    strict guard would hide a misconfiguration that SEC-C1 cares about.
+    """
+    if os.environ.get(ALLOW_LOCAL_URLS_ENV, "").strip().lower() not in {"1", "true", "yes"}:
+        return False
+    if os.environ.get("TAMTREE_ENV", "dev").strip().lower() == "prod":
+        raise SkillSourceError(
+            f"{ALLOW_LOCAL_URLS_ENV} is dev-only and must not be set in production "
+            "(SEC-C1): a server-side fetch must not reach local paths"
+        )
+    return True
 
 
 def _redact(url: str) -> str:
@@ -54,13 +85,16 @@ class GitSkillSource:
     kind: ClassVar[str] = "git"
     name: ClassVar[str] = "git"
 
-    def __init__(self, *, allow_local_urls: bool = False, timeout_s: float = 60.0) -> None:
+    def __init__(self, *, allow_local_urls: bool | None = None, timeout_s: float = 60.0) -> None:
         # Public: the skills API re-checks the URL scheme itself before every
         # update fetch (IS7) and has to apply the *same* posture as the source
         # it is about to call, or a test fixture repo would pass one guard and
         # fail the other. A source that does not declare the relaxation gets the
-        # strict guard, which is the safe default.
-        self.allow_local_urls = allow_local_urls
+        # strict guard, which is the safe default — `None` means "ask the
+        # environment", and the environment says no unless a dev opted in.
+        self.allow_local_urls = (
+            _allow_local_from_env() if allow_local_urls is None else allow_local_urls
+        )
         self._timeout_s = timeout_s
 
     async def fetch(self, config: dict[str, Any]) -> list[SkillDocument]:

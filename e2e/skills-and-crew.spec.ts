@@ -4,7 +4,12 @@
  * the P2.8 pipeline-only build/run walk):
  *
  * 1. Skills (P4.8, WS3): add a SKILL.md, the interim synchronous scan marks
- *    it clean, it appears "Ready" in the table, then remove it.
+ *    it clean, it reads "Checked", then remove it. Rewritten for the skills
+ *    v1.1 pages (T7/T8): the single-textarea "Add skill" form is gone, and a
+ *    skill is now created from a name + description and written on its own
+ *    detail page. Same check, same three beats — the richer walks (generate,
+ *    import, quarantine, updates) live in `skills-generate.spec.ts` and
+ *    `skills-import.spec.ts`.
  * 2. Crew chat (P4.3/P4.6, §6.4/§17.4): open the seeded "Support Assistant"
  *    crew, send a test message on the trusted editor channel, and watch the
  *    reply stream in over SSE — proves conversation creation, the worker's
@@ -35,24 +40,35 @@ test('Skills: add a SKILL.md, it scans clean, then remove it', async ({ page }) 
   await expect(page.getByRole('heading', { name: 'Skills' })).toBeVisible();
 
   const skillName = `verify-skill-${Date.now()}`;
-  const addButton = page.getByRole('button', { name: /Add (your first )?skill/ });
-  await addButton.first().click();
+  await page.getByRole('button', { name: /^(New skill|Create your first skill)$/ }).first().click();
 
-  const textarea = page.locator('#skill-content');
-  await expect(textarea).toBeVisible();
-  await textarea.fill(
-    `---\nname: ${skillName}\ndescription: A skill added by the P4.11 browser verify.\n---\n\nWhen asked, reply with exactly the word verified.`,
-  );
-  await page.getByRole('button', { name: 'Save skill' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Start a new skill' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: /Blank page/ }).click();
+  await dialog.getByLabel('Name').fill(skillName);
+  await dialog
+    .getByLabel('When should agents use this?')
+    .fill('When the P4.11 browser verify asks for a word back.');
+  await dialog.getByRole('button', { name: 'Create skill' }).click();
 
-  const row = page.locator('tr', { hasText: skillName });
-  await expect(row).toBeVisible();
+  // Creating lands on the detail page to write the body.
+  await page.waitForURL('**/skills/*');
+  await expect(page.getByRole('heading', { name: skillName })).toBeVisible();
+  await page
+    .getByRole('textbox', { name: 'Instructions' })
+    .fill('When asked, reply with exactly the word verified.');
+  await page.getByRole('button', { name: 'Save & re-check' }).click();
+  await expect(page.getByRole('region', { name: 'Unsaved changes' })).toBeHidden();
+
   // The interim synchronous scan (P4.8) resolves clean|quarantined on the
-  // create response itself — no polling needed.
-  await expect(row.getByText('Ready')).toBeVisible();
+  // create/edit response itself; the async rescan may upgrade it, so poll.
+  await expect(page.getByText('Checked', { exact: true }).first()).toBeVisible({ timeout: 60_000 });
 
-  await row.getByRole('button', { name: 'Remove' }).click();
-  await expect(page.locator('tr', { hasText: skillName })).toHaveCount(0);
+  await page.getByRole('button', { name: `More actions for ${skillName}` }).click();
+  await page.getByRole('menuitem', { name: 'Delete skill' }).click();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await page.waitForURL('**/skills');
+  await expect(page.getByRole('link', { name: new RegExp(skillName) })).toHaveCount(0);
 });
 
 test('Crew chat: a test message on the seeded Support Assistant gets a reply', async ({

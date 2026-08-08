@@ -311,6 +311,57 @@ describe('SkillsPage', () => {
     expect(screen.getByLabelText('Repository URL')).toBeInTheDocument();
   });
 
+  it('checks upstream once per load, for git-imported skills only (T12)', async () => {
+    const fetchMock = stubApi({
+      items: [
+        skill({ name: 'humanizer', source: gitSource() }),
+        skill({ name: 'written-here' }),
+      ],
+    });
+    mount();
+    await screen.findByText('humanizer');
+
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.filter(([path]) => String(path).endsWith('/check-upstream')),
+      ).toHaveLength(1),
+    );
+    // Not a poller: one pass, and the body asks for the throttled answer.
+    const [, init] = fetchMock.mock.calls.find(([path]) =>
+      String(path).endsWith('/check-upstream'),
+    )!;
+    expect(JSON.parse(String((init as RequestInit).body))).toEqual({ force: false });
+  });
+
+  it('lets a failing upstream check pass in silence rather than alarm the list', async () => {
+    const fetchMock = vi.fn().mockImplementation((path: RequestInfo | URL) => {
+      if (String(path).endsWith('/check-upstream')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ error: { code: 'skill_source_error', message: 'nope' } }), {
+            status: 422,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ items: [skill({ name: 'humanizer', source: gitSource() })] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    mount();
+
+    expect(await screen.findByText('humanizer')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([path]) => String(path).endsWith('/check-upstream')),
+      ).toBe(true),
+    );
+    expect(screen.queryByText('nope')).toBeNull();
+  });
+
   it('deletes only after confirming', async () => {
     const fetchMock = stubApi({ items: [skill({ name: 'refund-policy' })] });
     mount();

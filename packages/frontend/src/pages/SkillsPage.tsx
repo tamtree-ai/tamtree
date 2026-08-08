@@ -15,6 +15,9 @@
  * the moment nothing is pending — this is a settling list, not a live feed,
  * and a permanent 5s poll on a page nobody is watching is waste.
  *
+ * Git-imported skills get one upstream check per page load (`useUpstreamSweep`,
+ * T12) — throttled server-side to a day, and never a background poller.
+ *
  * Creating goes through `NewSkillDialog` (T11): a blank page asks for a name
  * and a description and lands you on the detail page to write the body, and
  * "Describe it" hands a model the same job. Both end as an ordinary create —
@@ -29,6 +32,7 @@ import { useNavigate } from 'react-router';
 import { NewSkillDialog } from '../components/skills/NewSkillDialog';
 import { SkillImportDialog } from '../components/skills/SkillImportDialog';
 import { SkillStatusBadge, UpdateAvailableChip } from '../components/skills/SkillStatusBadge';
+import { useUpstreamSweep } from '../components/skills/useUpstreamSweep';
 import { Button } from '../components/ui/button';
 import { CardGrid } from '../components/ui/card-grid';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
@@ -538,6 +542,9 @@ export function SkillsPage() {
   usePageHeader({ title: 'Skills', icon: Sparkles, action: headerAction });
 
   const allSkills = useMemo(() => skills.data?.items ?? [], [skills.data]);
+
+  // One pass over the git-imported skills, on load only (T12) — see the hook.
+  useUpstreamSweep(skills.data?.items);
 
   useEffect(() => {
     if (skills.data) prunePinned(allSkills.map((skill) => skill.id));

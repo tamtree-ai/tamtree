@@ -109,6 +109,33 @@ function stubApi({ items, versions = [version()], deleteResponse, onPatch }: Stu
         }),
       );
     }
+    if (url.endsWith('/check-upstream')) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            state: 'update_available',
+            imported_commit_sha: 'aaa',
+            upstream_commit_sha: 'bbb',
+            checked_at: '2026-08-08T10:00:00Z',
+            throttled: false,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+    }
+    if (url.endsWith('/preview-update')) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            current_md: STORED_MD,
+            upstream_md: `${STORED_MD}- Prefer short words\n`,
+            upstream_commit: 'bbb',
+            unchanged: false,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+    }
     if (/\/versions\/\d+$/.test(url)) {
       return Promise.resolve(
         new Response(
@@ -283,6 +310,55 @@ describe('SkillDetailPage', () => {
     });
     mount();
     expect(await screen.findByText(/Imported before update tracking/)).toBeInTheDocument();
+  });
+
+  it('calls out an available update and opens the review before changing anything (T12)', async () => {
+    const fetchMock = stubApi({
+      items: [skill({ source: gitSource({ upstream_state: 'update_available' }) })],
+    });
+    mount();
+
+    expect(
+      await screen.findByText('A newer version is available from github.com/blader/humanizer'),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Review update' }));
+
+    expect(await screen.findByRole('dialog', { name: 'Update “humanizer”?' })).toBeInTheDocument();
+    expect(await screen.findByText('- Prefer short words')).toBeInTheDocument();
+    // Nothing was imported by looking.
+    expect(
+      fetchMock.mock.calls.some(([path]) => String(path).endsWith('/import-update')),
+    ).toBe(false);
+  });
+
+  it('re-checks the repository on request, skipping the daily throttle', async () => {
+    const fetchMock = stubApi({ items: [skill({ source: gitSource() })] });
+    mount();
+    await screen.findByLabelText('Name');
+
+    openMenu(screen.getByRole('button', { name: 'More actions for humanizer' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Check for updates' }));
+
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([path]) => String(path).endsWith('/check-upstream')),
+      ).toBe(true),
+    );
+    const [, init] = fetchMock.mock.calls.find(([path]) =>
+      String(path).endsWith('/check-upstream'),
+    )!;
+    expect(JSON.parse(String((init as RequestInit).body))).toEqual({ force: true });
+  });
+
+  it('offers no update controls for a skill that was never imported', async () => {
+    stubApi({ items: [skill()] });
+    mount();
+    await screen.findByLabelText('Name');
+
+    openMenu(screen.getByRole('button', { name: 'More actions for humanizer' }));
+    expect(await screen.findByRole('menuitem', { name: 'Refine with AI' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Check for updates' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Review update' })).toBeNull();
   });
 
   it('says nothing has attached it rather than showing a zero', async () => {

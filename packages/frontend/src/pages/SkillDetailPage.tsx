@@ -23,13 +23,22 @@
  */
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { FileText, GitBranch, MoreHorizontal, ShieldCheck, Sparkles, Users } from 'lucide-react';
+import {
+  FileText,
+  GitBranch,
+  MoreHorizontal,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Users,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
 import { SkillRefinePanel } from '../components/skills/SkillRefinePanel';
 import { SkillSafetyReport } from '../components/skills/SkillSafetyReport';
 import { UpdateAvailableChip } from '../components/skills/SkillStatusBadge';
+import { SkillUpdateReview } from '../components/skills/SkillUpdateReview';
 import { SkillVersionHistoryWidget } from '../components/skills/SkillVersionHistory';
 import { useSkillEditor } from '../components/skills/useSkillEditor';
 import { InstructionsEditor } from '../components/editor/InstructionsEditor';
@@ -40,6 +49,7 @@ import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../components/ui/menu';
 import { MetaBar, StatusDot } from '../components/ui/meta-bar';
+import { Notice } from '../components/ui/notice';
 import { PageHeader } from '../components/ui/page-header';
 import { RailEmpty, RailStat, RailWidget } from '../components/ui/rail-widget';
 import { Section } from '../components/ui/section';
@@ -57,7 +67,7 @@ import {
   skillAttentionTone,
   skillStatus,
 } from '../lib/skill-card';
-import { deleteSkill, type Skill } from '../lib/skills';
+import { checkSkillUpstream, deleteSkill, type Skill } from '../lib/skills';
 
 const DETAIL_PAGE_WRAPPER = 'mx-auto flex max-w-[1280px] flex-col gap-6';
 const DETAIL_GRID_COLUMNS = 'minmax(0, 760px) minmax(320px, 1fr)';
@@ -78,6 +88,7 @@ export function SkillDetailPage() {
     useSkillEditor(id);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [refining, setRefining] = useState(false);
+  const [reviewingUpdate, setReviewingUpdate] = useState(false);
 
   usePageHeader({ title: 'Skill Details', icon: Sparkles, back: '/skills' });
   useLeaveGuard(
@@ -102,6 +113,25 @@ export function SkillDetailPage() {
       toast('Skill deleted.', 'success');
       navigate('/skills');
     },
+  });
+
+  /** The button, not the page load: `force` skips the 24h throttle because the
+   *  user just asked. Still one `git ls-remote` and no clone (IS7). */
+  const recheck = useMutation({
+    mutationFn: () => checkSkillUpstream(id, true),
+    onSuccess: (result) => {
+      void queryClient.invalidateQueries({ queryKey: ['skills'] });
+      toast(
+        result.state === 'update_available'
+          ? 'A newer version is available from the repository.'
+          : result.state === 'current'
+            ? 'Your copy matches the repository.'
+            : 'Couldn’t compare — this copy has no recorded commit.',
+        result.state === 'update_available' ? 'info' : 'success',
+      );
+    },
+    onError: (cause: unknown) =>
+      toast(cause instanceof Error ? cause.message : 'Could not check the repository.', 'error'),
   });
 
   if (skillsQuery.isError) {
@@ -186,6 +216,11 @@ export function SkillDetailPage() {
               </MenuTrigger>
               <MenuContent align="end">
                 <MenuItem onSelect={() => setRefining(true)}>Refine with AI</MenuItem>
+                {skill.source?.kind === 'git' && (
+                  <MenuItem disabled={recheck.isPending} onSelect={() => recheck.mutate()}>
+                    Check for updates
+                  </MenuItem>
+                )}
                 <MenuItem danger onSelect={() => setConfirmingDelete(true)}>
                   Delete skill
                 </MenuItem>
@@ -193,6 +228,22 @@ export function SkillDetailPage() {
             </Menu>
           }
         />
+
+        {hasUpdateAvailable(skill) && (
+          <Notice
+            tone="warning"
+            icon={RefreshCw}
+            title={`A newer version is available from ${repoLabel(skill.source?.repo_url)}`}
+            actions={
+              <Button size="sm" variant="soft" onClick={() => setReviewingUpdate(true)}>
+                Review update
+              </Button>
+            }
+          >
+            Nothing changes until you import it — and when you do, the new version is scanned
+            before any agent can attach it.
+          </Notice>
+        )}
 
         <div className="grid gap-6" style={{ gridTemplateColumns: DETAIL_GRID_COLUMNS }}>
           <div className="flex flex-col gap-5">
@@ -305,6 +356,16 @@ export function SkillDetailPage() {
         }
       />
 
+      {skill.source?.kind === 'git' && (
+        <SkillUpdateReview
+          skillId={id}
+          skillName={skill.name}
+          repo={repoLabel(skill.source.repo_url) || 'the repository'}
+          isOpen={reviewingUpdate}
+          onClose={() => setReviewingUpdate(false)}
+        />
+      )}
+
       <SkillRefinePanel
         isOpen={refining}
         onClose={() => setRefining(false)}
@@ -359,9 +420,10 @@ function SkillProvenanceWidget({ skill }: { skill: Skill }) {
       <RailStat label="Repository" value={repoLabel(source.repo_url)} />
       {source.repo_ref && <RailStat label="Branch or tag" value={source.repo_ref} />}
       {source.repo_path && <RailStat label="Folder" value={source.repo_path} />}
-      {source.last_checked_at ? (
+      {source.last_checked_at && (
         <RailStat label="Last checked" value={formatTimestamp(source.last_checked_at)} />
-      ) : (
+      )}
+      {source.upstream_state === 'unknown' && (
         <p className="mt-2 text-[12px] text-ink-3 italic">
           Imported before update tracking — re-import once to enable update alerts.
         </p>

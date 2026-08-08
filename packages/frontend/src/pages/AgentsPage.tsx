@@ -277,9 +277,10 @@ function AgentCard({
       leading={<AgentInitialTile agent={agent} />}
       title={agent.name}
       badge={<Identifier>v{agent.version}</Identifier>}
-      description={
-        agent.description ? agent.description : <span className="italic">No description yet</span>
-      }
+      // R2-F-012/R3-F-008: omit the slot rather than fill it with "No
+      // description yet" — `EntityCard` already renders nothing when
+      // `description` is falsy.
+      description={agent.description}
       chips={
         <>
           {agentCapabilityChips(agent, entry?.referenced_by_flows).map((chip) => (
@@ -373,9 +374,7 @@ function AgentsTable({
                   )}
                 </div>
               </td>
-              <td className="max-w-xs truncate px-4.5 py-3 text-ink-3">
-                {agent.description || <span className="italic">No description yet</span>}
-              </td>
+              <td className="max-w-xs truncate px-4.5 py-3 text-ink-3">{agent.description}</td>
               <td className="px-4.5 py-3 text-ink-2">
                 <ModelChip
                   provider={modelProfiles?.find((p) => p.id === agent.model_profile_id)?.provider}

@@ -269,6 +269,9 @@ export interface EditorSidePanelProps {
   selectedRunState?: NodeRunState;
   onDuplicateNode?: () => void;
   onDeleteNode?: () => void;
+  /** R2-F-004: the crew Test panel's badge reads this rather than hardcoding
+   *  "Draft" — 0 or undefined means never published. */
+  publishedVersion?: number;
 }
 
 /** The Build | Test strip's buttons — the `CodeRunSection` tab idiom. */
@@ -343,6 +346,7 @@ export function EditorSidePanel({
   selectedRunState,
   onDuplicateNode,
   onDeleteNode,
+  publishedVersion,
 }: EditorSidePanelProps) {
   const tabbed = showCrewChat && showComposer;
   const [panelTab, setPanelTab] = useState<'build' | 'test'>('build');
@@ -368,7 +372,9 @@ export function EditorSidePanel({
       onSelectNode={onComposerSelectNode}
     />
   );
-  const crewChat = showCrewChat && <CrewChatPanel flowId={flowId} focusSignal={chatFocusSignal} />;
+  const crewChat = showCrewChat && (
+    <CrewChatPanel flowId={flowId} focusSignal={chatFocusSignal} publishedVersion={publishedVersion} />
+  );
 
   // A selected member owns the panel cell: its inspector edits the lead's
   // `params.members`, pre-empting the node inspector. The chat panels stay
@@ -486,6 +492,9 @@ export interface FlowCanvasProps {
    *  the node its failure names, and the point of the link is landing on that
    *  node's params rather than on the graph in general. */
   focusNodeId?: string | null;
+  /** R2-F-004: the crew Test panel's badge reads this rather than hardcoding
+   *  "Draft" — 0 or undefined means never published. */
+  publishedVersion?: number;
 }
 
 function FlowCanvasInner({
@@ -501,6 +510,7 @@ function FlowCanvasInner({
   runPending,
   onTestRun,
   focusNodeId,
+  publishedVersion,
 }: FlowCanvasProps) {
   const initial = useMemo(() => flowToGraph(definition, manifests), [definition, manifests]);
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>(initial.nodes);
@@ -2282,6 +2292,7 @@ function FlowCanvasInner({
         selectedRunState={selectedId ? run?.nodes[selectedId] : undefined}
         onDuplicateNode={selectedId ? onDuplicateNode : undefined}
         onDeleteNode={selectedId ? onDeleteNode : undefined}
+        publishedVersion={publishedVersion}
       />
     </div>
   );

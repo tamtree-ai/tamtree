@@ -271,13 +271,10 @@ function SkillCard({
       }
       title={skill.name}
       badge={<Identifier>v{skill.version}</Identifier>}
-      description={
-        skill.description ? (
-          skill.description
-        ) : (
-          <span className="italic">No description yet</span>
-        )
-      }
+      // R2-F-012/R3-F-008: omit the slot rather than fill it with "No
+      // description yet" — `EntityCard` already renders nothing when
+      // `description` is falsy.
+      description={skill.description}
       chips={
         <>
           <SkillStatusBadge status={skill.scan_status} size="xs" />
@@ -366,9 +363,7 @@ function SkillsTable({
                   )}
                 </div>
               </td>
-              <td className="max-w-xs truncate px-4.5 py-3 text-ink-3">
-                {skill.description || <span className="italic">No description yet</span>}
-              </td>
+              <td className="max-w-xs truncate px-4.5 py-3 text-ink-3">{skill.description}</td>
               <td className="px-4.5 py-3 text-ink-2">
                 {provenanceLabel(skill.source) ?? 'Written here'}
               </td>

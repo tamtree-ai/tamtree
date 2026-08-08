@@ -673,9 +673,10 @@ function FlowCard({
       leading={<FlowInitialTile flow={flow} />}
       title={flow.name}
       badge={<Identifier>v{flow.published_version}</Identifier>}
-      description={
-        flow.description ? flow.description : <span className="italic">No description yet</span>
-      }
+      // R2-F-012/R3-F-008: omit the slot rather than fill it with "No
+      // description yet" — `EntityCard` already renders nothing when
+      // `description` is falsy.
+      description={flow.description}
       chips={
         <>
           <Badge tone={status.tone}>{status.label}</Badge>
@@ -783,9 +784,7 @@ function FlowsTable({
                     )}
                   </div>
                 </td>
-                <td className="max-w-xs truncate px-4.5 py-3 text-ink-3">
-                  {flow.description || <span className="italic">No description yet</span>}
-                </td>
+                <td className="max-w-xs truncate px-4.5 py-3 text-ink-3">{flow.description}</td>
                 <td className="px-4.5 py-3 text-ink-2">{flowTypeLabel(flow)}</td>
                 <td className="px-4.5 py-3">
                   <Badge tone={status.tone}>{status.label}</Badge>

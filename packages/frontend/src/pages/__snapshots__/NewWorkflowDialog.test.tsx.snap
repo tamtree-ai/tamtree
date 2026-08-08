@@ -287,7 +287,7 @@ exports[`NewWorkflowDialog > renders the crew selection 1`] = `
       <p
         class="text-[12px] text-ink-3"
       >
-        Starts as a draft — nothing runs until you publish.
+        Starts as a draft — you can test it right away. Publish to turn on triggers and production chat.
       </p>
       <span
         class="ml-auto"
@@ -596,7 +596,7 @@ exports[`NewWorkflowDialog > renders the pipeline selection 1`] = `
       <p
         class="text-[12px] text-ink-3"
       >
-        Starts as a draft — nothing runs until you publish.
+        Starts as a draft — you can test it right away. Publish to turn on triggers and production chat.
       </p>
       <span
         class="ml-auto"

@@ -141,8 +141,12 @@ export function NewWorkflowDialog({
           </div>
         </div>
         <div className="flex items-center gap-2 border-t border-hairline px-5 py-3.5">
+          {/* R2-F-011/R3-F-007: false for a pipeline, which test-runs as a
+              draft — publish gates triggers and production chat, not test
+              runs. Reworded to say what it actually gates. */}
           <p className="text-[12px] text-ink-3">
-            Starts as a draft — nothing runs until you publish.
+            Starts as a draft — you can test it right away. Publish to turn on triggers and
+            production chat.
           </p>
           <span className="ml-auto" />
           <Button variant="ghost" size="sm" type="button" onClick={onClose}>

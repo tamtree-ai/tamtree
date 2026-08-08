@@ -65,6 +65,23 @@ afterEach(() => {
   FakeEventSource.instances = [];
 });
 
+describe('CrewChatPanel Draft/Published badge (R2-F-004)', () => {
+  it('badges Draft when the crew has never been published', () => {
+    stubConversationApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    render(<CrewChatPanel flowId="flow-1" />);
+    expect(screen.getByText('Draft')).toBeInTheDocument();
+  });
+
+  it('badges the published version once the crew has one, instead of "Draft" forever', () => {
+    stubConversationApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    render(<CrewChatPanel flowId="flow-1" publishedVersion={3} />);
+    expect(screen.getByText('Published v3')).toBeInTheDocument();
+    expect(screen.queryByText('Draft')).not.toBeInTheDocument();
+  });
+});
+
 describe('CrewChatPanel', () => {
   it('starts a conversation and posts the first test message', async () => {
     const fetchMock = stubConversationApi();

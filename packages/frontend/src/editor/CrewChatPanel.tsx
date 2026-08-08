@@ -27,13 +27,16 @@ export interface CrewChatPanelProps {
   flowId: string;
   /** Bumped by the header's "Test chat" control to focus the input (Task 1.1). */
   focusSignal?: number;
+  /** R2-F-004: 0 or undefined means never published — the badge read this
+   *  rather than hardcoding "Draft" regardless of publish state. */
+  publishedVersion?: number;
 }
 
 function optimisticUserMessage(content: string): ChatItem {
   return { id: `optimistic-${Date.now()}`, type: 'user', content };
 }
 
-export function CrewChatPanel({ flowId, focusSignal }: CrewChatPanelProps) {
+export function CrewChatPanel({ flowId, focusSignal, publishedVersion }: CrewChatPanelProps) {
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [progress, setProgress] = useState<RunProgress | null>(null);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
@@ -142,8 +145,10 @@ export function CrewChatPanel({ flowId, focusSignal }: CrewChatPanelProps) {
     <aside className="flex min-h-0 flex-col border-l border-hairline bg-surface">
       <div className="flex items-center gap-2 border-b border-hairline px-3.5 py-2.5">
         <h2 className="text-[13.5px] font-semibold text-ink">Test your crew</h2>
+        {/* R2-F-004: this used to say "Draft" unconditionally, even once the
+            crew had a published version — the badge now reflects reality. */}
         <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-[11px] font-medium text-ink-3">
-          Draft
+          {publishedVersion ? `Published v${publishedVersion}` : 'Draft'}
         </span>
         <label
           className="ml-auto flex items-center gap-1.5 text-[12px] text-ink-3"

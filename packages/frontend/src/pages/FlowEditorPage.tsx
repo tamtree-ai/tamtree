@@ -515,6 +515,7 @@ export function FlowEditorPage() {
           key={flow!.flow_type}
           flowId={id}
           flowName={flow!.name}
+          publishedVersion={flow!.published_version}
           definition={editorDefinition}
           manifests={manifests}
           chatFocusSignal={chatFocusSignal}

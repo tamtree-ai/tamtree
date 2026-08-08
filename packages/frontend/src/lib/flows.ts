@@ -19,8 +19,8 @@ export interface StudioFlow {
   publish_status: 'idle' | 'pending_gate' | 'blocked';
   /** P9.3 organization: the flow's folder, or `null` when unfiled. */
   folder_id: string | null;
-  /** `EntityCard`'s description slot; `null` renders the "No description yet"
-   *  fallback (listing conformance). */
+  /** `EntityCard`'s description slot; `null`/empty omits the slot entirely
+   *  rather than filling it with placeholder copy (R2-F-012/R3-F-008). */
   description: string | null;
   /** P9.3 organization: the tags attached to this flow. */
   tags: { id: string; name: string }[];

@@ -935,12 +935,14 @@ describe('FlowsPage page frame', () => {
 });
 
 describe('FlowsPage results', () => {
-  it('shows "No description yet" for a flow with no description, and omits the sparkline with no runs', async () => {
+  // R2-F-012/R3-F-008: the description slot is omitted entirely for a flow
+  // with none, rather than filled with "No description yet" filler.
+  it('omits the description slot for a flow with none, and omits the sparkline with no runs', async () => {
     stubListingApi({ flows: [flow({ id: 'f1', name: 'Support triage', description: null })] });
     await mountFlowsPage();
 
     await screen.findByText('Support triage');
-    expect(screen.getByText('No description yet')).toBeTruthy();
+    expect(screen.queryByText('No description yet')).toBeNull();
     expect(screen.queryByRole('img', { name: /run.*over the last 7 days/ })).toBeNull();
   });
 

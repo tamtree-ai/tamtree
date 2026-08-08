@@ -245,3 +245,49 @@ describe('NodePalette — crew mode', () => {
     expect(screen.queryAllByRole('link')).toHaveLength(0);
   });
 });
+
+// R2-F-013, and the surviving part of R2-F-001: the footer hint used to be
+// one sentence regardless of state, including once the lead already had an
+// agent bound — which is what led run-02 to file a false P0 believing the
+// agent picker didn't exist.
+describe('NodePalette — crew hint reflects lead state', () => {
+  it('with no lead node, prompts to add one', () => {
+    render(
+      <MemoryRouter>
+        <NodePalette flowType="crew" definition={crewDef()} manifests={CREW_MANIFESTS} onAdd={() => {}} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText(/Add the lead agent/)).toBeInTheDocument();
+  });
+
+  it('with an unbound lead, prompts to select it', () => {
+    render(
+      <MemoryRouter>
+        <NodePalette
+          flowType="crew"
+          definition={crewDef([agentNode()])}
+          manifests={CREW_MANIFESTS}
+          onAdd={() => {}}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('Select the lead to choose which agent it is.')).toBeInTheDocument();
+    expect(screen.queryByText(/Add the lead agent/)).not.toBeInTheDocument();
+  });
+
+  it('with a bound lead, points at the capability tiles instead of asking to add or select it', () => {
+    render(
+      <MemoryRouter>
+        <NodePalette
+          flowType="crew"
+          definition={crewDef([agentNode('ag-1')])}
+          manifests={CREW_MANIFESTS}
+          onAdd={() => {}}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText(/tools and skills/)).toBeInTheDocument();
+    expect(screen.queryByText(/Add the lead agent/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Select the lead to choose which agent it is.')).not.toBeInTheDocument();
+  });
+});

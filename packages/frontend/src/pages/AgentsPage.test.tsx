@@ -266,14 +266,17 @@ describe('AgentsPage', () => {
     expect(screen.getAllByText('—').length).toBeGreaterThan(0);
   });
 
-  it('shows "No description yet" for an agent with no description, and omits the sparkline/workflow chip with no runs', async () => {
+  // R2-F-012/R3-F-008: the description slot is omitted entirely for an agent
+  // with none, rather than filled with "No description yet" filler.
+  it('omits the description slot for an agent with none, and omits the sparkline/workflow chip with no runs', async () => {
     stubApi({
       items: [agent({ description: null })],
       rollup7: rollup([rollupEntry({ runs: 0, referenced_by_flows: 0 })]),
     });
     mount();
 
-    expect(await screen.findByText('No description yet')).toBeTruthy();
+    expect(await screen.findByText('Support Lead')).toBeTruthy();
+    expect(screen.queryByText('No description yet')).toBeNull();
     expect(screen.getByText('0 runs')).toBeTruthy();
     expect(screen.queryByRole('img')).toBeNull(); // Sparkline renders role="img"; none when all-zero
   });

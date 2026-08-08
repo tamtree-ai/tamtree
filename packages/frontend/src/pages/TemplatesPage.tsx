@@ -157,7 +157,9 @@ function ImportWizard({ source, onClose }: { source: TemplateSource; onClose: ()
         isOpen
         onClose={onClose}
         title="Template installed"
-        description="Everything arrived as drafts — nothing runs until you publish it."
+        // R2-F-011/R3-F-007: a pipeline test-runs as a draft — publish gates
+        // triggers and production chat, not test runs.
+        description="Everything arrived as drafts — you can test them right away. Publish to turn on triggers and production chat."
         footer={
           <Button size="sm" onClick={onClose}>
             Done

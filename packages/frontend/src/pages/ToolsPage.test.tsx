@@ -316,10 +316,13 @@ describe('ToolsPage', () => {
     expect(screen.getAllByText('—').length).toBeGreaterThan(0);
   });
 
-  it('shows "No description yet" for a server with an empty description', async () => {
+  // R2-F-012/R3-F-008: the description slot is omitted entirely for a server
+  // with none, rather than filled with "No description yet" filler.
+  it('omits the description slot for a server with an empty description', async () => {
     stubApi({ servers: [server({ description: '' })] });
     mount();
-    expect(await screen.findByText('No description yet')).toBeTruthy();
+    expect(await screen.findByText('CRM tools')).toBeTruthy();
+    expect(screen.queryByText('No description yet')).toBeNull();
   });
 
   it('searches servers by name', async () => {

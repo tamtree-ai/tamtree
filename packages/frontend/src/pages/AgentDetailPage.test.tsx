@@ -841,5 +841,15 @@ describe('AgentDetailPage', () => {
       expect(screen.getByText('No PII')).toBeTruthy(); // still applied, unaffected
       expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
     });
+
+    // R2-F-008 residue: "Add policy — 0 available" was an unexplained dead
+    // end when the workspace has no optional policies at all yet.
+    it('explains where optional policies come from when none exist yet', async () => {
+      stubApi();
+      mount();
+      await screen.findByText('No optional policies attached.');
+      expect(screen.getByText(/Optional \(advisory\) policies are written in/)).toBeTruthy();
+      expect(screen.getByRole('link', { name: 'Trust' })).toHaveAttribute('href', '/trust');
+    });
   });
 });

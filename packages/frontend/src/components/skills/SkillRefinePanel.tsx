@@ -27,7 +27,7 @@ import { useEffect, useState } from 'react';
 import { SkillDiff } from './SkillDiff';
 import { AssistantBubble, ChatInputBar, UserBubble } from '../../editor/chat/ChatBubbles';
 import { diffSummary, lineDiff } from '../../lib/line-diff';
-import { refineSkill, type RefineTurn } from '../../lib/skills';
+import { refineSkill, trimTranscript, type RefineTurn } from '../../lib/skills';
 import { Button } from '../ui/button';
 import { Notice } from '../ui/notice';
 import { SlidePanel } from '../ui/slide-panel';
@@ -79,10 +79,16 @@ export function SkillRefinePanel({
       refineSkill({
         current_markdown: currentMarkdown,
         instruction,
-        transcript: turns.flatMap<RefineTurn>((turn) => [
-          { role: 'user', content: turn.instruction },
-          { role: 'assistant', content: turn.reply },
-        ]),
+        // The server caps the transcript, and a cap it enforces with a 422
+        // would end the conversation on the eleventh turn with no way back
+        // short of closing the panel. Send the most recent entries instead:
+        // the far end of a long refine chat is the part that still matters.
+        transcript: trimTranscript(
+          turns.flatMap<RefineTurn>((turn) => [
+            { role: 'user', content: turn.instruction },
+            { role: 'assistant', content: turn.reply },
+          ]),
+        ),
       }),
     onSuccess: (result, instruction) => {
       // One request is ever in flight (the input bar is disabled while pending),

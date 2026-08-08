@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SkillRefinePanel } from './SkillRefinePanel';
+import { MAX_TRANSCRIPT_ENTRIES, type RefineTurn } from '../../lib/skills';
 
 const CURRENT = ['---', 'name: refunds', 'description: x', '---', '', 'Say no politely.'].join('\n');
 const REVISED = ['---', 'name: refunds', 'description: x', '---', '', 'Say no kindly.'].join('\n');
@@ -98,6 +99,34 @@ describe('SkillRefinePanel', () => {
       { role: 'user', content: 'be kinder' },
       { role: 'assistant', content: 'Softened it.' },
     ]);
+  });
+
+  it('trims the transcript to the server’s cap instead of 422ing on the 11th turn', async () => {
+    // The cap is 20 *entries* and a turn is two of them, so an untrimmed
+    // eleventh request is rejected outright — and every one after it.
+    const fetchMock = vi.fn().mockImplementation((_path: string, init: RequestInit) => {
+      const n = JSON.parse(String(init.body)).instruction.replace('ask ', '');
+      return Promise.resolve(json({ skill_markdown: REVISED, reply: `reply ${n}` }));
+    });
+    mount({ fetchMock });
+
+    for (let i = 0; i < 13; i += 1) {
+      ask(`ask ${i}`);
+      await screen.findByText(`reply ${i}`);
+    }
+
+    const sent = fetchMock.mock.calls.map(
+      ([, init]) => JSON.parse(String((init as RequestInit).body)).transcript as RefineTurn[],
+    );
+    expect(sent).toHaveLength(13);
+    expect(Math.max(...sent.map((t) => t.length))).toBeLessThanOrEqual(MAX_TRANSCRIPT_ENTRIES);
+
+    // Trimmed from the oldest end: the last request still carries the turns
+    // just before it, and never starts mid-turn.
+    const last = sent[12];
+    expect(last).toHaveLength(MAX_TRANSCRIPT_ENTRIES);
+    expect(last[0]).toEqual({ role: 'user', content: 'ask 2' });
+    expect(last[MAX_TRANSCRIPT_ENTRIES - 1]).toEqual({ role: 'assistant', content: 'reply 11' });
   });
 
   it('says so when a revision comes back identical', async () => {

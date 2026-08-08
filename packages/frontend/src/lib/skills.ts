@@ -143,6 +143,24 @@ export interface RefineTurn {
   content: string;
 }
 
+/**
+ * How many transcript **entries** `/api/skills/refine` accepts — a Pydantic
+ * `max_length` (`MAX_TRANSCRIPT_TURNS` in `skillgen_gateway.py`), so one more
+ * than this is a 422 for the whole request, not a truncation.
+ *
+ * Entries, not turns: a turn is a user line plus an assistant line, so this is
+ * ten turns' worth. The client sends the most recent entries and drops the
+ * oldest — a long conversation loses its beginning rather than breaking.
+ * **Must match the server constant.**
+ */
+export const MAX_TRANSCRIPT_ENTRIES = 20;
+
+/** The last `MAX_TRANSCRIPT_ENTRIES` entries, oldest dropped first. */
+export const trimTranscript = (transcript: RefineTurn[]): RefineTurn[] =>
+  transcript.length <= MAX_TRANSCRIPT_ENTRIES
+    ? transcript
+    : transcript.slice(transcript.length - MAX_TRANSCRIPT_ENTRIES);
+
 export interface SkillRefineBody {
   current_markdown: string;
   instruction: string;

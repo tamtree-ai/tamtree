@@ -49,6 +49,7 @@ Read by `Settings` (§18.1), the one module that reads the environment. Every on
 | `TAMTREE_S3_ENDPOINT_URL` (also `AWS_ENDPOINT_URL_S3`) | `str` | — | Optional S3-compatible endpoint for the `s3://` object store. Empty ⇒ real AWS S3; set to e.g. http://minio:9000 (MinIO) or an R2/GCS S3 endpoint. Region + credentials come from the standard AWS_* env (boto3 chain). |
 | `TAMTREE_S3_REGION` (also `AWS_REGION`) | `str` | — |  |
 | `TAMTREE_SHOW_ERROR_DETAILS` | `bool` | `False` | D-E8 (T3.2b): show the operator's `error_reports` capture — traceback and all — under a failed run's banner. **A deployment-level statement about the audience, never a workspace setting**: its meaning is "everyone who can open this UI is an operator", which is true of a dev box and of a single-tenant install, and false of anything multi-tenant. Off, the API holds no connection that can read the table at all (§10.1: no runtime role has SELECT on it), so the absence of the traceback is structural rather than a formatting decision. |
+| `TAMTREE_SKILL_GEN_RATE_PER_MIN` | `int` | `10` | Per-workspace cap on skill drafting (`/api/skills/generate` + `/refine`). Same reasoning and same default as the codegen cap: each call buys provider tokens, so the ceiling is lower than a local-CPU one. |
 | `TAMTREE_STATIC_DIR` | `str \| None` | — | P10.1 production image: directory of the built studio SPA. When set (and the directory exists) the API serves it — §4's "server + frontend (static)" api service. Unset in dev/tests, where Vite serves the SPA. |
 | `TAMTREE_TEMPORAL_ADDRESS` | `str` | `localhost:7233` |  |
 | `TAMTREE_TEMPORAL_NAMESPACE_RUNS` | `str` | `tamtree-runs` |  |
@@ -73,6 +74,8 @@ Read directly by the module that needs them rather than through `Settings` — s
 | `TAMTREE_CONTEXT_KEYRING` | `server/tamtree_server/contexts.py` |
 | `TAMTREE_DENO_BIN` | `nodes/tamtree_nodes/code.py` |
 | `TAMTREE_DEPLOYMENT_PROFILE` | `nodes/tamtree_nodes/runtime_base.py` |
+| `TAMTREE_DEV_SKILL_SOURCE_ALLOW_LOCAL_URLS` | `nodes/tamtree_nodes/skills.py` |
+| `TAMTREE_ENV` | `nodes/tamtree_nodes/skills.py` |
 | `TAMTREE_FFMPEG_BIN` | `nodes/tamtree_nodes/ffmpeg.py` |
 | `TAMTREE_MEDIA_FSIZE` | `nodes/tamtree_nodes/ffmpeg.py` |
 | `TAMTREE_MEDIA_MAX_CONCURRENT` | `nodes/tamtree_nodes/media.py` |
@@ -85,4 +88,5 @@ Read directly by the module that needs them rather than through `Settings` — s
 | `TAMTREE_SANDBOX_GID` | `nodes/tamtree_nodes/sandbox.py` |
 | `TAMTREE_SANDBOX_PASSTHROUGH` | `nodes/tamtree_nodes/sandbox.py` |
 | `TAMTREE_SANDBOX_UID` | `nodes/tamtree_nodes/sandbox.py` |
+| `TAMTREE_SKILL_GENERATOR_FLOW_ID` | `server/tamtree_server/skillgen_gateway.py` |
 | `TAMTREE_SKIP_SCHEMA_CHECK` | `server/tamtree_server/db/preflight.py` |

@@ -117,10 +117,24 @@ export interface SkillImportResult {
   items: Skill[];
 }
 
-export const importSkillsFromSource = (source: string, config: Record<string, string>) =>
+/**
+ * `credentialId` binds a stored `basic_auth` credential to every skill this
+ * import creates, so the repository can be a private one and later update checks
+ * can authenticate too. It travels beside `config`, not inside it: the server
+ * resolves the id and injects the *secret* into the source config itself, and a
+ * `credential` the client supplied would be believed if it arrived that way.
+ *
+ * Omitted entirely when there is none, rather than sent as `''` — a public
+ * import must put exactly the bytes on the wire it always has.
+ */
+export const importSkillsFromSource = (
+  source: string,
+  config: Record<string, string>,
+  credentialId?: string,
+) =>
   api<SkillImportResult>('/api/skills/import-source', {
     method: 'POST',
-    body: { source, config },
+    body: credentialId ? { source, config, credential_id: credentialId } : { source, config },
   });
 
 /* -- draft generation (T11) -------------------------------------------------- */

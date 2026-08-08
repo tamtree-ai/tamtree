@@ -54,7 +54,11 @@ async def ls_remote(
     if not url.startswith("https://") and not allow_local_urls:
         raise UpstreamError(f"only https:// repository URLs are allowed, got {redact(url)!r}")
 
-    refs = [f"refs/heads/{ref}", f"refs/tags/{ref}"] if ref else ["HEAD"]
+    # `refs/tags/x^{}` has to be asked for by name. `ls-remote` matches every
+    # pattern it is given against the ref names it would print, and the peeled
+    # line is not among them unless its own pattern is passed — so asking only
+    # for `refs/tags/x` gets the tag object and no chance to prefer the commit.
+    refs = [f"refs/heads/{ref}", f"refs/tags/{ref}", f"refs/tags/{ref}^{{}}"] if ref else ["HEAD"]
     env = os.environ | {"GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "true"}
     try:
         process = await asyncio.create_subprocess_exec(
@@ -80,10 +84,20 @@ async def ls_remote(
         raise UpstreamError(
             f"could not reach {redact(url)}" + (f": {detail[-1]}" if detail else "")
         )
+    # An annotated tag resolves to the tag object and `^{}` to the commit it
+    # points at. The commit is what an import lands on and what the importer
+    # stores, so the peeled line wins wherever both are present — otherwise a
+    # skill imported at an annotated tag compares unequal to itself forever and
+    # reads "update available" that no import can clear. A branch, `HEAD` and a
+    # lightweight tag have no peeled line and fall through to the first answer.
+    first: str | None = None
     for line in stdout.decode("utf-8", errors="replace").splitlines():
         sha, _, name = line.partition("\t")
-        # An annotated tag resolves to the tag object and `^{}` to the commit it
-        # points at; the commit is what an import would land on.
-        if sha.strip() and not name.strip().endswith("^{}"):
-            return sha.strip()
-    return None
+        sha = sha.strip()
+        if not sha:
+            continue
+        if name.strip().endswith("^{}"):
+            return sha
+        if first is None:
+            first = sha
+    return first

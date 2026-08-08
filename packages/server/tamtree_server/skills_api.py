@@ -1,12 +1,13 @@
 """P4.8 skills CRUD (`/api/skills`) — versioned SKILL.md modules with scan (WS3, D6)."""
 
 import json
+import uuid
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
-from datetime import datetime
-from typing import Any, Protocol
+from datetime import UTC, datetime, timedelta
+from typing import Any, Protocol, cast
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -15,6 +16,28 @@ from tamtree_ai.skillscan import ScanResult, scan_skill_markdown
 from tamtree_sdk.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.skill_provenance import (
+    CLIENT_SOURCE_KINDS,
+    SourceKind,
+    frontmatter_version,
+    redact_repo_url,
+    relative_from_source_ref,
+    repo_directory,
+    upsert_source_ref,
+)
+from tamtree_server.skill_upstream import (
+    UPSTREAM_CHECK_TTL_HOURS,
+    UpstreamError,
+    ls_remote,
+)
+from tamtree_server.skill_upstream import redact as redact_upstream
+from tamtree_server.skillgen_gateway import (
+    SkillGenerateIn,
+    SkillGenerateOut,
+    SkillGenerator,
+    SkillRefineIn,
+    SkillRefineOut,
+)
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 __all__ = ["skills_router"]
@@ -35,14 +58,34 @@ async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]
 class ScanFindingOut(BaseModel):
     rule: str
     detail: str
+    #: `block` | `warn` | `info` (D-SK3). Defaults to `block` so findings stored
+    #: before the severity tier existed read as what they were — they did
+    #: quarantine. Only `block` affects `scan_status`.
+    severity: str = "block"
 
 
 class SkillCreate(BaseModel):
     content_md: str
+    #: Where this content came from, for the provenance line in the UI (D-SK4).
+    #: Only the client-declarable kinds — `git` and `template` are server-set,
+    #: so a client can never forge a "from Git" trust cue (422 if it tries).
+    origin: str = "inline"
 
 
 class SkillUpdate(BaseModel):
     content_md: str
+
+
+class SkillSourceOut(BaseModel):
+    """Where a skill came from (D-SK4). Absent on skills created before
+    `skill_source_refs` existed, which the client renders as inline."""
+
+    kind: str
+    repo_url: str | None = None
+    repo_ref: str | None = None
+    repo_path: str | None = None
+    upstream_state: str = "unknown"
+    last_checked_at: datetime | None = None
 
 
 class SkillOut(BaseModel):
@@ -56,10 +99,34 @@ class SkillOut(BaseModel):
     scan_findings: list[ScanFindingOut]
     created_at: datetime
     updated_at: datetime
+    #: Agents *currently* using this skill: their published version pins one of
+    #: its versions. Historical agent versions are excluded deliberately — the
+    #: number is there to answer "what breaks if I change this", and a pin on a
+    #: version nobody runs breaks nothing.
+    attached_agents: int = 0
+    source: SkillSourceOut | None = None
 
 
 class SkillPage(BaseModel):
     items: list[SkillOut]
+
+
+class SkillVersionOut(BaseModel):
+    version: int
+    skill_version_id: str
+    description: str
+    scan_status: str
+    created_at: datetime
+    is_active: bool
+
+
+class SkillVersionPage(BaseModel):
+    items: list[SkillVersionOut]
+
+
+class SkillVersionDetailOut(SkillVersionOut):
+    content_md: str
+    scan_findings: list[ScanFindingOut]
 
 
 class SkillRow(Protocol):
@@ -73,6 +140,13 @@ class SkillRow(Protocol):
     scan_findings: object
     created_at: datetime
     updated_at: datetime
+    attached_agents: int
+    source_kind: str | None
+    repo_url: str | None
+    repo_ref: str | None
+    repo_path: str | None
+    upstream_state: str | None
+    last_checked_at: datetime | None
 
 
 def _parse_findings(raw: object) -> list[ScanFindingOut]:
@@ -87,11 +161,29 @@ def _parse_findings(raw: object) -> list[ScanFindingOut]:
     findings: list[ScanFindingOut] = []
     for item in parsed:
         if isinstance(item, Mapping):
-            findings.append(ScanFindingOut(rule=str(item["rule"]), detail=str(item["detail"])))
+            findings.append(
+                ScanFindingOut(
+                    rule=str(item["rule"]),
+                    detail=str(item["detail"]),
+                    severity=str(item.get("severity") or "block"),
+                )
+            )
     return findings
 
 
 def _skill_out(row: SkillRow) -> SkillOut:
+    source = (
+        SkillSourceOut(
+            kind=str(row.source_kind),
+            repo_url=row.repo_url,
+            repo_ref=row.repo_ref,
+            repo_path=row.repo_path,
+            upstream_state=str(row.upstream_state or "unknown"),
+            last_checked_at=row.last_checked_at,
+        )
+        if row.source_kind
+        else None
+    )
     return SkillOut(
         id=str(row.id),
         name=str(row.name),
@@ -103,6 +195,60 @@ def _skill_out(row: SkillRow) -> SkillOut:
         scan_findings=_parse_findings(row.scan_findings),
         created_at=row.created_at,
         updated_at=row.updated_at,
+        attached_agents=int(row.attached_agents or 0),
+        source=source,
+    )
+
+
+# Agents whose *published* version pins any version of a skill, counted once per
+# skill in one grouped pass — the list endpoint renders this for every row, and
+# a per-row query would be an N+1 on the page that lists everything.
+_ATTACHED_AGENTS_SQL = (
+    "SELECT sv.skill_id AS skill_id, COUNT(DISTINCT a.id) AS attached_agents"
+    " FROM agent_skills link"
+    " JOIN skill_versions sv ON sv.id = link.skill_version_id"
+    " JOIN agent_versions av ON av.id = link.agent_version_id"
+    " JOIN agents a ON a.active_version_id = av.id"
+    " GROUP BY sv.skill_id"
+)
+
+# The one shape every endpoint returns a skill in. Kept as a single fragment
+# because create, update, import and restore all hand back a `SkillOut` and four
+# hand-written copies of the same select is how the responses drift apart.
+_SKILL_SELECT = (
+    "SELECT s.id, s.name, s.created_at, s.updated_at,"
+    " COALESCE(v.id::text, '') AS skill_version_id,"
+    " COALESCE(v.content_md, '') AS content_md,"
+    " COALESCE(v.description, '') AS description,"
+    " COALESCE(v.version, 0) AS version,"
+    " COALESCE(v.scan_status::text, 'pending') AS scan_status,"
+    " COALESCE(v.scan_findings, '[]'::jsonb) AS scan_findings,"
+    " COALESCE(att.attached_agents, 0) AS attached_agents,"
+    " r.kind::text AS source_kind, r.repo_url, r.repo_ref, r.repo_path,"
+    " r.upstream_state::text AS upstream_state, r.last_checked_at"
+    " FROM skills s"
+    " LEFT JOIN skill_versions v ON v.id = s.active_version_id"
+    " LEFT JOIN skill_source_refs r ON r.skill_id = s.id"
+    f" LEFT JOIN ({_ATTACHED_AGENTS_SQL}) att ON att.skill_id = s.id"
+)
+
+
+async def _fetch_skill(conn: AsyncConnection, skill_id: str) -> SkillRow | None:
+    row = (await conn.execute(text(f"{_SKILL_SELECT} WHERE s.id = :id"), {"id": skill_id})).first()
+    return cast(SkillRow, row) if row is not None else None
+
+
+async def _attached_agent_count(conn: AsyncConnection, skill_id: str) -> int:
+    return int(
+        (
+            await conn.execute(
+                text(
+                    f"SELECT COALESCE((SELECT attached_agents FROM ({_ATTACHED_AGENTS_SQL}) att"
+                    " WHERE att.skill_id = :id), 0)"
+                ),
+                {"id": skill_id},
+            )
+        ).scalar_one()
     )
 
 
@@ -133,31 +279,53 @@ async def _dispatch_skill_scan(deps: V1Deps, workspace_id: str, skill_version_id
     )
 
 
+# -- draft generation (T4/T5) ---------------------------------------------------
+#
+# Both routes are stateless (IS5): nothing here writes a `skills` or
+# `skill_versions` row. What they return is text in the user's editor, and it
+# becomes a skill only through `POST`/`PATCH` — which scans it like anything
+# else. They live in this file, next to the funnel, so that "generated content
+# is not privileged content" is visible rather than asserted.
+
+
+@skills_router.post("/generate")
+async def generate_skill(
+    body: SkillGenerateIn, request: Request, ctx: WorkspaceDep, deps: DepsDep
+) -> SkillGenerateOut:
+    """Draft a SKILL.md from a sentence or two. Persists nothing.
+
+    `request` is here for the spend gates — budget (402) and the per-workspace
+    rate cap (429), whose limiter hangs off `app.state`."""
+    return await SkillGenerator(deps, request=request).generate(ctx.workspace_id, body)
+
+
+@skills_router.post("/refine")
+async def refine_skill(
+    body: SkillRefineIn, request: Request, ctx: WorkspaceDep, deps: DepsDep
+) -> SkillRefineOut:
+    """Revise a draft through one chat turn. Stateless — the client holds the
+    transcript, so there is no conversation to leak, expire or migrate."""
+    return await SkillGenerator(deps, request=request).refine(ctx.workspace_id, body)
+
+
 @skills_router.get("")
 async def list_skills(ctx: WorkspaceDep, deps: DepsDep) -> SkillPage:
     async with _tx(deps, ctx.workspace_id) as conn:
-        rows = (
-            await conn.execute(
-                text(
-                    "SELECT s.id, s.name, s.updated_at, s.created_at,"
-                    " COALESCE(v.id::text, '') AS skill_version_id,"
-                    " COALESCE(v.content_md, '') AS content_md,"
-                    " COALESCE(v.description, '') AS description,"
-                    " COALESCE(v.version, 0) AS version,"
-                    " COALESCE(v.scan_status::text, 'pending') AS scan_status,"
-                    " COALESCE(v.scan_findings, '[]'::jsonb) AS scan_findings"
-                    " FROM skills s"
-                    " LEFT JOIN skill_versions v ON v.id = s.active_version_id"
-                    " ORDER BY s.name"
-                )
-            )
-        ).all()
-    return SkillPage(items=[_skill_out(row) for row in rows])
+        rows = (await conn.execute(text(f"{_SKILL_SELECT} ORDER BY s.name"))).all()
+    return SkillPage(items=[_skill_out(cast(SkillRow, row)) for row in rows])
 
 
 @skills_router.post("", status_code=201)
 async def create_skill(body: SkillCreate, ctx: WorkspaceDep, deps: DepsDep) -> SkillOut:
     parsed, scan = _parse_and_scan(body.content_md)
+    if body.origin not in CLIENT_SOURCE_KINDS:
+        allowed = ", ".join(CLIENT_SOURCE_KINDS)
+        raise ApiError(
+            422,
+            "validation_error",
+            f"origin must be one of {allowed} — 'git' and 'template' are set by the server",
+        )
+    origin: SourceKind = body.origin
     skill_id = str(uuid7())
     version_id = str(uuid7())
     findings_json = json.dumps([finding.model_dump() for finding in scan.findings])
@@ -191,19 +359,8 @@ async def create_skill(body: SkillCreate, ctx: WorkspaceDep, deps: DepsDep) -> S
             ),
             {"version_id": version_id, "id": skill_id},
         )
-        row = (
-            await conn.execute(
-                text(
-                    "SELECT s.id, s.name, s.created_at, s.updated_at,"
-                    " v.id::text AS skill_version_id, v.content_md, v.description,"
-                    " v.version, v.scan_status::text AS scan_status, v.scan_findings"
-                    " FROM skills s"
-                    " JOIN skill_versions v ON v.id = s.active_version_id"
-                    " WHERE s.id = :id"
-                ),
-                {"id": skill_id},
-            )
-        ).first()
+        await upsert_source_ref(conn, ctx.workspace_id, skill_id, kind=origin)
+        row = await _fetch_skill(conn, skill_id)
     if row is None:
         raise ApiError(500, "internal", "skill create failed")
     await _dispatch_skill_scan(deps, ctx.workspace_id, version_id)
@@ -250,7 +407,7 @@ async def import_skills_from_source(
 
     # Parse + scan everything before the first write: one bad SKILL.md aborts
     # the whole import (same fail-closed posture as git sync).
-    staged: list[tuple[Any, ScanResult, str]] = []
+    staged: list[tuple[Any, ScanResult, str, Any]] = []
     seen: set[str] = set()
     for document in documents:
         parsed, scan = _parse_and_scan(document.content_md)
@@ -259,14 +416,24 @@ async def import_skills_from_source(
                 422, "validation_error", f"the source has two skills named {parsed.name!r}"
             )
         seen.add(parsed.name)
-        staged.append((parsed, scan, document.content_md))
+        staged.append((parsed, scan, document.content_md, document))
+
+    # D-SK4 provenance is recorded for the `git` source only: `skill_source_kind`
+    # has no member for a third-party source, and inventing one ("plugin") would
+    # put a trust cue in the UI that nothing downstream knows how to check. A
+    # plugin-source skill therefore has no ref row and reads as inline — the
+    # same honest default as a skill imported before this table existed.
+    is_git = body.source == "git"
+    repo_url = redact_repo_url(str(body.config.get("url") or "")) if is_git else None
+    repo_ref = str(body.config.get("ref") or "") if is_git else None
+    config_path = str(body.config.get("path") or "")
 
     created: list[str] = []
     updated: list[str] = []
     version_ids: list[str] = []
     rows: list[SkillRow] = []
     async with _tx(deps, ctx.workspace_id) as conn:
-        for parsed, scan, content_md in staged:
+        for parsed, scan, content_md, document in staged:
             existing = (
                 await conn.execute(
                     text("SELECT id FROM skills WHERE name = :name"), {"name": parsed.name}
@@ -326,26 +493,324 @@ async def import_skills_from_source(
                 ),
                 {"version_id": version_id, "id": skill_id},
             )
-            version_ids.append(version_id)
-            row = (
-                await conn.execute(
-                    text(
-                        "SELECT s.id, s.name, s.created_at, s.updated_at,"
-                        " v.id::text AS skill_version_id, v.content_md, v.description,"
-                        " v.version, v.scan_status::text AS scan_status, v.scan_findings"
-                        " FROM skills s"
-                        " JOIN skill_versions v ON v.id = s.active_version_id"
-                        " WHERE s.id = :id"
+            if is_git:
+                await upsert_source_ref(
+                    conn,
+                    ctx.workspace_id,
+                    skill_id,
+                    kind="git",
+                    repo_url=repo_url,
+                    repo_ref=repo_ref,
+                    repo_path=repo_directory(
+                        config_path, relative_from_source_ref(document.source_ref)
                     ),
-                    {"id": skill_id},
+                    imported_commit_sha=document.source_commit,
+                    imported_frontmatter_version=frontmatter_version(content_md),
+                    # Just fetched: this copy *is* the upstream one, and the
+                    # check is throttled off `last_checked_at` (T6).
+                    upstream_state="current" if document.source_commit else "unknown",
+                    touch_checked_at=True,
                 )
-            ).first()
+            version_ids.append(version_id)
+            row = await _fetch_skill(conn, skill_id)
             if row is None:
                 raise ApiError(500, "internal", "skill import failed")
             rows.append(row)
     for version_id in version_ids:
         await _dispatch_skill_scan(deps, ctx.workspace_id, version_id)
     return SkillImportOut(created=created, updated=updated, items=[_skill_out(r) for r in rows])
+
+
+# -- upstream updates (T6, D-SK4) -----------------------------------------------
+
+
+class UpstreamCheckIn(BaseModel):
+    #: Ignore the 24h throttle. The button the user pressed, not the page load.
+    force: bool = False
+
+
+class UpstreamCheckOut(BaseModel):
+    state: str
+    imported_commit_sha: str | None = None
+    upstream_commit_sha: str | None = None
+    checked_at: datetime | None = None
+    #: True when the stored answer was returned without a network call.
+    throttled: bool = False
+
+
+class UpdatePreviewOut(BaseModel):
+    current_md: str
+    upstream_md: str
+    upstream_commit: str | None = None
+    unchanged: bool
+
+
+class UpdateImportOut(BaseModel):
+    skill: SkillOut
+    #: False when upstream turned out to hold the same bytes — the ref row is
+    #: refreshed but no version is created, because a version that differs from
+    #: its predecessor in nothing is history nobody wants.
+    updated: bool
+
+
+class _GitOrigin(Protocol):
+    repo_url: str | None
+    repo_ref: str | None
+    repo_path: str | None
+    imported_commit_sha: str | None
+    upstream_commit_sha: str | None
+    upstream_state: str
+    last_checked_at: datetime | None
+    name: str
+
+
+async def _git_origin(conn: AsyncConnection, skill_id: str) -> _GitOrigin:
+    """The provenance row for a git-imported skill, or a plain 409.
+
+    Update tracking only means anything for a skill with a repository behind it;
+    for everything else there is no upstream to be newer than."""
+    await _require_skill(conn, skill_id)
+    row = (
+        await conn.execute(
+            text(
+                "SELECT r.repo_url, r.repo_ref, r.repo_path, r.imported_commit_sha,"
+                " r.upstream_commit_sha, r.upstream_state::text AS upstream_state,"
+                " r.last_checked_at, s.name"
+                " FROM skill_source_refs r JOIN skills s ON s.id = r.skill_id"
+                " WHERE r.skill_id = :id AND r.kind = 'git'"
+            ),
+            {"id": skill_id},
+        )
+    ).first()
+    if row is None:
+        raise ApiError(409, "not_git_imported", "this skill wasn't imported from a repository")
+    return cast(_GitOrigin, row)
+
+
+def _git_source(deps: V1Deps) -> Any:
+    source = deps.registry.skill_sources().get("git")
+    if source is None:
+        raise ApiError(
+            409, "unknown_skill_source", "the git skill source isn't installed on this instance"
+        )
+    return source
+
+
+async def _fetch_upstream_document(deps: V1Deps, origin: _GitOrigin) -> tuple[str, str | None]:
+    """The upstream copy of this one skill: `(content_md, commit_sha)`.
+
+    Refetches through the registered source with the stored coordinates, then
+    matches on the frontmatter name — the same key the import upserts by, so
+    "the same skill" means the same thing on both sides."""
+    source = _git_source(deps)
+    url = str(origin.repo_url or "")
+    # IS7, re-checked at the point of use: the stored URL is data, and this is
+    # where it becomes a network call.
+    if not url.startswith("https://") and not getattr(source, "allow_local_urls", False):
+        raise ApiError(
+            422,
+            "skill_source_error",
+            f"only https:// repository URLs are allowed, got {redact_upstream(url)!r}",
+        )
+    config = {"url": url, "ref": origin.repo_ref or "", "path": origin.repo_path or ""}
+    try:
+        documents = await source.fetch(config)
+    except Exception as error:  # a plugin boundary: anything may come out
+        raise ApiError(422, "skill_source_error", str(error)) from error
+    for document in documents:
+        try:
+            parsed = parse_skill_markdown(document.content_md)
+        except SkillMarkdownError:
+            continue
+        if parsed.name == origin.name:
+            return document.content_md, document.source_commit
+    raise ApiError(409, "gone_upstream", "this skill no longer exists in the repository")
+
+
+@skills_router.post("/{skill_id}/check-upstream")
+async def check_skill_upstream(
+    skill_id: str, body: UpstreamCheckIn, ctx: WorkspaceDep, deps: DepsDep
+) -> UpstreamCheckOut:
+    """Has the repository moved since this skill was imported?
+
+    One `git ls-remote`, throttled to once a day unless forced, so the page can
+    ask for every git skill it lists without turning a page load into a burst of
+    network calls.
+
+    **Repo-level granularity.** A moved HEAD means the repository changed, not
+    necessarily this skill's file — the file-level answer costs a clone and lives
+    in `preview-update`, which the user asks for explicitly. Saying "update
+    available" and then showing an identical diff is the honest failure mode
+    here; the reverse would be silence about a real change."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        origin = await _git_origin(conn, skill_id)
+    fresh = origin.last_checked_at is not None and (
+        datetime.now(UTC) - origin.last_checked_at < timedelta(hours=UPSTREAM_CHECK_TTL_HOURS)
+    )
+    if fresh and not body.force:
+        return UpstreamCheckOut(
+            state=origin.upstream_state,
+            imported_commit_sha=origin.imported_commit_sha,
+            upstream_commit_sha=origin.upstream_commit_sha,
+            checked_at=origin.last_checked_at,
+            throttled=True,
+        )
+
+    allow_local = getattr(_git_source(deps), "allow_local_urls", False)
+    try:
+        upstream_sha = await ls_remote(
+            str(origin.repo_url or ""), str(origin.repo_ref or ""), allow_local_urls=allow_local
+        )
+    except UpstreamError as error:
+        raise ApiError(422, "skill_source_error", str(error)) from error
+
+    if not origin.imported_commit_sha or not upstream_sha:
+        # Imported before update tracking, or a ref that no longer resolves.
+        # Either way we cannot compare, and claiming "current" would be a lie
+        # that hides a real update.
+        state = "unknown"
+    elif upstream_sha == origin.imported_commit_sha:
+        state = "current"
+    else:
+        state = "update_available"
+
+    async with _tx(deps, ctx.workspace_id) as conn:
+        checked_at = (
+            await conn.execute(
+                text(
+                    "UPDATE skill_source_refs"
+                    " SET upstream_commit_sha = :sha,"
+                    "     upstream_state = CAST(:state AS skill_upstream_state),"
+                    "     last_checked_at = now(), updated_at = now()"
+                    " WHERE skill_id = :id RETURNING last_checked_at"
+                ),
+                {"sha": upstream_sha, "state": state, "id": skill_id},
+            )
+        ).scalar_one()
+    return UpstreamCheckOut(
+        state=state,
+        imported_commit_sha=origin.imported_commit_sha,
+        upstream_commit_sha=upstream_sha,
+        checked_at=checked_at,
+    )
+
+
+@skills_router.post("/{skill_id}/preview-update")
+async def preview_skill_update(skill_id: str, ctx: WorkspaceDep, deps: DepsDep) -> UpdatePreviewOut:
+    """The upstream copy of this skill, side by side with the stored one. Writes
+    nothing — the user decides after seeing the diff, which is the point."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        origin = await _git_origin(conn, skill_id)
+        row = await _fetch_skill(conn, skill_id)
+    if row is None:  # pragma: no cover - _git_origin already required it
+        raise ApiError(404, "not_found", f"skill {skill_id} not found")
+    upstream_md, upstream_commit = await _fetch_upstream_document(deps, origin)
+    current_md = str(row.content_md or "")
+    return UpdatePreviewOut(
+        current_md=current_md,
+        upstream_md=upstream_md,
+        upstream_commit=upstream_commit,
+        unchanged=upstream_md == current_md,
+    )
+
+
+@skills_router.post("/{skill_id}/import-update")
+async def import_skill_update(skill_id: str, ctx: WorkspaceDep, deps: DepsDep) -> UpdateImportOut:
+    """Take the upstream copy as a new version — through the funnel (IS3).
+
+    **An update can quarantine, and that is the feature working.** Upstream
+    content is untrusted every time it arrives, not only the first time; a repo
+    that grows a leaked key between imports is exactly the case D6 exists for.
+    Agents keep the clean version they pinned until someone attaches the new
+    one, so a bad update costs a review, not an outage."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        origin = await _git_origin(conn, skill_id)
+        row = await _fetch_skill(conn, skill_id)
+    if row is None:  # pragma: no cover - _git_origin already required it
+        raise ApiError(404, "not_found", f"skill {skill_id} not found")
+    upstream_md, upstream_commit = await _fetch_upstream_document(deps, origin)
+
+    if upstream_md == str(row.content_md or ""):
+        # Nothing to import. Record that we looked, so the badge clears.
+        async with _tx(deps, ctx.workspace_id) as conn:
+            await conn.execute(
+                text(
+                    "UPDATE skill_source_refs"
+                    " SET imported_commit_sha = COALESCE(:sha, imported_commit_sha),"
+                    "     upstream_commit_sha = COALESCE(:sha, upstream_commit_sha),"
+                    "     upstream_state = 'current', last_checked_at = now(),"
+                    "     updated_at = now()"
+                    " WHERE skill_id = :id"
+                ),
+                {"sha": upstream_commit, "id": skill_id},
+            )
+            refreshed = await _fetch_skill(conn, skill_id)
+        assert refreshed is not None
+        return UpdateImportOut(skill=_skill_out(refreshed), updated=False)
+
+    parsed, scan = _parse_and_scan(upstream_md)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        next_version = (
+            await conn.execute(
+                text(
+                    "SELECT COALESCE(MAX(version), 0) + 1 AS v"
+                    " FROM skill_versions WHERE skill_id = :id"
+                ),
+                {"id": skill_id},
+            )
+        ).scalar_one()
+        version_id = str(uuid7())
+        await conn.execute(
+            text("UPDATE skills SET name = :name, updated_at = now() WHERE id = :id"),
+            {"name": parsed.name, "id": skill_id},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO skill_versions"
+                " (id, workspace_id, skill_id, version, content_md, description,"
+                " scan_status, scan_findings)"
+                " VALUES (:id, :workspace_id, :skill_id, :version, :content_md,"
+                " :description, :scan_status, CAST(:scan_findings AS jsonb))"
+            ),
+            {
+                "id": version_id,
+                "workspace_id": ctx.workspace_id,
+                "skill_id": skill_id,
+                "version": next_version,
+                "content_md": upstream_md,
+                "description": parsed.description,
+                "scan_status": scan.status,
+                "scan_findings": json.dumps([f.model_dump() for f in scan.findings]),
+            },
+        )
+        await conn.execute(
+            text(
+                "UPDATE skills SET active_version_id = :version_id, updated_at = now()"
+                " WHERE id = :id"
+            ),
+            {"version_id": version_id, "id": skill_id},
+        )
+        await conn.execute(
+            # `COALESCE`, as in the unchanged branch above: `source_commit` is
+            # `None` whenever the source could not resolve a SHA, and writing
+            # that over a known one strands the skill in `upstream_state =
+            # 'unknown'` for good — every later check sees no imported SHA to
+            # compare against, and no later import can restore it. Keeping the
+            # last known SHA is the recoverable failure.
+            text(
+                "UPDATE skill_source_refs"
+                " SET imported_commit_sha = COALESCE(:sha, imported_commit_sha),"
+                "     upstream_commit_sha = COALESCE(:sha, upstream_commit_sha),"
+                "     upstream_state = 'current', last_checked_at = now(), updated_at = now()"
+                " WHERE skill_id = :id"
+            ),
+            {"sha": upstream_commit, "id": skill_id},
+        )
+        refreshed = await _fetch_skill(conn, skill_id)
+    if refreshed is None:  # pragma: no cover
+        raise ApiError(500, "internal", "skill update failed")
+    await _dispatch_skill_scan(deps, ctx.workspace_id, version_id)
+    return UpdateImportOut(skill=_skill_out(refreshed), updated=True)
 
 
 @skills_router.patch("/{skill_id}")
@@ -400,28 +865,191 @@ async def update_skill(
             ),
             {"version_id": version_id, "id": skill_id},
         )
-        row = (
-            await conn.execute(
-                text(
-                    "SELECT s.id, s.name, s.created_at, s.updated_at,"
-                    " v.id::text AS skill_version_id, v.content_md, v.description,"
-                    " v.version, v.scan_status::text AS scan_status, v.scan_findings"
-                    " FROM skills s"
-                    " JOIN skill_versions v ON v.id = s.active_version_id"
-                    " WHERE s.id = :id"
-                ),
-                {"id": skill_id},
-            )
-        ).first()
+        row = await _fetch_skill(conn, skill_id)
     if row is None:
         raise ApiError(404, "not_found", f"skill {skill_id} not found")
     await _dispatch_skill_scan(deps, ctx.workspace_id, version_id)
     return _skill_out(row)
 
 
+# -- version history (T3) -------------------------------------------------------
+
+
+async def _require_skill(conn: AsyncConnection, skill_id: str) -> None:
+    """404 unless the skill is visible in this workspace. RLS does the fencing,
+    so a foreign id is simply not found — never a 403 that confirms it exists."""
+    try:
+        uuid.UUID(skill_id)
+    except ValueError as error:
+        raise ApiError(404, "not_found", f"skill {skill_id} not found") from error
+    found = (
+        await conn.execute(text("SELECT id FROM skills WHERE id = :id"), {"id": skill_id})
+    ).first()
+    if found is None:
+        raise ApiError(404, "not_found", f"skill {skill_id} not found")
+
+
+@skills_router.get("/{skill_id}/versions")
+async def list_skill_versions(skill_id: str, ctx: WorkspaceDep, deps: DepsDep) -> SkillVersionPage:
+    """Every stored version of a skill, newest first. No `content_md` here — the
+    history drawer lists dozens of rows and fetches the body only when one is
+    opened."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _require_skill(conn, skill_id)
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT v.version, v.id::text AS skill_version_id, v.description,"
+                    " v.scan_status::text AS scan_status, v.created_at,"
+                    " (v.id = s.active_version_id) AS is_active"
+                    " FROM skill_versions v JOIN skills s ON s.id = v.skill_id"
+                    " WHERE v.skill_id = :id ORDER BY v.version DESC"
+                ),
+                {"id": skill_id},
+            )
+        ).all()
+    return SkillVersionPage(
+        items=[
+            SkillVersionOut(
+                version=int(row.version),
+                skill_version_id=str(row.skill_version_id),
+                description=str(row.description or ""),
+                scan_status=str(row.scan_status),
+                created_at=row.created_at,
+                is_active=bool(row.is_active),
+            )
+            for row in rows
+        ]
+    )
+
+
+@skills_router.get("/{skill_id}/versions/{version}")
+async def get_skill_version(
+    skill_id: str, version: int, ctx: WorkspaceDep, deps: DepsDep
+) -> SkillVersionDetailOut:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _require_skill(conn, skill_id)
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT v.version, v.id::text AS skill_version_id, v.description,"
+                    " v.scan_status::text AS scan_status, v.created_at, v.content_md,"
+                    " v.scan_findings, (v.id = s.active_version_id) AS is_active"
+                    " FROM skill_versions v JOIN skills s ON s.id = v.skill_id"
+                    " WHERE v.skill_id = :id AND v.version = :version"
+                ),
+                {"id": skill_id, "version": version},
+            )
+        ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"skill {skill_id} has no version {version}")
+    return SkillVersionDetailOut(
+        version=int(row.version),
+        skill_version_id=str(row.skill_version_id),
+        description=str(row.description or ""),
+        scan_status=str(row.scan_status),
+        created_at=row.created_at,
+        is_active=bool(row.is_active),
+        content_md=str(row.content_md or ""),
+        scan_findings=_parse_findings(row.scan_findings),
+    )
+
+
+@skills_router.post("/{skill_id}/versions/{version}/restore")
+async def restore_skill_version(
+    skill_id: str, version: int, ctx: WorkspaceDep, deps: DepsDep
+) -> SkillOut:
+    """Bring an old version's content back as a NEW version (IS6: history is
+    immutable — the old row is never touched, never re-activated).
+
+    Restoring a version that was quarantined is allowed. It lands as new
+    content and goes through the same funnel as anything else (IS3), so if the
+    problem is still there it quarantines again — the funnel is the guarantee,
+    and a pre-check here would be a second place for that rule to live and
+    drift."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _require_skill(conn, skill_id)
+        old = (
+            await conn.execute(
+                text(
+                    "SELECT content_md FROM skill_versions"
+                    " WHERE skill_id = :id AND version = :version"
+                ),
+                {"id": skill_id, "version": version},
+            )
+        ).first()
+        if old is None:
+            raise ApiError(404, "not_found", f"skill {skill_id} has no version {version}")
+        content_md = str(old.content_md or "")
+        parsed, scan = _parse_and_scan(content_md)
+        next_version = (
+            await conn.execute(
+                text(
+                    "SELECT COALESCE(MAX(version), 0) + 1 AS v"
+                    " FROM skill_versions WHERE skill_id = :id"
+                ),
+                {"id": skill_id},
+            )
+        ).scalar_one()
+        version_id = str(uuid7())
+        await conn.execute(
+            text("UPDATE skills SET name = :name, updated_at = now() WHERE id = :id"),
+            {"name": parsed.name, "id": skill_id},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO skill_versions"
+                " (id, workspace_id, skill_id, version, content_md, description,"
+                " scan_status, scan_findings)"
+                " VALUES (:id, :workspace_id, :skill_id, :version, :content_md,"
+                " :description, :scan_status, CAST(:scan_findings AS jsonb))"
+            ),
+            {
+                "id": version_id,
+                "workspace_id": ctx.workspace_id,
+                "skill_id": skill_id,
+                "version": next_version,
+                "content_md": content_md,
+                "description": parsed.description,
+                "scan_status": scan.status,
+                "scan_findings": json.dumps([f.model_dump() for f in scan.findings]),
+            },
+        )
+        await conn.execute(
+            text(
+                "UPDATE skills SET active_version_id = :version_id, updated_at = now()"
+                " WHERE id = :id"
+            ),
+            {"version_id": version_id, "id": skill_id},
+        )
+        row = await _fetch_skill(conn, skill_id)
+    if row is None:
+        raise ApiError(500, "internal", "skill restore failed")
+    await _dispatch_skill_scan(deps, ctx.workspace_id, version_id)
+    return _skill_out(row)
+
+
 @skills_router.delete("/{skill_id}", status_code=204, response_class=Response)
 async def delete_skill(skill_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
+    """Delete a skill and its version history.
+
+    **Refuses (409) while an agent is using it.** Deleting cascades to
+    `skill_versions` and through to `agent_skills`, and the crew harness raises
+    on a pinned version it cannot find (`_resolve_skill_bodies`) — so before
+    this guard, deleting an attached skill broke published agents at *run* time,
+    with nothing at delete time to say so. This is the one behaviour change in
+    the workstream; the alternative is a runtime failure the user cannot
+    connect to what they did."""
     async with _tx(deps, ctx.workspace_id) as conn:
+        await _require_skill(conn, skill_id)
+        attached = await _attached_agent_count(conn, skill_id)
+        if attached:
+            plural = "agent" if attached == 1 else "agents"
+            raise ApiError(
+                409,
+                "skill_attached",
+                f"this skill is attached to {attached} {plural} — detach it first",
+            )
         result = await conn.execute(
             text("DELETE FROM skills WHERE id = :id RETURNING id"), {"id": skill_id}
         )

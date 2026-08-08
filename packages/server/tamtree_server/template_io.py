@@ -59,6 +59,7 @@ from tamtree_server.declarative_extensions import (
     declarative_node_manifests_on,
     upsert_declarative_extension,
 )
+from tamtree_server.skill_provenance import upsert_source_ref
 
 MANIFEST_PATH = "template.yaml"
 MAX_PACKAGE_BYTES = 5 * 1024 * 1024  # compressed and per decompressed member
@@ -241,6 +242,11 @@ def scan_package_for_secrets(package: TemplatePackage) -> None:
     for path, resource in package.resources:
         result = scan_skill_markdown(_resource_yaml(resource))
         for finding in result.findings:
+            # Secret material only (D-SK3): the scanner's advisory tier is
+            # authoring feedback for a skill author, and a flow definition that
+            # links to a documentation site is not smuggling a credential.
+            if finding.severity != "block":
+                continue
             if finding.rule == "size" and resource.kind != "Skill":
                 continue
             findings.append(f"{path}: {finding.rule} — {finding.detail}")
@@ -1090,6 +1096,9 @@ async def _install_template_package(
             text("UPDATE skills SET active_version_id = :vid WHERE id = :id"),
             {"vid": version_id, "id": skill_id},
         )
+        # D-SK4 provenance: "from template" is a server-set kind, recorded here
+        # so the skills page can say where an installed skill came from.
+        await upsert_source_ref(conn, workspace_id, skill_id, kind="template")
         result.skills[skill.metadata.name] = skill_id
         result.skill_versions[skill.metadata.name] = version_id
 

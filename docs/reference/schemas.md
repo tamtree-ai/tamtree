@@ -108,4 +108,5 @@ Required: `apiVersion`, `kind`, `metadata`. `apiVersion` must be `tamtree.dev/v1
 |---|---|
 | `content_md` | yes |
 | `name` | yes |
+| `source_commit` | no |
 | `source_ref` | no |

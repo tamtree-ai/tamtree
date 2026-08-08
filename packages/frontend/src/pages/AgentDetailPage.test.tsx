@@ -130,6 +130,7 @@ function stubApi(
   insights: AgentInsights = EMPTY_INSIGHTS,
   usage: AgentUsageFlow[] = [],
   agent: Agent = AGENT,
+  skills: unknown[] = [skill('sv1', 'Refunds', 1), skill('sv2', 'Escalation etiquette', 2)],
 ) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -155,10 +156,7 @@ function stubApi(
           ],
         }),
       );
-    if (url === '/api/skills')
-      return Promise.resolve(
-        body({ items: [skill('sv1', 'Refunds', 1), skill('sv2', 'Escalation etiquette', 2)] }),
-      );
+    if (url === '/api/skills') return Promise.resolve(body({ items: skills }));
     // personas, policies, tools, knowledge-bases -> empty lists
     return Promise.resolve(body({ items: [], total: 0 }));
   });
@@ -309,6 +307,30 @@ describe('AgentDetailPage', () => {
     expect(sent.skill_version_ids).toEqual(['sv1']);
     expect(sent.tool_ids).toEqual(['t1']);
     expect(await screen.findByText('Saved.')).toBeTruthy();
+  });
+
+  it('flags a skill whose repository has moved, in the picker where you pin it (T12)', async () => {
+    stubApi(EMPTY_INSIGHTS, [], AGENT, [
+      skill('sv1', 'Refunds', 1),
+      {
+        ...skill('sv2', 'Escalation etiquette', 2),
+        source: {
+          kind: 'git',
+          repo_url: 'https://github.com/acme/skills',
+          repo_ref: '',
+          repo_path: '',
+          upstream_state: 'update_available',
+          last_checked_at: '2026-08-05T10:00:00Z',
+        },
+      },
+    ]);
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: /Add skill/ }));
+    const picker = within(screen.getByRole('dialog'));
+
+    expect(await picker.findByText(/update available/)).toBeTruthy();
+    // The alert is information, not a gate: a clean scan still attaches.
+    expect((picker.getByLabelText(/Escalation etiquette/) as HTMLInputElement).disabled).toBe(false);
   });
 
   it('attaches through the picker and shows the new row before saving', async () => {

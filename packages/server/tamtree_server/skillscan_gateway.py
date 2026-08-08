@@ -36,6 +36,17 @@ __all__ = ["PgSkillScanGateway"]
 # The registry name of the P7.1 inline injection heuristics detector.
 _INJECTION_DETECTOR = "injection"
 
+# Verdicts that become an advisory `injection_suspect` finding (D-SK3): the
+# detector said something explicit, short of a block. `allow` is not here even
+# when it carries a weak-signal detail — see `_injection_findings`. `flag` is
+# listed for forward compatibility: it is in the WS4 *rule* vocabulary
+# (`tamtree_sdk.guardrails`) but not yet in `DetectorVerdict.action`, and the
+# plan that specified this tier named it, so the day it is a verdict it lands
+# where it was meant to.
+_ADVISORY_VERDICT_ACTIONS: frozenset[str] = frozenset(
+    {"flag", "redact", "regenerate", "escalate_to_human"}
+)
+
 
 class PgSkillScanGateway:
     """`SkillScanGateway` over Postgres, run by the tamtree-system worker."""
@@ -56,7 +67,19 @@ class PgSkillScanGateway:
         verdict — a strong jailbreak phrasing or an encoded blob — is a finding;
         weak allow+detail signals are common in benign prose and are ignored so
         they never quarantine a legitimate module. No detector installed (kernel
-        rule §17.8) leaves this a no-op, exactly like an unconfigured runner."""
+        rule §17.8) leaves this a no-op, exactly like an unconfigured runner.
+
+        D-SK3 adds one advisory step in the middle: an explicit non-`allow`
+        verdict that is short of a block becomes a `warn` finding. It still
+        quarantines nothing — the point is that the detector had *something* to
+        say and the author should see it. The weak `allow`+detail signals stay
+        ignored exactly as before: they fire on ordinary prose, and a caution on
+        half the corpus teaches people to ignore the panel.
+
+        The in-tree heuristics detector only ever answers `block` or `allow`, so
+        today this branch belongs to plugin detectors registered under the same
+        name — which is the point of resolving the detector through the registry
+        rather than importing it."""
         detector = self._registry.guardrails().get(_INJECTION_DETECTOR)
         if detector is None:
             return []
@@ -67,6 +90,9 @@ class PgSkillScanGateway:
         if verdict.action == "block":
             detail = verdict.detail or "input matches a prompt-injection heuristic"
             return [ScanFinding(rule="injection", detail=detail)]
+        if verdict.action in _ADVISORY_VERDICT_ACTIONS:
+            detail = verdict.detail or "some wording here resembles a prompt-injection pattern"
+            return [ScanFinding(rule="injection_suspect", severity="warn", detail=detail)]
         return []
 
     async def scan(self, workspace_id: str, skill_version_id: str) -> SkillScanResult:
@@ -92,7 +118,11 @@ class PgSkillScanGateway:
             base = scan_skill_markdown(content_md)
             findings = list(base.findings)
             findings.extend(await self._injection_findings(workspace_id, content_md))
-            status: Literal["clean", "quarantined"] = "quarantined" if findings else "clean"
+            # D-SK3: the verdict is `block` findings alone. Advisory findings
+            # are stored and rendered, but a version that only carries them is
+            # clean and attaches normally.
+            blocked = any(finding.severity == "block" for finding in findings)
+            status: Literal["clean", "quarantined"] = "quarantined" if blocked else "clean"
             findings_json = json.dumps([finding.model_dump() for finding in findings])
 
             await conn.execute(
@@ -125,7 +155,14 @@ class PgSkillScanGateway:
                         "metadata": json.dumps(
                             {
                                 "detached_agents": detached,
-                                "findings": [finding.rule for finding in findings],
+                                # The reasons, not the commentary: an audit row
+                                # for a quarantine names the findings that
+                                # caused it, never the advisory ones.
+                                "findings": [
+                                    finding.rule
+                                    for finding in findings
+                                    if finding.severity == "block"
+                                ],
                                 "previous_status": previous,
                             }
                         ),

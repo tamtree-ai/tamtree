@@ -58,6 +58,18 @@
           "title": "Name",
           "type": "string"
         },
+        "source_commit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Commit"
+        },
         "source_ref": {
           "anyOf": [
             {

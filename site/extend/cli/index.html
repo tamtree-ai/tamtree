@@ -481,6 +481,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Skills
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../composition/" class="md-nav__link">
         
   
@@ -3031,8 +3059,8 @@ stored with <code>tamtree login</code> for that URL, or <code>$TAMTREE_API_KEY</
 <td>Watch a Git-sync tree or code project; on change, validate and live-push drafts to the context workspace. <code>--once</code> does a single validate-and-push pass and exits — the CI form. Default debounce 1.0s.</td>
 </tr>
 <tr>
-<td><code>tamtree run &lt;flow&gt; [--watch] [--no-wait] [--timeout S] [--context NAME]</code></td>
-<td>Run a flow. <code>flow</code> is a path to a local flow-definition JSON file, or a flow id/name on the instance. <code>--watch</code> streams the run's think/act/observe events with per-step token and cost. Default timeout 600s.</td>
+<td><code>tamtree run &lt;flow&gt; [--input JSON] [--watch] [--no-wait] [--timeout S] [--context NAME]</code></td>
+<td>Run a flow. <code>flow</code> is a path to a local flow-definition JSON file, or a flow id/name on the instance. <code>--input</code> supplies the trigger payload, as a JSON object or <code>@file.json</code>. <code>--watch</code> streams the run's think/act/observe events with per-step token and cost. Default timeout 600s.</td>
 </tr>
 <tr>
 <td><code>tamtree chat &lt;flow&gt; [--context NAME]</code></td>
@@ -3053,6 +3081,15 @@ plain-language error and keeps watching; nothing reaches the workspace until it
 validates.</p>
 <p><strong>Gotcha — <code>eval run</code> needs a published flow.</strong> Evals gate promotion, so the suite
 runs against the published version, not your working draft.</p>
+<p><strong>A flow whose trigger expects data needs <code>--input</code>.</strong> Without it the Manual
+Trigger produces one empty item, and expressions like <code>{{ $json['topic'] }}</code>
+resolve to nothing — the run generally succeeds and does the wrong work rather
+than failing. Pass the fields the trigger expects:</p>
+<div class="highlight"><pre><span></span><code>tamtree<span class="w"> </span>run<span class="w"> </span>topic-to-video<span class="w"> </span>--input<span class="w"> </span><span class="s1">&#39;{&quot;topic&quot;: &quot;sea otters&quot;}&#39;</span>
+tamtree<span class="w"> </span>run<span class="w"> </span>topic-to-video<span class="w"> </span>--input<span class="w"> </span>@topic.json<span class="w">     </span><span class="c1"># same, from a file</span>
+</code></pre></div>
+<p>It must be a JSON <strong>object</strong>: it becomes one item's fields. A list or a bare
+string is refused before the run starts.</p>
 <h2 id="packaging">Packaging<a class="headerlink" href="#packaging" title="Permanent link">&para;</a></h2>
 <table>
 <thead>

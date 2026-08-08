@@ -1,121 +1,459 @@
 /**
- * /skills/:id — a single skill's SKILL.md, scan status and findings (task
- * 6.2). Read-only: skills have no edit flow today, only create/remove — this
- * mirrors that (view the content in full, remove if you don't want it)
- * rather than inventing an editor nobody asked for. Exists so `EntityCard`'s
- * whole-card-navigates contract has somewhere real to send the click, now
- * that `/skills` is a card grid instead of a table.
+ * /skills/:id — read, edit and re-check one SKILL.md (T8).
+ *
+ * Replaces the read-only viewer this route used to be: skills had no edit
+ * affordance at all, which is why `updateSkill` existed in `lib/skills.ts`
+ * and was never called from anywhere. Laid out on the shared detail
+ * primitives (the `detail-page` benchmark, which named this page in its
+ * retrofit backlog): `PageHeader` hero, a two-column grid of editor sections
+ * and a read-only rail, and a plain `StickyActionBar` that only appears when
+ * there is something to save.
+ *
+ * The body is edited with the **shared** `InstructionsEditor` — TipTap plus a
+ * raw-markdown escape hatch — rather than a second WYSIWYG of its own (D-SK5:
+ * reuse whatever the agent-interface work landed). Its round-trip guard (IA2)
+ * is the same law as IS8 for the body, and `useSkillEditor` carries the rest:
+ * with nothing edited, Save sends the stored document back byte-identically,
+ * frontmatter and all.
+ *
+ * Saving publishes a new version and re-runs the safety check, which is why
+ * the button says so. Agents keep the version they pinned until someone
+ * re-attaches — editing here can never change a live agent's behaviour, and
+ * the section footnote says that in words.
  */
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import {
+  FileText,
+  GitBranch,
+  MoreHorizontal,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Users,
+} from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
-import { Badge } from '../components/ui/badge';
+import { SkillRefinePanel } from '../components/skills/SkillRefinePanel';
+import { SkillSafetyReport } from '../components/skills/SkillSafetyReport';
+import { UpdateAvailableChip } from '../components/skills/SkillStatusBadge';
+import { SkillUpdateReview } from '../components/skills/SkillUpdateReview';
+import { SkillVersionHistoryWidget } from '../components/skills/SkillVersionHistory';
+import { useSkillEditor } from '../components/skills/useSkillEditor';
+import { InstructionsEditor } from '../components/editor/InstructionsEditor';
 import { Button } from '../components/ui/button';
-import { Identifier } from '../components/ui/identifier';
+import { ConfirmDialog } from '../components/ui/confirm-dialog';
+import { IdentityTile } from '../components/ui/identity-tile';
+import { Input } from '../components/ui/input';
+import { Label } from '../components/ui/label';
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '../components/ui/menu';
+import { MetaBar, StatusDot } from '../components/ui/meta-bar';
+import { Notice } from '../components/ui/notice';
+import { PageHeader } from '../components/ui/page-header';
+import { RailEmpty, RailStat, RailWidget } from '../components/ui/rail-widget';
+import { Section } from '../components/ui/section';
+import { Skeleton } from '../components/ui/skeleton';
+import { StickyActionBar } from '../components/ui/sticky-action-bar';
+import { useToast } from '../components/ui/toast';
+import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
+import { ApiError } from '../lib/api';
 import { formatTimestamp } from '../lib/format';
-import { deleteSkill, listSkills, type Skill } from '../lib/skills';
+import {
+  attachmentLabel,
+  hasUpdateAvailable,
+  provenanceLabel,
+  repoLabel,
+  skillAttentionTone,
+  skillStatus,
+} from '../lib/skill-card';
+import { checkSkillUpstream, deleteSkill, type Skill } from '../lib/skills';
 
-function BackLink() {
-  return (
-    <Link to="/skills" className="text-sm text-brand hover:underline">
-      ← Skills
-    </Link>
-  );
-}
+const DETAIL_PAGE_WRAPPER = 'mx-auto flex max-w-[1280px] flex-col gap-6';
+const DETAIL_GRID_COLUMNS = 'minmax(0, 760px) minmax(320px, 1fr)';
 
-export function scanStatusBadge(status: Skill['scan_status']) {
-  if (status === 'clean') return <Badge tone="good">Ready</Badge>;
-  if (status === 'quarantined') return <Badge tone="critical">Quarantined</Badge>;
-  return <Badge tone="neutral">Scanning</Badge>;
-}
+const BODY_PLACEHOLDER =
+  'Write the procedure the agent should follow — the steps, the rules, the examples. Plain words beat clever prompting.';
+
+/** The hero's status dot tone. `pending` is not a problem, but it is not
+ *  "fine" either — nothing can attach the skill yet. */
+const DOT_TONE = { clean: 'good', pending: 'warning', quarantined: 'critical' } as const;
 
 export function SkillDetailPage() {
-  const { id } = useParams<{ id: string }>();
-  const skills = useQuery({ queryKey: ['skills'], queryFn: listSkills });
-  const skill = skills.data?.items.find((entry) => entry.id === id) ?? null;
-
-  if (skills.isLoading) {
-    return (
-      <div className="p-8">
-        <BackLink />
-        <p className="mt-6 text-sm text-ink-3">Loading…</p>
-      </div>
-    );
-  }
-
-  if (!skill) {
-    return (
-      <div className="p-8">
-        <BackLink />
-        <p className="mt-6 text-sm text-ink-3">This skill doesn’t exist, or it was removed.</p>
-      </div>
-    );
-  }
-
-  return <SkillDetail skill={skill} />;
-}
-
-function SkillDetail({ skill }: { skill: Skill }) {
-  const queryClient = useQueryClient();
+  const { id = '' } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const { skill, draft, content, set, replace, dirty, discard, save, restore, skillsQuery } =
+    useSkillEditor(id);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [refining, setRefining] = useState(false);
+  const [reviewingUpdate, setReviewingUpdate] = useState(false);
+
+  usePageHeader({ title: 'Skill Details', icon: Sparkles, back: '/skills' });
+  useLeaveGuard(
+    dirty
+      ? (event) => {
+          if (!window.confirm('Discard unsaved changes?')) event.preventDefault();
+        }
+      : null,
+  );
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
 
   const remove = useMutation({
-    mutationFn: () => deleteSkill(skill.id),
+    mutationFn: () => deleteSkill(id),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['skills'] });
+      toast('Skill deleted.', 'success');
       navigate('/skills');
     },
   });
 
-  return (
-    <div className="p-8">
-      <BackLink />
-      <div className="mt-3 flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="font-display text-xl font-semibold text-ink">{skill.name}</h1>
-            <Identifier>v{skill.version}</Identifier>
-          </div>
-          {skill.description && (
-            <p className="mt-1 max-w-2xl text-sm text-ink-3">{skill.description}</p>
-          )}
-          <div className="mt-2 flex items-center gap-2">
-            {scanStatusBadge(skill.scan_status)}
-            <span className="text-xs text-ink-3">
-              Updated {formatTimestamp(skill.updated_at)}
-            </span>
-          </div>
-        </div>
-        <Button variant="ghost" disabled={remove.isPending} onClick={() => remove.mutate()}>
-          Remove
+  /** The button, not the page load: `force` skips the 24h throttle because the
+   *  user just asked. Still one `git ls-remote` and no clone (IS7). */
+  const recheck = useMutation({
+    mutationFn: () => checkSkillUpstream(id, true),
+    onSuccess: (result) => {
+      void queryClient.invalidateQueries({ queryKey: ['skills'] });
+      toast(
+        result.state === 'update_available'
+          ? 'A newer version is available from the repository.'
+          : result.state === 'current'
+            ? 'Your copy matches the repository.'
+            : 'Couldn’t compare — this copy has no recorded commit.',
+        result.state === 'update_available' ? 'info' : 'success',
+      );
+    },
+    onError: (cause: unknown) =>
+      toast(cause instanceof Error ? cause.message : 'Could not check the repository.', 'error'),
+  });
+
+  if (skillsQuery.isError) {
+    return (
+      <div className="p-8">
+        <p className="text-sm text-critical-ink">Couldn’t load this skill.</p>
+        <Button variant="ghost" className="mt-3" onClick={() => void skillsQuery.refetch()}>
+          Retry
         </Button>
       </div>
+    );
+  }
+  if (skillsQuery.isLoading) return <SkillDetailPageSkeleton />;
+  if (!skill) {
+    return (
+      <div className="p-8">
+        <p className="text-sm text-ink-3">This skill doesn’t exist, or it was removed.</p>
+        <Button variant="ghost" className="mt-3" onClick={() => navigate('/skills')}>
+          Back to skills
+        </Button>
+      </div>
+    );
+  }
 
-      {skill.scan_status === 'quarantined' && skill.scan_findings.length > 0 && (
-        <div className="mt-6 rounded border border-critical-soft bg-critical-soft/30 px-4 py-3 text-[13px] text-critical-ink">
-          <p className="font-semibold">Why it&apos;s blocked</p>
-          <ul className="mt-1 list-disc pl-5">
-            {skill.scan_findings.map((finding, index) => (
-              <li key={index}>{finding.detail}</li>
-            ))}
-          </ul>
+  const status = skillStatus(skill.scan_status);
+  const provenance = provenanceLabel(skill.source);
+  /** "Edit & re-check" on a blocked report: scroll the editor into view and put
+   *  the caret in it. The way *through* a block, never around it (IS2). */
+  const focusEditor = () => {
+    document.getElementById('skill-content')?.scrollIntoView({ block: 'start' });
+    document.getElementById('skill-name')?.focus();
+  };
+  const deleteError =
+    remove.error instanceof ApiError && remove.error.code === 'skill_attached'
+      ? `${remove.error.message}. Open each agent and remove this skill from its Skills section first.`
+      : remove.isError
+        ? 'Could not delete this skill. Try again.'
+        : null;
+
+  return (
+    <div className="p-8 pb-28">
+      <div className={DETAIL_PAGE_WRAPPER}>
+        <PageHeader
+          eyebrow={
+            <MetaBar
+              items={[
+                <StatusDot key="status" tone={DOT_TONE[skill.scan_status]} label={status.label} />,
+                `v${skill.version}`,
+                attachmentLabel(skill.attached_agents),
+                provenance,
+                hasUpdateAvailable(skill) ? <UpdateAvailableChip key="update" size="xs" /> : null,
+              ]}
+            />
+          }
+          title={
+            <span className="flex items-center gap-3">
+              <IdentityTile
+                id={skill.id}
+                label={draft.name || skill.name}
+                tone={skillAttentionTone(skill) === 'neutral' ? undefined : 'warning'}
+              />
+              {draft.name || skill.name}
+            </span>
+          }
+          lede={
+            draft.description || (
+              <span className="text-ink-3 italic">
+                No description yet — say when agents should reach for this, below.
+              </span>
+            )
+          }
+          actions={
+            <Menu>
+              <MenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={`More actions for ${skill.name}`}
+                  className="rounded-[8px] p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+                >
+                  <MoreHorizontal size={15} aria-hidden />
+                </button>
+              </MenuTrigger>
+              <MenuContent align="end">
+                <MenuItem onSelect={() => setRefining(true)}>Refine with AI</MenuItem>
+                {skill.source?.kind === 'git' && (
+                  <MenuItem disabled={recheck.isPending} onSelect={() => recheck.mutate()}>
+                    Check for updates
+                  </MenuItem>
+                )}
+                <MenuItem danger onSelect={() => setConfirmingDelete(true)}>
+                  Delete skill
+                </MenuItem>
+              </MenuContent>
+            </Menu>
+          }
+        />
+
+        {hasUpdateAvailable(skill) && (
+          <Notice
+            tone="warning"
+            icon={RefreshCw}
+            title={`A newer version is available from ${repoLabel(skill.source?.repo_url)}`}
+            actions={
+              <Button size="sm" variant="soft" onClick={() => setReviewingUpdate(true)}>
+                Review update
+              </Button>
+            }
+          >
+            Nothing changes until you import it — and when you do, the new version is scanned
+            before any agent can attach it.
+          </Notice>
+        )}
+
+        <div className="grid gap-6" style={{ gridTemplateColumns: DETAIL_GRID_COLUMNS }}>
+          <div className="flex flex-col gap-5">
+            <Section
+              density="page"
+              icon={ShieldCheck}
+              title="Safety check"
+              description="Every version is scanned before any agent can attach it — for leaked passwords, hidden instructions and prompt tricks."
+              anchorId="skill-safety"
+            >
+              <SkillSafetyReport
+                status={skill.scan_status}
+                findings={skill.scan_findings}
+                onEdit={focusEditor}
+              />
+            </Section>
+
+            <Section
+              density="page"
+              icon={FileText}
+              title="The skill"
+              description="A name, a sentence telling agents when to use it, and the instructions themselves."
+              anchorId="skill-content"
+              footnote="Attached agents pin a specific version, so editing here never changes what a live agent does until you attach the new version to it."
+            >
+              <div className="flex flex-col gap-4 p-5">
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="skill-name">Name</Label>
+                  <Input
+                    id="skill-name"
+                    value={draft.name}
+                    onChange={(event) => set('name', event.target.value)}
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="skill-description">When should agents use this?</Label>
+                  <Input
+                    id="skill-description"
+                    placeholder="e.g. When a customer asks for a refund or a return"
+                    value={draft.description}
+                    onChange={(event) => set('description', event.target.value)}
+                  />
+                </div>
+                <InstructionsEditor
+                  label="Instructions"
+                  placeholder={BODY_PLACEHOLDER}
+                  minRows={14}
+                  value={draft.body}
+                  onChange={(markdown) => set('body', markdown)}
+                />
+              </div>
+            </Section>
+          </div>
+
+          <div className="sticky top-20 flex flex-col gap-4 self-start">
+            <SkillProvenanceWidget skill={skill} />
+            <RailWidget icon={Users} label="In use">
+              {skill.attached_agents === 0 ? (
+                <RailEmpty>No agent has attached this skill yet</RailEmpty>
+              ) : (
+                <>
+                  <RailStat label="Agents using it" value={skill.attached_agents} />
+                  <p className="mt-2 text-[12px] text-ink-3">
+                    Attachments are managed on each{' '}
+                    <Link to="/agents" className="text-brand hover:underline">
+                      agent’s page
+                    </Link>
+                    .
+                  </p>
+                </>
+              )}
+            </RailWidget>
+            <SkillVersionHistoryWidget
+              skillId={id}
+              currentVersion={skill.version}
+              restore={restore}
+            />
+          </div>
         </div>
+      </div>
+
+      <StickyActionBar
+        visible={dirty}
+        left={
+          save.isError ? (
+            <span className="text-critical-ink">
+              {save.error instanceof Error ? save.error.message : 'Save failed.'}
+            </span>
+          ) : (
+            <span>You have unsaved changes.</span>
+          )
+        }
+        actions={
+          <>
+            <Button variant="ghost" onClick={discard} disabled={save.isPending}>
+              Discard
+            </Button>
+            <Button
+              disabled={save.isPending || draft.name.trim() === ''}
+              onClick={() =>
+                save.mutate(undefined, {
+                  onSuccess: (updated) =>
+                    toast(`Saved as v${updated.version} — it's being checked now.`, 'success'),
+                })
+              }
+            >
+              {save.isPending ? 'Saving…' : 'Save & re-check'}
+            </Button>
+          </>
+        }
+      />
+
+      {skill.source?.kind === 'git' && (
+        <SkillUpdateReview
+          skillId={id}
+          skillName={skill.name}
+          repo={repoLabel(skill.source.repo_url) || 'the repository'}
+          isOpen={reviewingUpdate}
+          onClose={() => setReviewingUpdate(false)}
+        />
       )}
 
-      {remove.isError && (
-        <p className="mt-4 text-sm text-critical-ink">
-          Couldn’t remove that skill — refresh and try again.
+      <SkillRefinePanel
+        isOpen={refining}
+        onClose={() => setRefining(false)}
+        currentMarkdown={content}
+        onApply={replace}
+        resetKey={id}
+        skillName={skill.name}
+      />
+
+      <ConfirmDialog
+        isOpen={confirmingDelete}
+        onClose={() => {
+          setConfirmingDelete(false);
+          remove.reset();
+        }}
+        onConfirm={() => remove.mutate()}
+        title={`Delete “${skill.name}”?`}
+        description="Its whole version history goes with it. This can’t be undone."
+        confirmLabel="Delete"
+        danger
+        isConfirming={remove.isPending}
+        error={deleteError}
+      />
+    </div>
+  );
+}
+
+/** Where the content came from, and — for a git import — enough of the origin
+ *  to go and look at it. Read-only by construction, like every rail widget. */
+function SkillProvenanceWidget({ skill }: { skill: Skill }) {
+  const source = skill.source;
+  const label = provenanceLabel(source);
+
+  if (!source || !label) {
+    return (
+      <RailWidget icon={FileText} label="Where it came from">
+        <RailEmpty>Written here</RailEmpty>
+      </RailWidget>
+    );
+  }
+
+  if (source.kind !== 'git') {
+    return (
+      <RailWidget icon={FileText} label="Where it came from">
+        <RailStat label="Source" value={label} />
+      </RailWidget>
+    );
+  }
+
+  return (
+    <RailWidget icon={GitBranch} label="Where it came from">
+      <RailStat label="Repository" value={repoLabel(source.repo_url)} />
+      {source.repo_ref && <RailStat label="Branch or tag" value={source.repo_ref} />}
+      {source.repo_path && <RailStat label="Folder" value={source.repo_path} />}
+      {source.last_checked_at && (
+        <RailStat label="Last checked" value={formatTimestamp(source.last_checked_at)} />
+      )}
+      {source.upstream_state === 'unknown' && (
+        <p className="mt-2 text-[12px] text-ink-3 italic">
+          Imported before update tracking — re-import once to enable update alerts.
         </p>
       )}
+      {hasUpdateAvailable(skill) && (
+        <p className="mt-2 text-[12px] text-ink-2">A newer version is available upstream.</p>
+      )}
+    </RailWidget>
+  );
+}
 
-      <div className="mt-6 overflow-hidden rounded border border-hairline bg-surface shadow-card">
-        <div className="border-b border-hairline px-4.5 py-3">
-          <h2 className="text-sm font-semibold text-ink">SKILL.md</h2>
+function SkillDetailPageSkeleton() {
+  return (
+    <div className="p-8 pb-28">
+      <div className={DETAIL_PAGE_WRAPPER}>
+        <div className="flex flex-col gap-3">
+          <Skeleton className="h-4 w-40" />
+          <Skeleton className="h-8 w-64" />
         </div>
-        <pre className="overflow-x-auto whitespace-pre-wrap px-4.5 py-4 font-mono text-[12.5px] text-ink-2">
-          {skill.content_md}
-        </pre>
+        <div className="grid gap-6" style={{ gridTemplateColumns: DETAIL_GRID_COLUMNS }}>
+          <div className="flex flex-col gap-5">
+            <Skeleton className="h-32 rounded" />
+            <Skeleton className="h-96 rounded" />
+          </div>
+          <div className="flex flex-col gap-4">
+            <Skeleton className="h-28 rounded" />
+            <Skeleton className="h-24 rounded" />
+            <Skeleton className="h-32 rounded" />
+          </div>
+        </div>
       </div>
     </div>
   );

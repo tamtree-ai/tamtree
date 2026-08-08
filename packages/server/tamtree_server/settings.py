@@ -293,6 +293,13 @@ class Settings(BaseSettings):
     # each call spends provider money rather than local CPU.
     code_gen_rate_per_min: int = Field(default=10, validation_alias="TAMTREE_CODE_GEN_RATE_PER_MIN")
 
+    # Per-workspace cap on skill drafting (`/api/skills/generate` + `/refine`).
+    # Same reasoning and same default as the codegen cap: each call buys
+    # provider tokens, so the ceiling is lower than a local-CPU one.
+    skill_gen_rate_per_min: int = Field(
+        default=10, validation_alias="TAMTREE_SKILL_GEN_RATE_PER_MIN"
+    )
+
     # P7.1 (D-K8): which folders on this server a knowledge base may index —
     # colon-separated absolute paths, the shape `PATH` already taught everyone.
     # **Empty is the default, and means the `local_volume` source does not

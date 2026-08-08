@@ -64,6 +64,7 @@ import {
   type MemoryMode,
 } from '../../lib/memories';
 import { MODEL_TIERS, MODEL_TIER_HINT, MODEL_TIER_LABEL } from '../../lib/routing';
+import { hasUpdateAvailable } from '../../lib/skill-card';
 
 /** Which picker is open, if any — one at a time, by the field it fills. */
 type OpenPicker = 'tool_ids' | 'skill_version_ids' | 'knowledge_base_ids' | 'policy_ids' | null;
@@ -168,10 +169,20 @@ export function AgentConfigSections({
   const commit = (key: Exclude<OpenPicker, null>) => (options: PickerOption[]) =>
     attach(key, options);
 
+  /* Skills v1.1 T12, the one additive touch this page takes: a skill whose
+     repository has moved says so *here*, where someone is choosing which
+     version to pin. It changes nothing else — attaching an out-of-date copy is
+     still perfectly valid, and the update is imported on the skills page. */
   const skillOptions: PickerOption[] = (skills.data?.items ?? []).map((skill) => ({
     id: skill.skill_version_id,
     name: skill.name,
-    detail: `v${skill.version}${skill.description ? ` · ${skill.description}` : ''}`,
+    detail: [
+      `v${skill.version}`,
+      skill.description || null,
+      hasUpdateAvailable(skill) ? 'update available' : null,
+    ]
+      .filter(Boolean)
+      .join(' · '),
     badge: skillBadge(skill),
     // IA4: only a clean scan can be attached; say so rather than hiding the row.
     disabledReason:

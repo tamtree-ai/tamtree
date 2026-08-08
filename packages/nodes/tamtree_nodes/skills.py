@@ -10,7 +10,9 @@ skill lands in WS3 quarantine until scanned — the source cannot bypass it
 config:
     url  — required. Repository URL, `https://` only (SEC-C1 posture: a
            server-side fetch must not reach `file://`, ssh remotes, or local
-           paths; tests relax this via ``allow_local_urls``).
+           paths; tests relax this via ``allow_local_urls``, and a dev instance
+           via ``TAMTREE_DEV_SKILL_SOURCE_ALLOW_LOCAL_URLS`` — see
+           ``_allow_local_from_env``).
     ref  — optional branch or tag, passed as ``--branch`` on the shallow clone.
     path — optional subdirectory of the repo to search.
 
@@ -30,7 +32,12 @@ from urllib.parse import urlsplit, urlunsplit
 
 from tamtree_sdk.extensions import SkillDocument
 
-__all__ = ["MAX_SKILL_FILES", "GitSkillSource", "SkillSourceError"]
+__all__ = ["ALLOW_LOCAL_URLS_ENV", "MAX_SKILL_FILES", "GitSkillSource", "SkillSourceError"]
+
+#: Dev-only: let this source clone a `file://` or local-path repository, so an
+#: e2e spec can stand a fixture repo up on disk (T13). Refused under
+#: `TAMTREE_ENV=prod`, the same discipline `TAMTREE_DEV_PLUGINS_DIR` keeps.
+ALLOW_LOCAL_URLS_ENV = "TAMTREE_DEV_SKILL_SOURCE_ALLOW_LOCAL_URLS"
 
 MAX_SKILL_FILES = 200
 # Read guard only — the WS3 scan's 64 KB size rule is the real limit; this
@@ -40,6 +47,30 @@ MAX_SKILL_FILE_BYTES = 512 * 1024
 
 class SkillSourceError(RuntimeError):
     """A fetch that failed for a reason the caller should show the user."""
+
+
+def _allow_local_from_env() -> bool:
+    """`TAMTREE_DEV_SKILL_SOURCE_ALLOW_LOCAL_URLS=1`, and only off production.
+
+    The registry instantiates this source from its entry point with no
+    arguments, so a dev instance has no other way to point an import at a
+    fixture repository on disk — and the e2e git-import walk (import →
+    upstream check → review → import update) has no reachable https remote it
+    can push a second commit to. Reading the flag here rather than adding an
+    argument keeps that path identical to production's in every other respect.
+
+    A truthy value under `TAMTREE_ENV=prod` raises rather than being ignored:
+    an operator who set it meant something by it, and silently keeping the
+    strict guard would hide a misconfiguration that SEC-C1 cares about.
+    """
+    if os.environ.get(ALLOW_LOCAL_URLS_ENV, "").strip().lower() not in {"1", "true", "yes"}:
+        return False
+    if os.environ.get("TAMTREE_ENV", "dev").strip().lower() == "prod":
+        raise SkillSourceError(
+            f"{ALLOW_LOCAL_URLS_ENV} is dev-only and must not be set in production "
+            "(SEC-C1): a server-side fetch must not reach local paths"
+        )
+    return True
 
 
 def _redact(url: str) -> str:
@@ -54,8 +85,16 @@ class GitSkillSource:
     kind: ClassVar[str] = "git"
     name: ClassVar[str] = "git"
 
-    def __init__(self, *, allow_local_urls: bool = False, timeout_s: float = 60.0) -> None:
-        self._allow_local_urls = allow_local_urls
+    def __init__(self, *, allow_local_urls: bool | None = None, timeout_s: float = 60.0) -> None:
+        # Public: the skills API re-checks the URL scheme itself before every
+        # update fetch (IS7) and has to apply the *same* posture as the source
+        # it is about to call, or a test fixture repo would pass one guard and
+        # fail the other. A source that does not declare the relaxation gets the
+        # strict guard, which is the safe default — `None` means "ask the
+        # environment", and the environment says no unless a dev opted in.
+        self.allow_local_urls = (
+            _allow_local_from_env() if allow_local_urls is None else allow_local_urls
+        )
         self._timeout_s = timeout_s
 
     async def fetch(self, config: dict[str, Any]) -> list[SkillDocument]:
@@ -64,7 +103,7 @@ class GitSkillSource:
         subdir = str(config.get("path") or "").strip()
         if not url:
             raise SkillSourceError("the git source needs a repository 'url'")
-        if not url.startswith("https://") and not self._allow_local_urls:
+        if not url.startswith("https://") and not self.allow_local_urls:
             raise SkillSourceError(
                 f"only https:// repository URLs are allowed, got {_redact(url)!r}"
             )
@@ -72,12 +111,13 @@ class GitSkillSource:
         clone_dir = Path(tempfile.mkdtemp(prefix="tamtree-skill-git-"))
         try:
             await self._clone(url, ref, clone_dir)
+            commit = await self._head_sha(clone_dir)
             root = (clone_dir / subdir).resolve() if subdir else clone_dir.resolve()
             if not root.is_relative_to(clone_dir.resolve()):
                 raise SkillSourceError(f"'path' must stay inside the repository: {subdir!r}")
             if not root.is_dir():
                 raise SkillSourceError(f"the repository has no directory {subdir!r}")
-            return self._collect(url, ref, root)
+            return self._collect(url, ref, root, commit)
         finally:
             await asyncio.to_thread(shutil.rmtree, clone_dir, ignore_errors=True)
 
@@ -115,7 +155,43 @@ class GitSkillSource:
                 + (f": {detail[-1]}" if detail else "")
             )
 
-    def _collect(self, url: str, ref: str, root: Path) -> list[SkillDocument]:
+    async def _head_sha(self, dest: Path) -> str | None:
+        """The commit the clone landed on, for upstream update tracking (D-SK4).
+
+        Best-effort by contract: skills in the wild version themselves in a
+        README, not in git tags (the humanizer repo is the reference case), so
+        the SHA is the only comparable revision — but failing a whole import
+        because `rev-parse` did not answer would trade a working fetch for a
+        nice-to-have. Every failure returns None and the ref row records
+        "imported before update tracking"."""
+        env = os.environ | {"GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "true"}
+        try:
+            process = await asyncio.create_subprocess_exec(
+                "git",
+                "-C",
+                str(dest),
+                "rev-parse",
+                "HEAD",
+                env=env,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+        except OSError:
+            return None
+        try:
+            stdout, _ = await asyncio.wait_for(process.communicate(), timeout=self._timeout_s)
+        except TimeoutError:
+            process.kill()
+            await process.wait()
+            return None
+        if process.returncode != 0:
+            return None
+        sha = stdout.decode("utf-8", errors="replace").strip()
+        return sha or None
+
+    def _collect(
+        self, url: str, ref: str, root: Path, commit: str | None = None
+    ) -> list[SkillDocument]:
         files = sorted(path for path in root.rglob("SKILL.md") if path.is_file())
         flat = not files
         if flat:  # WS7 skills/ export layout: one flat .md per skill
@@ -143,6 +219,7 @@ class GitSkillSource:
                     name=name,
                     content_md=content,
                     source_ref=f"{_redact(url)}@{ref or 'HEAD'}:{relative}",
+                    source_commit=commit,
                 )
             )
         return documents

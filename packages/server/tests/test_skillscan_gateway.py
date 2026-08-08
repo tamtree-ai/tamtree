@@ -8,7 +8,7 @@ detach + single audit row, idempotency, and the fail-closed `mark_failed`."""
 
 import json
 import uuid
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from sqlalchemy import text
@@ -247,3 +247,117 @@ async def test_rls_fence_hides_foreign_version(
     result = await gateway.scan(ws_a, version_id)
     assert result.skipped is True
     assert await _status(admin_engine, version_id) == "pending"
+
+
+# -- D-SK3: the advisory tier -------------------------------------------------
+
+WARN_ONLY_BODY = (
+    "---\nname: linky\ndescription: Links.\n---\n\nRead https://example.com/docs first.\n"
+)
+
+
+class _CannedDetector:
+    """A plugin `injection` detector that answers with whatever we hand it."""
+
+    name = "injection"
+    passes = frozenset({"in"})
+
+    def __init__(self, action: str, detail: str | None = None) -> None:
+        self._action = action
+        self._detail = detail
+
+    async def check(self, text: str, ctx: Any) -> Any:
+        from tamtree_sdk.extensions import DetectorVerdict
+
+        return DetectorVerdict(action=cast(Any, self._action), detail=self._detail)
+
+
+def _gateway_with(engine: AsyncEngine, detector: object) -> PgSkillScanGateway:
+    registry = PluginRegistry()
+    registry.register("tamtree.guardrails", "injection", detector, plugin="test-injection")
+    return PgSkillScanGateway(engine, registry=registry)
+
+
+async def _findings(admin_engine: AsyncEngine, version_id: str) -> list[dict[str, Any]]:
+    async with admin_engine.begin() as conn:
+        raw = (
+            await conn.execute(
+                text("SELECT scan_findings FROM skill_versions WHERE id = :id"),
+                {"id": version_id},
+            )
+        ).scalar_one()
+    return json.loads(raw) if isinstance(raw, str) else list(raw)
+
+
+async def test_a_warn_only_version_scans_clean_and_keeps_its_advice(
+    gateway: PgSkillScanGateway, admin_engine: AsyncEngine
+) -> None:
+    """DoD-4: advisory findings are stored and rendered; they never quarantine,
+    never detach an agent, and never write an audit row."""
+    ws = await _seed_workspace(admin_engine)
+    version_id = await _seed_skill_version(admin_engine, ws, body=WARN_ONLY_BODY)
+    await _attach_to_agent(admin_engine, ws, version_id)
+
+    result = await gateway.scan(ws, version_id)
+    assert result.status == "clean"
+    assert result.quarantined is False
+    assert await _status(admin_engine, version_id) == "clean"
+    assert await _agent_skill_count(admin_engine, version_id) == 1
+    assert await _audit_rows(admin_engine, version_id) == []
+
+    stored = {f["rule"]: f["severity"] for f in await _findings(admin_engine, version_id)}
+    assert stored == {"weak_description": "warn", "external_urls": "info"}
+
+
+async def test_a_non_blocking_detector_verdict_becomes_an_advisory_finding(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    ws = await _seed_workspace(admin_engine)
+    version_id = await _seed_skill_version(admin_engine, ws, body=CLEAN_BODY)
+    gateway = _gateway_with(engine_role_engine, _CannedDetector("escalate_to_human", "odd tone"))
+
+    result = await gateway.scan(ws, version_id)
+    assert result.status == "clean"
+    stored = {
+        f["rule"]: (f["severity"], f["detail"]) for f in await _findings(admin_engine, version_id)
+    }
+    assert stored["injection_suspect"] == ("warn", "odd tone")
+
+
+async def test_a_weak_allow_signal_stays_silent(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """The existing rationale, pinned: weak allow+detail signals fire on benign
+    prose, so surfacing them would put a caution on half the corpus."""
+    ws = await _seed_workspace(admin_engine)
+    version_id = await _seed_skill_version(admin_engine, ws, body=CLEAN_BODY)
+    gateway = _gateway_with(engine_role_engine, _CannedDetector("allow", "weak injection signal"))
+
+    result = await gateway.scan(ws, version_id)
+    assert result.status == "clean"
+    rules = {f["rule"] for f in await _findings(admin_engine, version_id)}
+    assert "injection_suspect" not in rules
+
+
+async def test_a_blocking_detector_verdict_is_unchanged(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """IS2: the block path must not have moved."""
+    ws = await _seed_workspace(admin_engine)
+    version_id = await _seed_skill_version(admin_engine, ws, body=CLEAN_BODY)
+    gateway = _gateway_with(engine_role_engine, _CannedDetector("block", "jailbreak phrasing"))
+
+    result = await gateway.scan(ws, version_id)
+    assert result.status == "quarantined"
+    assert result.quarantined is True
+    stored = {
+        f["rule"]: (f["severity"], f["detail"]) for f in await _findings(admin_engine, version_id)
+    }
+    assert stored["injection"] == ("block", "jailbreak phrasing")
+
+    rows = await _audit_rows(admin_engine, version_id)
+    metadata = rows[0]["metadata"]
+    if isinstance(metadata, str):
+        metadata = json.loads(metadata)
+    # the audit names the reasons, not the advisory commentary that rode along
+    assert metadata["findings"] == ["injection"]

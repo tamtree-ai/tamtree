@@ -1555,7 +1555,7 @@ async def route_conversation_message(
         await conn.execute(
             text(
                 "SELECT c.id, c.flow_id, c.current_workflow_id, c.end_user_id,"
-                " c.preview_untrusted, f.task_queue, v.version"
+                " c.preview_untrusted, f.task_queue, f.draft_definition, v.version"
                 " FROM conversations c"
                 " JOIN flows f ON f.id = c.flow_id"
                 " LEFT JOIN flow_versions v ON v.id = f.active_version_id"
@@ -1580,8 +1580,27 @@ async def route_conversation_message(
             workflow_id = None
     # 3. No (live) workflow -> create the run and start one.
     if workflow_id is None:
-        if row.version is None:
-            raise ApiError(409, "conflict", f"flow {row.flow_id} has no published version")
+        # B4-5/R2-F-005: an unpublished crew has no `active_version_id` to
+        # pin a run to. Studio's Test chat gets the same escape hatch the
+        # pipeline editor's draft test-run already has (§6.2) — snapshot the
+        # draft into the object store and run it under the `flow_version = 0`
+        # sentinel `CrewActivities._definition` already knows how to read
+        # (packages/engine/tamtree_engine/activities/crew.py). Scoped to
+        # `surface == "studio"` only: a `/v1` API-key caller or a widget
+        # visitor must still target a published crew — untested draft
+        # behaviour must never run in response to traffic the builder isn't
+        # watching.
+        version = row.version
+        draft_snapshot = None
+        if version is None:
+            if surface != "studio":
+                raise ApiError(409, "conflict", f"flow {row.flow_id} has no published version")
+            if not row.draft_definition:
+                raise ApiError(409, "conflict", f"flow {row.flow_id} has no draft definition")
+            if deps.object_store is None:
+                raise ApiError(500, "internal", "object store is unavailable")
+            version = 0
+            draft_snapshot = row.draft_definition
         # P4.9: a fresh CrewWorkflow is a new run — gate it; a signal to
         # a live workflow rides on (the kill-switch cancels in-flight).
         await check_budget(conn, deps.workspace_id)
@@ -1589,6 +1608,11 @@ async def route_conversation_message(
         # also carries the INSERT, so the advisory lock covers it.
         await check_concurrency(conn, deps.workspace_id)
         run_id = str(uuid7())
+        if draft_snapshot is not None:
+            assert deps.object_store is not None
+            await deps.object_store.put_json(
+                draft_definition_key(deps.workspace_id, run_id), draft_snapshot
+            )
         await conn.execute(
             text(
                 "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
@@ -1600,7 +1624,7 @@ async def route_conversation_message(
                 "id": run_id,
                 "workspace_id": deps.workspace_id,
                 "flow_id": str(row.flow_id),
-                "version": int(row.version),
+                "version": version,
                 "conversation_id": conversation_id,
             },
         )
@@ -1622,7 +1646,7 @@ async def route_conversation_message(
                 CrewRunInput(
                     run_id=run_id,
                     flow_id=str(row.flow_id),
-                    flow_version=int(row.version),
+                    flow_version=version,
                     workspace_id=deps.workspace_id,
                     conversation_id=conversation_id,
                     # SEC-F3: an end-user identity (a real customer channel)

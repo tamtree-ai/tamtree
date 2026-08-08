@@ -82,6 +82,7 @@ import {
   crewLeadAgentLint,
   crewReferenceLint,
   crewLint,
+  ifBranchLint,
   loopLint,
   memberCapabilityLint,
   pipelineLint,
@@ -980,6 +981,13 @@ function FlowCanvasInner({
      a caller quietly getting Tamtree's envelope instead of the flow's answer. */
   const respondIssues = useMemo(() => respondLint(lintNodes), [lintNodes]);
 
+  /* B4-3/R3-F-010: an If whose true or false branch has no outgoing edge —
+     including the state click-add's `appendAfter` deliberately leaves behind
+     (R3-F-002) when the anchor is an If, since it only ever wires main→main.
+     Warning: the engine drops items on an unwired branch rather than
+     refusing the run. */
+  const ifBranchIssues = useMemo(() => ifBranchLint(lintNodes, edges), [lintNodes, edges]);
+
   /* The lead's own dangling-agent rule, the counterpart to the member one
      below. Error, not warning: the harness resolves the lead's agent with the
      same call and the same raise as a member's, and a crew whose lead cannot
@@ -1034,6 +1042,7 @@ function FlowCanvasInner({
       ...variableIssues,
       ...loopIssues,
       ...respondIssues,
+      ...ifBranchIssues,
     ],
     [
       topologyIssues,
@@ -1045,6 +1054,7 @@ function FlowCanvasInner({
       variableIssues,
       loopIssues,
       respondIssues,
+      ifBranchIssues,
     ],
   );
 

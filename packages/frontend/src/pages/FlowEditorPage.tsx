@@ -49,6 +49,9 @@ import {
   updateFlow,
   type StudioFlow,
 } from '../lib/flows';
+import { getJudgeProfile, judgeUnusable } from '../lib/guardrails';
+import { listModelProfiles } from '../lib/models';
+import { listPolicies } from '../lib/policies';
 import { starterDefinitionFor } from './FlowsPage';
 
 /** R2-F-007/R3-F-004: the editor title was read-only, so the only way to
@@ -142,6 +145,18 @@ export function FlowEditorPage() {
     staleTime: 5 * 60_000,
   });
   const flowQuery = useQuery({ queryKey: ['flow', id], queryFn: () => getFlow(id) });
+
+  // B4-1 (R2-F-002/R3-F-005): the same query keys the Trust page's
+  // UnusableJudgeBanner/RuleGroups read, so mounting these costs no extra
+  // round trip when the workspace has already visited /trust this session.
+  const judgeQuery = useQuery({ queryKey: ['guardrail-judge-profile'], queryFn: getJudgeProfile });
+  const modelsQuery = useQuery({ queryKey: ['models'], queryFn: listModelProfiles });
+  const policiesQuery = useQuery({ queryKey: ['policies'], queryFn: listPolicies });
+  const mandatoryDependsOnUnusableJudge =
+    (policiesQuery.data?.items ?? []).some(
+      (policy) => policy.enforcement === 'mandatory' && policy.enabled,
+    ) && judgeUnusable(judgeQuery.data?.profile_name, modelsQuery.data?.items ?? []);
+  const [confirmPublishOpen, setConfirmPublishOpen] = useState(false);
 
   const manifests = useMemo(
     () => new Map((manifestsQuery.data?.items ?? []).map((m) => [m.name, m])),
@@ -468,7 +483,9 @@ export function FlowEditorPage() {
           togglePending={toggleActive.isPending}
           publishStatus={flow!.publish_status}
           publishBlockedReason={publishBlockedReason}
-          onPublish={() => publish.mutate()}
+          onPublish={() =>
+            mandatoryDependsOnUnusableJudge ? setConfirmPublishOpen(true) : publish.mutate()
+          }
           onToggleActive={(next) => toggleActive.mutate(next)}
         />
         <Button variant="ghost" size="sm" onClick={onSave} disabled={save.isPending}>
@@ -586,6 +603,29 @@ export function FlowEditorPage() {
               }}
             >
               Override and save
+            </Button>
+          </>
+        }
+      />
+      <Modal
+        isOpen={confirmPublishOpen}
+        onClose={() => setConfirmPublishOpen(false)}
+        title="Publish without a working AI reviewer?"
+        description={`This workspace has mandatory policies, but the AI reviewer${judgeQuery.data?.profile_name ? ` ("${judgeQuery.data.profile_name}")` : ''} can't produce real verdicts right now — those checks will report errors instead of catching anything. Fix this on the Trust page, or publish anyway.`}
+        maxWidth={460}
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setConfirmPublishOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => {
+                setConfirmPublishOpen(false);
+                publish.mutate();
+              }}
+            >
+              Publish anyway
             </Button>
           </>
         }

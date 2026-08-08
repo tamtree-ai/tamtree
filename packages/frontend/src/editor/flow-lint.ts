@@ -500,6 +500,79 @@ export function variableLint(
   return issues;
 }
 
+/** The node types that route items across a `true`/`false` fork — the
+ *  editor's mirror of `tamtree_nodes.utility.IfNode`'s two named outputs. */
+export const IF_TYPES: ReadonlySet<string> = new Set(['tamtree.if']);
+
+/** Plain-language copy for the If-branch lint. */
+export const IF_LINT_COPY = {
+  unusedBranch: (branch: 'true' | 'false') =>
+    `this If's ${branch} branch goes nowhere — items routed there stop`,
+} as const;
+
+/** The minimal shape of a canvas edge the branch lint needs: which node it
+ *  leaves, and which named output. `sourceHandle` carries the `out-` prefix
+ *  React Flow stores it with (`handleName` in FlowCanvas.tsx strips the same
+ *  prefix for the live canvas); a bare `'true'`/`'false'` is accepted too, so
+ *  a caller building edges from a `FlowDefinition`'s `Connection[]` (already
+ *  unprefixed) needs no adapter. */
+export interface LintEdge {
+  source: string;
+  sourceHandle?: string | null;
+}
+
+/**
+ * R3-F-010 / R3-F-002: an If node with one of its two branches wired to
+ * nothing. Not a topology defect — the engine drops items on an unwired
+ * branch rather than refusing the flow (`IfNode.execute` only emits ports
+ * that received items) — so this is a **warning**, the same "early heads-up,
+ * not a gate" severity as every other dangling-reference rule in this file.
+ *
+ * This is also what makes `appendAfter`'s "unconnected and lint-flagged"
+ * promise (FlowCanvas.tsx) true for the case it names: click-add after an If
+ * only ever wires `main`→`main`, so a step added on the still-empty branch
+ * lands with no edge — this rule is what puts a chip on that state, where
+ * previously nothing did.
+ *
+ * Anchored to the If node itself, not the downstream step (if any): the
+ * missing wire is the If's problem to fix, and an If with nothing on either
+ * branch reports once per unwired side rather than once per absent step.
+ */
+export function ifBranchLint(
+  nodes: LintNode[],
+  edges: readonly LintEdge[],
+  ifTypes: ReadonlySet<string> = IF_TYPES,
+): FlowLintIssue[] {
+  const wired = new Map<string, Set<string>>();
+  for (const edge of edges) {
+    const branch = handleBranch(edge.sourceHandle);
+    if (branch === null) continue;
+    if (!wired.has(edge.source)) wired.set(edge.source, new Set());
+    wired.get(edge.source)!.add(branch);
+  }
+  const issues: FlowLintIssue[] = [];
+  for (const node of nodes) {
+    if (!ifTypes.has(node.type)) continue;
+    const branches = wired.get(node.id);
+    for (const branch of ['true', 'false'] as const) {
+      if (!branches?.has(branch)) {
+        issues.push({
+          nodeId: node.id,
+          message: IF_LINT_COPY.unusedBranch(branch),
+          severity: 'warning',
+        });
+      }
+    }
+  }
+  return issues;
+}
+
+function handleBranch(handle: string | null | undefined): 'true' | 'false' | null {
+  if (!handle) return null;
+  const name = handle.startsWith('out-') ? handle.slice(4) : handle;
+  return name === 'true' || name === 'false' ? name : null;
+}
+
 /** The §WS2 respond node, and the trigger whose caller it answers. */
 export const RESPOND_TYPES: ReadonlySet<string> = new Set(['tamtree.respond_to_webhook']);
 export const WEBHOOK_TRIGGER_TYPES: ReadonlySet<string> = new Set(['tamtree.webhook_trigger']);

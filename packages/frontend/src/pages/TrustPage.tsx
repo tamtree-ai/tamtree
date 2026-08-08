@@ -19,6 +19,7 @@ import { JudgeModelBar } from '../trust/JudgeModelBar';
 import { RecentActivity } from '../trust/RecentActivity';
 import { RuleGroups } from '../trust/RuleGroups';
 import { SetupBanner } from '../trust/SetupBanner';
+import { UnusableJudgeBanner } from '../trust/UnusableJudgeBanner';
 import { WiderProtections } from '../trust/WiderProtections';
 import { AddRuleWizard } from '../trust/wizard/AddRuleWizard';
 import type { WizardKind } from '../trust/wizard/KindStep';
@@ -70,6 +71,7 @@ export function TrustPage() {
       <AddRuleWizard isOpen={wizardOpen} onClose={() => setWizardOpen(false)} initialKind={wizardKind} />
 
       <SetupBanner />
+      <UnusableJudgeBanner />
 
       {/* OB2-T9: above the summary — "what changed this week" is why someone
           opens this page, and the panels below describe the steady state. */}

@@ -1,0 +1,64 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+
+import type { ChatItem } from '../run';
+import { ChatMessageList } from './ChatBubbles';
+
+const ITEMS: ChatItem[] = [
+  { id: 'u1', type: 'user', content: 'Ship the order' },
+  { id: 't1', type: 'think', iteration: 1, summary: 'Checking the order status' },
+  { id: 'a1', type: 'act', iteration: 1, actType: 'tool', target: 'todo_write' },
+  {
+    id: 'o1',
+    type: 'observe',
+    iteration: 1,
+    // R2-F-010: this is what `_observe_summary` produces for a non-string
+    // tool result — the exact shape that used to render raw in the panel.
+    summary: '{"todos":[{"id":1,"text":"Check inventory","done":false}]}',
+  },
+  { id: 'g1', type: 'guardrail', rule: 'Refund promises', action: 'flag', detail: null, iteration: 1 },
+  { id: 'a2', type: 'assistant', content: 'Your order has shipped.' },
+];
+
+describe('ChatMessageList trace collapse (R2-F-010)', () => {
+  it('hides think/act/observe bubbles by default, behind a Show trace toggle', () => {
+    render(<ChatMessageList items={ITEMS} />);
+
+    expect(screen.getByText('Ship the order')).toBeInTheDocument();
+    expect(screen.getByText('Your order has shipped.')).toBeInTheDocument();
+    // Guardrail findings are not "raw internals" — always visible.
+    expect(screen.getByText(/Refund promises/)).toBeInTheDocument();
+
+    expect(screen.queryByText(/Checking the order status/)).not.toBeInTheDocument();
+    expect(screen.queryByText('todo_write')).not.toBeInTheDocument();
+    expect(screen.queryByText(/"todos":/)).not.toBeInTheDocument();
+
+    expect(screen.getByRole('button', { name: 'Show trace (3 steps)' })).toBeInTheDocument();
+  });
+
+  it('reveals the trace on click, including the raw JSON summary, and can hide it again', () => {
+    render(<ChatMessageList items={ITEMS} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show trace (3 steps)' }));
+    expect(screen.getByText(/Checking the order status/)).toBeInTheDocument();
+    expect(screen.getByText('todo_write')).toBeInTheDocument();
+    expect(screen.getByText(/"todos":/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hide trace' }));
+    expect(screen.queryByText(/Checking the order status/)).not.toBeInTheDocument();
+  });
+
+  it('shows no toggle at all when the transcript has no trace steps', () => {
+    render(<ChatMessageList items={[{ id: 'u1', type: 'user', content: 'Hi' }]} />);
+    expect(screen.queryByRole('button', { name: /Show trace/ })).not.toBeInTheDocument();
+  });
+
+  it('uses singular copy for exactly one hidden step', () => {
+    render(
+      <ChatMessageList
+        items={[{ id: 't1', type: 'think', iteration: 1, summary: 'Thinking' }]}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Show trace (1 step)' })).toBeInTheDocument();
+  });
+});

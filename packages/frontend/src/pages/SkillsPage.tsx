@@ -21,10 +21,21 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { LayoutGrid, MoreVertical, Pin, Plus, ShieldCheck, Sparkles, Table2, X } from 'lucide-react';
+import {
+  Download,
+  LayoutGrid,
+  MoreVertical,
+  Pin,
+  Plus,
+  ShieldCheck,
+  Sparkles,
+  Table2,
+  X,
+} from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
+import { SkillImportDialog } from '../components/skills/SkillImportDialog';
 import { SkillStatusBadge, UpdateAvailableChip } from '../components/skills/SkillStatusBadge';
 import { Button } from '../components/ui/button';
 import { CardGrid } from '../components/ui/card-grid';
@@ -499,6 +510,7 @@ export function SkillsPage() {
   });
 
   const [adding, setAdding] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<SkillFilter>('all');
@@ -540,14 +552,23 @@ export function SkillsPage() {
 
   const headerAction = useMemo(
     () => (
-      <Button
-        onClick={() => setAdding((open) => !open)}
-        icon={
-          adding ? <X className="h-4 w-4" aria-hidden /> : <Plus className="h-4 w-4" aria-hidden />
-        }
-      >
-        {adding ? 'Cancel' : 'New skill'}
-      </Button>
+      <div className="flex items-center gap-2">
+        <Button
+          variant="ghost"
+          onClick={() => setImporting(true)}
+          icon={<Download className="h-4 w-4" aria-hidden />}
+        >
+          Import
+        </Button>
+        <Button
+          onClick={() => setAdding((open) => !open)}
+          icon={
+            adding ? <X className="h-4 w-4" aria-hidden /> : <Plus className="h-4 w-4" aria-hidden />
+          }
+        >
+          {adding ? 'Cancel' : 'New skill'}
+        </Button>
+      </div>
     ),
     [adding],
   );
@@ -789,6 +810,8 @@ export function SkillsPage() {
           )}
         </>
       )}
+
+      <SkillImportDialog isOpen={importing} onClose={() => setImporting(false)} />
 
       <ConfirmDialog
         isOpen={confirming !== null}

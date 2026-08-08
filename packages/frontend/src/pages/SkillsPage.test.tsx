@@ -299,6 +299,17 @@ describe('SkillsPage', () => {
     expect(body.content_md).toContain('description: When a customer asks for a refund.');
   });
 
+  it('opens the import dialog from the header — the one external intake (T10)', async () => {
+    stubApi({ items: [] });
+    mount();
+    await screen.findByText('No skills yet.');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+
+    expect(await screen.findByRole('dialog', { name: 'Import skills' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Repository URL')).toBeInTheDocument();
+  });
+
   it('deletes only after confirming', async () => {
     const fetchMock = stubApi({ items: [skill({ name: 'refund-policy' })] });
     mount();

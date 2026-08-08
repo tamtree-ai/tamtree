@@ -160,7 +160,29 @@ async def test_the_dev_env_flag_is_refused_under_prod(monkeypatch: pytest.Monkey
     monkeypatch.setenv(ALLOW_LOCAL_URLS_ENV, "1")
     monkeypatch.setenv("TAMTREE_ENV", "prod")
     with pytest.raises(SkillSourceError, match="dev-only"):
-        GitSkillSource()
+        await GitSkillSource().fetch({"url": "https://example.invalid/repo.git"})
+
+
+async def test_the_prod_refusal_does_not_break_constructing_the_source(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`Registry._load_entry_point` builds this eagerly while sweeping *every*
+    entry-point family, so a raise from `__init__` would fail discovery of all
+    of them over one dev flag on one source. Constructing stays quiet; the
+    posture it reports is the strict one."""
+    monkeypatch.setenv(ALLOW_LOCAL_URLS_ENV, "1")
+    monkeypatch.setenv("TAMTREE_ENV", "prod")
+    assert GitSkillSource().allow_local_urls is False
+
+
+async def test_a_prod_misconfiguration_still_refuses_a_local_url(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(ALLOW_LOCAL_URLS_ENV, "1")
+    monkeypatch.setenv("TAMTREE_ENV", "prod")
+    url = _make_repo(tmp_path / "repo", {"SKILL.md": SKILL_MD.format(name="hello")})
+    with pytest.raises(SkillSourceError, match="dev-only"):
+        await GitSkillSource().fetch({"url": url})
 
 
 async def test_an_explicit_argument_still_wins_over_the_env(

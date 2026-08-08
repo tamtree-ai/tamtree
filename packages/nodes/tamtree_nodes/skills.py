@@ -86,24 +86,48 @@ class GitSkillSource:
     name: ClassVar[str] = "git"
 
     def __init__(self, *, allow_local_urls: bool | None = None, timeout_s: float = 60.0) -> None:
-        # Public: the skills API re-checks the URL scheme itself before every
-        # update fetch (IS7) and has to apply the *same* posture as the source
-        # it is about to call, or a test fixture repo would pass one guard and
-        # fail the other. A source that does not declare the relaxation gets the
-        # strict guard, which is the safe default — `None` means "ask the
-        # environment", and the environment says no unless a dev opted in.
-        self.allow_local_urls = (
-            _allow_local_from_env() if allow_local_urls is None else allow_local_urls
-        )
+        # `None` means "ask the environment", and the environment is *not* asked
+        # here: `Registry._load_entry_point` constructs this eagerly while
+        # sweeping every entry-point family, so a refusal raised from `__init__`
+        # would take down discovery of all of them — plugins, nodes and
+        # triggers included — over one dev flag set on one source. The
+        # misconfiguration is real and still refused; it is refused at `fetch`,
+        # where it is this source's failure and nobody else's.
+        self._allow_local_urls_override = allow_local_urls
         self._timeout_s = timeout_s
+
+    @property
+    def allow_local_urls(self) -> bool:
+        """The posture this source will apply — and it never raises.
+
+        Public because the skills API re-checks the URL scheme itself before
+        every update fetch (IS7) and has to apply the *same* posture as the
+        source it is about to call, or a test fixture repo would pass one guard
+        and fail the other. A prod instance with the dev flag set reads as
+        `False`, the strict and safe answer; the loud refusal belongs to `fetch`,
+        which is where a read of this can actually reach the network."""
+        if self._allow_local_urls_override is not None:
+            return self._allow_local_urls_override
+        try:
+            return _allow_local_from_env()
+        except SkillSourceError:
+            return False
+
+    def _resolve_allow_local_urls(self) -> bool:
+        """As above, but the prod misconfiguration raises — `fetch` is the point
+        of use, and an operator who set the flag should be told they set it."""
+        if self._allow_local_urls_override is not None:
+            return self._allow_local_urls_override
+        return _allow_local_from_env()
 
     async def fetch(self, config: dict[str, Any]) -> list[SkillDocument]:
         url = str(config.get("url") or "").strip()
         ref = str(config.get("ref") or "").strip()
         subdir = str(config.get("path") or "").strip()
+        allow_local_urls = self._resolve_allow_local_urls()
         if not url:
             raise SkillSourceError("the git source needs a repository 'url'")
-        if not url.startswith("https://") and not self.allow_local_urls:
+        if not url.startswith("https://") and not allow_local_urls:
             raise SkillSourceError(
                 f"only https:// repository URLs are allowed, got {_redact(url)!r}"
             )

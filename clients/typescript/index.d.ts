@@ -5059,6 +5059,11 @@ export interface components {
             config: {
                 [key: string]: unknown;
             };
+            /**
+             * Credential Id
+             * @default
+             */
+            credential_id: string;
             /** Source */
             source: string;
         };

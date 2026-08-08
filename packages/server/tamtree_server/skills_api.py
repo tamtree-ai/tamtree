@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol, cast
 
 from fastapi import APIRouter, Depends, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_ai.skillmd import SkillMarkdownError, parse_skill_markdown
@@ -370,6 +370,50 @@ async def create_skill(body: SkillCreate, ctx: WorkspaceDep, deps: DepsDep) -> S
 class SkillImportBody(BaseModel):
     source: str  # a `tamtree.skill_sources` kind, e.g. "git"
     config: dict[str, Any] = {}
+    #: The stored credential to authenticate a private repository with — an id,
+    #: never a secret. Resolved server-side at every fetch and bound to the
+    #: source ref so later update checks can resolve it again. `str` rather than
+    #: `UUID` on purpose: a malformed id should 422 from resolve-or-422 with a
+    #: message naming the credential, not from a Pydantic parse error.
+    credential_id: str = Field(default="", max_length=100)
+
+
+async def _resolve_skill_credential(
+    deps: V1Deps, workspace_id: str, credential_id: str | None
+) -> dict[str, str] | None:
+    """The stored secret behind a binding, or None for a public repository.
+
+    Modelled on `extensions_api._resolve_probe_credential`. Workspace-scoped by
+    construction: `host.credential` will not return another workspace's row, so
+    a cross-workspace id lands on the same 422 as an unknown one — a private
+    repository is not a way to probe which credentials another tenant has.
+
+    The return value is the secret itself. It goes into the config handed to the
+    source and nowhere else — never a log line, never a column, never a
+    response."""
+    if not credential_id:
+        return None
+    host = deps.registry.host
+    if host is None:
+        raise ApiError(500, "internal", "this instance cannot resolve credentials")
+    try:
+        # Shape-checked here rather than left to the provider: the envelope
+        # provider's `WHERE id = :id` is a uuid comparison and a malformed id
+        # reaches it as a driver-level DataError — a 500 about SQL for what is a
+        # user typing the wrong thing. Requiring a uuid costs nothing a caller
+        # could want, because `skill_source_refs.credential_id` is itself uuid:
+        # an id that is not one could never be bound to a skill anyway.
+        uuid.UUID(credential_id)
+    except ValueError as error:
+        raise ApiError(
+            422, "validation_error", f"credential {credential_id!r} is not a credential id"
+        ) from error
+    try:
+        return await host.credential(workspace_id, credential_id)
+    except KeyError as error:
+        raise ApiError(
+            422, "validation_error", f"credential {credential_id!r} not found"
+        ) from error
 
 
 class SkillImportOut(BaseModel):
@@ -396,8 +440,19 @@ async def import_skills_from_source(
         raise ApiError(
             422, "unknown_skill_source", f"no skill source {body.source!r} (available: {known})"
         )
+    # Resolved before the fetch so an unknown or cross-workspace binding is a
+    # 422 about the credential rather than a clone that fails for a reason the
+    # user cannot act on.
+    credential = await _resolve_skill_credential(deps, ctx.workspace_id, body.credential_id)
+    config = dict(body.config)
+    if credential is not None:
+        # Plumbing rather than a param (the shape `knowledge_api` uses): the
+        # `SkillSource` protocol hands the source a plain dict and no host
+        # handle, so the server resolves and injects. The source pops it before
+        # it builds its subprocess environment.
+        config["credential"] = credential
     try:
-        documents = await source.fetch(dict(body.config))
+        documents = await source.fetch(config)
     except Exception as error:
         # A plugin boundary: sources are third-party code and may raise
         # anything; every failure surfaces as a plain-language 422.
@@ -507,6 +562,10 @@ async def import_skills_from_source(
                     # The name upstream knows this skill by. `skills.name` is
                     # editable and cannot serve as the match key for a refetch.
                     source_name=parsed.name,
+                    # The binding, not the secret. Every later fetch resolves it
+                    # again; without it a private repo would authenticate once
+                    # and then fail forever against its redacted URL.
+                    credential_id=body.credential_id or None,
                     imported_commit_sha=document.source_commit,
                     imported_frontmatter_version=frontmatter_version(content_md),
                     # Just fetched: this copy *is* the upstream one, and the

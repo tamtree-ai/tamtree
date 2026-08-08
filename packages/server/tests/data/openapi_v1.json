@@ -11523,6 +11523,12 @@
             "title": "Config",
             "type": "object"
           },
+          "credential_id": {
+            "default": "",
+            "maxLength": 100,
+            "title": "Credential Id",
+            "type": "string"
+          },
           "source": {
             "title": "Source",
             "type": "string"

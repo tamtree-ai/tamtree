@@ -31,6 +31,8 @@ the form the adapter's own manifest renders:
 | **Endpoint** | `https://opensearch.internal:9200`, or an Amazon OpenSearch Service domain endpoint |
 | **Authentication** | Username and password · API key header · AWS SigV4 |
 | **Index prefix** | `tt` by default; indexes are `{prefix}_{workspace}_{kb}` |
+| **CA certificate path** | PEM bundle that signed the cluster's certificate — a self-managed cluster is usually behind a private CA |
+| **Verify the TLS certificate** | on by default; turn off for a test cluster only |
 
 Then attach the credential matching the mode you chose. All three use credential
 types Tamtree already ships — a Basic auth pair, an API key (with the optional
@@ -41,6 +43,14 @@ credential types**, which is the reuse-over-invention rule earning its keep.
 For AWS, the **region comes from the credential**, not from a field on this form:
 it is a property of where the keys are valid, and splitting the two across two
 forms is how a connection ends up signed for the wrong region.
+
+**A self-managed cluster almost always needs one of the two TLS fields.** The
+OpenSearch demo config generates a self-signed certificate, and a production
+cluster is usually behind a private CA; without a bundle to trust, the connection
+fails with `CERTIFICATE_VERIFY_FAILED`, which reads like a wrong endpoint rather
+than a missing setting. Point **CA certificate path** at the bundle on the Tamtree
+server. Amazon OpenSearch Service has a publicly trusted certificate and needs
+neither field.
 
 **Test connection** before saving. The probe reports the cluster name and version,
 names an unsupported endpoint rather than letting it fail six steps later, and
@@ -123,6 +133,42 @@ Neither is worked around here, and neither blocks the adapter.
    connection carries a single credential); the adapter refuses at
    `for_connection` naming the missing field, and the probe surfaces that before
    anything is saved.
+
+## Prepare a cluster, and prove it works
+
+The adapter creates its own indexes, so there is very little to set up — but the
+things that *are* cluster-side (a least-privilege credential, shards and replicas,
+the k-NN plugin) ship as a tool:
+
+```sh
+python -m tamtree_vectorstore_opensearch.configure all \
+    --url https://opensearch.internal:9200 \
+    --admin-user admin --admin-password ... \
+    --app-user tamtree --app-password ... \
+    --ca-cert-path /etc/ssl/certs/internal-ca.pem
+```
+
+Three phases, failing earliest first:
+
+- **check** — reachable, authenticated, k-NN plugin present, version reported,
+  Serverless refused by endpoint shape.
+- **provision** — an index template supplying shards and replicas for
+  `{prefix}_*` (settings only, never mappings — the adapter owns those), plus a
+  role scoped to that pattern and a user mapped to it.
+- **verify** — the one that earns its keep. It builds the **real adapter** through
+  `for_connection()` and runs the full round trip with the credential Tamtree will
+  use: create, index, k-NN, BM25, hybrid, metadata filter, neighbours, fetch by
+  id, delete. A missing permission surfaces as the operation that needed it.
+
+Run `verify` on its own after any change to the cluster's security config. Use
+`--dry-run` on `provision` to see what it would write, and `--replicas 0` on a
+single-node cluster or every index sits yellow forever.
+
+The role it grants is `cluster_monitor` + `cluster_composite_ops` at the cluster
+level and `indices_all` on `{prefix}_*`. `cluster_composite_ops` looks optional and
+is not: `_bulk` and `_mget` are cluster actions that fan out to indexes, so an
+index-scoped grant alone refuses every write the adapter makes. The containment
+here is the **pattern**, not the action list.
 
 ## Develop
 

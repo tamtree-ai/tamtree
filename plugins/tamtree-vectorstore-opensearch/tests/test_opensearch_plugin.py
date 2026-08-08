@@ -486,3 +486,92 @@ async def test_a_bulk_error_is_raised_and_a_missing_delete_is_not(
         plugin._raise_for_bulk(
             {"errors": True, "items": [{"index": {"error": {"type": "mapper_parsing_exception"}}}]}
         )
+
+
+# -- TLS ----------------------------------------------------------------------
+#
+# Found by pointing the adapter at a real self-managed cluster: without these,
+# any OpenSearch behind a private CA or the demo config's self-signed certificate
+# is unreachable, and the failure reads as `CERTIFICATE_VERIFY_FAILED` — which
+# looks like a wrong endpoint rather than a missing setting.
+
+
+def _built(monkeypatch: pytest.MonkeyPatch, **params: Any) -> dict[str, Any]:
+    captured: dict[str, Any] = {}
+
+    def _factory(**kwargs: Any) -> object:
+        captured.update(kwargs)
+        return object()
+
+    monkeypatch.setattr("opensearchpy.AsyncOpenSearch", _factory)
+    OpenSearchAdapter().for_connection(
+        params={"url": "https://opensearch.internal:9200", "auth_mode": "basic", **params},
+        credential=BASIC,
+    )._build_client()
+    return captured
+
+
+def test_certificates_are_verified_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The secure answer has to be the one you get by leaving the field alone."""
+    assert _built(monkeypatch)["verify_certs"] is True
+
+
+def test_verification_can_be_turned_off_for_a_test_cluster(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert _built(monkeypatch, verify_certs=False)["verify_certs"] is False
+
+
+def test_a_private_ca_bundle_is_passed_through(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The better answer than turning verification off, and the one most
+    self-managed clusters actually need."""
+    captured = _built(monkeypatch, ca_cert_path="/etc/ssl/certs/internal-ca.pem")
+    assert captured["ca_certs"] == "/etc/ssl/certs/internal-ca.pem"
+    assert captured["verify_certs"] is True
+
+
+def test_a_ca_bundle_is_ignored_when_verification_is_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Passing a bundle to a client that checks nothing would read, in a config
+    dump, as a verified connection."""
+    captured = _built(monkeypatch, verify_certs=False, ca_cert_path="/etc/ssl/ca.pem")
+    assert "ca_certs" not in captured
+
+
+def test_plain_http_carries_no_tls_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sending `verify_certs` to an http:// host is noise in the config that
+    invites the reader to think something is being verified."""
+    captured: dict[str, Any] = {}
+
+    def _factory(**kwargs: Any) -> object:
+        captured.update(kwargs)
+        return object()
+
+    monkeypatch.setattr("opensearchpy.AsyncOpenSearch", _factory)
+    OpenSearchAdapter().for_connection(
+        params={"url": "http://opensearch.internal:9200", "auth_mode": "basic"},
+        credential=BASIC,
+    )._build_client()
+    assert "verify_certs" not in captured
+
+
+def test_turning_verification_back_on_gets_a_new_client() -> None:
+    """TLS settings are part of a client's identity: a cache keyed without them
+    would keep serving the client that was still skipping the check."""
+
+    def _adapter(**params: Any) -> OpenSearchAdapter:
+        return OpenSearchAdapter().for_connection(
+            params={"url": "https://os.internal", "auth_mode": "basic", **params},
+            credential=BASIC,
+        )
+
+    assert _adapter()._cache_key() != _adapter(verify_certs=False)._cache_key()
+    assert _adapter()._cache_key() != _adapter(ca_cert_path="/etc/ssl/ca.pem")._cache_key()
+
+
+def test_the_tls_fields_are_declared_on_the_manifest() -> None:
+    """Otherwise `validate_connection` refuses them as unknown keys and the
+    connection cannot be saved at all — declared params are the whole form."""
+    declared = {field.name for field in OpenSearchAdapter.manifest.params}
+    assert {"verify_certs", "ca_cert_path"} <= declared

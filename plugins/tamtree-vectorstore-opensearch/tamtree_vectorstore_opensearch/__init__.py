@@ -236,6 +236,33 @@ class OpenSearchAdapter(VectorStoreAdapterBase):
                     "share a cluster with something else that owns tt_* already."
                 ),
             ),
+            # TLS. A self-managed OpenSearch is very often behind a private CA or
+            # the demo config's self-signed certificate, and without these the
+            # adapter cannot reach one at all — it fails with a bare
+            # CERTIFICATE_VERIFY_FAILED that reads like the endpoint being wrong.
+            # Both default to the secure answer, so a hosted domain with a public
+            # certificate needs neither.
+            ParamField(
+                name="ca_cert_path",
+                label="CA certificate path",
+                type="string",
+                description=(
+                    "Path on the Tamtree server to the PEM bundle that signed the "
+                    "cluster's certificate. Leave empty for a publicly trusted one."
+                ),
+                display_options={"show": {"verify_certs": [True]}},
+            ),
+            ParamField(
+                name="verify_certs",
+                label="Verify the TLS certificate",
+                type="boolean",
+                default=True,
+                description=(
+                    "Turn this off only for a local or test cluster. It disables "
+                    "certificate checking, so the connection is no longer protected "
+                    "against interception."
+                ),
+            ),
             # Three notices, each visible for exactly one auth mode. This is the
             # `display_options.show` mechanism doing the work a hand-written
             # React toggle was drafted to do: a three-mode auth story that renders
@@ -283,11 +310,15 @@ class OpenSearchAdapter(VectorStoreAdapterBase):
         auth_mode: str = AUTH_BASIC,
         index_prefix: str = "tt",
         credential: dict[str, str] | None = None,
+        verify_certs: bool = True,
+        ca_cert_path: str = "",
     ) -> None:
         self._url = url.rstrip("/")
         self._auth_mode = auth_mode
         self._index_prefix = index_prefix or "tt"
         self._credential = dict(credential or {})
+        self._verify_certs = verify_certs
+        self._ca_cert_path = ca_cert_path
 
     # -- configuration (D-K12) ------------------------------------------------
 
@@ -318,6 +349,10 @@ class OpenSearchAdapter(VectorStoreAdapterBase):
             auth_mode=auth_mode,
             index_prefix=str(params.get("index_prefix") or "tt"),
             credential=credential,
+            # Absent means verify, which is the safe reading of a missing value
+            # as well as the declared default.
+            verify_certs=params.get("verify_certs", True) is not False,
+            ca_cert_path=str(params.get("ca_cert_path") or ""),
         )
 
     async def probe(
@@ -353,6 +388,8 @@ class OpenSearchAdapter(VectorStoreAdapterBase):
             auth_mode=auth_mode,
             index_prefix=str(config.get("index_prefix") or "tt"),
             credential=credential or {},
+            verify_certs=config.get("verify_certs", True) is not False,
+            ca_cert_path=str(config.get("ca_cert_path") or ""),
         )
         try:
             client = await probe_adapter._client()
@@ -378,7 +415,16 @@ class OpenSearchAdapter(VectorStoreAdapterBase):
         a log. Hashing keeps the identity and drops the secret.
         """
         material = "\x00".join(
-            [self._url, self._auth_mode, self._index_prefix]
+            [
+                self._url,
+                self._auth_mode,
+                self._index_prefix,
+                # TLS settings are part of a client's identity too: turning
+                # verification back on must not keep reusing the client that had
+                # it off.
+                str(self._verify_certs),
+                self._ca_cert_path,
+            ]
             + [f"{key}={self._credential[key]}" for key in sorted(self._credential)]
         )
         return hashlib.sha256(material.encode()).hexdigest()
@@ -410,6 +456,14 @@ class OpenSearchAdapter(VectorStoreAdapterBase):
                 "template instance; call for_connection() to bind one"
             )
         kwargs: dict[str, Any] = {"hosts": [self._url], "timeout": 30, "max_retries": 2}
+        if self._url.startswith("https://"):
+            kwargs["verify_certs"] = self._verify_certs
+            # Suppress the client's own "you disabled verification" warning only
+            # because the manifest field already says so, in the form, at the
+            # moment the choice is made.
+            kwargs["ssl_show_warn"] = False
+            if self._verify_certs and self._ca_cert_path:
+                kwargs["ca_certs"] = self._ca_cert_path
         if self._auth_mode == AUTH_BASIC:
             kwargs["http_auth"] = (
                 self._credential.get("username", ""),

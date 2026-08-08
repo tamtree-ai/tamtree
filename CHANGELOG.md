@@ -34,8 +34,12 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
   Three authentication modes (basic, an API key header, AWS SigV4), all using
   credential types Tamtree already ships. Install with
   `pip install "tamtree-server[opensearch]"`; a default install is unchanged and
-  still boots with pgvector only. OpenSearch Serverless is not supported yet, and
-  the connection test says so rather than failing later.
+  still boots with pgvector only. A cluster behind a private CA is supported —
+  point the connection at your PEM bundle — and
+  `python -m tamtree_vectorstore_opensearch.configure` prepares a cluster and
+  proves the whole retrieval round trip before you save a connection. OpenSearch
+  Serverless is not supported yet, and the connection test says so rather than
+  failing later.
 - **Extension scaffolds** — `tamtree new plugin <name> --family <family>` renders
   a complete plugin distribution for any extension family, and `tamtree new
   extension <name> --declarative --family <family>` renders the YAML equivalent.

@@ -17,6 +17,8 @@ const skill = (overrides: Partial<Skill>): Skill => ({
   scan_findings: [],
   created_at: '2026-07-07T10:00:00',
   updated_at: '2026-07-07T10:00:00',
+  attached_agents: 0,
+  source: null,
   ...overrides,
 });
 
@@ -67,8 +69,8 @@ describe('SkillDetailPage', () => {
       skill({
         scan_status: 'quarantined',
         scan_findings: [
-          { rule: 'a', detail: 'First reason it is blocked.' },
-          { rule: 'b', detail: 'Second reason it is blocked.' },
+          { rule: 'a', detail: 'First reason it is blocked.', severity: 'block' },
+          { rule: 'b', detail: 'Second reason it is blocked.', severity: 'block' },
         ],
       }),
     ]);

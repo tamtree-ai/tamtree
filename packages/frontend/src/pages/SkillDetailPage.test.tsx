@@ -185,10 +185,12 @@ describe('SkillDetailPage', () => {
     });
     mount();
 
-    // Once in the hero's status dot, once on the section's badge.
-    expect(await screen.findAllByText('Quarantined')).toHaveLength(2);
-    expect(screen.getByText(/Tamtree blocked this skill/)).toBeInTheDocument();
-    expect(screen.getByText('matches the aws access key id pattern')).toBeInTheDocument();
+    // The hero's status dot says what the server decided; the report says what
+    // that means for the reader.
+    expect(await screen.findByText('Quarantined')).toBeInTheDocument();
+    expect(screen.getByText('Blocked')).toBeInTheDocument();
+    expect(screen.getByText('An AWS access key is written into this skill')).toBeInTheDocument();
+    expect(screen.getByText(/There’s no override/)).toBeInTheDocument();
   });
 
   it('hides the save bar until something actually changes', async () => {

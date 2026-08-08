@@ -27,7 +27,8 @@ import { FileText, GitBranch, MoreHorizontal, ShieldCheck, Sparkles, Users } fro
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
-import { SkillStatusBadge, UpdateAvailableChip } from '../components/skills/SkillStatusBadge';
+import { SkillSafetyReport } from '../components/skills/SkillSafetyReport';
+import { UpdateAvailableChip } from '../components/skills/SkillStatusBadge';
 import { SkillVersionHistoryWidget } from '../components/skills/SkillVersionHistory';
 import { useSkillEditor } from '../components/skills/useSkillEditor';
 import { InstructionsEditor } from '../components/editor/InstructionsEditor';
@@ -124,6 +125,12 @@ export function SkillDetailPage() {
 
   const status = skillStatus(skill.scan_status);
   const provenance = provenanceLabel(skill.source);
+  /** "Edit & re-check" on a blocked report: scroll the editor into view and put
+   *  the caret in it. The way *through* a block, never around it (IS2). */
+  const focusEditor = () => {
+    document.getElementById('skill-content')?.scrollIntoView({ block: 'start' });
+    document.getElementById('skill-name')?.focus();
+  };
   const deleteError =
     remove.error instanceof ApiError && remove.error.code === 'skill_attached'
       ? `${remove.error.message}. Open each agent and remove this skill from its Skills section first.`
@@ -192,19 +199,11 @@ export function SkillDetailPage() {
               description="Every version is scanned before any agent can attach it — for leaked passwords, hidden instructions and prompt tricks."
               anchorId="skill-safety"
             >
-              <div className="flex flex-col gap-3 p-5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <SkillStatusBadge status={skill.scan_status} />
-                  <span className="text-[13px] text-ink-2">{status.hint}</span>
-                </div>
-                {skill.scan_findings.length > 0 && (
-                  <ul className="flex list-disc flex-col gap-1 pl-5 text-[13px] text-ink-2">
-                    {skill.scan_findings.map((finding, index) => (
-                      <li key={`${finding.rule}-${index}`}>{finding.detail}</li>
-                    ))}
-                  </ul>
-                )}
-              </div>
+              <SkillSafetyReport
+                status={skill.scan_status}
+                findings={skill.scan_findings}
+                onEdit={focusEditor}
+              />
             </Section>
 
             <Section

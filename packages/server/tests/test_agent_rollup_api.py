@@ -137,23 +137,46 @@ async def _seed_run(
     *,
     flow_version: int,
     status: str = "succeeded",
+    duration_ms: int | None = None,
 ) -> str:
+    """`duration_ms` backdates `started_at` so `completed_at` (now) is that
+    many ms later — without it, the run has no timestamps (still parked, or a
+    status set by hand for a test that isn't about duration)."""
     run_id = str(uuid.uuid4())
     async with admin_engine.begin() as conn:
-        await conn.execute(
-            text(
-                "INSERT INTO runs"
-                " (id, workspace_id, flow_id, flow_version, status, trigger_type)"
-                " VALUES (:id, :ws, :flow, :fv, :status, 'api')"
-            ),
-            {
-                "id": run_id,
-                "ws": workspace_id,
-                "flow": flow_id,
-                "fv": flow_version,
-                "status": status,
-            },
-        )
+        if duration_ms is None:
+            await conn.execute(
+                text(
+                    "INSERT INTO runs"
+                    " (id, workspace_id, flow_id, flow_version, status, trigger_type)"
+                    " VALUES (:id, :ws, :flow, :fv, :status, 'api')"
+                ),
+                {
+                    "id": run_id,
+                    "ws": workspace_id,
+                    "flow": flow_id,
+                    "fv": flow_version,
+                    "status": status,
+                },
+            )
+        else:
+            await conn.execute(
+                text(
+                    "INSERT INTO runs"
+                    " (id, workspace_id, flow_id, flow_version, status, trigger_type,"
+                    " started_at, completed_at)"
+                    " VALUES (:id, :ws, :flow, :fv, :status, 'api',"
+                    " now() - make_interval(secs => :secs), now())"
+                ),
+                {
+                    "id": run_id,
+                    "ws": workspace_id,
+                    "flow": flow_id,
+                    "fv": flow_version,
+                    "status": status,
+                    "secs": duration_ms / 1000.0,
+                },
+            )
     return run_id
 
 
@@ -239,6 +262,41 @@ async def test_rollup_root_agent_reference(
     assert len(entry["runs_by_day"]) == 7
     assert sum(entry["runs_by_day"]) == 1
     assert entry["runs_by_day"][-1] == 1  # seeded "now" -> today's bucket
+
+
+async def test_rollup_avg_run_time_tracks_only_succeeded_runs(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    """R2-F-009/R3-F-006: mirrors the same fix in the flows rollup
+    (`test_flow_rollup_api.test_rollup_avg_run_time_tracks_only_succeeded_runs`)
+    — `avg_run_ms` is the median duration of succeeded runs, not a mean over
+    every terminal run regardless of outcome or how long it sat parked."""
+    client, workspace_id = api
+    agent_id = await _create_agent(client)
+    flow_id = await _seed_flow(admin_engine, workspace_id, "Support triage")
+    version_id = await _seed_flow_version(
+        admin_engine, workspace_id, flow_id, 1, _root_definition(agent_id)
+    )
+    await _activate_flow_version(admin_engine, flow_id, version_id)
+    await _seed_run(
+        admin_engine, workspace_id, flow_id, flow_version=1, status="succeeded", duration_ms=1000
+    )
+    await _seed_run(
+        admin_engine, workspace_id, flow_id, flow_version=1, status="succeeded", duration_ms=3000
+    )
+    await _seed_run(
+        admin_engine,
+        workspace_id,
+        flow_id,
+        flow_version=1,
+        status="failed",
+        duration_ms=100_000,
+    )
+    await _seed_run(admin_engine, workspace_id, flow_id, flow_version=1, status="running")
+
+    resp = await client.get("/api/agents/rollup")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["totals"]["avg_run_ms"] == pytest.approx(2000, rel=0.05)
 
 
 async def test_rollup_member_agent_reference(

@@ -12,8 +12,8 @@ function setup(overrides: Partial<Parameters<typeof NewWorkflowDialog>[0]> = {})
     creating: false,
     ...overrides,
   };
-  const { container } = render(<NewWorkflowDialog {...props} />);
-  return { props, container };
+  const { container, rerender } = render(<NewWorkflowDialog {...props} />);
+  return { props, container, rerender };
 }
 
 afterEach(() => vi.clearAllMocks());
@@ -51,5 +51,73 @@ describe('NewWorkflowDialog', () => {
     expect(props.onCreate).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: /Step by step/ }));
     expect(props.onKindChange).toHaveBeenCalledWith('pipeline');
+  });
+
+  // R2-F-006/R3-F-003: every workflow used to be created as "Untitled
+  // workflow" with no way to name it up front.
+  describe('naming (R2-F-006/R3-F-003)', () => {
+    it('prefills a type-based default name', () => {
+      setup({ kind: 'pipeline' });
+      expect(screen.getByLabelText('Name')).toHaveValue('New pipeline');
+    });
+
+    it('creates with the typed name, not the default', () => {
+      const { props } = setup({ kind: 'crew' });
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Support triage' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Create & open canvas' }));
+      expect(props.onCreate).toHaveBeenCalledWith('Support triage');
+    });
+
+    it('selects the name on focus, so typing replaces it in one gesture', () => {
+      setup();
+      const input = screen.getByLabelText('Name') as HTMLInputElement;
+      const select = vi.spyOn(input, 'select');
+      fireEvent.focus(input);
+      expect(select).toHaveBeenCalled();
+    });
+
+    it('submits on Enter without a separate click', () => {
+      const { props, container } = setup();
+      fireEvent.submit(container.querySelector('form')!);
+      expect(props.onCreate).toHaveBeenCalledWith('New pipeline');
+    });
+
+    it('does not create with a blank name', () => {
+      const { props } = setup();
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: '   ' } });
+      expect(screen.getByRole('button', { name: 'Create & open canvas' })).toBeDisabled();
+      fireEvent.submit(screen.getByLabelText('Name').closest('form')!);
+      expect(props.onCreate).not.toHaveBeenCalled();
+    });
+
+    it('swaps the default when the kind changes an untouched name', () => {
+      const { rerender } = setup({ kind: 'pipeline' });
+      expect(screen.getByLabelText('Name')).toHaveValue('New pipeline');
+      rerender(
+        <NewWorkflowDialog
+          kind="crew"
+          onKindChange={vi.fn()}
+          onCreate={vi.fn()}
+          onClose={vi.fn()}
+          creating={false}
+        />,
+      );
+      expect(screen.getByLabelText('Name')).toHaveValue('New crew');
+    });
+
+    it('keeps a hand-typed name when the kind changes', () => {
+      const { rerender } = setup({ kind: 'pipeline' });
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Support triage' } });
+      rerender(
+        <NewWorkflowDialog
+          kind="crew"
+          onKindChange={vi.fn()}
+          onCreate={vi.fn()}
+          onClose={vi.fn()}
+          creating={false}
+        />,
+      );
+      expect(screen.getByLabelText('Name')).toHaveValue('Support triage');
+    });
   });
 });

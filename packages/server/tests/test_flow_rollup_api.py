@@ -81,16 +81,39 @@ async def _seed_run(
     flow_id: str,
     *,
     status: str = "succeeded",
+    duration_ms: int | None = None,
 ) -> str:
+    """`duration_ms` backdates `started_at` so `completed_at` (now) is that
+    many ms later — without it, the run has no timestamps (still parked, or a
+    status set by hand for a test that isn't about duration)."""
     run_id = str(uuid.uuid4())
     async with admin_engine.begin() as conn:
-        await conn.execute(
-            text(
-                "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status, trigger_type)"
-                " VALUES (:id, :ws, :flow, 1, :status, 'api')"
-            ),
-            {"id": run_id, "ws": workspace_id, "flow": flow_id, "status": status},
-        )
+        if duration_ms is None:
+            await conn.execute(
+                text(
+                    "INSERT INTO runs"
+                    " (id, workspace_id, flow_id, flow_version, status, trigger_type)"
+                    " VALUES (:id, :ws, :flow, 1, :status, 'api')"
+                ),
+                {"id": run_id, "ws": workspace_id, "flow": flow_id, "status": status},
+            )
+        else:
+            await conn.execute(
+                text(
+                    "INSERT INTO runs"
+                    " (id, workspace_id, flow_id, flow_version, status, trigger_type,"
+                    " started_at, completed_at)"
+                    " VALUES (:id, :ws, :flow, 1, :status, 'api',"
+                    " now() - make_interval(secs => :secs), now())"
+                ),
+                {
+                    "id": run_id,
+                    "ws": workspace_id,
+                    "flow": flow_id,
+                    "status": status,
+                    "secs": duration_ms / 1000.0,
+                },
+            )
     return run_id
 
 
@@ -178,6 +201,32 @@ async def test_rollup_runs_spend_and_failures(
     totals = resp.json()["totals"]
     assert totals["runs"] == 2
     assert totals["spend_usd"] == 1.25
+
+
+async def test_rollup_avg_run_time_tracks_only_succeeded_runs(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    """R2-F-009/R3-F-006: `avg_run_ms` used to be a plain mean over every
+    terminal run, so one slow failure or a run left parked on human-in-the-
+    loop approval (no `completed_at` at all, in this case) could dominate the
+    figure. It's now the median duration of succeeded runs only."""
+    client, workspace_id = api
+    flow_id = await _create_flow(client)
+    await _seed_run(admin_engine, workspace_id, flow_id, status="succeeded", duration_ms=1000)
+    await _seed_run(admin_engine, workspace_id, flow_id, status="succeeded", duration_ms=3000)
+    # A slow failure would drag a plain mean up; the median of succeeded runs
+    # ignores it entirely.
+    await _seed_run(admin_engine, workspace_id, flow_id, status="failed", duration_ms=100_000)
+    # Still parked (no started_at/completed_at) — the old query's "has both
+    # timestamps" filter let this kind of run through the moment it finished;
+    # this one hasn't, and still must not count.
+    await _seed_run(admin_engine, workspace_id, flow_id, status="running")
+
+    resp = await client.get("/api/flows/rollup")
+    assert resp.status_code == 200, resp.text
+    totals = resp.json()["totals"]
+    assert totals["runs"] == 4
+    assert totals["avg_run_ms"] == pytest.approx(2000, rel=0.05)
 
 
 async def test_rollup_added_this_month(

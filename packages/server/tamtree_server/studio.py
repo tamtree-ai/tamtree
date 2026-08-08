@@ -628,13 +628,22 @@ _ROLLUP_FLOWS_TOTALS = (
 
 # `:days2` (`2 * days`, bound by the caller) both drives `runs_prev` and
 # bounds the outer `WHERE` so the planner can prune.
+#
+# R2-F-009/R3-F-006: `avg_ms` used to be a plain mean over *every* terminal
+# run in the window — failed, cancelled, and any run that sat parked in a
+# Wait step or on human-in-the-loop approval, whose wall-clock duration has
+# nothing to do with how long the workflow's own steps took. One HiL run left
+# open over lunch could single-handedly produce a 40-minute "average". Median
+# of succeeded runs only: a small number of pathological outliers can't drag
+# the figure, and a run that never finished can't count at all.
 _ROLLUP_FLOW_RUN_WINDOW_TOTALS = (
     "SELECT"
     " count(*) filter (where created_at >= now() - make_interval(days => :days)) AS runs,"
     " count(*) filter (where created_at >= now() - make_interval(days => :days2)"
     "   and created_at < now() - make_interval(days => :days)) AS runs_prev,"
-    " avg(extract(epoch from (completed_at - started_at)) * 1000)"
-    "   filter (where completed_at is not null and started_at is not null"
+    " percentile_cont(0.5) within group ("
+    "   order by extract(epoch from (completed_at - started_at)) * 1000"
+    " ) filter (where status = 'succeeded' and completed_at is not null and started_at is not null"
     "     and created_at >= now() - make_interval(days => :days)) AS avg_ms"
     " FROM runs"
     " WHERE workspace_id = :ws AND created_at >= now() - make_interval(days => :days2)"

@@ -434,14 +434,20 @@ function AgentsStatStrip({
         detail={totals ? `${nf.format(totals.runs_prev)} in the previous 7 days` : fallbackDetail}
       />
       <StatTile
-        label="Avg run time"
+        // R2-F-009/R3-F-006: mirrors the flows listing's stat strip — median
+        // of succeeded runs, not a mean over every terminal run.
+        label={
+          <span title="Median duration of succeeded runs in the window. Failed, cancelled, and still-running runs are excluded.">
+            Avg run time
+          </span>
+        }
         value={totals ? formatRunTime(totals.avg_run_ms) : fallback}
         detail={
           !totals
             ? fallbackDetail
             : totals.avg_run_ms == null
-              ? 'No completed runs in the last 7 days'
-              : `Across ${nf.format(totals.runs)} runs`
+              ? 'No succeeded runs in the last 7 days'
+              : 'Median, succeeded runs only'
         }
       />
       <StatTile

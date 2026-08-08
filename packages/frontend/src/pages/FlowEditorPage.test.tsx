@@ -190,6 +190,52 @@ describe('FlowEditorPage run affordance (Task 1.1, DoD-2)', () => {
   });
 });
 
+describe('FlowEditorPage title rename (R2-F-007/R3-F-004)', () => {
+  const putCalls = () =>
+    (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.filter(
+      ([input, init]) =>
+        String(input).endsWith('/api/flows/flow-1') && (init as RequestInit | undefined)?.method === 'PUT',
+    );
+
+  it('click to edit, Enter commits a real change to the server', async () => {
+    stubApi(flow('pipeline'));
+    renderEditor();
+    fireEvent.click(await screen.findByRole('button', { name: 'Rename workflow' }));
+    const input = screen.getByRole('textbox', { name: 'Workflow name' });
+    fireEvent.change(input, { target: { value: 'Nightly sync v2' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await waitFor(() => {
+      const [, init] = putCalls().at(-1)!;
+      expect(JSON.parse(String((init as RequestInit).body))).toEqual({
+        name: 'Nightly sync v2',
+      });
+    });
+  });
+
+  it('Escape reverts without calling the server', async () => {
+    stubApi(flow('pipeline'));
+    renderEditor();
+    fireEvent.click(await screen.findByRole('button', { name: 'Rename workflow' }));
+    const input = screen.getByRole('textbox', { name: 'Workflow name' });
+    fireEvent.change(input, { target: { value: 'Something else' } });
+    fireEvent.keyDown(input, { key: 'Escape' });
+
+    expect(await screen.findByRole('button', { name: 'Rename workflow' })).toHaveTextContent(
+      'Nightly sync',
+    );
+    expect(putCalls()).toHaveLength(0);
+  });
+
+  it('blurring to the unchanged name does not call the server', async () => {
+    stubApi(flow('pipeline'));
+    renderEditor();
+    fireEvent.click(await screen.findByRole('button', { name: 'Rename workflow' }));
+    fireEvent.blur(screen.getByRole('textbox', { name: 'Workflow name' }));
+    expect(putCalls()).toHaveLength(0);
+  });
+});
+
 describe('FlowEditorPage code-managed guard (DP-B/B4)', () => {
   const putCalls = () =>
     (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.filter(

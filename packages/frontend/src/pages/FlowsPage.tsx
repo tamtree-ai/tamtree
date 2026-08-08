@@ -56,6 +56,7 @@ import {
   duplicateFlow,
   getFlowsRollup,
   listFlows,
+  updateFlow,
   type FlowRollupEntry,
   type FlowRollupTotals,
   type StudioFlow,
@@ -125,14 +126,22 @@ function FlowsStatStrip({
         detail={totals ? `${nf.format(totals.runs_prev)} in the previous 7 days` : fallbackDetail}
       />
       <StatTile
-        label="Avg run time"
+        // R2-F-009/R3-F-006: this used to be a mean over every terminal run —
+        // a failure or a run left parked on approval could swing it wildly.
+        // It's the median of succeeded runs now; label the number itself so
+        // the honesty travels with it, not just the fine print underneath.
+        label={
+          <span title="Median duration of succeeded runs in the window. Failed, cancelled, and still-running runs are excluded.">
+            Avg run time
+          </span>
+        }
         value={totals ? formatRunTime(totals.avg_run_ms) : fallback}
         detail={
           !totals
             ? fallbackDetail
             : totals.avg_run_ms == null
-              ? 'No completed runs in the last 7 days'
-              : `Across ${nf.format(totals.runs)} runs`
+              ? 'No succeeded runs in the last 7 days'
+              : 'Median, succeeded runs only'
         }
       />
       <StatTile
@@ -456,6 +465,68 @@ function OrganizeDialog({
   );
 }
 
+/** R2-F-007/R3-F-004: renaming used to require opening the editor. Mirrors
+ *  `OrganizeDialog`'s shape so the listing has one dialog vocabulary. */
+function RenameFlowDialog({ flow, onClose }: { flow: StudioFlow; onClose: () => void }) {
+  const queryClient = useQueryClient();
+  const [name, setName] = useState(flow.name);
+  const trimmedName = name.trim();
+
+  const save = useMutation({
+    mutationFn: () => updateFlow(flow.id, { name: trimmedName }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['flows'] });
+      onClose();
+    },
+  });
+
+  return (
+    <Modal
+      isOpen
+      onClose={onClose}
+      title="Rename workflow"
+      footer={
+        <>
+          {save.isError && (
+            <p className="mr-auto self-center text-[12.5px] text-critical-ink">
+              {save.error instanceof Error ? save.error.message : 'Could not rename.'}
+            </p>
+          )}
+          <Button variant="ghost" size="sm" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            disabled={save.isPending || !trimmedName}
+            onClick={() => save.mutate()}
+          >
+            {save.isPending ? 'Saving…' : 'Save'}
+          </Button>
+        </>
+      }
+    >
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (trimmedName) save.mutate();
+        }}
+      >
+        <label htmlFor="rename-flow-name" className="text-[13px] font-semibold text-ink">
+          Name
+        </label>
+        <Input
+          id="rename-flow-name"
+          className="mt-1.5"
+          autoFocus
+          value={name}
+          onFocus={(event) => event.target.select()}
+          onChange={(event) => setName(event.target.value)}
+        />
+      </form>
+    </Modal>
+  );
+}
+
 /** The one action-menu surface for both the card and table views (D3): Open,
  *  Pin/Unpin, Duplicate, Export, Organize, then a confirm-gated destructive
  *  Remove — new surface, since the listing exposed no delete before this.
@@ -470,6 +541,7 @@ function FlowActionsMenu({
   onExport,
   exporting,
   onOrganize,
+  onRename,
   onRemove,
   removing,
   triggerClassName,
@@ -483,6 +555,7 @@ function FlowActionsMenu({
   onExport: () => void;
   exporting: boolean;
   onOrganize: () => void;
+  onRename: () => void;
   onRemove: () => void;
   removing: boolean;
   triggerClassName?: string;
@@ -504,6 +577,7 @@ function FlowActionsMenu({
       <MenuContent align="end">
         <MenuItem onSelect={onOpen}>Open</MenuItem>
         <MenuItem onSelect={onTogglePin}>{pinned ? 'Unpin' : 'Pin'}</MenuItem>
+        <MenuItem onSelect={onRename}>Rename</MenuItem>
         <MenuItem disabled={duplicating} onSelect={onDuplicate}>
           {duplicating ? 'Duplicating…' : 'Duplicate'}
         </MenuItem>
@@ -570,6 +644,7 @@ function FlowCard({
   onExport,
   exporting,
   onOrganize,
+  onRename,
   onRemove,
   removing,
 }: {
@@ -582,6 +657,7 @@ function FlowCard({
   onExport: () => void;
   exporting: boolean;
   onOrganize: () => void;
+  onRename: () => void;
   onRemove: () => void;
   removing: boolean;
 }) {
@@ -638,6 +714,7 @@ function FlowCard({
           onExport={onExport}
           exporting={exporting}
           onOrganize={onOrganize}
+          onRename={onRename}
           onRemove={onRemove}
           removing={removing}
         />
@@ -655,6 +732,7 @@ function FlowsTable({
   onExport,
   exportingId,
   onOrganize,
+  onRename,
   onRemove,
   removingId,
 }: {
@@ -666,6 +744,7 @@ function FlowsTable({
   onExport: (flow: StudioFlow) => void;
   exportingId: string | undefined;
   onOrganize: (flow: StudioFlow) => void;
+  onRename: (flow: StudioFlow) => void;
   onRemove: (id: string) => void;
   removingId: string | undefined;
 }) {
@@ -723,6 +802,7 @@ function FlowsTable({
                     onExport={() => onExport(flow)}
                     exporting={exportingId === flow.id}
                     onOrganize={() => onOrganize(flow)}
+                    onRename={() => onRename(flow)}
                     onRemove={() => onRemove(flow.id)}
                     removing={removingId === flow.id}
                     triggerClassName="rounded-[8px] p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
@@ -743,6 +823,7 @@ export function FlowsPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [kind, setKind] = useState<WorkflowKind>('pipeline');
   const [organizing, setOrganizing] = useState<StudioFlow | null>(null);
+  const [renaming, setRenaming] = useState<StudioFlow | null>(null);
 
   // Filtering moved client-side (listing conformance): one unfiltered
   // workspace fetch, filtered/sorted/searched in the browser. `list_flows`
@@ -772,12 +853,12 @@ export function FlowsPage() {
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['flows'] });
 
   const create = useMutation({
-    mutationFn: (workflowKind: WorkflowKind) => {
+    mutationFn: ({ kind: workflowKind, name }: { kind: WorkflowKind; name: string }) => {
       const manifests = new Map(
         (manifestsQuery.data?.items ?? []).map((manifest) => [manifest.name, manifest]),
       );
       const definition = starterDefinitionFor(workflowKind, manifests);
-      return createFlow('Untitled workflow', definition, workflowKind);
+      return createFlow(name, definition, workflowKind);
     },
     onSuccess: (flow) => {
       setDialogOpen(false);
@@ -1051,6 +1132,7 @@ export function FlowsPage() {
                   onExport={() => exportFlow.mutate(flow)}
                   exporting={exportFlow.isPending && exportFlow.variables?.id === flow.id}
                   onOrganize={() => setOrganizing(flow)}
+                  onRename={() => setRenaming(flow)}
                   onRemove={() => remove.mutate(flow.id)}
                   removing={remove.isPending && remove.variables === flow.id}
                 />
@@ -1066,6 +1148,7 @@ export function FlowsPage() {
               onExport={(flow) => exportFlow.mutate(flow)}
               exportingId={exportFlow.isPending ? exportFlow.variables?.id : undefined}
               onOrganize={setOrganizing}
+              onRename={setRenaming}
               onRemove={(id) => remove.mutate(id)}
               removingId={remove.isPending ? remove.variables : undefined}
             />
@@ -1082,11 +1165,13 @@ export function FlowsPage() {
         />
       )}
 
+      {renaming && <RenameFlowDialog flow={renaming} onClose={() => setRenaming(null)} />}
+
       {dialogOpen && (
         <NewWorkflowDialog
           kind={kind}
           onKindChange={setKind}
-          onCreate={() => create.mutate(kind)}
+          onCreate={(name) => create.mutate({ kind, name })}
           onClose={() => setDialogOpen(false)}
           creating={create.isPending}
         />

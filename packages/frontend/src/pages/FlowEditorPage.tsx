@@ -51,6 +51,65 @@ import {
 } from '../lib/flows';
 import { starterDefinitionFor } from './FlowsPage';
 
+/** R2-F-007/R3-F-004: the editor title was read-only, so the only way to
+ *  rename a flow was the settings-error-handler dialog or an out-of-band API
+ *  call. Click to edit; Enter/blur commits a real change, Escape reverts. */
+function EditableFlowName({
+  name,
+  onRename,
+}: {
+  name: string;
+  onRename: (name: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(name);
+
+  useEffect(() => {
+    if (!editing) setDraft(name);
+  }, [name, editing]);
+
+  if (!editing) {
+    return (
+      <button
+        type="button"
+        aria-label="Rename workflow"
+        title="Rename"
+        className="max-w-[280px] truncate rounded px-1 text-[14px] font-[650] text-ink hover:bg-surface-2"
+        onClick={() => setEditing(true)}
+      >
+        {name}
+      </button>
+    );
+  }
+
+  const commit = () => {
+    setEditing(false);
+    const trimmed = draft.trim();
+    if (trimmed && trimmed !== name) onRename(trimmed);
+  };
+
+  return (
+    <input
+      autoFocus
+      aria-label="Workflow name"
+      value={draft}
+      onFocus={(event) => event.target.select()}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          commit();
+        } else if (event.key === 'Escape') {
+          setDraft(name);
+          setEditing(false);
+        }
+      }}
+      className="max-w-[280px] rounded border border-hairline-2 bg-surface px-1.5 py-0.5 text-[14px] font-[650] text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+    />
+  );
+}
+
 export function FlowEditorPage() {
   const { id = '' } = useParams();
   const queryClient = useQueryClient();
@@ -207,6 +266,11 @@ export function FlowEditorPage() {
     onSuccess: onFlowChanged,
   });
 
+  const renameFlow = useMutation({
+    mutationFn: (name: string) => updateFlow(id, { name }),
+    onSuccess: onFlowChanged,
+  });
+
   const run = useMutation({
     mutationFn: async (startNodeId?: string) => {
       // Test the draft as it stands: persist the canvas state first (§6.2). A
@@ -353,7 +417,7 @@ export function FlowEditorPage() {
         <Link to="/flows" className="text-[13px] font-medium text-ink-3 hover:text-ink">
           ← Workflows
         </Link>
-        <span className="text-[14px] font-[650] text-ink">{flow!.name}</span>
+        <EditableFlowName name={flow!.name} onRename={(name) => renameFlow.mutate(name)} />
         <span
           className={
             flow!.flow_type === 'crew'

@@ -399,6 +399,31 @@ async def test_a_skill_deleted_upstream_is_reported_not_guessed(
     assert resp.json()["error"]["code"] == "gone_upstream"
 
 
+async def test_renaming_an_imported_skill_locally_keeps_its_link_upstream(
+    api: httpx.AsyncClient, repo: Path
+) -> None:
+    """`skills.name` is editable and the refetch used to match on it, so a local
+    rename answered 409 `gone_upstream` forever while the file sat untouched.
+    The name recorded at import is what the match keys on."""
+    skill = await _import(api, repo)
+    renamed = await api.patch(
+        f"/api/skills/{skill['id']}",
+        json={"content_md": SKILL_V1.replace("name: humanish", "name: our-house-voice")},
+        headers=CSRF,
+    )
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["name"] == "our-house-voice"
+
+    _commit(repo, SKILL_V2)
+    preview = await api.post(f"/api/skills/{skill['id']}/preview-update", json={}, headers=CSRF)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["unchanged"] is False
+
+    imported = await api.post(f"/api/skills/{skill['id']}/import-update", json={}, headers=CSRF)
+    assert imported.status_code == 200, imported.text
+    assert imported.json()["updated"] is True
+
+
 # -- import-update ---------------------------------------------------------------
 
 

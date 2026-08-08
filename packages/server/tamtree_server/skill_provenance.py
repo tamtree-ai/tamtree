@@ -122,6 +122,7 @@ async def upsert_source_ref(
     repo_url: str | None = None,
     repo_ref: str | None = None,
     repo_path: str | None = None,
+    source_name: str | None = None,
     imported_commit_sha: str | None = None,
     imported_frontmatter_version: str | None = None,
     upstream_state: str = "unknown",
@@ -130,15 +131,19 @@ async def upsert_source_ref(
     """Record (or refresh) one skill's origin. One row per skill — a re-import
     updates the row in place rather than accumulating history, because
     provenance answers "where is this from *now*", and the version history
-    already answers "what changed"."""
+    already answers "what changed".
+
+    `source_name` is the frontmatter name upstream calls this skill, kept apart
+    from `skills.name` because the latter is editable: renaming a git-imported
+    skill locally must not sever its link to the repository."""
     await conn.execute(
         text(
             "INSERT INTO skill_source_refs"
             " (id, workspace_id, skill_id, kind, repo_url, repo_ref, repo_path,"
-            "  imported_commit_sha, imported_frontmatter_version, upstream_state,"
-            "  last_checked_at)"
+            "  source_name, imported_commit_sha, imported_frontmatter_version,"
+            "  upstream_state, last_checked_at)"
             " VALUES (:id, :ws, :skill_id, CAST(:kind AS skill_source_kind), :repo_url,"
-            "  :repo_ref, :repo_path, :commit, :fm_version,"
+            "  :repo_ref, :repo_path, :source_name, :commit, :fm_version,"
             "  CAST(:upstream_state AS skill_upstream_state),"
             "  CASE WHEN :touch THEN now() ELSE NULL END)"
             " ON CONFLICT (skill_id) DO UPDATE SET"
@@ -146,6 +151,7 @@ async def upsert_source_ref(
             "  repo_url = EXCLUDED.repo_url,"
             "  repo_ref = EXCLUDED.repo_ref,"
             "  repo_path = EXCLUDED.repo_path,"
+            "  source_name = EXCLUDED.source_name,"
             "  imported_commit_sha = EXCLUDED.imported_commit_sha,"
             "  imported_frontmatter_version = EXCLUDED.imported_frontmatter_version,"
             "  upstream_state = EXCLUDED.upstream_state,"
@@ -160,6 +166,7 @@ async def upsert_source_ref(
             "repo_url": repo_url,
             "repo_ref": repo_ref,
             "repo_path": repo_path,
+            "source_name": source_name,
             "commit": imported_commit_sha,
             "fm_version": imported_frontmatter_version,
             "upstream_state": upstream_state,

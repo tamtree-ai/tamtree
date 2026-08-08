@@ -75,6 +75,16 @@ function commitUpstream(dir: string, skillName: string, content: string): void {
   git(dir, 'commit', '-qm', 'a second version');
 }
 
+/** The listing card for one skill. `EntityCard` is a plain `<div>` whose title
+ *  is a *stretched* `<Link>` — so the card's own text (the provenance line) is
+ *  a sibling of that link, not inside it. Walk up to the card root, the
+ *  `galleryCard` idiom from `escalation-crew.spec.ts`. */
+const skillCard = (page: Page, name: string) =>
+  page
+    .getByRole('link', { name, exact: true })
+    .locator('xpath=ancestor::div[contains(@class,"shadow-card")]')
+    .first();
+
 async function signIn(page: Page) {
   await page.goto('/login');
   await page.fill('#email', DEV.email);
@@ -99,10 +109,12 @@ async function pasteImport(page: Page, name: string, content: string) {
   await dialog.getByLabel('SKILL.md').fill(content);
   await dialog.getByRole('button', { name: 'Import skill' }).click();
   await expect(dialog.getByText(/Imported 1 skill/)).toBeVisible();
-  await dialog.getByRole('button', { name: 'Close' }).click();
+  // Two controls are called "Close": the header's ✕ (an `aria-label`) and the
+  // footer button. `.last()` is the footer one — the button a user reaches for.
+  await dialog.getByRole('button', { name: 'Close' }).last().click();
   await expect(dialog).toBeHidden();
 
-  await page.getByRole('link', { name: new RegExp(name) }).first().click();
+  await page.getByRole('link', { name, exact: true }).first().click();
   await page.waitForURL('**/skills/*');
 }
 
@@ -137,10 +149,10 @@ test('Git import: provenance, an upstream commit, and the reviewed update', asyn
 
   // -- it arrived, and it says where from (DoD-2) ---------------------
   await page.goto('/skills');
-  const card = page.getByRole('link', { name: new RegExp(skillName) }).first();
+  const card = skillCard(page, skillName);
   await expect(card).toBeVisible();
   await expect(card.getByText(/^from Git:/)).toBeVisible();
-  await card.click();
+  await card.getByRole('link', { name: skillName, exact: true }).click();
   await page.waitForURL('**/skills/*');
 
   await expect(page.getByText('Where it came from')).toBeVisible();
@@ -172,9 +184,14 @@ test('Git import: provenance, an upstream commit, and the reviewed update', asyn
   await expect(review).toBeHidden();
 
   // The new version is the live one, and it went through the scan funnel like
-  // anything else that arrives from outside (IS3/IS7).
-  await expect(page.getByText('v2', { exact: true }).first()).toBeVisible();
-  await expect(page.getByText(/Checked|Checking…/).first()).toBeVisible();
+  // anything else that arrives from outside (IS3/IS7). Asserted on the version
+  // history rather than the hero, whose meta bar joins status/version/
+  // provenance into one text run with no element of its own per item.
+  await expect(page.getByRole('button', { name: /^v2 .*Active/ })).toBeVisible();
+  const after = await page.request.get('/api/skills').then((response) => response.json());
+  const updated = after.items.find((item: { name: string }) => item.name === skillName);
+  expect(updated.version).toBe(2);
+  expect(updated.source.kind).toBe('git');
 
   await deleteSkillByName(page, skillName);
 });
@@ -257,8 +274,14 @@ test('A weak description is an advisory, not a block — it still attaches (DoD-
   );
 
   await expect(page.getByText('Use with care')).toBeVisible();
-  await expect(page.getByText('Agents have little to go on')).toBeVisible();
-  await expect(page.getByText('Worth a look')).toBeVisible();
+  // Scoped to the weak-description row: the stamped skill name is long and
+  // random-looking enough to earn a `near_threshold_entropy` advisory of its
+  // own, so "Worth a look" legitimately appears more than once.
+  const weakDescription = page
+    .getByRole('listitem')
+    .filter({ hasText: 'Agents have little to go on' });
+  await expect(weakDescription).toBeVisible();
+  await expect(weakDescription.getByText('Worth a look')).toBeVisible();
   // Advisory findings never move `scan_status` (D-SK3) — the badge still says so.
   await expect(page.getByText('Checked', { exact: true }).first()).toBeVisible();
 

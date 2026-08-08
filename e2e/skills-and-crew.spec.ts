@@ -42,14 +42,17 @@ test('Skills: add a SKILL.md, it scans clean, then remove it', async ({ page }) 
   const skillName = `verify-skill-${Date.now()}`;
   await page.getByRole('button', { name: /^(New skill|Create your first skill)$/ }).first().click();
 
-  const dialog = page.getByRole('dialog', { name: 'Start a new skill' });
-  await expect(dialog).toBeVisible();
-  await dialog.getByRole('button', { name: /Blank page/ }).click();
-  await dialog.getByLabel('Name').fill(skillName);
-  await dialog
+  await expect(page.getByRole('dialog', { name: 'Start a new skill' })).toBeVisible();
+  await page.getByRole('button', { name: /Blank page/ }).click();
+
+  // The modal retitles itself per step, so its accessible name changes with it
+  // — re-scope rather than holding the locator from the previous step.
+  const blank = page.getByRole('dialog', { name: 'New skill' });
+  await blank.getByLabel('Name').fill(skillName);
+  await blank
     .getByLabel('When should agents use this?')
     .fill('When the P4.11 browser verify asks for a word back.');
-  await dialog.getByRole('button', { name: 'Create skill' }).click();
+  await blank.getByRole('button', { name: 'Create skill' }).click();
 
   // Creating lands on the detail page to write the body.
   await page.waitForURL('**/skills/*');
@@ -76,9 +79,13 @@ test('Crew chat: a test message on the seeded Support Assistant gets a reply', a
 }) => {
   await login(page);
   await page.goto('/flows');
-  const crewRow = page.locator('tr', { hasText: 'Support Assistant (crew)' });
-  await expect(crewRow).toBeVisible();
-  await crewRow.click();
+  // Not a table row any more: `/flows` was rebuilt onto the shared listing
+  // shape (EntityCard + ViewToggle, cards by default) on main, which left this
+  // `tr` locator matching nothing. Unrelated to skills — fixed here because
+  // this spec is the one that noticed.
+  const crewCard = page.getByRole('link', { name: 'Support Assistant (crew)', exact: true }).first();
+  await expect(crewCard).toBeVisible();
+  await crewCard.click();
   await page.waitForURL('**/flows/*/edit');
 
   const rootNode = page.locator('.react-flow__node', { hasText: 'Agent' });

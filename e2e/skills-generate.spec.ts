@@ -39,7 +39,11 @@ const USER = {
 };
 const CSRF = { 'X-Tamtree-Client': 'studio' };
 
-const SKILL_NAME = `refund-window-${STAMP}`;
+/** Unstamped on purpose. The workspace is registered fresh for every run, so
+ *  the name needs no uniqueness — and a timestamp in it would be scanned as
+ *  content and correctly earn a `near_threshold_entropy` advisory, which would
+ *  turn the "Looks safe" assertion below into a test of the stamp. */
+const SKILL_NAME = 'refund-window';
 const AGENT_NAME = `Skills E2E Agent ${STAMP}`;
 
 /**
@@ -98,13 +102,26 @@ async function seedScriptedGenerator(page: Page) {
 const rawToggle = (scope: Page) => scope.getByRole('button', { name: 'Raw markdown' });
 const instructions = (scope: Page) => scope.getByRole('textbox', { name: 'Instructions' });
 
+/** The listing card for one skill. `EntityCard` is a plain `<div>` whose title
+ *  is a *stretched* `<Link>` — so the card's own text (provenance, attachment
+ *  count) is a sibling of that link, not inside it. Walk up to the card root,
+ *  the `galleryCard` idiom from `escalation-crew.spec.ts`. */
+const skillCard = (page: Page, name: string) =>
+  page
+    .getByRole('link', { name, exact: true })
+    .locator('xpath=ancestor::div[contains(@class,"shadow-card")]')
+    .first();
+
 test('Generate a skill from a prompt, edit the draft, save it, and attach it', async ({ page }) => {
   await registerFreshUser(page);
   await seedScriptedGenerator(page);
 
   // -- describe it ----------------------------------------------------
+  // A fresh registrant's workspace is *not* empty — onboarding seeds a few
+  // skills and agents — so this asserts on its own skill by name throughout
+  // rather than on list totals or an empty state.
   await page.goto('/skills');
-  await expect(page.getByText('No skills yet.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Skills' })).toBeVisible();
   await page.getByRole('button', { name: 'New skill' }).click();
 
   const dialog = page.getByRole('dialog', { name: 'Start a new skill' });
@@ -123,9 +140,9 @@ test('Generate a skill from a prompt, edit the draft, save it, and attach it', a
   await expect(draft.getByText('AI-generated draft — review it, then save')).toBeVisible();
   await expect(draft.getByLabel('Name')).toHaveValue(SKILL_NAME);
   await expect(draft.getByLabel('When should agents use this?')).toHaveValue(/14-day rule/);
-  // Nothing is stored until Save: the list behind the dialog is still empty.
+  // Nothing is stored until Save — the draft is text in the browser (IS5).
   const listed = await page.request.get('/api/skills').then((response) => response.json());
-  expect(listed.items).toHaveLength(0);
+  expect(listed.items.map((item: { name: string }) => item.name)).not.toContain(SKILL_NAME);
 
   // -- tweak it in the formatted editor -------------------------------
   // T11's claim in one assertion: a generated body survives the WYSIWYG
@@ -168,8 +185,9 @@ test('Generate a skill from a prompt, edit the draft, save it, and attach it', a
 
   // What was saved is what the user last saw, typed line included.
   const saved = await page.request.get('/api/skills').then((response) => response.json());
-  expect(saved.items).toHaveLength(1);
-  expect(saved.items[0].name).toBe(SKILL_NAME);
+  const created = saved.items.find((item: { name: string }) => item.name === SKILL_NAME);
+  expect(created, 'the generated skill should exist after Save').toBeTruthy();
+  expect(created.source.kind).toBe('generated');
 
   // -- attach it to an agent ------------------------------------------
   await page.goto('/agents');
@@ -199,7 +217,10 @@ test('Generate a skill from a prompt, edit the draft, save it, and attach it', a
   await page.reload();
   await expect(skillsSection.getByRole('button', { name: `Remove ${SKILL_NAME}` })).toBeVisible();
 
-  // And the skill knows it is in use.
+  // And the skill's own card knows it is in use, and how it got here.
   await page.goto('/skills');
-  await expect(page.getByText('attached to 1 agent')).toBeVisible();
+  const card = skillCard(page, SKILL_NAME);
+  await expect(card).toBeVisible();
+  await expect(card.getByText('attached to 1 agent')).toBeVisible();
+  await expect(card.getByText('AI-generated')).toBeVisible();
 });

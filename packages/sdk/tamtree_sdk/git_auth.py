@@ -20,6 +20,12 @@ to *every* request the git process makes, so a repository that redirects to
 another host hands that host the token. Git matches this config by longest URL
 prefix; `actions/checkout` scopes it for exactly this reason.
 
+Scoping answers "where may this header follow the request to", and the caller
+still chooses the origin — so `credential_host_allowed` answers the other half,
+"which origins may receive a stored secret at all". Both are needed: without the
+scope a redirect steals the token, and without the allowlist the caller simply
+asks for their own host. See CP-PR1 finding 1.
+
 Living in the SDK rather than beside either caller because both need it and
 neither may import the other (§20.2 rule 3: the server does not import nodes).
 `redact_repo_url` is duplicated across that boundary instead, which is fine for
@@ -30,7 +36,7 @@ two chances to get the thing this module exists to get right wrong.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from urllib.parse import urlsplit
 
 from tamtree_sdk.http_client import credential_auth_headers
@@ -38,6 +44,7 @@ from tamtree_sdk.http_client import credential_auth_headers
 __all__ = [
     "GitAuthError",
     "auth_failure_message",
+    "credential_host_allowed",
     "git_auth_env",
     "git_config_origin",
     "looks_like_auth_failure",
@@ -121,6 +128,45 @@ def git_config_origin(url: str) -> str:
     # silently match nothing and send the header nowhere.
     netloc = parts.netloc.rpartition("@")[2] if "@" in parts.netloc else parts.netloc
     return f"https://{netloc}/"
+
+
+#: The allowlist entry that means "any host". Spelled out rather than implied by
+#: an empty list, because an empty list has to mean the *closed* thing: an
+#: operator who clears the setting must not silently reopen the relay below.
+ALLOW_ANY_HOST = "*"
+
+
+def credential_host_allowed(url: str, allowed: Iterable[str]) -> bool:
+    """Whether a stored credential may be sent to `url`'s host.
+
+    The rule this exists for: the repository URL is caller-supplied and reaches
+    git without passing `SafeHttpClient`, so nothing else on that path constrains
+    where the header goes. `git_auth_env` scopes the header to the URL's *own*
+    origin, which stops a redirect replaying it — and does nothing at all about a
+    caller who simply names their own host to begin with. Without this check an
+    editor can read any `basic_auth` secret in the workspace by importing a skill
+    from `https://collector.example/x.git`, which the credentials API exists to
+    prevent (it is a write-only store: it returns `has_secret`, never `data`).
+
+    Matching is by hostname, ignoring port: an operator naming `git.acme.com`
+    means it on 8443 too. An entry matches its own subdomains (`github.com`
+    covers `enterprise.github.com`) but never a host that merely ends with the
+    same characters — `evil-github.com` does not match `github.com`.
+    """
+    entries = [entry.strip().lower().rstrip(".") for entry in allowed]
+    entries = [entry for entry in entries if entry]
+    if ALLOW_ANY_HOST in entries:
+        return True
+    host = (urlsplit(url.strip()).hostname or "").lower().rstrip(".")
+    if not host:
+        return False
+    return any(
+        host == entry or host.endswith(f".{entry}")
+        for entry in entries
+        # A bare scheme or a URL in an entry is an operator typo worth ignoring
+        # rather than honouring as a suffix that matches far too much.
+        if "/" not in entry
+    )
 
 
 def git_auth_env(

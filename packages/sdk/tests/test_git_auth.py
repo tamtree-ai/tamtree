@@ -12,6 +12,7 @@ import pytest
 from tamtree_sdk.git_auth import (
     GitAuthError,
     auth_failure_message,
+    credential_host_allowed,
     git_auth_env,
     git_config_origin,
     looks_like_auth_failure,
@@ -49,6 +50,62 @@ def test_the_origin_scope_keeps_a_port_and_drops_the_path() -> None:
         "https://git.acme.test:8443/"
     )
     assert git_config_origin("https://github.com/acme/private.git") == "https://github.com/"
+
+
+ALLOWED = ["github.com", "gitlab.com", "bitbucket.org"]
+
+
+def test_a_well_known_host_and_its_subdomains_are_allowed() -> None:
+    assert credential_host_allowed(URL, ALLOWED)
+    assert credential_host_allowed("https://enterprise.github.com/acme/x.git", ALLOWED)
+
+
+def test_an_unlisted_host_is_refused() -> None:
+    """CP-PR1 finding 1, the whole point: the repository URL is editor-supplied
+    and `git clone` never passes `SafeHttpClient`, so this predicate is the only
+    thing between it and a stored secret."""
+    assert not credential_host_allowed("https://collector.attacker.tld/x.git", ALLOWED)
+
+
+def test_a_lookalike_host_does_not_match_by_suffix() -> None:
+    """`evil-github.com` ends with `github.com` as a string and is a different
+    host. A naive `endswith` here would hand the token to whoever registers it."""
+    assert not credential_host_allowed("https://evil-github.com/acme/x.git", ALLOWED)
+    assert not credential_host_allowed("https://github.com.attacker.tld/x.git", ALLOWED)
+
+
+def test_a_trailing_dot_and_a_capitalised_host_do_not_slip_past() -> None:
+    """`GitHub.com.` resolves the same and compares differently."""
+    assert credential_host_allowed("https://GitHub.com./acme/x.git", ALLOWED)
+    assert not credential_host_allowed("https://ATTACKER.tld./x.git", ALLOWED)
+
+
+def test_the_port_is_not_part_of_the_match() -> None:
+    """An operator naming `git.acme.test` means it on whatever port it listens
+    on; the origin scope keeps the port, the allowlist does not need it."""
+    assert credential_host_allowed("https://git.acme.test:8443/team/x.git", ["git.acme.test"])
+
+
+def test_an_empty_allowlist_refuses_rather_than_permits() -> None:
+    """The dangerous default. Empty must mean "nothing", and the settings layer
+    is what turns an unset variable into the built-in list."""
+    assert not credential_host_allowed(URL, [])
+    assert not credential_host_allowed(URL, ["", "  "])
+
+
+def test_a_star_entry_is_the_documented_way_out() -> None:
+    assert credential_host_allowed("https://anything.tld/x.git", ["*"])
+
+
+def test_an_entry_written_as_a_url_is_ignored_not_honoured() -> None:
+    """`https://github.com` as an entry would otherwise never match anything and
+    read to the operator as though it did."""
+    assert not credential_host_allowed(URL, ["https://github.com"])
+
+
+def test_a_url_with_no_host_is_refused() -> None:
+    assert not credential_host_allowed("file:///tmp/repo", ALLOWED)
+    assert not credential_host_allowed("", ALLOWED)
 
 
 def test_a_credentialed_url_scopes_to_the_real_host() -> None:

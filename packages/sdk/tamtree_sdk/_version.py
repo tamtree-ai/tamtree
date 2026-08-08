@@ -268,8 +268,9 @@ from typing import Final
 # failure to read one as non-fatal. `^1.x` pins load unchanged.
 # 1.25.0 (skills-private-repos T3): additive — a new `tamtree_sdk.git_auth`
 # module. `git_auth_env` builds the `GIT_CONFIG_*` triple that authenticates an
-# https git remote from a basic-auth credential, with the origin-scoping and
-# auth-failure helpers around it. The `SkillSource` Protocol is untouched: a
+# https git remote from a basic-auth credential, with the origin-scoping,
+# host-allowlist (`credential_host_allowed`, CP-PR1 finding 1) and auth-failure
+# helpers around it. The `SkillSource` Protocol is untouched: a
 # source still takes a plain dict and the server still resolves and injects, so
 # nothing a plugin implements moves. The bump is for the reason 1.7.0's was —
 # new importable surface. It lives in the SDK rather than beside either caller

@@ -13,9 +13,11 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_ai.skillmd import SkillMarkdownError, parse_skill_markdown
 from tamtree_ai.skillscan import ScanResult, scan_skill_markdown
+from tamtree_sdk.git_auth import credential_host_allowed
 from tamtree_sdk.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.settings import Settings
 from tamtree_server.skill_provenance import (
     CLIENT_SOURCE_KINDS,
     SourceKind,
@@ -379,7 +381,7 @@ class SkillImportBody(BaseModel):
 
 
 async def _resolve_skill_credential(
-    deps: V1Deps, workspace_id: str, credential_id: str | None
+    deps: V1Deps, workspace_id: str, credential_id: str | None, *, repo_url: str
 ) -> dict[str, str] | None:
     """The stored secret behind a binding, or None for a public repository.
 
@@ -390,12 +392,30 @@ async def _resolve_skill_credential(
 
     The return value is the secret itself. It goes into the config handed to the
     source and nowhere else — never a log line, never a column, never a
-    response."""
+    response.
+
+    **Every path that turns a `credential_id` into plaintext must come through
+    here**, including T4's refetch — this is where the host check lives, and a
+    second resolver would be a second way around it."""
     if not credential_id:
         return None
     host = deps.registry.host
     if host is None:
         raise ApiError(500, "internal", "this instance cannot resolve credentials")
+    # Checked before the secret is fetched, not before it is sent: a refusal
+    # should not have decrypted anything. `git clone` never passes
+    # `SafeHttpClient`, so this is the only thing standing between an
+    # editor-supplied URL and a workspace secret (CP-PR1 finding 1).
+    allowed = Settings().skill_credential_hosts_effective()
+    if not credential_host_allowed(repo_url, allowed):
+        raise ApiError(
+            422,
+            "validation_error",
+            f"{redact_repo_url(repo_url) or 'this repository'} is not on the list of hosts "
+            "allowed to receive a stored credential "
+            f"({', '.join(allowed)}) — import it without a credential, or ask an "
+            "operator to add the host to TAMTREE_SKILL_CREDENTIAL_HOSTS",
+        )
     try:
         # Shape-checked here rather than left to the provider: the envelope
         # provider's `WHERE id = :id` is a uuid comparison and a malformed id
@@ -443,8 +463,16 @@ async def import_skills_from_source(
     # Resolved before the fetch so an unknown or cross-workspace binding is a
     # 422 about the credential rather than a clone that fails for a reason the
     # user cannot act on.
-    credential = await _resolve_skill_credential(deps, ctx.workspace_id, body.credential_id)
+    credential = await _resolve_skill_credential(
+        deps, ctx.workspace_id, body.credential_id, repo_url=str(body.config.get("url") or "")
+    )
     config = dict(body.config)
+    # Unconditionally, before the injection below: `credential` is documented as
+    # server-injected and a source — including a third-party one — is entitled to
+    # read it as resolved-by-us. Setting it only when we have one would let a
+    # caller who sends no `credential_id` supply the key themselves and be
+    # believed (CP-PR1 finding 2).
+    config.pop("credential", None)
     if credential is not None:
         # Plumbing rather than a param (the shape `knowledge_api` uses): the
         # `SkillSource` protocol hands the source a plain dict and no host

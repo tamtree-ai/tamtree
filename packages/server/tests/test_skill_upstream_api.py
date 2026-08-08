@@ -156,6 +156,24 @@ async def test_ls_remote_reads_the_head_of_a_branch(repo: Path) -> None:
     assert await ls_remote(repo.as_uri(), "", allow_local_urls=True) == head
 
 
+async def test_ls_remote_reads_the_commit_behind_an_annotated_tag(repo: Path) -> None:
+    """An annotated tag names a tag object, not the commit an import lands on.
+
+    The importer stores `rev-parse HEAD`, so returning the tag object here would
+    make a skill imported at such a tag compare unequal to itself forever —
+    "update available" that no import can ever clear."""
+    head = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "tag", "-a", "v1", "-m", "release one")
+    assert _git(repo, "rev-parse", "v1") != head  # the tag object, not the commit
+    assert await ls_remote(repo.as_uri(), "v1", allow_local_urls=True) == head
+
+
+async def test_ls_remote_reads_a_lightweight_tag_which_has_no_peeled_line(repo: Path) -> None:
+    head = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "tag", "plain")
+    assert await ls_remote(repo.as_uri(), "plain", allow_local_urls=True) == head
+
+
 async def test_ls_remote_refuses_a_non_https_url_by_default(repo: Path) -> None:
     """IS7: the stored URL is data, and this is where it becomes a network call."""
     with pytest.raises(UpstreamError, match="only https://"):
@@ -379,6 +397,31 @@ async def test_a_skill_deleted_upstream_is_reported_not_guessed(
     resp = await api.post(f"/api/skills/{skill['id']}/preview-update", json={}, headers=CSRF)
     assert resp.status_code == 409, resp.text
     assert resp.json()["error"]["code"] == "gone_upstream"
+
+
+async def test_renaming_an_imported_skill_locally_keeps_its_link_upstream(
+    api: httpx.AsyncClient, repo: Path
+) -> None:
+    """`skills.name` is editable and the refetch used to match on it, so a local
+    rename answered 409 `gone_upstream` forever while the file sat untouched.
+    The name recorded at import is what the match keys on."""
+    skill = await _import(api, repo)
+    renamed = await api.patch(
+        f"/api/skills/{skill['id']}",
+        json={"content_md": SKILL_V1.replace("name: humanish", "name: our-house-voice")},
+        headers=CSRF,
+    )
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["name"] == "our-house-voice"
+
+    _commit(repo, SKILL_V2)
+    preview = await api.post(f"/api/skills/{skill['id']}/preview-update", json={}, headers=CSRF)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["unchanged"] is False
+
+    imported = await api.post(f"/api/skills/{skill['id']}/import-update", json={}, headers=CSRF)
+    assert imported.status_code == 200, imported.text
+    assert imported.json()["updated"] is True
 
 
 # -- import-update ---------------------------------------------------------------

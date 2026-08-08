@@ -20,6 +20,35 @@ import { useEffect, useRef } from 'react';
 
 import { checkSkillUpstream, type Skill } from '../../lib/skills';
 
+/**
+ * How many checks are in flight at once. The 24 h throttle makes the steady
+ * state nearly free, but it is exactly the *first* load after a bulk import
+ * that it cannot cover — and one import can create 200 skills, each check
+ * spawning a server-side `git ls-remote` with a 30 s timeout. The whole sweep
+ * still completes; it just stops arriving as one burst.
+ */
+const SWEEP_CONCURRENCY = 4;
+
+/** `Promise.allSettled` over a bounded number of workers, results in order. */
+async function settleWithLimit<T>(
+  tasks: readonly (() => Promise<T>)[],
+  limit: number,
+): Promise<PromiseSettledResult<T>[]> {
+  const results = new Array<PromiseSettledResult<T>>(tasks.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    for (let index = next++; index < tasks.length; index = next++) {
+      try {
+        results[index] = { status: 'fulfilled', value: await tasks[index]() };
+      } catch (reason) {
+        results[index] = { status: 'rejected', reason };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, worker));
+  return results;
+}
+
 export function useUpstreamSweep(skills: Skill[] | undefined): void {
   const queryClient = useQueryClient();
   const swept = useRef(false);
@@ -31,7 +60,10 @@ export function useUpstreamSweep(skills: Skill[] | undefined): void {
     if (git.length === 0) return;
 
     let cancelled = false;
-    void Promise.allSettled(git.map((skill) => checkSkillUpstream(skill.id))).then((results) => {
+    void settleWithLimit(
+      git.map((skill) => () => checkSkillUpstream(skill.id)),
+      SWEEP_CONCURRENCY,
+    ).then((results) => {
       // Re-read the list only when a check actually went to the network — a
       // page where every answer came from the throttle changed nothing.
       const moved = results.some(

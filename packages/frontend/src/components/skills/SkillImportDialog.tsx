@@ -45,6 +45,13 @@ export interface FileOutcome {
   message: string;
 }
 
+/** Two files picked from different folders can share a basename, and `file`
+ *  is what the row shows — so the list is keyed on the picker's own ordering
+ *  instead, which is unique whatever the names are. */
+function outcomeKey(outcome: FileOutcome, index: number): string {
+  return `${index}:${outcome.file}`;
+}
+
 const TABS: { key: ImportTab; label: string }[] = [
   { key: 'git', label: 'From Git' },
   { key: 'upload', label: 'Upload files' },
@@ -79,6 +86,10 @@ export function SkillImportDialog({
   const [path, setPath] = useState('');
   const [pasted, setPasted] = useState('');
   const [files, setFiles] = useState<File[]>([]);
+  //: How many the picker dropped to reach `MAX_UPLOAD_FILES`. Silently keeping
+  //: the first 20 of 30 is the worst version of this: the import reports
+  //: success and ten files were never read.
+  const [dropped, setDropped] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [result, setResult] = useState<SkillImportResult | null>(null);
@@ -123,6 +134,7 @@ export function SkillImportDialog({
     onSuccess: (rows) => {
       setOutcomes(rows);
       setFiles([]);
+      setDropped(0);
       if (fileRef.current) fileRef.current.value = '';
       if (rows.some((row) => row.ok)) invalidate();
     },
@@ -143,6 +155,7 @@ export function SkillImportDialog({
     setPath('');
     setPasted('');
     setFiles([]);
+    setDropped(0);
     onClose();
   };
 
@@ -277,11 +290,22 @@ export function SkillImportDialog({
               type="file"
               accept=".md,text/markdown"
               multiple
-              onChange={(event) =>
-                setFiles(Array.from(event.target.files ?? []).slice(0, MAX_UPLOAD_FILES))
-              }
+              onChange={(event) => {
+                const picked = Array.from(event.target.files ?? []);
+                setFiles(picked.slice(0, MAX_UPLOAD_FILES));
+                setDropped(Math.max(0, picked.length - MAX_UPLOAD_FILES));
+              }}
               className="text-[13px] text-ink-2 file:mr-3 file:rounded-[8px] file:border file:border-hairline-2 file:bg-surface file:px-3 file:py-1.5 file:text-[13px] file:font-semibold file:text-ink-2"
             />
+            {dropped > 0 && (
+              <Notice
+                tone="warning"
+                title={`Only the first ${MAX_UPLOAD_FILES} of your ${dropped + MAX_UPLOAD_FILES} files will be imported`}
+              >
+                {MAX_UPLOAD_FILES} files at a time is the limit. Bring the other {dropped} over in a
+                second batch.
+              </Notice>
+            )}
             <p className="flex items-start gap-2 text-[12px] text-ink-3">
               <FileUp size={14} aria-hidden className="mt-0.5 shrink-0" />
               Each file must start with a <code className="font-mono">---</code> block naming the
@@ -323,9 +347,9 @@ export function SkillImportDialog({
 
       {outcomes.length > 0 && (
         <ul className="mt-4 flex flex-col gap-1.5">
-          {outcomes.map((outcome) => (
+          {outcomes.map((outcome, index) => (
             <li
-              key={outcome.file}
+              key={outcomeKey(outcome, index)}
               className="flex items-baseline gap-2 rounded-[8px] border border-hairline bg-surface-2 px-3 py-2 text-[12.5px]"
             >
               <span aria-hidden className={outcome.ok ? 'text-good-ink' : 'text-critical-ink'}>

@@ -504,6 +504,9 @@ async def import_skills_from_source(
                     repo_path=repo_directory(
                         config_path, relative_from_source_ref(document.source_ref)
                     ),
+                    # The name upstream knows this skill by. `skills.name` is
+                    # editable and cannot serve as the match key for a refetch.
+                    source_name=parsed.name,
                     imported_commit_sha=document.source_commit,
                     imported_frontmatter_version=frontmatter_version(content_md),
                     # Just fetched: this copy *is* the upstream one, and the
@@ -561,6 +564,10 @@ class _GitOrigin(Protocol):
     upstream_commit_sha: str | None
     upstream_state: str
     last_checked_at: datetime | None
+    #: The frontmatter name upstream calls this skill, recorded at import.
+    #: NULL for rows written before migration 0087, which fall back to `name`.
+    source_name: str | None
+    #: The skill's *live* local name — editable, so never a match key.
     name: str
 
 
@@ -575,7 +582,7 @@ async def _git_origin(conn: AsyncConnection, skill_id: str) -> _GitOrigin:
             text(
                 "SELECT r.repo_url, r.repo_ref, r.repo_path, r.imported_commit_sha,"
                 " r.upstream_commit_sha, r.upstream_state::text AS upstream_state,"
-                " r.last_checked_at, s.name"
+                " r.last_checked_at, r.source_name, s.name"
                 " FROM skill_source_refs r JOIN skills s ON s.id = r.skill_id"
                 " WHERE r.skill_id = :id AND r.kind = 'git'"
             ),
@@ -600,8 +607,14 @@ async def _fetch_upstream_document(deps: V1Deps, origin: _GitOrigin) -> tuple[st
     """The upstream copy of this one skill: `(content_md, commit_sha)`.
 
     Refetches through the registered source with the stored coordinates, then
-    matches on the frontmatter name — the same key the import upserts by, so
-    "the same skill" means the same thing on both sides."""
+    matches on the frontmatter name **recorded at import** — not on
+    `skills.name`, which `update_skill` rewrites from edited frontmatter. Keying
+    on the live name meant that renaming an imported skill locally answered 409
+    `gone_upstream` forever, with the file still sitting there untouched.
+
+    Rows predating migration 0087 have no `source_name` and fall back to the
+    live name, which is the behaviour they already had; the next import fills
+    the column in."""
     source = _git_source(deps)
     url = str(origin.repo_url or "")
     # IS7, re-checked at the point of use: the stored URL is data, and this is
@@ -617,12 +630,13 @@ async def _fetch_upstream_document(deps: V1Deps, origin: _GitOrigin) -> tuple[st
         documents = await source.fetch(config)
     except Exception as error:  # a plugin boundary: anything may come out
         raise ApiError(422, "skill_source_error", str(error)) from error
+    wanted = origin.source_name or origin.name
     for document in documents:
         try:
             parsed = parse_skill_markdown(document.content_md)
         except SkillMarkdownError:
             continue
-        if parsed.name == origin.name:
+        if parsed.name == wanted:
             return document.content_md, document.source_commit
     raise ApiError(409, "gone_upstream", "this skill no longer exists in the repository")
 
@@ -801,10 +815,14 @@ async def import_skill_update(skill_id: str, ctx: WorkspaceDep, deps: DepsDep) -
                 "UPDATE skill_source_refs"
                 " SET imported_commit_sha = COALESCE(:sha, imported_commit_sha),"
                 "     upstream_commit_sha = COALESCE(:sha, upstream_commit_sha),"
+                # This document is the one the refetch matched, so writing its
+                # name is idempotent for a row that had one — and backfills a
+                # row written before 0087, which had none.
+                "     source_name = :name,"
                 "     upstream_state = 'current', last_checked_at = now(), updated_at = now()"
                 " WHERE skill_id = :id"
             ),
-            {"sha": upstream_commit, "id": skill_id},
+            {"sha": upstream_commit, "name": parsed.name, "id": skill_id},
         )
         refreshed = await _fetch_skill(conn, skill_id)
     if refreshed is None:  # pragma: no cover

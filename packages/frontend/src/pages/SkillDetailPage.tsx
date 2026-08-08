@@ -68,6 +68,7 @@ import {
   skillStatus,
 } from '../lib/skill-card';
 import { checkSkillUpstream, deleteSkill, type Skill } from '../lib/skills';
+import { NAME_MAX_LENGTH } from '../lib/skillmd';
 
 const DETAIL_PAGE_WRAPPER = 'mx-auto flex max-w-[1280px] flex-col gap-6';
 const DETAIL_GRID_COLUMNS = 'minmax(0, 760px) minmax(320px, 1fr)';
@@ -274,6 +275,7 @@ export function SkillDetailPage() {
                   <Label htmlFor="skill-name">Name</Label>
                   <Input
                     id="skill-name"
+                    maxLength={NAME_MAX_LENGTH}
                     value={draft.name}
                     onChange={(event) => set('name', event.target.value)}
                   />

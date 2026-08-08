@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   composeSkillMarkdown,
+  NAME_MAX_LENGTH,
   parseSkillMarkdown,
   skillContentToSave,
   skillDraftDirty,
@@ -132,6 +133,15 @@ describe('parseSkillMarkdown', () => {
   it('rejects a missing or empty name', () => {
     expect(() => parseSkillMarkdown('---\ndescription: no name\n---\n')).toThrow(/non-empty 'name'/);
     expect(() => parseSkillMarkdown('---\nname:   \n---\n')).toThrow(/non-empty 'name'/);
+  });
+
+  it('rejects a name past the length the server enforces', () => {
+    // The mirror exists so this is caught in the dialog rather than arriving as
+    // a failed save from the far side of the round trip.
+    const tooLong = 'a'.repeat(NAME_MAX_LENGTH + 1);
+    expect(() => parseSkillMarkdown(`---\nname: ${tooLong}\n---\n`)).toThrow(/the limit is 200/);
+    const atLimit = 'a'.repeat(NAME_MAX_LENGTH);
+    expect(parseSkillMarkdown(`---\nname: ${atLimit}\n---\n`).name).toBe(atLimit);
   });
 });
 

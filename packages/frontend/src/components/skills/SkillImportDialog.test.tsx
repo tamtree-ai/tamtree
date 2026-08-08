@@ -149,6 +149,57 @@ describe('SkillImportDialog', () => {
     ).toBe('upload');
   });
 
+  it('says so when a selection is trimmed to the upload limit', () => {
+    // Keeping the first 20 of 30 in silence is the worst version of this: the
+    // import reports success and ten files were never read.
+    mount();
+    selectTab('Upload files');
+
+    fireEvent.change(screen.getByLabelText('Markdown files'), {
+      target: {
+        files: Array.from(
+          { length: 23 },
+          (_, index) => new File([`---\nname: s${index}\n---\n\nbody`], `s${index}.md`),
+        ),
+      },
+    });
+
+    expect(screen.getByText(/Only the first 20 of your 23 files/)).toBeInTheDocument();
+    expect(screen.getByText(/Bring the other 3 over in a second batch/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Import 20 files' })).toBeInTheDocument();
+  });
+
+  it('gives same-named files from different folders distinct rows', async () => {
+    // Picking `a/SKILL.md` and `b/SKILL.md` is the ordinary case for the
+    // skill-per-directory layout, and `file` is only the basename — so keying
+    // the rows on it collides. React tolerates a duplicate key on first paint
+    // and complains, which is the observable worth pinning.
+    const warn = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(json(skill('first'), 201))
+      .mockResolvedValueOnce(json(skill('second'), 201));
+    vi.stubGlobal('fetch', fetchMock);
+    mount();
+    selectTab('Upload files');
+
+    fireEvent.change(screen.getByLabelText('Markdown files'), {
+      target: {
+        files: [
+          new File(['---\nname: first\n---\n\nbody'], 'SKILL.md'),
+          new File(['---\nname: second\n---\n\nbody'], 'SKILL.md'),
+        ],
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Import 2 files' }));
+
+    expect(await screen.findByText('Imported as “first”')).toBeInTheDocument();
+    expect(screen.getByText('Imported as “second”')).toBeInTheDocument();
+    expect(screen.getAllByText('SKILL.md')).toHaveLength(2);
+    expect(warn.mock.calls.flat().join(' ')).not.toMatch(/same key|duplicate key/i);
+    warn.mockRestore();
+  });
+
   it('creates a pasted document with origin "paste" — never a forged git cue', async () => {
     const fetchMock = vi.fn().mockResolvedValue(json(skill('pasted-skill'), 201));
     vi.stubGlobal('fetch', fetchMock);

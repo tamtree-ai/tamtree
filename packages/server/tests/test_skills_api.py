@@ -141,6 +141,18 @@ async def test_create_missing_frontmatter_rejected(api: httpx.AsyncClient) -> No
     assert create.status_code == 422
 
 
+async def test_an_over_long_name_is_a_422_not_a_500(api: httpx.AsyncClient) -> None:
+    """The paste-import tab and the editable Name field both let a user supply
+    an arbitrary name, so the parser's length bound has to arrive as a
+    validation error rather than as an unhandled pydantic one."""
+    create = await api.post(
+        "/api/skills",
+        json={"content_md": f"---\nname: {'a' * 201}\ndescription: too long\n---\nbody\n"},
+        headers=CSRF,
+    )
+    assert create.status_code == 422, create.text
+
+
 async def test_patch_bumps_version_and_updates_name(api: httpx.AsyncClient) -> None:
     create = await api.post("/api/skills", json={"content_md": CLEAN_SKILL}, headers=CSRF)
     assert create.status_code == 201, create.text

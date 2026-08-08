@@ -1,7 +1,7 @@
 """P4.8 SKILL.md frontmatter parsing (WS3, D6)."""
 
 import pytest
-from tamtree_ai.skillmd import SkillMarkdownError, parse_skill_markdown
+from tamtree_ai.skillmd import NAME_MAX_LENGTH, SkillMarkdownError, parse_skill_markdown
 
 VALID = """---
 name: refund-workflow
@@ -49,6 +49,19 @@ def test_unterminated_frontmatter_rejected() -> None:
 def test_missing_name_rejected() -> None:
     with pytest.raises(SkillMarkdownError, match="non-empty 'name'"):
         parse_skill_markdown("---\ndescription: no name\n---\nbody")
+
+
+def test_an_over_long_name_is_a_skill_markdown_error_not_a_validation_error() -> None:
+    """`ParsedSkill` bounds the name, but every caller catches
+    `SkillMarkdownError` alone — a bare pydantic `ValidationError` escaping here
+    is a 500 on the API and an aborted walk in the upstream refetch."""
+    with pytest.raises(SkillMarkdownError, match="the limit is 200"):
+        parse_skill_markdown(f"---\nname: {'a' * (NAME_MAX_LENGTH + 1)}\n---\nbody")
+
+
+def test_a_name_exactly_at_the_limit_is_accepted() -> None:
+    name = "a" * NAME_MAX_LENGTH
+    assert parse_skill_markdown(f"---\nname: {name}\n---\nbody").name == name
 
 
 def test_non_key_value_line_rejected() -> None:

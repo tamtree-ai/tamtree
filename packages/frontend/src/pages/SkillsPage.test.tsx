@@ -139,6 +139,28 @@ describe('SkillsPage', () => {
     expect(screen.getByText('Quarantined')).toBeInTheDocument();
     // `CountChip` splits the count from its label across two spans.
     expect(screen.getByText('problem found')).toBeInTheDocument();
+  });
+
+  it('says a warning-toned card has something to look at, never colour alone', async () => {
+    stubApi({
+      items: [
+        skill({
+          name: 'wordy-skill',
+          scan_status: 'clean',
+          scan_findings: [
+            { rule: 'large_body', detail: 'the body is over 32 KB', severity: 'warn' },
+            { rule: 'external_urls', detail: 'links to 1 external domain', severity: 'info' },
+          ],
+        }),
+      ],
+    });
+    mount();
+
+    expect(await screen.findByText('wordy-skill')).toBeInTheDocument();
+    expect(screen.getByText('to look at')).toBeInTheDocument();
+    // Advisory findings never read as blocked.
+    expect(screen.getByText('Checked')).toBeInTheDocument();
+    expect(screen.queryByText('problems found')).not.toBeInTheDocument();
     expect(screen.queryByText(/scan_status/)).not.toBeInTheDocument();
   });
 

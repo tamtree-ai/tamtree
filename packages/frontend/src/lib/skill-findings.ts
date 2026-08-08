@@ -128,9 +128,9 @@ export const SKILL_FINDING_COPY: Record<string, FindingCopy> = {
   assigned_secret: {
     headline: 'Something is assigned to a password or key',
     explanation:
-      'A line assigns a long, random-looking value to a name like `api_key`, `password` or `token`. That is what a leaked credential looks like.',
+      'A line assigns a long, random-looking value to a name like “api_key”, “password” or “token”. That is what a leaked credential looks like.',
     action:
-      'Remove the value — a placeholder like `<your api key>` is fine — and save to re-check.',
+      'Remove the value — a placeholder such as “your-api-key-here” is fine — and save to re-check.',
   },
 
   // --- block: shape and size ---
@@ -167,7 +167,7 @@ export const SKILL_FINDING_COPY: Record<string, FindingCopy> = {
   weak_description: {
     headline: 'Agents have little to go on',
     explanation:
-      'The description is how an agent decides *when* to reach for a skill. A missing or one-word description means it will be picked at the wrong moments, or not at all.',
+      'The description is how an agent decides when to reach for a skill. A missing or one-word description means it will be picked at the wrong moments, or not at all.',
     action: 'Write a sentence or two under “When should agents use this?”.',
   },
   large_body: {

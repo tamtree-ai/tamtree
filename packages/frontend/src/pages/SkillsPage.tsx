@@ -252,6 +252,9 @@ function SkillCard({
   const tone = skillAttentionTone(skill);
   const provenance = provenanceLabel(skill.source);
   const blocking = skill.scan_findings.filter((finding) => finding.severity === 'block').length;
+  /* A warn finding tints the card border (`skillAttentionTone`), and a tint on
+     its own is not a signal (TC-D9) — so the count says so in words too. */
+  const cautions = skill.scan_findings.filter((finding) => finding.severity === 'warn').length;
 
   return (
     <EntityCard
@@ -277,12 +280,14 @@ function SkillCard({
         <>
           <SkillStatusBadge status={skill.scan_status} size="xs" />
           {hasUpdateAvailable(skill) && <UpdateAvailableChip size="xs" />}
-          {blocking > 0 && (
+          {blocking > 0 ? (
             <CountChip
               count={blocking}
               label={blocking === 1 ? 'problem found' : 'problems found'}
               tone="warning"
             />
+          ) : (
+            cautions > 0 && <CountChip count={cautions} label="to look at" tone="warning" />
           )}
         </>
       }

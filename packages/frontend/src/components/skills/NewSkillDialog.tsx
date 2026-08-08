@@ -30,6 +30,7 @@ import { SkillRefinePanel } from './SkillRefinePanel';
 import { listModelProfilesByModality } from '../../lib/models';
 import { createSkill, generateSkill, type Skill } from '../../lib/skills';
 import {
+  NAME_MAX_LENGTH,
   parseSkillMarkdown,
   skillContentToSave,
   skillScaffold,
@@ -209,6 +210,7 @@ export function NewSkillDialog({
               <Label htmlFor="skill-name">Name</Label>
               <Input
                 id="skill-name"
+                maxLength={NAME_MAX_LENGTH}
                 placeholder="e.g. refund-policy"
                 value={form.name}
                 onChange={(event) => setForm({ ...form, name: event.target.value })}
@@ -287,6 +289,7 @@ export function NewSkillDialog({
               <Label htmlFor="draft-name">Name</Label>
               <Input
                 id="draft-name"
+                maxLength={NAME_MAX_LENGTH}
                 value={draft.name}
                 onChange={(event) => set('name', event.target.value)}
               />

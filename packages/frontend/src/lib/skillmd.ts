@@ -29,6 +29,14 @@ const DELIMITER = '---';
 const KEY_VALUE = /^([A-Za-z][A-Za-z0-9_-]*)\s*:\s*(.*)$/;
 
 /**
+ * Mirrors `NAME_MAX_LENGTH` in `tamtree_ai/skillmd.py`. Without it here the
+ * editable Name field and the paste-import tab both let a name through that the
+ * server refuses, and the refusal arrives as a failed save rather than as the
+ * field telling the user before they commit to it.
+ */
+export const NAME_MAX_LENGTH = 200;
+
+/**
  * Python's `str.splitlines()` for the line endings that reach us. The
  * difference from `split('\n')` is load-bearing: `"a\n".splitlines()` is
  * `['a']`, not `['a', '']`, and the body join below would otherwise gain a
@@ -87,6 +95,11 @@ export function parseSkillMarkdown(contentMd: string): ParsedSkill {
   const name = (fields.get('name') ?? '').trim();
   if (!name) {
     throw new SkillMarkdownError("frontmatter must declare a non-empty 'name'");
+  }
+  if (name.length > NAME_MAX_LENGTH) {
+    throw new SkillMarkdownError(
+      `'name' is ${name.length} characters; the limit is ${NAME_MAX_LENGTH}`,
+    );
   }
   return {
     name,

@@ -183,6 +183,13 @@ class Settings(BaseSettings):
     # role has SELECT on it), so the absence of the traceback is structural
     # rather than a formatting decision.
     show_error_details: bool = Field(default=False, validation_alias="TAMTREE_SHOW_ERROR_DETAILS")
+    # D-E7 (migration 0083): how long an `error_reports` capture survives the
+    # §10.4 daily sweep. Tracebacks carry tenant data, so they expire rather
+    # than accumulate; handed to the worker's `EngineSettings` at boot, since
+    # the engine never reads the environment itself.
+    error_report_retention_days: int = Field(
+        default=90, validation_alias="TAMTREE_ERROR_REPORT_RETENTION_DAYS"
+    )
     # P9.8 plugin author kit (WS8). Directory of plugin checkouts editable-
     # installed at boot — dev-only; a prod boot with this set refuses to start
     # (SEC-A3/SEC-G1: the allowlist must not be bypassable).

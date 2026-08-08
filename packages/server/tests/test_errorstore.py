@@ -351,6 +351,42 @@ async def test_retention_default_is_ninety_days() -> None:
     assert EngineSettings().error_report_retention_days == 90
 
 
+async def test_retention_window_is_operator_configurable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`TAMTREE_ERROR_REPORT_RETENTION_DAYS` (migration 0083) is only a
+    documented knob if §18.1 actually reads it."""
+    from tamtree_server.settings import Settings
+
+    monkeypatch.setenv("TAMTREE_ERROR_REPORT_RETENTION_DAYS", "7")
+    assert Settings().error_report_retention_days == 7
+
+
+async def test_every_shared_knob_reaches_the_worker() -> None:
+    """…and only if it is *handed to the engine*: `EngineSettings` is built by
+    hand in `build_runtime_context`, so a knob added to both models but left
+    out of that call is read at boot and silently ignored — which is how the
+    retention window sat at the hardcoded default. Any field the two models
+    name identically must appear in the call.
+    """
+    import ast
+    import inspect
+
+    from tamtree_engine import EngineSettings
+    from tamtree_server.cli import build_runtime_context
+    from tamtree_server.settings import Settings
+
+    tree = ast.parse(inspect.getsource(build_runtime_context))
+    passed = {
+        keyword.arg
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "EngineSettings"
+        for keyword in node.keywords
+    }
+    shared = set(EngineSettings.model_fields) & set(Settings.model_fields)
+    assert shared <= passed, f"read from the environment but never handed over: {shared - passed}"
+
+
 async def test_a_long_traceback_is_truncated_before_it_is_stored() -> None:
     """A runaway recursion must not be able to fill the table."""
     from tamtree_engine.activities.boundary import _traceback_of

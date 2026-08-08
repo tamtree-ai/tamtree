@@ -25,8 +25,10 @@ Read by `Settings` (§18.1), the one module that reads the environment. Every on
 | `TAMTREE_EGRESS_BLOCK_PRIVATE` | `bool \| None` | — |  |
 | `TAMTREE_ENGINE_DATABASE_URL` | `str` | — | The Temporal worker role (`tamtree_engine`, NOBYPASSRLS): the combined worker's run/flow/eval/knowledge stores and the crew runner's handed stores all connect through this. Defaults to the admin URL for dev. |
 | `TAMTREE_ENV` | `str` | `dev` |  |
+| `TAMTREE_ERROR_REPORT_RETENTION_DAYS` | `int` | `90` | D-E7 (migration 0083): how long an `error_reports` capture survives the §10.4 daily sweep. Tracebacks carry tenant data, so they expire rather than accumulate; handed to the worker's `EngineSettings` at boot, since the engine never reads the environment itself. |
 | `TAMTREE_EXAMPLES_DIR` | `str` | — | P10.6: the WS9 gallery + `seed --dev` corpus live in `examples/`. From a source checkout it resolves relative to the package; the production image ships the corpus and sets this so a `--no-editable` install (where the package lands in site-packages) still finds it. |
 | `TAMTREE_JWT_SECRET` | `str` | — |  |
+| `TAMTREE_KB_VOLUME_ROOTS` | `str` | — | P7.1 (D-K8): which folders on this server a knowledge base may index — colon-separated absolute paths, the shape `PATH` already taught everyone. **Empty is the default, and means the `local_volume` source does not register at all**, so an operator who never sets this has no filesystem source to reason about rather than one that exists and refuses everything.  A real `Settings` field read by core, deliberately: `local_volume` is core (D-K8), so it never goes through `registry.host.setting()` and is not a declared plugin setting. Contrast P11.3's fastembed cache directory, which *is* one — a plugin cannot read this file, and that is the distinction. Parsed and resolved by `tamtree_nodes.local_volume.parse_volume_roots`. |
 | `TAMTREE_LOG_LEVEL` | `str` | `info` |  |
 | `TAMTREE_MAX_POLLING_TRIGGERS_PER_WORKSPACE` | `int` | `50` | P12.1 TR1 polling triggers (I1 per-workspace caps): the max number of active polling triggers a workspace may register, and the floor on their poll interval — one tenant's chatty triggers must not starve another's. |
 | `TAMTREE_MAX_POLL_RESPONSE_BYTES` | `int` | `10485760` | SEC-E1 mirror: cap the poll response body the worker will read (10 MB). |
@@ -46,6 +48,7 @@ Read by `Settings` (§18.1), the one module that reads the environment. Every on
 | `TAMTREE_ROOT_KEY_PREVIOUS` | `str` | — | SEC-B2 root rotation: during a `tamtree keys rotate-root` the operator sets the previous root key here so DEKs still wrapped under it stay decryptable until they are re-wrapped. |
 | `TAMTREE_S3_ENDPOINT_URL` (also `AWS_ENDPOINT_URL_S3`) | `str` | — | Optional S3-compatible endpoint for the `s3://` object store. Empty ⇒ real AWS S3; set to e.g. http://minio:9000 (MinIO) or an R2/GCS S3 endpoint. Region + credentials come from the standard AWS_* env (boto3 chain). |
 | `TAMTREE_S3_REGION` (also `AWS_REGION`) | `str` | — |  |
+| `TAMTREE_SHOW_ERROR_DETAILS` | `bool` | `False` | D-E8 (T3.2b): show the operator's `error_reports` capture — traceback and all — under a failed run's banner. **A deployment-level statement about the audience, never a workspace setting**: its meaning is "everyone who can open this UI is an operator", which is true of a dev box and of a single-tenant install, and false of anything multi-tenant. Off, the API holds no connection that can read the table at all (§10.1: no runtime role has SELECT on it), so the absence of the traceback is structural rather than a formatting decision. |
 | `TAMTREE_STATIC_DIR` | `str \| None` | — | P10.1 production image: directory of the built studio SPA. When set (and the directory exists) the API serves it — §4's "server + frontend (static)" api service. Unset in dev/tests, where Vite serves the SPA. |
 | `TAMTREE_TEMPORAL_ADDRESS` | `str` | `localhost:7233` |  |
 | `TAMTREE_TEMPORAL_NAMESPACE_RUNS` | `str` | `tamtree-runs` |  |
@@ -82,3 +85,4 @@ Read directly by the module that needs them rather than through `Settings` — s
 | `TAMTREE_SANDBOX_GID` | `nodes/tamtree_nodes/sandbox.py` |
 | `TAMTREE_SANDBOX_PASSTHROUGH` | `nodes/tamtree_nodes/sandbox.py` |
 | `TAMTREE_SANDBOX_UID` | `nodes/tamtree_nodes/sandbox.py` |
+| `TAMTREE_SKIP_SCHEMA_CHECK` | `server/tamtree_server/db/preflight.py` |

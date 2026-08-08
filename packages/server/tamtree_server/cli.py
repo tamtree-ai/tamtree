@@ -332,6 +332,8 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
             egress_block_private=settings.egress_block_private_effective(),
             max_poll_response_bytes=settings.max_poll_response_bytes,
             dev_mode=settings.env == "dev",  # DP-C/C7: debugger-friendly node timeouts
+            # D-E7: the window `purge_expired_traces` expires `error_reports` on.
+            error_report_retention_days=settings.error_report_retention_days,
         ),
         object_store=object_store,
         flows=flows,

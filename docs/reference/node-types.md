@@ -5,7 +5,7 @@
 
 Every node type registered in a stock instance, straight from its `NodeManifest` — the same manifest that drives the editor's parameter panel, so this page and the palette cannot disagree. Installing a plugin adds to what you see in the app; this page describes the built-in set.
 
-**46 node types** in 9 palette categories.
+**49 node types** in 9 palette categories.
 
 | Category | Nodes |
 |---|---|
@@ -15,7 +15,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | Files & media | 4 |
 | Flow | 6 |
 | Human | 2 |
-| Knowledge | 1 |
+| Knowledge | 4 |
 | Logic | 6 |
 | Triggers | 6 |
 
@@ -46,6 +46,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 |---|---|---|---|---|
 | `agent_id` | `agent_reference` | yes | — | The reusable agent to run — its instructions, persona, policies, skills and model define the call. |
 | `prompt` | `string` | no | — | What to send the agent. Supports expressions; blank sends the incoming item's text. |
+| `dry_run` | `boolean` | no | `False` | Preview mode: emit the input this step would have sent as its output and make no model call, so the step costs nothing while you get the upstream data right. |
 | `max_tool_calls` | `number` | no | `8` | How many read-only tool calls this step may make before it has to answer. The agent's side-effecting tools never run here — use a Crew for approval-gated work. |
 | `model_tier` | `options` | no | — | Route this step through the workspace routing rule for the tier, cascading across its models. Ignored when a specific model is set above. |
 
@@ -307,7 +308,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 
 ### `tamtree.media`
 
-**Media** — Stitches video clips together. Give it two or more incoming attachments and it joins them in order into one video. Self-hosted only.
+**Media** — Stitches video clips together, or turns a run of still images into a slideshow video. Give it two or more incoming attachments (clips) or one or more (images) and it combines them in order. Self-hosted only.
 
 `kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main`
 
@@ -320,6 +321,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | `height` | `number` | no | `1920` |  |
 | `fps` | `number` | no | `30` |  |
 | `include_audio` | `boolean` | no | `True` | Include each clip's audio in the joined video. |
+| `seconds_per_image` | `number` | no | `3` | How long each image is shown for in the slideshow. |
 
 ### `tamtree.save_asset`
 
@@ -367,7 +369,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 
 **HTTP Request** — Calls a URL once per input item and outputs the response.
 
-`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main`
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main` · credentials: `api_key` (optional)
 
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
@@ -375,6 +377,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | `url` | `string` | yes | — |  |
 | `query` | `json` | no | `{}` |  |
 | `headers` | `json` | no | `{}` |  |
+| `auth` | `options` | no | `none` | Pick 'Use a saved API key' to attach a key from your saved credentials instead of typing it into Headers. The key is never stored in the flow and never appears in run history. |
 | `body` | `json` | no | — |  |
 | `binary_property` | `string` | no | — | Send an input item's binary attachment as the request body (for upload/generation APIs). Overrides the JSON body when set. |
 | `response_format` | `options` | no | `auto` |  |
@@ -388,7 +391,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `flow_id` | `string` | yes | — | The published flow to run each pass; it must start with a Sub-workflow Trigger. |
+| `flow_id` | `loop_body_reference` | yes | — | The published flow to run each pass; it must start with a Sub-workflow Trigger. |
 | `mode` | `options` | no | `for_each` |  |
 | `batch_size` | `number` | no | `1` | How many input items each pass of the body receives. |
 | `condition` | `string` | no | — | Checked AFTER each pass, so the body always runs at least once; the loop repeats while this is truthy. It reads the pass's output ($json is the first output item) and the run's variables ($vars, read-only and unchanging for the whole loop — the signal that stops the loop has to come out of the body). Fields are read by subscript, e.g. {{ $json['draft_ready'] != "YES" }}. |
@@ -448,6 +451,53 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | `on_fail` | `options` | no | `route` | Redact applies the check's own cleaned text and continues on the main output; a check that offers no cleaned text falls back to routing. Fail the step hands over to this node's error settings. |
 
 ## Knowledge
+
+### `tamtree.knowledge_chunk`
+
+**Split text** — Break text into pieces the size a knowledge base indexes, one item each.
+
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main`
+
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `text` | `string` | yes | `{{ $json['text'] }}` | What to split. Usually an expression over the input item. |
+| `strategy` | `options` | no | `fixed` |  |
+| `target_tokens` | `number` | no | `800` | Roughly how much text each piece should hold. |
+| `overlap_pct` | `number` | no | `15` | How much of each piece repeats the end of the one before, so an answer split across a boundary still reads whole. |
+
+### `tamtree.knowledge_search`
+
+**Knowledge search** — Look up your knowledge base and pass the best matches to the next step.
+
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main`
+
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `kb_id` | `options` | yes | — | Which knowledge base to search. |
+| `query` | `string` | yes | `{{ $json['query'] }}` | What to look up. Usually an expression over the input item. |
+| `mode` | `options` | no | `kb_default` |  |
+| `top_k` | `number` | no | `0` | How many matches to return. 0 uses the knowledge base's setting. |
+| `alpha` | `number` | no | — | 0 leans on keywords, 1 on meaning. Leave empty to use the knowledge base's own balance. |
+| `min_score` | `number` | no | — | Drop matches scoring below this. Leave empty to use the knowledge base's own floor. |
+| `neighbor_radius` | `options` | no | `kb_default` | Adds the pieces next to each match, so an answer split across a boundary still reads whole. |
+| `rerank` | `options` | no | `kb_default` | Reads each result against the question and reorders them. More accurate, and one extra model call per search. |
+| `graph_expand` | `options` | no | `kb_default` | Also returns pieces about things the matches mention, using the knowledge base's graph. Does nothing if it has not built one. |
+| `filters` | `json` | no | — | Only match chunks with this metadata. Merged over the knowledge base's own filters. |
+| `output` | `options` | no | `items` | Per-match items fan out to the next step; a single item keeps the matches together for one prompt. |
+
+### `tamtree.knowledge_upsert`
+
+**Index into knowledge** — Add or update documents in your knowledge base, so agents and searches can find them.
+
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main`
+
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `kb_id` | `options` | yes | — | Where to index. The knowledge base decides how the text is split and which embedding model is used. |
+| `text` | `string` | yes | `{{ $json['text'] }}` | What to index. Usually an expression over the input item. |
+| `doc_key` | `string` | no | — | A stable id for this document — re-running with the same key replaces it instead of adding a copy. Leave empty and the text itself is the key. |
+| `metadata` | `json` | no | — | Extra attributes stored with every piece, so searches can filter on them. A `title` here names the document. |
+| `mode` | `options` | no | `replace_document` | Re-indexing a key replaces what was stored under it. |
 
 ### `tamtree.retrieve`
 

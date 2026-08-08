@@ -218,3 +218,123 @@ async def test_repo_without_skills_errors(tmp_path: Path, source: GitSkillSource
 def test_redact_strips_userinfo() -> None:
     assert _redact("https://x-token:secret@host/repo.git") == "https://host/repo.git"
     assert _redact("https://host/repo.git") == "https://host/repo.git"
+
+
+# -- the credential reaches git through the environment, never argv -----------
+
+
+class _CapturedExec:
+    """Stands in for `asyncio.create_subprocess_exec` to capture what the source
+    would actually have run.
+
+    Not a mock of git — nothing here asserts what git *does*. It asserts what
+    this process hands to it, which is the seam the credential crosses and the
+    one place `ps` can read."""
+
+    def __init__(self) -> None:
+        self.argv: tuple[str, ...] = ()
+        self.env: dict[str, str] = {}
+
+    async def __call__(
+        self, *argv: str, env: dict[str, str] | None = None, **kwargs: object
+    ) -> object:
+        if argv[1:] == ("--version",):
+            # the one-off support probe, not the fetch under test
+            return _FakeProcess(0, b"git version 2.50.1\n", b"")
+        self.argv = argv
+        self.env = env or {}
+        return _FakeProcess(
+            1, b"", b"fatal: Authentication failed for 'https://github.com/acme/x.git/'"
+        )
+
+
+class _FakeProcess:
+    def __init__(self, returncode: int, stdout: bytes, stderr: bytes) -> None:
+        self.returncode = returncode
+        self._stdout = stdout
+        self._stderr = stderr
+
+    async def communicate(self) -> tuple[bytes, bytes]:
+        return self._stdout, self._stderr
+
+
+@pytest.fixture
+def captured(monkeypatch: pytest.MonkeyPatch) -> _CapturedExec:
+    capture = _CapturedExec()
+    monkeypatch.setattr("asyncio.create_subprocess_exec", capture)
+    return capture
+
+
+CREDENTIAL = {"username": "acme-bot", "password": "ghp_averysecrettokenvalue"}
+PRIVATE_URL = "https://github.com/acme/private.git"
+
+
+async def test_the_clone_carries_the_credential_in_its_environment_only(
+    captured: _CapturedExec,
+) -> None:
+    source = GitSkillSource(allow_local_urls=False)
+    with pytest.raises(SkillSourceError):
+        await source.fetch({"url": PRIVATE_URL, "credential": CREDENTIAL})
+
+    assert captured.env["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraHeader"
+    assert captured.env["GIT_CONFIG_VALUE_0"].startswith("Authorization: Basic ")
+    # F2, the exposure this workstream closes: `/proc/*/cmdline` and `ps` are
+    # world-readable, so nothing secret may appear here
+    for argument in captured.argv:
+        assert CREDENTIAL["password"] not in argument
+        assert "Authorization" not in argument
+        assert "extraHeader" not in argument
+    # the prompt guards stay — the header is supplied, so a 401 fails instead of
+    # hanging on a terminal that is not there
+    assert captured.env["GIT_TERMINAL_PROMPT"] == "0"
+    assert captured.env["GIT_ASKPASS"] == "true"
+
+
+async def test_a_clone_without_a_credential_sets_no_git_config(
+    captured: _CapturedExec,
+) -> None:
+    """IS-PR2: the public path's environment is what it always was."""
+    source = GitSkillSource(allow_local_urls=False)
+    with pytest.raises(SkillSourceError):
+        await source.fetch({"url": PRIVATE_URL})
+    assert "GIT_CONFIG_COUNT" not in captured.env
+    assert "GIT_CONFIG_KEY_0" not in captured.env
+
+
+async def test_a_rejected_credential_does_not_read_as_a_network_problem(
+    captured: _CapturedExec,
+) -> None:
+    """A rotated or deleted token must not send the user to look at their
+    firewall."""
+    source = GitSkillSource(allow_local_urls=False)
+    with pytest.raises(SkillSourceError, match="rejected the stored credential"):
+        await source.fetch({"url": PRIVATE_URL, "credential": CREDENTIAL})
+
+    with pytest.raises(SkillSourceError, match="no credential is bound"):
+        await source.fetch({"url": PRIVATE_URL})
+
+
+async def test_the_credential_is_popped_before_anything_else_reads_the_config(
+    captured: _CapturedExec,
+) -> None:
+    """It must not survive into `_collect`, which builds the `source_ref` that
+    gets persisted."""
+    source = GitSkillSource(allow_local_urls=False)
+    config = {"url": PRIVATE_URL, "credential": CREDENTIAL}
+    with pytest.raises(SkillSourceError):
+        await source.fetch(config)
+    assert "credential" not in config
+
+
+async def test_a_credential_bound_to_a_local_repository_is_refused(tmp_path: Path) -> None:
+    """SEC-C1: the credential travels under TLS or not at all. A dev fixture repo
+    reached over `file://` needs no authentication, and quietly dropping the
+    binding would be a worse answer than saying so."""
+    url = _make_repo(tmp_path / "repo", {"a/SKILL.md": SKILL_MD.format(name="a")})
+    source = GitSkillSource(allow_local_urls=True)
+    with pytest.raises(SkillSourceError, match="only authenticate an https"):
+        await source.fetch({"url": url, "credential": CREDENTIAL})
+
+    # ...and the same repository still fetches fine with no credential bound
+    documents = await source.fetch({"url": url})
+    assert [document.name for document in documents] == ["a"]

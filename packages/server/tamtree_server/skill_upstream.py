@@ -18,7 +18,16 @@ from __future__ import annotations
 
 import asyncio
 import os
+from collections.abc import Mapping
 from urllib.parse import urlsplit, urlunsplit
+
+from tamtree_sdk.git_auth import (
+    GitAuthError,
+    auth_failure_message,
+    git_auth_env,
+    looks_like_auth_failure,
+    require_git_config_env_support,
+)
 
 __all__ = ["UPSTREAM_CHECK_TTL_HOURS", "UpstreamError", "ls_remote", "redact"]
 
@@ -42,12 +51,22 @@ def redact(url: str) -> str:
 
 
 async def ls_remote(
-    url: str, ref: str = "", *, allow_local_urls: bool = False, timeout_s: float = _TIMEOUT_S
+    url: str,
+    ref: str = "",
+    *,
+    credential: Mapping[str, str] | None = None,
+    allow_local_urls: bool = False,
+    timeout_s: float = _TIMEOUT_S,
 ) -> str | None:
     """The commit a repository's HEAD (or a named branch/tag) points at.
 
     None when the remote answers but names nothing — a ref that no longer
-    exists, which the caller reports as "unknown" rather than as an update."""
+    exists, which the caller reports as "unknown" rather than as an update.
+
+    `credential` is the resolved secret behind a private repository's binding.
+    This call never goes through the `SkillSource`, so it has to be authenticated
+    on its own — a check-upstream that quietly stayed anonymous is precisely the
+    bug that made private-repo skills report "could not reach" forever."""
     url = url.strip()
     if not url:
         raise UpstreamError("this skill has no repository recorded")
@@ -59,7 +78,15 @@ async def ls_remote(
     # line is not among them unless its own pattern is passed — so asking only
     # for `refs/tags/x` gets the tag object and no chance to prefer the commit.
     refs = [f"refs/heads/{ref}", f"refs/tags/{ref}", f"refs/tags/{ref}^{{}}"] if ref else ["HEAD"]
+    # In the environment, never argv: `git ls-remote -- <url>` puts every
+    # character of its URL in a world-readable command line.
     env = os.environ | {"GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "true"}
+    try:
+        if credential is not None:
+            await require_git_config_env_support()
+        env |= git_auth_env(url, credential, environ=os.environ)
+    except GitAuthError as error:
+        raise UpstreamError(str(error)) from error
     try:
         process = await asyncio.create_subprocess_exec(
             "git",
@@ -80,7 +107,13 @@ async def ls_remote(
         await process.wait()
         raise UpstreamError(f"checking {redact(url)} timed out after {timeout_s:.0f}s") from error
     if process.returncode != 0:
-        detail = stderr.decode("utf-8", errors="replace").strip().splitlines()
+        message = stderr.decode("utf-8", errors="replace")
+        detail = message.strip().splitlines()
+        if looks_like_auth_failure(message):
+            raise UpstreamError(
+                auth_failure_message(redact(url), had_credential=credential is not None)
+                + (f": {detail[-1]}" if detail else "")
+            )
         raise UpstreamError(
             f"could not reach {redact(url)}" + (f": {detail[-1]}" if detail else "")
         )

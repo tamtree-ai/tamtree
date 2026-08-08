@@ -1,0 +1,233 @@
+"""Authenticate an https git remote from a stored credential, via the subprocess
+environment — never argv.
+
+Git over https *is* HTTP basic auth, so a GitHub/GitLab PAT goes in the password
+field and the header is the ordinary one. What is not ordinary is how it reaches
+git. The two ways that suggest themselves are both wrong:
+
+* **A credentialed URL** (`https://token@host/repo.git`) puts the secret in
+  argv, and `/proc/*/cmdline` and `ps` are world-readable. This is not
+  hypothetical — it is what the skills git source did before this module.
+* **`git -c http.extraHeader=...`** is argv too, for the same reason.
+
+So: `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n` in the
+environment, which git reads as config without any of it appearing in the
+command line.
+
+The key is **scoped to the repository's own origin** — `http.https://host/.
+extraHeader`, not a bare `http.extraHeader`. A bare one attaches the credential
+to *every* request the git process makes, so a repository that redirects to
+another host hands that host the token. Git matches this config by longest URL
+prefix; `actions/checkout` scopes it for exactly this reason.
+
+Living in the SDK rather than beside either caller because both need it and
+neither may import the other (§20.2 rule 3: the server does not import nodes).
+`redact_repo_url` is duplicated across that boundary instead, which is fine for
+a four-line rule and is not fine for this one: two copies of the URL scoping is
+two chances to get the thing this module exists to get right wrong.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Mapping
+from urllib.parse import urlsplit
+
+from tamtree_sdk.http_client import credential_auth_headers
+
+__all__ = [
+    "GitAuthError",
+    "auth_failure_message",
+    "git_auth_env",
+    "git_config_origin",
+    "looks_like_auth_failure",
+    "require_git_config_env_support",
+]
+
+#: `GIT_CONFIG_COUNT` and friends landed in git 2.31 (March 2021). An older git
+#: does not error on them, it **ignores** them — so the fetch would go out
+#: unauthenticated and come back a 401 that reads as a rotated token. Refused
+#: rather than degraded, and never by falling back to `-c`, which is argv.
+_MIN_GIT_VERSION = (2, 31)
+
+#: What git says on stderr when the remote refused the credential rather than
+#: failing to answer. Matched so the two can be told apart in the message the
+#: user reads: "could not reach" sends someone to look at their network, and a
+#: rotated or deleted token is not a network problem.
+#:
+#: `could not read Username` is the `GIT_TERMINAL_PROMPT=0` shape — the remote
+#: asked to authenticate and there was nothing to answer with, which is the
+#: no-credential case of the same failure.
+_AUTH_FAILURE_MARKERS = (
+    "authentication failed",
+    "invalid username or password",
+    "could not read username",
+    "could not read password",
+    "terminal prompts disabled",
+    "http basic: access denied",
+    "the requested url returned error: 401",
+    "the requested url returned error: 403",
+)
+
+#: A sane ceiling on an inherited `GIT_CONFIG_COUNT`. Beyond this the value is
+#: not a real operator config, and appending to it is not worth the doubt.
+_MAX_INHERITED_CONFIG_COUNT = 1000
+
+
+class GitAuthError(ValueError):
+    """A credential that cannot be turned into git authentication."""
+
+
+def looks_like_auth_failure(stderr: str) -> bool:
+    """True when git's stderr says the remote refused us, not that it was
+    unreachable."""
+    lowered = stderr.lower()
+    return any(marker in lowered for marker in _AUTH_FAILURE_MARKERS)
+
+
+def auth_failure_message(redacted_url: str, *, had_credential: bool) -> str:
+    """What to tell the user when a remote refuses the credential.
+
+    The two cases need different next steps, and "could not reach" — which is
+    what both used to say — is the right advice for neither. A bound credential
+    that stops working is the rotated-or-deleted case; none at all is a private
+    repository nobody attached one to."""
+    if had_credential:
+        return (
+            f"{redacted_url} rejected the stored credential — it may have been "
+            "rotated, revoked, or deleted. Update the credential, or re-import "
+            "the skill with a current one"
+        )
+    return (
+        f"{redacted_url} requires authentication and no credential is bound to "
+        "this skill — re-import it with a credential selected"
+    )
+
+
+def git_config_origin(url: str) -> str:
+    """`https://host/` — the URL prefix a git config key is scoped to.
+
+    Scheme and host only, port included when the URL names one. No path: the
+    credential belongs to the origin, and scoping it further would simply fail
+    to match the repository's sub-requests."""
+    parts = urlsplit(url.strip())
+    if parts.scheme != "https" or not parts.netloc:
+        raise GitAuthError(
+            "a credential can only authenticate an https:// repository, "
+            f"got scheme {parts.scheme or 'none'!r}"
+        )
+    # A credentialed URL should have been refused long before here; if one
+    # arrives, scope to the real host rather than to `token@host`, which would
+    # silently match nothing and send the header nowhere.
+    netloc = parts.netloc.rpartition("@")[2] if "@" in parts.netloc else parts.netloc
+    return f"https://{netloc}/"
+
+
+def git_auth_env(
+    url: str, credential: Mapping[str, str] | None, *, environ: Mapping[str, str]
+) -> dict[str, str]:
+    """The `GIT_CONFIG_*` variables that authenticate `url`, to merge into a git
+    subprocess's environment.
+
+    Empty when there is no credential, so an unauthenticated fetch keeps exactly
+    the environment it had before this existed.
+
+    `environ` is the environment being inherited. It is read, not written: a
+    host that already sets `GIT_CONFIG_COUNT` for its own reasons has its
+    entries left in place and ours **appended** after them. Overwriting index 0
+    instead would shadow the operator's first entry and orphan the rest, which
+    is the kind of failure nobody connects back to a skill import.
+    """
+    if credential is None:
+        return {}
+
+    username = str(credential.get("username", "")).strip()
+    password = str(credential.get("password", ""))
+    if not password and not username:
+        raise GitAuthError(
+            "this credential has no username or password — git over https needs a "
+            "basic-auth credential, with a personal access token as the password"
+        )
+
+    header = credential_auth_headers("basic_auth", {"username": username, "password": password})[
+        "Authorization"
+    ]
+    index = _next_config_index(environ)
+    return {
+        "GIT_CONFIG_COUNT": str(index + 1),
+        f"GIT_CONFIG_KEY_{index}": f"http.{git_config_origin(url)}.extraHeader",
+        f"GIT_CONFIG_VALUE_{index}": f"Authorization: {header}",
+    }
+
+
+_config_env_supported: bool | None = None
+
+
+async def require_git_config_env_support(*, timeout_s: float = 5.0) -> None:
+    """Raise unless this instance's git reads config from the environment.
+
+    Called only when a credential is actually in play, and cached for the life
+    of the process — an unauthenticated fetch pays nothing and an authenticated
+    one pays a `git --version` once. A git too old to read `GIT_CONFIG_COUNT`
+    ignores it silently, which would send the fetch out unauthenticated and
+    return a 401 the user would read as "my token was revoked".
+
+    An unreadable version is treated as supported: refusing every private import
+    because `git --version` printed something unexpected trades a working
+    feature for a guess."""
+    global _config_env_supported
+    if _config_env_supported is None:
+        _config_env_supported = await _detect_git_config_env_support(timeout_s)
+    if not _config_env_supported:
+        raise GitAuthError(
+            "this instance's git is older than "
+            f"{_MIN_GIT_VERSION[0]}.{_MIN_GIT_VERSION[1]}, which cannot read "
+            "credentials from the environment — upgrade git to import from a "
+            "private repository"
+        )
+
+
+async def _detect_git_config_env_support(timeout_s: float) -> bool:
+    try:
+        process = await asyncio.create_subprocess_exec(
+            "git",
+            "--version",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+    except OSError:
+        return True  # git missing entirely is the caller's error to report
+    try:
+        stdout, _ = await asyncio.wait_for(process.communicate(), timeout=timeout_s)
+    except TimeoutError:
+        process.kill()
+        await process.wait()
+        return True
+    version = _parse_git_version(stdout.decode("utf-8", errors="replace"))
+    return True if version is None else version >= _MIN_GIT_VERSION
+
+
+def _parse_git_version(output: str) -> tuple[int, int] | None:
+    """`git version 2.50.1 (Apple Git-155)` -> `(2, 50)`."""
+    for token in output.split():
+        parts = token.split(".")
+        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+            return int(parts[0]), int(parts[1])
+    return None
+
+
+def _next_config_index(environ: Mapping[str, str]) -> int:
+    """The first free `GIT_CONFIG_KEY_n` slot in an inherited environment.
+
+    A malformed inherited count is treated as absent and ours starts at 0. Git
+    would reject the malformed value outright, so nothing usable is discarded —
+    and git reads only indices below `GIT_CONFIG_COUNT`, so any higher-numbered
+    leftovers are ignored rather than half-applied.
+    """
+    raw = str(environ.get("GIT_CONFIG_COUNT", "")).strip()
+    if not raw.isdigit():
+        return 0
+    count = int(raw)
+    if count > _MAX_INHERITED_CONFIG_COUNT:
+        return 0
+    return count

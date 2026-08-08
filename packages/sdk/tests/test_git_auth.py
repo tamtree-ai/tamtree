@@ -1,0 +1,237 @@
+"""`tamtree_sdk.git_auth` — how a credential reaches a git subprocess.
+
+This is the seam CP-PR1 exists for, so the tests are about the two ways it can
+be wrong rather than about the happy path: the secret appearing anywhere a
+process list can read, and the header being attached to hosts the repository
+does not own.
+"""
+
+import base64
+
+import pytest
+from tamtree_sdk.git_auth import (
+    GitAuthError,
+    auth_failure_message,
+    git_auth_env,
+    git_config_origin,
+    looks_like_auth_failure,
+)
+
+CREDENTIAL = {"username": "acme-bot", "password": "ghp_averysecrettokenvalue"}
+URL = "https://github.com/acme/private.git"
+
+
+def test_no_credential_adds_nothing() -> None:
+    """IS-PR2: an unauthenticated fetch keeps byte-for-byte the environment it
+    had before any of this existed."""
+    assert git_auth_env(URL, None, environ={"PATH": "/usr/bin"}) == {}
+
+
+def test_the_header_is_a_basic_auth_of_username_and_password() -> None:
+    env = git_auth_env(URL, CREDENTIAL, environ={})
+    assert env["GIT_CONFIG_COUNT"] == "1"
+    expected = base64.b64encode(b"acme-bot:ghp_averysecrettokenvalue").decode()
+    assert env["GIT_CONFIG_VALUE_0"] == f"Authorization: Basic {expected}"
+
+
+def test_the_config_key_is_scoped_to_the_repositorys_own_origin() -> None:
+    """A bare `http.extraHeader` attaches the credential to *every* request the
+    git process makes, so a repository that redirects cross-host replays the
+    token at the redirect target. This assertion is the one that fails if
+    someone simplifies the key."""
+    env = git_auth_env(URL, CREDENTIAL, environ={})
+    assert env["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraHeader"
+    assert env["GIT_CONFIG_KEY_0"] != "http.extraHeader"
+
+
+def test_the_origin_scope_keeps_a_port_and_drops_the_path() -> None:
+    assert git_config_origin("https://git.acme.test:8443/team/repo.git") == (
+        "https://git.acme.test:8443/"
+    )
+    assert git_config_origin("https://github.com/acme/private.git") == "https://github.com/"
+
+
+def test_a_credentialed_url_scopes_to_the_real_host() -> None:
+    """Such a URL should be refused long before here. If one arrives, scoping to
+    `token@host` would match nothing and send the header nowhere — failing open
+    into a fetch that looks anonymous."""
+    assert git_config_origin("https://ghp_token@github.com/acme/private.git") == (
+        "https://github.com/"
+    )
+
+
+@pytest.mark.parametrize(
+    "url", ["http://github.com/acme/private.git", "file:///tmp/repo", "git@github.com:acme/x.git"]
+)
+def test_a_credential_is_refused_for_a_non_https_remote(url: str) -> None:
+    """SEC-C1: the credential travels under TLS or not at all. A `file://`
+    fixture repo in dev needs no authentication anyway."""
+    with pytest.raises(GitAuthError):
+        git_auth_env(url, CREDENTIAL, environ={})
+
+
+def test_an_empty_credential_is_refused_rather_than_sent_as_blank() -> None:
+    """Binding an api_key credential (no username, no password) would otherwise
+    send `Basic base64(":")` and read as a mystery 401."""
+    with pytest.raises(GitAuthError):
+        git_auth_env(URL, {"api_key": "sk-not-a-basic-auth-credential"}, environ={})
+
+
+def test_a_token_only_credential_still_works() -> None:
+    """GitHub accepts the PAT as the password with any username; GitLab wants a
+    username. A credential with only one of the two is usable, not an error."""
+    env = git_auth_env(URL, {"password": "ghp_token"}, environ={})
+    assert env["GIT_CONFIG_VALUE_0"].startswith("Authorization: Basic ")
+
+
+# -- the inherited-environment collision --------------------------------------
+
+
+def test_our_entry_is_appended_after_an_inherited_config_count() -> None:
+    """A host that sets `GIT_CONFIG_COUNT` for its own reasons keeps its
+    entries. Writing index 0 would shadow the operator's first entry and orphan
+    the rest — a failure nobody would connect back to a skill import."""
+    environ = {
+        "GIT_CONFIG_COUNT": "2",
+        "GIT_CONFIG_KEY_0": "safe.directory",
+        "GIT_CONFIG_VALUE_0": "*",
+        "GIT_CONFIG_KEY_1": "http.sslVerify",
+        "GIT_CONFIG_VALUE_1": "true",
+    }
+    env = environ | git_auth_env(URL, CREDENTIAL, environ=environ)
+    assert env["GIT_CONFIG_COUNT"] == "3"
+    assert env["GIT_CONFIG_KEY_2"] == "http.https://github.com/.extraHeader"
+    # the operator's entries are still addressable at their own indices
+    assert env["GIT_CONFIG_KEY_0"] == "safe.directory"
+    assert env["GIT_CONFIG_KEY_1"] == "http.sslVerify"
+
+
+def test_the_resulting_triple_is_internally_consistent() -> None:
+    """Whatever the inherited state, git must find a KEY and a VALUE for every
+    index below COUNT — a count that outruns its keys makes git fail outright."""
+    for environ in (
+        {},
+        {"GIT_CONFIG_COUNT": "0"},
+        {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "a.b", "GIT_CONFIG_VALUE_0": "c"},
+        {"GIT_CONFIG_COUNT": "not-a-number"},
+        {"GIT_CONFIG_COUNT": "-3"},
+        {"GIT_CONFIG_COUNT": "999999999"},
+    ):
+        env = dict(environ) | git_auth_env(URL, CREDENTIAL, environ=environ)
+        count = int(env["GIT_CONFIG_COUNT"])
+        for index in range(count):
+            assert f"GIT_CONFIG_KEY_{index}" in env, (environ, index)
+            assert f"GIT_CONFIG_VALUE_{index}" in env, (environ, index)
+
+
+def test_a_malformed_inherited_count_is_replaced_not_appended_to() -> None:
+    """Git rejects a malformed count outright, so nothing usable is discarded —
+    and it reads only indices below the count, so the stale key at 0 is
+    overwritten rather than half-applied."""
+    environ = {"GIT_CONFIG_COUNT": "banana", "GIT_CONFIG_KEY_0": "stale.key"}
+    env = environ | git_auth_env(URL, CREDENTIAL, environ=environ)
+    assert env["GIT_CONFIG_COUNT"] == "1"
+    assert env["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraHeader"
+
+
+# -- telling a refusal from an outage -----------------------------------------
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        "fatal: Authentication failed for 'https://github.com/acme/private.git/'",
+        "remote: Invalid username or password.",
+        "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+        "fatal: unable to access '...': The requested URL returned error: 403",
+        "error: The requested URL returned error: 401",
+    ],
+)
+def test_an_auth_refusal_is_recognised(stderr: str) -> None:
+    assert looks_like_auth_failure(stderr)
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        "fatal: unable to access '...': Could not resolve host: github.com",
+        "fatal: repository 'https://github.com/acme/nope.git/' not found",
+        "fatal: Remote branch nope not found in upstream origin",
+    ],
+)
+def test_an_outage_or_a_missing_repo_is_not_an_auth_refusal(stderr: str) -> None:
+    assert not looks_like_auth_failure(stderr)
+
+
+def test_the_two_refusal_messages_give_different_next_steps() -> None:
+    bound = auth_failure_message("https://github.com/acme/private.git", had_credential=True)
+    unbound = auth_failure_message("https://github.com/acme/private.git", had_credential=False)
+    assert "rotated" in bound
+    assert "no credential is bound" in unbound
+    assert "could not reach" not in bound + unbound
+
+
+# -- IS-PR1 -------------------------------------------------------------------
+
+
+def test_the_password_appears_in_no_variable_but_the_value() -> None:
+    """The secret is base64 inside GIT_CONFIG_VALUE_n and nowhere else — not in
+    the key, not in the count, and (by construction, since this returns env and
+    not arguments) not in any argv."""
+    env = git_auth_env(URL, CREDENTIAL, environ={})
+    password = CREDENTIAL["password"]
+    assert password not in env["GIT_CONFIG_KEY_0"]
+    assert password not in env["GIT_CONFIG_COUNT"]
+    # not even in the value: it is encoded, so a naive grep for the token in a
+    # process environment dump does not find it either
+    assert password not in env["GIT_CONFIG_VALUE_0"]
+
+
+# -- git too old to read config from the environment --------------------------
+
+
+async def test_an_old_git_is_refused_rather_than_silently_unauthenticated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """git < 2.31 ignores `GIT_CONFIG_COUNT` — it does not error on it. The
+    fetch would go out anonymous and come back a 401 the user would read as a
+    revoked token."""
+    import tamtree_sdk.git_auth as module
+
+    monkeypatch.setattr(module, "_config_env_supported", False)
+    with pytest.raises(GitAuthError, match=r"older than 2\.31"):
+        await module.require_git_config_env_support()
+
+
+async def test_a_current_git_passes(monkeypatch: pytest.MonkeyPatch) -> None:
+    import tamtree_sdk.git_auth as module
+
+    monkeypatch.setattr(module, "_config_env_supported", None)
+    await module.require_git_config_env_support()
+
+
+@pytest.mark.parametrize(
+    ("output", "expected"),
+    [
+        ("git version 2.50.1 (Apple Git-155)", (2, 50)),
+        ("git version 2.31.0", (2, 31)),
+        ("git version 2.9.5", (2, 9)),
+        ("something unexpected", None),
+    ],
+)
+def test_the_version_parse_reads_the_shapes_git_actually_prints(
+    output: str, expected: tuple[int, int] | None
+) -> None:
+    from tamtree_sdk.git_auth import _parse_git_version
+
+    assert _parse_git_version(output) == expected
+
+
+async def test_an_unreadable_version_is_treated_as_supported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refusing every private import because `git --version` printed something
+    unexpected trades a working feature for a guess."""
+    import tamtree_sdk.git_auth as module
+
+    assert await module._detect_git_config_env_support(5.0) is True

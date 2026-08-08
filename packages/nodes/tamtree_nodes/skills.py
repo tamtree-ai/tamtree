@@ -15,6 +15,13 @@ config:
            ``_allow_local_from_env``).
     ref  — optional branch or tag, passed as ``--branch`` on the shallow clone.
     path — optional subdirectory of the repo to search.
+    credential — optional, **server-injected, never client-supplied**: the
+           resolved username/password behind the credential the user bound to
+           this import. Plumbed through the config because `SkillSource.fetch`
+           takes a plain dict and has no host handle, so a source cannot resolve
+           a credential itself. Popped before anything else reads the config,
+           and reaches git through the environment only (see
+           ``tamtree_sdk.git_auth``).
 
 Layout: every ``SKILL.md`` anywhere under ``path`` (skill-per-directory, the
 WS3 convention); when the repo carries none, every flat ``*.md`` directly
@@ -26,11 +33,19 @@ import asyncio
 import os
 import shutil
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, ClassVar
 from urllib.parse import urlsplit, urlunsplit
 
 from tamtree_sdk.extensions import SkillDocument
+from tamtree_sdk.git_auth import (
+    GitAuthError,
+    auth_failure_message,
+    git_auth_env,
+    looks_like_auth_failure,
+    require_git_config_env_support,
+)
 
 __all__ = ["ALLOW_LOCAL_URLS_ENV", "MAX_SKILL_FILES", "GitSkillSource", "SkillSourceError"]
 
@@ -124,6 +139,10 @@ class GitSkillSource:
         url = str(config.get("url") or "").strip()
         ref = str(config.get("ref") or "").strip()
         subdir = str(config.get("path") or "").strip()
+        # Popped, not read: the resolved secret the server injected for a private
+        # repository. It never reaches `_collect`, so it cannot end up in a
+        # `SkillDocument.source_ref`.
+        credential = config.pop("credential", None)
         allow_local_urls = self._resolve_allow_local_urls()
         if not url:
             raise SkillSourceError("the git source needs a repository 'url'")
@@ -134,7 +153,7 @@ class GitSkillSource:
 
         clone_dir = Path(tempfile.mkdtemp(prefix="tamtree-skill-git-"))
         try:
-            await self._clone(url, ref, clone_dir)
+            await self._clone(url, ref, clone_dir, credential=credential)
             commit = await self._head_sha(clone_dir)
             root = (clone_dir / subdir).resolve() if subdir else clone_dir.resolve()
             if not root.is_relative_to(clone_dir.resolve()):
@@ -145,15 +164,28 @@ class GitSkillSource:
         finally:
             await asyncio.to_thread(shutil.rmtree, clone_dir, ignore_errors=True)
 
-    async def _clone(self, url: str, ref: str, dest: Path) -> None:
+    async def _clone(
+        self, url: str, ref: str, dest: Path, *, credential: Mapping[str, str] | None = None
+    ) -> None:
         argv = ["git", "clone", "--depth", "1", "--single-branch", "--no-tags", "--quiet"]
         if ref:
             argv += ["--branch", ref]
         argv += ["--", url, str(dest)]
+        # The credential goes in the environment and never in `argv`: `ps` and
+        # `/proc/*/cmdline` are world-readable, so a `token@host` URL here is
+        # readable by every other process on the box for the life of the clone.
+        # `GIT_TERMINAL_PROMPT`/`GIT_ASKPASS` stay: the header is supplied, so
+        # there is nothing to prompt for, and a 401 must fail rather than hang.
         env = os.environ | {
             "GIT_TERMINAL_PROMPT": "0",  # never hang on a credential prompt
             "GIT_ASKPASS": "true",
         }
+        try:
+            if credential is not None:
+                await require_git_config_env_support()
+            env |= git_auth_env(url, credential, environ=os.environ)
+        except GitAuthError as error:
+            raise SkillSourceError(str(error)) from error
         try:
             process = await asyncio.create_subprocess_exec(
                 *argv,
@@ -172,7 +204,13 @@ class GitSkillSource:
                 f"cloning {_redact(url)} timed out after {self._timeout_s:.0f}s"
             ) from error
         if process.returncode != 0:
-            detail = stderr.decode("utf-8", errors="replace").strip().splitlines()
+            message = stderr.decode("utf-8", errors="replace")
+            detail = message.strip().splitlines()
+            if looks_like_auth_failure(message):
+                raise SkillSourceError(
+                    auth_failure_message(_redact(url), had_credential=credential is not None)
+                    + (f": {detail[-1]}" if detail else "")
+                )
             raise SkillSourceError(
                 f"could not clone {_redact(url)}"
                 + (f" (ref {ref!r})" if ref else "")

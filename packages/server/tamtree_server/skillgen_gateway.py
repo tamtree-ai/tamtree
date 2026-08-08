@@ -34,6 +34,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, cast
 
+from fastapi import Request
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -42,7 +43,9 @@ from tamtree_ai.skillscan import MAX_SKILL_BYTES
 from tamtree_sdk.ids import uuid7
 
 from tamtree_server.concurrency import concurrency_exceeded
-from tamtree_server.v1 import ApiError, V1Deps
+from tamtree_server.ratelimit import KeyLimits, RateLimited
+from tamtree_server.settings import Settings
+from tamtree_server.v1 import ApiError, V1Deps, check_budget
 
 __all__ = [
     "GENERATOR_FLOW_ENV",
@@ -225,16 +228,54 @@ class SkillGenerator:
         self,
         deps: V1Deps,
         *,
+        request: Request | None = None,
         flow_id: str | None = None,
         poll_interval_s: float = 2.0,
         poll_timeout_s: float = 120.0,
     ) -> None:
         self._deps = deps
+        # The rate limiter hangs off `app.state`, so the gate needs the request
+        # the way `studio._check_code_gen_rate` does. Optional so a unit test can
+        # drive the generator without an app.
+        self._request = request
         # Read once per instance (one per request), so a test can override the
         # env without the value being captured at import time.
         self._flow_id = flow_id if flow_id is not None else os.environ.get(GENERATOR_FLOW_ENV, "")
         self._poll_interval_s = poll_interval_s
         self._poll_timeout_s = poll_timeout_s
+
+    # -- spend gates -----------------------------------------------------------
+
+    async def _check_budget(self, workspace_id: str) -> None:
+        """P4.9 (§11.1): a spent budget rejects new spending with 402, before a
+        single provider token is bought."""
+        async with self._tx(workspace_id) as conn:
+            await check_budget(cast(AsyncConnection, conn), workspace_id)
+
+    async def _check_rate(self, workspace_id: str) -> None:
+        """TI-6, the skills arm: a per-workspace cap on the two endpoints that
+        spend provider money. Same limiter, same cap default and same fail-open
+        posture as `studio._check_code_gen_rate`."""
+        request = self._request
+        limiter = getattr(request.app.state, "rate_limiter", None) if request is not None else None
+        rpm = Settings().skill_gen_rate_per_min
+        if limiter is None or rpm <= 0:
+            return
+        limits = KeyLimits(key_ref=f"skillgen:{workspace_id}", rate_limit_rpm=rpm)
+        try:
+            await limiter.acquire(limits)
+        except RateLimited as error:
+            detail = (
+                {"retry_after_s": error.retry_after_s} if error.retry_after_s is not None else None
+            )
+            raise ApiError(429, error.code, error.message, detail=detail) from error
+
+    async def _check_spend_gates(self, workspace_id: str) -> None:
+        """Budget first (402), then the rate cap (429) — the `generate_code`
+        order, so a workspace that is out of money is told that rather than
+        being told to slow down."""
+        await self._check_budget(workspace_id)
+        await self._check_rate(workspace_id)
 
     # -- shared model plumbing -------------------------------------------------
 
@@ -273,11 +314,15 @@ class SkillGenerator:
     # -- generate --------------------------------------------------------------
 
     async def generate(self, workspace_id: str, body: SkillGenerateIn) -> SkillGenerateOut:
-        generated = (
-            await self._generate_via_flow(workspace_id, body.prompt)
-            if self._flow_id
-            else await self._generate_builtin(workspace_id, body)
-        )
+        if self._flow_id:
+            # The flow branch spends through a *run*, so it is admitted by the
+            # ordinary run-admission gates inside `_start_generator_run`
+            # (budget + the concurrent-run quota) rather than by the model-call
+            # rate cap — one throughput gate per branch, not two.
+            generated = await self._generate_via_flow(workspace_id, body.prompt)
+        else:
+            await self._check_spend_gates(workspace_id)
+            generated = await self._generate_builtin(workspace_id, body)
         return SkillGenerateOut(
             skill_markdown=generated.skill_markdown,
             model_used=generated.model_used,
@@ -381,6 +426,9 @@ class SkillGenerator:
         await store.put_json(input_ref, {"main": [{"json": {"prompt": prompt}}]})
 
         async with self._tx(workspace_id) as conn:
+            # Same admission pair every other API-triggered run takes: 402 when
+            # the month's budget is spent, then the concurrent-run quota.
+            await check_budget(cast(AsyncConnection, conn), workspace_id)
             if await concurrency_exceeded(cast(AsyncConnection, conn), workspace_id):
                 raise ApiError(
                     429,
@@ -479,6 +527,7 @@ class SkillGenerator:
                 raise ApiError(
                     422, "validation_error", "transcript roles must be 'user' or 'assistant'"
                 )
+        await self._check_spend_gates(workspace_id)
         raw_profile = await self._profile(workspace_id, None)
         messages: list[dict[str, str]] = [{"role": "system", "content": REFINE_SYSTEM_PROMPT}]
         messages += [{"role": turn.role, "content": turn.content} for turn in body.transcript]

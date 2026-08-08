@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol, cast
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -290,17 +290,22 @@ async def _dispatch_skill_scan(deps: V1Deps, workspace_id: str, skill_version_id
 
 @skills_router.post("/generate")
 async def generate_skill(
-    body: SkillGenerateIn, ctx: WorkspaceDep, deps: DepsDep
+    body: SkillGenerateIn, request: Request, ctx: WorkspaceDep, deps: DepsDep
 ) -> SkillGenerateOut:
-    """Draft a SKILL.md from a sentence or two. Persists nothing."""
-    return await SkillGenerator(deps).generate(ctx.workspace_id, body)
+    """Draft a SKILL.md from a sentence or two. Persists nothing.
+
+    `request` is here for the spend gates — budget (402) and the per-workspace
+    rate cap (429), whose limiter hangs off `app.state`."""
+    return await SkillGenerator(deps, request=request).generate(ctx.workspace_id, body)
 
 
 @skills_router.post("/refine")
-async def refine_skill(body: SkillRefineIn, ctx: WorkspaceDep, deps: DepsDep) -> SkillRefineOut:
+async def refine_skill(
+    body: SkillRefineIn, request: Request, ctx: WorkspaceDep, deps: DepsDep
+) -> SkillRefineOut:
     """Revise a draft through one chat turn. Stateless — the client holds the
     transcript, so there is no conversation to leak, expire or migrate."""
-    return await SkillGenerator(deps).refine(ctx.workspace_id, body)
+    return await SkillGenerator(deps, request=request).refine(ctx.workspace_id, body)
 
 
 @skills_router.get("")

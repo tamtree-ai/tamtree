@@ -22,6 +22,7 @@ from tamtree_sdk import PluginRegistry
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.crypto import EnvelopeCrypto
+from tamtree_server.ratelimit import RateLimited
 from tamtree_server.skillgen_gateway import (
     GENERATOR_FLOW_ENV,
     SkillGenerateIn,
@@ -29,6 +30,8 @@ from tamtree_server.skillgen_gateway import (
 )
 from tamtree_server.v1 import V1Deps
 from temporalio.client import Client as TemporalClient
+
+from .test_budgets_api import _insert_usage
 
 CSRF = {"X-Tamtree-Client": "studio"}
 ROOT_KEY = b"\x05" * 32
@@ -631,6 +634,119 @@ async def test_refine_input_bounds_are_enforced(
         headers=CSRF,
     )
     assert bad_role.status_code == 422, bad_role.text
+
+
+# -- the spend gates: budget (402) and the rate cap (429) -----------------------
+#
+# Both routes buy provider tokens, so both stand behind the same two gates every
+# other spending endpoint does (`studio.generate_code` is the reference). The
+# tests below are the reason those gates cannot quietly go missing again.
+
+
+async def _seed_over_budget(admin_engine: AsyncEngine, workspace_id: str) -> None:
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO budgets (workspace_id, monthly_limit_usd, enabled)"
+                " VALUES (:ws, '0.01', true)"
+            ),
+            {"ws": workspace_id},
+        )
+    await _insert_usage(admin_engine, workspace_id, tokens_in=10, tokens_out=5, cost_usd="1.000000")
+
+
+class _AlwaysLimited:
+    async def acquire(self, limits: Any) -> bool:
+        raise RateLimited("rate_limited", "too many requests — slow down", retry_after_s=5)
+
+
+async def test_generate_is_refused_when_the_budget_is_spent(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, workspace_id = api
+    await _seed_model(admin_engine, workspace_id)
+    seen = _stub_router(monkeypatch, GOOD_SKILL)
+    await _seed_over_budget(admin_engine, workspace_id)
+
+    resp = await client.post("/api/skills/generate", json={"prompt": "refunds"}, headers=CSRF)
+    assert resp.status_code == 402, resp.text
+    assert resp.json()["error"]["code"] == "budget_exceeded"
+    assert seen == []  # refused before a single token was bought
+
+
+async def test_refine_is_refused_when_the_budget_is_spent(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, workspace_id = api
+    await _seed_model(admin_engine, workspace_id)
+    seen = _stub_router(monkeypatch, REFINE_REPLY)
+    await _seed_over_budget(admin_engine, workspace_id)
+
+    resp = await client.post(
+        "/api/skills/refine",
+        json={"current_markdown": GOOD_SKILL, "instruction": "tighten it"},
+        headers=CSRF,
+    )
+    assert resp.status_code == 402, resp.text
+    assert resp.json()["error"]["code"] == "budget_exceeded"
+    assert seen == []
+
+
+async def test_generate_is_rate_limited(
+    ws_app: FastAPI,
+    api: tuple[httpx.AsyncClient, str],
+    admin_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, workspace_id = api
+    await _seed_model(admin_engine, workspace_id)
+    seen = _stub_router(monkeypatch, GOOD_SKILL)
+    ws_app.state.rate_limiter = _AlwaysLimited()
+
+    resp = await client.post("/api/skills/generate", json={"prompt": "refunds"}, headers=CSRF)
+    assert resp.status_code == 429, resp.text
+    assert resp.json()["error"]["code"] == "rate_limited"
+    assert seen == []
+
+
+async def test_refine_is_rate_limited(
+    ws_app: FastAPI,
+    api: tuple[httpx.AsyncClient, str],
+    admin_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, workspace_id = api
+    await _seed_model(admin_engine, workspace_id)
+    seen = _stub_router(monkeypatch, REFINE_REPLY)
+    ws_app.state.rate_limiter = _AlwaysLimited()
+
+    resp = await client.post(
+        "/api/skills/refine",
+        json={"current_markdown": GOOD_SKILL, "instruction": "tighten it"},
+        headers=CSRF,
+    )
+    assert resp.status_code == 429, resp.text
+    assert resp.json()["error"]["code"] == "rate_limited"
+    assert seen == []
+
+
+async def test_the_flow_branch_is_admitted_by_the_run_gates(
+    api: tuple[httpx.AsyncClient, str],
+    admin_engine: AsyncEngine,
+    temporal: FakeTemporal,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The flow branch spends through a run, so it is gated where runs are
+    admitted — budget included — and no run row is created."""
+    client, workspace_id = api
+    await _seed_model(admin_engine, workspace_id)
+    monkeypatch.setenv(GENERATOR_FLOW_ENV, await _publish_generator_flow(client))
+    await _seed_over_budget(admin_engine, workspace_id)
+
+    resp = await client.post("/api/skills/generate", json={"prompt": "refunds"}, headers=CSRF)
+    assert resp.status_code == 402, resp.text
+    assert resp.json()["error"]["code"] == "budget_exceeded"
+    assert temporal.started == []
 
 
 def test_the_generator_prompt_teaches_a_shape_the_editor_can_show_formatted() -> None:

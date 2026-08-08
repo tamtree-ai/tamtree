@@ -51,6 +51,8 @@ const gitSource = (overrides: Partial<SkillSource> = {}): SkillSource => ({
   repo_path: '',
   upstream_state: 'current',
   last_checked_at: '2026-08-05T10:00:00Z',
+  credential_bound: false,
+  credential_name: null,
   ...overrides,
 });
 
@@ -302,6 +304,45 @@ describe('SkillDetailPage', () => {
     expect(screen.getByText('github.com/blader/humanizer')).toBeInTheDocument();
     expect(screen.getByText('main')).toBeInTheDocument();
     expect(screen.getByText('A newer version is available upstream.')).toBeInTheDocument();
+  });
+
+  it('names the bound credential, and nothing else about it (T7)', async () => {
+    stubApi({
+      items: [
+        skill({
+          source: gitSource({ credential_bound: true, credential_name: 'GitHub read-only' }),
+        }),
+      ],
+    });
+    mount();
+
+    expect(await screen.findByText('Credential')).toBeInTheDocument();
+    expect(screen.getByText('GitHub read-only')).toBeInTheDocument();
+    // A name is the whole of it: no id, no masked secret, no "reveal" that
+    // suggests there is something here to read.
+    expect(screen.queryByText(/•••|\*\*\*|Reveal/)).toBeNull();
+  });
+
+  it('says a deleted credential is why updates stopped, and that the fix is a re-import', async () => {
+    // There is no attach-to-existing endpoint by decision, so the message must
+    // not offer one — and "could not reach" would send the user to their VPN.
+    stubApi({
+      items: [skill({ source: gitSource({ credential_bound: true, credential_name: null }) })],
+    });
+    mount();
+
+    expect(await screen.findByText(/has been deleted/)).toBeInTheDocument();
+    expect(screen.getByText(/Import the skill again with a current one/)).toBeInTheDocument();
+    expect(screen.queryByText('Credential')).toBeNull();
+  });
+
+  it('says nothing about credentials for a public repository', async () => {
+    stubApi({ items: [skill({ source: gitSource() })] });
+    mount();
+
+    await screen.findByText('Where it came from');
+    expect(screen.queryByText('Credential')).toBeNull();
+    expect(screen.queryByText(/has been deleted/)).toBeNull();
   });
 
   it('hints at re-importing when the skill predates update tracking', async () => {

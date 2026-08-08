@@ -36,6 +36,8 @@ const gitSource = (overrides: Partial<SkillSource> = {}): SkillSource => ({
   repo_path: '',
   upstream_state: 'current',
   last_checked_at: '2026-08-05T10:00:00Z',
+  credential_bound: false,
+  credential_name: null,
   ...overrides,
 });
 
@@ -69,6 +71,8 @@ describe('hasUpdateAvailable', () => {
       repo_path: null,
       upstream_state: 'update_available',
       last_checked_at: null,
+      credential_bound: false,
+      credential_name: null,
     };
     expect(hasUpdateAvailable(skill({ source }))).toBe(false);
   });

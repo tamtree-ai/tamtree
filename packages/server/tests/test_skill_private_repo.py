@@ -654,3 +654,56 @@ async def test_an_unbound_credential_still_deletes_without_force(
     credential_id = await _basic_auth_credential(client)
     deleted = await client.delete(f"/api/credentials/{credential_id}", headers=CSRF)
     assert deleted.status_code == 204, deleted.text
+
+
+# -- T7: the binding is visible as a name, and only as a name ------------------
+
+
+async def test_the_skill_names_its_bound_credential_and_nothing_else_about_it(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """A reader needs to know *which* credential a private skill depends on —
+    the name is what they recognise, and it is nothing they cannot already read
+    at `GET /api/credentials`, which is a viewer route. The id is not returned:
+    it answers no question the page asks."""
+    client, _ = api
+    skill_id, _ = await _import_private(client)
+
+    listed = await client.get("/api/skills")
+    assert listed.status_code == 200, listed.text
+    (skill,) = [item for item in listed.json()["items"] if item["id"] == skill_id]
+    assert skill["source"]["credential_bound"] is True
+    assert skill["source"]["credential_name"] == "Acme GitHub"
+    assert "credential_id" not in skill["source"]
+    assert PASSWORD not in listed.text
+
+
+async def test_a_public_skill_reports_no_binding(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """IS-PR2 on the response: a public import reads exactly as it did."""
+    client, _ = api
+    imported = await _import(client, "https://github.com/acme/public.git")
+    assert imported.status_code == 201, imported.text
+    source_out = imported.json()["items"][0]["source"]
+    assert source_out["credential_bound"] is False
+    assert source_out["credential_name"] is None
+
+
+async def test_a_force_deleted_credential_leaves_the_binding_visible_but_unnamed(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """0088 has no FK, so a forced delete leaves the binding pointing at nothing
+    rather than silently unlinking it. That state is exactly what the page has
+    to explain — bound, unnamed, and every fetch from here a 422 — and an
+    `ON DELETE SET NULL` would have erased the evidence for it."""
+    client, _ = api
+    skill_id, credential_id = await _import_private(client)
+
+    deleted = await client.delete(f"/api/credentials/{credential_id}?force=true", headers=CSRF)
+    assert deleted.status_code == 204, deleted.text
+
+    listed = await client.get("/api/skills")
+    (skill,) = [item for item in listed.json()["items"] if item["id"] == skill_id]
+    assert skill["source"]["credential_bound"] is True
+    assert skill["source"]["credential_name"] is None

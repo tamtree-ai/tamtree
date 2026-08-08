@@ -62,6 +62,8 @@ const gitSource = (overrides: Partial<SkillSource> = {}): SkillSource => ({
   repo_path: '',
   upstream_state: 'current',
   last_checked_at: '2026-08-05T10:00:00Z',
+  credential_bound: false,
+  credential_name: null,
   ...overrides,
 });
 

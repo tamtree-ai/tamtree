@@ -88,6 +88,19 @@ class SkillSourceOut(BaseModel):
     repo_path: str | None = None
     upstream_state: str = "unknown"
     last_checked_at: datetime | None = None
+    #: Whether a stored credential was bound at import (T7). The id itself is
+    #: not returned: it answers no question the UI has, and the *name* is what a
+    #: reader recognises.
+    credential_bound: bool = False
+    #: That credential's name — never its secret, never a masked secret. `None`
+    #: while `credential_bound` is true means it has since been deleted, which
+    #: is the state every later fetch 422s on and the one worth showing: the fix
+    #: is a re-import (there is no attach-to-existing endpoint, by decision).
+    #:
+    #: Read through the same workspace-scoped transaction as the skill, so RLS
+    #: on `credentials` fences it — a row from another workspace cannot resolve
+    #: to a name here even if a `credential_id` somehow named one.
+    credential_name: str | None = None
 
 
 class SkillOut(BaseModel):
@@ -149,6 +162,8 @@ class SkillRow(Protocol):
     repo_path: str | None
     upstream_state: str | None
     last_checked_at: datetime | None
+    credential_id: str | None
+    credential_name: str | None
 
 
 def _parse_findings(raw: object) -> list[ScanFindingOut]:
@@ -182,6 +197,8 @@ def _skill_out(row: SkillRow) -> SkillOut:
             repo_path=row.repo_path,
             upstream_state=str(row.upstream_state or "unknown"),
             last_checked_at=row.last_checked_at,
+            credential_bound=row.credential_id is not None,
+            credential_name=row.credential_name,
         )
         if row.source_kind
         else None
@@ -227,10 +244,15 @@ _SKILL_SELECT = (
     " COALESCE(v.scan_findings, '[]'::jsonb) AS scan_findings,"
     " COALESCE(att.attached_agents, 0) AS attached_agents,"
     " r.kind::text AS source_kind, r.repo_url, r.repo_ref, r.repo_path,"
-    " r.upstream_state::text AS upstream_state, r.last_checked_at"
+    " r.upstream_state::text AS upstream_state, r.last_checked_at,"
+    " r.credential_id::text AS credential_id, cred.name AS credential_name"
     " FROM skills s"
     " LEFT JOIN skill_versions v ON v.id = s.active_version_id"
     " LEFT JOIN skill_source_refs r ON r.skill_id = s.id"
+    # LEFT, and no FK behind it (0088): a force-deleted credential leaves the
+    # binding pointing at nothing, and the skill still has to render. That is
+    # the row `credential_bound && !credential_name` is for.
+    " LEFT JOIN credentials cred ON cred.id = r.credential_id"
     f" LEFT JOIN ({_ATTACHED_AGENTS_SQL}) att ON att.skill_id = s.id"
 )
 

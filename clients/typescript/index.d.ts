@@ -5138,6 +5138,13 @@ export interface components {
          *     `skill_source_refs` existed, which the client renders as inline.
          */
         SkillSourceOut: {
+            /**
+             * Credential Bound
+             * @default false
+             */
+            credential_bound: boolean;
+            /** Credential Name */
+            credential_name?: string | null;
             /** Kind */
             kind: string;
             /** Last Checked At */

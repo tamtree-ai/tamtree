@@ -35,6 +35,12 @@ export interface SkillSource {
   repo_path: string | null;
   upstream_state: UpstreamState;
   last_checked_at: string | null;
+  /** A stored credential was bound at import — the repository is a private one. */
+  credential_bound: boolean;
+  /** Its name, never a secret. `null` while `credential_bound` is true means the
+   *  credential was deleted, and every fetch from here on 422s until the skill
+   *  is re-imported with a current one. */
+  credential_name: string | null;
 }
 
 export interface Skill {

@@ -25,7 +25,7 @@
  * import. The dialog's own UI is covered by the paste tests below and by
  * `SkillImportDialog.test.tsx`.
  *
- * Artifacts land in the seeded dev workspace (stamped names, cleaned up
+ * Artifacts land in the seeded dev workspace (uniquely tagged names, cleaned up
  * best-effort at the end of each test) — the `agent-detail.spec.ts` posture.
  */
 
@@ -39,6 +39,20 @@ import { expect, test, type Page } from '@playwright/test';
 const DEV = { email: 'dev@tamtree.local', password: 'tamtree dev sandbox' };
 const CSRF = { 'X-Tamtree-Client': 'studio' };
 const STAMP = Date.now();
+
+/**
+ * The unique-per-run tag skill names carry — deliberately **short**.
+ *
+ * A skill's name is scanned as content like everything else, and any token of
+ * `ENTROPY_MIN_LENGTH` (24) characters or more gets entropy-checked. A name
+ * like `e2e-advisory-skill-1786158553037` is one 32-char token whose entropy
+ * lands right on the boundary: some timestamps earn a `near_threshold_entropy`
+ * advisory, and some cross `ENTROPY_THRESHOLD` and are **blocked outright** —
+ * which made this file pass or fail depending on the digits the clock produced.
+ * The scanner is right both times; the fixture was wrong. Six base-36
+ * characters keep every name under the floor and still unique per run.
+ */
+const TAG = Date.now().toString(36).slice(-6);
 
 /** A key-shaped literal the scanner blocks on: `AKIA` + 16 upper/digit chars.
  *  Assembled rather than written whole so a secret scanner reading this file
@@ -126,7 +140,7 @@ async function deleteSkillByName(page: Page, name: string) {
 }
 
 test('Git import: provenance, an upstream commit, and the reviewed update', async ({ page }) => {
-  const skillName = `e2e-git-skill-${STAMP}`;
+  const skillName = `git-skill-${TAG}`;
   const first = skillMarkdown(
     skillName,
     'Use when triaging an inbound support email before it reaches a human.',
@@ -199,7 +213,7 @@ test('Git import: provenance, an upstream commit, and the reviewed update', asyn
 test('A pasted skill carrying a key is quarantined, and no agent can attach it', async ({
   page,
 }) => {
-  const skillName = `e2e-leaky-skill-${STAMP}`;
+  const skillName = `key-skill-${TAG}`;
   const agentName = `Skills E2E Quarantine ${STAMP}`;
 
   await signIn(page);
@@ -259,7 +273,7 @@ test('A pasted skill carrying a key is quarantined, and no agent can attach it',
 test('A weak description is an advisory, not a block — it still attaches (DoD-4)', async ({
   page,
 }) => {
-  const skillName = `e2e-advisory-skill-${STAMP}`;
+  const skillName = `adv-skill-${TAG}`;
   const agentName = `Skills E2E Advisory ${STAMP}`;
 
   await signIn(page);

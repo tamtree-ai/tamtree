@@ -654,6 +654,10 @@ class _GitOrigin(Protocol):
     #: The frontmatter name upstream calls this skill, recorded at import.
     #: NULL for rows written before migration 0087, which fall back to `name`.
     source_name: str | None
+    #: The credential bound at import (migration 0088) — an id, never a secret,
+    #: re-resolved at every fetch. NULL means a public repository, or a skill
+    #: imported before this existed; both fetch anonymously, as they always did.
+    credential_id: str | None
     #: The skill's *live* local name — editable, so never a match key.
     name: str
 
@@ -669,7 +673,11 @@ async def _git_origin(conn: AsyncConnection, skill_id: str) -> _GitOrigin:
             text(
                 "SELECT r.repo_url, r.repo_ref, r.repo_path, r.imported_commit_sha,"
                 " r.upstream_commit_sha, r.upstream_state::text AS upstream_state,"
-                " r.last_checked_at, r.source_name, s.name"
+                # `::text` because the column is `uuid` and resolve-or-422 works
+                # on the string form: handing it a driver-native UUID object
+                # would blow up the shape check that exists to keep a malformed
+                # id from becoming a 500 about SQL.
+                " r.last_checked_at, r.source_name, r.credential_id::text AS credential_id, s.name"
                 " FROM skill_source_refs r JOIN skills s ON s.id = r.skill_id"
                 " WHERE r.skill_id = :id AND r.kind = 'git'"
             ),
@@ -690,7 +698,9 @@ def _git_source(deps: V1Deps) -> Any:
     return source
 
 
-async def _fetch_upstream_document(deps: V1Deps, origin: _GitOrigin) -> tuple[str, str | None]:
+async def _fetch_upstream_document(
+    deps: V1Deps, workspace_id: str, origin: _GitOrigin
+) -> tuple[str, str | None]:
     """The upstream copy of this one skill: `(content_md, commit_sha)`.
 
     Refetches through the registered source with the stored coordinates, then
@@ -712,7 +722,22 @@ async def _fetch_upstream_document(deps: V1Deps, origin: _GitOrigin) -> tuple[st
             "skill_source_error",
             f"only https:// repository URLs are allowed, got {redact_upstream(url)!r}",
         )
-    config = {"url": url, "ref": origin.repo_ref or "", "path": origin.repo_path or ""}
+    config: dict[str, Any] = {
+        "url": url,
+        "ref": origin.repo_ref or "",
+        "path": origin.repo_path or "",
+    }
+    # Re-resolved here, not carried from import: the secret is never stored
+    # beside the skill, and a rotated credential must take effect on the next
+    # fetch without anyone re-importing. Through `_resolve_skill_credential`
+    # because that is where the host allowlist lives (CP-PR1 finding 1) — a
+    # second resolver would be a second way around it. The stored `repo_url` is
+    # redacted but keeps its host, which is all the check reads.
+    credential = await _resolve_skill_credential(
+        deps, workspace_id, origin.credential_id, repo_url=url
+    )
+    if credential is not None:
+        config["credential"] = credential
     try:
         documents = await source.fetch(config)
     except Exception as error:  # a plugin boundary: anything may come out
@@ -758,9 +783,19 @@ async def check_skill_upstream(
         )
 
     allow_local = getattr(_git_source(deps), "allow_local_urls", False)
+    # The seam that is easy to miss: this is a `git ls-remote` of its own and
+    # never goes through the `SkillSource`, so authenticating the clone path
+    # alone would leave a private repository reporting "could not reach" from
+    # the one call the listing page makes on every visit.
+    credential = await _resolve_skill_credential(
+        deps, ctx.workspace_id, origin.credential_id, repo_url=str(origin.repo_url or "")
+    )
     try:
         upstream_sha = await ls_remote(
-            str(origin.repo_url or ""), str(origin.repo_ref or ""), allow_local_urls=allow_local
+            str(origin.repo_url or ""),
+            str(origin.repo_ref or ""),
+            credential=credential,
+            allow_local_urls=allow_local,
         )
     except UpstreamError as error:
         raise ApiError(422, "skill_source_error", str(error)) from error
@@ -805,7 +840,7 @@ async def preview_skill_update(skill_id: str, ctx: WorkspaceDep, deps: DepsDep) 
         row = await _fetch_skill(conn, skill_id)
     if row is None:  # pragma: no cover - _git_origin already required it
         raise ApiError(404, "not_found", f"skill {skill_id} not found")
-    upstream_md, upstream_commit = await _fetch_upstream_document(deps, origin)
+    upstream_md, upstream_commit = await _fetch_upstream_document(deps, ctx.workspace_id, origin)
     current_md = str(row.content_md or "")
     return UpdatePreviewOut(
         current_md=current_md,
@@ -829,7 +864,7 @@ async def import_skill_update(skill_id: str, ctx: WorkspaceDep, deps: DepsDep) -
         row = await _fetch_skill(conn, skill_id)
     if row is None:  # pragma: no cover - _git_origin already required it
         raise ApiError(404, "not_found", f"skill {skill_id} not found")
-    upstream_md, upstream_commit = await _fetch_upstream_document(deps, origin)
+    upstream_md, upstream_commit = await _fetch_upstream_document(deps, ctx.workspace_id, origin)
 
     if upstream_md == str(row.content_md or ""):
         # Nothing to import. Record that we looked, so the badge clears.

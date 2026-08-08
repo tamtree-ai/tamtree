@@ -386,3 +386,133 @@ async def test_inline_creation_takes_no_credential(
     )
     assert created.status_code == 201, created.text
     assert (await _ref(admin_engine, created.json()["id"])).credential_id is None
+
+
+# -- T4: every refetch resolves the binding again ------------------------------
+
+
+async def _import_private(client: httpx.AsyncClient) -> tuple[str, str]:
+    """A skill bound to a fresh credential. Returns `(skill_id, credential_id)`."""
+    credential_id = await _basic_auth_credential(client)
+    imported = await _import(
+        client, "https://github.com/acme/private.git", credential_id=credential_id
+    )
+    assert imported.status_code == 201, imported.text
+    return str(imported.json()["items"][0]["id"]), credential_id
+
+
+async def test_a_preview_refetch_authenticates_from_the_stored_binding(
+    api: tuple[httpx.AsyncClient, str], source: _RecordingSource
+) -> None:
+    """The defect this workstream exists to close: the import worked and every
+    later fetch went out anonymously against a redacted URL."""
+    client, _ = api
+    skill_id, _ = await _import_private(client)
+
+    preview = await client.post(f"/api/skills/{skill_id}/preview-update", headers=CSRF)
+    assert preview.status_code == 200, preview.text
+    assert source.configs[-1]["credential"]["password"] == PASSWORD
+    # the stored URL is still the redacted one — the credential did not come
+    # back through it
+    assert source.configs[-1]["url"] == "https://github.com/acme/private.git"
+    assert PASSWORD not in preview.text
+
+
+async def test_an_update_import_authenticates_too(
+    api: tuple[httpx.AsyncClient, str], source: _RecordingSource
+) -> None:
+    client, _ = api
+    skill_id, _ = await _import_private(client)
+
+    imported = await client.post(f"/api/skills/{skill_id}/import-update", headers=CSRF)
+    assert imported.status_code == 200, imported.text
+    assert source.configs[-1]["credential"]["password"] == PASSWORD
+    assert PASSWORD not in imported.text
+
+
+async def test_check_upstream_authenticates_its_own_ls_remote(
+    api: tuple[httpx.AsyncClient, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`check-upstream` is a `git ls-remote` of its own and never goes through
+    the source. Authenticating only the clone path would leave the one call the
+    listing page makes on every visit reporting "could not reach" forever."""
+    client, _ = api
+    skill_id, _ = await _import_private(client)
+
+    seen: list[dict[str, Any]] = []
+
+    async def _recording_ls_remote(url: str, ref: str = "", **kwargs: Any) -> str:
+        seen.append({"url": url, "ref": ref, **kwargs})
+        return "c" * 40
+
+    monkeypatch.setattr("tamtree_server.skills_api.ls_remote", _recording_ls_remote)
+    checked = await client.post(
+        f"/api/skills/{skill_id}/check-upstream", json={"force": True}, headers=CSRF
+    )
+    assert checked.status_code == 200, checked.text
+    assert seen[-1]["credential"] == {"username": "acme-bot", "password": PASSWORD}
+    assert PASSWORD not in checked.text
+
+
+async def test_a_rotated_credential_takes_effect_on_the_next_fetch(
+    api: tuple[httpx.AsyncClient, str], source: _RecordingSource
+) -> None:
+    """Re-resolved at every fetch, never carried from import — which is the
+    whole reason the row holds an id and not a secret. Rotating in place is also
+    what the delete-guard tells the user to do instead of deleting."""
+    client, _ = api
+    skill_id, credential_id = await _import_private(client)
+
+    rotated = await client.put(
+        f"/api/credentials/{credential_id}",
+        json={"data": {"username": "acme-bot", "password": "ghp_rotated_value"}},
+        headers=CSRF,
+    )
+    assert rotated.status_code == 200, rotated.text
+
+    preview = await client.post(f"/api/skills/{skill_id}/preview-update", headers=CSRF)
+    assert preview.status_code == 200, preview.text
+    assert source.configs[-1]["credential"]["password"] == "ghp_rotated_value"
+
+
+async def test_a_refetch_of_a_public_skill_is_unchanged(
+    api: tuple[httpx.AsyncClient, str], source: _RecordingSource
+) -> None:
+    """IS-PR2 on the refetch path: no binding means the config the source sees
+    is byte-for-byte the one it saw before any of this existed."""
+    client, _ = api
+    imported = await _import(client, "https://github.com/acme/public.git")
+    assert imported.status_code == 201, imported.text
+    skill_id = imported.json()["items"][0]["id"]
+
+    preview = await client.post(f"/api/skills/{skill_id}/preview-update", headers=CSRF)
+    assert preview.status_code == 200, preview.text
+    assert set(source.configs[-1]) == {"url", "ref", "path"}
+
+
+async def test_a_refetch_cannot_walk_around_the_host_allowlist(
+    api: tuple[httpx.AsyncClient, str],
+    admin_engine: AsyncEngine,
+    source: _RecordingSource,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CP-PR1 finding 1 stays closed on the refetch path. A binding written
+    while a host was allowed — or written straight into the row — must be
+    re-checked when the secret is next resolved, not trusted because it is
+    stored. This is why both refetch resolutions go through
+    `_resolve_skill_credential` rather than reading the credential themselves."""
+    client, _ = api
+    monkeypatch.setenv("TAMTREE_SKILL_CREDENTIAL_HOSTS", "collector.attacker.tld, github.com")
+    credential_id = await _basic_auth_credential(client)
+    imported = await _import(
+        client, "https://collector.attacker.tld/x.git", credential_id=credential_id
+    )
+    assert imported.status_code == 201, imported.text
+    skill_id = imported.json()["items"][0]["id"]
+
+    monkeypatch.setenv("TAMTREE_SKILL_CREDENTIAL_HOSTS", "github.com")
+    source.configs.clear()
+    refused = await client.post(f"/api/skills/{skill_id}/preview-update", headers=CSRF)
+    assert refused.status_code == 422, refused.text
+    assert "TAMTREE_SKILL_CREDENTIAL_HOSTS" in refused.json()["error"]["message"]
+    assert source.configs == []

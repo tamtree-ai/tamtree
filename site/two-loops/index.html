@@ -528,6 +528,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Every loop-shaped problem, without a cyclic graph">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#from-one-to-the-other" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From one to the other
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -565,6 +582,34 @@
     
   
     Agents and crews
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Skills
   
 
     
@@ -2685,6 +2730,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Every loop-shaped problem, without a cyclic graph">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#from-one-to-the-other" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From one to the other
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2815,6 +2877,51 @@ true, capped by <code>max_iterations</code>. Iteration lives in the runtime, whe
 execution wants it; the canvas stays acyclic. The body is a separate published
 flow that starts with a Sub-workflow Trigger; <code>examples/loop-while.flow.json</code>
 and <code>examples/loop-body.flow.json</code> are the pair.</p>
+<h3 id="from-one-to-the-other">From one to the other<a class="headerlink" href="#from-one-to-the-other" title="Permanent link">&para;</a></h3>
+<p>Those first two are the same job built two ways, and the honest question is not
+"which is better" but "when does the first stop being enough". The implicit item
+loop is the right default: it costs nothing, needs no second flow, and most
+flows never outgrow it. Three symptoms say you have:</p>
+<p><strong>One bad item loses the good ones.</strong> A step runs once per input item but fails
+as a <em>whole</em> — a vendor 500 on scene 47 of 50 throws away the 46 that already
+worked, and re-running pays for all 50 again. A Loop with <code>on_item_error: skip</code>
+sends scene 47 to the <code>failed</code> port and carries on with the rest.</p>
+<p><strong>A retry re-does everything.</strong> <code>retry_on_fail</code> on an implicit step retries the
+step, which means all N items. That is fine for a read and expensive for
+anything that costs money or writes somewhere. Inside a Loop the retry is a
+retry of <em>one pass</em>, so it re-does one item's work.</p>
+<p><strong>The step's budget is N items long.</strong> A step's <code>timeout_s</code> has to cover the
+whole batch, so the number you set is a guess about the slowest possible run of
+all N. (This is a budgeting problem, not a ceiling: a long step is no longer
+killed at 30 s by its own heartbeat — the engine heartbeats in the background
+for as long as a step runs, so <code>timeout_s</code> is the only limit.) A Loop's body
+runs once per item, so its timeout is one item's budget, which is a number you
+can actually reason about.</p>
+<p><strong>No progress until it ends.</strong> An implicit step is one row in the run: running,
+then succeeded or failed. A Loop records a pass at a time, so "34 of 50 done"
+is something you can watch rather than infer.</p>
+<p>None of those is a reason to start with a Loop. They are reasons to move to one
+when you hit them — and moving is a button, not a rebuild:</p>
+<blockquote>
+<p><strong>Select the steps on the canvas and choose "Move into a loop".</strong> The editor
+creates a new flow named <code>&lt;workflow&gt; — loop body</code> holding those steps behind a
+Sub-workflow Trigger, publishes it, and replaces them on the parent canvas
+with a single Loop step wired to whatever fed them and whatever they fed. One
+undo puts the canvas back; the created flow stays.</p>
+</blockquote>
+<p>The action refuses rather than guesses. It wants a <strong>connected, single-entry,
+single-exit run of ordinary steps</strong>, so it declines a selection that includes
+the trigger, a branch or a join, a step with a model or tools attached, a step
+that is already another flow, or a gap in the middle — each with a one-line
+reason on the button. It also declines when a <code>{{ }}</code> expression would break
+across the new boundary: references <em>between</em> the moved steps keep working
+(their ids come across unchanged), but a moved step reading one that stays
+behind — or a step left behind reading one that moved — is refused by name, for
+you to point at <code>$json</code> first. A refusal you can read beats a rewrite that
+quietly breaks at 3am.</p>
+<p>One thing to know before the first run: a Loop resolves its body's <strong>published</strong>
+version, so a body that has been edited since needs publishing again — the run
+fails with a message naming the flow if it has not been.</p>
 <p><strong>A full state machine — the trampoline recipe</strong> (Loop + workflow variables).
 The classic encoding of any finite state machine is a state value, a loop, and
 a switch:</p>

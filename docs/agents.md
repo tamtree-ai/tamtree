@@ -18,9 +18,10 @@ An agent's capabilities are additive rows, not a single blob:
 - **Tools** — what it's allowed to *do*. Only approved tools can be
   attached; a workspace admin approves tools registered from an
   [MCP server](extend/mcp.md) or built in.
-- **Skills** — written know-how it follows. Attaching pins the exact
-  **version** of the skill — a later edit to that skill does not change this
-  agent until you re-attach it.
+- **[Skills](skills.md)** — written know-how it follows. Attaching pins the
+  exact **version** of the skill — a later edit to that skill does not change
+  this agent until you re-attach it, and only a skill that has passed its
+  safety check can be attached at all.
 - **Knowledge** — sources it can search before answering.
 - **Policies** — guardrail rules. Mandatory policies always apply and
   aren't listed on the agent; advisory policies are opt-in per agent.

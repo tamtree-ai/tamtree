@@ -56,6 +56,7 @@ nav:
   - Concepts:
       - The two loops (vs. LangGraph): two-loops.md
       - Agents and crews: agents.md
+      - Skills: skills.md
       - How your workflows work together: composition.md
       - Shaping data between steps: shaping-data.md
       - Building a workflow by describing it: composer.md

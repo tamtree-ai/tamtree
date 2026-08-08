@@ -377,13 +377,23 @@ describe('json param commit', () => {
     expect(parseJsonParam('{{ $json["total"] }}')).toBe('{{ $json["total"] }}');
   });
 
-  it('commits the edited JSON on blur', () => {
+  // R3-F-013: blur-only commit dropped edits on any save path that doesn't
+  // blur the textarea first (⌘S, a programmatic submit). Valid JSON now
+  // commits as it's typed; blur remains the fallback for a string mid-edit.
+  it('commits valid JSON as it is typed, not only on blur', () => {
     const { onChange } = panel([FIELDS.json]);
     const textarea = screen.getByRole('textbox');
     fireEvent.change(textarea, { target: { value: '{"a": 1}' } });
-    expect(onChange).not.toHaveBeenCalled(); // commit is on blur, not per keystroke
-    fireEvent.blur(textarea);
     expect(onChange).toHaveBeenCalledWith('body', { a: 1 });
+  });
+
+  it('commits the raw string on blur when the text never became valid JSON', () => {
+    const { onChange } = panel([FIELDS.json]);
+    const textarea = screen.getByRole('textbox');
+    fireEvent.change(textarea, { target: { value: '{"mid-edit":' } });
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.blur(textarea);
+    expect(onChange).toHaveBeenCalledWith('body', '{"mid-edit":');
   });
 });
 

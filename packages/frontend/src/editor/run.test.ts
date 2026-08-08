@@ -132,6 +132,40 @@ describe('applyRunEvent', () => {
     expect(progress.messages.at(-1)).toMatchObject({ type: 'user', content: 'ORD-42' });
   });
 
+  // R2-F-003: the chat panels append an `optimistic-…` user bubble locally
+  // before the server echoes the same turn back over SSE as `human_message`.
+  it('replaces a matching optimistic user bubble instead of appending a second one', () => {
+    const withOptimistic: RunProgress = {
+      ...base(),
+      messages: [{ id: 'optimistic-1', type: 'user', content: 'ORD-42' }],
+    };
+    const progress = applyRunEvent(withOptimistic, { event: 'human_message', content: 'ORD-42' });
+    expect(progress.messages).toHaveLength(1);
+    expect(progress.messages[0]).toMatchObject({ type: 'user', content: 'ORD-42' });
+    expect(progress.messages[0].id).not.toBe('optimistic-1'); // reconciled onto the real event id
+  });
+
+  it('appends rather than replaces when the optimistic content does not match', () => {
+    const withOptimistic: RunProgress = {
+      ...base(),
+      messages: [{ id: 'optimistic-1', type: 'user', content: 'ORD-42' }],
+    };
+    const progress = applyRunEvent(withOptimistic, {
+      event: 'human_message',
+      content: 'ORD-43',
+    });
+    expect(progress.messages.map((item) => item.type === 'user' && item.content)).toEqual([
+      'ORD-42',
+      'ORD-43',
+    ]);
+  });
+
+  it('appends normally when there is no preceding optimistic bubble', () => {
+    const progress = play([{ event: 'human_message', content: 'ORD-42' }]);
+    expect(progress.messages).toHaveLength(1);
+    expect(progress.messages[0]).toMatchObject({ type: 'user', content: 'ORD-42' });
+  });
+
   it('updates cumulative usage', () => {
     const progress = play([
       { event: 'usage', tokens_in: 120, tokens_out: 45, cost_usd: 0.014 },

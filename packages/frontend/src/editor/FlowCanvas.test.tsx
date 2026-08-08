@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { StrictMode } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -478,6 +479,52 @@ describe('FlowCanvas undo/redo', () => {
     fireEvent.keyDown(wrapper, { key: 'z', metaKey: true, shiftKey: true });
     await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
     expect(redoButton).toBeDisabled();
+  });
+
+  /* R3-F-001: React double-invokes state updater functions under StrictMode.
+     `appendAfter` used to mint its node id inside `setNodes` and call
+     `setEdges` from within that updater — the second (kept) pass minted a
+     different id than the first (discarded) pass's edge pointed at, leaving
+     a connection to a node that no longer existed. Save then failed
+     server-side. This reproduces the double-invoke under StrictMode and
+     asserts every connection resolves to a node that is actually on the
+     canvas. */
+  it('click-add after a selection leaves no dangling edge under StrictMode (R3-F-001)', async () => {
+    stubResizeObserver();
+    const drafts: FlowDefinition[] = [];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <StrictMode>
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <ToastProvider>
+              <FlowCanvas
+                flowId="flow-1"
+                definition={triggerOnlyDefinition()}
+                manifests={CANVAS_MANIFESTS}
+                focusNodeId="trigger_1"
+                onDefinitionChange={(definition) => drafts.push(definition)}
+              />
+            </ToastProvider>
+          </MemoryRouter>
+        </QueryClientProvider>
+      </StrictMode>,
+    );
+
+    await waitFor(() => expect(screen.getAllByText('trigger_1').length).toBeGreaterThan(0));
+
+    // The trigger is selected (via focusNodeId), so this click-add goes
+    // through appendAfter, not the unattached-drop addNode path.
+    fireEvent.click(screen.getByRole('button', { name: 'Set fields' }));
+    await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
+
+    const draft = drafts.at(-1)!;
+    const nodeIds = new Set(draft.nodes.map((node) => node.id));
+    expect(draft.connections).toHaveLength(1);
+    for (const connection of draft.connections) {
+      expect(nodeIds.has(connection.from_node)).toBe(true);
+      expect(nodeIds.has(connection.to_node)).toBe(true);
+    }
   });
 
   it('ignores Cmd-Z that originates inside a text field', async () => {

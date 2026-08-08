@@ -27,6 +27,7 @@ import { FileText, GitBranch, MoreHorizontal, ShieldCheck, Sparkles, Users } fro
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
+import { SkillRefinePanel } from '../components/skills/SkillRefinePanel';
 import { SkillSafetyReport } from '../components/skills/SkillSafetyReport';
 import { UpdateAvailableChip } from '../components/skills/SkillStatusBadge';
 import { SkillVersionHistoryWidget } from '../components/skills/SkillVersionHistory';
@@ -73,8 +74,10 @@ export function SkillDetailPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const { skill, draft, set, dirty, discard, save, restore, skillsQuery } = useSkillEditor(id);
+  const { skill, draft, content, set, replace, dirty, discard, save, restore, skillsQuery } =
+    useSkillEditor(id);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [refining, setRefining] = useState(false);
 
   usePageHeader({ title: 'Skill Details', icon: Sparkles, back: '/skills' });
   useLeaveGuard(
@@ -182,6 +185,7 @@ export function SkillDetailPage() {
                 </button>
               </MenuTrigger>
               <MenuContent align="end">
+                <MenuItem onSelect={() => setRefining(true)}>Refine with AI</MenuItem>
                 <MenuItem danger onSelect={() => setConfirmingDelete(true)}>
                   Delete skill
                 </MenuItem>
@@ -299,6 +303,15 @@ export function SkillDetailPage() {
             </Button>
           </>
         }
+      />
+
+      <SkillRefinePanel
+        isOpen={refining}
+        onClose={() => setRefining(false)}
+        currentMarkdown={content}
+        onApply={replace}
+        resetKey={id}
+        skillName={skill.name}
       />
 
       <ConfirmDialog

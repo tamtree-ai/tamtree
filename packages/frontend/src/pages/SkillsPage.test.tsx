@@ -279,6 +279,7 @@ describe('SkillsPage', () => {
     await screen.findByText('No skills yet.');
 
     fireEvent.click(screen.getByRole('button', { name: 'New skill' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Blank page/ }));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'refund-policy' } });
     fireEvent.change(screen.getByLabelText('When should agents use this?'), {
       target: { value: 'When a customer asks for a refund.' },

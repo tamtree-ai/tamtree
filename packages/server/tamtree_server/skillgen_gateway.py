@@ -91,6 +91,12 @@ _CONTRACT = (
     "5. A markdown body of concrete, specific instructions the agent follows.\n"
 )
 
+# Note the shape as much as the words: every paragraph and list item is ONE
+# line. A generated draft opens straight into the studio's WYSIWYG editor, whose
+# serializer reflows soft-wrapped prose — so a hand-wrapped paragraph would come
+# back changed the first time the user typed anything, and the editor would open
+# in raw mode rather than lie about that (IS8). Writing the example unwrapped is
+# what makes the formatted view honest for the common case. See T11.
 _EXAMPLE = """---
 name: meeting-notes-style
 description: Use when turning a raw meeting transcript into notes someone who \
@@ -99,14 +105,16 @@ missed the meeting can act on.
 
 # Meeting notes
 
-Open with the decisions. Anything agreed goes in the first three lines, each as
-a sentence someone could repeat out loud.
+Open with the decisions. Anything agreed goes in the first three lines, each as a sentence \
+someone could repeat out loud.
 
-Then list the actions, one per line, in the form `owner — what — by when`. If a
-transcript never names an owner, write `owner unassigned` rather than guessing.
+Then list the actions:
 
-Leave out the discussion unless a decision depends on it, and when it does, give
-the one sentence that explains the choice.
+- One line per action, in the form `owner — what — by when`.
+- Where a transcript never names an owner, write `owner unassigned` rather than guessing.
+
+Leave out the discussion unless a decision depends on it, and when it does, give the one \
+sentence that explains the choice.
 """
 
 GENERATE_SYSTEM_PROMPT = (
@@ -118,6 +126,9 @@ GENERATE_SYSTEM_PROMPT = (
     + "\nWrite concrete instructions, not advice about writing instructions. "
     "Keep the body focused — under about 4000 characters — and cut anything a "
     "capable assistant already knows.\n\n"
+    "Write each paragraph and each list item on a single line — never wrap text "
+    "at a column. Headings, lists, bold, block quotes and fenced code are all "
+    "welcome; hand-inserted line breaks inside a paragraph are not.\n\n"
     "Output ONLY the SKILL.md document. No code fence around it, no preamble, "
     "no commentary afterwards."
 )

@@ -631,3 +631,25 @@ async def test_refine_input_bounds_are_enforced(
         headers=CSRF,
     )
     assert bad_role.status_code == 422, bad_role.text
+
+
+def test_the_generator_prompt_teaches_a_shape_the_editor_can_show_formatted() -> None:
+    """T11: a generated draft opens in the studio's WYSIWYG editor, and that
+    editor's serializer reflows soft-wrapped prose — so a hand-wrapped example
+    would train the model to produce documents the editor has to open in raw
+    mode instead (IS8 refuses to reformat a document nobody edited).
+
+    The rule is therefore part of the prompt, and the few-shot example has to
+    obey it: every paragraph on one line, list items one line each.
+    """
+    from tamtree_server.skillgen_gateway import _EXAMPLE, GENERATE_SYSTEM_PROMPT
+
+    assert "on a single line" in GENERATE_SYSTEM_PROMPT
+    assert "never wrap text" in GENERATE_SYSTEM_PROMPT
+
+    body = _EXAMPLE.split("---\n", 2)[2]
+    for block in (b for b in body.split("\n\n") if b.strip()):
+        lines = [line for line in block.strip().splitlines() if line]
+        assert len(lines) == 1 or all(line.startswith("- ") for line in lines), (
+            f"the few-shot example hand-wraps a paragraph, which teaches the model to: {block!r}"
+        )

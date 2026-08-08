@@ -15,26 +15,18 @@
  * the moment nothing is pending — this is a settling list, not a live feed,
  * and a permanent 5s poll on a page nobody is watching is waste.
  *
- * Create takes a name and a description only. The body is the detail page's
- * job: creating lands you where you configure, and a two-field form is what
- * the listing shape asks for.
+ * Creating goes through `NewSkillDialog` (T11): a blank page asks for a name
+ * and a description and lands you on the detail page to write the body, and
+ * "Describe it" hands a model the same job. Both end as an ordinary create —
+ * scanned like anything else, with `origin` recording which was which.
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  Download,
-  LayoutGrid,
-  MoreVertical,
-  Pin,
-  Plus,
-  ShieldCheck,
-  Sparkles,
-  Table2,
-  X,
-} from 'lucide-react';
+import { Download, LayoutGrid, MoreVertical, Pin, Plus, ShieldCheck, Sparkles, Table2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
+import { NewSkillDialog } from '../components/skills/NewSkillDialog';
 import { SkillImportDialog } from '../components/skills/SkillImportDialog';
 import { SkillStatusBadge, UpdateAvailableChip } from '../components/skills/SkillStatusBadge';
 import { Button } from '../components/ui/button';
@@ -46,8 +38,6 @@ import { EntityCard } from '../components/ui/entity-card';
 import { FilterChip } from '../components/ui/filter-chip';
 import { Identifier } from '../components/ui/identifier';
 import { IdentityTile } from '../components/ui/identity-tile';
-import { Input } from '../components/ui/input';
-import { Label } from '../components/ui/label';
 import { ListToolbar } from '../components/ui/list-toolbar';
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../components/ui/menu';
 import { Notice } from '../components/ui/notice';
@@ -72,8 +62,7 @@ import {
   SKILL_FILTER_OPTIONS,
   type SkillFilter,
 } from '../lib/skill-card';
-import { createSkill, deleteSkill, listSkills, type Skill } from '../lib/skills';
-import { skillScaffold } from '../lib/skillmd';
+import { deleteSkill, listSkills, type Skill } from '../lib/skills';
 import { cn } from '../lib/utils';
 
 type ViewMode = 'cards' | 'table';
@@ -104,8 +93,6 @@ const VIEW_OPTIONS: { value: ViewMode; label: string; icon: typeof LayoutGrid }[
 
 /** How often the list re-checks while a scan is outstanding. */
 const SCAN_POLL_MS = 5000;
-
-const EMPTY_FORM = { name: '', description: '' };
 
 const nf = new Intl.NumberFormat('en-US');
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
@@ -511,7 +498,6 @@ export function SkillsPage() {
 
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [form, setForm] = useState(EMPTY_FORM);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<SkillFilter>('all');
   const [source, setSource] = useState<SourceFilter>('all');
@@ -523,22 +509,6 @@ export function SkillsPage() {
 
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['skills'] });
 
-  const create = useMutation({
-    mutationFn: () =>
-      createSkill({
-        content_md: skillScaffold(form.name.trim(), form.description.trim()),
-        origin: 'inline',
-      }),
-    onSuccess: (skill: Skill) => {
-      setForm(EMPTY_FORM);
-      setAdding(false);
-      invalidate();
-      toast(`Created “${skill.name}” — it's being safety-checked now.`, 'success');
-      navigate(`/skills/${skill.id}`); // land on the detail page to write it
-    },
-    onError: () => toast('Could not create this skill.', 'error'),
-  });
-
   const remove = useMutation({
     mutationFn: (id: string) => deleteSkill(id),
     onSuccess: () => {
@@ -547,8 +517,6 @@ export function SkillsPage() {
       toast('Skill deleted.', 'success');
     },
   });
-
-  const canSave = form.name.trim() !== '';
 
   const headerAction = useMemo(
     () => (
@@ -560,17 +528,12 @@ export function SkillsPage() {
         >
           Import
         </Button>
-        <Button
-          onClick={() => setAdding((open) => !open)}
-          icon={
-            adding ? <X className="h-4 w-4" aria-hidden /> : <Plus className="h-4 w-4" aria-hidden />
-          }
-        >
-          {adding ? 'Cancel' : 'New skill'}
+        <Button onClick={() => setAdding(true)} icon={<Plus className="h-4 w-4" aria-hidden />}>
+          New skill
         </Button>
       </div>
     ),
-    [adding],
+    [],
   );
   usePageHeader({ title: 'Skills', icon: Sparkles, action: headerAction });
 
@@ -647,47 +610,6 @@ export function SkillsPage() {
         be attached to an agent — usually under a minute.
       </Notice>
 
-      {adding && (
-        <form
-          className="mt-6 rounded border border-hairline bg-surface p-5 shadow-card"
-          onSubmit={(event) => {
-            event.preventDefault();
-            create.mutate();
-          }}
-        >
-          <div className="grid gap-4">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="skill-name">Name</Label>
-              <Input
-                id="skill-name"
-                placeholder="e.g. refund-policy"
-                value={form.name}
-                onChange={(event) => setForm({ ...form, name: event.target.value })}
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="skill-description">When should agents use this?</Label>
-              <Input
-                id="skill-description"
-                placeholder="e.g. When a customer asks for a refund or a return"
-                value={form.description}
-                onChange={(event) => setForm({ ...form, description: event.target.value })}
-              />
-            </div>
-          </div>
-          {create.isError && (
-            <p className="mt-3 text-sm text-critical-ink">
-              {create.error instanceof Error ? create.error.message : 'Something went wrong.'}
-            </p>
-          )}
-          <div className="mt-4 flex justify-end">
-            <Button type="submit" disabled={!canSave || create.isPending}>
-              Create skill
-            </Button>
-          </div>
-        </form>
-      )}
-
       {skills.isLoading && (
         <>
           <SkillsStatStrip skills={[]} loading />
@@ -704,7 +626,7 @@ export function SkillsPage() {
         </p>
       )}
 
-      {skills.data && allSkills.length === 0 && !adding && (
+      {skills.data && allSkills.length === 0 && (
         <EmptyState
           className="mt-6"
           title="No skills yet."
@@ -810,6 +732,17 @@ export function SkillsPage() {
           )}
         </>
       )}
+
+      <NewSkillDialog
+        isOpen={adding}
+        onClose={() => setAdding(false)}
+        onCreated={(created) => {
+          setAdding(false);
+          invalidate();
+          toast(`Created “${created.name}” — it's being safety-checked now.`, 'success');
+          navigate(`/skills/${created.id}`); // land on the detail page to write it
+        }}
+      />
 
       <SkillImportDialog isOpen={importing} onClose={() => setImporting(false)} />
 

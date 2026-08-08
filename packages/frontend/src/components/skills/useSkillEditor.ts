@@ -55,7 +55,14 @@ export interface SkillEditor {
   /** The document as stored, byte for byte. */
   stored: string;
   draft: ParsedSkill;
+  /** What Save would send right now — the stored string when nothing has been
+   *  edited (IS8), the composed draft when something has. Also what a refine
+   *  turn is asked to revise, so the model sees the user's unsaved words. */
+  content: string;
   set: <K extends keyof ParsedSkill>(key: K, value: ParsedSkill[K]) => void;
+  /** Swap the whole draft — a refine suggestion the user accepted. Marks dirty
+   *  like any other edit; it is applied to the *draft*, never saved (IS5). */
+  replace: (markdown: string) => void;
   dirty: boolean;
   discard: () => void;
   save: ReturnType<typeof useMutation<Skill, Error, void>>;
@@ -123,7 +130,9 @@ export function useSkillEditor(id: string): SkillEditor {
     skill,
     stored,
     draft: effectiveDraft,
+    content: skillContentToSave(stored, effectiveDraft),
     set: (key, value) => setDraft((current) => ({ ...(current ?? effectiveDraft), [key]: value })),
+    replace: (markdown) => setDraft(parseOrFallback(markdown, skill?.name ?? '')),
     dirty,
     discard: () => setDraft(skill ? parseOrFallback(stored, skill.name) : null),
     save,

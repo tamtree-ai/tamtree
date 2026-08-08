@@ -338,3 +338,23 @@ async def test_a_credential_bound_to_a_local_repository_is_refused(tmp_path: Pat
     # ...and the same repository still fetches fine with no credential bound
     documents = await source.fetch({"url": url})
     assert [document.name for document in documents] == ["a"]
+
+
+async def test_a_url_carrying_its_own_credential_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D-PR4, beside the https check so the two read as one policy. The API
+    refuses this first with a better message; this is the backstop, and it is
+    the layer that would otherwise hand the token to git's command line."""
+    monkeypatch.delenv(ALLOW_LOCAL_URLS_ENV, raising=False)
+    with pytest.raises(SkillSourceError, match="carries a credential in the URL"):
+        await GitSkillSource().fetch({"url": "https://ghp_secrettoken@github.com/acme/x.git"})
+
+
+async def test_the_refusal_does_not_repeat_the_token_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv(ALLOW_LOCAL_URLS_ENV, raising=False)
+    with pytest.raises(SkillSourceError) as raised:
+        await GitSkillSource().fetch({"url": "https://ghp_secrettoken@github.com/acme/x.git"})
+    assert "ghp_secrettoken" not in str(raised.value)

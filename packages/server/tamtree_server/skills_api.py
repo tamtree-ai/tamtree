@@ -13,7 +13,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_ai.skillmd import SkillMarkdownError, parse_skill_markdown
 from tamtree_ai.skillscan import ScanResult, scan_skill_markdown
-from tamtree_sdk.git_auth import credential_host_allowed
+from tamtree_sdk.git_auth import credential_host_allowed, url_carries_userinfo
 from tamtree_sdk.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
@@ -381,7 +381,12 @@ class SkillImportBody(BaseModel):
 
 
 async def _resolve_skill_credential(
-    deps: V1Deps, workspace_id: str, credential_id: str | None, *, repo_url: str
+    deps: V1Deps,
+    workspace_id: str,
+    credential_id: str | None,
+    *,
+    repo_url: str,
+    bound: bool = False,
 ) -> dict[str, str] | None:
     """The stored secret behind a binding, or None for a public repository.
 
@@ -396,7 +401,15 @@ async def _resolve_skill_credential(
 
     **Every path that turns a `credential_id` into plaintext must come through
     here**, including T4's refetch — this is where the host check lives, and a
-    second resolver would be a second way around it."""
+    second resolver would be a second way around it.
+
+    `bound` says the id came off the skill's row rather than out of a request
+    body, which changes only what a failure reads like. At import the user typed
+    the id and naming it back is the useful thing; on a refetch the id is one
+    they have never seen, and what they need to know is that the credential this
+    skill was imported with is gone — the delete-guard's `force` path, or a
+    provider that lost the row. There is no endpoint to re-attach one, so the
+    message says re-import, which is the documented fix."""
     if not credential_id:
         return None
     host = deps.registry.host
@@ -432,7 +445,14 @@ async def _resolve_skill_credential(
         return await host.credential(workspace_id, credential_id)
     except KeyError as error:
         raise ApiError(
-            422, "validation_error", f"credential {credential_id!r} not found"
+            422,
+            "validation_error",
+            (
+                "the credential this skill was imported with no longer exists — "
+                "it was deleted. Re-import the skill with a current one"
+                if bound
+                else f"credential {credential_id!r} not found"
+            ),
         ) from error
 
 
@@ -460,11 +480,28 @@ async def import_skills_from_source(
         raise ApiError(
             422, "unknown_skill_source", f"no skill source {body.source!r} (available: {known})"
         )
+    requested_url = str(body.config.get("url") or "")
+    # D-PR4. Until this release there was nowhere else to put a token, so a URL
+    # carrying one was accepted and half-honoured: it worked once, was stored
+    # redacted, and every later fetch went out anonymous. There is a field for it
+    # now, so the URL form is refused rather than silently degraded — and the
+    # message has to name the field, because "remove your credentials" without
+    # "put them here instead" is advice nobody can follow.
+    if url_carries_userinfo(requested_url):
+        raise ApiError(
+            422,
+            "validation_error",
+            f"{redact_repo_url(requested_url)} carries a credential in the URL itself. "
+            "Remove the part before the '@' and select a stored credential instead "
+            "(the credential_id field): a URL like that puts the secret in git's "
+            "command line, which is world-readable, and is stored redacted — so "
+            "every later update check would fail with no way to tell you why",
+        )
     # Resolved before the fetch so an unknown or cross-workspace binding is a
     # 422 about the credential rather than a clone that fails for a reason the
     # user cannot act on.
     credential = await _resolve_skill_credential(
-        deps, ctx.workspace_id, body.credential_id, repo_url=str(body.config.get("url") or "")
+        deps, ctx.workspace_id, body.credential_id, repo_url=requested_url
     )
     config = dict(body.config)
     # Unconditionally, before the injection below: `credential` is documented as
@@ -734,7 +771,7 @@ async def _fetch_upstream_document(
     # second resolver would be a second way around it. The stored `repo_url` is
     # redacted but keeps its host, which is all the check reads.
     credential = await _resolve_skill_credential(
-        deps, workspace_id, origin.credential_id, repo_url=url
+        deps, workspace_id, origin.credential_id, repo_url=url, bound=True
     )
     if credential is not None:
         config["credential"] = credential
@@ -788,7 +825,11 @@ async def check_skill_upstream(
     # alone would leave a private repository reporting "could not reach" from
     # the one call the listing page makes on every visit.
     credential = await _resolve_skill_credential(
-        deps, ctx.workspace_id, origin.credential_id, repo_url=str(origin.repo_url or "")
+        deps,
+        ctx.workspace_id,
+        origin.credential_id,
+        repo_url=str(origin.repo_url or ""),
+        bound=True,
     )
     try:
         upstream_sha = await ls_remote(

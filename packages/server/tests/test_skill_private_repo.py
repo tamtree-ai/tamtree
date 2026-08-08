@@ -516,3 +516,141 @@ async def test_a_refetch_cannot_walk_around_the_host_allowlist(
     assert refused.status_code == 422, refused.text
     assert "TAMTREE_SKILL_CREDENTIAL_HOSTS" in refused.json()["error"]["message"]
     assert source.configs == []
+
+
+# -- T5 / D-PR4: a URL may not carry its own credential ------------------------
+
+
+async def test_a_url_carrying_a_token_is_refused_and_names_the_field(
+    api: tuple[httpx.AsyncClient, str], source: _RecordingSource
+) -> None:
+    """Accepted until this release, and half-honoured: it worked once, was
+    stored redacted, and every later fetch went out anonymous with nothing to
+    say why. There is a field for it now, so the URL form is refused — and the
+    message has to name the field, because "remove your credentials" without
+    "put them here instead" is advice nobody can follow."""
+    client, _ = api
+    refused = await _import(client, f"https://{PASSWORD}@github.com/acme/private.git")
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["error"]["code"] == "validation_error"
+    assert "credential_id" in refused.json()["error"]["message"]
+    assert source.configs == []
+    # the refusal itself must not echo what it refused
+    assert PASSWORD not in refused.text
+
+
+async def test_a_userinfo_url_is_refused_even_with_a_credential_bound(
+    api: tuple[httpx.AsyncClient, str], source: _RecordingSource
+) -> None:
+    """Belt and braces beats either: a caller doing both is still writing a
+    secret into a column that gets redacted."""
+    client, _ = api
+    credential_id = await _basic_auth_credential(client)
+    refused = await _import(
+        client,
+        f"https://{PASSWORD}@github.com/acme/private.git",
+        credential_id=credential_id,
+    )
+    assert refused.status_code == 422, refused.text
+    assert source.configs == []
+    assert PASSWORD not in refused.text
+
+
+async def test_an_ordinary_at_sign_in_a_path_is_not_userinfo(
+    api: tuple[httpx.AsyncClient, str], source: _RecordingSource
+) -> None:
+    """Only the authority is inspected. Scoped npm-style names and `@` in a path
+    are ordinary, and refusing them would be a false positive on a URL that
+    carries no secret at all."""
+    client, _ = api
+    imported = await _import(client, "https://github.com/acme/skills.git?ref=v1@2")
+    assert imported.status_code == 201, imported.text
+    assert source.configs != []
+
+
+# -- T5 / D-PR6: deleting a credential a skill depends on ----------------------
+
+
+async def test_deleting_a_bound_credential_is_refused_and_names_the_skill(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    client, _ = api
+    _, credential_id = await _import_private(client)
+
+    refused = await client.delete(f"/api/credentials/{credential_id}", headers=CSRF)
+    assert refused.status_code == 409, refused.text
+    message = refused.json()["error"]["message"]
+    assert "1 skill" in message
+    assert "private-skill" in message
+    assert "force=true" in message
+
+
+async def test_the_refusal_caps_the_names_it_lists(
+    api: tuple[httpx.AsyncClient, str], source: _RecordingSource
+) -> None:
+    """One import binds the same credential to every skill it found (D-PR2), so
+    a repo of thirty SKILL.md files would answer with a wall of names — and the
+    message exists to make someone reconsider, which a wall does not."""
+    client, _ = api
+    credential_id = await _basic_auth_credential(client)
+
+    async def _many(config: dict[str, Any]) -> list[SkillDocument]:
+        source.configs.append(dict(config))
+        return [
+            SkillDocument(
+                name=f"private-skill-{index:02d}",
+                content_md=CLEAN_SKILL.replace("private-skill", f"private-skill-{index:02d}"),
+                source_ref=f"https://github.com/acme/private@HEAD:s{index:02d}/SKILL.md",
+                source_commit="b" * 40,
+            )
+            for index in range(12)
+        ]
+
+    source.fetch = _many  # type: ignore[method-assign]
+    imported = await _import(
+        client, "https://github.com/acme/private.git", credential_id=credential_id
+    )
+    assert imported.status_code == 201, imported.text
+    assert len(imported.json()["items"]) == 12
+
+    refused = await client.delete(f"/api/credentials/{credential_id}", headers=CSRF)
+    assert refused.status_code == 409, refused.text
+    message = refused.json()["error"]["message"]
+    assert "12 skills" in message
+    assert "and 4 more" in message
+    assert "private-skill-11" not in message
+
+
+async def test_a_forced_delete_leaves_a_refetch_saying_the_credential_is_gone(
+    api: tuple[httpx.AsyncClient, str], source: _RecordingSource
+) -> None:
+    """`force` still works — and the fetch it breaks has to say *which* thing
+    broke. "could not reach" is the failure this whole workstream exists to end,
+    and a bare "credential <uuid> not found" names an id the user has never
+    seen. There is no endpoint to re-attach one, so the message says re-import,
+    which is the documented fix."""
+    client, _ = api
+    skill_id, credential_id = await _import_private(client)
+
+    forced = await client.delete(f"/api/credentials/{credential_id}?force=true", headers=CSRF)
+    assert forced.status_code == 204, forced.text
+
+    source.configs.clear()
+    failed = await client.post(f"/api/skills/{skill_id}/preview-update", headers=CSRF)
+    assert failed.status_code == 422, failed.text
+    message = failed.json()["error"]["message"]
+    assert "no longer exists" in message
+    assert "re-import" in message.lower()
+    assert "could not reach" not in message
+    # refused before the fetch: nothing went out anonymously
+    assert source.configs == []
+
+
+async def test_an_unbound_credential_still_deletes_without_force(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """IS-PR2 on the guard: a credential nothing depends on is unaffected."""
+    client, _ = api
+    credential_id = await _basic_auth_credential(client)
+    deleted = await client.delete(f"/api/credentials/{credential_id}", headers=CSRF)
+    assert deleted.status_code == 204, deleted.text

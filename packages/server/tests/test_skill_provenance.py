@@ -278,11 +278,18 @@ async def test_git_import_records_the_repo_and_the_commit(
         await client.aclose()
 
 
-async def test_git_import_stores_the_url_without_its_userinfo(
+async def test_git_import_refuses_a_url_carrying_its_own_userinfo(
     ws_app: FastAPI, app_engine: AsyncEngine, admin_engine: AsyncEngine
 ) -> None:
     """SEC-C1 spirit: a `token@host` URL must not be persisted verbatim — the
-    provenance line is rendered in the UI and exported in support bundles."""
+    provenance line is rendered in the UI and exported in support bundles.
+
+    This used to assert the *softer* half of that: the import succeeded and the
+    URL was stored redacted. D-PR4 replaced it — silently redacting was how a
+    private import worked exactly once and then failed forever with nothing
+    saying the credential had been dropped. There is a field for the credential
+    now, so the URL form is refused and the message says so. `redact_repo_url`
+    still runs on every stored URL as the backstop; it is unit-tested above."""
     documents = [
         SkillDocument(
             name="ignored",
@@ -307,10 +314,11 @@ async def test_git_import_stores_the_url_without_its_userinfo(
             },
             headers=CSRF,
         )
-        assert imported.status_code == 201, imported.text
-        row = await _ref(admin_engine, imported.json()["items"][0]["id"])
-        assert row.repo_url == "https://github.com/acme/skills"
-        assert "ghp_" not in str(row.repo_url)
+        assert imported.status_code == 422, imported.text
+        message = imported.json()["error"]["message"]
+        assert "credential_id" in message
+        # the refusal must not echo the token it refused
+        assert "ghp_" not in imported.text
     finally:
         await client.aclose()
 

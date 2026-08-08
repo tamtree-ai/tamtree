@@ -12,7 +12,8 @@ config:
            server-side fetch must not reach `file://`, ssh remotes, or local
            paths; tests relax this via ``allow_local_urls``, and a dev instance
            via ``TAMTREE_DEV_SKILL_SOURCE_ALLOW_LOCAL_URLS`` — see
-           ``_allow_local_from_env``).
+           ``_allow_local_from_env``). A URL carrying its own ``user:token@`` is
+           refused: that is what ``credential`` is for (D-PR4).
     ref  — optional branch or tag, passed as ``--branch`` on the shallow clone.
     path — optional subdirectory of the repo to search.
     credential — optional, **server-injected, never client-supplied**: the
@@ -45,6 +46,7 @@ from tamtree_sdk.git_auth import (
     git_auth_env,
     looks_like_auth_failure,
     require_git_config_env_support,
+    url_carries_userinfo,
 )
 
 __all__ = ["ALLOW_LOCAL_URLS_ENV", "MAX_SKILL_FILES", "GitSkillSource", "SkillSourceError"]
@@ -149,6 +151,17 @@ class GitSkillSource:
         if not url.startswith("https://") and not allow_local_urls:
             raise SkillSourceError(
                 f"only https:// repository URLs are allowed, got {_redact(url)!r}"
+            )
+        # D-PR4, beside the https check so the two read as one policy on what a
+        # repository URL may be. The API refuses this first and with a better
+        # message (it can name the field to use instead); this is the backstop
+        # for anything else that reaches the source, and it is the layer that
+        # would otherwise hand the token to git's command line.
+        if url_carries_userinfo(url):
+            raise SkillSourceError(
+                f"{_redact(url)} carries a credential in the URL itself — bind a "
+                "stored credential to the import instead. A URL like that puts the "
+                "secret in git's command line, which is world-readable"
             )
 
         clone_dir = Path(tempfile.mkdtemp(prefix="tamtree-skill-git-"))

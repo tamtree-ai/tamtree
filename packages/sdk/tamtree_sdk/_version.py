@@ -270,7 +270,9 @@ from typing import Final
 # module. `git_auth_env` builds the `GIT_CONFIG_*` triple that authenticates an
 # https git remote from a basic-auth credential, with the origin-scoping,
 # host-allowlist (`credential_host_allowed`, CP-PR1 finding 1) and auth-failure
-# helpers around it. The `SkillSource` Protocol is untouched: a
+# helpers around it, plus `url_carries_userinfo` (T5/D-PR4) — the rule that a
+# repository URL may not carry the secret itself, which both the API and the
+# `git` source enforce. The `SkillSource` Protocol is untouched: a
 # source still takes a plain dict and the server still resolves and injects, so
 # nothing a plugin implements moves. The bump is for the reason 1.7.0's was —
 # new importable surface. It lives in the SDK rather than beside either caller

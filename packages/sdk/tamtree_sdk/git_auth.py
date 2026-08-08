@@ -49,6 +49,7 @@ __all__ = [
     "git_config_origin",
     "looks_like_auth_failure",
     "require_git_config_env_support",
+    "url_carries_userinfo",
 ]
 
 #: `GIT_CONFIG_COUNT` and friends landed in git 2.31 (March 2021). An older git
@@ -123,11 +124,28 @@ def git_config_origin(url: str) -> str:
             "a credential can only authenticate an https:// repository, "
             f"got scheme {parts.scheme or 'none'!r}"
         )
-    # A credentialed URL should have been refused long before here; if one
-    # arrives, scope to the real host rather than to `token@host`, which would
-    # silently match nothing and send the header nowhere.
+    # A credentialed URL is refused at import (`url_carries_userinfo`), so one
+    # should never arrive here; if it does, scope to the real host rather than
+    # to `token@host`, which would silently match nothing and send the header
+    # nowhere.
     netloc = parts.netloc.rpartition("@")[2] if "@" in parts.netloc else parts.netloc
     return f"https://{netloc}/"
+
+
+def url_carries_userinfo(url: str) -> bool:
+    """Whether a URL embeds `user@` or `user:password@` in its authority.
+
+    The shape this rejects is `https://ghp_token@github.com/acme/private.git`,
+    which is how everyone's first private-repo import is written and which fails
+    three ways at once: the token goes into git's argv where `ps` is
+    world-readable, the stored `repo_url` is redacted so every later fetch is
+    anonymous, and nothing tells the user either of those happened. There is now
+    a place to put it (D-PR4), so the URL form is refused rather than quietly
+    half-honoured.
+
+    Only the authority is inspected — an `@` in a path or a query is ordinary.
+    """
+    return "@" in urlsplit(url.strip()).netloc
 
 
 #: The allowlist entry that means "any host". Spelled out rather than implied by

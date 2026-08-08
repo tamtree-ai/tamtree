@@ -16,6 +16,7 @@ from tamtree_sdk.git_auth import (
     git_auth_env,
     git_config_origin,
     looks_like_auth_failure,
+    url_carries_userinfo,
 )
 
 CREDENTIAL = {"username": "acme-bot", "password": "ghp_averysecrettokenvalue"}
@@ -292,3 +293,35 @@ async def test_an_unreadable_version_is_treated_as_supported(
     import tamtree_sdk.git_auth as module
 
     assert await module._detect_git_config_env_support(5.0) is True
+
+
+# -- D-PR4: a URL may not carry its own credential ----------------------------
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://ghp_token@github.com/acme/private.git",
+        "https://acme-bot:ghp_token@github.com/acme/private.git",
+        "https://user@github.com/acme/private.git",
+        "  https://ghp_token@github.com/acme/private.git  ",
+    ],
+)
+def test_a_url_carrying_userinfo_is_recognised(url: str) -> None:
+    assert url_carries_userinfo(url)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://github.com/acme/private.git",
+        # `@` outside the authority is ordinary and refusing it would be a false
+        # positive on a URL carrying no secret at all.
+        "https://github.com/acme/skills.git?ref=v1@2",
+        "https://github.com/acme/@scope/skills.git",
+        "file:///tmp/repo",
+        "",
+    ],
+)
+def test_an_at_sign_outside_the_authority_is_not_userinfo(url: str) -> None:
+    assert not url_carries_userinfo(url)

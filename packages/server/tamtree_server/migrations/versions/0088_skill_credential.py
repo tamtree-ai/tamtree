@@ -18,9 +18,10 @@ DELETE SET NULL`. That table is written through a pluggable `CredentialProvider`
 provider would keep no row here at all), so a hard FK would make a non-Postgres
 provider impossible. Integrity comes from resolve-or-422 at the point of use.
 The consequence is intentional: force-deleting a bound credential leaves a
-dangling id, and the fetch then says "the repository rejected the stored
-credential" instead of silently unlinking to an anonymous fetch that reports
-"could not reach" — which is the failure this whole workstream exists to end.
+dangling id, and the next fetch says the credential this skill was imported with
+no longer exists — instead of silently unlinking into an anonymous fetch that
+reports "could not reach", which is the failure this whole workstream exists to
+end. An `ON DELETE SET NULL` FK would have produced exactly that silence.
 
 The index is what makes the credential delete-guard a lookup rather than a scan;
 `0016` adds the identical index on `mcp_servers` for the identical reason.

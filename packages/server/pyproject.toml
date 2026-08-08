@@ -37,6 +37,10 @@ dependencies = [
 # adapter is its own distribution under plugins/ (G11), discovered by entry
 # point, so this extra pulls in the plugin rather than the vendor client.
 qdrant = ["tamtree-vectorstore-qdrant"]
+# External OpenSearch cluster, configured per workspace rather than per process
+# (D-K12). `pip install tamtree-server[opensearch]` — again the plugin, not the
+# vendor client, so the entry point comes with it.
+opensearch = ["tamtree-vectorstore-opensearch"]
 # In-process embeddings (P11.3, D-K5). `pip install tamtree-server[fastembed]` —
 # the provider is its own distribution under plugins/, discovered by entry point,
 # so this extra pulls in the plugin rather than the model runtime directly.
@@ -63,6 +67,7 @@ tamtree-sdk = { workspace = true }
 tamtree-engine = { workspace = true }
 tamtree-embeddings-fastembed = { workspace = true }
 tamtree-vectorstore-qdrant = { workspace = true }
+tamtree-vectorstore-opensearch = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

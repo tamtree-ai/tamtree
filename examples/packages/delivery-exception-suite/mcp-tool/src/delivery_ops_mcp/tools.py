@@ -81,9 +81,7 @@ def check_locker_availability(zip_code: str, package_size: str) -> list[dict[str
         locker_max = _SIZE.get(str(locker.get("max_package_size", "")).upper(), 0)
         if locker_max < pkg_level:
             locker["eligible"] = False
-            locker["reason"] = (
-                f"Locker max {locker['max_package_size']} < package {package_size}"
-            )
+            locker["reason"] = f"Locker max {locker['max_package_size']} < package {package_size}"
         elif locker.get("capacity_status") == "FULL":
             locker["eligible"] = False
             locker["reason"] = "Locker is FULL"
@@ -117,9 +115,7 @@ def check_escalation_rules(
     if attempt >= 3:
         triggers.append("AUTOMATIC: 3rd failed delivery attempt")
     if tier == "VIP" and exceptions >= 3:
-        triggers.append(
-            f"AUTOMATIC: VIP customer with {exceptions} exceptions in 90d (>=3)"
-        )
+        triggers.append(f"AUTOMATIC: VIP customer with {exceptions} exceptions in 90d (>=3)")
     if status == "DAMAGED" and pkg == "PERISHABLE":
         triggers.append("AUTOMATIC: Damaged perishable package")
     if status == "WEATHER_DELAY" and pkg == "PERISHABLE":
@@ -127,9 +123,7 @@ def check_escalation_rules(
         if hour_matches:
             hours = float(hour_matches[0])
             if hours > 4:
-                triggers.append(
-                    f"AUTOMATIC: Perishable with {hours}hr delay (>4hr threshold)"
-                )
+                triggers.append(f"AUTOMATIC: Perishable with {hours}hr delay (>4hr threshold)")
     fraud_keywords = ("vacant", "demolished", "construction site", "empty lot")
     if status == "ADDRESS_ISSUE" and any(kw in desc for kw in fraud_keywords):
         triggers.append("AUTOMATIC: Potential fraud - address is vacant/demolished")
@@ -162,6 +156,5 @@ def search_playbook(query: str, k: int = 4) -> list[dict[str, Any]]:
         return [item for _, item in scored[:k]]
     # Fallback: return first k pages so the agent always gets some grounding.
     return [
-        {"content": p.get("content", ""), "page": p.get("page", "?")}
-        for p in _playbook_pages()[:k]
+        {"content": p.get("content", ""), "page": p.get("page", "?")} for p in _playbook_pages()[:k]
     ]

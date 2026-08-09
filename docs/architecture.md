@@ -1606,6 +1606,10 @@ class SkillSource(Protocol):
     # GitSkillSource enforces SEC-C1 (https-only remotes); TAMTREE_DEV_SKILL_SOURCE_ALLOW_LOCAL_URLS
     # relaxes this for local-path remotes when no explicit allow_local_urls argument is passed —
     # dev/test only, refused under TAMTREE_ENV=prod (same discipline as TAMTREE_DEV_PLUGINS_DIR, §18.1).
+    # config["credential"] is SERVER-INJECTED and never client-supplied: the API resolves the
+    # import's bound credential_id and strips any caller-sent key first. The Protocol is unchanged —
+    # fetch still takes a plain dict, so a source cannot resolve a credential itself and never sees
+    # an id, only the resolved {username, password} for the fetch it is performing.
 
 class EmbeddingProvider(Protocol):       # tamtree.embedding_providers (D-G7)
     name: ClassVar[str]

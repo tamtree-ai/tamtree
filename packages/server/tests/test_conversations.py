@@ -136,11 +136,17 @@ def _stack(
     db: AsyncEngine,
     workspace_id: str,
     runner: Any,
+    *,
+    auth: AuthDeps | None = None,
 ) -> tuple[FastAPI, RuntimeContext]:
+    # B4-5: shared between the API and the worker, not one each — a draft
+    # fallback snapshots into the object store from the API side and the
+    # worker's `CrewActivities._definition` must read the very same one.
+    store = InMemoryObjectStore()
     worker_ctx = RuntimeContext(
         registry=registry,
         settings=EngineSettings(),
-        object_store=InMemoryObjectStore(),
+        object_store=store,
         flows=PostgresFlowProvider(db),
         runs=PostgresRunStore(db),
         crew=runner,
@@ -151,7 +157,9 @@ def _stack(
             registry=registry,
             workspace_id=workspace_id,
             temporal=temporal_env.client,
-        )
+            object_store=store,
+        ),
+        auth=auth,
     )
     return app, worker_ctx
 
@@ -453,23 +461,12 @@ async def test_studio_test_chat_falls_back_to_the_draft_when_unpublished(
     principal) — the companion test below shows a `/v1` API-key caller on
     the same unpublished flow still gets the 409."""
     runner = AnswerImmediatelyRunner()
-    store = InMemoryObjectStore()
-    worker_ctx = RuntimeContext(
-        registry=registry,
-        settings=EngineSettings(),
-        object_store=store,
-        flows=PostgresFlowProvider(engine_role_engine),
-        runs=PostgresRunStore(engine_role_engine),
-        crew=runner,
-    )
-    app = create_app(
-        V1Deps(
-            db=engine_role_engine,
-            registry=registry,
-            workspace_id=str(uuid.uuid4()),  # overridden per-request by the session
-            temporal=temporal_env.client,
-            object_store=store,
-        ),
+    app, worker_ctx = _stack(
+        temporal_env,
+        registry,
+        engine_role_engine,
+        str(uuid.uuid4()),  # overridden per-request by the session
+        runner,
         auth=AuthDeps(db=app_engine, jwt_secret="conv-draft-chat-test-secret-0123456789ab"),
     )
     async with (

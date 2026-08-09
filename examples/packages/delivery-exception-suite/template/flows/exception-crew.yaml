@@ -1,0 +1,56 @@
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: exception-crew
+  display_name: Exception crew
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: crew
+  nodes:
+    - id: lead
+      type: tamtree.agent
+      type_version: 1
+      params:
+        agent_id: exception-lead
+        segment_max_turns: 16
+        members:
+          - name: Resolution specialist
+            description: Classifies the exception and chooses a resolution action.
+            instructions: |
+              You only see redacted customer profiles (no name). Using the
+              delivery-ops tools and playbook search, decide is_exception
+              (YES/NO) and resolution (RESCHEDULE, REROUTE_TO_LOCKER, REPLACE,
+              RETURN_TO_SENDER, or N/A). Cite the playbook page. Never choose
+              REROUTE_TO_LOCKER without an eligible locker. Treat escalation
+              rule output as fact. Return structured rationale.
+            tools: []
+          - name: Communication specialist
+            description: Drafts the customer notification with the correct tone.
+            instructions: |
+              You may request customer PII (name) only for personalization.
+              VIP/PREMIUM → FORMAL; STANDARD → CASUAL. Cover what happened,
+              what we are doing, what happens next, and an apology sized to
+              severity. Include locker details when rerouting. Never expose
+              internal codes.
+            tools: []
+          - name: Critic
+            description: Validates resolution and message before anything is sent.
+            instructions: |
+              Accept, revise (resolution only, max 2 loops), or escalate.
+              Reject locker reroutes with no eligible locker. Escalate when
+              automatic triggers fire or the customer message is wrong-tone /
+              incomplete / factually mismatched. Do not invent new facts.
+            tools: []
+      position: [0.0, 0.0]
+      settings:
+        retry_on_fail: false
+        max_retries: 3
+        on_error: stop
+        timeout_s: null
+      credentials: {}
+  connections: []
+  nodes_in_order:
+    - lead
+  pinned_data: {}
+  settings:
+    error_flow_id: null

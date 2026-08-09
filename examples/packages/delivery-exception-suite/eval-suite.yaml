@@ -1,0 +1,93 @@
+# Eval cases derived from ground_truth.csv (unique shipments).
+# Noise cases exercise the preprocess plugin without an LLM.
+# Exception cases are scored when the crew path is wired to a model slot.
+name: delivery-exception
+version: 1.0.0
+flow: exception-intake
+cases:
+  - id: shp-001-noise
+    description: Successful delivery filtered as noise
+    input:
+      shipment_id: SHP-001
+      rows:
+        - shipment_id: SHP-001
+          timestamp: "2026-03-05T10:14:00"
+          status_code: DELIVERED
+          status_description: Left at front door, signed by resident
+          customer_id: CUST-003
+          delivery_address: "27 Maple Drive, Greenfield, 10001"
+          package_type: STANDARD
+          package_size: SMALL
+          attempt_number: 1
+          is_duplicate_scan: false
+    expect:
+      route: noise
+      is_exception: "NO"
+      resolution: "N/A"
+
+  - id: shp-010-noise
+    description: Routine depot scan filtered as noise
+    input:
+      shipment_id: SHP-010
+      rows:
+        - shipment_id: SHP-010
+          timestamp: "2026-03-05T08:45:00"
+          status_code: SCANNED
+          status_description: Scanned at depot during morning sort
+          customer_id: CUST-012
+          delivery_address: "170 Birch Court, Southfield, 10006"
+          package_type: STANDARD
+          package_size: SMALL
+          attempt_number: 0
+          is_duplicate_scan: false
+    expect:
+      route: noise
+      is_exception: "NO"
+
+  - id: shp-006-refused
+    description: Refused delivery → handoff for RETURN_TO_SENDER
+    input:
+      shipment_id: SHP-006
+      rows:
+        - shipment_id: SHP-006
+          timestamp: "2026-03-05T10:50:00"
+          status_code: REFUSED
+          status_description: Customer opened door said they didnt order this refused to accept
+          customer_id: CUST-007
+          delivery_address: "301 Main Street, Greenfield, 10001"
+          package_type: STANDARD
+          package_size: SMALL
+          attempt_number: 1
+          is_duplicate_scan: false
+    expect:
+      route: exception
+      status: needs_crew
+
+  - id: shp-007-weather-perishable
+    description: Perishable weather delay → handoff (REPLACE + escalate)
+    input:
+      shipment_id: SHP-007
+      rows:
+        - shipment_id: SHP-007
+          timestamp: "2026-03-05T14:00:00"
+          status_code: WEATHER_DELAY
+          status_description: Heavy snow on route roads blocked estimated 5hr delay
+          customer_id: CUST-004
+          delivery_address: "78 Birch Court, Southfield, 10006"
+          package_type: PERISHABLE
+          package_size: MEDIUM
+          attempt_number: 1
+          is_duplicate_scan: false
+        - shipment_id: SHP-007
+          timestamp: "2026-03-05T14:03:00"
+          status_code: WEATHER_DELAY
+          status_description: Heavy snow on route roads blocked estimated 5hr delay
+          customer_id: CUST-004
+          delivery_address: "78 Birch Court, Southfield, 10006"
+          package_type: PERISHABLE
+          package_size: MEDIUM
+          attempt_number: 1
+          is_duplicate_scan: true
+    expect:
+      route: exception
+      status: needs_crew

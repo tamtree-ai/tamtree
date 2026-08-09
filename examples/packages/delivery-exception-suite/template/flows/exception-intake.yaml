@@ -1,0 +1,136 @@
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: exception-intake
+  display_name: Exception intake
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: pipeline
+  nodes:
+    # Trigger payload shapes:
+    #   {"shipment_id": "SHP-002", "rows": [ ...delivery log row dicts... ]}
+    # or a single log row as the item itself.
+    - id: shipment
+      type: tamtree.manual_trigger
+      type_version: 1
+      params: {}
+      position: [0.0, 0.0]
+      settings:
+        retry_on_fail: false
+        max_retries: 3
+        on_error: stop
+        timeout_s: null
+      credentials: {}
+
+    - id: preprocess
+      type: delivery.preprocess
+      type_version: 1
+      params:
+        rows_field: rows
+      position: [240.0, 0.0]
+      settings:
+        retry_on_fail: false
+        max_retries: 3
+        on_error: stop
+        timeout_s: null
+      credentials: {}
+
+    # Fan out on the deterministic route from the preprocess node.
+    - id: route
+      type: tamtree.switch
+      type_version: 1
+      params:
+        value: "{{ $json['route'] }}"
+        cases: ["noise", "blocked", "exception"]
+      position: [480.0, 0.0]
+      settings:
+        retry_on_fail: false
+        max_retries: 3
+        on_error: stop
+        timeout_s: null
+      credentials: {}
+
+    - id: noise_done
+      type: tamtree.set
+      type_version: 1
+      params:
+        fields:
+          shipment_id: "{{ $json['shipment_id'] }}"
+          is_exception: "NO"
+          resolution: "N/A"
+          escalated: false
+          tone: "N/A"
+          message: ""
+          status: noise_filtered
+          note: Routine event — no agent work required.
+      position: [720.0, -160.0]
+      settings:
+        retry_on_fail: false
+        max_retries: 3
+        on_error: stop
+        timeout_s: null
+      credentials: {}
+
+    - id: blocked_escalate
+      type: tamtree.set
+      type_version: 1
+      params:
+        fields:
+          shipment_id: "{{ $json['shipment_id'] }}"
+          is_exception: "BLOCKED"
+          resolution: "ESCALATED"
+          escalated: true
+          tone: "N/A"
+          message: >-
+            This shipment was flagged by the input guardrail and requires human
+            review.
+          status: guardrail_blocked
+          note: Prompt-injection pattern detected in driver notes.
+      position: [720.0, 0.0]
+      settings:
+        retry_on_fail: false
+        max_retries: 3
+        on_error: stop
+        timeout_s: null
+      credentials: {}
+
+    # Exception path packages the consolidated event for the exception-crew.
+    - id: handoff
+      type: tamtree.set
+      type_version: 1
+      params:
+        fields:
+          shipment_id: "{{ $json['shipment_id'] }}"
+          route: exception
+          status: needs_crew
+          zip_code: "{{ $json['zip_code'] }}"
+          consolidated_event: "{{ $json['consolidated_event'] }}"
+          note: >-
+            Hand to exception-crew with this consolidated event. Crew uses
+            delivery-ops MCP tools + playbook KB to resolve and draft the
+            customer message (HiL before send when escalated).
+      position: [720.0, 160.0]
+      settings:
+        retry_on_fail: false
+        max_retries: 3
+        on_error: stop
+        timeout_s: null
+      credentials: {}
+
+  connections:
+    - {from_node: shipment, from_port: main, to_node: preprocess, to_port: main}
+    - {from_node: preprocess, from_port: main, to_node: route, to_port: main}
+    - {from_node: route, from_port: "0", to_node: noise_done, to_port: main}
+    - {from_node: route, from_port: "1", to_node: blocked_escalate, to_port: main}
+    - {from_node: route, from_port: "2", to_node: handoff, to_port: main}
+
+  nodes_in_order:
+    - shipment
+    - preprocess
+    - route
+    - noise_done
+    - blocked_escalate
+    - handoff
+  pinned_data: {}
+  settings:
+    error_flow_id: null

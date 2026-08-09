@@ -1,0 +1,26 @@
+[project]
+name = "delivery-ops-mcp"
+version = "0.1.0"
+description = "Fixture-backed MCP tools for last-mile delivery exception handling (customers, lockers, logs, playbook, escalation rules)."
+requires-python = ">=3.11"
+license = "Apache-2.0"
+dependencies = ["mcp>=1.0"]
+
+[project.scripts]
+delivery-ops-mcp = "delivery_ops_mcp.server:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "anyio>=4"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/delivery_ops_mcp"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"src/delivery_ops_mcp/fixtures" = "delivery_ops_mcp/fixtures"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"

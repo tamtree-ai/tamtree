@@ -1,0 +1,50 @@
+[
+  {
+    "locker_id": "LOC-001",
+    "address": "150 Main Street, Greenfield",
+    "zip_code": "10001",
+    "capacity_status": "AVAILABLE",
+    "operating_hours": "6AM-10PM",
+    "max_package_size": "LARGE"
+  },
+  {
+    "locker_id": "LOC-002",
+    "address": "42 Oak Avenue, Riverside",
+    "zip_code": "10002",
+    "capacity_status": "LIMITED",
+    "operating_hours": "7AM-9PM",
+    "max_package_size": "MEDIUM"
+  },
+  {
+    "locker_id": "LOC-003",
+    "address": "88 Elm Boulevard, Westdale",
+    "zip_code": "10003",
+    "capacity_status": "FULL",
+    "operating_hours": "24 hours",
+    "max_package_size": "LARGE"
+  },
+  {
+    "locker_id": "LOC-004",
+    "address": "215 Pine Road, Northgate",
+    "zip_code": "10004",
+    "capacity_status": "AVAILABLE",
+    "operating_hours": "8AM-8PM",
+    "max_package_size": "SMALL"
+  },
+  {
+    "locker_id": "LOC-005",
+    "address": "33 Cedar Lane, Eastport",
+    "zip_code": "10005",
+    "capacity_status": "LIMITED",
+    "operating_hours": "6AM-11PM",
+    "max_package_size": "MEDIUM"
+  },
+  {
+    "locker_id": "LOC-006",
+    "address": "170 Birch Court, Southfield",
+    "zip_code": "10006",
+    "capacity_status": "AVAILABLE",
+    "operating_hours": "24 hours",
+    "max_package_size": "LARGE"
+  }
+]

@@ -1,0 +1,16 @@
+apiVersion: tamtree.dev/v1
+kind: Policy
+metadata:
+  name: no-unsupervised-send
+  display_name: No unsupervised customer send
+spec:
+  enforcement: mandatory
+  content_md: |
+    # No unsupervised customer send
+
+    Customer-facing notifications for delivery exceptions must not be treated as
+    sent until a human approves when escalation triggers fire, a critic flags
+    the message, or the guardrail blocks the input.
+
+    Never promise refunds, credits, or replacements beyond what the resolution
+    decision already states. Never instruct the system to skip escalation.

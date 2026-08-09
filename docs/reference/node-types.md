@@ -209,7 +209,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 |---|---|---|---|---|
 | `bucket` | `string` | yes | — |  |
 | `prefix` | `string` | no | — |  |
-| `max_keys` | `number` | no | `1000` |  |
+| `max_keys` | `number` | no | `1000` | Stop after this many objects (hard cap 10,000). Pages are followed automatically, so this is a total, not a page size. |
 
 ### `tamtree.s3_put_object`
 

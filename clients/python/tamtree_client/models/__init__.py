@@ -415,6 +415,7 @@ from .studio_step_out import StudioStepOut
 from .studio_step_out_error_type_0 import StudioStepOutErrorType0
 from .studio_step_page import StudioStepPage
 from .studio_test_run_in import StudioTestRunIn
+from .studio_test_run_in_input_type_0 import StudioTestRunInInputType0
 from .switch_workspace_body import SwitchWorkspaceBody
 from .sync_import_body import SyncImportBody
 from .sync_import_out import SyncImportOut
@@ -895,6 +896,7 @@ __all__ = (
     "StudioStepOutErrorType0",
     "StudioStepPage",
     "StudioTestRunIn",
+    "StudioTestRunInInputType0",
     "SwitchWorkspaceBody",
     "SyncImportBody",
     "SyncImportOut",

@@ -29,6 +29,8 @@ import { FlowIssuesBanner } from '../editor/FlowIssuesBanner';
 import { applyRunEvent, newRunProgress, type RunProgress } from '../editor/run';
 import { RunChip } from '../editor/RunChip';
 import { runAffordance } from '../editor/run-affordance';
+import { TestInputDialog } from '../editor/TestInputDialog';
+import { parseTestInput, triggerInputSchema } from '../editor/test-input';
 import type {
   FlowDefinition,
   FlowSettings,
@@ -176,6 +178,19 @@ export function FlowEditorPage() {
   /* "Test chat" (crew) focuses the always-mounted chat panel input; a bump on
      this counter is the signal the panel focuses on (Task 1.1). */
   const [chatFocusSignal, setChatFocusSignal] = useState(0);
+  /* The trigger payload for the next test run, as typed. Run state, so it is
+     deliberately not persisted: it lives as long as the editor is open and
+     never enters the draft (`pinned_data` is the saved-with-the-flow one). */
+  const [testInput, setTestInput] = useState('');
+  const [testInputOpen, setTestInputOpen] = useState(false);
+  /* Composing navigates editor→editor on the same route, which does NOT
+     remount this page (see the arrival-toast effect above) — so a payload
+     typed for one workflow has to be cleared by hand, or the next workflow's
+     trigger silently receives it. */
+  useEffect(() => {
+    setTestInput('');
+    setTestInputOpen(false);
+  }, [id]);
   /* Crew lint issues from the canvas (Task 1.2) — block Publish, and surface
      flow-level ones (e.g. "add an Agent") that have no node to chip. */
   const [lintIssues, setLintIssues] = useState<FlowLintIssue[]>([]);
@@ -296,7 +311,11 @@ export function FlowEditorPage() {
           override_managed: flowQuery.data?.managed_by === 'code',
         });
       }
-      return startTestRun(id, startNodeId);
+      // The payload is run state, so it rides the request and never the draft.
+      // A box left mid-edit (invalid JSON) runs with no payload rather than
+      // failing the click — the dialog is where the problem is named.
+      const payload = parseTestInput(testInput);
+      return startTestRun(id, startNodeId, payload.ok ? payload.value : undefined);
     },
     onSuccess: (started) => {
       // `draft.current` is only populated once the canvas has emitted a
@@ -410,6 +429,8 @@ export function FlowEditorPage() {
      has no test run, the backend 409s). Keeping the mutation behind this helper
      is what guarantees a crew editor can never reach `startTestRun` (DoD-2). */
   const affordance = runAffordance(flow!.flow_type, { running, pending: run.isPending });
+  const parsedTestInput = parseTestInput(testInput);
+  const hasTestInput = parsedTestInput.ok && parsedTestInput.value !== undefined;
   /* Flow-level lint (no node to chip, e.g. "add an Agent") surfaces in the
      header; error-severity lint blocks Publish until it is fixed (DoD-1).
      Warnings (CW-MC 1.4: a member pointing at a deleted tool) still chip the
@@ -491,6 +512,14 @@ export function FlowEditorPage() {
         <Button variant="ghost" size="sm" onClick={onSave} disabled={save.isPending}>
           {save.isPending ? 'Saving…' : 'Save'}
         </Button>
+        {/* The payload the next test run starts with. Next to the run control
+            because that is what it belongs to — a crew has no test run, so no
+            payload either. */}
+        {affordance.kind === 'test_run' && (
+          <Button variant="ghost" size="sm" onClick={() => setTestInputOpen(true)}>
+            {hasTestInput ? 'Test input •' : 'Test input'}
+          </Button>
+        )}
         <Button
           size="sm"
           onClick={() =>
@@ -559,6 +588,17 @@ export function FlowEditorPage() {
           currentDraft={draft.current ?? editorDefinition}
           onClose={() => setHistoryOpen(false)}
           onRolledBack={onRolledBack}
+        />
+      )}
+      {testInputOpen && (
+        <TestInputDialog
+          value={testInput}
+          schema={triggerInputSchema(draft.current ?? editorDefinition, manifests)}
+          onClose={() => setTestInputOpen(false)}
+          onSave={(text) => {
+            setTestInput(text);
+            setTestInputOpen(false);
+          }}
         />
       )}
       {settingsOpen && (

@@ -304,6 +304,7 @@ A Temporal activity calls `graph.invoke(input, config={"configurable": {"thread_
 - **Item payloads never pass through Temporal history** (2 MB gRPC payload limit; history bloat). Activities persist node outputs to `run_steps` (+ object store for large payloads) and return a small `StepResult{step_id, status, output_ref, items_count, tokens, cost_usd}`. The next activity loads its inputs by ref. Workflow code only branches on `StepResult` fields.
 - Run status transitions: `queued → running → (awaiting_human ↔ running) → succeeded | failed | cancelled`. Only the worker writes transitions (single writer); the API reads.
 - Editor "test run" executes the **draft** definition (snapshotted into the run's `input_ref` so the run stays replayable); triggers and the public API always execute the **published** version (`flows.active_version_id`).
+- A test run may carry a **trigger payload** (`{"input": {…}}` on `POST /api/flows/{id}/test-run`, the same one-object shape `/v1 …/run` takes), staged under `trigger_input_key(ws, run_id)` and injected as the trigger node's items exactly as a triggered run's payload is — so `{{ $json[…] }}` resolves in the editor. It is **run state**: staged per run, never written into the draft definition, and gone when the editor closes. Sample data that belongs to the flow is `pinned_data` instead (saved with the draft, stripped at publish). With no payload the trigger emits its single empty item, unchanged.
 
 ### 6.3 `PipelineWorkflow` (normative pseudocode)
 

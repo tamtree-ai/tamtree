@@ -5444,8 +5444,18 @@ export interface components {
          *     (P7.4) is the editor "Preview run": the same mode eval case runs use —
          *     side-effecting tools return mocks and every call is recorded, so a
          *     preview can never fire a real side effect.
+         *
+         *     `input` is the trigger payload, in the same shape `/v1 …/run` takes: one
+         *     JSON object becomes the trigger's single item, so `{{ $json['topic'] }}`
+         *     resolves in the editor exactly as it does on a triggered run. It is run
+         *     state, not flow state — it is staged per run and never enters the draft
+         *     definition (that is what `pinned_data` is for).
          */
         StudioTestRunIn: {
+            /** Input */
+            input?: {
+                [key: string]: unknown;
+            } | null;
             /**
              * Simulate
              * @default false

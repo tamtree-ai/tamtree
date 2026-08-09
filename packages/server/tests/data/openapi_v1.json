@@ -12527,8 +12527,20 @@
         "type": "object"
       },
       "StudioTestRunIn": {
-        "description": "Optional test-run body (P3.4): run from this node instead of the whole\nflow \u2014 everything upstream must be covered by pinned outputs. `simulate`\n(P7.4) is the editor \"Preview run\": the same mode eval case runs use \u2014\nside-effecting tools return mocks and every call is recorded, so a\npreview can never fire a real side effect.",
+        "description": "Optional test-run body (P3.4): run from this node instead of the whole\nflow \u2014 everything upstream must be covered by pinned outputs. `simulate`\n(P7.4) is the editor \"Preview run\": the same mode eval case runs use \u2014\nside-effecting tools return mocks and every call is recorded, so a\npreview can never fire a real side effect.\n\n`input` is the trigger payload, in the same shape `/v1 \u2026/run` takes: one\nJSON object becomes the trigger's single item, so `{{ $json['topic'] }}`\nresolves in the editor exactly as it does on a triggered run. It is run\nstate, not flow state \u2014 it is staged per run and never enters the draft\ndefinition (that is what `pinned_data` is for).",
         "properties": {
+          "input": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input"
+          },
           "simulate": {
             "default": false,
             "title": "Simulate",

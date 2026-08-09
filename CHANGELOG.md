@@ -32,6 +32,21 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ### Added
 
+- **Bring your own OpenSearch** — a knowledge base's vectors can live in your own
+  OpenSearch cluster, self-managed or Amazon OpenSearch Service, configured **per
+  workspace** rather than per deployment. It is the first bring-your-own store
+  with both halves of hybrid retrieval done properly: HNSW k-NN for meaning and
+  scored BM25 for keywords, fused with the same weighted RRF every Tamtree store
+  uses, so the Keywords/Meaning control means the same thing it does on pgvector.
+  Three authentication modes (basic, an API key header, AWS SigV4), all using
+  credential types Tamtree already ships. Install with
+  `pip install "tamtree-server[opensearch]"`; a default install is unchanged and
+  still boots with pgvector only. A cluster behind a private CA is supported —
+  point the connection at your PEM bundle — and
+  `python -m tamtree_vectorstore_opensearch.configure` prepares a cluster and
+  proves the whole retrieval round trip before you save a connection. OpenSearch
+  Serverless is not supported yet, and the connection test says so rather than
+  failing later.
 - **Extension scaffolds** — `tamtree new plugin <name> --family <family>` renders
   a complete plugin distribution for any extension family, and `tamtree new
   extension <name> --declarative --family <family>` renders the YAML equivalent.

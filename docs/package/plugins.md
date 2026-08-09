@@ -275,6 +275,23 @@ Note also that this registration is *conditional*, which is why it goes through 
 naming an instance — and why the manifest declares `kinds = ["vector_store",
 "plugin"]`.
 
+!!! tip "Configured per workspace instead? Read the OpenSearch adapter."
+
+    Qdrant above is configured **once per process**, by environment variables the
+    operator sets. That is the right shape for a store a deployment owns, and the
+    wrong one for a hosted vendor where each workspace has its own endpoint,
+    credential and index.
+
+    The shipped [OpenSearch adapter](https://github.com/tamtree/tamtree/tree/main/plugins/tamtree-vectorstore-opensearch)
+    is the worked example of the other shape. It registers unconditionally, from a
+    plain family entry point naming the class, as a *template* instance that knows
+    no endpoint — and implements `ConnectionConfigurable.for_connection()`, which
+    hands back an instance bound to one `vector_store_connections` row. Two things
+    to copy from it: the configuration form is entirely `manifest.params` (three
+    auth modes, rendered with `display_options.show`, and **no frontend code**),
+    and the client is cached per configuration rather than built in
+    `for_connection`, which runs per ingest and per search.
+
 The full host services table, and which permission each call needs:
 [Extension contracts](extension-contracts.md#reach-host-resources-with-registryhost).
 

@@ -89,6 +89,7 @@ FIRST_PARTY_DISTRIBUTIONS: frozenset[str] = frozenset(
         "tamtree-sdk",
         "tamtree-server",
         "tamtree-testkit",
+        "tamtree-vectorstore-opensearch",
         "tamtree-vectorstore-qdrant",
     }
 )

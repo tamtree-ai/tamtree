@@ -37,6 +37,7 @@ members = [
     # gates cover them; never in the default install.
     "plugins/tamtree-embeddings-fastembed",
     "plugins/tamtree-vectorstore-qdrant",
+    "plugins/tamtree-vectorstore-opensearch",
 ]
 
 [tool.uv.sources]
@@ -53,6 +54,7 @@ tamtree-authoring = { workspace = true }
 tamtree-testkit = { workspace = true }
 tamtree-embeddings-fastembed = { workspace = true }
 tamtree-vectorstore-qdrant = { workspace = true }
+tamtree-vectorstore-opensearch = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -78,6 +80,10 @@ dev = [
     # thing CI should do. The suite covers registration, the declared width and
     # the absent-extra path, and leaves the model itself to a marked e2e.
     "tamtree-embeddings-fastembed",
+    # The `tamtree-server[opensearch]` extra, on the same terms. Its own tests
+    # start a single-node OpenSearch container; nothing here reaches a cluster
+    # unless that container is running.
+    "tamtree-vectorstore-opensearch",
 ]
 
 [tool.ruff]
@@ -106,6 +112,7 @@ mypy_path = [
     "packages/testkit",
     "plugins/tamtree-embeddings-fastembed",
     "plugins/tamtree-vectorstore-qdrant",
+    "plugins/tamtree-vectorstore-opensearch",
 ]
 explicit_package_bases = true
 namespace_packages = true
@@ -137,6 +144,7 @@ root_packages = [
     # plugins/ — listed so Rule 7 can see them (see the rule for why by hand).
     "tamtree_embeddings_fastembed",
     "tamtree_vectorstore_qdrant",
+    "tamtree_vectorstore_opensearch",
 ]
 include_external_packages = true
 
@@ -248,7 +256,11 @@ source_modules = [
     "tamtree_nodes",
     "tamtree_runner",
 ]
-forbidden_modules = ["tamtree_embeddings_fastembed", "tamtree_vectorstore_qdrant"]
+forbidden_modules = [
+    "tamtree_embeddings_fastembed",
+    "tamtree_vectorstore_qdrant",
+    "tamtree_vectorstore_opensearch",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["packages", "plugins"]

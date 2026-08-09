@@ -66,6 +66,17 @@ class _RecordingSource:
         ]
 
 
+class _PluginSource(_RecordingSource):
+    """A third-party source of some other kind — the one thing `git` is not.
+
+    Reachable only because the tests register it: v1 ships `git` alone, which is
+    why nothing caught a `credential_id` sent with another source being resolved
+    and injected here (CP-PR4 finding 5)."""
+
+    kind = "plugin"
+    name = "notion"
+
+
 @pytest.fixture
 def crypto() -> EnvelopeCrypto:
     return EnvelopeCrypto(ROOT_KEY)
@@ -76,13 +87,24 @@ def source() -> _RecordingSource:
     return _RecordingSource()
 
 
-def _app(engine: AsyncEngine, crypto: EnvelopeCrypto, source: _RecordingSource) -> FastAPI:
+def _app(
+    engine: AsyncEngine,
+    crypto: EnvelopeCrypto,
+    source: _RecordingSource,
+    plugin_source: _PluginSource | None = None,
+) -> FastAPI:
     configure_credentials(engine=engine, crypto=crypto)
     host = ServerHostServices(settings=Settings(), engine=engine)
     registry = PluginRegistry(host=host)
     host.bind(registry)
     registry.discover()
     registry.register("tamtree.skill_sources", "git", source, plugin="test-private")
+    registry.register(
+        "tamtree.skill_sources",
+        "notion",
+        plugin_source or _PluginSource(),
+        plugin="test-private",
+    )
     return create_app(
         V1Deps(
             db=engine,
@@ -110,10 +132,18 @@ async def _register(app: FastAPI) -> tuple[httpx.AsyncClient, str]:
 
 
 @pytest.fixture
+def plugin_source() -> _PluginSource:
+    return _PluginSource()
+
+
+@pytest.fixture
 async def api(
-    app_engine: AsyncEngine, crypto: EnvelopeCrypto, source: _RecordingSource
+    app_engine: AsyncEngine,
+    crypto: EnvelopeCrypto,
+    source: _RecordingSource,
+    plugin_source: _PluginSource,
 ) -> AsyncIterator[tuple[httpx.AsyncClient, str]]:
-    client, workspace_id = await _register(_app(app_engine, crypto, source))
+    client, workspace_id = await _register(_app(app_engine, crypto, source, plugin_source))
     try:
         yield client, workspace_id
     finally:
@@ -324,6 +354,135 @@ async def test_an_operator_can_allow_their_own_git_host(
     )
     assert imported.status_code == 201, imported.text
     assert source.configs[-1]["credential"]["password"] == PASSWORD
+
+
+async def test_an_operator_entry_with_a_port_or_a_scheme_still_matches(
+    api: tuple[httpx.AsyncClient, str],
+    source: _RecordingSource,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CP-PR4 finding 2: an operator writes the entry the way they write a git
+    remote. Both of these used to match nothing while the refusal quoted them
+    back as allowed hosts."""
+    client, _ = api
+    monkeypatch.setenv("TAMTREE_SKILL_CREDENTIAL_HOSTS", "https://git.acme.test:8443")
+    credential_id = await _basic_auth_credential(client)
+
+    imported = await _import(
+        client, "https://git.acme.test/team/private.git", credential_id=credential_id
+    )
+    assert imported.status_code == 201, imported.text
+    assert source.configs[-1]["credential"]["password"] == PASSWORD
+
+
+async def test_a_refusal_quotes_only_hosts_the_check_would_accept(
+    api: tuple[httpx.AsyncClient, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A path entry is dropped, so it must not be advertised as one that works."""
+    client, _ = api
+    monkeypatch.setenv("TAMTREE_SKILL_CREDENTIAL_HOSTS", "git.acme.test/team, github.com")
+    credential_id = await _basic_auth_credential(client)
+
+    failed = await _import(
+        client, "https://git.acme.test/team/private.git", credential_id=credential_id
+    )
+    assert failed.status_code == 422, failed.text
+    # the parenthesised list, not the whole message — the rejected URL is in
+    # there too and it is *meant* to name the host it refused
+    allowed = failed.json()["error"]["message"].split("(")[1].split(")")[0]
+    assert allowed == "github.com"
+
+
+# -- CP-PR4 finding 1: only a credential git can actually use ------------------
+
+
+async def test_a_non_basic_auth_credential_cannot_be_bound_to_a_git_import(
+    api: tuple[httpx.AsyncClient, str],
+    source: _RecordingSource,
+) -> None:
+    """The exfiltration this closes: `postgres` has `username` and `password`
+    too, and `git_auth_env` types nothing — so binding one sent a database
+    password to a repository host as `Authorization: Basic`. The picker's
+    `basic_auth` filter is the right UI and the wrong boundary."""
+    client, _ = api
+    created = await client.post(
+        "/api/credentials",
+        json={
+            "name": "Analytics replica",
+            "type": "postgres",
+            "data": {
+                "host": "db.acme.test",
+                "database": "analytics",
+                "username": "reader",
+                "password": PASSWORD,
+            },
+        },
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+
+    failed = await _import(
+        client,
+        "https://github.com/acme/private.git",
+        credential_id=str(created.json()["id"]),
+    )
+    assert failed.status_code == 422, failed.text
+    message = failed.json()["error"]["message"]
+    assert "postgres" in message
+    assert "basic_auth" in message
+    # refused before it was decrypted, and nothing was fetched with it
+    assert PASSWORD not in failed.text
+    assert source.configs == []
+
+
+# -- CP-PR4 finding 5: a binding only git can keep -----------------------------
+
+
+async def test_a_credential_cannot_be_bound_to_a_non_git_source(
+    api: tuple[httpx.AsyncClient, str],
+    plugin_source: _PluginSource,
+) -> None:
+    """`upsert_source_ref` runs for git alone, so this used to resolve the
+    credential, hand the plaintext to a third-party source and then drop the
+    binding on the floor — uncounted by the delete-guard and invisible on the
+    skill."""
+    client, _ = api
+    credential_id = await _basic_auth_credential(client)
+
+    failed = await client.post(
+        "/api/skills/import-source",
+        json={
+            "source": "notion",
+            "config": {"url": "https://github.com/acme/private.git"},
+            "credential_id": credential_id,
+        },
+        headers=CSRF,
+    )
+    assert failed.status_code == 422, failed.text
+    assert "notion" in failed.json()["error"]["message"]
+    # the secret never reached the plugin, and no ref row was invented for it
+    assert plugin_source.configs == []
+    assert PASSWORD not in failed.text
+
+
+async def test_a_non_git_source_still_imports_without_a_credential(
+    api: tuple[httpx.AsyncClient, str],
+    plugin_source: _PluginSource,
+) -> None:
+    """IS-PR2 for the refusal above: only the binding is refused, not the
+    source. A plugin import is exactly as it was."""
+    client, _ = api
+    imported = await client.post(
+        "/api/skills/import-source",
+        json={"source": "notion", "config": {"url": "https://notion.test/db"}},
+        headers=CSRF,
+    )
+    assert imported.status_code == 201, imported.text
+    assert plugin_source.configs[-1].get("credential") is None
+    # no ref row for a plugin source, so no provenance block at all — the same
+    # honest default a skill imported before that table existed reads as
+    assert imported.json()["items"][0]["source"] is None
 
 
 # -- CP-PR1 finding 2: `credential` is server-injected, and only that ----------

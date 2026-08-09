@@ -104,7 +104,11 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
   re-import; deleting one that skills depend on is refused and names them. A
   stored credential is only ever sent to an allowlisted host — github.com,
   gitlab.com and bitbucket.org unless `TAMTREE_SKILL_CREDENTIAL_HOSTS` says
-  otherwise. Skills imported from a private repository *before* this release
+  otherwise, and an entry there may be written with a scheme or a port
+  (`https://git.acme.com:8443`) as readily as bare. Only a Basic auth
+  credential can be bound, and only to a git import: any other type is refused
+  before it is decrypted rather than sent to a repository host as a password.
+  Skills imported from a private repository *before* this release
   cannot have a credential attached after the fact: import the repository again
   with one selected. **Expect one "Update available" alert on each of them
   afterwards** — the commit recorded at their original import has never been

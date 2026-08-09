@@ -111,7 +111,9 @@ async def ls_remote(
         detail = message.strip().splitlines()
         if looks_like_auth_failure(message):
             raise UpstreamError(
-                auth_failure_message(redact(url), had_credential=credential is not None)
+                auth_failure_message(
+                    redact(url), had_credential=credential is not None, stderr=message
+                )
                 + (f": {detail[-1]}" if detail else "")
             )
         raise UpstreamError(

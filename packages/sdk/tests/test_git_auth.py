@@ -13,6 +13,7 @@ from tamtree_sdk.git_auth import (
     GitAuthError,
     auth_failure_message,
     credential_host_allowed,
+    credential_host_entries,
     git_auth_env,
     git_config_origin,
     looks_like_auth_failure,
@@ -98,10 +99,31 @@ def test_a_star_entry_is_the_documented_way_out() -> None:
     assert credential_host_allowed("https://anything.tld/x.git", ["*"])
 
 
-def test_an_entry_written_as_a_url_is_ignored_not_honoured() -> None:
-    """`https://github.com` as an entry would otherwise never match anything and
-    read to the operator as though it did."""
-    assert not credential_host_allowed(URL, ["https://github.com"])
+def test_an_entry_written_as_a_url_or_with_a_port_is_honoured() -> None:
+    """CP-PR4 finding 2. An operator writes this setting the way they write a
+    git remote, and both of these used to match nothing at all — while the
+    refusal quoted them back as allowed hosts, which is a day lost to a setting
+    that looks right."""
+    assert credential_host_allowed(URL, ["https://github.com"])
+    assert credential_host_allowed("https://git.acme.test/team/x.git", ["git.acme.test:8443"])
+    assert credential_host_allowed("https://git.acme.test:8443/team/x.git", ["git.acme.test:8443"])
+    # and no wider than the host it names
+    assert not credential_host_allowed("https://evil-github.com/x.git", ["https://github.com"])
+
+
+def test_an_entry_naming_a_path_is_still_dropped() -> None:
+    """The check has no path granularity, so honouring the host part of
+    `github.com/acme` would widen what the operator wrote, not narrow it."""
+    assert not credential_host_allowed(URL, ["github.com/acme"])
+    assert credential_host_entries(["github.com/acme", "github.com"]) == ["github.com"]
+
+
+def test_the_entries_quoted_in_a_refusal_are_the_ones_that_match() -> None:
+    assert credential_host_entries([" HTTPS://Git.Acme.Test:8443 ", "github.com.", ""]) == [
+        "git.acme.test",
+        "github.com",
+    ]
+    assert credential_host_entries(["*"]) == ["*"]
 
 
 def test_a_url_with_no_host_is_refused() -> None:
@@ -173,7 +195,6 @@ def test_the_resulting_triple_is_internally_consistent() -> None:
         {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "a.b", "GIT_CONFIG_VALUE_0": "c"},
         {"GIT_CONFIG_COUNT": "not-a-number"},
         {"GIT_CONFIG_COUNT": "-3"},
-        {"GIT_CONFIG_COUNT": "999999999"},
     ):
         env = dict(environ) | git_auth_env(URL, CREDENTIAL, environ=environ)
         count = int(env["GIT_CONFIG_COUNT"])
@@ -190,6 +211,22 @@ def test_a_malformed_inherited_count_is_replaced_not_appended_to() -> None:
     env = environ | git_auth_env(URL, CREDENTIAL, environ=environ)
     assert env["GIT_CONFIG_COUNT"] == "1"
     assert env["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraHeader"
+
+
+def test_an_implausible_inherited_count_refuses_rather_than_overwrites() -> None:
+    """CP-PR4 finding 4. Above the ceiling this used to start over at index 0 —
+    clobbering the operator's first entry and orphaning the rest, the exact
+    failure appending exists to avoid. Git accepts a count this large, so unlike
+    the malformed case there is something real to destroy."""
+    environ = {
+        "GIT_CONFIG_COUNT": "1001",
+        "GIT_CONFIG_KEY_0": "http.extraHeader",
+        "GIT_CONFIG_VALUE_0": "X-Operator: 1",
+    }
+    with pytest.raises(GitAuthError) as raised:
+        git_auth_env(URL, CREDENTIAL, environ=environ)
+    assert "1001" in str(raised.value)
+    assert CREDENTIAL["password"] not in str(raised.value)
 
 
 # -- telling a refusal from an outage -----------------------------------------
@@ -227,6 +264,25 @@ def test_the_two_refusal_messages_give_different_next_steps() -> None:
     assert "rotated" in bound
     assert "no credential is bound" in unbound
     assert "could not reach" not in bound + unbound
+
+
+def test_a_403_does_not_send_someone_to_rotate_a_working_credential() -> None:
+    """CP-PR4 finding 3. GitHub says 403 for a secondary rate limit and for a
+    blocked repository as readily as for a bad token, so a rate-limited import
+    used to be told its credential had been revoked. Still classified as an auth
+    failure — with a credential in play it usually is one — but the message names
+    the other half."""
+    stderr = "fatal: unable to access '...': The requested URL returned error: 403"
+    assert looks_like_auth_failure(stderr)
+    message = auth_failure_message(URL, had_credential=True, stderr=stderr)
+    assert "403" in message
+    assert "rate-limiting" in message
+    unbound = auth_failure_message(URL, had_credential=False, stderr=stderr)
+    assert "rate-limiting" in unbound
+    # a 401 keeps the unhedged wording — there the credential *is* the problem
+    assert "rate-limiting" not in auth_failure_message(
+        URL, had_credential=True, stderr="error: The requested URL returned error: 401"
+    )
 
 
 # -- IS-PR1 -------------------------------------------------------------------

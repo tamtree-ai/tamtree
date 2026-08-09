@@ -42,15 +42,25 @@ from urllib.parse import urlsplit
 from tamtree_sdk.http_client import credential_auth_headers
 
 __all__ = [
+    "GIT_CREDENTIAL_TYPE",
     "GitAuthError",
     "auth_failure_message",
     "credential_host_allowed",
+    "credential_host_entries",
     "git_auth_env",
     "git_config_origin",
     "looks_like_auth_failure",
     "require_git_config_env_support",
     "url_carries_userinfo",
 ]
+
+#: The one credential type this module can turn into git authentication. Git
+#: over https *is* HTTP basic auth, so `git_auth_env` builds a `basic_auth`
+#: header and nothing else — and a caller that binds some other type would have
+#: that type's `password` field sent as one anyway. Exported so the server can
+#: refuse the binding at the boundary rather than leave the mismatch to be
+#: discovered by the repository host receiving the secret (CP-PR4 finding 1).
+GIT_CREDENTIAL_TYPE = "basic_auth"
 
 #: `GIT_CONFIG_COUNT` and friends landed in git 2.31 (March 2021). An older git
 #: does not error on them, it **ignores** them — so the fetch would go out
@@ -74,8 +84,16 @@ _AUTH_FAILURE_MARKERS = (
     "terminal prompts disabled",
     "http basic: access denied",
     "the requested url returned error: 401",
-    "the requested url returned error: 403",
 )
+
+#: 403 is *not* the same evidence as the markers above. A 401 means "you did not
+#: authenticate"; a 403 means "no", and GitHub says it for a secondary rate
+#: limit, a blocked or DMCA'd repository and an IP-allowlist miss as readily as
+#: for a bad token. Classified as an auth failure — with a credential in play it
+#: usually is one, and "could not reach" would be worse advice — but the message
+#: names both possibilities instead of telling someone whose only problem is a
+#: rate limit to go and rotate a working credential (CP-PR4 finding 3).
+_AMBIGUOUS_FAILURE_MARKERS = ("the requested url returned error: 403",)
 
 #: A sane ceiling on an inherited `GIT_CONFIG_COUNT`. Beyond this the value is
 #: not a real operator config, and appending to it is not worth the doubt.
@@ -90,16 +108,37 @@ def looks_like_auth_failure(stderr: str) -> bool:
     """True when git's stderr says the remote refused us, not that it was
     unreachable."""
     lowered = stderr.lower()
-    return any(marker in lowered for marker in _AUTH_FAILURE_MARKERS)
+    return any(
+        marker in lowered for marker in (*_AUTH_FAILURE_MARKERS, *_AMBIGUOUS_FAILURE_MARKERS)
+    )
 
 
-def auth_failure_message(redacted_url: str, *, had_credential: bool) -> str:
+def auth_failure_message(redacted_url: str, *, had_credential: bool, stderr: str = "") -> str:
     """What to tell the user when a remote refuses the credential.
 
     The two cases need different next steps, and "could not reach" — which is
     what both used to say — is the right advice for neither. A bound credential
     that stops working is the rotated-or-deleted case; none at all is a private
-    repository nobody attached one to."""
+    repository nobody attached one to.
+
+    `stderr` is git's own output, passed so a 403 can be told apart from a 401:
+    see `_AMBIGUOUS_FAILURE_MARKERS`. Optional and defaulting to the 401 wording
+    because a caller that has already classified the failure some other way
+    should not be forced to invent output it does not have."""
+    lowered = stderr.lower()
+    if any(marker in lowered for marker in _AMBIGUOUS_FAILURE_MARKERS):
+        if had_credential:
+            return (
+                f"{redacted_url} refused the request (HTTP 403). The stored credential may "
+                "have been rotated or revoked — or the host may be rate-limiting, or blocking "
+                "this repository. Check the credential, and if it is current, try again in a "
+                "few minutes"
+            )
+        return (
+            f"{redacted_url} refused the request (HTTP 403). It may be private, with no "
+            "credential bound to this skill — or the host may be rate-limiting. Re-import it "
+            "with a credential selected, or try again in a few minutes"
+        )
     if had_credential:
         return (
             f"{redacted_url} rejected the stored credential — it may have been "
@@ -171,20 +210,52 @@ def credential_host_allowed(url: str, allowed: Iterable[str]) -> bool:
     covers `enterprise.github.com`) but never a host that merely ends with the
     same characters — `evil-github.com` does not match `github.com`.
     """
-    entries = [entry.strip().lower().rstrip(".") for entry in allowed]
-    entries = [entry for entry in entries if entry]
+    entries = credential_host_entries(allowed)
     if ALLOW_ANY_HOST in entries:
         return True
     host = (urlsplit(url.strip()).hostname or "").lower().rstrip(".")
     if not host:
         return False
-    return any(
-        host == entry or host.endswith(f".{entry}")
-        for entry in entries
-        # A bare scheme or a URL in an entry is an operator typo worth ignoring
-        # rather than honouring as a suffix that matches far too much.
-        if "/" not in entry
-    )
+    return any(host == entry or host.endswith(f".{entry}") for entry in entries)
+
+
+def credential_host_entries(allowed: Iterable[str]) -> list[str]:
+    """`allowed` reduced to the hostnames it actually matches on.
+
+    An operator writes the setting the way they write a git remote, so the
+    entries arrive as `git.acme.com`, `git.acme.com:8443` and
+    `https://git.acme.com` interchangeably — and the first version of this
+    compared all three against a port-stripped, scheme-stripped hostname, so the
+    last two could never match anything however the URL was written. Worse, the
+    422 then quoted the unmatchable entry back as an allowed host, which is a
+    day lost to a setting that looks right (CP-PR4 finding 2). Both forms are
+    now reduced to the hostname they name.
+
+    Exported so the refusal message can quote *these* rather than the raw
+    setting: a host the check will never accept must not be advertised as one it
+    will. An entry naming a path (`git.acme.com/acme`) is still dropped — the
+    check has no path granularity, and honouring the host part would silently
+    widen what the operator wrote rather than narrow it.
+    """
+    entries: list[str] = []
+    for raw in allowed:
+        entry = raw.strip().lower()
+        if not entry:
+            continue
+        if entry == ALLOW_ANY_HOST:
+            entries.append(entry)
+            continue
+        # `urlsplit` needs an authority to parse one, and it is what knows about
+        # ports and IPv6 brackets. A bare `git.acme.com:8443` would otherwise
+        # read as scheme `git.acme.com`.
+        candidate = entry if "//" in entry else f"//{entry}"
+        parts = urlsplit(candidate)
+        if parts.path.strip("/"):
+            continue
+        host = (parts.hostname or "").rstrip(".")
+        if host:
+            entries.append(host)
+    return entries
 
 
 def git_auth_env(
@@ -213,9 +284,9 @@ def git_auth_env(
             "basic-auth credential, with a personal access token as the password"
         )
 
-    header = credential_auth_headers("basic_auth", {"username": username, "password": password})[
-        "Authorization"
-    ]
+    header = credential_auth_headers(
+        GIT_CREDENTIAL_TYPE, {"username": username, "password": password}
+    )["Authorization"]
     index = _next_config_index(environ)
     return {
         "GIT_CONFIG_COUNT": str(index + 1),
@@ -287,11 +358,23 @@ def _next_config_index(environ: Mapping[str, str]) -> int:
     would reject the malformed value outright, so nothing usable is discarded —
     and git reads only indices below `GIT_CONFIG_COUNT`, so any higher-numbered
     leftovers are ignored rather than half-applied.
+
+    A count above the ceiling is a different case and **refuses**. Starting over
+    at 0 there — which is what this did — would overwrite the operator's entry 0
+    and orphan every other one, the exact failure the appending exists to avoid
+    (CP-PR4 finding 4). Git itself accepts such a count, so unlike the malformed
+    case there is something real to destroy. Refusing costs an implausible
+    environment its private imports and says why; the alternative silently
+    breaks git config for the whole process.
     """
     raw = str(environ.get("GIT_CONFIG_COUNT", "")).strip()
     if not raw.isdigit():
         return 0
     count = int(raw)
     if count > _MAX_INHERITED_CONFIG_COUNT:
-        return 0
+        raise GitAuthError(
+            f"the inherited GIT_CONFIG_COUNT is {count}, above this instance's ceiling of "
+            f"{_MAX_INHERITED_CONFIG_COUNT} — refusing to authenticate rather than overwrite "
+            "the git config already in this environment"
+        )
     return count

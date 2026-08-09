@@ -221,7 +221,9 @@ class GitSkillSource:
             detail = message.strip().splitlines()
             if looks_like_auth_failure(message):
                 raise SkillSourceError(
-                    auth_failure_message(_redact(url), had_credential=credential is not None)
+                    auth_failure_message(
+                        _redact(url), had_credential=credential is not None, stderr=message
+                    )
                     + (f": {detail[-1]}" if detail else "")
                 )
             raise SkillSourceError(

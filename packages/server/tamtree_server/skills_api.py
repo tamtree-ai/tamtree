@@ -8,14 +8,21 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol, cast
 
 from fastapi import APIRouter, Depends, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_ai.skillmd import SkillMarkdownError, parse_skill_markdown
 from tamtree_ai.skillscan import ScanResult, scan_skill_markdown
+from tamtree_sdk.git_auth import (
+    GIT_CREDENTIAL_TYPE,
+    credential_host_allowed,
+    credential_host_entries,
+    url_carries_userinfo,
+)
 from tamtree_sdk.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.settings import Settings
 from tamtree_server.skill_provenance import (
     CLIENT_SOURCE_KINDS,
     SourceKind,
@@ -86,6 +93,19 @@ class SkillSourceOut(BaseModel):
     repo_path: str | None = None
     upstream_state: str = "unknown"
     last_checked_at: datetime | None = None
+    #: Whether a stored credential was bound at import (T7). The id itself is
+    #: not returned: it answers no question the UI has, and the *name* is what a
+    #: reader recognises.
+    credential_bound: bool = False
+    #: That credential's name — never its secret, never a masked secret. `None`
+    #: while `credential_bound` is true means it has since been deleted, which
+    #: is the state every later fetch 422s on and the one worth showing: the fix
+    #: is a re-import (there is no attach-to-existing endpoint, by decision).
+    #:
+    #: Read through the same workspace-scoped transaction as the skill, so RLS
+    #: on `credentials` fences it — a row from another workspace cannot resolve
+    #: to a name here even if a `credential_id` somehow named one.
+    credential_name: str | None = None
 
 
 class SkillOut(BaseModel):
@@ -147,6 +167,8 @@ class SkillRow(Protocol):
     repo_path: str | None
     upstream_state: str | None
     last_checked_at: datetime | None
+    credential_id: str | None
+    credential_name: str | None
 
 
 def _parse_findings(raw: object) -> list[ScanFindingOut]:
@@ -180,6 +202,8 @@ def _skill_out(row: SkillRow) -> SkillOut:
             repo_path=row.repo_path,
             upstream_state=str(row.upstream_state or "unknown"),
             last_checked_at=row.last_checked_at,
+            credential_bound=row.credential_id is not None,
+            credential_name=row.credential_name,
         )
         if row.source_kind
         else None
@@ -225,10 +249,15 @@ _SKILL_SELECT = (
     " COALESCE(v.scan_findings, '[]'::jsonb) AS scan_findings,"
     " COALESCE(att.attached_agents, 0) AS attached_agents,"
     " r.kind::text AS source_kind, r.repo_url, r.repo_ref, r.repo_path,"
-    " r.upstream_state::text AS upstream_state, r.last_checked_at"
+    " r.upstream_state::text AS upstream_state, r.last_checked_at,"
+    " r.credential_id::text AS credential_id, cred.name AS credential_name"
     " FROM skills s"
     " LEFT JOIN skill_versions v ON v.id = s.active_version_id"
     " LEFT JOIN skill_source_refs r ON r.skill_id = s.id"
+    # LEFT, and no FK behind it (0088): a force-deleted credential leaves the
+    # binding pointing at nothing, and the skill still has to render. That is
+    # the row `credential_bound && !credential_name` is for.
+    " LEFT JOIN credentials cred ON cred.id = r.credential_id"
     f" LEFT JOIN ({_ATTACHED_AGENTS_SQL}) att ON att.skill_id = s.id"
 )
 
@@ -370,6 +399,150 @@ async def create_skill(body: SkillCreate, ctx: WorkspaceDep, deps: DepsDep) -> S
 class SkillImportBody(BaseModel):
     source: str  # a `tamtree.skill_sources` kind, e.g. "git"
     config: dict[str, Any] = {}
+    #: The stored credential to authenticate a private repository with — an id,
+    #: never a secret. Resolved server-side at every fetch and bound to the
+    #: source ref so later update checks can resolve it again. `str` rather than
+    #: `UUID` on purpose: a malformed id should 422 from resolve-or-422 with a
+    #: message naming the credential, not from a Pydantic parse error.
+    credential_id: str = Field(default="", max_length=100)
+
+
+async def _resolve_skill_credential(
+    deps: V1Deps,
+    workspace_id: str,
+    credential_id: str | None,
+    *,
+    repo_url: str,
+    bound: bool = False,
+) -> dict[str, str] | None:
+    """The stored secret behind a binding, or None for a public repository.
+
+    Modelled on `extensions_api._resolve_probe_credential`. Workspace-scoped by
+    construction: `host.credential` will not return another workspace's row, so
+    a cross-workspace id lands on the same 422 as an unknown one — a private
+    repository is not a way to probe which credentials another tenant has.
+
+    The return value is the secret itself. It goes into the config handed to the
+    source and nowhere else — never a log line, never a column, never a
+    response.
+
+    **Every path that turns a `credential_id` into plaintext must come through
+    here**, including T4's refetch — this is where the host check lives, and a
+    second resolver would be a second way around it.
+
+    `bound` says the id came off the skill's row rather than out of a request
+    body, which changes only what a failure reads like. At import the user typed
+    the id and naming it back is the useful thing; on a refetch the id is one
+    they have never seen, and what they need to know is that the credential this
+    skill was imported with is gone — the delete-guard's `force` path, or a
+    provider that lost the row. There is no endpoint to re-attach one, so the
+    message says re-import, which is the documented fix."""
+    if not credential_id:
+        return None
+    host = deps.registry.host
+    if host is None:
+        raise ApiError(500, "internal", "this instance cannot resolve credentials")
+    # Checked before the secret is fetched, not before it is sent: a refusal
+    # should not have decrypted anything. `git clone` never passes
+    # `SafeHttpClient`, so this is the only thing standing between an
+    # editor-supplied URL and a workspace secret (CP-PR1 finding 1).
+    allowed = Settings().skill_credential_hosts_effective()
+    if not credential_host_allowed(repo_url, allowed):
+        raise ApiError(
+            422,
+            "validation_error",
+            f"{redact_repo_url(repo_url) or 'this repository'} is not on the list of hosts "
+            "allowed to receive a stored credential "
+            # The normalised entries, not the raw setting: an entry the check can
+            # never match must not be quoted back as one that works (CP-PR4
+            # finding 2).
+            f"({', '.join(credential_host_entries(allowed))}) — import it without a "
+            # Not split so the variable name starts a string literal of its own:
+            # `gen_docs_reference` reads a quoted `"TAMTREE_*"` as this module
+            # reading the environment, which it does not — that is `Settings`.
+            "credential, or ask an operator to add the host to TAMTREE_SKILL_CREDENTIAL_HOSTS",
+        )
+    try:
+        # Shape-checked here rather than left to the provider: the envelope
+        # provider's `WHERE id = :id` is a uuid comparison and a malformed id
+        # reaches it as a driver-level DataError — a 500 about SQL for what is a
+        # user typing the wrong thing. Requiring a uuid costs nothing a caller
+        # could want, because `skill_source_refs.credential_id` is itself uuid:
+        # an id that is not one could never be bound to a skill anyway.
+        uuid.UUID(credential_id)
+    except ValueError as error:
+        raise ApiError(
+            422, "validation_error", f"credential {credential_id!r} is not a credential id"
+        ) from error
+    await _require_git_credential_type(deps, workspace_id, credential_id, bound=bound)
+    try:
+        return await host.credential(workspace_id, credential_id)
+    except KeyError as error:
+        raise ApiError(
+            422,
+            "validation_error",
+            (
+                "the credential this skill was imported with no longer exists — "
+                "it was deleted. Re-import the skill with a current one"
+                if bound
+                else f"credential {credential_id!r} not found"
+            ),
+        ) from error
+
+
+async def _require_git_credential_type(
+    deps: V1Deps, workspace_id: str, credential_id: str, *, bound: bool
+) -> None:
+    """Refuse anything but a `basic_auth` credential, before it is decrypted.
+
+    `git_auth_env` builds a `basic_auth` header and only that, and it is handed
+    a bare `{username, password}` dict with no type on it — so a credential of
+    *any* type carrying those two fields authenticates a git remote with them.
+    `postgres` is the one that matters: it has `username` and `password` too, so
+    without this an editor could bind a database credential to a skill import
+    and have its plaintext password sent to a repository host as
+    `Authorization: Basic`. Under the default allowlist the recipient is GitHub
+    and cannot show them the header; under `TAMTREE_SKILL_CREDENTIAL_HOSTS=*` or
+    a self-hosted entry the recipient is whoever they like. That is credential
+    exfiltration by a workspace editor, and the credentials API exists to
+    prevent exactly it — it is a write-only store (CP-PR4 finding 1).
+
+    `SkillImportDialog` already offers only `basic_auth`, which is the right UI
+    and the wrong boundary: the picker is a convenience, `credential_id` is an
+    API field, and a filter that lives only in the client filters only clients.
+
+    The type comes from the `credentials` row rather than from the provider,
+    because `CredentialProvider.get` returns the secret and no metadata. A
+    credential with no row cannot be type-checked and is refused rather than
+    trusted — it is also not selectable, since `/v1/credentials` lists that same
+    table. FORCE RLS on `credentials` fences the lookup, so another workspace's
+    row reads as absent here exactly as it does everywhere else."""
+    async with _tx(deps, workspace_id) as conn:
+        credential_type = (
+            await conn.execute(
+                text("SELECT type FROM credentials WHERE id = :id"), {"id": credential_id}
+            )
+        ).scalar_one_or_none()
+    if credential_type == GIT_CREDENTIAL_TYPE:
+        return
+    if credential_type is None:
+        raise ApiError(
+            422,
+            "validation_error",
+            (
+                "the credential this skill was imported with no longer exists — "
+                "it was deleted. Re-import the skill with a current one"
+                if bound
+                else f"credential {credential_id!r} not found"
+            ),
+        )
+    raise ApiError(
+        422,
+        "validation_error",
+        f"a {str(credential_type)!r} credential cannot authenticate a git repository — "
+        f"git over https is basic auth, so bind a {GIT_CREDENTIAL_TYPE!r} credential "
+        "with a personal access token as the password",
+    )
 
 
 class SkillImportOut(BaseModel):
@@ -396,8 +569,59 @@ async def import_skills_from_source(
         raise ApiError(
             422, "unknown_skill_source", f"no skill source {body.source!r} (available: {known})"
         )
+    requested_url = str(body.config.get("url") or "")
+    # D-PR4. Until this release there was nowhere else to put a token, so a URL
+    # carrying one was accepted and half-honoured: it worked once, was stored
+    # redacted, and every later fetch went out anonymous. There is a field for it
+    # now, so the URL form is refused rather than silently degraded — and the
+    # message has to name the field, because "remove your credentials" without
+    # "put them here instead" is advice nobody can follow.
+    if url_carries_userinfo(requested_url):
+        raise ApiError(
+            422,
+            "validation_error",
+            f"{redact_repo_url(requested_url)} carries a credential in the URL itself. "
+            "Remove the part before the '@' and select a stored credential instead "
+            "(the credential_id field): a URL like that puts the secret in git's "
+            "command line, which is world-readable, and is stored redacted — so "
+            "every later update check would fail with no way to tell you why",
+        )
+    is_git = body.source == "git"
+    # Only `git` has somewhere to keep a binding: `upsert_source_ref` below runs
+    # for git alone, so a `credential_id` sent with any other source used to be
+    # resolved, decrypted, injected into that source's config — and then dropped
+    # on the floor, uncounted by the delete-guard and invisible on the skill. A
+    # secret handed to a plugin that was never asked to receive one, in exchange
+    # for a binding that does not exist. Refused rather than half-honoured, the
+    # same call D-PR4 makes one check above (CP-PR4 finding 5).
+    if body.credential_id and not is_git:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"a credential cannot be bound to the {body.source!r} skill source — only "
+            "git imports authenticate with one. Remove credential_id, or import from git",
+        )
+    # Resolved before the fetch so an unknown or cross-workspace binding is a
+    # 422 about the credential rather than a clone that fails for a reason the
+    # user cannot act on.
+    credential = await _resolve_skill_credential(
+        deps, ctx.workspace_id, body.credential_id, repo_url=requested_url
+    )
+    config = dict(body.config)
+    # Unconditionally, before the injection below: `credential` is documented as
+    # server-injected and a source — including a third-party one — is entitled to
+    # read it as resolved-by-us. Setting it only when we have one would let a
+    # caller who sends no `credential_id` supply the key themselves and be
+    # believed (CP-PR1 finding 2).
+    config.pop("credential", None)
+    if credential is not None:
+        # Plumbing rather than a param (the shape `knowledge_api` uses): the
+        # `SkillSource` protocol hands the source a plain dict and no host
+        # handle, so the server resolves and injects. The source pops it before
+        # it builds its subprocess environment.
+        config["credential"] = credential
     try:
-        documents = await source.fetch(dict(body.config))
+        documents = await source.fetch(config)
     except Exception as error:
         # A plugin boundary: sources are third-party code and may raise
         # anything; every failure surfaces as a plain-language 422.
@@ -423,7 +647,6 @@ async def import_skills_from_source(
     # put a trust cue in the UI that nothing downstream knows how to check. A
     # plugin-source skill therefore has no ref row and reads as inline — the
     # same honest default as a skill imported before this table existed.
-    is_git = body.source == "git"
     repo_url = redact_repo_url(str(body.config.get("url") or "")) if is_git else None
     repo_ref = str(body.config.get("ref") or "") if is_git else None
     config_path = str(body.config.get("path") or "")
@@ -507,6 +730,10 @@ async def import_skills_from_source(
                     # The name upstream knows this skill by. `skills.name` is
                     # editable and cannot serve as the match key for a refetch.
                     source_name=parsed.name,
+                    # The binding, not the secret. Every later fetch resolves it
+                    # again; without it a private repo would authenticate once
+                    # and then fail forever against its redacted URL.
+                    credential_id=body.credential_id or None,
                     imported_commit_sha=document.source_commit,
                     imported_frontmatter_version=frontmatter_version(content_md),
                     # Just fetched: this copy *is* the upstream one, and the
@@ -567,6 +794,10 @@ class _GitOrigin(Protocol):
     #: The frontmatter name upstream calls this skill, recorded at import.
     #: NULL for rows written before migration 0087, which fall back to `name`.
     source_name: str | None
+    #: The credential bound at import (migration 0088) — an id, never a secret,
+    #: re-resolved at every fetch. NULL means a public repository, or a skill
+    #: imported before this existed; both fetch anonymously, as they always did.
+    credential_id: str | None
     #: The skill's *live* local name — editable, so never a match key.
     name: str
 
@@ -582,7 +813,11 @@ async def _git_origin(conn: AsyncConnection, skill_id: str) -> _GitOrigin:
             text(
                 "SELECT r.repo_url, r.repo_ref, r.repo_path, r.imported_commit_sha,"
                 " r.upstream_commit_sha, r.upstream_state::text AS upstream_state,"
-                " r.last_checked_at, r.source_name, s.name"
+                # `::text` because the column is `uuid` and resolve-or-422 works
+                # on the string form: handing it a driver-native UUID object
+                # would blow up the shape check that exists to keep a malformed
+                # id from becoming a 500 about SQL.
+                " r.last_checked_at, r.source_name, r.credential_id::text AS credential_id, s.name"
                 " FROM skill_source_refs r JOIN skills s ON s.id = r.skill_id"
                 " WHERE r.skill_id = :id AND r.kind = 'git'"
             ),
@@ -603,7 +838,9 @@ def _git_source(deps: V1Deps) -> Any:
     return source
 
 
-async def _fetch_upstream_document(deps: V1Deps, origin: _GitOrigin) -> tuple[str, str | None]:
+async def _fetch_upstream_document(
+    deps: V1Deps, workspace_id: str, origin: _GitOrigin
+) -> tuple[str, str | None]:
     """The upstream copy of this one skill: `(content_md, commit_sha)`.
 
     Refetches through the registered source with the stored coordinates, then
@@ -625,7 +862,22 @@ async def _fetch_upstream_document(deps: V1Deps, origin: _GitOrigin) -> tuple[st
             "skill_source_error",
             f"only https:// repository URLs are allowed, got {redact_upstream(url)!r}",
         )
-    config = {"url": url, "ref": origin.repo_ref or "", "path": origin.repo_path or ""}
+    config: dict[str, Any] = {
+        "url": url,
+        "ref": origin.repo_ref or "",
+        "path": origin.repo_path or "",
+    }
+    # Re-resolved here, not carried from import: the secret is never stored
+    # beside the skill, and a rotated credential must take effect on the next
+    # fetch without anyone re-importing. Through `_resolve_skill_credential`
+    # because that is where the host allowlist lives (CP-PR1 finding 1) — a
+    # second resolver would be a second way around it. The stored `repo_url` is
+    # redacted but keeps its host, which is all the check reads.
+    credential = await _resolve_skill_credential(
+        deps, workspace_id, origin.credential_id, repo_url=url, bound=True
+    )
+    if credential is not None:
+        config["credential"] = credential
     try:
         documents = await source.fetch(config)
     except Exception as error:  # a plugin boundary: anything may come out
@@ -671,9 +923,23 @@ async def check_skill_upstream(
         )
 
     allow_local = getattr(_git_source(deps), "allow_local_urls", False)
+    # The seam that is easy to miss: this is a `git ls-remote` of its own and
+    # never goes through the `SkillSource`, so authenticating the clone path
+    # alone would leave a private repository reporting "could not reach" from
+    # the one call the listing page makes on every visit.
+    credential = await _resolve_skill_credential(
+        deps,
+        ctx.workspace_id,
+        origin.credential_id,
+        repo_url=str(origin.repo_url or ""),
+        bound=True,
+    )
     try:
         upstream_sha = await ls_remote(
-            str(origin.repo_url or ""), str(origin.repo_ref or ""), allow_local_urls=allow_local
+            str(origin.repo_url or ""),
+            str(origin.repo_ref or ""),
+            credential=credential,
+            allow_local_urls=allow_local,
         )
     except UpstreamError as error:
         raise ApiError(422, "skill_source_error", str(error)) from error
@@ -718,7 +984,7 @@ async def preview_skill_update(skill_id: str, ctx: WorkspaceDep, deps: DepsDep) 
         row = await _fetch_skill(conn, skill_id)
     if row is None:  # pragma: no cover - _git_origin already required it
         raise ApiError(404, "not_found", f"skill {skill_id} not found")
-    upstream_md, upstream_commit = await _fetch_upstream_document(deps, origin)
+    upstream_md, upstream_commit = await _fetch_upstream_document(deps, ctx.workspace_id, origin)
     current_md = str(row.content_md or "")
     return UpdatePreviewOut(
         current_md=current_md,
@@ -742,7 +1008,7 @@ async def import_skill_update(skill_id: str, ctx: WorkspaceDep, deps: DepsDep) -
         row = await _fetch_skill(conn, skill_id)
     if row is None:  # pragma: no cover - _git_origin already required it
         raise ApiError(404, "not_found", f"skill {skill_id} not found")
-    upstream_md, upstream_commit = await _fetch_upstream_document(deps, origin)
+    upstream_md, upstream_commit = await _fetch_upstream_document(deps, ctx.workspace_id, origin)
 
     if upstream_md == str(row.content_md or ""):
         # Nothing to import. Record that we looked, so the badge clears.

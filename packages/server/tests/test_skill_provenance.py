@@ -25,6 +25,7 @@ from tamtree_server.skill_provenance import (
     redact_repo_url,
     relative_from_source_ref,
     repo_directory,
+    upsert_source_ref,
 )
 from tamtree_server.v1 import V1Deps
 
@@ -277,11 +278,18 @@ async def test_git_import_records_the_repo_and_the_commit(
         await client.aclose()
 
 
-async def test_git_import_stores_the_url_without_its_userinfo(
+async def test_git_import_refuses_a_url_carrying_its_own_userinfo(
     ws_app: FastAPI, app_engine: AsyncEngine, admin_engine: AsyncEngine
 ) -> None:
     """SEC-C1 spirit: a `token@host` URL must not be persisted verbatim — the
-    provenance line is rendered in the UI and exported in support bundles."""
+    provenance line is rendered in the UI and exported in support bundles.
+
+    This used to assert the *softer* half of that: the import succeeded and the
+    URL was stored redacted. D-PR4 replaced it — silently redacting was how a
+    private import worked exactly once and then failed forever with nothing
+    saying the credential had been dropped. There is a field for the credential
+    now, so the URL form is refused and the message says so. `redact_repo_url`
+    still runs on every stored URL as the backstop; it is unit-tested above."""
     documents = [
         SkillDocument(
             name="ignored",
@@ -306,12 +314,60 @@ async def test_git_import_stores_the_url_without_its_userinfo(
             },
             headers=CSRF,
         )
-        assert imported.status_code == 201, imported.text
-        row = await _ref(admin_engine, imported.json()["items"][0]["id"])
-        assert row.repo_url == "https://github.com/acme/skills"
-        assert "ghp_" not in str(row.repo_url)
+        assert imported.status_code == 422, imported.text
+        message = imported.json()["error"]["message"]
+        assert "credential_id" in message
+        # the refusal must not echo the token it refused
+        assert "ghp_" not in imported.text
     finally:
         await client.aclose()
+
+
+async def test_upsert_round_trips_a_credential_id_and_defaults_it_to_null(
+    ws_app: FastAPI, app_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """T1: the binding is an *id* on the row (migration 0088). Omitting it must
+    leave NULL — that is what every pre-existing row and every public repository
+    is, and both take the path they took before this column existed."""
+    client, workspace_id = await _register(ws_app)
+    try:
+        created = await client.post("/api/skills", json={"content_md": CLEAN_SKILL}, headers=CSRF)
+        assert created.status_code == 201, created.text
+        skill_id = created.json()["id"]
+    finally:
+        await client.aclose()
+
+    assert (await _ref(admin_engine, skill_id)).credential_id is None
+
+    credential_id = str(uuid.uuid4())
+    async with app_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        await upsert_source_ref(
+            conn,
+            workspace_id,
+            skill_id,
+            kind="git",
+            repo_url="https://github.com/acme/private-skills",
+            credential_id=credential_id,
+        )
+    assert str((await _ref(admin_engine, skill_id)).credential_id) == credential_id
+
+    # and a later upsert without one clears it, the same way every other
+    # EXCLUDED. column on this row behaves
+    async with app_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        await upsert_source_ref(
+            conn,
+            workspace_id,
+            skill_id,
+            kind="git",
+            repo_url="https://github.com/acme/public-skills",
+        )
+    assert (await _ref(admin_engine, skill_id)).credential_id is None
 
 
 async def test_a_plugin_source_import_records_no_provenance_row(

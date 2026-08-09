@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SkillImportDialog, importedSummary } from './SkillImportDialog';
@@ -27,13 +28,56 @@ function json(body: unknown, status = 200) {
   });
 }
 
+const credential = (id: string, name: string, type = 'basic_auth') => ({
+  id,
+  name,
+  type,
+  has_secret: true,
+  created_at: '2026-08-01T10:00:00Z',
+  updated_at: '2026-08-01T10:00:00Z',
+});
+
+/** The dialog lists credentials as well as importing (T6), so every test needs
+ *  `/api/credentials` answered — and no test may assume the import is call 0. */
+function stubApi(
+  items: ReturnType<typeof credential>[],
+  handler: (path: string, init: RequestInit) => Response = () => json({}),
+) {
+  const fetchMock = vi.fn((path: string, init: RequestInit) =>
+    Promise.resolve(path === '/api/credentials' ? json({ items }) : handler(path, init)),
+  );
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+/** The calls that changed something — the credential listing is a GET. */
+function writes(fetchMock: ReturnType<typeof stubApi>): [string, RequestInit][] {
+  return fetchMock.mock.calls.filter(
+    ([, init]) => (init as RequestInit | undefined)?.method === 'POST',
+  ) as [string, RequestInit][];
+}
+
+function bodyOf(call: [string, RequestInit]): Record<string, unknown> {
+  return JSON.parse(String(call[1].body)) as Record<string, unknown>;
+}
+
 function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <QueryClientProvider client={client}>
-      <SkillImportDialog isOpen onClose={() => {}} />
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={client}>
+        <SkillImportDialog isOpen onClose={() => {}} />
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
+}
+
+/** Radix Select drives itself with pointer capture and `scrollIntoView`, neither
+ *  of which jsdom implements. */
+function enableSelects() {
+  Element.prototype.hasPointerCapture = () => false;
+  Element.prototype.releasePointerCapture = () => {};
+  Element.prototype.scrollIntoView = () => {};
 }
 
 /** Radix Tabs switches on mousedown, not click. */
@@ -47,12 +91,9 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('SkillImportDialog', () => {
   it('imports from a git URL with the branch and folder as source config', async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(
-        json({ created: ['humanizer'], updated: [], items: [skill('humanizer')] }, 201),
-      );
-    vi.stubGlobal('fetch', fetchMock);
+    const fetchMock = stubApi([], () =>
+      json({ created: ['humanizer'], updated: [], items: [skill('humanizer')] }, 201),
+    );
     mount();
 
     fireEvent.change(screen.getByLabelText('Repository URL'), {
@@ -63,8 +104,10 @@ describe('SkillImportDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Import from Git' }));
 
     await screen.findByText('Imported 1 skill — they’re being safety-checked now.');
-    const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const [path, init] = writes(fetchMock)[0];
     expect(path).toBe('/api/skills/import-source');
+    // No `credential_id` key at all: a public import must put exactly the bytes
+    // on the wire it did before credentials existed (IS-PR2).
     expect(JSON.parse(String(init.body))).toEqual({
       source: 'git',
       config: { url: 'https://github.com/blader/humanizer', ref: 'main', path: 'skills' },
@@ -73,8 +116,7 @@ describe('SkillImportDialog', () => {
   });
 
   it('refuses a non-https URL before it ever reaches the server (SEC-C1, IS7)', () => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal('fetch', fetchMock);
+    const fetchMock = stubApi([]);
     mount();
 
     fireEvent.change(screen.getByLabelText('Repository URL'), {
@@ -83,20 +125,15 @@ describe('SkillImportDialog', () => {
 
     expect(screen.getByText('Only https:// repository URLs can be imported.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Import from Git' })).toBeDisabled();
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(writes(fetchMock)).toHaveLength(0);
   });
 
   it('surfaces the server’s plain-language git failure', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi
-        .fn()
-        .mockResolvedValue(
-          json(
-            { error: { code: 'skill_source_error', message: 'could not reach that repository' } },
-            422,
-          ),
-        ),
+    stubApi([], () =>
+      json(
+        { error: { code: 'skill_source_error', message: 'could not reach that repository' } },
+        422,
+      ),
     );
     mount();
 
@@ -109,22 +146,19 @@ describe('SkillImportDialog', () => {
   });
 
   it('uploads each file on its own row, so one bad file does not stop the rest', async () => {
-    const fetchMock = vi.fn().mockImplementation((_path: string, init: RequestInit) => {
+    const fetchMock = stubApi([], (_path, init) => {
       const body = JSON.parse(String(init.body)) as { content_md: string; origin: string };
-      if (body.content_md.startsWith('---')) return Promise.resolve(json(skill('good-skill'), 201));
-      return Promise.resolve(
-        json(
-          {
-            error: {
-              code: 'validation_error',
-              message: "SKILL.md must start with a '---' frontmatter block declaring 'name'",
-            },
+      if (body.content_md.startsWith('---')) return json(skill('good-skill'), 201);
+      return json(
+        {
+          error: {
+            code: 'validation_error',
+            message: "SKILL.md must start with a '---' frontmatter block declaring 'name'",
           },
-          422,
-        ),
+        },
+        422,
       );
     });
-    vi.stubGlobal('fetch', fetchMock);
     mount();
     selectTab('Upload files');
 
@@ -142,11 +176,7 @@ describe('SkillImportDialog', () => {
     expect(
       screen.getByText("SKILL.md must start with a '---' frontmatter block declaring 'name'"),
     ).toBeInTheDocument();
-    expect(
-      (JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body)) as {
-        origin: string;
-      }).origin,
-    ).toBe('upload');
+    expect(bodyOf(writes(fetchMock)[0]).origin).toBe('upload');
   });
 
   it('says so when a selection is trimmed to the upload limit', () => {
@@ -175,11 +205,8 @@ describe('SkillImportDialog', () => {
     // the rows on it collides. React tolerates a duplicate key on first paint
     // and complains, which is the observable worth pinning.
     const warn = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(json(skill('first'), 201))
-      .mockResolvedValueOnce(json(skill('second'), 201));
-    vi.stubGlobal('fetch', fetchMock);
+    let created = 0;
+    stubApi([], () => json(skill(created++ === 0 ? 'first' : 'second'), 201));
     mount();
     selectTab('Upload files');
 
@@ -201,8 +228,7 @@ describe('SkillImportDialog', () => {
   });
 
   it('creates a pasted document with origin "paste" — never a forged git cue', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(json(skill('pasted-skill'), 201));
-    vi.stubGlobal('fetch', fetchMock);
+    const fetchMock = stubApi([], () => json(skill('pasted-skill'), 201));
     mount();
     selectTab('Paste');
 
@@ -211,19 +237,108 @@ describe('SkillImportDialog', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Import skill' }));
 
-    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    const body = JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body));
-    expect(body.origin).toBe('paste');
+    await waitFor(() => expect(writes(fetchMock)).toHaveLength(1));
+    expect(bodyOf(writes(fetchMock)[0]).origin).toBe('paste');
     expect(await screen.findByText(/Imported 1 skill/)).toBeInTheDocument();
   });
 
   it('names the marketplace escape hatch without offering a registry tab (D-SK2)', () => {
-    vi.stubGlobal('fetch', vi.fn());
+    stubApi([]);
     mount();
     expect(
       screen.getByText(/Marketplace pages usually point at a GitHub repository/),
     ).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: /marketplace/i })).toBeNull();
+  });
+});
+
+describe('SkillImportDialog — private repositories (T6)', () => {
+  it('sends the chosen credential as an id beside the config, never inside it', async () => {
+    enableSelects();
+    const fetchMock = stubApi(
+      [credential('01980000-0000-7000-8000-0000000000c1', 'GitHub read-only')],
+      () => json({ created: ['internal'], updated: [], items: [skill('internal')] }, 201),
+    );
+    mount();
+
+    fireEvent.change(screen.getByLabelText('Repository URL'), {
+      target: { value: 'https://github.com/acme/internal' },
+    });
+    fireEvent.pointerDown(await screen.findByLabelText('Credential'), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+    fireEvent.click(await screen.findByRole('option', { name: 'GitHub read-only' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Import from Git' }));
+
+    await screen.findByText(/Imported 1 skill/);
+    // Top level, not `config`: the server resolves the id and injects the secret
+    // itself, and a `credential` key from the client would be a way in.
+    expect(bodyOf(writes(fetchMock)[0])).toEqual({
+      source: 'git',
+      config: { url: 'https://github.com/acme/internal', ref: '', path: '' },
+      credential_id: '01980000-0000-7000-8000-0000000000c1',
+    });
+  });
+
+  it('offers only basic_auth credentials — git over https is basic auth', async () => {
+    enableSelects();
+    stubApi([
+      credential('01980000-0000-7000-8000-0000000000c1', 'GitHub read-only'),
+      credential('01980000-0000-7000-8000-0000000000c2', 'Slack bot', 'bearer'),
+      credential('01980000-0000-7000-8000-0000000000c3', 'Drive', 'oauth2'),
+    ]);
+    mount();
+
+    fireEvent.pointerDown(await screen.findByLabelText('Credential'), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+
+    expect(await screen.findByRole('option', { name: 'GitHub read-only' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Slack bot' })).toBeNull();
+    expect(screen.queryByRole('option', { name: 'Drive' })).toBeNull();
+  });
+
+  it('tells a workspace with no basic_auth credential where to make one', async () => {
+    // An empty dropdown is the failure mode this replaces: it says a choice
+    // exists and gives the user nothing to do about it.
+    stubApi([credential('01980000-0000-7000-8000-0000000000c2', 'Slack bot', 'bearer')]);
+    mount();
+
+    expect(await screen.findByText(/To import a private one, save a/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Credentials' })).toHaveAttribute(
+      'href',
+      '/credentials',
+    );
+    expect(screen.queryByLabelText('Credential')).toBeNull();
+  });
+
+  it('refuses a URL carrying a token and points at the picker (D-PR4)', () => {
+    const fetchMock = stubApi([credential('01980000-0000-7000-8000-0000000000c1', 'GitHub')]);
+    mount();
+
+    fireEvent.change(screen.getByLabelText('Repository URL'), {
+      target: { value: 'https://ghp_supersecret@github.com/acme/internal.git' },
+    });
+
+    const message = screen.getByText(/Remove the username or token before/);
+    expect(message).toBeInTheDocument();
+    expect(message.textContent).not.toContain('ghp_supersecret');
+    expect(screen.getByRole('button', { name: 'Import from Git' })).toBeDisabled();
+    expect(writes(fetchMock)).toHaveLength(0);
+  });
+
+  it('leaves an “@” outside the authority alone — a ref may contain one', () => {
+    stubApi([]);
+    mount();
+
+    fireEvent.change(screen.getByLabelText('Repository URL'), {
+      target: { value: 'https://github.com/acme/internal.git?ref=v1@2' },
+    });
+
+    expect(screen.queryByText(/Remove the username or token before/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Import from Git' })).toBeEnabled();
   });
 });
 

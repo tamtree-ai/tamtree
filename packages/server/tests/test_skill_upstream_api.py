@@ -191,6 +191,84 @@ async def test_ls_remote_redacts_userinfo_from_its_errors() -> None:
     assert "secret" not in str(caught.value)
 
 
+# -- the credential on the path that never goes through the source --------------
+#
+# `check-upstream` runs `git ls-remote` directly. A reviewer reading only the
+# clone path would not see it missing, and an anonymous check against a private
+# repository is exactly the "could not reach" this workstream is closing.
+
+
+class _CapturedExec:
+    """Captures the argv and env `ls_remote` would have handed git."""
+
+    def __init__(self) -> None:
+        self.argv: tuple[str, ...] = ()
+        self.env: dict[str, str] = {}
+
+    async def __call__(
+        self, *argv: str, env: dict[str, str] | None = None, **kwargs: object
+    ) -> object:
+        if argv[1:] == ("--version",):
+            # the one-off support probe, not the check under test
+            return _FakeProcess(0, b"git version 2.50.1\n", b"")
+        self.argv = argv
+        self.env = env or {}
+        return _FakeProcess(
+            1, b"", b"fatal: Authentication failed for 'https://github.com/acme/x.git/'"
+        )
+
+
+class _FakeProcess:
+    def __init__(self, returncode: int, stdout: bytes, stderr: bytes) -> None:
+        self.returncode = returncode
+        self._stdout = stdout
+        self._stderr = stderr
+
+    async def communicate(self) -> tuple[bytes, bytes]:
+        return self._stdout, self._stderr
+
+
+LS_CREDENTIAL = {"username": "acme-bot", "password": "ghp_averysecrettokenvalue"}
+LS_URL = "https://github.com/acme/private.git"
+
+
+async def test_ls_remote_authenticates_through_the_environment_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured = _CapturedExec()
+    monkeypatch.setattr("asyncio.create_subprocess_exec", captured)
+    with pytest.raises(UpstreamError):
+        await ls_remote(LS_URL, credential=LS_CREDENTIAL)
+
+    assert captured.env["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraHeader"
+    assert captured.env["GIT_CONFIG_VALUE_0"].startswith("Authorization: Basic ")
+    for argument in captured.argv:
+        assert LS_CREDENTIAL["password"] not in argument
+        assert "Authorization" not in argument
+
+
+async def test_ls_remote_without_a_credential_sets_no_git_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """IS-PR2: the environment of an unauthenticated check is unchanged."""
+    captured = _CapturedExec()
+    monkeypatch.setattr("asyncio.create_subprocess_exec", captured)
+    with pytest.raises(UpstreamError):
+        await ls_remote(LS_URL)
+    assert "GIT_CONFIG_COUNT" not in captured.env
+
+
+async def test_ls_remote_tells_a_rejected_credential_from_an_outage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured = _CapturedExec()
+    monkeypatch.setattr("asyncio.create_subprocess_exec", captured)
+    with pytest.raises(UpstreamError, match="rejected the stored credential") as caught:
+        await ls_remote(LS_URL, credential=LS_CREDENTIAL)
+    assert "could not reach" not in str(caught.value)
+    assert LS_CREDENTIAL["password"] not in str(caught.value)
+
+
 # -- check-upstream -------------------------------------------------------------
 
 

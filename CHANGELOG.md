@@ -14,6 +14,14 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ### Changed
 
+- **⚠️ A Git skill import whose URL carries its own credential is now refused.**
+  `https://ghp_xxx@github.com/acme/private.git` used to import: the URL was
+  stored with the token stripped out, so the first clone worked and every update
+  check afterwards ran anonymously and failed, with nothing anywhere saying the
+  credential had been dropped. It also put the token in git's command line,
+  which every other process on the box can read. The import now fails with a
+  message pointing at the credential picker beside it. Bind a stored credential
+  instead — see *Skills from a private Git repository* below.
 - **⚠️ Deleting a skill that an agent has attached is now refused.** It used to
   succeed, taking the skill's whole version history with it and leaving every
   agent that had pinned a version pointing at nothing — a failure that only
@@ -103,6 +111,24 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
   the same scan funnel behind all of them. A git import records the repository,
   ref, folder and commit it came from, and the skill shows that provenance
   wherever it appears.
+- **Skills from a private Git repository** — pick a stored Basic auth credential
+  on the import dialog's Git tab and the clone, the daily update check and every
+  update fetch all authenticate with it. The token reaches git through the
+  subprocess environment: it appears in no command line, no log and no stored
+  URL. Rotating the credential takes effect on the next check with nothing to
+  re-import; deleting one that skills depend on is refused and names them. A
+  stored credential is only ever sent to an allowlisted host — github.com,
+  gitlab.com and bitbucket.org unless `TAMTREE_SKILL_CREDENTIAL_HOSTS` says
+  otherwise, and an entry there may be written with a scheme or a port
+  (`https://git.acme.com:8443`) as readily as bare. Only a Basic auth
+  credential can be bound, and only to a git import: any other type is refused
+  before it is decrypted rather than sent to a repository host as a password.
+  Skills imported from a private repository *before* this release
+  cannot have a credential attached after the fact: import the repository again
+  with one selected. **Expect one "Update available" alert on each of them
+  afterwards** — the commit recorded at their original import has never been
+  refreshed, because their update checks have been failing since the day they
+  landed. That is the check working for the first time, not a bad import.
 - **Update alerts for imported skills** — Tamtree checks (at most daily, with one
   `git ls-remote` and no clone) whether the repository a skill came from has
   moved, and says so. **Review update** shows the real file-level diff before

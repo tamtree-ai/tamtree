@@ -422,8 +422,19 @@ function SkillProvenanceWidget({ skill }: { skill: Skill }) {
       <RailStat label="Repository" value={repoLabel(source.repo_url)} />
       {source.repo_ref && <RailStat label="Branch or tag" value={source.repo_ref} />}
       {source.repo_path && <RailStat label="Folder" value={source.repo_path} />}
+      {/* A private repository's binding, by name only — never a secret, and
+          never a masked one either, which reads like something to reveal. */}
+      {source.credential_bound && source.credential_name && (
+        <RailStat label="Credential" value={source.credential_name} />
+      )}
       {source.last_checked_at && (
         <RailStat label="Last checked" value={formatTimestamp(source.last_checked_at)} />
+      )}
+      {source.credential_bound && !source.credential_name && (
+        <p className="mt-2 text-[12px] text-critical-ink">
+          The credential this was imported with has been deleted, so update checks can no longer
+          reach the repository. Import the skill again with a current one.
+        </p>
       )}
       {source.upstream_state === 'unknown' && (
         <p className="mt-2 text-[12px] text-ink-3 italic">

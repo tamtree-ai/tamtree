@@ -19,11 +19,17 @@ from tamtree_engine import (
     RuntimeContext,
     step_output_key,
 )
-from tamtree_engine.activities.pipeline import _wait_until
+from tamtree_engine.activities.pipeline import (
+    _expression_run_error,
+    _step_error_bag,
+    _wait_until,
+)
+from tamtree_engine.expressions import ExpressionError
 from tamtree_engine.models import EmitOutputInput, FinalizeRunInput
 from tamtree_engine.temporal import _WORKFLOW_RUNNER, create_worker
+from tamtree_engine.workflows import _run_error
 from tamtree_sdk import ExecutionContext, FlowDefinition, Item, NodeManifest, PluginRegistry
-from tamtree_sdk.errors import RunError
+from tamtree_sdk.errors import ErrorCategory, RunError
 from tamtree_sdk.flowdef import NodeInstance
 from tamtree_sdk.groups import GROUP_NODES
 from temporalio.client import Client, WorkflowFailureError
@@ -435,6 +441,109 @@ async def test_node_failure_surfaces_benign(client: Client) -> None:
     assert app_error is not None
     assert app_error.type == "RuntimeError"  # class name preserved for EXPR_ERROR mapping
     assert app_error.category == ApplicationErrorCategory.BENIGN
+
+
+class TestExpressionFailureReachesTheAuthor:
+    """A §6.7 expression that does not work out is the author's configuration,
+    and every surface has to say so.
+
+    Before this, a node error carried no classified `RunError`, so the
+    workflow's `_run_error` found nothing in the chain and fell back to
+    `platform.unexpected` — the run banner then told the author "your workflow
+    is not the cause" about a typo in their own parameter, and sanitized away
+    the one sentence that said which one.
+    """
+
+    def error(self) -> ExpressionError:
+        return ExpressionError(
+            "$json['data'] is empty (null), so ['items'] cannot be read from it",
+            "$json['data']['items']",
+            field="url",
+            hint="Check that an earlier step actually produces $json['data'].",
+        )
+
+    def test_step_error_bag_keeps_the_pieces_apart(self) -> None:
+        bag = _step_error_bag(self.error())
+        assert bag["code"] == "EXPR_ERROR"
+        assert bag["field"] == "url"
+        assert bag["expression"] == "$json['data']['items']"
+        assert bag["hint"]
+        # The sentence alone — the run page adds the coordinates itself from
+        # the fields beside it, so it must not repeat them.
+        assert bag["message"].startswith("$json['data'] is empty")
+
+    def test_other_node_errors_keep_the_shape_they_always_had(self) -> None:
+        assert _step_error_bag(RuntimeError("boom")) == {
+            "code": "RuntimeError",
+            "message": "boom",
+        }
+
+    def test_run_banner_blames_the_workflow_and_names_the_parameter(self) -> None:
+        # The wiring end to end: what `_execute_step` attaches is what the
+        # workflow rehydrates and writes to `runs.error`.
+        raised = ApplicationError(
+            "irrelevant",
+            *_expression_run_error(self.error(), "fetch"),
+            type="ExpressionError",
+        )
+        failure = _run_error(raised)
+        assert failure.code == "workflow.invalid_expression"
+        assert failure.category is ErrorCategory.WORKFLOW  # not platform: their fix
+        assert failure.retryable is False
+        assert failure.node_id == "fetch"
+        assert failure.field == "url"
+        # `workflow` category shows the worker's sentence verbatim, so it has to
+        # be the whole story on its own.
+        assert "The 'url' parameter" in failure.message
+        assert "NoneType" not in failure.message
+
+    def test_a_plain_node_error_is_left_to_the_boundary(self) -> None:
+        assert _expression_run_error(RuntimeError("boom"), "fetch") == ()
+
+    async def test_a_real_run_carries_it_all_the_way_out(self, client: Client) -> None:
+        """The reported bug, run for real: a path whose middle step is absent.
+
+        Worth an end-to-end run and not just the unit tests above because the
+        pieces cross two serialization boundaries on their way to the run page,
+        and it is the classification surviving Temporal's converter — not the
+        wording — that decides whether the author is told to fix their
+        parameter or to open a support ticket.
+        """
+        flow = _flow(
+            nodes=[
+                {"id": "emit", "type": "test.emit", "params": {"value": "x"}},
+                {
+                    "id": "template",
+                    "type": "test.template",
+                    "params": {"text": "{{ $json['missing']['deeper'] }}"},
+                    "settings": {"on_error": "stop", "retry_on_fail": False},
+                },
+            ],
+            connections=[{"from_node": "emit", "to_node": "template"}],
+            order=["emit", "template"],
+        )
+        ctx, _ = _runtime(flow)
+        async with create_worker(client, ctx, TQ_DEFAULT):
+            out = await client.execute_workflow(
+                PipelineWorkflow.run,
+                _run_input("run-expr"),
+                id="wf-run-expr",
+                task_queue=TQ_DEFAULT,
+            )
+        assert out.status == "failed"
+        assert out.failed_node_id == "template"
+        failure = out.run_error
+        assert failure is not None
+        # The blame the run banner reads. `workflow`, so the banner says "fix it
+        # and run again" and shows the sentence — where `platform` would have
+        # apologised for an outage and replaced it with a support reference.
+        assert failure.code == "workflow.invalid_expression"
+        assert failure.category is ErrorCategory.WORKFLOW
+        assert failure.retryable is False
+        assert failure.field == "text"  # the parameter the editor should open
+        assert "The 'text' parameter" in failure.message
+        assert "$json['missing'] is empty (null)" in failure.message
+        assert "NoneType" not in failure.message
 
 
 async def test_wait_node_is_durable_timer_and_passes_items_through(client: Client) -> None:

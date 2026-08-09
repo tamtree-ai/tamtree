@@ -517,6 +517,38 @@
 
 ## Session notes
 
+**2026-08-10 — expression failures told the author nothing they could act
+on.** A run failed with `'NoneType' object is not subscriptable` in the step
+card and, in the banner above it, "an internal error occurred — this is not
+caused by your workflow configuration". Both were wrong in the same direction:
+the cause was a `{{ }}` path whose middle step was absent, i.e. the author's own
+parameter, and the only way to find *which* one was the Temporal history. Three
+faults, all fixed here (§6.7 now normative on the first two):
+
+- The evaluator let interpreter messages through. It now names the
+  sub-expression that came back **empty** rather than the one that raised —
+  `$json['data'] is empty (null), so ['items'] cannot be read from it` — for
+  subscripts, attributes, arithmetic, comparisons and calls, plus the
+  list-indexed-by-name and index-out-of-range cases, and carries a `hint` with
+  a pasteable guard. `ast.unparse` + de-mangling renders the quoted text back
+  in the author's `$` syntax (quoting is normalized; `expression` keeps their
+  verbatim text).
+- Nothing knew which parameter. `ctx.param` attaches `field`, and `resolve`
+  records the path inside container params, so a Set node's map lands on
+  `fields.oops`, not `fields`.
+- The failure was never classified. `_execute_step` now attaches
+  `workflow.invalid_expression` itself — without it the boundary's fallback
+  sanitized the author's own mistake as *ours* — and marks it non-retryable
+  (deterministic; retrying only buried the message under
+  `RETRY_STATE_MAXIMUM_ATTEMPTS_REACHED`).
+
+Run page renders the four pieces as separate lines (`StepFailureNotice`).
+`examples/error-continue.golden.json` had the old interpreter string committed
+as expected output — regenerated, and it is now the readable proof. Gates green, save for
+failures confirmed pre-existing on a clean `main`: 2 × `test_qdrant_plugin_boot`
+and 7 frontend tests across AgentDetailPage/KnowledgeDetailPage/
+AgentConfigDrawer.
+
 **2026-08-03 — `make kernel-smoke` was red: the API could no longer boot
 without its plugins (§20.1).** `knowledge_api.py` imported `STRATEGIES`,
 `PREP_MODES` and the crawl bounds from `tamtree_nodes` at module level to build

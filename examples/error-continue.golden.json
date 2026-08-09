@@ -7,7 +7,7 @@
           "json": {
             "error": {
               "code": "EXPR_ERROR",
-              "message": "'NoneType' object is not subscriptable"
+              "message": "The 'fields.oops' parameter ({{ $json['missing']['deeper'] }}): $json['missing'] is empty (null), so ['deeper'] cannot be read from it. Check that an earlier step actually produces $json['missing']. If it can legitimately be missing, allow for it: {{ $json['missing']['deeper'] if $json['missing'] else '' }}."
             }
           }
         }
@@ -20,7 +20,7 @@
           "json": {
             "error": {
               "code": "EXPR_ERROR",
-              "message": "'NoneType' object is not subscriptable"
+              "message": "The 'fields.oops' parameter ({{ $json['missing']['deeper'] }}): $json['missing'] is empty (null), so ['deeper'] cannot be read from it. Check that an earlier step actually produces $json['missing']. If it can legitimately be missing, allow for it: {{ $json['missing']['deeper'] if $json['missing'] else '' }}."
             },
             "handled": "yes"
           }

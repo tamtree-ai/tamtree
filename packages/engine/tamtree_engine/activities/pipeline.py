@@ -27,6 +27,7 @@ from tamtree_sdk import (
     NodeInstance,
     NodeManifest,
 )
+from tamtree_sdk.errors import RunError
 from tamtree_sdk.events import (
     AwaitingHumanEvent,
     RunCompleteEvent,
@@ -406,6 +407,41 @@ def _poll_batches(items: list[dict[str, Any]], fire_mode: str) -> list[list[dict
     batches: list[list[dict[str, Any]]] = [[item] for item in items[: PER_ITEM_RUN_CAP - 1]]
     batches.append(items[PER_ITEM_RUN_CAP - 1 :])
     return batches
+
+
+def _step_error_bag(error: Exception) -> dict[str, str]:
+    """What a failed step records about why, for the run page to render.
+
+    A §6.7 expression failure gets its structure back rather than being
+    flattened into one sentence: the run page has the room to show which
+    parameter, the expression as the author wrote it, and the next move as
+    separate things, and it can only do that if they arrive separately. Values
+    are stringified because every other reader of this bag (and of
+    `runs.error`) already assumes strings.
+    """
+    if not isinstance(error, ExpressionError):
+        return {"code": type(error).__name__, "message": str(error)}
+    return {
+        key: value
+        for key, value in error.as_node_error().items()
+        if isinstance(value, str) and value
+    }
+
+
+def _expression_run_error(error: Exception, node_id: str) -> tuple[RunError, ...]:
+    """The classified `RunError` for an expression failure, as `ApplicationError`
+    details — empty for anything else, which keeps the existing (unclassified,
+    boundary-owned) path for every other node error untouched."""
+    if not isinstance(error, ExpressionError):
+        return ()
+    return (
+        RunError.of(
+            "workflow.invalid_expression",
+            error.headline(),
+            node_id=node_id,
+            field=error.field,
+        ),
+    )
 
 
 def _step_complete_event(
@@ -1088,8 +1124,7 @@ class PipelineActivities:
                     status="failed",
                     duration_ms=duration_ms,
                     error={
-                        "code": type(error).__name__,
-                        "message": str(error),
+                        **_step_error_bag(error),
                         # T3.2: how many items went down with this step. A step
                         # runs once per input item and fails as a whole, so a
                         # failure at item 47 of 50 loses the 46 that worked —
@@ -1133,6 +1168,14 @@ class PipelineActivities:
                 raise
             raise ApplicationError(
                 str(error),
+                # A §6.7 expression that does not work out is the author's
+                # configuration, and the run banner has to say so: without a
+                # classified `RunError` here the workflow's `_run_error` finds
+                # nothing in the chain and falls back to `platform.unexpected`,
+                # which tells the author "your workflow is not the cause" about
+                # a mistake in their own parameter. `field` rides along so the
+                # editor can open the offending one.
+                *_expression_run_error(error, inp.node_id),
                 type=type(error).__name__,
                 category=ApplicationErrorCategory.BENIGN,
                 # …with one exception: a node that says it is *misconfigured*
@@ -1142,7 +1185,9 @@ class PipelineActivities:
                 # crew-lead-in-a-pipeline bug this plan opened with. `packages/ai`
                 # may not import temporalio (§20.2), so `NodeConfigurationError`
                 # is how a node carries that intent across the layer boundary.
-                non_retryable=isinstance(error, NodeConfigurationError),
+                # An expression error is deterministic for the same reason: the
+                # inputs a retry re-evaluates are the ones already loaded.
+                non_retryable=isinstance(error, NodeConfigurationError | ExpressionError),
             ) from error
         finally:
             await exec_ctx.aclose()
@@ -2326,7 +2371,17 @@ class _NodeExecutionContext:
             params=self._node.params,
             variables=self._variables,
         )
-        return resolve(self._node.params.get(name), scope)
+        try:
+            return resolve(self._node.params.get(name), scope)
+        except ExpressionError as error:
+            # The evaluator knows which expression failed; only the caller knows
+            # which parameter carried it. Attaching it here is the difference
+            # between "$json['data'] is empty" and "the 'url' parameter: …" —
+            # the latter tells the author which field to open. Prefixed, not
+            # overwritten: `resolve` has already recorded the path within a
+            # container param, so a Set node's map lands on `fields.oops`.
+            error.field = name if error.field is None else f"{name}.{error.field}"
+            raise
 
     async def credential(self, type_: str) -> dict[str, str]:
         credential_id = self._node.credentials.get(type_)

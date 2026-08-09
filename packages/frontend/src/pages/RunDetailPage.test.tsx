@@ -531,6 +531,47 @@ describe('RunDetailPage', () => {
     expect(await screen.findByText('boom: bad expression')).toBeTruthy();
   });
 
+  it('lays out an expression failure so the author knows what to change', async () => {
+    // The §6.7 error bag the worker writes: the sentence, plus the coordinates
+    // that turn it into a fix — which parameter, the expression as written, and
+    // the next move. Each is its own line because each answers a different
+    // question; running them together is what sent people to the logs.
+    stubApi(
+      baseRoutes({
+        [`/api/runs/${RUN_ID}/steps`]: {
+          items: [
+            step({
+              node_id: 'greet',
+              status: 'failed',
+              error: {
+                code: 'EXPR_ERROR',
+                field: 'url',
+                expression: " $json['data']['items'] ",
+                message: "$json['data'] is empty (null), so ['items'] cannot be read from it",
+                hint: "Check that an earlier step actually produces $json['data'].",
+              },
+            }),
+          ],
+        },
+        [`/api/runs/${RUN_ID}/nodes/greet/output`]: {
+          node_id: 'greet',
+          output_ref: null,
+          ports: {},
+        },
+      }),
+    );
+    mount();
+
+    expect(await screen.findByText(/Problem with the “url” setting/)).toBeTruthy();
+    expect(screen.getByText(/is empty \(null\), so \['items'\] cannot be read/)).toBeTruthy();
+    // Shown back in the braces the author typed, so it is findable by eye in
+    // the parameter they are about to open.
+    expect(screen.getByText("{{ $json['data']['items'] }}")).toBeTruthy();
+    expect(screen.getByText(/Check that an earlier step/)).toBeTruthy();
+    // Nothing from the interpreter reaches the page.
+    expect(document.body.textContent).not.toContain('NoneType');
+  });
+
   // --- T3.2: the failure banner ------------------------------------------------
 
   /** A failed run row carrying the classified error, as `runs.error` stores it

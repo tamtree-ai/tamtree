@@ -13,6 +13,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 
 from tamtree_sdk import Item
@@ -250,6 +251,57 @@ def _type_name(value: Any) -> str:
     return type(value).__name__
 
 
+#: How to describe a value to someone who has never written Python. Used only
+#: in error copy — `_type_name` stays the technical name for the §6.7 messages
+#: that talk about the expression surface itself.
+_PLAIN_TYPES = {
+    "dict": "a set of fields",
+    "list": "a list",
+    "str": "text",
+    "int": "a number",
+    "float": "a number",
+    "bool": "true/false",
+}
+
+
+def _plain_type(value: Any) -> str:
+    return _PLAIN_TYPES.get(_type_name(value), f"a {_type_name(value)}")
+
+
+def _source(node: ast.expr) -> str:
+    """The author's own text for a sub-expression.
+
+    `ast.unparse` round-trips the parsed tree, so the `$` names come back
+    mangled; putting them back is what makes the message quote something the
+    author can find in their own parameter rather than an internal identifier.
+    """
+    try:
+        return ast.unparse(node).replace(_DOLLAR_PREFIX, "$")
+    except Exception:  # pragma: no cover - unparse handles every allowed node
+        return "this value"
+
+
+def _index_source(node: ast.Subscript) -> str:
+    """The `['key']` / `[0]` step of a path, as written."""
+    text = _source(node)
+    base = _source(node.value)
+    return text[len(base) :] if text.startswith(base) else text
+
+
+def _missing_hint(base: str, whole: str) -> str:
+    """What to do about a path step that came back empty.
+
+    Two real possibilities and no way to tell them apart from here, so the
+    hint names both: the upstream step did not produce it (a typo or a node
+    that failed quietly), or it is genuinely optional and the expression
+    needs to allow for that.
+    """
+    return (
+        f"Check that an earlier step actually produces {base}. "
+        f"If it can legitimately be missing, allow for it: {{{{ {whole} if {base} else '' }}}}."
+    )
+
+
 class _Evaluator:
     def __init__(self, dollars: Mapping[str, Any]) -> None:
         self._dollars = dollars
@@ -264,9 +316,19 @@ class _Evaluator:
         if isinstance(node, ast.Subscript):
             return self._subscript(node)
         if isinstance(node, ast.UnaryOp):
-            return self._apply(_UNARY_OPS[type(node.op)], self.eval(node.operand))
+            operand = self.eval(node.operand)
+            return self._operate(
+                node,
+                partial(_UNARY_OPS[type(node.op)], operand),
+                [(node.operand, operand)],
+            )
         if isinstance(node, ast.BinOp):
-            return self._apply(_BIN_OPS[type(node.op)], self.eval(node.left), self.eval(node.right))
+            left, right = self.eval(node.left), self.eval(node.right)
+            return self._operate(
+                node,
+                partial(_BIN_OPS[type(node.op)], left, right),
+                [(node.left, left), (node.right, right)],
+            )
         if isinstance(node, ast.Compare):
             return self._compare(node)
         if isinstance(node, ast.BoolOp):
@@ -293,6 +355,12 @@ class _Evaluator:
     def _attribute(self, node: ast.Attribute) -> Any:
         base = self.eval(node.value)
         attr = node.attr
+        if base is None:
+            source = _source(node.value)
+            raise ExpressionError(
+                f"{source} is empty (null), so .{attr} cannot be read from it",
+                hint=_missing_hint(source, _source(node)),
+            )
         expr_attrs = getattr(type(base), "_expr_attrs", None)
         if expr_attrs is not None:  # wrapper objects: their declared surface only
             if attr in expr_attrs:
@@ -318,22 +386,73 @@ class _Evaluator:
             )
         else:
             key = self.eval(node.slice)
+        source = _source(node.value)
+        index = _index_source(node)
+        if base is None:
+            # The forgiving-missing-key rule (§6.7) is what makes this the
+            # single most common authoring failure: a typo or an absent field
+            # anywhere in a path resolves to None quietly, and the *next* step
+            # of the path is where it surfaces. So this message's whole job is
+            # to name the step that came back empty rather than the one that
+            # raised — "$json['data'] is empty", not "['items'] failed".
+            raise ExpressionError(
+                f"{source} is empty (null), so {index} cannot be read from it",
+                hint=_missing_hint(source, _source(node)),
+            )
         try:
             return base[key]
         except KeyError:
             return None  # missing keys resolve to None (§6.7)
+        except IndexError:
+            count = len(base) if hasattr(base, "__len__") else 0
+            if count == 0:
+                raise ExpressionError(
+                    f"{source} is empty, so there is nothing at {index}",
+                    hint=f"Check that an earlier step actually produces items in {source}.",
+                ) from None
+            raise ExpressionError(
+                f"{source} has only {count} item{'' if count == 1 else 's'}, "
+                f"so there is nothing at {index}",
+                hint=f"Positions count from 0, so the last one is [{count - 1}].",
+            ) from None
+        except TypeError as error:
+            message = self._subscript_type_message(base, key, source, index)
+            raise ExpressionError(message) from error
         except ExpressionError:
             raise
         except Exception as error:
             raise ExpressionError(str(error)) from error
 
+    @staticmethod
+    def _subscript_type_message(base: Any, key: Any, source: str, index: str) -> str:
+        """Why `base[key]` is the wrong shape, in the author's terms.
+
+        The two cases worth separating are the ones authors actually hit:
+        indexing a list by name (forgetting the `[0]` after a node that
+        returns many items) and indexing a scalar at all.
+        """
+        if isinstance(base, SafeList | list) and not isinstance(key, int):
+            return (
+                f"{source} is a list, so {index} cannot be read from it — "
+                f"pick one by position first, like {source}[0]{index}"
+            )
+        return f"{source} is {_plain_type(base)}, so {index} cannot be read from it"
+
     def _compare(self, node: ast.Compare) -> bool:
-        left = self.eval(node.left)
+        left_node: ast.expr = node.left
+        left = self.eval(left_node)
         for op, comparator in zip(node.ops, node.comparators, strict=True):
             right = self.eval(comparator)
-            if not self._apply(_CMP_OPS[type(op)], left, right):
+            # `in`/`not in` read the *right* side as the container, so an empty
+            # one there is the interesting operand — the generic "which side is
+            # empty" answer covers both without a special case.
+            if not self._operate(
+                node,
+                partial(_CMP_OPS[type(op)], left, right),
+                [(left_node, left), (comparator, right)],
+            ):
                 return False
-            left = right
+            left_node, left = comparator, right
         return True
 
     def _bool_op(self, node: ast.BoolOp) -> Any:
@@ -349,17 +468,43 @@ class _Evaluator:
 
     def _call(self, node: ast.Call) -> Any:
         func = self.eval(node.func)
+        arg_nodes = [*node.args, *(kw.value for kw in node.keywords if kw.arg is not None)]
         args = [self.eval(arg) for arg in node.args]
         kwargs = {kw.arg: self.eval(kw.value) for kw in node.keywords if kw.arg is not None}
-        return self._apply(func, *args, **kwargs)
+        values = [*args, *kwargs.values()]
+        return self._operate(
+            node,
+            partial(func, *args, **kwargs),
+            list(zip(arg_nodes, values, strict=True)),
+        )
 
-    @staticmethod
-    def _apply(func: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    def _operate(
+        self,
+        node: ast.expr,
+        run: Callable[[], Any],
+        operands: list[tuple[ast.expr, Any]],
+    ) -> Any:
+        """Apply an operator or function, translating whatever it raises.
+
+        Every arithmetic, comparison and function failure funnels through here
+        for one reason: the overwhelmingly common cause is an operand that
+        resolved to nothing, and the interpreter's account of that
+        ("unsupported operand type(s) for +: 'NoneType' and 'int'") names types
+        the author never wrote. Naming the *sub-expression* that came back
+        empty turns it back into something they can go and fix.
+        """
         try:
-            return func(*args, **kwargs)
+            return run()
         except ExpressionError:
             raise
         except Exception as error:
+            for source_node, value in operands:
+                if value is None:
+                    source = _source(source_node)
+                    raise ExpressionError(
+                        f"{source} is empty (null), so {_source(node)} cannot be worked out",
+                        hint=_missing_hint(source, _source(node)),
+                    ) from error
             raise ExpressionError(str(error) or type(error).__name__) from error
 
 

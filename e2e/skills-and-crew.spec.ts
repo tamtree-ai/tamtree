@@ -4,7 +4,12 @@
  * the P2.8 pipeline-only build/run walk):
  *
  * 1. Skills (P4.8, WS3): add a SKILL.md, the interim synchronous scan marks
- *    it clean, it appears "Ready" in the table, then remove it.
+ *    it clean, it reads "Checked", then remove it. Rewritten for the skills
+ *    v1.1 pages (T7/T8): the single-textarea "Add skill" form is gone, and a
+ *    skill is now created from a name + description and written on its own
+ *    detail page. Same check, same three beats — the richer walks (generate,
+ *    import, quarantine, updates) live in `skills-generate.spec.ts` and
+ *    `skills-import.spec.ts`.
  * 2. Crew chat (P4.3/P4.6, §6.4/§17.4): open the seeded "Support Assistant"
  *    crew, send a test message on the trusted editor channel, and watch the
  *    reply stream in over SSE — proves conversation creation, the worker's
@@ -35,24 +40,38 @@ test('Skills: add a SKILL.md, it scans clean, then remove it', async ({ page }) 
   await expect(page.getByRole('heading', { name: 'Skills' })).toBeVisible();
 
   const skillName = `verify-skill-${Date.now()}`;
-  const addButton = page.getByRole('button', { name: /Add (your first )?skill/ });
-  await addButton.first().click();
+  await page.getByRole('button', { name: /^(New skill|Create your first skill)$/ }).first().click();
 
-  const textarea = page.locator('#skill-content');
-  await expect(textarea).toBeVisible();
-  await textarea.fill(
-    `---\nname: ${skillName}\ndescription: A skill added by the P4.11 browser verify.\n---\n\nWhen asked, reply with exactly the word verified.`,
-  );
-  await page.getByRole('button', { name: 'Save skill' }).click();
+  await expect(page.getByRole('dialog', { name: 'Start a new skill' })).toBeVisible();
+  await page.getByRole('button', { name: /Blank page/ }).click();
 
-  const row = page.locator('tr', { hasText: skillName });
-  await expect(row).toBeVisible();
+  // The modal retitles itself per step, so its accessible name changes with it
+  // — re-scope rather than holding the locator from the previous step.
+  const blank = page.getByRole('dialog', { name: 'New skill' });
+  await blank.getByLabel('Name').fill(skillName);
+  await blank
+    .getByLabel('When should agents use this?')
+    .fill('When the P4.11 browser verify asks for a word back.');
+  await blank.getByRole('button', { name: 'Create skill' }).click();
+
+  // Creating lands on the detail page to write the body.
+  await page.waitForURL('**/skills/*');
+  await expect(page.getByRole('heading', { name: skillName })).toBeVisible();
+  await page
+    .getByRole('textbox', { name: 'Instructions' })
+    .fill('When asked, reply with exactly the word verified.');
+  await page.getByRole('button', { name: 'Save & re-check' }).click();
+  await expect(page.getByRole('region', { name: 'Unsaved changes' })).toBeHidden();
+
   // The interim synchronous scan (P4.8) resolves clean|quarantined on the
-  // create response itself — no polling needed.
-  await expect(row.getByText('Ready')).toBeVisible();
+  // create/edit response itself; the async rescan may upgrade it, so poll.
+  await expect(page.getByText('Checked', { exact: true }).first()).toBeVisible({ timeout: 60_000 });
 
-  await row.getByRole('button', { name: 'Remove' }).click();
-  await expect(page.locator('tr', { hasText: skillName })).toHaveCount(0);
+  await page.getByRole('button', { name: `More actions for ${skillName}` }).click();
+  await page.getByRole('menuitem', { name: 'Delete skill' }).click();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await page.waitForURL('**/skills');
+  await expect(page.getByRole('link', { name: new RegExp(skillName) })).toHaveCount(0);
 });
 
 test('Crew chat: a test message on the seeded Support Assistant gets a reply', async ({
@@ -60,9 +79,13 @@ test('Crew chat: a test message on the seeded Support Assistant gets a reply', a
 }) => {
   await login(page);
   await page.goto('/flows');
-  const crewRow = page.locator('tr', { hasText: 'Support Assistant (crew)' });
-  await expect(crewRow).toBeVisible();
-  await crewRow.click();
+  // Not a table row any more: `/flows` was rebuilt onto the shared listing
+  // shape (EntityCard + ViewToggle, cards by default) on main, which left this
+  // `tr` locator matching nothing. Unrelated to skills — fixed here because
+  // this spec is the one that noticed.
+  const crewCard = page.getByRole('link', { name: 'Support Assistant (crew)', exact: true }).first();
+  await expect(crewCard).toBeVisible();
+  await crewCard.click();
   await page.waitForURL('**/flows/*/edit');
 
   const rootNode = page.locator('.react-flow__node', { hasText: 'Agent' });

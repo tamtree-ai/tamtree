@@ -162,6 +162,13 @@ export function graphToFlow(
   edges: Edge[],
   previous: FlowDefinition,
   pinnedData?: PinnedData,
+  // R3-F-001 belt-and-braces: a graph edit bug (or any future one shaped like
+  // it) can leave an edge pointing at a node that isn't on the canvas. That
+  // used to reach the server as a connection to an unknown node, failing Save
+  // outright. Dropping it here instead turns a hard failure into a recoverable
+  // one; `onDroppedConnections` lets the caller surface what was dropped
+  // rather than losing it silently.
+  onDroppedConnections?: (dropped: Connection[]) => void,
 ): FlowDefinition {
   // IC1 guard: synthetic crew-member nodes/edges are an editor-side projection
   // and must never reach `definition.nodes`. The canvas merges them only into
@@ -173,6 +180,11 @@ export function graphToFlow(
     (edge) => !isSyntheticMemberId(edge.id) && !isSyntheticMemberId(edge.target),
   );
   const nodeIds = new Set(nodes.map((node) => node.id));
+  const dangling = edges.filter((edge) => !nodeIds.has(edge.source) || !nodeIds.has(edge.target));
+  if (dangling.length > 0) {
+    edges = edges.filter((edge) => nodeIds.has(edge.source) && nodeIds.has(edge.target));
+    onDroppedConnections?.(graphToConnections(dangling));
+  }
   // Pins survive graph edits but never outlive their node (P3.4).
   const pins = Object.entries(pinnedData ?? previous.pinned_data ?? {}).filter(
     ([nodeId, items]) => nodeIds.has(nodeId) && items.length > 0,
@@ -283,17 +295,26 @@ export function crewMemberGraph(
   };
 }
 
-let counter = 0;
-
-/** A fresh NodeInstance for a palette drop; ids are stable across edits. */
+/** A fresh NodeInstance for a palette drop; ids are stable across edits.
+ *
+ *  Pure in its arguments — the id is derived from `existingIds`, not from any
+ *  module-level counter. React 18 StrictMode (and any other caller that can
+ *  run the same inputs twice, e.g. a double-invoked updater) must get back
+ *  the *same* id both times, or an edge minted against the first call's id
+ *  can end up referencing a node that a second call silently replaced. */
 export function newNodeInstance(
   manifest: NodeManifest,
   position: { x: number; y: number },
   existingIds: ReadonlySet<string>,
 ): NodeInstance {
   const base = manifest.name.split('.').pop() ?? 'node';
-  let id = `${base}_${++counter}`;
-  while (existingIds.has(id)) id = `${base}_${++counter}`;
+  const suffixPattern = new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}_(\\d+)$`);
+  let next = 1;
+  for (const existingId of existingIds) {
+    const match = suffixPattern.exec(existingId);
+    if (match) next = Math.max(next, Number(match[1]) + 1);
+  }
+  const id = `${base}_${next}`;
   const params: Record<string, unknown> = {};
   for (const param of manifest.params) {
     if (param.default !== undefined && param.default !== null) params[param.name] = param.default;

@@ -11212,6 +11212,11 @@
           "rule": {
             "title": "Rule",
             "type": "string"
+          },
+          "severity": {
+            "default": "block",
+            "title": "Severity",
+            "type": "string"
           }
         },
         "required": [
@@ -11448,12 +11453,66 @@
           "content_md": {
             "title": "Content Md",
             "type": "string"
+          },
+          "origin": {
+            "default": "inline",
+            "title": "Origin",
+            "type": "string"
           }
         },
         "required": [
           "content_md"
         ],
         "title": "SkillCreate",
+        "type": "object"
+      },
+      "SkillGenerateIn": {
+        "properties": {
+          "model_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Profile"
+          },
+          "prompt": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Prompt",
+            "type": "string"
+          }
+        },
+        "required": [
+          "prompt"
+        ],
+        "title": "SkillGenerateIn",
+        "type": "object"
+      },
+      "SkillGenerateOut": {
+        "properties": {
+          "model_used": {
+            "title": "Model Used",
+            "type": "string"
+          },
+          "skill_markdown": {
+            "title": "Skill Markdown",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "skill_markdown",
+          "model_used",
+          "source"
+        ],
+        "title": "SkillGenerateOut",
         "type": "object"
       },
       "SkillImportBody": {
@@ -11509,6 +11568,11 @@
       },
       "SkillOut": {
         "properties": {
+          "attached_agents": {
+            "default": 0,
+            "title": "Attached Agents",
+            "type": "integer"
+          },
           "content_md": {
             "title": "Content Md",
             "type": "string"
@@ -11544,6 +11608,16 @@
           "skill_version_id": {
             "title": "Skill Version Id",
             "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SkillSourceOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "updated_at": {
             "format": "date-time",
@@ -11586,6 +11660,117 @@
         "title": "SkillPage",
         "type": "object"
       },
+      "SkillRefineIn": {
+        "properties": {
+          "current_markdown": {
+            "maxLength": 65536,
+            "title": "Current Markdown",
+            "type": "string"
+          },
+          "instruction": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Instruction",
+            "type": "string"
+          },
+          "transcript": {
+            "items": {
+              "$ref": "#/components/schemas/TranscriptTurn"
+            },
+            "maxItems": 20,
+            "title": "Transcript",
+            "type": "array"
+          }
+        },
+        "required": [
+          "current_markdown",
+          "instruction"
+        ],
+        "title": "SkillRefineIn",
+        "type": "object"
+      },
+      "SkillRefineOut": {
+        "properties": {
+          "reply": {
+            "title": "Reply",
+            "type": "string"
+          },
+          "skill_markdown": {
+            "title": "Skill Markdown",
+            "type": "string"
+          }
+        },
+        "required": [
+          "skill_markdown",
+          "reply"
+        ],
+        "title": "SkillRefineOut",
+        "type": "object"
+      },
+      "SkillSourceOut": {
+        "description": "Where a skill came from (D-SK4). Absent on skills created before\n`skill_source_refs` existed, which the client renders as inline.",
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Checked At"
+          },
+          "repo_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo Path"
+          },
+          "repo_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo Ref"
+          },
+          "repo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo Url"
+          },
+          "upstream_state": {
+            "default": "unknown",
+            "title": "Upstream State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "SkillSourceOut",
+        "type": "object"
+      },
       "SkillUpdate": {
         "properties": {
           "content_md": {
@@ -11597,6 +11782,113 @@
           "content_md"
         ],
         "title": "SkillUpdate",
+        "type": "object"
+      },
+      "SkillVersionDetailOut": {
+        "properties": {
+          "content_md": {
+            "title": "Content Md",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "scan_findings": {
+            "items": {
+              "$ref": "#/components/schemas/ScanFindingOut"
+            },
+            "title": "Scan Findings",
+            "type": "array"
+          },
+          "scan_status": {
+            "title": "Scan Status",
+            "type": "string"
+          },
+          "skill_version_id": {
+            "title": "Skill Version Id",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "skill_version_id",
+          "description",
+          "scan_status",
+          "created_at",
+          "is_active",
+          "content_md",
+          "scan_findings"
+        ],
+        "title": "SkillVersionDetailOut",
+        "type": "object"
+      },
+      "SkillVersionOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "scan_status": {
+            "title": "Scan Status",
+            "type": "string"
+          },
+          "skill_version_id": {
+            "title": "Skill Version Id",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "skill_version_id",
+          "description",
+          "scan_status",
+          "created_at",
+          "is_active"
+        ],
+        "title": "SkillVersionOut",
+        "type": "object"
+      },
+      "SkillVersionPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SkillVersionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "SkillVersionPage",
         "type": "object"
       },
       "StepOut": {
@@ -12953,6 +13245,25 @@
         "title": "TraceLinkOut",
         "type": "object"
       },
+      "TranscriptTurn": {
+        "properties": {
+          "content": {
+            "maxLength": 8000,
+            "title": "Content",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "content"
+        ],
+        "title": "TranscriptTurn",
+        "type": "object"
+      },
       "TriggerAttentionOut": {
         "description": "One enabled trigger currently in error, named by its flow \u2014 the payload\nfor the workspace-level \"needs attention\" surface (Runs page). Carries the\nflow name and the already-sanitized `last_error` (LL6) so an owner learns a\nworkflow stopped triggering without opening each flow's editor.",
         "properties": {
@@ -13153,6 +13464,120 @@
           }
         },
         "title": "TriggerHealthPage",
+        "type": "object"
+      },
+      "UpdateImportOut": {
+        "properties": {
+          "skill": {
+            "$ref": "#/components/schemas/SkillOut"
+          },
+          "updated": {
+            "title": "Updated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "skill",
+          "updated"
+        ],
+        "title": "UpdateImportOut",
+        "type": "object"
+      },
+      "UpdatePreviewOut": {
+        "properties": {
+          "current_md": {
+            "title": "Current Md",
+            "type": "string"
+          },
+          "unchanged": {
+            "title": "Unchanged",
+            "type": "boolean"
+          },
+          "upstream_commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upstream Commit"
+          },
+          "upstream_md": {
+            "title": "Upstream Md",
+            "type": "string"
+          }
+        },
+        "required": [
+          "current_md",
+          "upstream_md",
+          "unchanged"
+        ],
+        "title": "UpdatePreviewOut",
+        "type": "object"
+      },
+      "UpstreamCheckIn": {
+        "properties": {
+          "force": {
+            "default": false,
+            "title": "Force",
+            "type": "boolean"
+          }
+        },
+        "title": "UpstreamCheckIn",
+        "type": "object"
+      },
+      "UpstreamCheckOut": {
+        "properties": {
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "imported_commit_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Commit Sha"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "throttled": {
+            "default": false,
+            "title": "Throttled",
+            "type": "boolean"
+          },
+          "upstream_commit_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upstream Commit Sha"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "UpstreamCheckOut",
         "type": "object"
       },
       "UsageSummaryOut": {

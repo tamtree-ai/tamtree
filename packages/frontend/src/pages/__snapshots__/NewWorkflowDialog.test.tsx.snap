@@ -5,7 +5,7 @@ exports[`NewWorkflowDialog > renders the crew selection 1`] = `
   class="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4"
   role="presentation"
 >
-  <div
+  <form
     aria-labelledby="new-workflow-title"
     class="w-full max-w-lg rounded border border-hairline bg-surface shadow-card"
     role="dialog"
@@ -37,6 +37,20 @@ exports[`NewWorkflowDialog > renders the crew selection 1`] = `
     <div
       class="space-y-4 px-5 py-4"
     >
+      <div>
+        <label
+          class="mb-1.5 block text-[12.5px] font-semibold text-ink-2"
+          for="new-workflow-name"
+        >
+          Name
+        </label>
+        <input
+          class="w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13.5px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+          id="new-workflow-name"
+          type="text"
+          value="New crew"
+        />
+      </div>
       <div>
         <p
           class="mb-2 text-[12.5px] font-semibold text-ink-2"
@@ -273,23 +287,25 @@ exports[`NewWorkflowDialog > renders the crew selection 1`] = `
       <p
         class="text-[12px] text-ink-3"
       >
-        Starts as a draft — nothing runs until you publish.
+        Starts as a draft — you can test it right away. Publish to turn on triggers and production chat.
       </p>
       <span
         class="ml-auto"
       />
       <button
         class="inline-flex items-center justify-center gap-2 whitespace-nowrap font-bold transition-all duration-[250ms] disabled:pointer-events-none disabled:opacity-65 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-glow)] min-h-8 px-3 py-1 text-[13px] rounded-[8px] border border-hairline-2 bg-surface text-ink-2 hover:bg-hover hover:text-ink"
+        type="button"
       >
         Cancel
       </button>
       <button
         class="inline-flex items-center justify-center gap-2 whitespace-nowrap font-bold transition-all duration-[250ms] disabled:pointer-events-none disabled:opacity-65 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-glow)] min-h-8 px-3 py-1 text-[13px] rounded-[8px] bg-brand text-white shadow-card hover:bg-brand-hover"
+        type="submit"
       >
         Create & open canvas
       </button>
     </div>
-  </div>
+  </form>
 </div>
 `;
 
@@ -298,7 +314,7 @@ exports[`NewWorkflowDialog > renders the pipeline selection 1`] = `
   class="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4"
   role="presentation"
 >
-  <div
+  <form
     aria-labelledby="new-workflow-title"
     class="w-full max-w-lg rounded border border-hairline bg-surface shadow-card"
     role="dialog"
@@ -330,6 +346,20 @@ exports[`NewWorkflowDialog > renders the pipeline selection 1`] = `
     <div
       class="space-y-4 px-5 py-4"
     >
+      <div>
+        <label
+          class="mb-1.5 block text-[12.5px] font-semibold text-ink-2"
+          for="new-workflow-name"
+        >
+          Name
+        </label>
+        <input
+          class="w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13.5px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+          id="new-workflow-name"
+          type="text"
+          value="New pipeline"
+        />
+      </div>
       <div>
         <p
           class="mb-2 text-[12.5px] font-semibold text-ink-2"
@@ -566,22 +596,24 @@ exports[`NewWorkflowDialog > renders the pipeline selection 1`] = `
       <p
         class="text-[12px] text-ink-3"
       >
-        Starts as a draft — nothing runs until you publish.
+        Starts as a draft — you can test it right away. Publish to turn on triggers and production chat.
       </p>
       <span
         class="ml-auto"
       />
       <button
         class="inline-flex items-center justify-center gap-2 whitespace-nowrap font-bold transition-all duration-[250ms] disabled:pointer-events-none disabled:opacity-65 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-glow)] min-h-8 px-3 py-1 text-[13px] rounded-[8px] border border-hairline-2 bg-surface text-ink-2 hover:bg-hover hover:text-ink"
+        type="button"
       >
         Cancel
       </button>
       <button
         class="inline-flex items-center justify-center gap-2 whitespace-nowrap font-bold transition-all duration-[250ms] disabled:pointer-events-none disabled:opacity-65 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-glow)] min-h-8 px-3 py-1 text-[13px] rounded-[8px] bg-brand text-white shadow-card hover:bg-brand-hover"
+        type="submit"
       >
         Create & open canvas
       </button>
     </div>
-  </div>
+  </form>
 </div>
 `;

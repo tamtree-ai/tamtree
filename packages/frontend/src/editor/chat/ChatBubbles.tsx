@@ -324,6 +324,16 @@ export function OpenItemsList({
   );
 }
 
+/** R2-F-010: the three trace event types whose "summary" can be raw JSON —
+ *  `_observe_summary` (packages/ai/tamtree_ai/events.py) falls back to
+ *  `json.dumps` for any tool result that isn't already a string, which is
+ *  exactly what a todo-list tool returns. Collapsing these behind an opt-in
+ *  toggle sidesteps needing to parse or pretty-print that JSON: the noisy
+ *  content never renders as primary UI, and an author who wants to see it
+ *  still can. `guardrail`/`flow_edit` stay visible — they're findings, not
+ *  raw internals. */
+const TRACE_ITEM_TYPES: ReadonlySet<ChatItem['type']> = new Set(['think', 'act', 'observe']);
+
 export function ChatMessageList({
   items,
   onSelectNode,
@@ -333,9 +343,22 @@ export function ChatMessageList({
    *  which renders the same items as plain text. */
   onSelectNode?: (nodeId: string) => void;
 }) {
+  const [showTrace, setShowTrace] = useState(false);
+  const hiddenCount = items.filter((item) => TRACE_ITEM_TYPES.has(item.type)).length;
+  const visible = showTrace ? items : items.filter((item) => !TRACE_ITEM_TYPES.has(item.type));
+
   return (
     <div className="flex flex-col gap-2.5">
-      {items.map((item) => {
+      {hiddenCount > 0 && (
+        <button
+          type="button"
+          onClick={() => setShowTrace((was) => !was)}
+          className="self-start text-[11.5px] font-medium text-ink-3 hover:text-ink hover:underline"
+        >
+          {showTrace ? 'Hide trace' : `Show trace (${hiddenCount} step${hiddenCount === 1 ? '' : 's'})`}
+        </button>
+      )}
+      {visible.map((item) => {
         switch (item.type) {
           case 'user':
             return <UserBubble key={item.id} content={item.content} />;

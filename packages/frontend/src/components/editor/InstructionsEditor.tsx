@@ -52,6 +52,11 @@ export interface InstructionsEditorProps {
   label?: string;
   /** Rows the field shows before it grows — 16 on the page, 8 in the drawer. */
   minRows?: number;
+  /** Shown while the document is empty. Defaults to the agent-instructions
+   *  wording; the skills editor (D-SK5 reuses this component rather than
+   *  standing up a second TipTap) passes its own, because a SKILL.md body is
+   *  briefing a *skill*, not an agent. */
+  placeholder?: string;
 }
 
 /** ~21px of line box per row, matching the 13px/relaxed type below. */
@@ -62,6 +67,7 @@ export function InstructionsEditor({
   onChange,
   label = 'Instructions',
   minRows = 16,
+  placeholder = INSTRUCTIONS_PLACEHOLDER,
 }: InstructionsEditorProps) {
   /* Whether the *current* string survives the visual editor. Memoized on the
      string, so it costs one throwaway parse per distinct value — and it can
@@ -225,7 +231,7 @@ export function InstructionsEditor({
                 aria-hidden
                 className="pointer-events-none absolute px-[11px] py-[7px] text-[13px] leading-relaxed text-ink-3"
               >
-                {INSTRUCTIONS_PLACEHOLDER}
+                {placeholder}
               </p>
             )}
             <EditorContent editor={editor} />

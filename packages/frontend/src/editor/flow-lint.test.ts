@@ -8,6 +8,8 @@ import {
   crewLeadAgentLint,
   crewLint,
   crewReferenceLint,
+  ifBranchLint,
+  IF_LINT_COPY,
   loopLint,
   LOOP_LINT_COPY,
   memberCapabilityLint,
@@ -634,6 +636,50 @@ describe('loopLint (§WS2 Loop)', () => {
 
   it('says nothing about self-reference on an unsaved draft', () => {
     expect(loopLint([loop('lp', { flow_id: 'flow-1' })], null)).toEqual([]);
+  });
+});
+
+describe('ifBranchLint (R3-F-010 / R3-F-002)', () => {
+  const IF = (id = 'if') => n(id, 'tamtree.if', 'action');
+  const edge = (source: string, sourceHandle: string) => ({ source, sourceHandle });
+
+  it('says nothing about a flow with no If in it', () => {
+    expect(ifBranchLint([n('a', 'tamtree.set', 'action')], [])).toEqual([]);
+  });
+
+  it('warns on both branches when neither is wired', () => {
+    const issues = ifBranchLint([IF()], []);
+    expect(issues).toEqual([
+      { nodeId: 'if', message: IF_LINT_COPY.unusedBranch('true'), severity: 'warning' },
+      { nodeId: 'if', message: IF_LINT_COPY.unusedBranch('false'), severity: 'warning' },
+    ]);
+  });
+
+  it('warns only on the branch click-add left orphaned (R3-F-002)', () => {
+    const issues = ifBranchLint([IF()], [edge('if', 'out-true')]);
+    expect(issues).toEqual([
+      { nodeId: 'if', message: IF_LINT_COPY.unusedBranch('false'), severity: 'warning' },
+    ]);
+  });
+
+  it('says nothing once both branches are wired', () => {
+    expect(
+      ifBranchLint([IF()], [edge('if', 'out-true'), edge('if', 'out-false')]),
+    ).toEqual([]);
+  });
+
+  it('accepts an unprefixed handle, for callers off a FlowDefinition', () => {
+    expect(ifBranchLint([IF()], [edge('if', 'true'), edge('if', 'false')])).toEqual([]);
+  });
+
+  it('ignores edges leaving other nodes and other handles', () => {
+    const issues = ifBranchLint(
+      [IF()],
+      [edge('other', 'out-true'), edge('if', 'out-main'), edge('if', 'out-false')],
+    );
+    expect(issues).toEqual([
+      { nodeId: 'if', message: IF_LINT_COPY.unusedBranch('true'), severity: 'warning' },
+    ]);
   });
 });
 

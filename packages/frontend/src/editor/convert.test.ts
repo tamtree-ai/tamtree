@@ -1,5 +1,5 @@
 import type { Edge } from '@xyflow/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   computeNodesInOrder,
@@ -367,6 +367,56 @@ describe('graphToFlow IC1 guard: synthetic nodes never serialize', () => {
   });
 });
 
+describe('graphToFlow dangling-connection sanitize (R3-F-001)', () => {
+  it('drops a connection whose target is not a node on the canvas', () => {
+    const base = definition({
+      nodes: [node('trigger_1', 'tamtree.manual_trigger'), node('set_4', 'tamtree.noop')],
+      nodes_in_order: ['trigger_1', 'set_4'],
+    });
+    const { nodes } = flowToGraph(base, MANIFESTS);
+    // `set_3` was minted by one pass of a double-invoked updater and then
+    // discarded when the second pass's node replaced it — the edge that
+    // still points at it is exactly what reached the server as "connection
+    // references unknown node 'set_3'".
+    const edges: Edge[] = [dataEdge('trigger_1', 'set_3')];
+
+    const out = graphToFlow(nodes, edges, base);
+    expect(out.connections).toEqual([]);
+    expect(out.nodes_in_order).toEqual(['trigger_1', 'set_4']);
+  });
+
+  it('reports what it dropped instead of dropping silently', () => {
+    const base = definition({
+      nodes: [node('trigger_1', 'tamtree.manual_trigger')],
+      nodes_in_order: ['trigger_1'],
+    });
+    const { nodes } = flowToGraph(base, MANIFESTS);
+    const edges: Edge[] = [dataEdge('trigger_1', 'set_3')];
+    const onDroppedConnections = vi.fn();
+
+    graphToFlow(nodes, edges, base, undefined, onDroppedConnections);
+
+    expect(onDroppedConnections).toHaveBeenCalledWith([
+      { from_node: 'trigger_1', from_port: 'main', to_node: 'set_3', to_port: 'main' },
+    ]);
+  });
+
+  it('leaves a fully-wired graph untouched', () => {
+    const base = definition({
+      nodes: [node('trigger_1', 'tamtree.manual_trigger'), node('step_1', 'tamtree.noop')],
+      connections: [
+        { from_node: 'trigger_1', from_port: 'main', to_node: 'step_1', to_port: 'main' },
+      ],
+      nodes_in_order: ['trigger_1', 'step_1'],
+    });
+    const { nodes, edges } = flowToGraph(base, MANIFESTS);
+    const onDroppedConnections = vi.fn();
+
+    expect(graphToFlow(nodes, edges, base, undefined, onDroppedConnections)).toEqual(base);
+    expect(onDroppedConnections).not.toHaveBeenCalled();
+  });
+});
+
 describe('newNodeInstance', () => {
   it('seeds declared param defaults and skips the rest', () => {
     const withParams = manifest({
@@ -401,5 +451,18 @@ describe('newNodeInstance', () => {
     const first = newNodeInstance(noop, { x: 0, y: 0 }, new Set());
     const second = newNodeInstance(noop, { x: 0, y: 0 }, new Set([first.id]));
     expect(second.id).not.toBe(first.id);
+  });
+
+  it('is idempotent: identical inputs return the identical id', () => {
+    // The property that matters under React StrictMode's double-invoked
+    // updaters — two calls with the same existingIds must not drift apart,
+    // or an edge minted against the first call's id orphans itself when the
+    // second call's node is the one that survives.
+    const noop = MANIFESTS.get('tamtree.noop');
+    if (!noop) throw new Error('missing manifest');
+    const existing = new Set(['noop_1']);
+    const first = newNodeInstance(noop, { x: 0, y: 0 }, existing);
+    const second = newNodeInstance(noop, { x: 0, y: 0 }, existing);
+    expect(second.id).toBe(first.id);
   });
 });

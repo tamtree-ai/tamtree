@@ -23,6 +23,7 @@ import httpx
 import pytest
 import yaml
 from fastapi import FastAPI
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import InMemoryObjectStore
 from tamtree_sdk import PluginRegistry
@@ -683,6 +684,40 @@ async def test_import_fails_closed_when_a_skill_quarantines(
     # fail-closed: nothing from the package landed (the tx rolled back)
     flows = (await importer.get("/api/flows")).json()["items"]
     assert "sneaky-flow" not in [f["name"] for f in flows]
+
+
+async def test_imported_skill_records_template_provenance(
+    importer: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """D-SK4: `template` is a server-set origin — the install writes it, and no
+    client can claim it on `POST /api/skills`."""
+    package = _zip_files(
+        {
+            "template.yaml": _manifest_yaml(["skills/ok.yaml", "flows/tiny.yaml"]),
+            "skills/ok.yaml": yaml.safe_dump(
+                {
+                    "apiVersion": "tamtree.dev/v1",
+                    "kind": "Skill",
+                    "metadata": {"name": "ok"},
+                    "spec": {"content_md": SKILL_MD},
+                }
+            ),
+            "flows/tiny.yaml": _flow_yaml(name="provenance-flow"),
+        }
+    )
+    resp = await importer.post(
+        "/api/templates/import", json={"data_base64": _b64(package)}, headers=CSRF
+    )
+    assert resp.status_code == 201, resp.text
+    skill_id = resp.json()["skills"]["ok"]
+    async with admin_engine.begin() as conn:
+        rows = (
+            await conn.execute(
+                text("SELECT kind, repo_url FROM skill_source_refs WHERE skill_id = :id"),
+                {"id": skill_id},
+            )
+        ).all()
+    assert [(row.kind, row.repo_url) for row in rows] == [("template", None)]
 
 
 # -- triggers land disabled --------------------------------------------------------

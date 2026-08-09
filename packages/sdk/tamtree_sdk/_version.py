@@ -258,4 +258,12 @@ from typing import Final
 # `"loop_body_reference"`, the Loop node's published-pipeline picker for
 # `flow_id`. Same shape of widening as 1.13.0's `"crew_reference"` and
 # backward-compatible for the same reason: existing plugins never emit it.
-CONTRACTS_VERSION: Final = "1.23.0"
+# 1.24.0 (skills-enhancements T1, D-SK4): additive — `SkillDocument` gains
+# `source_commit`, the upstream revision a fetched skill was read at. Optional
+# and defaulted, so a `SkillSource` that never sets it satisfies the Protocol
+# unchanged and the importer records the same "imported before update tracking"
+# state it records for every skill that predates `skill_source_refs`. A field on
+# a plain-data payload rather than a Protocol member, so no hand-rolled double
+# needs updating; the `git` source fills it from `rev-parse HEAD` and treats a
+# failure to read one as non-fatal. `^1.x` pins load unchanged.
+CONTRACTS_VERSION: Final = "1.24.0"

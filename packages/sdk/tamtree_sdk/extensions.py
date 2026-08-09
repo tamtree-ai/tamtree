@@ -250,6 +250,11 @@ class SkillDocument(BaseModel):
     name: str
     content_md: str
     source_ref: str | None = None
+    # The upstream revision this document was read at (a git commit SHA for the
+    # `git` source). Optional and best-effort: a source that cannot name one
+    # leaves it None and the importer records "imported before update tracking"
+    # rather than failing the fetch (CONTRACTS_VERSION 1.24.0).
+    source_commit: str | None = None
 
 
 @runtime_checkable

@@ -14,6 +14,13 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ### Changed
 
+- **⚠️ Deleting a skill that an agent has attached is now refused.** It used to
+  succeed, taking the skill's whole version history with it and leaving every
+  agent that had pinned a version pointing at nothing — a failure that only
+  surfaced later, at run time. The delete now returns a conflict saying how many
+  agents hold it, and the page tells you to remove it from each agent's Skills
+  section first. Nothing else about delete changed: an unattached skill still
+  deletes, history and all.
 - **⚠️ The Qdrant vector store is now an optional extra.** It moved out of
   `tamtree-server` into its own distribution and installs with
   `pip install "tamtree-server[qdrant]"`. Behaviour is unchanged — same adapter,
@@ -77,6 +84,36 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 - **Webhook idempotency** — a webhook trigger can name a header whose value makes
   redeliveries safe: a repeat returns the original run instead of starting a
   second one.
+
+- **A skills page you can work in** — skills got a full listing (cards or table,
+  search, status/source filters, tabs, pinning) and a detail page that actually
+  edits: name, description and a formatted instructions editor with a raw
+  markdown escape hatch, version history, restore, and a save that publishes a
+  version and re-runs the safety check. There is a new `docs/skills.md` guide
+  covering the whole feature.
+- **Write a skill by describing it** — "✨ Describe it" hands a model a sentence
+  or two and returns a draft you review and edit before anything is stored;
+  "Refine with AI" revises a skill through a chat turn, showing the diff before
+  you apply it. Neither writes anything: a saved draft takes the ordinary create
+  path and is scanned like text typed by hand. Point
+  `TAMTREE_SKILL_GENERATOR_FLOW_ID` at a published pipeline that takes `prompt`
+  and returns `skill_markdown` to replace the built-in generator with a workflow
+  of your own.
+- **Import skills from Git, a file, or a paste** — one dialog, three tabs, and
+  the same scan funnel behind all of them. A git import records the repository,
+  ref, folder and commit it came from, and the skill shows that provenance
+  wherever it appears.
+- **Update alerts for imported skills** — Tamtree checks (at most daily, with one
+  `git ls-remote` and no clone) whether the repository a skill came from has
+  moved, and says so. **Review update** shows the real file-level diff before
+  anything changes; importing publishes a new version that is scanned again, and
+  attached agents keep the version they pinned until you re-attach.
+- **A safety report you can act on** — the scan's findings now come with a
+  severity, a plain-language explanation and a next step, plus a "what we
+  checked" list. Advisory findings (`warn`/`info`) — a weak description, an
+  over-long body, outside links, borderline injection wording — are shown and
+  then got out of the way of: only blocking findings quarantine a skill, and
+  quarantine still has no override.
 
 ## [0.1.0] - unreleased
 

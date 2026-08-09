@@ -146,6 +146,24 @@ export const putJudgeProfile = (profileName: string | null) =>
     body: { profile_name: profileName },
   });
 
+/**
+ * B4-1 (R2-F-002/R3-F-005): true when the judge profile can't produce a real
+ * verdict — unset, naming a profile that no longer exists, or a `fake`
+ * provider (the dev seed's `FakeModel (dev)`, `seed.py:47`). `_judge`
+ * (`packages/guardrails/tamtree_guardrails/judges.py`) raises on exactly this
+ * — no judge wired, or a reply it can't parse — and every rule's fail-open/
+ * fail-closed policy decides what happens next; this predicate is what tells
+ * the UI *before* that, on the Trust page and at Publish.
+ */
+export function judgeUnusable(
+  profileName: string | null | undefined,
+  models: readonly { name: string; provider: string }[],
+): boolean {
+  if (!profileName) return true;
+  const matched = models.find((model) => model.name === profileName);
+  return !matched || matched.provider === 'fake';
+}
+
 export function getGuardrailStats(days = 14, bucket?: 'hour' | 'day') {
   const params = new URLSearchParams({ days: String(days) });
   if (bucket) params.set('bucket', bucket);

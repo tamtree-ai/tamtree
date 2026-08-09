@@ -6,6 +6,7 @@ Temporal (time-skipping) -> tq-crew worker with a scripted SegmentRunner
 behind the harness seam."""
 
 import asyncio
+import json
 import uuid
 from collections.abc import AsyncIterator, Callable
 from typing import Any, ClassVar
@@ -20,11 +21,14 @@ from tamtree_engine.temporal import create_worker
 from tamtree_sdk import NodeManifest, PluginRegistry
 from tamtree_sdk.groups import GROUP_NODES
 from tamtree_server.app import create_app
+from tamtree_server.auth import AuthDeps
 from tamtree_server.flowprovider import PostgresFlowProvider
 from tamtree_server.runstore import PostgresRunStore
 from tamtree_server.v1 import V1Deps
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
+
+from .test_webhook import CSRF
 
 
 class AgentRootNode:
@@ -132,11 +136,17 @@ def _stack(
     db: AsyncEngine,
     workspace_id: str,
     runner: Any,
+    *,
+    auth: AuthDeps | None = None,
 ) -> tuple[FastAPI, RuntimeContext]:
+    # B4-5: shared between the API and the worker, not one each — a draft
+    # fallback snapshots into the object store from the API side and the
+    # worker's `CrewActivities._definition` must read the very same one.
+    store = InMemoryObjectStore()
     worker_ctx = RuntimeContext(
         registry=registry,
         settings=EngineSettings(),
-        object_store=InMemoryObjectStore(),
+        object_store=store,
         flows=PostgresFlowProvider(db),
         runs=PostgresRunStore(db),
         crew=runner,
@@ -147,7 +157,9 @@ def _stack(
             registry=registry,
             workspace_id=workspace_id,
             temporal=temporal_env.client,
-        )
+            object_store=store,
+        ),
+        auth=auth,
     )
     return app, worker_ctx
 
@@ -432,3 +444,114 @@ async def test_simulate_untrusted_conversation_runs_on_the_untrusted_channel(
                 )
             ).scalar_one()
         assert preview_untrusted is True
+
+
+async def test_studio_test_chat_falls_back_to_the_draft_when_unpublished(
+    temporal_env: WorkflowEnvironment,
+    registry: PluginRegistry,
+    engine_role_engine: AsyncEngine,
+    app_engine: AsyncEngine,
+) -> None:
+    """B4-5/R2-F-005: studio's Test chat can exercise a crew that has never
+    been published — the same `flow_version = 0` draft-run escape hatch the
+    pipeline editor's draft test-run already has (§6.2), which
+    `CrewActivities._definition` (packages/engine/tamtree_engine/activities/
+    crew.py) already knew how to read. Scoped to a real studio session
+    (`surface == "studio"`, computed from the session cookie's `user:`
+    principal) — the companion test below shows a `/v1` API-key caller on
+    the same unpublished flow still gets the 409."""
+    runner = AnswerImmediatelyRunner()
+    app, worker_ctx = _stack(
+        temporal_env,
+        registry,
+        engine_role_engine,
+        str(uuid.uuid4()),  # overridden per-request by the session
+        runner,
+        auth=AuthDeps(db=app_engine, jwt_secret="conv-draft-chat-test-secret-0123456789ab"),
+    )
+    async with (
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as api,
+        create_worker(temporal_env.client, worker_ctx, TQ_CREW),
+    ):
+        register = await api.post(
+            "/api/auth/register",
+            json={
+                "name": "Draft Chat Tester",
+                "email": f"draft-chat-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert register.status_code == 201, register.text
+
+        created = await api.post(
+            "/api/flows",
+            json={"name": "Draft crew", "flow_type": "crew", "definition": CREW_DEFINITION},
+            headers=CSRF,
+        )
+        assert created.status_code == 201, created.text
+        flow_id = created.json()["id"]
+        assert created.json()["published_version"] == 0  # never published — draft only
+
+        conversation = await api.post("/api/conversations", json={"flow_id": flow_id}, headers=CSRF)
+        assert conversation.status_code == 201, conversation.text
+        conversation_id = conversation.json()["id"]
+
+        response = await api.post(
+            f"/api/conversations/{conversation_id}/message",
+            json={"content": "hello"},
+            headers=CSRF,
+        )
+        assert response.status_code == 202, response.text
+        run_id = response.json()["run_id"]
+        workflow_id = f"conv-{conversation_id}-{run_id}"
+
+        await temporal_env.client.get_workflow_handle(workflow_id).result()
+        assert runner.calls[0]["resume_value"] == "hello"
+
+
+async def test_v1_conversation_still_requires_a_published_crew(
+    temporal_env: WorkflowEnvironment,
+    registry: PluginRegistry,
+    engine_role_engine: AsyncEngine,
+    workspace_id: str,
+) -> None:
+    """The draft fallback above is scoped to `surface == 'studio'` only — a
+    `/v1` API-key caller (and, by the same code path, a widget visitor) must
+    still target a published crew. Untested draft behaviour must never run in
+    response to traffic the builder isn't watching."""
+    runner = AnswerImmediatelyRunner()
+    app, worker_ctx = _stack(temporal_env, registry, engine_role_engine, workspace_id, runner)
+    flow_id = str(uuid.uuid4())
+    async with engine_role_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO flows (id, workspace_id, name, flow_type, task_queue,"
+                " draft_definition)"
+                " VALUES (:id, :ws, 'Draft crew', 'crew', :tq, CAST(:definition AS jsonb))"
+            ),
+            {
+                "id": flow_id,
+                "ws": workspace_id,
+                "tq": TQ_CREW,
+                "definition": json.dumps(CREW_DEFINITION),
+            },
+        )
+    async with (
+        await _client(app) as api,
+        create_worker(temporal_env.client, worker_ctx, TQ_CREW),
+    ):
+        conversation = await api.post(
+            "/v1/conversations", json={"flow_id": flow_id, "simulate_untrusted": False}
+        )
+        assert conversation.status_code == 201, conversation.text
+        conversation_id = conversation.json()["id"]
+
+        response = await api.post(
+            f"/v1/conversations/{conversation_id}/message", json={"content": "hello"}
+        )
+        assert response.status_code == 409, response.text
+        assert "no published version" in response.json()["error"]["message"]

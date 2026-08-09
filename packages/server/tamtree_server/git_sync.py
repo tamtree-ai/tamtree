@@ -195,6 +195,10 @@ def scan_snapshot_for_secrets(snapshot: WorkspaceSnapshot) -> None:
             raise TemplateError("sync_invalid", f"{path}: not valid UTF-8") from None
         result = scan_skill_markdown(content)
         for finding in result.findings:
+            # Secret material only (D-SK3) — the advisory tier is authoring
+            # feedback, not a reason to refuse a whole workspace archive.
+            if finding.severity != "block":
+                continue
             if finding.rule == "size" and not path.startswith(f"{_SKILLS_DIR}/"):
                 continue
             findings.append(f"{path}: {finding.rule} — {finding.detail}")

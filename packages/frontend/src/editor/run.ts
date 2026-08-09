@@ -329,6 +329,20 @@ function parseHumanContent(content: string): string {
   return content;
 }
 
+/** R2-F-003: both chat panels append an optimistic `optimistic-…` user item
+ *  the moment a message is sent, before the server has echoed it back over
+ *  SSE. Nothing reconciled the two, so every user turn printed twice. Replace
+ *  the trailing optimistic item when this `human_message` matches what it
+ *  held; otherwise (no optimistic item, or the content genuinely differs —
+ *  e.g. a decision posted with no local echo) append as before. */
+function reconcileHumanMessage(messages: ChatItem[], content: string): ChatItem[] {
+  const last = messages.at(-1);
+  if (last?.type === 'user' && last.id.startsWith('optimistic-') && last.content === content) {
+    return [...messages.slice(0, -1), { id: chatId('user'), type: 'user', content }];
+  }
+  return [...messages, { id: chatId('user'), type: 'user', content }];
+}
+
 /** Injectable clock, so the reducer stays deterministic under test. */
 let now = (): number => Date.now();
 
@@ -497,14 +511,7 @@ export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress
         ...progress,
         chatStatus: 'running',
         awaitingHuman: null,
-        messages: [
-          ...progress.messages,
-          {
-            id: chatId('user'),
-            type: 'user',
-            content: parseHumanContent(data.content),
-          },
-        ],
+        messages: reconcileHumanMessage(progress.messages, parseHumanContent(data.content)),
       };
     case 'guardrail': {
       // CW7: a `retract_and_regenerate` decision pulls the flagged answer off

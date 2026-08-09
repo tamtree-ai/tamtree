@@ -118,6 +118,58 @@ def test_the_reflection_test_is_actually_looking_at_something() -> None:
     assert any(fn.__name__ == "run_crew_segment" for fn in registered)
 
 
+def _defined() -> dict[str, str]:
+    """Every `@activity.defn` this package declares, by activity name → where.
+
+    Discovered by walking the modules rather than from a list, so a whole new
+    activity *class* is covered the moment it exists.
+    """
+    import importlib
+    import inspect
+    import pkgutil
+
+    import tamtree_engine.activities as activities_pkg
+    import tamtree_engine.temporal as temporal_mod
+    from temporalio import activity
+
+    modules = [temporal_mod] + [
+        importlib.import_module(f"{activities_pkg.__name__}.{found.name}")
+        for found in pkgutil.iter_modules(activities_pkg.__path__)
+    ]
+    defined: dict[str, str] = {}
+    for module in modules:
+        for _, cls in inspect.getmembers(module, inspect.isclass):
+            if cls.__module__ != module.__name__:  # re-exports, not declarations
+                continue
+            for name, fn in inspect.getmembers(cls, inspect.isfunction):
+                definition = activity._Definition.from_callable(fn)
+                # `name` is None only for a dynamic activity; this package has none.
+                if definition is not None and definition.name is not None:
+                    defined[definition.name] = f"{cls.__name__}.{name}"
+    return defined
+
+
+def test_every_defined_activity_is_registered() -> None:
+    """The mirror of the test above, and the second way this fails at 3am: an
+    activity that exists, is bounded, and is *never registered*. A workflow
+    calling it dies with "activity type not registered" — which no test sees
+    unless it drives that workflow through a worker, so the three system
+    Schedules (traces, partitions, drift) failed daily on a green suite.
+    """
+    from temporalio import activity
+
+    registered = {activity._Definition.must_from_callable(fn).name for fn in _registered()}
+    missing = {name: where for name, where in _defined().items() if name not in registered}
+    assert not missing, f"activities defined but not served by the worker: {missing}"
+
+
+def test_the_registration_test_is_actually_looking_at_something() -> None:
+    """Same guard as above: an empty `_defined()` would pass vacuously."""
+    defined = _defined()
+    assert len(defined) >= 50
+    assert defined["purge_expired_traces"] == "PipelineActivities.purge_expired_traces"
+
+
 def test_an_unwrapped_activity_would_be_caught() -> None:
     """The negative case the reflection test exists for."""
 

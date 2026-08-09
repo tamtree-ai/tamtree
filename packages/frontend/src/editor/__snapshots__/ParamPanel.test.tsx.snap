@@ -278,13 +278,17 @@ exports[`ParamPanel field rendering > renders the collection field 1`] = `
         >
           Items
         </label>
-        <textarea
-          class="w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand font-mono text-[12px] leading-relaxed"
-          rows="5"
-          spellcheck="false"
+        <div
+          class="flex flex-col gap-1"
         >
-          []
-        </textarea>
+          <textarea
+            class="w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand font-mono text-[12px] leading-relaxed"
+            rows="5"
+            spellcheck="false"
+          >
+            []
+          </textarea>
+        </div>
       </div>
     </div>
   </aside>
@@ -465,13 +469,17 @@ exports[`ParamPanel field rendering > renders the json field 1`] = `
         >
           Body
         </label>
-        <textarea
-          class="w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand font-mono text-[12px] leading-relaxed"
-          rows="4"
-          spellcheck="false"
+        <div
+          class="flex flex-col gap-1"
         >
-          {}
-        </textarea>
+          <textarea
+            class="w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand font-mono text-[12px] leading-relaxed"
+            rows="4"
+            spellcheck="false"
+          >
+            {}
+          </textarea>
+        </div>
       </div>
     </div>
   </aside>

@@ -5,7 +5,7 @@
 
 Every command and flag, generated from the `tamtree` argument parser. For the same surface arranged by the job you are doing — with the gotchas — read [CLI reference](../extend/cli.md) instead; this page is the exhaustive list.
 
-**24 top-level commands.**
+**25 top-level commands.**
 
 | Command | What it does |
 |---|---|
@@ -17,6 +17,7 @@ Every command and flag, generated from the `tamtree` argument parser. For the sa
 | [`db`](#db) | database operations |
 | [`dev`](#dev) | watch a workspace tree; validate + live-push drafts (DP-C/C2) |
 | [`diff`](#diff) | show what a push would change on the instance (P9.6) |
+| [`errors`](#errors) | operator lookup for captured run failures (D-E7, §6.14) |
 | [`eval`](#eval) | run WS4 eval suites headless (DP-C/C3) |
 | [`extension`](#extension) | declarative-extension tools (H7) |
 | [`keys`](#keys) | credential key rotation (SEC-B2) |
@@ -84,6 +85,24 @@ Every command and flag, generated from the `tamtree` argument parser. For the sa
 |---|---|---|---|
 | `--dir` | no | `tamtree-workspace` | source directory |
 | `--context` | no | — | CLI context to target (else current) |
+
+### `errors`
+
+#### `errors show`
+
+| Argument | Required | Default | Help |
+|---|---|---|---|
+| `ref` | yes | — | the ERR- reference off the run banner or support ticket |
+
+#### `errors list`
+
+| Argument | Required | Default | Help |
+|---|---|---|---|
+| `--workspace` | no | — | workspace id to scope to |
+| `--run` | no | — | run id — one run's whole retry history |
+| `--category` | no | — | taxonomy category (platform = ours to fix) |
+| `--since` | no | — | window (2h, 7d, 30 = days) or an ISO timestamp |
+| `--limit` | no | `20` | rows to print (default 20) |
 
 ### `eval`
 
@@ -216,6 +235,7 @@ Every command and flag, generated from the `tamtree` argument parser. For the sa
 | Argument | Required | Default | Help |
 |---|---|---|---|
 | `flow` | yes | — | path to a flow definition JSON file, or a flow id/name on the logged-in instance |
+| `--input` | no | — | trigger payload as a JSON object, or @file.json — the fields the flow's trigger node receives, e.g. '{"topic": "sea otters"}' |
 | `--timeout` | no | `600` | seconds to wait for a remote run (default 600) |
 | `--no-wait` | no | — | trigger and return without waiting |
 | `--watch` | no | — | stream the run's think/act/observe events with per-step token/cost (§17.4) |

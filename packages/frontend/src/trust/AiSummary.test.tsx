@@ -446,4 +446,41 @@ describe('AiSummary ask chips', () => {
 
     expect(openAsk).toHaveBeenCalledTimes(4);
   });
+
+  // R2-F-002: the chip used to be a hardcoded "Which 4 went out unchecked?"
+  // pasted from the mockup, which could disagree with the page's own live
+  // `detector_errors` figure. It's bound to that stat now.
+  it('tracks the live detector_errors count, not a hardcoded 4', async () => {
+    stubApi({ stats: { ...STATS, detector_errors: 47 } });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <AskDrawerContext.Provider value={vi.fn()}>
+            <AiSummary days={7} windowLabel="7 days" />
+          </AskDrawerContext.Provider>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByRole('button', { name: 'Which 47 went out unchecked?' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Which 4 went out unchecked?' })).not.toBeInTheDocument();
+  });
+
+  it('drops the chip entirely rather than claim a count of zero', async () => {
+    stubApi({ stats: { ...STATS, detector_errors: 0 } });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <AskDrawerContext.Provider value={vi.fn()}>
+            <AiSummary days={7} windowLabel="7 days" />
+          </AskDrawerContext.Provider>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+
+    await screen.findByRole('button', { name: 'Go through my policies' });
+    expect(screen.queryByText(/went out unchecked/)).not.toBeInTheDocument();
+  });
 });

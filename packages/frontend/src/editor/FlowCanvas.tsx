@@ -82,6 +82,7 @@ import {
   crewLeadAgentLint,
   crewReferenceLint,
   crewLint,
+  ifBranchLint,
   loopLint,
   memberCapabilityLint,
   pipelineLint,
@@ -269,6 +270,9 @@ export interface EditorSidePanelProps {
   selectedRunState?: NodeRunState;
   onDuplicateNode?: () => void;
   onDeleteNode?: () => void;
+  /** R2-F-004: the crew Test panel's badge reads this rather than hardcoding
+   *  "Draft" — 0 or undefined means never published. */
+  publishedVersion?: number;
 }
 
 /** The Build | Test strip's buttons — the `CodeRunSection` tab idiom. */
@@ -343,6 +347,7 @@ export function EditorSidePanel({
   selectedRunState,
   onDuplicateNode,
   onDeleteNode,
+  publishedVersion,
 }: EditorSidePanelProps) {
   const tabbed = showCrewChat && showComposer;
   const [panelTab, setPanelTab] = useState<'build' | 'test'>('build');
@@ -368,7 +373,9 @@ export function EditorSidePanel({
       onSelectNode={onComposerSelectNode}
     />
   );
-  const crewChat = showCrewChat && <CrewChatPanel flowId={flowId} focusSignal={chatFocusSignal} />;
+  const crewChat = showCrewChat && (
+    <CrewChatPanel flowId={flowId} focusSignal={chatFocusSignal} publishedVersion={publishedVersion} />
+  );
 
   // A selected member owns the panel cell: its inspector edits the lead's
   // `params.members`, pre-empting the node inspector. The chat panels stay
@@ -486,6 +493,9 @@ export interface FlowCanvasProps {
    *  the node its failure names, and the point of the link is landing on that
    *  node's params rather than on the graph in general. */
   focusNodeId?: string | null;
+  /** R2-F-004: the crew Test panel's badge reads this rather than hardcoding
+   *  "Draft" — 0 or undefined means never published. */
+  publishedVersion?: number;
 }
 
 function FlowCanvasInner({
@@ -501,6 +511,7 @@ function FlowCanvasInner({
   runPending,
   onTestRun,
   focusNodeId,
+  publishedVersion,
 }: FlowCanvasProps) {
   const initial = useMemo(() => flowToGraph(definition, manifests), [definition, manifests]);
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>(initial.nodes);
@@ -572,7 +583,17 @@ function FlowCanvasInner({
     if (!onDefinitionChange) return;
     let draft: FlowDefinition;
     try {
-      draft = graphToFlow(nodes, edges, definition, pinnedData);
+      draft = graphToFlow(nodes, edges, definition, pinnedData, (dropped) => {
+        // Belt-and-braces (R3-F-001): a connection referencing a node that
+        // isn't on the canvas would otherwise fail Save server-side with no
+        // way to recover short of reloading. Drop it here and say so, rather
+        // than losing it silently.
+        const count = dropped.length;
+        toast(
+          `Removed ${count} broken connection${count === 1 ? '' : 's'} that pointed at a step no longer on the canvas.`,
+          'error',
+        );
+      });
     } catch {
       /* Cycle in progress: this transient graph is never emitted. Abandon any
          pending commit rather than carrying the stale flag forward — the edit
@@ -587,7 +608,7 @@ function FlowCanvasInner({
       pendingCommit.current = false;
       dispatchHistory({ type: 'commit', definition: draft });
     }
-  }, [nodes, edges, definition, pinnedData, onDefinitionChange]);
+  }, [nodes, edges, definition, pinnedData, onDefinitionChange, toast]);
 
   /* Restore a snapshot onto the canvas. Runs through the same state as a live
      edit (which re-emits it via onDefinitionChange → the normal save path), and
@@ -960,6 +981,13 @@ function FlowCanvasInner({
      a caller quietly getting Tamtree's envelope instead of the flow's answer. */
   const respondIssues = useMemo(() => respondLint(lintNodes), [lintNodes]);
 
+  /* B4-3/R3-F-010: an If whose true or false branch has no outgoing edge —
+     including the state click-add's `appendAfter` deliberately leaves behind
+     (R3-F-002) when the anchor is an If, since it only ever wires main→main.
+     Warning: the engine drops items on an unwired branch rather than
+     refusing the run. */
+  const ifBranchIssues = useMemo(() => ifBranchLint(lintNodes, edges), [lintNodes, edges]);
+
   /* The lead's own dangling-agent rule, the counterpart to the member one
      below. Error, not warning: the harness resolves the lead's agent with the
      same call and the same raise as a member's, and a crew whose lead cannot
@@ -1014,6 +1042,7 @@ function FlowCanvasInner({
       ...variableIssues,
       ...loopIssues,
       ...respondIssues,
+      ...ifBranchIssues,
     ],
     [
       topologyIssues,
@@ -1025,6 +1054,7 @@ function FlowCanvasInner({
       variableIssues,
       loopIssues,
       respondIssues,
+      ifBranchIssues,
     ],
   );
 
@@ -1132,50 +1162,57 @@ function FlowCanvasInner({
      and guessing at an If's `true`/`false` or an error output would wire the
      flow wrongly while looking like it had helped. If either side has no main
      port, the step still lands — unconnected and lint-flagged, which is the
-     honest outcome and exactly what a drag-drop produces. */
+     honest outcome and exactly what a drag-drop produces.
+
+     The node id is minted here, before either updater runs — same shape as
+     `insertIntoEdge` below, for the same reason. Minting it *inside* the
+     `setNodes` updater (the previous shape) works fine standalone, but a
+     nested `setEdges` call inside that updater does not: under StrictMode's
+     double-invoked updaters, the second pass mints a fresh id off the same
+     `existingIds` while the first pass's edge — already queued — still points
+     at the id the first pass minted. Both `setEdges` calls are honoured, only
+     the second `setNodes` result is kept, so the edge is left pointing at a
+     node that no longer exists. One mint, two pure updaters, one commit. */
   const appendAfter = useCallback(
     (anchor: CanvasNode, manifest: NodeManifest) => {
       const position = { x: anchor.position.x + NODE_SLOT_W, y: anchor.position.y };
       const canChain =
         (anchor.data.manifest?.outputs ?? []).some((port) => port.name === 'main') &&
         manifest.inputs.some((port) => port.name === 'main');
-      setNodes((current) => {
-        const existing = new Set(current.map((node) => node.id));
-        const instance = newNodeInstance(manifest, position, existing);
-        if (canChain) {
-          const connection = {
-            from_node: anchor.id,
-            from_port: 'main',
-            to_node: instance.id,
-            to_port: 'main',
-          };
-          setEdges((edges) => [
-            ...edges,
-            {
-              id: edgeId(connection),
-              type: 'data' as const,
-              source: anchor.id,
-              sourceHandle: 'out-main',
-              target: instance.id,
-              targetHandle: 'in-main',
-            },
-          ]);
-        }
-        return [
-          ...current.map((node) => (node.selected ? { ...node, selected: false } : node)),
+      const instance = newNodeInstance(manifest, position, new Set(nodes.map((node) => node.id)));
+      setNodes((current) => [
+        ...current.map((node) => (node.selected ? { ...node, selected: false } : node)),
+        {
+          id: instance.id,
+          type: 'tamtree' as const,
+          position,
+          // The new step is what you want to configure next.
+          selected: true,
+          data: { instance, manifest, runStatus: 'idle' as const },
+        },
+      ]);
+      if (canChain) {
+        const connection = {
+          from_node: anchor.id,
+          from_port: 'main',
+          to_node: instance.id,
+          to_port: 'main',
+        };
+        setEdges((current) => [
+          ...current,
           {
-            id: instance.id,
-            type: 'tamtree' as const,
-            position,
-            // The new step is what you want to configure next.
-            selected: true,
-            data: { instance, manifest, runStatus: 'idle' as const },
+            id: edgeId(connection),
+            type: 'data' as const,
+            source: anchor.id,
+            sourceHandle: 'out-main',
+            target: instance.id,
+            targetHandle: 'in-main',
           },
-        ];
-      });
+        ]);
+      }
       pendingCommit.current = true;
     },
-    [setNodes, setEdges],
+    [nodes, setNodes, setEdges],
   );
 
   /* Splice a step into an existing connection, as **one** undo entry.
@@ -2265,6 +2302,7 @@ function FlowCanvasInner({
         selectedRunState={selectedId ? run?.nodes[selectedId] : undefined}
         onDuplicateNode={selectedId ? onDuplicateNode : undefined}
         onDeleteNode={selectedId ? onDeleteNode : undefined}
+        publishedVersion={publishedVersion}
       />
     </div>
   );

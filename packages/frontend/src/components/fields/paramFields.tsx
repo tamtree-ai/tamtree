@@ -17,7 +17,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
 import { CONTROL_CLASS, toText } from '../../editor/controls';
@@ -261,18 +261,59 @@ export function SelectControl({
   );
 }
 
-/** JSON / collection params: a mono textarea that parses on blur. */
+/** JSON / collection params: a mono textarea. Commits on every keystroke that
+ *  parses as valid JSON — a save path that doesn't blur the textarea first
+ *  (⌘S, a programmatic submit) must not drop the edit the way a blur-only
+ *  commit did. Blur remains the fallback commit for a string mid-edit (or a
+ *  deliberate `{{ }}` expression, which the engine resolves, not JSON). */
 export function JsonControl({ field, value, onChange }: ControlProps) {
   const [text, setText] = useState(() => toText(value));
+  const [focused, setFocused] = useState(false);
+
+  // Resync when the value changes underneath the panel — a Save round-trip,
+  // undo/redo, a Composer edit, a run that rewrites params — but never while
+  // the textarea is focused, or an in-progress edit would be clobbered.
+  useEffect(() => {
+    if (focused) return;
+    setText(toText(value));
+  }, [value, focused]);
+
+  const parsesAsJson = useMemo(() => {
+    try {
+      JSON.parse(text);
+      return true;
+    } catch {
+      return false;
+    }
+  }, [text]);
+
   return (
-    <textarea
-      rows={field.type === 'collection' ? 5 : 4}
-      className={cn(CONTROL_CLASS, 'font-mono text-[12px] leading-relaxed')}
-      value={text}
-      spellCheck={false}
-      onChange={(event) => setText(event.target.value)}
-      onBlur={() => onChange(parseJsonParam(text))}
-    />
+    <div className="flex flex-col gap-1">
+      <textarea
+        rows={field.type === 'collection' ? 5 : 4}
+        className={cn(CONTROL_CLASS, 'font-mono text-[12px] leading-relaxed')}
+        value={text}
+        spellCheck={false}
+        onFocus={() => setFocused(true)}
+        onChange={(event) => {
+          const next = event.target.value;
+          setText(next);
+          try {
+            onChange(JSON.parse(next));
+          } catch {
+            // Not valid JSON yet — keep it live in the textarea only; blur
+            // commits it as raw text so an in-progress edit is never lost.
+          }
+        }}
+        onBlur={() => {
+          setFocused(false);
+          onChange(parseJsonParam(text));
+        }}
+      />
+      {focused && !parsesAsJson && (
+        <p className="text-[11px] text-ink-3">Not valid JSON yet — saved as text until it is.</p>
+      )}
+    </div>
   );
 }
 

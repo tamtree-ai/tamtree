@@ -415,6 +415,22 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("POST", "/api/skills/import-source"): _EDITOR,
     ("DELETE", "/api/skills/{skill_id}"): _EDITOR,
     ("PATCH", "/api/skills/{skill_id}"): _EDITOR,
+    # Drafting with a model spends the workspace's model budget and produces
+    # content headed for the editor — an editor's job, even though neither route
+    # writes a row.
+    ("POST", "/api/skills/generate"): _EDITOR,
+    ("POST", "/api/skills/refine"): _EDITOR,
+    # History is read-only reference material — a viewer may see what a skill
+    # used to say; putting an old version back is an edit.
+    ("GET", "/api/skills/{skill_id}/versions"): _VIEWER,
+    ("GET", "/api/skills/{skill_id}/versions/{version}"): _VIEWER,
+    ("POST", "/api/skills/{skill_id}/versions/{version}/restore"): _EDITOR,
+    # Checking and previewing an upstream update read; importing one writes a
+    # new version. All three make a network call on the user's behalf, so none
+    # of them is open to a viewer's page load by accident.
+    ("POST", "/api/skills/{skill_id}/check-upstream"): _EDITOR,
+    ("POST", "/api/skills/{skill_id}/preview-update"): _EDITOR,
+    ("POST", "/api/skills/{skill_id}/import-update"): _EDITOR,
     # -- templates (P9.4) — import creates drafts, an editor concern ----------
     ("GET", "/api/templates/gallery"): _VIEWER,
     ("POST", "/api/templates/import"): _EDITOR,

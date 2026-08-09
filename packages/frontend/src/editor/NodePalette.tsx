@@ -11,6 +11,7 @@
 import { useMemo, useState, type DragEvent } from 'react';
 
 import { cn } from '../lib/utils';
+import { CREW_LEAD_TYPES } from './flow-lint';
 import {
   PALETTE_HEADER,
   paletteEntries,
@@ -52,6 +53,18 @@ export function NodePalette({
     [flowType, manifests, definition, query],
   );
   const isCrew = flowType === 'crew';
+  /* R2-F-013, and the surviving part of R2-F-001: this hint used to render
+     one sentence unconditionally, including once a lead existed and was
+     already bound to an agent — which is exactly the state run-02 was in
+     when it filed a false P0 ("can't bind an agent to the crew lead"). The
+     picker was reachable the whole time; the hint just never said so. */
+  const leadNode = definition.nodes.find((node) => CREW_LEAD_TYPES.has(node.type));
+  const leadBound = Boolean(leadNode && typeof leadNode.params.agent_id === 'string' && leadNode.params.agent_id);
+  const crewHint = !leadNode
+    ? 'Add the lead agent, then select it to choose which agent it is.'
+    : !leadBound
+      ? 'Select the lead to choose which agent it is.'
+      : 'Select the lead, then click a tile below the canvas to give it tools and skills.';
 
   function onDragStart(event: DragEvent, item: PaletteNodeItem) {
     if (item.disabled) {
@@ -152,9 +165,7 @@ export function NodePalette({
           </div>
         ))}
         <p className="mt-4 text-[12.5px] text-ink-3">
-          {isCrew
-            ? 'Add the lead agent, then click a tile below the canvas to give it tools and skills.'
-            : 'Drag a step onto the canvas, or click to add it.'}
+          {isCrew ? crewHint : 'Drag a step onto the canvas, or click to add it.'}
         </p>
       </div>
     </aside>

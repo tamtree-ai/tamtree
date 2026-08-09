@@ -4927,6 +4927,11 @@ export interface components {
             detail: string;
             /** Rule */
             rule: string;
+            /**
+             * Severity
+             * @default block
+             */
+            severity: string;
         };
         /** SearchChunkOut */
         SearchChunkOut: {
@@ -5023,6 +5028,27 @@ export interface components {
         SkillCreate: {
             /** Content Md */
             content_md: string;
+            /**
+             * Origin
+             * @default inline
+             */
+            origin: string;
+        };
+        /** SkillGenerateIn */
+        SkillGenerateIn: {
+            /** Model Profile */
+            model_profile?: string | null;
+            /** Prompt */
+            prompt: string;
+        };
+        /** SkillGenerateOut */
+        SkillGenerateOut: {
+            /** Model Used */
+            model_used: string;
+            /** Skill Markdown */
+            skill_markdown: string;
+            /** Source */
+            source: string;
         };
         /** SkillImportBody */
         SkillImportBody: {
@@ -5047,6 +5073,11 @@ export interface components {
         };
         /** SkillOut */
         SkillOut: {
+            /**
+             * Attached Agents
+             * @default 0
+             */
+            attached_agents: number;
             /** Content Md */
             content_md: string;
             /**
@@ -5066,6 +5097,7 @@ export interface components {
             scan_status: string;
             /** Skill Version Id */
             skill_version_id: string;
+            source?: components["schemas"]["SkillSourceOut"] | null;
             /**
              * Updated At
              * Format: date-time
@@ -5079,10 +5111,93 @@ export interface components {
             /** Items */
             items: components["schemas"]["SkillOut"][];
         };
+        /** SkillRefineIn */
+        SkillRefineIn: {
+            /** Current Markdown */
+            current_markdown: string;
+            /** Instruction */
+            instruction: string;
+            /** Transcript */
+            transcript?: components["schemas"]["TranscriptTurn"][];
+        };
+        /** SkillRefineOut */
+        SkillRefineOut: {
+            /** Reply */
+            reply: string;
+            /** Skill Markdown */
+            skill_markdown: string;
+        };
+        /**
+         * SkillSourceOut
+         * @description Where a skill came from (D-SK4). Absent on skills created before
+         *     `skill_source_refs` existed, which the client renders as inline.
+         */
+        SkillSourceOut: {
+            /** Kind */
+            kind: string;
+            /** Last Checked At */
+            last_checked_at?: string | null;
+            /** Repo Path */
+            repo_path?: string | null;
+            /** Repo Ref */
+            repo_ref?: string | null;
+            /** Repo Url */
+            repo_url?: string | null;
+            /**
+             * Upstream State
+             * @default unknown
+             */
+            upstream_state: string;
+        };
         /** SkillUpdate */
         SkillUpdate: {
             /** Content Md */
             content_md: string;
+        };
+        /** SkillVersionDetailOut */
+        SkillVersionDetailOut: {
+            /** Content Md */
+            content_md: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Description */
+            description: string;
+            /** Is Active */
+            is_active: boolean;
+            /** Scan Findings */
+            scan_findings: components["schemas"]["ScanFindingOut"][];
+            /** Scan Status */
+            scan_status: string;
+            /** Skill Version Id */
+            skill_version_id: string;
+            /** Version */
+            version: number;
+        };
+        /** SkillVersionOut */
+        SkillVersionOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Description */
+            description: string;
+            /** Is Active */
+            is_active: boolean;
+            /** Scan Status */
+            scan_status: string;
+            /** Skill Version Id */
+            skill_version_id: string;
+            /** Version */
+            version: number;
+        };
+        /** SkillVersionPage */
+        SkillVersionPage: {
+            /** Items */
+            items: components["schemas"]["SkillVersionOut"][];
         };
         /** StepOut */
         StepOut: {
@@ -5613,6 +5728,13 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** TranscriptTurn */
+        TranscriptTurn: {
+            /** Content */
+            content: string;
+            /** Role */
+            role: string;
+        };
         /**
          * TriggerAttentionOut
          * @description One enabled trigger currently in error, named by its flow — the payload
@@ -5693,6 +5815,47 @@ export interface components {
              * @default []
              */
             items: components["schemas"]["TriggerHealthOut"][];
+        };
+        /** UpdateImportOut */
+        UpdateImportOut: {
+            skill: components["schemas"]["SkillOut"];
+            /** Updated */
+            updated: boolean;
+        };
+        /** UpdatePreviewOut */
+        UpdatePreviewOut: {
+            /** Current Md */
+            current_md: string;
+            /** Unchanged */
+            unchanged: boolean;
+            /** Upstream Commit */
+            upstream_commit?: string | null;
+            /** Upstream Md */
+            upstream_md: string;
+        };
+        /** UpstreamCheckIn */
+        UpstreamCheckIn: {
+            /**
+             * Force
+             * @default false
+             */
+            force: boolean;
+        };
+        /** UpstreamCheckOut */
+        UpstreamCheckOut: {
+            /** Checked At */
+            checked_at?: string | null;
+            /** Imported Commit Sha */
+            imported_commit_sha?: string | null;
+            /** State */
+            state: string;
+            /**
+             * Throttled
+             * @default false
+             */
+            throttled: boolean;
+            /** Upstream Commit Sha */
+            upstream_commit_sha?: string | null;
         };
         /** UsageSummaryOut */
         UsageSummaryOut: {

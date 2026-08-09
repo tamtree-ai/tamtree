@@ -15,10 +15,20 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-__all__ = ["ParsedSkill", "SkillMarkdownError", "parse_skill_markdown", "skill_bodies"]
+__all__ = [
+    "NAME_MAX_LENGTH",
+    "ParsedSkill",
+    "SkillMarkdownError",
+    "parse_skill_markdown",
+    "skill_bodies",
+]
 
 _DELIMITER = "---"
 _KEY_VALUE = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*)\s*:\s*(.*)$")
+
+#: Mirrored by `NAME_MAX_LENGTH` in the frontend's `lib/skillmd.ts`, so a name
+#: the server will refuse is caught in the dialog rather than at the round trip.
+NAME_MAX_LENGTH = 200
 
 
 class SkillMarkdownError(ValueError):
@@ -26,7 +36,7 @@ class SkillMarkdownError(ValueError):
 
 
 class ParsedSkill(BaseModel):
-    name: str = Field(min_length=1, max_length=200)
+    name: str = Field(min_length=1, max_length=NAME_MAX_LENGTH)
     description: str = ""
     body: str = ""
 
@@ -40,7 +50,12 @@ def _unquote(value: str) -> str:
 
 def parse_skill_markdown(content_md: str) -> ParsedSkill:
     """Parse one SKILL.md document. Raises `SkillMarkdownError` when the
-    frontmatter block is missing/unterminated or `name` is absent."""
+    frontmatter block is missing/unterminated, or `name` is absent or too long.
+
+    Every bound `ParsedSkill` declares is checked here first, and the callers
+    rely on that: they catch `SkillMarkdownError` alone, and a bare pydantic
+    `ValidationError` escaping this function is a 500 on the API and an aborted
+    walk in the upstream refetch."""
     lines = content_md.splitlines()
     if not lines or lines[0].strip() != _DELIMITER:
         raise SkillMarkdownError(
@@ -63,6 +78,10 @@ def parse_skill_markdown(content_md: str) -> ParsedSkill:
     name = fields.get("name", "").strip()
     if not name:
         raise SkillMarkdownError("frontmatter must declare a non-empty 'name'")
+    if len(name) > NAME_MAX_LENGTH:
+        raise SkillMarkdownError(
+            f"'name' is {len(name)} characters; the limit is {NAME_MAX_LENGTH}"
+        )
     return ParsedSkill(
         name=name,
         description=fields.get("description", "").strip(),

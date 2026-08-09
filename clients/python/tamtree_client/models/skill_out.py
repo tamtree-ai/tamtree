@@ -1,13 +1,16 @@
 import datetime
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.scan_finding_out import ScanFindingOut
+    from ..models.skill_source_out import SkillSourceOut
 
 
 T = TypeVar("T", bound="SkillOut")
@@ -27,6 +30,8 @@ class SkillOut:
         skill_version_id (str):
         updated_at (datetime.datetime):
         version (int):
+        attached_agents (Union[Unset, int]):  Default: 0.
+        source (Union['SkillSourceOut', None, Unset]):
     """
 
     content_md: str
@@ -39,9 +44,13 @@ class SkillOut:
     skill_version_id: str
     updated_at: datetime.datetime
     version: int
+    attached_agents: Union[Unset, int] = 0
+    source: Union["SkillSourceOut", None, Unset] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.skill_source_out import SkillSourceOut
+
         content_md = self.content_md
 
         created_at = self.created_at.isoformat()
@@ -65,6 +74,16 @@ class SkillOut:
 
         version = self.version
 
+        attached_agents = self.attached_agents
+
+        source: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.source, Unset):
+            source = UNSET
+        elif isinstance(self.source, SkillSourceOut):
+            source = self.source.to_dict()
+        else:
+            source = self.source
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -81,12 +100,17 @@ class SkillOut:
                 "version": version,
             }
         )
+        if attached_agents is not UNSET:
+            field_dict["attached_agents"] = attached_agents
+        if source is not UNSET:
+            field_dict["source"] = source
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.scan_finding_out import ScanFindingOut
+        from ..models.skill_source_out import SkillSourceOut
 
         d = dict(src_dict)
         content_md = d.pop("content_md")
@@ -114,6 +138,25 @@ class SkillOut:
 
         version = d.pop("version")
 
+        attached_agents = d.pop("attached_agents", UNSET)
+
+        def _parse_source(data: object) -> Union["SkillSourceOut", None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                source_type_0 = SkillSourceOut.from_dict(data)
+
+                return source_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["SkillSourceOut", None, Unset], data)
+
+        source = _parse_source(d.pop("source", UNSET))
+
         skill_out = cls(
             content_md=content_md,
             created_at=created_at,
@@ -125,6 +168,8 @@ class SkillOut:
             skill_version_id=skill_version_id,
             updated_at=updated_at,
             version=version,
+            attached_agents=attached_agents,
+            source=source,
         )
 
         skill_out.additional_properties = d

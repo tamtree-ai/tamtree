@@ -20,7 +20,7 @@ The SSE contract for a live run, generated from the `RunEvent` discriminated uni
 | `guardrail` | `GuardrailEvent` | `rule`, `action`, `detail`, `retracted_step_id` |
 | `usage` | `UsageEvent` | `tokens_in`, `tokens_out`, `cost_usd` |
 | `run_complete` | `RunCompleteEvent` | `status`, `output_ref`, `duration_ms`, `total_cost_usd` |
-| `run_failed` | `RunFailedEvent` | `error_code`, `message` |
+| `run_failed` | `RunFailedEvent` | `error_code`, `message`, `category`, `ref`, `node_id`, `attempt` |
 | `llm_call` | `LlmCallEvent` | `step_id`, `iteration`, `member`, `model`, `provider`, `tokens_in`, `tokens_out`, `cost_usd`, `duration_ms`, `payload_ref` |
 | `flow_edit` | `FlowEditEvent` | `op`, `node_id`, `summary`, `detail`, `revision` |
 | `composer_done` | `ComposerDoneEvent` | `status`, `definition`, `open_items`, `revision` |
@@ -128,10 +128,16 @@ The SSE contract for a live run, generated from the `RunEvent` discriminated uni
 
 ### `run_failed`
 
+The terminal failure event (§17.4).      T3.1: `error_code` is a taxonomy code (`tamtree_sdk.errors.CODE_CATEGORIES`)     and `message` is the audience-appropriate sentence — sanitized already for     `platform`/`transient`, so this payload is tenant-safe by construction.     `category` is *derived* from the code rather than passed in: a consumer     switching on blame can never be told something the code contradicts, and an     emitter that predates the taxonomy (`composer_failed`) still classifies.
+
 | Field | Type | Required |
 |---|---|---|
 | `error_code` | `str` | yes |
 | `message` | `str` | yes |
+| `category` | `tamtree_sdk.errors.ErrorCategory \| None` | no |
+| `ref` | `str \| None` | no |
+| `node_id` | `str \| None` | no |
+| `attempt` | `int` | no |
 
 ### `llm_call`
 

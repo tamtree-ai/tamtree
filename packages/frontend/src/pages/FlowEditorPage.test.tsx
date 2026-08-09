@@ -104,6 +104,10 @@ function stubApi(
   current: StudioFlow,
   /** T4.3: refuse the draft PUT with a real §11.1 error body. */
   refusal?: { status: number; body: unknown },
+  /** B4-1: the workspace-level judge/models/policies state the Publish
+   *  confirm gate reads. Defaults leave `mandatoryDependsOnUnusableJudge`
+   *  false (no mandatory policy), so existing tests are unaffected. */
+  guardrails?: { judgeProfile?: string | null; models?: unknown[]; policies?: unknown[] },
 ) {
   vi.stubGlobal(
     'fetch',
@@ -120,8 +124,14 @@ function stubApi(
       if (refusal && url.endsWith('/api/flows/flow-1') && init?.method === 'PUT')
         return json(refusal.body, refusal.status);
       if (url.endsWith('/api/flows/flow-1')) return json(current);
+      if (url.endsWith('/api/flows/flow-1/publish') && init?.method === 'POST')
+        return json({ ...current, published_version: current.published_version + 1 });
       if (url.endsWith('/api/conversations') && init?.method === 'POST')
         return json({ id: 'conv-1', flow_id: 'flow-1' }, 201);
+      if (url.startsWith('/api/guardrails/judge-profile'))
+        return json({ profile_name: guardrails?.judgeProfile ?? null });
+      if (url.startsWith('/api/models')) return json({ items: guardrails?.models ?? [] });
+      if (url.startsWith('/api/policies')) return json({ items: guardrails?.policies ?? [] });
       return json({ items: [] });
     }),
   );
@@ -187,6 +197,114 @@ describe('FlowEditorPage run affordance (Task 1.1, DoD-2)', () => {
     renderEditor();
     expect(await screen.findByText(/add an Agent to this crew/)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled());
+  });
+});
+
+describe('FlowEditorPage publish confirm gate (B4-1, R2-F-002/R3-F-005)', () => {
+  const MANDATORY_POLICY = [{ id: 'p1', enforcement: 'mandatory', enabled: true }];
+  const FAKE_MODEL = [{ id: 'm1', name: 'FakeModel (dev)', provider: 'fake' }];
+
+  it('publishes immediately when there is no mandatory policy at risk', async () => {
+    stubApi(flow('pipeline'), undefined, {
+      judgeProfile: 'FakeModel (dev)',
+      models: FAKE_MODEL,
+      policies: [],
+    });
+    renderEditor();
+    fireEvent.click(await screen.findByRole('button', { name: 'Publish' }));
+    expect(screen.queryByText(/Publish without a working AI reviewer/)).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('v1')).toBeInTheDocument());
+  });
+
+  it('publishes immediately when the judge model is real', async () => {
+    stubApi(flow('pipeline'), undefined, {
+      judgeProfile: 'gpt-4o',
+      models: [{ id: 'm1', name: 'gpt-4o', provider: 'openai' }],
+      policies: MANDATORY_POLICY,
+    });
+    renderEditor();
+    fireEvent.click(await screen.findByRole('button', { name: 'Publish' }));
+    expect(screen.queryByText(/Publish without a working AI reviewer/)).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('v1')).toBeInTheDocument());
+  });
+
+  it('confirms before publishing when a mandatory policy depends on an unusable judge', async () => {
+    stubApi(flow('pipeline'), undefined, {
+      judgeProfile: 'FakeModel (dev)',
+      models: FAKE_MODEL,
+      policies: MANDATORY_POLICY,
+    });
+    renderEditor();
+    fireEvent.click(await screen.findByRole('button', { name: 'Publish' }));
+
+    expect(await screen.findByText(/Publish without a working AI reviewer/)).toBeInTheDocument();
+    expect(screen.queryByText('v1')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Publish anyway' }));
+    await waitFor(() => expect(screen.getByText('v1')).toBeInTheDocument());
+  });
+
+  it('canceling the confirm dialog publishes nothing', async () => {
+    stubApi(flow('pipeline'), undefined, {
+      judgeProfile: null,
+      models: [],
+      policies: MANDATORY_POLICY,
+    });
+    renderEditor();
+    fireEvent.click(await screen.findByRole('button', { name: 'Publish' }));
+    expect(await screen.findByText(/Publish without a working AI reviewer/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() =>
+      expect(screen.queryByText(/Publish without a working AI reviewer/)).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText('Draft')).toBeInTheDocument();
+  });
+});
+
+describe('FlowEditorPage title rename (R2-F-007/R3-F-004)', () => {
+  const putCalls = () =>
+    (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.filter(
+      ([input, init]) =>
+        String(input).endsWith('/api/flows/flow-1') && (init as RequestInit | undefined)?.method === 'PUT',
+    );
+
+  it('click to edit, Enter commits a real change to the server', async () => {
+    stubApi(flow('pipeline'));
+    renderEditor();
+    fireEvent.click(await screen.findByRole('button', { name: 'Rename workflow' }));
+    const input = screen.getByRole('textbox', { name: 'Workflow name' });
+    fireEvent.change(input, { target: { value: 'Nightly sync v2' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await waitFor(() => {
+      const [, init] = putCalls().at(-1)!;
+      expect(JSON.parse(String((init as RequestInit).body))).toEqual({
+        name: 'Nightly sync v2',
+      });
+    });
+  });
+
+  it('Escape reverts without calling the server', async () => {
+    stubApi(flow('pipeline'));
+    renderEditor();
+    fireEvent.click(await screen.findByRole('button', { name: 'Rename workflow' }));
+    const input = screen.getByRole('textbox', { name: 'Workflow name' });
+    fireEvent.change(input, { target: { value: 'Something else' } });
+    fireEvent.keyDown(input, { key: 'Escape' });
+
+    expect(await screen.findByRole('button', { name: 'Rename workflow' })).toHaveTextContent(
+      'Nightly sync',
+    );
+    expect(putCalls()).toHaveLength(0);
+  });
+
+  it('blurring to the unchanged name does not call the server', async () => {
+    stubApi(flow('pipeline'));
+    renderEditor();
+    fireEvent.click(await screen.findByRole('button', { name: 'Rename workflow' }));
+    fireEvent.blur(screen.getByRole('textbox', { name: 'Workflow name' }));
+    expect(putCalls()).toHaveLength(0);
   });
 });
 

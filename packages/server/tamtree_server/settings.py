@@ -183,6 +183,13 @@ class Settings(BaseSettings):
     # role has SELECT on it), so the absence of the traceback is structural
     # rather than a formatting decision.
     show_error_details: bool = Field(default=False, validation_alias="TAMTREE_SHOW_ERROR_DETAILS")
+    # D-E7 (migration 0083): how long an `error_reports` capture survives the
+    # §10.4 daily sweep. Tracebacks carry tenant data, so they expire rather
+    # than accumulate; handed to the worker's `EngineSettings` at boot, since
+    # the engine never reads the environment itself.
+    error_report_retention_days: int = Field(
+        default=90, validation_alias="TAMTREE_ERROR_REPORT_RETENTION_DAYS"
+    )
     # P9.8 plugin author kit (WS8). Directory of plugin checkouts editable-
     # installed at boot — dev-only; a prod boot with this set refuses to start
     # (SEC-A3/SEC-G1: the allowlist must not be bypassable).
@@ -285,6 +292,13 @@ class Settings(BaseSettings):
     # Per-workspace AI codegen cap (CN7 / TI-6). Lower than Run Code's, because
     # each call spends provider money rather than local CPU.
     code_gen_rate_per_min: int = Field(default=10, validation_alias="TAMTREE_CODE_GEN_RATE_PER_MIN")
+
+    # Per-workspace cap on skill drafting (`/api/skills/generate` + `/refine`).
+    # Same reasoning and same default as the codegen cap: each call buys
+    # provider tokens, so the ceiling is lower than a local-CPU one.
+    skill_gen_rate_per_min: int = Field(
+        default=10, validation_alias="TAMTREE_SKILL_GEN_RATE_PER_MIN"
+    )
 
     # P7.1 (D-K8): which folders on this server a knowledge base may index —
     # colon-separated absolute paths, the shape `PATH` already taught everyone.

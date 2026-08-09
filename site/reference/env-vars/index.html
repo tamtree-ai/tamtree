@@ -481,6 +481,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Skills
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../composition/" class="md-nav__link">
         
   
@@ -2751,6 +2779,12 @@
 <td></td>
 </tr>
 <tr>
+<td><code>TAMTREE_ERROR_REPORT_RETENTION_DAYS</code></td>
+<td><code>int</code></td>
+<td><code>90</code></td>
+<td>D-E7 (migration 0083): how long an <code>error_reports</code> capture survives the §10.4 daily sweep. Tracebacks carry tenant data, so they expire rather than accumulate; handed to the worker's <code>EngineSettings</code> at boot, since the engine never reads the environment itself.</td>
+</tr>
+<tr>
 <td><code>TAMTREE_EXAMPLES_DIR</code></td>
 <td><code>str</code></td>
 <td>—</td>
@@ -2761,6 +2795,12 @@
 <td><code>str</code></td>
 <td>—</td>
 <td></td>
+</tr>
+<tr>
+<td><code>TAMTREE_KB_VOLUME_ROOTS</code></td>
+<td><code>str</code></td>
+<td>—</td>
+<td>P7.1 (D-K8): which folders on this server a knowledge base may index — colon-separated absolute paths, the shape <code>PATH</code> already taught everyone. <strong>Empty is the default, and means the <code>local_volume</code> source does not register at all</strong>, so an operator who never sets this has no filesystem source to reason about rather than one that exists and refuses everything.  A real <code>Settings</code> field read by core, deliberately: <code>local_volume</code> is core (D-K8), so it never goes through <code>registry.host.setting()</code> and is not a declared plugin setting. Contrast P11.3's fastembed cache directory, which <em>is</em> one — a plugin cannot read this file, and that is the distinction. Parsed and resolved by <code>tamtree_nodes.local_volume.parse_volume_roots</code>.</td>
 </tr>
 <tr>
 <td><code>TAMTREE_LOG_LEVEL</code></td>
@@ -2877,6 +2917,18 @@
 <td></td>
 </tr>
 <tr>
+<td><code>TAMTREE_SHOW_ERROR_DETAILS</code></td>
+<td><code>bool</code></td>
+<td><code>False</code></td>
+<td>D-E8 (T3.2b): show the operator's <code>error_reports</code> capture — traceback and all — under a failed run's banner. <strong>A deployment-level statement about the audience, never a workspace setting</strong>: its meaning is "everyone who can open this UI is an operator", which is true of a dev box and of a single-tenant install, and false of anything multi-tenant. Off, the API holds no connection that can read the table at all (§10.1: no runtime role has SELECT on it), so the absence of the traceback is structural rather than a formatting decision.</td>
+</tr>
+<tr>
+<td><code>TAMTREE_SKILL_GEN_RATE_PER_MIN</code></td>
+<td><code>int</code></td>
+<td><code>10</code></td>
+<td>Per-workspace cap on skill drafting (<code>/api/skills/generate</code> + <code>/refine</code>). Same reasoning and same default as the codegen cap: each call buys provider tokens, so the ceiling is lower than a local-CPU one.</td>
+</tr>
+<tr>
 <td><code>TAMTREE_STATIC_DIR</code></td>
 <td><code>str \| None</code></td>
 <td>—</td>
@@ -2975,6 +3027,14 @@
 <td><code>nodes/tamtree_nodes/runtime_base.py</code></td>
 </tr>
 <tr>
+<td><code>TAMTREE_DEV_SKILL_SOURCE_ALLOW_LOCAL_URLS</code></td>
+<td><code>nodes/tamtree_nodes/skills.py</code></td>
+</tr>
+<tr>
+<td><code>TAMTREE_ENV</code></td>
+<td><code>nodes/tamtree_nodes/skills.py</code></td>
+</tr>
+<tr>
 <td><code>TAMTREE_FFMPEG_BIN</code></td>
 <td><code>nodes/tamtree_nodes/ffmpeg.py</code></td>
 </tr>
@@ -3021,6 +3081,14 @@
 <tr>
 <td><code>TAMTREE_SANDBOX_UID</code></td>
 <td><code>nodes/tamtree_nodes/sandbox.py</code></td>
+</tr>
+<tr>
+<td><code>TAMTREE_SKILL_GENERATOR_FLOW_ID</code></td>
+<td><code>server/tamtree_server/skillgen_gateway.py</code></td>
+</tr>
+<tr>
+<td><code>TAMTREE_SKIP_SCHEMA_CHECK</code></td>
+<td><code>server/tamtree_server/db/preflight.py</code></td>
 </tr>
 </tbody>
 </table>

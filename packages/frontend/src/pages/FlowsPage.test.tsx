@@ -331,6 +331,123 @@ describe('FlowsPage create dialog', () => {
     expect(body.definition.flow_type).toBe('crew');
     expect(body.definition.nodes[0]?.type).toBe('tamtree.agent');
   });
+
+  // R2-F-006/R3-F-003: creation used to hardcode "Untitled workflow" — the
+  // dialog now posts a type-based default, or whatever the author typed.
+  it('posts the type-based default name when the author leaves it alone', async () => {
+    const fetchMock = stubFlowsApi();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { FlowsPage } = await import('./FlowsPage');
+
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/flows']}>
+          <HeaderHarness>
+            <FlowsPage />
+          </HeaderHarness>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'New workflow' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'New workflow' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create & open canvas' }));
+
+    await vi.waitFor(() => {
+      const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST');
+      expect(post).toBeTruthy();
+      const body = JSON.parse(String(post![1]?.body)) as { name: string };
+      expect(body.name).toBe('New pipeline');
+    });
+  });
+
+  it('posts a hand-typed name instead of the default', async () => {
+    const fetchMock = stubFlowsApi();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { FlowsPage } = await import('./FlowsPage');
+
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/flows']}>
+          <HeaderHarness>
+            <FlowsPage />
+          </HeaderHarness>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'New workflow' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'New workflow' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Support triage' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create & open canvas' }));
+
+    await vi.waitFor(() => {
+      const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST');
+      expect(post).toBeTruthy();
+      const body = JSON.parse(String(post![1]?.body)) as { name: string };
+      expect(body.name).toBe('Support triage');
+    });
+  });
+});
+
+describe('FlowsPage rename', () => {
+  it('renames a flow from the listing row actions', async () => {
+    const flowRow = {
+      id: 'flow-1',
+      name: 'Support triage',
+      flow_type: 'pipeline',
+      definition: { flow_type: 'pipeline', nodes: [], connections: [] },
+      published_version: 1,
+      is_active: true,
+      publish_status: 'idle',
+      folder_id: null,
+      description: null,
+      tags: [],
+      created_at: '2026-07-01T10:00:00',
+      updated_at: '2026-07-01T10:00:00',
+    };
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).split('?')[0];
+      if (path.endsWith('/api/flows/flow-1') && init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body)) as { name: string };
+        return Promise.resolve(json({ ...flowRow, name: body.name }));
+      }
+      if (path.endsWith('/api/flows')) return Promise.resolve(json({ items: [flowRow] }));
+      return Promise.resolve(json({ items: [] }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { FlowsPage } = await import('./FlowsPage');
+
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/flows']}>
+          <HeaderHarness>
+            <FlowsPage />
+          </HeaderHarness>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    openMenu(await screen.findByRole('button', { name: 'Actions for Support triage' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+    const nameField = await screen.findByLabelText('Name');
+    fireEvent.change(nameField, { target: { value: 'Shipping desk' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      const put = fetchMock.mock.calls.find(
+        ([url, init]) =>
+          String(url).endsWith('/api/flows/flow-1') &&
+          (init as RequestInit | undefined)?.method === 'PUT',
+      );
+      expect(put).toBeTruthy();
+      expect(JSON.parse(String((put![1] as RequestInit).body))).toEqual({ name: 'Shipping desk' });
+    });
+    await waitFor(() => expect(screen.queryByText('Rename workflow')).toBeNull());
+  });
 });
 
 describe('FlowsPage duplicate', () => {
@@ -818,12 +935,14 @@ describe('FlowsPage page frame', () => {
 });
 
 describe('FlowsPage results', () => {
-  it('shows "No description yet" for a flow with no description, and omits the sparkline with no runs', async () => {
+  // R2-F-012/R3-F-008: the description slot is omitted entirely for a flow
+  // with none, rather than filled with "No description yet" filler.
+  it('omits the description slot for a flow with none, and omits the sparkline with no runs', async () => {
     stubListingApi({ flows: [flow({ id: 'f1', name: 'Support triage', description: null })] });
     await mountFlowsPage();
 
     await screen.findByText('Support triage');
-    expect(screen.getByText('No description yet')).toBeTruthy();
+    expect(screen.queryByText('No description yet')).toBeNull();
     expect(screen.queryByRole('img', { name: /run.*over the last 7 days/ })).toBeNull();
   });
 

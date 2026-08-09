@@ -59,16 +59,26 @@ export interface AiSummaryProps {
   windowLabel: string;
 }
 
-// E1 — the three seeded questions, ported verbatim from the mockup's
-// `.ask-row` (§8: "exactly as the mockup renders them"). They don't send
-// anything yet — every chip just opens the empty drawer — so keeping them
-// static here is fine; real suggested-question generation is S1-S5 in the
-// ask-sidebar subproject.
-const ASK_CHIPS = [
-  'Go through my policies',
-  'Which 4 went out unchecked?',
-  'Why was personal data hiding switched off?',
-];
+// E1 — the two seeded questions with no number in them, ported verbatim from
+// the mockup's `.ask-row` (§8: "exactly as the mockup renders them"). They
+// don't send anything yet — every chip just opens the empty drawer — so
+// keeping them static here is fine; real suggested-question generation is
+// S1-S5 in the ask-sidebar subproject.
+//
+// R2-F-002: the mockup's third chip ("Which 4 went out unchecked?") was a
+// pasted-verbatim count that could disagree with the page's own live number —
+// see `askChipsFor` below, which binds it to `stats.detector_errors` instead
+// (or drops the chip rather than ship a hardcoded count next to a live one).
+const ASK_CHIP_BEFORE = 'Go through my policies';
+const ASK_CHIP_AFTER = 'Why was personal data hiding switched off?';
+
+function askChipsFor(detectorErrors: number): string[] {
+  return [
+    ASK_CHIP_BEFORE,
+    ...(detectorErrors > 0 ? [`Which ${detectorErrors} went out unchecked?`] : []),
+    ASK_CHIP_AFTER,
+  ];
+}
 
 const FRESHNESS_DOT: Record<SummaryFreshness, string> = {
   match: 'bg-good',
@@ -223,7 +233,7 @@ export function AiSummary({ days, windowLabel }: AiSummaryProps) {
             <Sparkles className="h-3 w-3" aria-hidden />
             Ask about this
           </button>
-          {ASK_CHIPS.map((label) => (
+          {askChipsFor(stats.data.detector_errors).map((label) => (
             <button
               key={label}
               type="button"

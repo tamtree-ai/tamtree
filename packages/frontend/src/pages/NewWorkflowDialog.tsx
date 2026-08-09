@@ -7,6 +7,8 @@
  * ("New workflow" / "Create & open canvas") are load-bearing for journey.spec.
  */
 
+import { useEffect, useRef, useState } from 'react';
+
 import { Button } from '../components/ui/button';
 import { WorkflowKindThumbnail } from '../editor/WorkflowKindThumbnail';
 import type { WorkflowKind } from './FlowsPage';
@@ -25,6 +27,14 @@ const CARDS: { kind: WorkflowKind; title: string; blurb: string }[] = [
   },
 ];
 
+/** R2-F-006/R3-F-003: every workflow used to start life as a hardcoded
+ *  "Untitled workflow", which is what filled the listing with indistinguishable
+ *  rows. A type-based default at least says what it is until the author
+ *  renames it — and renaming is now possible (R2-F-007/R3-F-004). */
+function defaultNameFor(kind: WorkflowKind): string {
+  return kind === 'crew' ? 'New crew' : 'New pipeline';
+}
+
 export function NewWorkflowDialog({
   kind,
   onKindChange,
@@ -34,21 +44,34 @@ export function NewWorkflowDialog({
 }: {
   kind: WorkflowKind;
   onKindChange: (kind: WorkflowKind) => void;
-  onCreate: () => void;
+  onCreate: (name: string) => void;
   onClose: () => void;
   creating: boolean;
 }) {
+  const [name, setName] = useState(() => defaultNameFor(kind));
+  // Tracks whether the author has typed a name of their own — once they have,
+  // switching cards must not clobber it with the other kind's default.
+  const nameTouched = useRef(false);
+  useEffect(() => {
+    if (!nameTouched.current) setName(defaultNameFor(kind));
+  }, [kind]);
+  const trimmedName = name.trim();
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4"
       role="presentation"
       onClick={onClose}
     >
-      <div
+      <form
         role="dialog"
         aria-labelledby="new-workflow-title"
         className="w-full max-w-lg rounded border border-hairline bg-surface shadow-card"
         onClick={(event) => event.stopPropagation()}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!trimmedName || creating) return;
+          onCreate(trimmedName);
+        }}
       >
         <div className="flex items-start justify-between border-b border-hairline px-5 py-4">
           <div>
@@ -67,6 +90,23 @@ export function NewWorkflowDialog({
           </button>
         </div>
         <div className="space-y-4 px-5 py-4">
+          <div>
+            <label htmlFor="new-workflow-name" className="mb-1.5 block text-[12.5px] font-semibold text-ink-2">
+              Name
+            </label>
+            <input
+              id="new-workflow-name"
+              type="text"
+              autoFocus
+              value={name}
+              onFocus={(event) => event.target.select()}
+              onChange={(event) => {
+                nameTouched.current = true;
+                setName(event.target.value);
+              }}
+              className="w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13.5px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+            />
+          </div>
           <div>
             <p className="mb-2 text-[12.5px] font-semibold text-ink-2">How should it work?</p>
             <div className="grid gap-2">
@@ -101,18 +141,22 @@ export function NewWorkflowDialog({
           </div>
         </div>
         <div className="flex items-center gap-2 border-t border-hairline px-5 py-3.5">
+          {/* R2-F-011/R3-F-007: false for a pipeline, which test-runs as a
+              draft — publish gates triggers and production chat, not test
+              runs. Reworded to say what it actually gates. */}
           <p className="text-[12px] text-ink-3">
-            Starts as a draft — nothing runs until you publish.
+            Starts as a draft — you can test it right away. Publish to turn on triggers and
+            production chat.
           </p>
           <span className="ml-auto" />
-          <Button variant="ghost" size="sm" onClick={onClose}>
+          <Button variant="ghost" size="sm" type="button" onClick={onClose}>
             Cancel
           </Button>
-          <Button size="sm" disabled={creating} onClick={onCreate}>
+          <Button size="sm" type="submit" disabled={creating || !trimmedName}>
             {creating ? 'Creating…' : 'Create & open canvas'}
           </Button>
         </div>
-      </div>
+      </form>
     </div>
   );
 }

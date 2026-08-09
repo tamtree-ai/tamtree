@@ -376,9 +376,10 @@ function ServerCard({
       leading={<IdentityTile id={server.id} label={server.name} tone={tone === 'warning' ? 'warning' : undefined} />}
       title={server.name}
       badge={<Identifier>{authTypeLabel(server.auth_type)}</Identifier>}
-      description={
-        server.description ? server.description : <span className="italic">No description yet</span>
-      }
+      // R2-F-012/R3-F-008: omit the slot rather than fill it with "No
+      // description yet" — `EntityCard` already renders nothing when
+      // `description` is falsy.
+      description={server.description}
       chips={
         <>
           {serverCountChips(server, item).map((chip) => (
@@ -479,9 +480,7 @@ function ServersTable({
                     )}
                   </div>
                 </td>
-                <td className="max-w-xs truncate px-4.5 py-3 text-ink-3">
-                  {server.description || <span className="italic">No description yet</span>}
-                </td>
+                <td className="max-w-xs truncate px-4.5 py-3 text-ink-3">{server.description}</td>
                 <td className="px-4.5 py-3 text-ink-2 tabular-nums">{server.tool_count}</td>
                 <td className="px-4.5 py-3 text-ink-2">{serverStatusLabel(server.status)}</td>
                 <td className="px-4.5 py-3 text-ink-2">

@@ -96,7 +96,7 @@ from, and the skill page records which route each skill took.
 | --- | --- |
 | **Write it here** | Start from a blank page: a name, a description, and the instructions in the editor. |
 | **✨ Describe it** | Say what the skill should teach in a line or two and a model writes the first draft. Nothing is stored until you press **Save & re-check** — the draft is text in your browser, not a skill. |
-| **From Git** | Import every `SKILL.md` in a repository (or every flat `.md`, for a `tamtree pull` export tree). `https://` URLs only. |
+| **From Git** | Import every `SKILL.md` in a repository (or every flat `.md`, for a `tamtree pull` export tree). `https://` URLs only; private repositories authenticate with a [stored credential](#importing-from-a-private-repository). |
 | **Upload or paste** | A `.md` file off your disk, or text pasted from wherever you found it. Files import one at a time, so one bad file doesn't stop the rest. |
 | **A template package** | Skills that ship inside an installed template. |
 
@@ -112,6 +112,53 @@ Two rules hold across all of them:
 - **Tamtree never fetches remote content while a skill runs.** A skill is text
   that was scanned at import time. If it names a URL, the agent reads the URL
   as words — nothing goes and gets it.
+
+## Importing from a private repository
+
+Pick a **credential** on the Git tab and the import authenticates with it. The
+credential is an ordinary Basic auth credential from the credential store — git
+over `https://` *is* HTTP basic auth, so a GitHub or GitLab personal access
+token goes in the **password** field and the username is whatever the host
+ignores. Only Basic auth credentials are offered; an OAuth one would hand you a
+401 from the remote as its explanation.
+
+**Do not put the token in the URL.** `https://ghp_xxx@github.com/acme/private.git`
+is refused, with a pointer to the picker directly below it. That URL form fails
+three ways at once: the token lands in git's command line, where `ps` is
+readable by every other process on the machine; the URL is stored redacted, so
+every later check runs anonymously; and nothing tells you either happened. The
+credential travels to git through the environment instead, and appears in no
+command line and no log.
+
+A few consequences worth knowing before you rely on it:
+
+- **The binding outlives the import.** Update checks and update fetches
+  re-resolve the same credential, so a private repository keeps working rather
+  than importing once and failing forever.
+- **Rotating the credential is enough.** Update the secret in the credential
+  store and the next check uses it — nothing to re-import.
+- **Deleting it is refused while skills use it.** The error names them (and the
+  MCP servers, if any). Rotate instead of deleting; if you force the delete
+  anyway, those skills fail their next check with a message saying the
+  credential is gone and asking for a re-import.
+- **One import, one binding.** Thirty skills out of one repository all share the
+  credential that imported them.
+- **The name is visible, the secret never is.** The skill page's provenance
+  panel names the bound credential, the same way the picker does. Nothing shows
+  the secret, not even masked.
+
+Two limits are deliberate. Only `https://` remotes are supported — no SSH keys,
+no GitHub App flow. And a stored credential is only ever sent to an allowlisted
+host: **github.com, gitlab.com and bitbucket.org** unless your operator sets
+[`TAMTREE_SKILL_CREDENTIAL_HOSTS`](reference/env-vars.md). Without that list,
+anyone who can import a skill could read any Basic auth secret in the workspace
+by pointing an import at a host they control — which is exactly what a
+write-only credential store exists to prevent.
+
+Skills imported from a private repository *before* this existed have no
+credential recorded, and there is no way to attach one after the fact: **import
+the repository again** with a credential selected. The re-import goes through
+the normal review-and-scan path and supersedes nothing you have not approved.
 
 ## Update alerts for imported skills
 

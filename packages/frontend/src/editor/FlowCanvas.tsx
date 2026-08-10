@@ -242,6 +242,13 @@ export interface EditorSidePanelProps {
   /** A selected synthetic crew-member node (Task 2.2) — takes the panel cell,
    *  ahead of chat/inspector, and renders the member editor. */
   selectedMember?: MemberCanvasNode | null;
+  /** Task 3.2/issues-manual #4: a read-through tile's "configure this facet"
+   *  click. Takes the panel cell ahead of everything else here, the same way
+   *  `selectedMember` does — an in-column swap rather than `AgentConfigDrawer`'s
+   *  old `SlidePanel` overlay, which covered the test-chat panel instead of
+   *  coexisting with it. */
+  configFacet?: { agentId: string; facet: AgentFacet } | null;
+  onCloseConfigFacet?: () => void;
   upstreamNames: string[];
   upstreamSteps: UpstreamRef[];
   runId?: string;
@@ -329,6 +336,8 @@ export function EditorSidePanel({
   selected,
   selectedId,
   selectedMember,
+  configFacet,
+  onCloseConfigFacet,
   upstreamNames,
   upstreamSteps,
   runId,
@@ -381,11 +390,16 @@ export function EditorSidePanel({
   // A selected member owns the panel cell: its inspector edits the lead's
   // `params.members`, pre-empting the node inspector. The chat panels stay
   // mounted (CSS-hidden) either way, so selecting a member never resets their
-  // conversation/SSE state.
+  // conversation/SSE state. `configFacet` pre-empts everything the same way —
+  // issues-manual #4: it used to open as a fixed-overlay `SlidePanel` covering
+  // the whole editor (including this cell's own test chat); now it is just
+  // another occupant of this shared cell, so the swap is the same CSS-hidden
+  // trick as every other panel here, and closing it returns you to whatever
+  // this cell was already showing.
   return (
     <>
       {tabbed && (
-        <div className={cn('min-h-0', (selected || selectedMember) && 'hidden')}>
+        <div className={cn('min-h-0', (configFacet || selected || selectedMember) && 'hidden')}>
           <div className="grid h-full grid-rows-[auto_minmax(0,1fr)]">
             <div
               role="tablist"
@@ -411,15 +425,24 @@ export function EditorSidePanel({
         </div>
       )}
       {!tabbed && showCrewChat && (
-        <div className={cn('min-h-0', (selected || selectedMember) && 'hidden')}>{crewChat}</div>
+        <div className={cn('min-h-0', (configFacet || selected || selectedMember) && 'hidden')}>
+          {crewChat}
+        </div>
       )}
       {/* §20.3: mounted-hidden while a node is selected, exactly like the crew
           chat above — an in-flight turn's EventSource and transcript must
           survive the user clicking around the canvas mid-turn. */}
       {!tabbed && showComposer && (
-        <div className={cn('min-h-0', selected && 'hidden')}>{composer}</div>
+        <div className={cn('min-h-0', (configFacet || selected) && 'hidden')}>{composer}</div>
       )}
-      {selectedMember && (
+      {configFacet && (
+        <AgentConfigDrawer
+          agentId={configFacet.agentId}
+          facet={configFacet.facet}
+          onClose={onCloseConfigFacet ?? (() => {})}
+        />
+      )}
+      {!configFacet && selectedMember && (
         <MemberInspector
           member={selectedMember.data.member}
           onInput={onMemberInput ?? (() => {})}
@@ -434,7 +457,7 @@ export function EditorSidePanel({
       {/* With the Composer holding the cell, a pipeline no longer needs the
           "select a step" placeholder — the inspector appears only on selection,
           which is now true for both flow types. */}
-      {!selectedMember && ((!showCrewChat && !showComposer) || selected) && (
+      {!configFacet && !selectedMember && ((!showCrewChat && !showComposer) || selected) && (
         <ParamPanel
           readOnly={composerBusy}
           instance={selected?.data.instance ?? null}
@@ -2263,13 +2286,6 @@ function FlowCanvasInner({
           setPickerOpen(true);
         }}
       />
-      {configFacet && (
-        <AgentConfigDrawer
-          agentId={configFacet.agentId}
-          facet={configFacet.facet}
-          onClose={() => setConfigFacet(null)}
-        />
-      )}
       <EditorSidePanel
         showCrewChat={showCrewChat}
         showComposer
@@ -2284,6 +2300,8 @@ function FlowCanvasInner({
         selected={selected}
         selectedId={selectedId}
         selectedMember={selectedMember}
+        configFacet={configFacet}
+        onCloseConfigFacet={() => setConfigFacet(null)}
         upstreamNames={upstreamNames}
         upstreamSteps={upstreamSteps}
         runId={run?.runId}

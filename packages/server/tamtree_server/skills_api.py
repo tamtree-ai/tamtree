@@ -103,6 +103,12 @@ class SkillOut(BaseModel):
     #: its versions. Historical agent versions are excluded deliberately — the
     #: number is there to answer "what breaks if I change this", and a pin on a
     #: version nobody runs breaks nothing.
+    #:
+    #: issues-manual #6: this is agents only. A crew member's inline skill
+    #: reference lives in its flow's JSON definition (`params.members[].skills`),
+    #: not `agent_skills`, so it is not counted here — the frontend labels this
+    #: "published agents" rather than implying full-system usage (`skill-card.ts`
+    #: `attachmentLabel`).
     attached_agents: int = 0
     source: SkillSourceOut | None = None
 

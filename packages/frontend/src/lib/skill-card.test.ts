@@ -108,9 +108,9 @@ describe('provenanceLabel', () => {
 
 describe('attachmentLabel', () => {
   it('pluralises at the call site and never renders a zero count', () => {
-    expect(attachmentLabel(0)).toBe('not attached yet');
-    expect(attachmentLabel(1)).toBe('attached to 1 agent');
-    expect(attachmentLabel(4)).toBe('attached to 4 agents');
+    expect(attachmentLabel(0)).toBe('not attached to a published agent yet');
+    expect(attachmentLabel(1)).toBe('attached to 1 published agent');
+    expect(attachmentLabel(4)).toBe('attached to 4 published agents');
   });
 });
 

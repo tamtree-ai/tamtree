@@ -137,7 +137,7 @@ describe('applyRunEvent', () => {
   it('replaces a matching optimistic user bubble instead of appending a second one', () => {
     const withOptimistic: RunProgress = {
       ...base(),
-      messages: [{ id: 'optimistic-1', type: 'user', content: 'ORD-42' }],
+      messages: [{ id: 'optimistic-1', seq: 1, type: 'user', content: 'ORD-42' }],
     };
     const progress = applyRunEvent(withOptimistic, { event: 'human_message', content: 'ORD-42' });
     expect(progress.messages).toHaveLength(1);
@@ -148,7 +148,7 @@ describe('applyRunEvent', () => {
   it('appends rather than replaces when the optimistic content does not match', () => {
     const withOptimistic: RunProgress = {
       ...base(),
-      messages: [{ id: 'optimistic-1', type: 'user', content: 'ORD-42' }],
+      messages: [{ id: 'optimistic-1', seq: 1, type: 'user', content: 'ORD-42' }],
     };
     const progress = applyRunEvent(withOptimistic, {
       event: 'human_message',
@@ -188,6 +188,54 @@ describe('applyRunEvent', () => {
       rule: 'pii_redact',
       action: 'redacted',
     });
+  });
+});
+
+describe('applyRunEvent — transcript order survives out-of-order delivery (issues-manual #5)', () => {
+  it('sorts by the wire seq, not arrival order, after an out-of-order frame', () => {
+    // §17.4's `seq` is assigned by the worker as each event is produced; SSE
+    // can still hand two frames to the reducer in the wrong order on a
+    // reconnect/retry. `iteration` 2's `think` (seq 3) arrives here before
+    // `iteration` 1's `human_message` (seq 2) — the true order was 1, 2, 3.
+    const progress = play([
+      { event: 'human_message', content: 'first', seq: 1 },
+      { event: 'think', iteration: 2, summary: 'second', seq: 3 },
+      { event: 'human_message', content: 'third', seq: 2 },
+    ]);
+    expect(
+      progress.messages.map((item) =>
+        item.type === 'user' ? item.content : item.type === 'think' ? item.summary : item.type,
+      ),
+    ).toEqual(['first', 'third', 'second']);
+  });
+
+  it('keeps a retraction pinned to the bubble it replaced, not sorted to wherever it was appended', () => {
+    // The retraction event itself always arrives after the bubble it flags,
+    // but it must not sort *after* messages that came later in true wire
+    // order — it takes over the flagged bubble's own seq (CW7).
+    const progress = play([
+      { event: 'token', step_id: 'crew', delta: 'unsafe answer' },
+      { event: 'think', iteration: 2, summary: 'next turn', seq: 5 },
+      {
+        event: 'guardrail',
+        rule: 'safety',
+        action: 'retract_and_regenerate',
+        detail: null,
+        iteration: 1,
+        retracted_step_id: 'crew',
+        seq: 6,
+      },
+    ]);
+    expect(progress.messages.map((item) => item.type)).toEqual(['retracted', 'think', 'guardrail']);
+  });
+
+  it('does not let a token bubble (always seq 0) sort ahead of everything else', () => {
+    const progress = play([
+      { event: 'human_message', content: 'hi', seq: 1 },
+      { event: 'think', iteration: 1, summary: 'thinking', seq: 2 },
+      { event: 'token', step_id: 'crew', delta: 'Hello' },
+    ]);
+    expect(progress.messages.map((item) => item.type)).toEqual(['user', 'think', 'assistant']);
   });
 });
 

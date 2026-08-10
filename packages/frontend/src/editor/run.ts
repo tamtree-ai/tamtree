@@ -38,31 +38,42 @@ export interface AwaitingHumanState {
   pendingTool: PendingTool | null;
 }
 
+/**
+ * issues-manual #5: every item carries the wire's §17.4 `seq` (or a
+ * synthesized one, for items no single wire event owns — see `nextChatSeq`),
+ * so the transcript can be sorted back into true event order after an SSE
+ * reconnect/retry delivers events out of arrival order. Plain array-append
+ * order used to be the only ordering there was.
+ */
+interface ChatItemBase {
+  id: string;
+  seq: number;
+}
+
 export type ChatItem =
-  | { id: string; type: 'user'; content: string }
-  | { id: string; type: 'assistant'; content: string; streaming?: boolean }
-  | { id: string; type: 'think'; iteration: number; summary: string }
-  | { id: string; type: 'act'; iteration: number; actType: 'tool' | 'delegate'; target: string }
-  | { id: string; type: 'observe'; iteration: number; summary: string; member?: string | null }
-  | {
-      id: string;
+  | (ChatItemBase & { type: 'user'; content: string })
+  | (ChatItemBase & { type: 'assistant'; content: string; streaming?: boolean })
+  | (ChatItemBase & { type: 'think'; iteration: number; summary: string })
+  | (ChatItemBase & { type: 'act'; iteration: number; actType: 'tool' | 'delegate'; target: string })
+  | (ChatItemBase & { type: 'observe'; iteration: number; summary: string; member?: string | null })
+  | (ChatItemBase & {
       type: 'guardrail';
       rule: string;
       action: string;
       detail: string | null;
       iteration: number;
-    }
-  | { id: string; type: 'banner'; status: 'succeeded' | 'failed' | 'cancelled'; message?: string }
+    })
+  | (ChatItemBase & { type: 'banner'; status: 'succeeded' | 'failed' | 'cancelled'; message?: string })
   // CW7: a placeholder left in place of an answer an async guardrail retracted.
-  | { id: string; type: 'retracted' }
+  | (ChatItemBase & { type: 'retracted' })
   // §20.3: one edit the composer applied to its working copy — advisory chip
   // UI. The authoritative result of the turn is `composerResult.definition`.
-  | { id: string; type: 'flow_edit'; op: string; summary: string; revision: number }
+  | (ChatItemBase & { type: 'flow_edit'; op: string; summary: string; revision: number })
   // §20.3 phase 4 §4: what the user still has to finish. `nodeId` is resolved
   // by the panel against the applied definition — an item naming a real step
   // becomes a chip that selects it, landing the user on the param panel where
   // the job actually gets done.
-  | { id: string; type: 'open_items'; items: { text: string; nodeId: string | null }[] };
+  | (ChatItemBase & { type: 'open_items'; items: { text: string; nodeId: string | null }[] });
 
 export interface UsageState {
   tokensIn: number;
@@ -108,23 +119,28 @@ export interface RunProgress {
   composerResult?: ComposerResult;
 }
 
+/** §17.4's per-run monotonic ordering — every wire event carries it except
+ *  `token` (best-effort pub/sub, no `publish_stamped`, always `0`; TD3). */
+interface WirePayloadBase {
+  seq: number;
+}
 /** §17.4 wire shapes, narrowed to the fields the editor consumes. */
-interface StepStartPayload {
+interface StepStartPayload extends WirePayloadBase {
   event: 'step_start';
   step_id: string;
 }
-interface StepCompletePayload {
+interface StepCompletePayload extends WirePayloadBase {
   event: 'step_complete';
   step_id: string;
   status: string;
   duration_ms: number;
   output_ref: string | null;
 }
-interface RunCompletePayload {
+interface RunCompletePayload extends WirePayloadBase {
   event: 'run_complete';
   status: string;
 }
-interface RunFailedPayload {
+interface RunFailedPayload extends WirePayloadBase {
   event: 'run_failed';
   error_code: string;
   message: string;
@@ -139,39 +155,39 @@ interface RunFailedPayload {
   node_id?: string | null;
   attempt?: number;
 }
-interface TokenPayload {
+interface TokenPayload extends WirePayloadBase {
   event: 'token';
   step_id: string;
   delta: string;
 }
-interface ThinkPayload {
+interface ThinkPayload extends WirePayloadBase {
   event: 'think';
   iteration: number;
   summary: string;
 }
-interface ActPayload {
+interface ActPayload extends WirePayloadBase {
   event: 'act';
   iteration: number;
   act_type: 'tool' | 'delegate';
   target: string;
 }
-interface ObservePayload {
+interface ObservePayload extends WirePayloadBase {
   event: 'observe';
   iteration: number;
   summary: string;
   member?: string | null; // CW5: the crew member this result is attributed to
 }
-interface AwaitingHumanPayload {
+interface AwaitingHumanPayload extends WirePayloadBase {
   event: 'awaiting_human';
   kind: 'input' | 'approval';
   prompt: string;
   payload: { name?: string; args?: Record<string, unknown> } | null;
 }
-interface HumanMessagePayload {
+interface HumanMessagePayload extends WirePayloadBase {
   event: 'human_message';
   content: string;
 }
-interface GuardrailPayload {
+interface GuardrailPayload extends WirePayloadBase {
   event: 'guardrail';
   rule: string;
   action: string;
@@ -179,20 +195,20 @@ interface GuardrailPayload {
   iteration?: number;
   retracted_step_id?: string | null; // CW7: retract the flagged streamed answer
 }
-interface UsagePayload {
+interface UsagePayload extends WirePayloadBase {
   event: 'usage';
   tokens_in: number;
   tokens_out: number;
   cost_usd: number;
 }
-interface FlowEditPayload {
+interface FlowEditPayload extends WirePayloadBase {
   event: 'flow_edit';
   op: string;
   node_id: string | null;
   summary: string;
   revision: number;
 }
-interface ComposerDonePayload {
+interface ComposerDonePayload extends WirePayloadBase {
   event: 'composer_done';
   status: 'applied' | 'no_changes' | 'failed';
   definition: FlowDefinition | null;
@@ -220,6 +236,28 @@ let chatSeq = 0;
 function chatId(prefix: string): string {
   chatSeq += 1;
   return `${prefix}-${chatSeq}`;
+}
+
+/**
+ * The sort key for a new chat item. A real wire `seq` (`token` excepted —
+ * always `0`, per `WirePayloadBase`) is authoritative and used as-is; anything
+ * else (a token's first bubble, an optimistic user echo, the composer's
+ * synthetic summary/open-items chips) gets appended after whatever is already
+ * in the transcript, matching today's append-time behaviour for exactly the
+ * events that carry no reliable ordering of their own.
+ */
+export function nextChatSeq(messages: ChatItem[], wireSeq = 0): number {
+  if (wireSeq > 0) return wireSeq;
+  let max = 0;
+  for (const item of messages) max = Math.max(max, item.seq);
+  return max + 1;
+}
+
+/** Stable sort into true wire order (issues-manual #5) — an SSE
+ *  reconnect/retry/replay can deliver events out of arrival order, and plain
+ *  array-append has no way to correct for that afterwards. */
+function sortChatItems(messages: ChatItem[]): ChatItem[] {
+  return [...messages].sort((a, b) => a.seq - b.seq);
 }
 
 export function newRunProgress(
@@ -300,7 +338,16 @@ function appendToken(messages: ChatItem[], delta: string): ChatItem[] {
       { ...last, content: last.content + delta },
     ];
   }
-  return [...messages, { id: chatId('assistant'), type: 'assistant', content: delta, streaming: true }];
+  return [
+    ...messages,
+    {
+      id: chatId('assistant'),
+      seq: nextChatSeq(messages),
+      type: 'assistant',
+      content: delta,
+      streaming: true,
+    },
+  ];
 }
 
 function finalizeAssistantStream(messages: ChatItem[]): ChatItem[] {
@@ -318,7 +365,9 @@ function retractLastAssistant(messages: ChatItem[]): ChatItem[] {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     if (messages[i].type === 'assistant') {
       const next = [...messages];
-      next[i] = { id: messages[i].id, type: 'retracted' };
+      // Same slot, same seq — a retraction replaces the bubble in place, it
+      // does not move it.
+      next[i] = { id: messages[i].id, seq: messages[i].seq, type: 'retracted' };
       return next;
     }
   }
@@ -341,12 +390,12 @@ function parseHumanContent(content: string): string {
  *  the trailing optimistic item when this `human_message` matches what it
  *  held; otherwise (no optimistic item, or the content genuinely differs —
  *  e.g. a decision posted with no local echo) append as before. */
-function reconcileHumanMessage(messages: ChatItem[], content: string): ChatItem[] {
+function reconcileHumanMessage(messages: ChatItem[], content: string, wireSeq: number): ChatItem[] {
   const last = messages.at(-1);
   if (last?.type === 'user' && last.id.startsWith('optimistic-') && last.content === content) {
-    return [...messages.slice(0, -1), { id: chatId('user'), type: 'user', content }];
+    return [...messages.slice(0, -1), { id: chatId('user'), seq: wireSeq, type: 'user', content }];
   }
-  return [...messages, { id: chatId('user'), type: 'user', content }];
+  return [...messages, { id: chatId('user'), seq: wireSeq, type: 'user', content }];
 }
 
 /** Injectable clock, so the reducer stays deterministic under test. */
@@ -377,8 +426,18 @@ function blameNode(
   };
 }
 
-/** Fold one SSE `data:` payload (already JSON-parsed) into the progress. */
+/** Fold one SSE `data:` payload (already JSON-parsed) into the progress —
+ *  issues-manual #5: sorted back into true wire order before returning, since
+ *  an SSE reconnect/retry/replay can hand this one event's payload to the
+ *  reducer out of the order the worker actually produced it in. */
 export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress {
+  const next = applyRunEventUnsorted(progress, data);
+  return next.messages === progress.messages
+    ? next
+    : { ...next, messages: sortChatItems(next.messages) };
+}
+
+function applyRunEventUnsorted(progress: RunProgress, data: unknown): RunProgress {
   if (!isKnownEvent(data)) return progress;
   switch (data.event) {
     case 'step_start':
@@ -430,6 +489,7 @@ export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress
           ...finalizeAssistantStream(progress.messages),
           {
             id: chatId('banner'),
+            seq: nextChatSeq(progress.messages, data.seq),
             type: 'banner',
             status: terminal,
           },
@@ -453,7 +513,13 @@ export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress
         awaitingHuman: null,
         messages: [
           ...finalizeAssistantStream(progress.messages),
-          { id: chatId('banner'), type: 'banner', status: 'failed', message: data.message },
+          {
+            id: chatId('banner'),
+            seq: nextChatSeq(progress.messages, data.seq),
+            type: 'banner',
+            status: 'failed',
+            message: data.message,
+          },
         ],
       };
     case 'token':
@@ -472,6 +538,7 @@ export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress
           ...finalizeAssistantStream(progress.messages),
           {
             id: chatId('think'),
+            seq: nextChatSeq(progress.messages, data.seq),
             type: 'think',
             iteration: data.iteration,
             summary: data.summary,
@@ -487,6 +554,7 @@ export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress
           ...finalizeAssistantStream(progress.messages),
           {
             id: chatId('act'),
+            seq: nextChatSeq(progress.messages, data.seq),
             type: 'act',
             iteration: data.iteration,
             actType: data.act_type,
@@ -502,6 +570,7 @@ export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress
           ...finalizeAssistantStream(progress.messages),
           {
             id: chatId('observe'),
+            seq: nextChatSeq(progress.messages, data.seq),
             type: 'observe',
             iteration: data.iteration,
             summary: data.summary,
@@ -525,7 +594,11 @@ export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress
         ...progress,
         chatStatus: 'running',
         awaitingHuman: null,
-        messages: reconcileHumanMessage(progress.messages, parseHumanContent(data.content)),
+        messages: reconcileHumanMessage(
+          progress.messages,
+          parseHumanContent(data.content),
+          nextChatSeq(progress.messages, data.seq),
+        ),
       };
     case 'guardrail': {
       // CW7: a `retract_and_regenerate` decision pulls the flagged answer off
@@ -539,6 +612,7 @@ export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress
           ...base,
           {
             id: chatId('guardrail'),
+            seq: nextChatSeq(base, data.seq),
             type: 'guardrail',
             rule: data.rule,
             action: data.action,
@@ -567,6 +641,7 @@ export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress
           ...finalizeAssistantStream(progress.messages),
           {
             id: chatId('flow-edit'),
+            seq: nextChatSeq(progress.messages, data.seq),
             type: 'flow_edit',
             op: data.op,
             summary: data.summary,

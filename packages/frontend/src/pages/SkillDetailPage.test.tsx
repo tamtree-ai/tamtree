@@ -364,7 +364,7 @@ describe('SkillDetailPage', () => {
   it('says nothing has attached it rather than showing a zero', async () => {
     stubApi({ items: [skill({ attached_agents: 0 })] });
     mount();
-    expect(await screen.findByText('No agent has attached this skill yet')).toBeInTheDocument();
+    expect(await screen.findByText('No published agent has attached this skill yet')).toBeInTheDocument();
   });
 
   it('lists versions and restores one after confirming', async () => {

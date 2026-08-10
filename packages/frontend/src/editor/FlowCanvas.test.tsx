@@ -12,12 +12,16 @@ import type { FlowDefinition } from './types';
 import { DEFAULT_NODE_SETTINGS, type NodeInstance, type NodeManifest } from './types';
 
 /* The crew chat bootstraps a conversation over fetch on mount and opens an
- * SSE stream; stub both so the panel mounts in jsdom. */
-function stubChatApi() {
+ * SSE stream; stub both so the panel mounts in jsdom. `extra` lets a test
+ * layer on its own routes (e.g. the AgentConfigDrawer's `/api/agents/:id`)
+ * without re-declaring the chat/model plumbing every time. */
+function stubChatApi(extra?: (url: string, init?: RequestInit) => Promise<Response> | null) {
   vi.stubGlobal(
     'fetch',
     vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      const fromExtra = extra?.(url, init);
+      if (fromExtra) return fromExtra;
       // One model profile, so the Composer renders composable rather than its
       // "add a model" empty state.
       if (url.endsWith('/api/models')) {
@@ -131,6 +135,58 @@ describe('EditorSidePanel', () => {
     // The chat stays mounted but hidden so its conversation isn't reset.
     const chat = screen.getByText('Test your crew').closest('div.hidden');
     expect(chat).not.toBeNull();
+  });
+
+  it('a configFacet takes the cell and hides the chat, not the whole screen (issues-manual #4)', async () => {
+    // AgentConfigDrawer used to be a `SlidePanel` — a `fixed inset-0` overlay
+    // that covered the crew's test-chat panel entirely. It now shares the
+    // panel cell the same way the node inspector does: mounted-hidden, not
+    // covered.
+    stubChatApi((url) =>
+      url.endsWith('/api/agents/agent_1')
+        ? Promise.resolve(
+            new Response(
+              JSON.stringify({
+                id: 'agent_1',
+                name: 'Support Lead',
+                description: null,
+                version: 1,
+                instructions: 'Be helpful.',
+                model_profile_id: null,
+                model_profile_name: null,
+                persona_id: null,
+                persona_name: null,
+                policy_ids: [],
+                allow_general_subagents: false,
+                memory_mode: 'long_term',
+                model_tier: null,
+                skill_version_ids: [],
+                tool_ids: [],
+                knowledge_base_ids: [],
+                tools: [],
+                skills: [],
+                knowledge: [],
+                created_at: '',
+                updated_at: '',
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+          )
+        : null,
+    );
+    const { container } = renderPanel({
+      showCrewChat: true,
+      selected: null,
+      selectedId: null,
+      configFacet: { agentId: 'agent_1', facet: 'tools' },
+      onCloseConfigFacet: vi.fn(),
+    });
+
+    expect(await screen.findByText('Support Lead')).toBeInTheDocument();
+    // Mounted-hidden, exactly like a selected node hides it — never a fixed
+    // overlay sitting on top of it.
+    expect(screen.getByText('Test your crew').closest('div.hidden')).not.toBeNull();
+    expect(container.querySelector('.fixed.inset-0')).toBeNull();
   });
 
   it('pipeline without the composer shows the inspector empty state', () => {

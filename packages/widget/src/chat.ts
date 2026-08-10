@@ -11,6 +11,11 @@ export type WidgetChatStatus = 'idle' | 'running' | 'awaiting' | 'done' | 'error
 
 export interface WidgetChatMessage {
   id: string;
+  /** §17.4's wire `seq` (or a synthesized one — see `nextSeq`), so the
+   *  transcript can be sorted back into true event order after an SSE
+   *  reconnect/retry delivers events out of arrival order (issues-manual #5).
+   *  `token` never carries a real one (best-effort channel, no replay — TD3). */
+  seq: number;
   role: 'user' | 'assistant';
   content: string;
   /** True while tokens are still streaming into an assistant message. */
@@ -27,10 +32,23 @@ export interface WidgetChatState {
 
 const TERMINAL = new Set(['succeeded', 'failed', 'cancelled', 'timed_out']);
 
-let seq = 0;
+let idSeq = 0;
 function nextId(prefix: string): string {
-  seq += 1;
-  return `${prefix}-${seq}`;
+  idSeq += 1;
+  return `${prefix}-${idSeq}`;
+}
+
+/** The sort key for a new message. A real wire `seq` (`token` excepted — see
+ *  `WidgetChatMessage`) is authoritative and used as-is; anything else (a
+ *  token's first bubble, the visitor's optimistic echo) is appended after
+ *  whatever is already in the transcript, matching today's append-time
+ *  behaviour for exactly the messages that carry no reliable ordering of
+ *  their own. */
+function nextSeq(messages: WidgetChatMessage[], wireSeq = 0): number {
+  if (wireSeq > 0) return wireSeq;
+  let max = 0;
+  for (const message of messages) max = Math.max(max, message.seq);
+  return max + 1;
 }
 
 export function initialChatState(): WidgetChatState {
@@ -43,7 +61,12 @@ export function appendUserMessage(
   content: string,
   attachments: string[] = [],
 ): WidgetChatState {
-  const message: WidgetChatMessage = { id: nextId('user'), role: 'user', content };
+  const message: WidgetChatMessage = {
+    id: nextId('user'),
+    seq: nextSeq(state.messages),
+    role: 'user',
+    content,
+  };
   if (attachments.length > 0) message.attachments = attachments;
   return {
     ...state,
@@ -57,7 +80,10 @@ function appendToken(messages: WidgetChatMessage[], delta: string): WidgetChatMe
   if (last?.role === 'assistant' && last.streaming) {
     return [...messages.slice(0, -1), { ...last, content: last.content + delta }];
   }
-  return [...messages, { id: nextId('assistant'), role: 'assistant', content: delta, streaming: true }];
+  return [
+    ...messages,
+    { id: nextId('assistant'), seq: nextSeq(messages), role: 'assistant', content: delta, streaming: true },
+  ];
 }
 
 function finalizeStream(messages: WidgetChatMessage[]): WidgetChatMessage[] {
@@ -66,6 +92,11 @@ function finalizeStream(messages: WidgetChatMessage[]): WidgetChatMessage[] {
     return [...messages.slice(0, -1), { ...last, streaming: false }];
   }
   return messages;
+}
+
+/** Stable sort into true wire order (issues-manual #5). */
+function sortMessages(messages: WidgetChatMessage[]): WidgetChatMessage[] {
+  return [...messages].sort((a, b) => a.seq - b.seq);
 }
 
 interface WireEvent {
@@ -81,8 +112,22 @@ function str(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
-/** Fold one already-JSON-parsed SSE `data:` payload into the chat state. */
+function num(value: unknown): number {
+  return typeof value === 'number' ? value : 0;
+}
+
+/** Fold one already-JSON-parsed SSE `data:` payload into the chat state —
+ *  issues-manual #5: sorted back into true wire order before returning, since
+ *  an SSE reconnect/retry/replay can hand this one event's payload to the
+ *  reducer out of the order the worker actually produced it in. */
 export function applyWidgetEvent(state: WidgetChatState, data: unknown): WidgetChatState {
+  const next = applyWidgetEventUnsorted(state, data);
+  return next.messages === state.messages
+    ? next
+    : { ...next, messages: sortMessages(next.messages) };
+}
+
+function applyWidgetEventUnsorted(state: WidgetChatState, data: unknown): WidgetChatState {
   if (!isWireEvent(data)) return state;
   switch (data.event) {
     case 'token':
@@ -99,7 +144,13 @@ export function applyWidgetEvent(state: WidgetChatState, data: unknown): WidgetC
       const content = str(data.content);
       const last = state.messages[state.messages.length - 1];
       if (last?.role === 'user' && last.content === content) return state;
-      return { ...state, messages: [...state.messages, { id: nextId('user'), role: 'user', content }] };
+      return {
+        ...state,
+        messages: [
+          ...state.messages,
+          { id: nextId('user'), seq: nextSeq(state.messages, num(data.seq)), role: 'user', content },
+        ],
+      };
     }
     case 'run_complete': {
       const failed = TERMINAL.has(str(data.status)) && str(data.status) !== 'succeeded';

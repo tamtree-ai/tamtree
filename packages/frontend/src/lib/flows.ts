@@ -145,6 +145,13 @@ export interface StudioRun extends RunOut {
    * withheld.
    */
   error_details?: RunErrorDetails | null;
+  /**
+   * The run's own assembled output — the explicit `respond_to_webhook` step
+   * if the flow has one, else the last step that wrote a doc. Populated on a
+   * `succeeded` terminal transition; `null` otherwise, including on a run
+   * whose flow produced nothing to point at.
+   */
+  output_ref: string | null;
 }
 
 /**
@@ -170,6 +177,11 @@ export interface StudioRunPage {
 
 export interface NodeOutput {
   node_id: string;
+  output_ref: string | null;
+  ports: Record<string, Array<{ json: Record<string, unknown> }>>;
+}
+
+export interface RunOutput {
   output_ref: string | null;
   ports: Record<string, Array<{ json: Record<string, unknown> }>>;
 }
@@ -376,6 +388,8 @@ export const getRunSteps = (id: string) => api<{ items: StepOut[] }>(`/api/runs/
 export const getNodeOutput = (runId: string, nodeId: string) =>
   api<NodeOutput>(`/api/runs/${runId}/nodes/${nodeId}/output`);
 
+export const getRunOutput = (runId: string) => api<RunOutput>(`/api/runs/${runId}/output`);
+
 /**
  * Answer a run parked on an approval gate. A 409 means someone else — or the
  * gate's own deadline — already answered: the caller refetches rather than
@@ -385,6 +399,15 @@ export const postRunDecision = (
   runId: string,
   body: { node_id: string; decision: 'approve' | 'reject'; message?: string },
 ) => api<{ run_id: string }>(`/api/runs/${runId}/human`, { method: 'POST', body });
+
+/**
+ * Ask a running (or parked) run to stop. Requests Temporal's own workflow
+ * cancellation and returns before the run actually finishes — the caller
+ * reads the eventual `cancelled` status off the stream/poll, same async
+ * contract as `postRunDecision`. A 409 means the run already finished.
+ */
+export const cancelRun = (runId: string) =>
+  api<{ run_id: string }>(`/api/runs/${runId}/cancel`, { method: 'POST' });
 
 /**
  * One persisted §17.4 trace event (OB-T1). Note the shape: this is an

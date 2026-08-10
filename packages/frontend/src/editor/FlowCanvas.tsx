@@ -178,6 +178,7 @@ function RunProgressBar({ run }: { run: RunProgress | null | undefined }) {
   if (!run) return null;
   const summary = runSummary(run, run.totalSteps, run.startedAt);
   const done = run.status === 'succeeded';
+  const stopped = run.status === 'cancelled';
   return (
     <div
       role="progressbar"
@@ -191,7 +192,7 @@ function RunProgressBar({ run }: { run: RunProgress | null | undefined }) {
       <div
         className={cn(
           'h-full transition-[width] duration-moderate ease-standard',
-          summary.failed ? 'bg-critical' : done ? 'bg-good' : 'bg-brand',
+          summary.failed ? 'bg-critical' : done ? 'bg-good' : stopped ? 'bg-ink-3' : 'bg-brand',
         )}
         style={{ width: `${summary.fraction * 100}%` }}
       />

@@ -19,7 +19,13 @@ export interface NodeRunState {
   error: string | null;
 }
 
-export type ChatRunStatus = 'idle' | 'running' | 'awaiting_human' | 'succeeded' | 'failed';
+export type ChatRunStatus =
+  | 'idle'
+  | 'running'
+  | 'awaiting_human'
+  | 'succeeded'
+  | 'failed'
+  | 'cancelled';
 
 export interface PendingTool {
   name: string;
@@ -46,7 +52,7 @@ export type ChatItem =
       detail: string | null;
       iteration: number;
     }
-  | { id: string; type: 'banner'; status: 'succeeded' | 'failed'; message?: string }
+  | { id: string; type: 'banner'; status: 'succeeded' | 'failed' | 'cancelled'; message?: string }
   // CW7: a placeholder left in place of an answer an async guardrail retracted.
   | { id: string; type: 'retracted' }
   // §20.3: one edit the composer applied to its working copy — advisory chip
@@ -78,7 +84,7 @@ export interface ComposerResult {
 
 export interface RunProgress {
   runId: string;
-  status: 'running' | 'succeeded' | 'failed';
+  status: 'running' | 'succeeded' | 'failed' | 'cancelled';
   /** When the client started this run (`Date.now()`), so elapsed time is a
    *  measured fact rather than something inferred from step durations. The
    *  wire carries no start timestamp the editor can trust for this — the
@@ -405,7 +411,15 @@ export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress
         },
       };
     case 'run_complete': {
-      const terminal = data.status === 'succeeded' ? 'succeeded' : 'failed';
+      // A stopped run is not a fault — collapsing it into 'failed' would put
+      // the red banner and "Run failed" copy on a run that ended exactly the
+      // way the person who stopped it asked for.
+      const terminal =
+        data.status === 'succeeded'
+          ? 'succeeded'
+          : data.status === 'cancelled'
+            ? 'cancelled'
+            : 'failed';
       return {
         ...progress,
         status: terminal,

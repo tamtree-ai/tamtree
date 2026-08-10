@@ -36,6 +36,10 @@ __all__ = ["PostgresPluginGate", "PostgresRunStore", "write_trigger_state"]
 
 logger = logging.getLogger(__name__)
 
+# Mirrors webhook.py's RESPOND_NODE_TYPE (kept local — importing from webhook
+# would cycle, since webhook.py imports from this module).
+_RESPOND_NODE_TYPE = "tamtree.respond_to_webhook"
+
 # SEC-H1: engine-fired triggers (schedules, error handlers) are run triggers
 # too — same `run.trigger` action the API surfaces use, written under the
 # worker role's 0024 INSERT grant.
@@ -169,7 +173,7 @@ class PostgresRunStore:
         status: RunLifecycleStatus,
         *,
         error: dict[str, str] | None = None,
-    ) -> None:
+    ) -> str | None:
         async with self._engine.begin() as conn:
             await self._begin(conn, workspace_id)
             row = (
@@ -181,7 +185,7 @@ class PostgresRunStore:
             if row is None:
                 raise LookupError(f"run {run_id!r} not found in workspace {workspace_id!r}")
             if not validate_transition(row.status, status):
-                return  # idempotent retry
+                return None  # idempotent retry
             params: dict[str, Any] = {"run_id": run_id, "status": status}
             sets = "status = :status, updated_at = now()"
             if status == "running":
@@ -198,6 +202,21 @@ class PostgresRunStore:
                     ", total_cost_usd = (SELECT COALESCE(SUM(cost_usd), 0)"
                     "   FROM run_steps WHERE run_id = :run_id)"
                 )
+            if status == "succeeded":
+                # Run-level output assembly (deferred since P1.8, never built —
+                # `runs.output_ref` stayed NULL on every completed run). Same
+                # precedence webhook.py's `_wait_terminal` caller already reads
+                # by hand: an explicit `respond_to_webhook` step (earliest by
+                # §WS2), else the last step that wrote a doc.
+                params["respond_node_type"] = _RESPOND_NODE_TYPE
+                sets += (
+                    ", output_ref = COALESCE("
+                    "   (SELECT output_ref FROM run_steps WHERE run_id = :run_id"
+                    "    AND node_type = :respond_node_type AND output_ref IS NOT NULL"
+                    "    ORDER BY step_index ASC LIMIT 1),"
+                    "   (SELECT output_ref FROM run_steps WHERE run_id = :run_id"
+                    "    AND output_ref IS NOT NULL ORDER BY step_index DESC LIMIT 1))"
+                )
             if error is not None:
                 sets += ", error = CAST(:error AS jsonb)"
                 params["error"] = _as_json(error)
@@ -206,7 +225,7 @@ class PostgresRunStore:
                     f"UPDATE runs SET {sets} WHERE id = :run_id"
                     " RETURNING flow_id, flow_version, conversation_id,"
                     " started_at, completed_at,"
-                    " tokens_in, tokens_out, total_cost_usd, error, trust_status,"
+                    " tokens_in, tokens_out, total_cost_usd, error, trust_status, output_ref,"
                     # OB2-T4: the end user hangs off the conversation, not the
                     # run. A correlated subselect in the RETURNING list keeps it
                     # to one statement — a primary-key lookup on a row this
@@ -256,6 +275,9 @@ class PostgresRunStore:
                 # stays the record for late escalations.
                 trust_status=str(terminal_row.trust_status) if terminal_row.trust_status else None,
             )
+        if terminal_row is not None and terminal_row.output_ref:
+            return str(terminal_row.output_ref)
+        return None
 
     async def record_step(self, record: StepRecord) -> None:
         async with self._engine.begin() as conn:

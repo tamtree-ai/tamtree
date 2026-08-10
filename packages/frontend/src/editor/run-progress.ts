@@ -84,9 +84,11 @@ export function runSummary(
   const label =
     progress.status === 'failed'
       ? `Run failed · ${elapsed}`
-      : progress.status === 'succeeded'
-        ? `Ran in ${elapsed} · ${steps}`
-        : `${elapsed} · ${steps}`;
+      : progress.status === 'cancelled'
+        ? `Run stopped · ${elapsed}`
+        : progress.status === 'succeeded'
+          ? `Ran in ${elapsed} · ${steps}`
+          : `${elapsed} · ${steps}`;
 
   return {
     status: progress.status,

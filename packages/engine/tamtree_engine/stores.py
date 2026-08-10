@@ -267,7 +267,11 @@ class RunStore(Protocol):
         status: RunLifecycleStatus,
         *,
         error: dict[str, str] | None = None,
-    ) -> None: ...
+    ) -> str | None:
+        """Returns the run-level `output_ref` assembled on a `succeeded`
+        terminal transition (else `None`) — the caller's terminal event
+        carries it straight through, no second read."""
+        ...
 
     async def record_step(self, record: "StepRecord") -> None: ...
 

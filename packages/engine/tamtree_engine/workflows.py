@@ -558,6 +558,23 @@ class PipelineWorkflow:
         try:
             return await self._execute(inp)
         except (asyncio.CancelledError, CancelledError):
+            # A user-initiated cancel (`POST /runs/{id}/cancel` → Temporal's
+            # native workflow cancel) landing here mid-execution — anywhere
+            # `_run_approval`'s own catch did not already handle it. Same
+            # finalize-then-raise shield, generalized: T2.1's "no fault leaves
+            # the run row non-terminal" invariant does not carve out a cancel.
+            # A nested child shares the parent's run row and must not
+            # finalize it — the parent's own cancel does that.
+            if not inp.nested and not self._finalized:
+                await asyncio.shield(
+                    workflow.execute_activity_method(
+                        PipelineActivities.finalize_run,
+                        FinalizeRunInput(run=inp, status="cancelled"),
+                        start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                        retry_policy=_HOUSEKEEPING_RETRY,
+                    )
+                )
+                self._finalized = True
             raise  # Temporal's own control flow, never a tenant fault
         except Exception as error:
             return await self._fail_terminally(inp, error)
@@ -1330,6 +1347,23 @@ class CrewWorkflow:
         try:
             return await self._execute(inp)
         except (asyncio.CancelledError, CancelledError):
+            # See `PipelineWorkflow.run`'s matching catch: a user-initiated
+            # cancel must still finalize the run row, not just unwind the
+            # workflow. A nested crew shares the parent's run row and reports
+            # upward instead — same rule `_fail_terminally` already follows.
+            if not inp.nested and not self._finalized:
+                run = RunInput(
+                    run_id=inp.run_id,
+                    flow_id=inp.flow_id,
+                    flow_version=inp.flow_version,
+                    workspace_id=inp.workspace_id,
+                    step_prefix=inp.step_prefix,
+                )
+                await asyncio.shield(
+                    self._finalize(
+                        FinalizeRunInput(run=run, status="cancelled"), inp.conversation_id
+                    )
+                )
             raise  # Temporal's own control flow, never a tenant fault
         except Exception as error:
             return await self._fail_terminally(inp, error)

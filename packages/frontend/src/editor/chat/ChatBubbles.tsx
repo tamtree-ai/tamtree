@@ -174,16 +174,28 @@ export function AwaitingBanner({ state }: { state: AwaitingHumanState }) {
   );
 }
 
-export function RunBanner({ status, message }: { status: 'succeeded' | 'failed'; message?: string }) {
-  const good = status === 'succeeded';
+export function RunBanner({
+  status,
+  message,
+}: {
+  status: 'succeeded' | 'failed' | 'cancelled';
+  message?: string;
+}) {
   return (
     <div
       className={cn(
         'rounded-[12px] px-4 py-3 text-[13px] font-semibold',
-        good ? 'bg-good-soft text-good-ink' : 'bg-critical-soft text-critical-ink',
+        status === 'succeeded' && 'bg-good-soft text-good-ink',
+        status === 'failed' && 'bg-critical-soft text-critical-ink',
+        // Neutral, not critical: someone asked for this, it is not a fault.
+        status === 'cancelled' && 'bg-surface-2 text-ink-2',
       )}
     >
-      {good ? 'Run finished successfully' : message ?? 'Run failed'}
+      {status === 'succeeded'
+        ? 'Run finished successfully'
+        : status === 'cancelled'
+          ? 'Run stopped'
+          : (message ?? 'Run failed')}
     </div>
   );
 }

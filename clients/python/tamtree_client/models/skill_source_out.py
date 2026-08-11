@@ -18,6 +18,8 @@ class SkillSourceOut:
 
         Attributes:
             kind (str):
+            credential_bound (Union[Unset, bool]):  Default: False.
+            credential_name (Union[None, Unset, str]):
             last_checked_at (Union[None, Unset, datetime.datetime]):
             repo_path (Union[None, Unset, str]):
             repo_ref (Union[None, Unset, str]):
@@ -26,6 +28,8 @@ class SkillSourceOut:
     """
 
     kind: str
+    credential_bound: Union[Unset, bool] = False
+    credential_name: Union[None, Unset, str] = UNSET
     last_checked_at: Union[None, Unset, datetime.datetime] = UNSET
     repo_path: Union[None, Unset, str] = UNSET
     repo_ref: Union[None, Unset, str] = UNSET
@@ -35,6 +39,14 @@ class SkillSourceOut:
 
     def to_dict(self) -> dict[str, Any]:
         kind = self.kind
+
+        credential_bound = self.credential_bound
+
+        credential_name: Union[None, Unset, str]
+        if isinstance(self.credential_name, Unset):
+            credential_name = UNSET
+        else:
+            credential_name = self.credential_name
 
         last_checked_at: Union[None, Unset, str]
         if isinstance(self.last_checked_at, Unset):
@@ -71,6 +83,10 @@ class SkillSourceOut:
                 "kind": kind,
             }
         )
+        if credential_bound is not UNSET:
+            field_dict["credential_bound"] = credential_bound
+        if credential_name is not UNSET:
+            field_dict["credential_name"] = credential_name
         if last_checked_at is not UNSET:
             field_dict["last_checked_at"] = last_checked_at
         if repo_path is not UNSET:
@@ -88,6 +104,17 @@ class SkillSourceOut:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
         kind = d.pop("kind")
+
+        credential_bound = d.pop("credential_bound", UNSET)
+
+        def _parse_credential_name(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        credential_name = _parse_credential_name(d.pop("credential_name", UNSET))
 
         def _parse_last_checked_at(data: object) -> Union[None, Unset, datetime.datetime]:
             if data is None:
@@ -137,6 +164,8 @@ class SkillSourceOut:
 
         skill_source_out = cls(
             kind=kind,
+            credential_bound=credential_bound,
+            credential_name=credential_name,
             last_checked_at=last_checked_at,
             repo_path=repo_path,
             repo_ref=repo_ref,

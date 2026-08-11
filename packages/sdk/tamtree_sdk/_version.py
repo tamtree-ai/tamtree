@@ -266,4 +266,17 @@ from typing import Final
 # a plain-data payload rather than a Protocol member, so no hand-rolled double
 # needs updating; the `git` source fills it from `rev-parse HEAD` and treats a
 # failure to read one as non-fatal. `^1.x` pins load unchanged.
-CONTRACTS_VERSION: Final = "1.24.0"
+# 1.25.0 (skills-private-repos T3): additive — a new `tamtree_sdk.git_auth`
+# module. `git_auth_env` builds the `GIT_CONFIG_*` triple that authenticates an
+# https git remote from a basic-auth credential, with the origin-scoping,
+# host-allowlist (`credential_host_allowed`, CP-PR1 finding 1) and auth-failure
+# helpers around it, plus `url_carries_userinfo` (T5/D-PR4) — the rule that a
+# repository URL may not carry the secret itself, which both the API and the
+# `git` source enforce. The `SkillSource` Protocol is untouched: a
+# source still takes a plain dict and the server still resolves and injects, so
+# nothing a plugin implements moves. The bump is for the reason 1.7.0's was —
+# new importable surface. It lives in the SDK rather than beside either caller
+# because both need it and neither may import the other (§20.2 rule 3), and
+# because two copies of the URL-scoping rule would be two chances to get wrong
+# the one thing it exists to get right. `^1.x` pins load unchanged.
+CONTRACTS_VERSION: Final = "1.25.0"

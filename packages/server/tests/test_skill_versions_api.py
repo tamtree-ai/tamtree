@@ -132,6 +132,10 @@ async def test_a_fresh_skill_reports_no_agents_and_its_origin(api: httpx.AsyncCl
         "repo_path": None,
         "upstream_state": "unknown",
         "last_checked_at": None,
+        # T7: reported for every skill, not only git ones — a pasted skill has
+        # no repository to authenticate to, and says so rather than omitting it.
+        "credential_bound": False,
+        "credential_name": None,
     }
     assert (await _listed(api, skill["id"]))["source"]["kind"] == "paste"
 

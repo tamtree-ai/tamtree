@@ -246,11 +246,28 @@ async def update_credential(
     return _credential_out(row, oauth_status_value=status)
 
 
+#: How many dependent names a 409 spells out before it summarizes. One skills
+#: import binds the same credential to every skill it found (D-PR2), so a repo
+#: with thirty SKILL.md files would otherwise answer with a wall of names — and
+#: the message exists to make the user reconsider, which a wall does not.
+_MAX_NAMED_DEPENDENTS = 8
+
+
+def _dependents_phrase(noun: str, names: list[str]) -> str:
+    """`3 skills (a, b, c)` — the listed half of a delete refusal."""
+    plural = "" if len(names) == 1 else "s"
+    shown = names[:_MAX_NAMED_DEPENDENTS]
+    listed = ", ".join(shown)
+    if len(names) > len(shown):
+        listed += f", and {len(names) - len(shown)} more"
+    return f"{len(names)} {noun}{plural} ({listed})"
+
+
 @credentials_router.delete("/{credential_id}", status_code=204)
 async def delete_credential(
     credential_id: str, ctx: WorkspaceDep, deps: DepsDep, force: bool = False
 ) -> None:
-    """Refuses by default when MCP servers depend on this credential.
+    """Refuses by default when MCP servers or skills depend on this credential.
 
     `0016_mcp_server_credential` links servers with `ON DELETE SET NULL`, so a
     delete here does not fail -- it silently unlinks every server using this
@@ -259,14 +276,22 @@ async def delete_credential(
     to do without telling anyone: it is exactly how a working Fal.AI server
     ended up making unauthenticated calls while still reporting healthy.
 
+    Skills bound to a private repository (migration 0088) are counted the same
+    way, and lose access more sharply: `skill_source_refs.credential_id` has no
+    FK, so a forced delete leaves the id dangling and the next update check
+    answers 422 about a credential that no longer exists. There is no endpoint
+    to re-attach one -- the documented fix is to re-import the skill -- which is
+    the other reason to make the user look at the list first.
+
     So the caller is shown what depends on it and must opt in with `force`.
     Rotating a key needs no delete at all -- `PUT /credentials/{id}` replaces
-    the secret in place and every server keeps its link.
+    the secret in place, every server keeps its link, and every skill picks the
+    new secret up on its next fetch.
     """
     provider = _provider(deps)
     if not force:
         async with _tx(deps, ctx.workspace_id) as conn:
-            names = [
+            servers = [
                 str(row.name)
                 for row in (
                     await conn.execute(
@@ -278,13 +303,30 @@ async def delete_credential(
                     )
                 ).all()
             ]
-        if names:
+            skills = [
+                str(row.name)
+                for row in (
+                    await conn.execute(
+                        text(
+                            "SELECT s.name FROM skill_source_refs r"
+                            " JOIN skills s ON s.id = r.skill_id"
+                            " WHERE r.credential_id = CAST(:id AS uuid)"
+                            " AND r.workspace_id = :ws ORDER BY s.name"
+                        ),
+                        {"id": credential_id, "ws": ctx.workspace_id},
+                    )
+                ).all()
+            ]
+        phrases = [
+            _dependents_phrase(noun, names)
+            for noun, names in (("MCP server", servers), ("skill", skills))
+            if names
+        ]
+        if phrases:
             raise ApiError(
                 409,
                 "conflict",
-                f"{len(names)} MCP server{'' if len(names) == 1 else 's'} "
-                f"{'uses' if len(names) == 1 else 'use'} this credential "
-                f"({', '.join(names)}) and would lose access. "
+                f"{' and '.join(phrases)} would lose access to this credential. "
                 "Rotate the key instead, or delete with force=true.",
             )
     try:

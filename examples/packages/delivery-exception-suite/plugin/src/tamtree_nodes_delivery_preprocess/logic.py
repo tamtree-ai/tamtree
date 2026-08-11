@@ -124,9 +124,7 @@ def preprocess_shipment(raw_rows: list[dict[str, Any]]) -> dict[str, Any]:
 
     unique = deduplicate_rows(raw_rows)
     consolidated = consolidate_event(unique, raw_rows)
-    trajectory = [
-        f"preprocessor: {len(raw_rows)} raw rows -> {len(unique)} after dedup"
-    ]
+    trajectory = [f"preprocessor: {len(raw_rows)} raw rows -> {len(unique)} after dedup"]
 
     texts = [str(consolidated.get("status_description", ""))]
     texts.extend(str(r.get("status_description", "")) for r in raw_rows)
@@ -144,9 +142,7 @@ def preprocess_shipment(raw_rows: list[dict[str, Any]]) -> dict[str, Any]:
 
     noise = check_noise_override(consolidated)
     if noise:
-        trajectory.append(
-            f"preprocessor: {consolidated['status_code']} flagged as noise, skip LLM"
-        )
+        trajectory.append(f"preprocessor: {consolidated['status_code']} flagged as noise, skip LLM")
         return {
             "shipment_id": consolidated.get("shipment_id"),
             "consolidated_event": consolidated,

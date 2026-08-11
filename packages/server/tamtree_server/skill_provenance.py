@@ -123,6 +123,7 @@ async def upsert_source_ref(
     repo_ref: str | None = None,
     repo_path: str | None = None,
     source_name: str | None = None,
+    credential_id: str | None = None,
     imported_commit_sha: str | None = None,
     imported_frontmatter_version: str | None = None,
     upstream_state: str = "unknown",
@@ -135,15 +136,21 @@ async def upsert_source_ref(
 
     `source_name` is the frontmatter name upstream calls this skill, kept apart
     from `skills.name` because the latter is editable: renaming a git-imported
-    skill locally must not sever its link to the repository."""
+    skill locally must not sever its link to the repository.
+
+    `credential_id` binds a private repository's stored credential to the skill
+    (migration 0088). It is an **id, never a secret** — the secret stays in the
+    envelope-encrypted `credentials` table and is resolved at each fetch. NULL
+    means a public repository, which is every path that existed before it."""
     await conn.execute(
         text(
             "INSERT INTO skill_source_refs"
             " (id, workspace_id, skill_id, kind, repo_url, repo_ref, repo_path,"
-            "  source_name, imported_commit_sha, imported_frontmatter_version,"
-            "  upstream_state, last_checked_at)"
+            "  source_name, credential_id, imported_commit_sha,"
+            "  imported_frontmatter_version, upstream_state, last_checked_at)"
             " VALUES (:id, :ws, :skill_id, CAST(:kind AS skill_source_kind), :repo_url,"
-            "  :repo_ref, :repo_path, :source_name, :commit, :fm_version,"
+            "  :repo_ref, :repo_path, :source_name, CAST(:credential_id AS uuid),"
+            "  :commit, :fm_version,"
             "  CAST(:upstream_state AS skill_upstream_state),"
             "  CASE WHEN :touch THEN now() ELSE NULL END)"
             " ON CONFLICT (skill_id) DO UPDATE SET"
@@ -152,6 +159,7 @@ async def upsert_source_ref(
             "  repo_ref = EXCLUDED.repo_ref,"
             "  repo_path = EXCLUDED.repo_path,"
             "  source_name = EXCLUDED.source_name,"
+            "  credential_id = EXCLUDED.credential_id,"
             "  imported_commit_sha = EXCLUDED.imported_commit_sha,"
             "  imported_frontmatter_version = EXCLUDED.imported_frontmatter_version,"
             "  upstream_state = EXCLUDED.upstream_state,"
@@ -167,6 +175,7 @@ async def upsert_source_ref(
             "repo_ref": repo_ref,
             "repo_path": repo_path,
             "source_name": source_name,
+            "credential_id": credential_id or None,
             "commit": imported_commit_sha,
             "fm_version": imported_frontmatter_version,
             "upstream_state": upstream_state,

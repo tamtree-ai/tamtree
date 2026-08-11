@@ -942,6 +942,77 @@ async def test_preview_run_simulate_flag_reaches_the_workflow(
     assert run_input["simulate"] is True
 
 
+async def _create_topic_flow(api: httpx.AsyncClient) -> dict[str, Any]:
+    """A draft that reads the trigger payload: `greet` copies `$json['topic']`."""
+    definition = dict(
+        DRAFT_DEFINITION,
+        nodes=[
+            {"id": "start", "type": "tamtree.manual_trigger", "position": [0.0, 0.0]},
+            {
+                "id": "greet",
+                "type": "tamtree.set",
+                "position": [1.0, 0.0],
+                "params": {"fields": {"greeting": "{{ $json['topic'] }}"}},
+            },
+        ],
+    )
+    response = await api.post(
+        "/api/flows", json={"name": "payload flow", "definition": definition}, headers=CSRF
+    )
+    assert response.status_code == 201, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+async def test_test_run_input_reaches_the_trigger(api: httpx.AsyncClient) -> None:
+    """The editor's trigger payload is injected as the trigger's item, so an
+    expression over `$json` resolves exactly as it does on a `/v1 …/run`."""
+    flow = await _create_topic_flow(api)
+    started = await api.post(
+        f"/api/flows/{flow['id']}/test-run",
+        json={"input": {"topic": "the water cycle"}},
+        headers=CSRF,
+    )
+    assert started.status_code == 202, started.text
+    run = started.json()
+    assert (await _wait_terminal(api, run["id"]))["status"] == "succeeded"
+
+    output = (await api.get(f"/api/runs/{run['id']}/nodes/greet/output")).json()
+    assert output["ports"]["main"][0]["json"]["greeting"] == "the water cycle"
+
+
+async def test_test_run_without_input_still_emits_one_empty_item(
+    api: httpx.AsyncClient,
+) -> None:
+    """No payload keeps the pre-existing behaviour: the manual trigger emits a
+    single empty item, so the same flow runs with nothing to read — the
+    whole-string expression resolves to the raw missing value (§6.7)."""
+    flow = await _create_topic_flow(api)
+    started = await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)
+    assert started.status_code == 202, started.text
+    run = started.json()
+    assert (await _wait_terminal(api, run["id"]))["status"] == "succeeded"
+
+    output = (await api.get(f"/api/runs/{run['id']}/nodes/greet/output")).json()
+    assert output["ports"]["main"][0]["json"]["greeting"] is None
+
+
+async def test_test_run_input_is_not_saved_into_the_draft(api: httpx.AsyncClient) -> None:
+    """The payload is run state: it rides the request and the stored draft is
+    untouched (sample data that *is* saved with the flow is `pinned_data`)."""
+    flow = await _create_topic_flow(api)
+    started = await api.post(
+        f"/api/flows/{flow['id']}/test-run",
+        json={"input": {"topic": "photosynthesis"}},
+        headers=CSRF,
+    )
+    assert started.status_code == 202, started.text
+
+    reloaded = (await api.get(f"/api/flows/{flow['id']}")).json()
+    assert reloaded["definition"]["pinned_data"] == {}
+    assert reloaded["definition"] == flow["definition"]
+
+
 # -- pinned data + partial execution (P3.4) ---------------------------------------
 
 PINNED_START = [{"json": {"seed": "s1"}, "binary": None}]

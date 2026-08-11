@@ -336,12 +336,23 @@ export const deactivateFlow = (id: string) =>
   api<StudioFlow>(`/api/flows/${id}/deactivate`, { method: 'POST' });
 
 /** Run the draft; with `startNodeId` (P3.4) only that step and its
- *  downstream execute — upstream data comes from pinned outputs. */
-export const startTestRun = (flowId: string, startNodeId?: string) =>
-  api<StudioRun>(`/api/flows/${flowId}/test-run`, {
+ *  downstream execute — upstream data comes from pinned outputs. `input` is the
+ *  trigger payload for this run (same shape as `/v1 …/run`), staged per run and
+ *  never saved into the draft. */
+export const startTestRun = (
+  flowId: string,
+  startNodeId?: string,
+  input?: Record<string, unknown>,
+) => {
+  const body = {
+    ...(startNodeId ? { start_node_id: startNodeId } : {}),
+    ...(input ? { input } : {}),
+  };
+  return api<StudioRun>(`/api/flows/${flowId}/test-run`, {
     method: 'POST',
-    ...(startNodeId ? { body: { start_node_id: startNodeId } } : {}),
+    ...(Object.keys(body).length > 0 ? { body } : {}),
   });
+};
 
 export interface RunListFilters {
   flowId?: string;

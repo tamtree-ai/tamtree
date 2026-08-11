@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui/toast';
@@ -108,6 +108,9 @@ function stubApi(
    *  confirm gate reads. Defaults leave `mandatoryDependsOnUnusableJudge`
    *  false (no mandatory policy), so existing tests are unaffected. */
   guardrails?: { judgeProfile?: string | null; models?: unknown[]; policies?: unknown[] },
+  /** Other flows the same session can navigate to (editor→editor keeps this
+   *  page mounted, so a test can move between them). */
+  others: StudioFlow[] = [],
 ) {
   vi.stubGlobal(
     'fetch',
@@ -121,6 +124,8 @@ function stubApi(
           }),
         );
       if (url.endsWith('/api/node-types')) return json({ items: MANIFESTS });
+      const other = others.find((candidate) => url.endsWith(`/api/flows/${candidate.id}`));
+      if (other) return json(other);
       if (refusal && url.endsWith('/api/flows/flow-1') && init?.method === 'PUT')
         return json(refusal.body, refusal.status);
       if (url.endsWith('/api/flows/flow-1')) return json(current);
@@ -197,6 +202,94 @@ describe('FlowEditorPage run affordance (Task 1.1, DoD-2)', () => {
     renderEditor();
     expect(await screen.findByText(/add an Agent to this crew/)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled());
+  });
+});
+
+describe('FlowEditorPage test input', () => {
+  /** The body of the POST …/test-run the page fired, if any. */
+  function testRunBody(): unknown {
+    const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    const call = fetchMock.mock.calls.find(
+      ([input, init]) =>
+        String(input).endsWith('/api/flows/flow-1/test-run') &&
+        (init as RequestInit | undefined)?.method === 'POST',
+    );
+    const body = (call?.[1] as RequestInit | undefined)?.body;
+    return typeof body === 'string' ? JSON.parse(body) : undefined;
+  }
+
+  async function setPayload(text: string) {
+    fireEvent.click(await screen.findByRole('button', { name: /test input/i }));
+    // Scoped to the dialog: the editor header has a Save button of its own.
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.change(dialog.getByLabelText('Test input payload'), { target: { value: text } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+  }
+
+  it('sends the saved payload with the next test run', async () => {
+    stubApi(flow('pipeline'));
+    renderEditor();
+
+    await setPayload('{"topic": "the water cycle"}');
+    fireEvent.click(screen.getByRole('button', { name: /test run/i }));
+
+    await waitFor(() => expect(testRunBody()).toEqual({ input: { topic: 'the water cycle' } }));
+  });
+
+  it('sends no payload when the box was never filled in', async () => {
+    stubApi(flow('pipeline'));
+    renderEditor();
+
+    fireEvent.click(await screen.findByRole('button', { name: /test run/i }));
+
+    await waitFor(() =>
+      expect((globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls).toContainEqual(
+        expect.arrayContaining([expect.stringContaining('/test-run')]),
+      ),
+    );
+    expect(testRunBody()).toBeUndefined();
+  });
+
+  it('drops the payload when the editor moves to another workflow', async () => {
+    // Composing navigates editor→editor on the same route, which keeps this
+    // page mounted — so flow-2 must not inherit what was typed for flow-1.
+    const second: StudioFlow = { ...flow('pipeline'), id: 'flow-2', name: 'Another' };
+    stubApi(flow('pipeline'), undefined, undefined, [second]);
+    const router = createMemoryRouter(
+      [{ path: '/flows/:id/edit', element: <FlowEditorPage /> }],
+      { initialEntries: ['/flows/flow-1/edit'] },
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <RouterProvider router={router} />
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+
+    await setPayload('{"topic": "the water cycle"}');
+    expect(await screen.findByRole('button', { name: 'Test input •' })).toBeInTheDocument();
+
+    await router.navigate('/flows/flow-2/edit');
+
+    expect(await screen.findByRole('button', { name: 'Test input' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Test input •' })).not.toBeInTheDocument();
+  });
+
+  it('marks the control once a payload is set, and never offers it on a crew', async () => {
+    stubApi(flow('pipeline'));
+    const { unmount } = renderEditor();
+
+    expect(await screen.findByRole('button', { name: 'Test input' })).toBeInTheDocument();
+    await setPayload('{"topic": "erosion"}');
+    expect(await screen.findByRole('button', { name: 'Test input •' })).toBeInTheDocument();
+    unmount();
+
+    stubApi(flow('crew'));
+    renderEditor();
+    await screen.findByRole('button', { name: /test chat/i });
+    expect(screen.queryByRole('button', { name: /test input/i })).not.toBeInTheDocument();
   });
 });
 

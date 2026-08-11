@@ -19,10 +19,12 @@ class SkillImportBody:
     Attributes:
         source (str):
         config (Union[Unset, SkillImportBodyConfig]):
+        credential_id (Union[Unset, str]):  Default: ''.
     """
 
     source: str
     config: Union[Unset, "SkillImportBodyConfig"] = UNSET
+    credential_id: Union[Unset, str] = ""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -31,6 +33,8 @@ class SkillImportBody:
         config: Union[Unset, dict[str, Any]] = UNSET
         if not isinstance(self.config, Unset):
             config = self.config.to_dict()
+
+        credential_id = self.credential_id
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -41,6 +45,8 @@ class SkillImportBody:
         )
         if config is not UNSET:
             field_dict["config"] = config
+        if credential_id is not UNSET:
+            field_dict["credential_id"] = credential_id
 
         return field_dict
 
@@ -58,9 +64,12 @@ class SkillImportBody:
         else:
             config = SkillImportBodyConfig.from_dict(_config)
 
+        credential_id = d.pop("credential_id", UNSET)
+
         skill_import_body = cls(
             source=source,
             config=config,
+            credential_id=credential_id,
         )
 
         skill_import_body.additional_properties = d

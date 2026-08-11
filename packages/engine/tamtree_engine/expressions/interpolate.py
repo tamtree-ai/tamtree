@@ -10,6 +10,7 @@ would not be). A `{{` with no closing `}}` stays literal text.
 from dataclasses import dataclass
 from typing import Any
 
+from tamtree_engine.expressions.errors import ExpressionError
 from tamtree_engine.expressions.evaluator import ExpressionScope, _scan_string_end, evaluate
 
 __all__ = ["resolve", "resolve_string"]
@@ -75,6 +76,21 @@ def resolve_string(text: str, scope: ExpressionScope | None = None) -> Any:
     return "".join(parts)
 
 
+def _resolve_step(value: Any, scope: ExpressionScope | None, step: str) -> Any:
+    """Resolve one entry of a container parameter, recording which one.
+
+    A parameter is often a map or a list — Set's `fields`, HTTP's `headers` —
+    and "the 'fields' parameter is wrong" is not a place to look when there are
+    twelve of them. Building the path up as the recursion unwinds costs nothing
+    on the success path and lands the author on the one row that failed.
+    """
+    try:
+        return resolve(value, scope)
+    except ExpressionError as error:
+        error.field = step if error.field is None else f"{step}.{error.field}"
+        raise
+
+
 def resolve(value: Any, scope: ExpressionScope | None = None) -> Any:
     """Resolve `{{ }}` expressions anywhere inside a parameter value —
     strings directly, containers recursively, everything else untouched.
@@ -82,7 +98,7 @@ def resolve(value: Any, scope: ExpressionScope | None = None) -> Any:
     if isinstance(value, str):
         return resolve_string(value, scope)
     if isinstance(value, dict):
-        return {key: resolve(item, scope) for key, item in value.items()}
+        return {key: _resolve_step(item, scope, str(key)) for key, item in value.items()}
     if isinstance(value, list):
-        return [resolve(item, scope) for item in value]
+        return [_resolve_step(item, scope, str(index)) for index, item in enumerate(value)]
     return value

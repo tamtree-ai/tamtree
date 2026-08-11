@@ -8,6 +8,12 @@ from pydantic import AliasChoices, Field
 from pydantic.fields import FieldInfo
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
+#: The git hosts a stored credential may be sent to when `TAMTREE_SKILL_CREDENTIAL_HOSTS`
+#: is unset — the three the private-repo import was built for. Named here rather
+#: than inlined as a default string so the settings test and the API error
+#: message quote the same list.
+DEFAULT_SKILL_CREDENTIAL_HOSTS = ("github.com", "gitlab.com", "bitbucket.org")
+
 
 def _env_aliases(field: FieldInfo) -> list[str]:
     """Every environment variable name a field can be read from."""
@@ -174,6 +180,23 @@ class Settings(BaseSettings):
     egress_block_private: bool | None = Field(
         default=None, validation_alias="TAMTREE_EGRESS_BLOCK_PRIVATE"
     )
+    # CP-PR1 finding 1: which git hosts may receive a *stored* credential on a
+    # private-skill import. The repository URL is editor-supplied and `git clone`
+    # does not pass `SafeHttpClient`, so without this an editor can read any
+    # `basic_auth` secret in the workspace by importing from a host they run —
+    # against a credentials API that deliberately never returns `data`.
+    #
+    # Comma-separated hostnames; unset means `github.com, gitlab.com,
+    # bitbucket.org`. Setting it **replaces** that list rather than extending it,
+    # so an operator running a self-hosted GitLab names everything they use. An
+    # entry covers its subdomains but never a lookalike (`evil-github.com` does
+    # not match `github.com`); `*` disables the check for an instance that would
+    # rather manage egress at the network. Raw string + `_effective`, the house
+    # pattern: a malformed value degrades to the safe default instead of failing
+    # every `Settings()` construction.
+    skill_credential_hosts: str = Field(
+        default="", validation_alias="TAMTREE_SKILL_CREDENTIAL_HOSTS"
+    )
     # D-E8 (T3.2b): show the operator's `error_reports` capture — traceback and
     # all — under a failed run's banner. **A deployment-level statement about
     # the audience, never a workspace setting**: its meaning is "everyone who
@@ -335,6 +358,16 @@ class Settings(BaseSettings):
         if self.egress_block_private is not None:
             return self.egress_block_private
         return self.env == "prod"
+
+    def skill_credential_hosts_effective(self) -> list[str]:
+        """The git hosts allowed to receive a stored credential.
+
+        Closed by default and closed on a malformed value: an unset or
+        all-whitespace setting is the built-in list, never "anything". The three
+        defaults are the hosts the feature was built for; `*` is the documented
+        way out for an instance that constrains egress elsewhere."""
+        entries = [entry.strip() for entry in self.skill_credential_hosts.split(",")]
+        return [entry for entry in entries if entry] or list(DEFAULT_SKILL_CREDENTIAL_HOSTS)
 
     def default_max_concurrent_runs_effective(self) -> int | None:
         """P9.7: the instance default concurrent-run cap, or None for

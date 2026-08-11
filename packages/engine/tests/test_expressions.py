@@ -480,3 +480,114 @@ class TestWorkflowVariables:
             'draft is {{ $vars["draft_ready"] }}', scope(variables={"draft_ready": "NO"})
         )
         assert resolved == "draft is NO"
+
+
+class TestErrorsAreReadableByAuthors:
+    """The message a flow author reads when an expression does not work out.
+
+    §6.7's forgiving missing-key rule means a typo or an absent field surfaces
+    one step *later* in the path, as an operation on `None`. Left alone, that
+    reaches the run page as the interpreter's own words ("'NoneType' object is
+    not subscriptable") — which name no parameter, no expression and no next
+    move. These assert the translation, because the whole value of the feature
+    is in the wording.
+    """
+
+    NO_PYTHON = ("NoneType", "subscriptable", "not iterable", "unsupported operand")
+
+    def assert_readable(self, error: ExpressionError) -> None:
+        for leak in self.NO_PYTHON:
+            assert leak not in str(error), f"interpreter wording leaked: {error}"
+
+    def test_empty_step_of_a_path_names_the_step_that_was_empty(self) -> None:
+        error = raises_expr_error_with('$vars["data"]["items"]', {"data": None})
+        self.assert_readable(error)
+        # The *base* is named, not the subscript that raised: the author has to
+        # know which half of the path came back with nothing.
+        # `ast.unparse` normalizes quoting, so the quoted text is the author's
+        # expression re-rendered — `expression` on the error keeps it verbatim.
+        assert "$vars['data'] is empty" in error.message
+        assert "['items']" in error.message
+        assert error.hint is not None
+
+    def test_hint_offers_a_guard_the_author_can_paste(self) -> None:
+        error = raises_expr_error_with('$vars["data"]["items"]', {"data": None})
+        assert error.hint is not None
+        assert "{{ $vars['data']['items'] if $vars['data'] else '' }}" in error.hint
+
+    def test_indexing_a_list_by_name_suggests_a_position(self) -> None:
+        error = raises_expr_error("$json['tags']['name']")
+        self.assert_readable(error)
+        assert "is a list" in error.message
+        assert "$json['tags'][0]['name']" in error.message
+
+    def test_position_past_the_end_says_how_many_there_are(self) -> None:
+        error = raises_expr_error("$json['tags'][9]")
+        self.assert_readable(error)
+        assert "has only 3 items" in error.message
+        assert error.hint is not None and "[2]" in error.hint
+
+    def test_position_into_an_empty_list_says_it_is_empty(self) -> None:
+        error = raises_expr_error("$node('Empty').items[0]")
+        self.assert_readable(error)
+        assert "is empty" in error.message
+
+    def test_attribute_on_an_empty_node_names_the_node(self) -> None:
+        # `$node("Empty").json` is None (the node emitted nothing), so the
+        # author's next `.` is where they find out.
+        error = raises_expr_error("$node('Empty').json['id']")
+        self.assert_readable(error)
+        assert "$node('Empty').json is empty" in error.message
+
+    @pytest.mark.parametrize(
+        "expression",
+        [
+            '$vars["count"] + 1',
+            '$vars["count"] > 5',
+            'len($vars["count"])',
+            '-$vars["count"]',
+        ],
+    )
+    def test_arithmetic_and_calls_name_the_empty_operand(self, expression: str) -> None:
+        error = raises_expr_error_with(expression, {"count": None})
+        self.assert_readable(error)
+        assert "$vars['count'] is empty (null)" in error.message
+
+    def test_scalar_subscript_says_what_the_value_actually_is(self) -> None:
+        error = raises_expr_error("$json['name']['first']")
+        self.assert_readable(error)
+        assert "$json['name'] is text" in error.message
+
+    def test_error_reports_the_parameter_and_expression_it_came_from(self) -> None:
+        error = raises_expr_error_with('$vars["data"]["items"]', {"data": None})
+        error.field = "url"  # what ctx.param attaches
+        bag = error.as_node_error()
+        assert bag["code"] == "EXPR_ERROR"
+        assert bag["field"] == "url"
+        assert bag["expression"] == '$vars["data"]["items"]'
+        assert bag["hint"]
+        # One line for the readers that only get one — parameter, expression,
+        # what went wrong and what to do, in that order.
+        assert str(error).startswith('The \'url\' parameter ({{ $vars["data"]["items"] }}): ')
+        assert error.hint is not None and error.hint in str(error)
+        # …as two sentences, not one run-on.
+        assert ". Check that" in str(error)
+
+    def test_expression_only_errors_still_say_where(self) -> None:
+        error = raises_expr_error("$json['tags']['name']")
+        assert error.field is None
+        assert str(error).startswith("The expression {{ $json['tags']['name'] }}: ")
+
+    def test_a_container_parameter_names_the_entry_that_failed(self) -> None:
+        # Set's `fields` and HTTP's `headers` are maps: "the 'fields' parameter
+        # is wrong" is not a place to look when there are a dozen rows in it.
+        with pytest.raises(ExpressionError) as excinfo:
+            resolve(
+                {"greeting": "hi", "oops": "{{ $vars['data']['items'] }}"},
+                scope(variables={"data": None}),
+            )
+        assert excinfo.value.field == "oops"
+
+        with pytest.raises(ExpressionError) as excinfo:
+            resolve([{"deep": "{{ $vars['data']['items'] }}"}], scope(variables={"data": None}))
+        assert excinfo.value.field == "0.deep"

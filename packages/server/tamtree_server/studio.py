@@ -14,6 +14,9 @@ Draft test-run (§6.2): the current `flows.draft_definition` is snapshotted
 into the object store under `draft_definition_key(ws, run_id)` — recorded on
 the run as `input_ref` — and the run starts with `flow_version = 0`, so the
 worker executes exactly what was tested even while the draft keeps changing.
+An optional trigger payload is staged alongside it under
+`trigger_input_key(ws, run_id)`, so a trigger-rooted draft can be tested with
+real input instead of the empty item a payload-less manual run produces.
 
 SSE (§6.10): `GET /api/runs/{id}/stream` serves the lifecycle stream with
 `Last-Event-ID` replay (the Redis Stream entry ID is the SSE `id:`). Long-
@@ -50,6 +53,7 @@ from tamtree_engine import (
     draft_definition_key,
     partial_run_nodes,
     run_options_key,
+    trigger_input_key,
 )
 from tamtree_sdk import FlowDefinition, Item, PluginRegistry, ToolLimits, ToolSpec, WorkspaceContext
 from tamtree_sdk.ids import uuid7
@@ -146,10 +150,17 @@ class StudioTestRunIn(BaseModel):
     flow — everything upstream must be covered by pinned outputs. `simulate`
     (P7.4) is the editor "Preview run": the same mode eval case runs use —
     side-effecting tools return mocks and every call is recorded, so a
-    preview can never fire a real side effect."""
+    preview can never fire a real side effect.
+
+    `input` is the trigger payload, in the same shape `/v1 …/run` takes: one
+    JSON object becomes the trigger's single item, so `{{ $json['topic'] }}`
+    resolves in the editor exactly as it does on a triggered run. It is run
+    state, not flow state — it is staged per run and never enters the draft
+    definition (that is what `pinned_data` is for)."""
 
     start_node_id: str | None = None
     simulate: bool = False
+    input: dict[str, Any] | None = None
 
 
 class FlowTagOut(BaseModel):
@@ -1508,6 +1519,14 @@ async def test_run(
     if start_node_id is not None:
         await deps.object_store.put_json(
             run_options_key(ctx.workspace_id, run_id), {"start_node_id": start_node_id}
+        )
+    # The trigger payload rides its own key, not the run's `input_ref` (which a
+    # draft run already spends on the definition snapshot). The engine reads it
+    # by key for any node whose manifest kind is "trigger", so this is the same
+    # injection path `/v1 …/run` and the webhook ingress use.
+    if body is not None and body.input is not None:
+        await deps.object_store.put_json(
+            trigger_input_key(ctx.workspace_id, run_id), {"main": [{"json": body.input}]}
         )
     async with _tx(deps, ctx.workspace_id) as conn:
         # P9.7: 429 in the INSERT's own transaction (advisory-lock exact).

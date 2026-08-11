@@ -48,7 +48,7 @@ import {
   runDurationMs,
 } from '../lib/format';
 import { createProposal, type CreateProposalBody } from '../lib/proposals';
-import { parseRunFailure } from '../lib/run-errors';
+import { parseRunFailure, parseStepFailure } from '../lib/run-errors';
 import { cn } from '../lib/utils';
 
 const TERMINAL_RUN = new Set(['succeeded', 'failed', 'cancelled']);
@@ -81,9 +81,34 @@ export function autoPickStep(steps: StepOut[]): StepOut | null {
   return steps.find((step) => step.status === 'failed') ?? steps[steps.length - 1];
 }
 
-function errorMessage(error: Record<string, unknown> | null): string {
-  if (error && typeof error.message === 'string') return error.message;
-  return error ? JSON.stringify(error) : 'This step failed.';
+/**
+ * Why a step failed, laid out so the author can act without opening a log.
+ *
+ * The three optional pieces each answer a different question and so each get
+ * their own line: `field` says which parameter to open, `expression` shows the
+ * text to edit (verbatim, in the `{{ }}` the author typed), and `hint` says
+ * what to do about it. A failure with none of them — a node that raised a
+ * plain error — degrades to just the sentence, which is what this box has
+ * always shown.
+ */
+function StepFailureNotice({ error }: { error: Record<string, unknown> | null }) {
+  const failure = parseStepFailure(error);
+  return (
+    <div className="mb-3 rounded bg-critical-soft px-3 py-2 text-[12.5px] text-critical-ink">
+      {failure.field && (
+        <p className="mb-0.5 font-semibold">
+          Problem with the “{failure.field}” setting on this step
+        </p>
+      )}
+      <p>{failure.message}</p>
+      {failure.expression && (
+        <pre className="mt-1.5 overflow-x-auto rounded bg-surface-2 px-2 py-1 font-mono text-[11.5px] text-ink">
+          {`{{ ${failure.expression.trim()} }}`}
+        </pre>
+      )}
+      {failure.hint && <p className="mt-1.5 text-ink-2">{failure.hint}</p>}
+    </div>
+  );
 }
 
 /** Where a "suggest a fix" on this step should land (P7.7 trace-to-fix):
@@ -448,11 +473,7 @@ function StepInspector({
         <RunStatusBadge status={step.status} />
       </div>
       <div className="p-4.5">
-        {step.status === 'failed' && (
-          <div className="mb-3 rounded bg-critical-soft px-3 py-2 text-[12.5px] text-critical-ink">
-            {errorMessage(step.error)}
-          </div>
-        )}
+        {step.status === 'failed' && <StepFailureNotice error={step.error} />}
         {!finished && (
           <p className="text-[12.5px] text-ink-3">Waiting for this step to finish…</p>
         )}

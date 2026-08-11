@@ -79,6 +79,39 @@ export function parseRunFailure(error: Record<string, unknown> | null | undefine
   };
 }
 
+/**
+ * A failed *step*, as its `error` bag describes it.
+ *
+ * The run-level banner above answers "whose problem is this?"; a step failure
+ * has already been blamed and answers the next question — *what exactly*, and
+ * where to go and change it. The worker sends the pieces separately (§6.7
+ * expression errors carry the parameter, the expression as written, and the
+ * next move) precisely so this surface can lay them out instead of running
+ * them together into one sentence.
+ */
+export interface StepFailure {
+  /** What went wrong, in the author's own terms. Never an interpreter message. */
+  message: string;
+  /** The parameter that held the failing expression, when it was one. */
+  field: string | null;
+  /** The expression as written, without its `{{ }}`. */
+  expression: string | null;
+  /** The suggested next move, when the worker had one. */
+  hint: string | null;
+}
+
+/** Read a failed step's `error` bag. Always returns something to show — a step
+ *  that failed with an unreadable bag still says so. */
+export function parseStepFailure(error: Record<string, unknown> | null | undefined): StepFailure {
+  const message = str(error?.message);
+  return {
+    message: message ?? (error ? JSON.stringify(error) : 'This step failed.'),
+    field: str(error?.field),
+    expression: str(error?.expression),
+    hint: str(error?.hint),
+  };
+}
+
 interface FailureCopy {
   /** Banner heading — the answer to "whose problem is this?" in four words. */
   title: string;

@@ -16,18 +16,27 @@
  * `origin` is what the server records as provenance, and it is *the client's
  * claim about itself* — `git` and `template` are refused here (the server 422s),
  * so a paste can never wear a "from Git" trust cue.
+ *
+ * A private repository is authenticated by picking a stored credential, never by
+ * writing one into the URL. The `token@host` form is refused here as well as at
+ * the server, because saying it before the round trip is the difference between
+ * a correction and a rejection — and because that URL is how everyone writes
+ * their first private import.
  */
 
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileUp, GitBranch, ShieldCheck } from 'lucide-react';
 import { useRef, useState } from 'react';
+import { Link } from 'react-router';
 
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Modal } from '../ui/modal';
 import { Notice } from '../ui/notice';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
+import { listCredentials } from '../../lib/credentials';
 import {
   createSkill,
   importSkillsFromSource,
@@ -60,8 +69,43 @@ const TABS: { key: ImportTab; label: string }[] = [
 
 const MAX_UPLOAD_FILES = 20;
 
+/** Git over https *is* HTTP basic auth, so this is the one credential type that
+ *  can authenticate a repository. Filtering rather than listing everything keeps
+ *  a user from picking an OAuth2 or bearer credential and getting a 401 from the
+ *  remote as their explanation. */
+const GIT_CREDENTIAL_TYPE = 'basic_auth';
+
+/** Radix forbids an empty `SelectItem` value, so "public repository" needs a
+ *  name of its own. Never sent — it maps back to no credential at submit. */
+const NO_CREDENTIAL = 'none';
+
 function errorMessage(cause: unknown): string {
   return cause instanceof Error ? cause.message : 'Something went wrong.';
+}
+
+/** Mirrors `tamtree_sdk.git_auth.url_carries_userinfo`: only the *authority* is
+ *  inspected, so `?ref=v1@2` is an ordinary URL and `https://tok@github.com/x`
+ *  is not. Unparseable URLs are left to the https check to reject. */
+function urlCarriesUserinfo(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return parsed.username !== '' || parsed.password !== '';
+  } catch {
+    return false;
+  }
+}
+
+/** Why this URL cannot be imported, or `null` if it can. Both cases end at the
+ *  same server refusal; the difference is that only one of them has a fix the
+ *  user can see, so the messages are not shared. */
+function urlProblem(raw: string): string | null {
+  const url = raw.trim();
+  if (url === '') return null;
+  if (!url.startsWith('https://')) return 'Only https:// repository URLs can be imported.';
+  if (urlCarriesUserinfo(url)) {
+    return 'Remove the username or token before the “@” — pick a stored credential below instead, so the secret never travels in the URL.';
+  }
+  return null;
 }
 
 /** "Imported 3 skills — they're being safety-checked now." */
@@ -84,6 +128,8 @@ export function SkillImportDialog({
   const [url, setUrl] = useState('');
   const [ref, setRef] = useState('');
   const [path, setPath] = useState('');
+  //: `''` = public repository, which is what almost every import is.
+  const [credentialId, setCredentialId] = useState('');
   const [pasted, setPasted] = useState('');
   const [files, setFiles] = useState<File[]>([]);
   //: How many the picker dropped to reach `MAX_UPLOAD_FILES`. Silently keeping
@@ -97,9 +143,24 @@ export function SkillImportDialog({
 
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['skills'] });
 
+  // Only while the dialog is open: the skills listing renders this component
+  // closed, and a credential list is not something to fetch on every page view.
+  const credentials = useQuery({
+    queryKey: ['credentials'],
+    queryFn: listCredentials,
+    enabled: isOpen,
+  });
+  const gitCredentials = (credentials.data?.items ?? []).filter(
+    (entry) => entry.type === GIT_CREDENTIAL_TYPE,
+  );
+
   const gitImport = useMutation({
     mutationFn: () =>
-      importSkillsFromSource('git', { url: url.trim(), ref: ref.trim(), path: path.trim() }),
+      importSkillsFromSource(
+        'git',
+        { url: url.trim(), ref: ref.trim(), path: path.trim() },
+        credentialId || undefined,
+      ),
     onSuccess: (imported) => {
       setResult(imported);
       invalidate();
@@ -153,20 +214,21 @@ export function SkillImportDialog({
     setUrl('');
     setRef('');
     setPath('');
+    setCredentialId('');
     setPasted('');
     setFiles([]);
     setDropped(0);
     onClose();
   };
 
-  const urlLooksWrong = url.trim() !== '' && !url.trim().startsWith('https://');
+  const urlWrong = urlProblem(url);
   const busy = gitImport.isPending || pasteImport.isPending || uploadImport.isPending;
 
   const action: { label: string; disabled: boolean; run: () => void } =
     tab === 'git'
       ? {
           label: 'Import from Git',
-          disabled: url.trim() === '' || urlLooksWrong,
+          disabled: url.trim() === '' || urlWrong !== null,
           run: () => {
             reset();
             gitImport.mutate();
@@ -242,10 +304,8 @@ export function SkillImportDialog({
                 value={url}
                 onChange={(event) => setUrl(event.target.value)}
               />
-              {urlLooksWrong ? (
-                <p className="text-[12px] text-critical-ink">
-                  Only https:// repository URLs can be imported.
-                </p>
+              {urlWrong ? (
+                <p className="text-[12px] text-critical-ink">{urlWrong}</p>
               ) : (
                 <p className="text-[12px] text-ink-3">
                   Marketplace pages usually point at a GitHub repository — paste that repository’s
@@ -272,6 +332,45 @@ export function SkillImportDialog({
                   onChange={(event) => setPath(event.target.value)}
                 />
               </div>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              {gitCredentials.length === 0 ? (
+                <>
+                  <Label>Credential</Label>
+                  <p className="text-[12px] text-ink-3">
+                    Public repositories need none. To import a private one, save a{' '}
+                    <span className="font-semibold text-ink-2">Basic auth</span> credential under{' '}
+                    <Link to="/credentials" className="font-semibold text-brand hover:underline">
+                      Credentials
+                    </Link>{' '}
+                    — an access token goes in the password field — then come back.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <Label htmlFor="import-credential">Credential</Label>
+                  <Select
+                    value={credentialId || NO_CREDENTIAL}
+                    onValueChange={(value) => setCredentialId(value === NO_CREDENTIAL ? '' : value)}
+                  >
+                    <SelectTrigger id="import-credential" aria-label="Credential">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NO_CREDENTIAL}>None — public repository</SelectItem>
+                      {gitCredentials.map((entry) => (
+                        <SelectItem key={entry.id} value={entry.id}>
+                          {entry.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-[12px] text-ink-3">
+                    Only needed for a private repository. It stays bound to the skills this import
+                    creates, so update checks can authenticate too.
+                  </p>
+                </>
+              )}
             </div>
             <p className="flex items-start gap-2 text-[12px] text-ink-3">
               <GitBranch size={14} aria-hidden className="mt-0.5 shrink-0" />

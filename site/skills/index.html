@@ -587,6 +587,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#importing-from-a-private-repository" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Importing from a private repository
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#update-alerts-for-imported-skills" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2727,6 +2738,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#importing-from-a-private-repository" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Importing from a private repository
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#update-alerts-for-imported-skills" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2857,7 +2879,7 @@ from, and the skill page records which route each skill took.</p>
 </tr>
 <tr>
 <td><strong>From Git</strong></td>
-<td>Import every <code>SKILL.md</code> in a repository (or every flat <code>.md</code>, for a <code>tamtree pull</code> export tree). <code>https://</code> URLs only.</td>
+<td>Import every <code>SKILL.md</code> in a repository (or every flat <code>.md</code>, for a <code>tamtree pull</code> export tree). <code>https://</code> URLs only; private repositories authenticate with a <a href="#importing-from-a-private-repository">stored credential</a>.</td>
 </tr>
 <tr>
 <td><strong>Upload or paste</strong></td>
@@ -2881,6 +2903,48 @@ without adding a capability.</p>
   that was scanned at import time. If it names a URL, the agent reads the URL
   as words — nothing goes and gets it.</li>
 </ul>
+<h2 id="importing-from-a-private-repository">Importing from a private repository<a class="headerlink" href="#importing-from-a-private-repository" title="Permanent link">&para;</a></h2>
+<p>Pick a <strong>credential</strong> on the Git tab and the import authenticates with it. The
+credential is an ordinary Basic auth credential from the credential store — git
+over <code>https://</code> <em>is</em> HTTP basic auth, so a GitHub or GitLab personal access
+token goes in the <strong>password</strong> field and the username is whatever the host
+ignores. Only Basic auth credentials are offered; an OAuth one would hand you a
+401 from the remote as its explanation.</p>
+<p><strong>Do not put the token in the URL.</strong> <code>https://ghp_xxx@github.com/acme/private.git</code>
+is refused, with a pointer to the picker directly below it. That URL form fails
+three ways at once: the token lands in git's command line, where <code>ps</code> is
+readable by every other process on the machine; the URL is stored redacted, so
+every later check runs anonymously; and nothing tells you either happened. The
+credential travels to git through the environment instead, and appears in no
+command line and no log.</p>
+<p>A few consequences worth knowing before you rely on it:</p>
+<ul>
+<li><strong>The binding outlives the import.</strong> Update checks and update fetches
+  re-resolve the same credential, so a private repository keeps working rather
+  than importing once and failing forever.</li>
+<li><strong>Rotating the credential is enough.</strong> Update the secret in the credential
+  store and the next check uses it — nothing to re-import.</li>
+<li><strong>Deleting it is refused while skills use it.</strong> The error names them (and the
+  MCP servers, if any). Rotate instead of deleting; if you force the delete
+  anyway, those skills fail their next check with a message saying the
+  credential is gone and asking for a re-import.</li>
+<li><strong>One import, one binding.</strong> Thirty skills out of one repository all share the
+  credential that imported them.</li>
+<li><strong>The name is visible, the secret never is.</strong> The skill page's provenance
+  panel names the bound credential, the same way the picker does. Nothing shows
+  the secret, not even masked.</li>
+</ul>
+<p>Two limits are deliberate. Only <code>https://</code> remotes are supported — no SSH keys,
+no GitHub App flow. And a stored credential is only ever sent to an allowlisted
+host: <strong>github.com, gitlab.com and bitbucket.org</strong> unless your operator sets
+<a href="../reference/env-vars/"><code>TAMTREE_SKILL_CREDENTIAL_HOSTS</code></a>. Without that list,
+anyone who can import a skill could read any Basic auth secret in the workspace
+by pointing an import at a host they control — which is exactly what a
+write-only credential store exists to prevent.</p>
+<p>Skills imported from a private repository <em>before</em> this existed have no
+credential recorded, and there is no way to attach one after the fact: <strong>import
+the repository again</strong> with a credential selected. The re-import goes through
+the normal review-and-scan path and supersedes nothing you have not approved.</p>
 <h2 id="update-alerts-for-imported-skills">Update alerts for imported skills<a class="headerlink" href="#update-alerts-for-imported-skills" title="Permanent link">&para;</a></h2>
 <p>A skill imported from Git remembers the repository, the branch or tag, the
 folder, and the commit it came from. Tamtree checks whether that repository has

@@ -9,7 +9,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 
-import { Button, Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Table, TableFrame, Td, Th, Tr } from '../components/ui';
+import { Button, Input, Label, LogBlock, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Table, TableFrame, Td, Th, Tr } from '../components/ui';
 import { listFlows } from '../lib/flows';
 import { cn } from '../lib/utils';
 import {
@@ -553,9 +553,9 @@ function EmbedPanel({ widget, form }: { widget: Widget; form: WidgetForm }) {
           </button>
         ))}
       </div>
-      <pre className="mt-3 overflow-x-auto rounded-btn bg-surface-2 p-3 text-xs leading-relaxed text-ink">
+      <LogBlock className="mt-3">
         <code>{snippet}</code>
-      </pre>
+      </LogBlock>
       {variant === 'iframe' && iframeNeedsHost && (
         <p className="mt-2 text-sm text-ink-3">
           The iframe is served from <code>{origin}</code> — add that origin (or <code>*</code>) to

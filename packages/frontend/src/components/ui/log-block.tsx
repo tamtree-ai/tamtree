@@ -2,17 +2,30 @@ import type { ReactNode } from 'react';
 
 import { cn } from '../../lib/utils';
 
-/* The raw-log surface: mono, 12px, on the inset --nested with --r.
+/* The raw-log surface: mono --t-sm on the inset --nested with --r.
 
-   Scrolls horizontally rather than wrapping. A wrapped log line silently
-   changes the shape of the output you are trying to read — indentation stops
-   meaning nesting, and a stack trace stops looking like one. */
-export function LogBlock({ className, children }: { className?: string; children: ReactNode }) {
+   Scrolls horizontally by default rather than wrapping. A wrapped log line
+   silently changes the shape of the output you are trying to read —
+   indentation stops meaning nesting, and a stack trace stops looking like one.
+
+   `wrap` is the opt-out, for prose-shaped payloads where a horizontal scroll
+   is the worse trade: a model's answer, an error message, a one-line
+   expression. Structure is what earns `whitespace-pre`; a paragraph has none
+   to protect. */
+export function LogBlock({
+  wrap,
+  className,
+  children,
+}: {
+  wrap?: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
   return (
     <pre
       className={cn(
-        'overflow-x-auto rounded-md bg-nested px-4 py-3 font-mono text-sm',
-        'leading-[1.65] whitespace-pre text-ink-2',
+        'rounded-md bg-nested px-4 py-3 font-mono text-sm leading-[1.65] text-ink-2',
+        wrap ? 'break-words whitespace-pre-wrap' : 'overflow-x-auto whitespace-pre',
         className,
       )}
     >

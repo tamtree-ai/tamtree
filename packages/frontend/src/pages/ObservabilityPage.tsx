@@ -17,7 +17,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 
-import { Button, Input, Label, Switch, Table, Td, Th, Tr } from '../components/ui';
+import { Button, Input, Label, LogBlock, Switch, Table, Td, Th, Tr } from '../components/ui';
 import { useSession } from '../lib/session';
 import { ObservabilityConnectors } from './ObservabilityConnectors';
 import {
@@ -282,9 +282,9 @@ export function ObservabilityPage() {
             Set these on the API and worker processes. Because it controls what leaves your
             machines, only an operator with access to the environment can turn it on.
           </p>
-          <pre className="mt-2 overflow-x-auto rounded bg-surface-2 p-3 font-mono text-xs leading-relaxed text-ink">
+          <LogBlock className="mt-2">
             {GENERIC_OTLP}
-          </pre>
+          </LogBlock>
           <div className="mt-3 overflow-x-auto">
             <Table>
               <thead>

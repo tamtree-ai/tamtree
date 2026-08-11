@@ -14,6 +14,7 @@
 
 import { Link } from 'react-router';
 
+import { LogBlock } from '../ui';
 import { cn } from '../../lib/utils';
 import type { RunErrorDetails } from '../../lib/flows';
 import { failureCopy, type RunFailure } from '../../lib/run-errors';
@@ -166,9 +167,9 @@ function TechnicalDetails({ details }: { details: RunErrorDetails }) {
         <dd className="text-ink-2">{details.captured_at}</dd>
       </dl>
       <p className="mt-2 font-mono text-sm break-words text-ink-2">{details.message}</p>
-      <pre className="mt-2 max-h-96 overflow-auto rounded bg-surface-2 p-3 font-mono text-xs leading-relaxed text-ink-2">
+      <LogBlock wrap className="mt-2 max-h-96 overflow-auto">
         {details.traceback}
-      </pre>
+      </LogBlock>
     </details>
   );
 }

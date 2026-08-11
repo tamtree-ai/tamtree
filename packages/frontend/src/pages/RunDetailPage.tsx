@@ -21,7 +21,7 @@ import { RunFailureBanner } from '../components/runs/RunFailureBanner';
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
 import { RunTimeline } from '../components/runs/RunTimeline';
-import { Button, Modal, fieldClass } from '../components/ui';
+import { Button, LogBlock, Modal, fieldClass } from '../components/ui';
 import { KIND_TILE, tileFor } from '../editor/tiles';
 import type { NodeManifest } from '../editor/types';
 import { useRunStream } from '../hooks/useRunStream';
@@ -100,9 +100,9 @@ function StepFailureNotice({ error }: { error: Record<string, unknown> | null })
       )}
       <p>{failure.message}</p>
       {failure.expression && (
-        <pre className="mt-1.5 overflow-x-auto rounded bg-surface-2 px-2 py-1 font-mono text-xs text-ink">
+        <LogBlock wrap className="mt-1.5">
           {`{{ ${failure.expression.trim()} }}`}
-        </pre>
+        </LogBlock>
       )}
       {failure.hint && <p className="mt-1.5 text-ink-2">{failure.hint}</p>}
     </div>
@@ -496,13 +496,13 @@ function StepInspector({
                 <p className="text-sm font-semibold text-ink-2">
                   {port} → {portItems.length} item{portItems.length === 1 ? '' : 's'}
                 </p>
-                <pre className="mt-1 overflow-x-auto rounded bg-surface-2 p-2 font-mono text-xs leading-relaxed text-ink">
+                <LogBlock className="mt-1">
                   {JSON.stringify(
                     portItems.map((item) => item.json),
                     null,
                     2,
                   )}
-                </pre>
+                </LogBlock>
               </div>
             ))}
           </>

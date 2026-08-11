@@ -29,15 +29,16 @@ from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
-from tamtree_sdk import SafeHttpClient, TemplateManifest
+from tamtree_sdk import SafeHttpClient, TemplateManifest, WorkspaceContext
 
-from tamtree_server.audit import record_audit
+from tamtree_server.audit import _actor_user_id, record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.seed import default_examples_dir
 from tamtree_server.skills_api import _dispatch_skill_scan
 from tamtree_server.template_io import (
     MANIFEST_PATH,
     MAX_PACKAGE_BYTES,
+    InstallResult,
     PackageGrants,
     TemplateError,
     TemplatePackage,
@@ -185,6 +186,7 @@ class InspectResponse(BaseModel):
 
 
 class ImportResponse(BaseModel):
+    install_id: str
     flows: dict[str, str]
     agents: dict[str, str]
     skills: dict[str, str]
@@ -263,6 +265,88 @@ async def _acquire(source: PackageSource) -> TemplatePackage:
         return parse_package_zip(data)
     except TemplateError as error:
         raise _api_error(error) from error
+
+
+# A2: the `InstallResult` field name and the `template_install_resources.kind`
+# it records as. `skill_versions` is deliberately absent — it is a second map
+# over the same skills already covered by `skills`.
+_RESOURCE_KIND_FIELDS: tuple[tuple[str, str], ...] = (
+    ("flows", "Flow"),
+    ("agents", "Agent"),
+    ("skills", "Skill"),
+    ("personas", "Persona"),
+    ("knowledge_bases", "KnowledgeBase"),
+    ("policies", "Policy"),
+    ("knowledge_sources", "KnowledgeSource"),
+    ("nodes", "Node"),
+)
+
+
+def _install_source(body: PackageSource) -> tuple[str, str | None]:
+    """The same discriminator `_acquire` validated, restated as
+    `template_installs.source_kind` / `source_ref` — gallery slug or URL,
+    `None` for an inline upload."""
+    if body.gallery is not None:
+        return "gallery", body.gallery
+    if body.url is not None:
+        return "url", body.url
+    return "file", None
+
+
+async def _record_install(
+    conn: AsyncConnection,
+    ctx: WorkspaceContext,
+    body: ImportRequest,
+    package: TemplatePackage,
+    result: InstallResult,
+) -> tuple[str, int]:
+    """A1/A2: one `template_installs` row for the import event, one
+    `template_install_resources` row per created resource. Runs inside the
+    caller's install transaction, so a mid-install failure leaves no orphan
+    provenance rows (the `0035` guarantee)."""
+    source_kind, source_ref = _install_source(body)
+    install_id = (
+        await conn.execute(
+            text(
+                "INSERT INTO template_installs"
+                " (workspace_id, package_name, package_version, source_kind,"
+                "  source_ref, acknowledged_grants, imported_by)"
+                " VALUES (:ws, :name, :version, CAST(:source_kind AS template_source_kind),"
+                "  :source_ref, :acknowledged, :imported_by)"
+                " RETURNING id"
+            ),
+            {
+                "ws": ctx.workspace_id,
+                "name": package.manifest.metadata.name,
+                "version": package.manifest.metadata.version,
+                "source_kind": source_kind,
+                "source_ref": source_ref,
+                "acknowledged": bool(body.acknowledged_grants),
+                "imported_by": _actor_user_id(ctx.principal),
+            },
+        )
+    ).scalar_one()
+
+    resource_count = 0
+    for field_name, kind in _RESOURCE_KIND_FIELDS:
+        created: dict[str, str] = getattr(result, field_name)
+        for slug, resource_id in created.items():
+            await conn.execute(
+                text(
+                    "INSERT INTO template_install_resources"
+                    " (workspace_id, install_id, kind, slug, resource_id)"
+                    " VALUES (:ws, :install_id, :kind, :slug, :resource_id)"
+                ),
+                {
+                    "ws": ctx.workspace_id,
+                    "install_id": install_id,
+                    "kind": kind,
+                    "slug": slug,
+                    "resource_id": resource_id,
+                },
+            )
+            resource_count += 1
+    return str(install_id), resource_count
 
 
 # -- routes ---------------------------------------------------------------------
@@ -401,16 +485,18 @@ async def import_template(body: ImportRequest, ctx: WorkspaceDep, deps: DepsDep)
             )
         except TemplateError as error:
             raise _api_error(error) from error
+        install_id, resource_count = await _record_install(conn, ctx, body, package, result)
         await record_audit(
             conn,
             ctx,
             action="template.import",
             target_type="template",
-            target_id=None,
+            target_id=install_id,
             metadata={
                 "template": package.manifest.metadata.name,
                 "version": package.manifest.metadata.version,
                 "flows": len(result.flows),
+                "resource_count": resource_count,
                 # SEC-H1's pattern: record *what* was consented to, not merely
                 # that consent happened. An audit row saying "they agreed" is
                 # unanswerable six months later; one carrying the summary is not.
@@ -423,6 +509,7 @@ async def import_template(body: ImportRequest, ctx: WorkspaceDep, deps: DepsDep)
     for version_id in result.skill_versions.values():
         await _dispatch_skill_scan(deps, ctx.workspace_id, version_id)
     return ImportResponse(
+        install_id=install_id,
         flows=result.flows,
         agents=result.agents,
         skills=result.skills,

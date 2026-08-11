@@ -6314,6 +6314,10 @@
             "title": "Flows",
             "type": "object"
           },
+          "install_id": {
+            "title": "Install Id",
+            "type": "string"
+          },
           "knowledge_bases": {
             "additionalProperties": {
               "type": "string"
@@ -6344,6 +6348,7 @@
           }
         },
         "required": [
+          "install_id",
           "flows",
           "agents",
           "skills",

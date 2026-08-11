@@ -8,7 +8,7 @@ const SPECIMENS: { spec: string; token: string; cls: string; sample: string }[] 
   { spec: '13px · 400', token: '--t-sm', cls: 'text-sm text-ink-2', sample: 'claude-sonnet-5 · 6 tools · last run 4 minutes ago' },
   { spec: '11px · 600 · 0.06em', token: '--t-micro', cls: 'text-xs font-semibold tracking-[0.06em] uppercase text-ink-3', sample: 'Model profile' },
   { spec: '13px · mono', token: '--font-mono', cls: 'font-mono text-sm', sample: 'run_01k2p9x4c7e8 · gpt-4.1-mini' },
-  { spec: '18px · tabular', token: 'tabular-nums', cls: 'text-lg font-semibold tabular-nums', sample: '3,482 · 1.8% · $12.40' },
+  { spec: '16px · tabular', token: 'tabular-nums', cls: 'text-lg font-semibold tabular-nums', sample: '3,482 · 1.8% · $12.40' },
 ];
 
 export function TypeSection() {

@@ -6594,7 +6594,7 @@
             "title": "Id",
             "type": "string"
           },
-          "imported_by": {
+          "imported_by_name": {
             "anyOf": [
               {
                 "type": "string"
@@ -6603,7 +6603,7 @@
                 "type": "null"
               }
             ],
-            "title": "Imported By"
+            "title": "Imported By Name"
           },
           "package_name": {
             "title": "Package Name",
@@ -6646,7 +6646,7 @@
           "package_version",
           "source_kind",
           "source_ref",
-          "imported_by",
+          "imported_by_name",
           "created_at",
           "resource_count",
           "resources"
@@ -6721,7 +6721,7 @@
             "title": "Id",
             "type": "string"
           },
-          "imported_by": {
+          "imported_by_name": {
             "anyOf": [
               {
                 "type": "string"
@@ -6730,7 +6730,7 @@
                 "type": "null"
               }
             ],
-            "title": "Imported By"
+            "title": "Imported By Name"
           },
           "package_name": {
             "title": "Package Name",
@@ -6766,7 +6766,7 @@
           "package_version",
           "source_kind",
           "source_ref",
-          "imported_by",
+          "imported_by_name",
           "created_at",
           "resource_count"
         ],

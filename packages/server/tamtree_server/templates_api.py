@@ -204,12 +204,14 @@ class InstallSummaryOut(BaseModel):
     package_version: str
     source_kind: str
     source_ref: str | None
-    # A3: the importer's *display name*, not their id — resolved server-side
-    # (LEFT JOIN users) the same way `guardrails_api.py`'s change-history
-    # `actor_name` is, because that is what the Installed-packages list (A5)
-    # needs directly. `None` for an api-key/system import or a since-deleted
-    # user, same as `record_audit`'s own actor resolution.
-    imported_by: str | None
+    # A3: the *name* (LEFT JOIN users), not the id — `studio.py`'s
+    # `published_by`/`published_by_name` pair is this API surface's actual
+    # convention for a `_by` field (the uuid) vs. its resolved display form;
+    # this route only ever needs the display form, so it skips the uuid twin
+    # rather than carrying a field nothing reads. `None` for an api-key/
+    # system import or a since-deleted user, same as `record_audit`'s own
+    # actor resolution.
+    imported_by_name: str | None
     created_at: datetime
     resource_count: int
 
@@ -218,9 +220,11 @@ class InstallResourceOut(BaseModel):
     kind: str
     slug: str
     resource_id: str
-    # `None` for a kind this server build doesn't know how to resolve a name
-    # for (forward compat with a future ninth kind); distinct from `exists`
-    # being `False`, which means the row is a tombstone.
+    # `None` whenever `exists` is `False` (A1 tombstone) *or* the kind is one
+    # this server build has no display-name join for — the two are otherwise
+    # indistinguishable here, which is why `exists` is computed from whether
+    # the kind is *recognized* (see `_resolve_display_names`), not merely
+    # from whether a name was found.
     display_name: str | None
     exists: bool
 
@@ -414,6 +418,18 @@ _DECLARATIVE_KIND_FAMILIES: dict[str, str] = {
     "KnowledgeSource": GROUP_KNOWLEDGE_SOURCES,
     "Node": GROUP_NODES,
 }
+
+
+def _known_kind(kind: str) -> bool:
+    """Whether this server build has a display-name join for `kind` at all —
+    the line `exists` is computed against. A resource of a *known* kind
+    absent from `_resolve_display_names`'s result is the A1 tombstone case
+    (`exists: false`); a resource of an *unknown* kind (a future ninth kind
+    added to `_RESOURCE_KIND_FIELDS` without a matching table/family here)
+    is neither confirmed gone nor confirmed present, but reporting it as
+    deleted would be actively false, so it reads as `exists: true` with no
+    resolvable name instead."""
+    return kind in _DIRECT_KIND_TABLES or kind in _DECLARATIVE_KIND_FAMILIES
 
 
 async def _resolve_display_names(
@@ -654,7 +670,7 @@ async def list_installs(ctx: WorkspaceDep, deps: DepsDep) -> InstallListOut:
             await conn.execute(
                 text(
                     "SELECT ti.id, ti.package_name, ti.package_version, ti.source_kind,"
-                    "  ti.source_ref, u.display_name AS imported_by, ti.created_at,"
+                    "  ti.source_ref, u.display_name AS imported_by_name, ti.created_at,"
                     "  (SELECT count(*) FROM template_install_resources r"
                     "    WHERE r.install_id = ti.id) AS resource_count"
                     " FROM template_installs ti LEFT JOIN users u ON u.id = ti.imported_by"
@@ -670,7 +686,7 @@ async def list_installs(ctx: WorkspaceDep, deps: DepsDep) -> InstallListOut:
                 package_version=row.package_version,
                 source_kind=row.source_kind,
                 source_ref=row.source_ref,
-                imported_by=row.imported_by,
+                imported_by_name=row.imported_by_name,
                 created_at=row.created_at,
                 resource_count=row.resource_count,
             )
@@ -690,7 +706,7 @@ async def get_install(install_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Inst
             await conn.execute(
                 text(
                     "SELECT ti.id, ti.package_name, ti.package_version, ti.source_kind,"
-                    "  ti.source_ref, u.display_name AS imported_by, ti.created_at"
+                    "  ti.source_ref, u.display_name AS imported_by_name, ti.created_at"
                     " FROM template_installs ti LEFT JOIN users u ON u.id = ti.imported_by"
                     " WHERE ti.id = :id"
                 ),
@@ -716,7 +732,7 @@ async def get_install(install_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Inst
         package_version=install_row.package_version,
         source_kind=install_row.source_kind,
         source_ref=install_row.source_ref,
-        imported_by=install_row.imported_by,
+        imported_by_name=install_row.imported_by_name,
         created_at=install_row.created_at,
         resource_count=len(resource_rows),
         resources=[
@@ -725,7 +741,8 @@ async def get_install(install_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Inst
                 slug=row.slug,
                 resource_id=str(row.resource_id),
                 display_name=display_names.get((row.kind, str(row.resource_id))),
-                exists=(row.kind, str(row.resource_id)) in display_names,
+                exists=(not _known_kind(row.kind))
+                or (row.kind, str(row.resource_id)) in display_names,
             )
             for row in resource_rows
         ],

@@ -15,7 +15,7 @@ class InstallSummaryOut:
     Attributes:
         created_at (datetime.datetime):
         id (str):
-        imported_by (Union[None, str]):
+        imported_by_name (Union[None, str]):
         package_name (str):
         package_version (str):
         resource_count (int):
@@ -25,7 +25,7 @@ class InstallSummaryOut:
 
     created_at: datetime.datetime
     id: str
-    imported_by: Union[None, str]
+    imported_by_name: Union[None, str]
     package_name: str
     package_version: str
     resource_count: int
@@ -38,8 +38,8 @@ class InstallSummaryOut:
 
         id = self.id
 
-        imported_by: Union[None, str]
-        imported_by = self.imported_by
+        imported_by_name: Union[None, str]
+        imported_by_name = self.imported_by_name
 
         package_name = self.package_name
 
@@ -58,7 +58,7 @@ class InstallSummaryOut:
             {
                 "created_at": created_at,
                 "id": id,
-                "imported_by": imported_by,
+                "imported_by_name": imported_by_name,
                 "package_name": package_name,
                 "package_version": package_version,
                 "resource_count": resource_count,
@@ -76,12 +76,12 @@ class InstallSummaryOut:
 
         id = d.pop("id")
 
-        def _parse_imported_by(data: object) -> Union[None, str]:
+        def _parse_imported_by_name(data: object) -> Union[None, str]:
             if data is None:
                 return data
             return cast(Union[None, str], data)
 
-        imported_by = _parse_imported_by(d.pop("imported_by"))
+        imported_by_name = _parse_imported_by_name(d.pop("imported_by_name"))
 
         package_name = d.pop("package_name")
 
@@ -101,7 +101,7 @@ class InstallSummaryOut:
         install_summary_out = cls(
             created_at=created_at,
             id=id,
-            imported_by=imported_by,
+            imported_by_name=imported_by_name,
             package_name=package_name,
             package_version=package_version,
             resource_count=resource_count,

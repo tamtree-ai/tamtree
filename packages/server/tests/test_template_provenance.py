@@ -35,7 +35,7 @@ from tamtree_sdk import PluginRegistry
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.template_io import InstallResult
-from tamtree_server.templates_api import _RESOURCE_KIND_FIELDS
+from tamtree_server.templates_api import _RESOURCE_KIND_FIELDS, _known_kind
 from tamtree_server.v1 import V1Deps
 
 CSRF = {"X-Tamtree-Client": "studio"}
@@ -199,6 +199,18 @@ def test_resource_kind_fields_cover_every_install_result_map_except_skill_versio
     all_fields = {f.name for f in dataclasses.fields(InstallResult)}
     covered = {field_name for field_name, _ in _RESOURCE_KIND_FIELDS}
     assert all_fields - covered == {"skill_versions"}
+
+
+def test_known_kind_covers_every_kind_recording_writes() -> None:
+    """A3: `exists` for a resource of an *unrecognized* kind must not read as
+    `False` (the tombstone signal) — that would be actively false, not just
+    incomplete. Every kind `_record_install` can actually write must be
+    `_known_kind`, so this can only regress if a future ninth kind is added
+    to `_RESOURCE_KIND_FIELDS` without a matching table/family in
+    `_resolve_display_names`."""
+    for _, kind in _RESOURCE_KIND_FIELDS:
+        assert _known_kind(kind), f"{kind} is recorded but has no display-name join"
+    assert not _known_kind("SomeFutureKind")
 
 
 async def test_import_records_one_install_and_a_resource_row_per_created_resource(
@@ -381,7 +393,7 @@ async def test_list_installs_is_newest_first_with_resource_counts(
     )
 
 
-async def test_list_installs_resolves_imported_by_to_a_display_name(
+async def test_list_installs_resolves_imported_by_name_to_a_display_name(
     importer: httpx.AsyncClient,
 ) -> None:
     resp = await importer.post(
@@ -392,7 +404,7 @@ async def test_list_installs_resolves_imported_by_to_a_display_name(
     listed = await importer.get("/api/templates/installs")
     assert listed.status_code == 200, listed.text
     # `_register`'s fixture registers as "Provenance importer"
-    assert listed.json()["items"][0]["imported_by"] == "Provenance importer"
+    assert listed.json()["items"][0]["imported_by_name"] == "Provenance importer"
 
 
 async def test_installs_list_is_scoped_by_workspace_through_the_route(

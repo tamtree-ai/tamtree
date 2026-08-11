@@ -451,7 +451,7 @@ const KIND_LINK: Record<string, ((resourceId: string) => string) | null> = {
   Skill: (id) => `/skills/${id}`,
   Persona: null,
   KnowledgeBase: (id) => `/knowledge/${id}`,
-  Policy: (id) => `/policies/${id}`,
+  Policy: (id) => `/trust/policies/${id}`,
   KnowledgeSource: null,
   Node: null,
 };
@@ -521,7 +521,7 @@ function InstallRow({
           {relativeTime(install.created_at)}
         </span>
         <span className="w-28 shrink-0 truncate text-right text-[12px] text-ink-3">
-          {install.imported_by ?? 'Unknown'}
+          {install.imported_by_name ?? 'Unknown'}
         </span>
         <span className="w-20 shrink-0 text-right text-[12px] tabular-nums text-ink-3">
           {install.resource_count} {install.resource_count === 1 ? 'resource' : 'resources'}
@@ -568,8 +568,19 @@ function InstalledPackages({
   useEffect(() => {
     if (highlightInstallId) setExpandedId(highlightInstallId);
   }, [highlightInstallId]);
-  const items = installs.data?.items ?? [];
 
+  // A failed fetch must not read as "no installs" — that's a fact worth
+  // showing, distinct from staying silent for a genuinely empty workspace.
+  if (installs.isError) {
+    return (
+      <div className="mb-8">
+        <h2 className="text-[14px] font-semibold text-ink">Installed packages</h2>
+        <p className="mt-3 text-sm text-critical-ink">Couldn’t load your installed packages.</p>
+      </div>
+    );
+  }
+
+  const items = installs.data?.items ?? [];
   if (items.length === 0) return null;
 
   return (

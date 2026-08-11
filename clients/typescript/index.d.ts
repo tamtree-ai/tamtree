@@ -3135,8 +3135,8 @@ export interface components {
             created_at: string;
             /** Id */
             id: string;
-            /** Imported By */
-            imported_by: string | null;
+            /** Imported By Name */
+            imported_by_name: string | null;
             /** Package Name */
             package_name: string;
             /** Package Version */
@@ -3177,8 +3177,8 @@ export interface components {
             created_at: string;
             /** Id */
             id: string;
-            /** Imported By */
-            imported_by: string | null;
+            /** Imported By Name */
+            imported_by_name: string | null;
             /** Package Name */
             package_name: string;
             /** Package Version */

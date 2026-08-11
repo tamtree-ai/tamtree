@@ -49,7 +49,7 @@ const INSTALLS = {
       package_version: '0.1.0',
       source_kind: 'gallery',
       source_ref: 'support-crew',
-      imported_by: 'Ada Lovelace',
+      imported_by_name: 'Ada Lovelace',
       created_at: '2026-08-01T10:00:00Z',
       resource_count: 2,
     },
@@ -383,6 +383,16 @@ describe('TemplatesPage installed packages (A5)', () => {
 
     await screen.findByText('support-crew'); // wait for the page to settle
     expect(screen.queryByText('Installed packages')).not.toBeInTheDocument();
+  });
+
+  it('shows an error line rather than reading a failed fetch as "no installs"', async () => {
+    stubTemplatesApi({
+      installs: () => new Response('boom', { status: 500 }),
+    });
+    renderPage();
+
+    expect(await screen.findByText('Installed packages')).toBeTruthy();
+    expect(screen.getByText('Couldn’t load your installed packages.')).toBeTruthy();
   });
 
   it('lists installs with their source badge, importer and resource count', async () => {

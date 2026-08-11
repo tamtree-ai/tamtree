@@ -77,7 +77,7 @@ export interface TemplateInstallSummary {
   source_ref: string | null;
   /** The importer's display name, already resolved server-side — `null` for
    *  an api-key import or a since-deleted user. */
-  imported_by: string | null;
+  imported_by_name: string | null;
   created_at: string;
   resource_count: number;
 }

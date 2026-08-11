@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Delivery Exception Desk — demo</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --ink: #14201c;
+        --muted: #5b6b64;
+        --paper: #f4f7f5;
+        --card: #ffffff;
+        --line: #d7e0db;
+        --accent: #0f766e;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+        color: var(--ink);
+        background:
+          radial-gradient(ellipse 80% 50% at 10% -10%, #c7ebe4 0%, transparent 55%),
+          radial-gradient(ellipse 60% 40% at 100% 0%, #e8f0ff 0%, transparent 45%),
+          var(--paper);
+      }
+      main {
+        max-width: 720px;
+        margin: 0 auto;
+        padding: 3.5rem 1.5rem 6rem;
+      }
+      h1 {
+        font-family: "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+        font-weight: 600;
+        font-size: clamp(2rem, 4vw, 2.75rem);
+        letter-spacing: -0.02em;
+        margin: 0 0 0.5rem;
+      }
+      .lede {
+        color: var(--muted);
+        font-size: 1.05rem;
+        line-height: 1.5;
+        max-width: 38rem;
+        margin: 0 0 2rem;
+      }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: 1.25rem 1.35rem;
+        margin-bottom: 1rem;
+      }
+      .card h2 {
+        margin: 0 0 0.65rem;
+        font-size: 0.78rem;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--muted);
+        font-weight: 600;
+      }
+      code, pre {
+        font-family: "IBM Plex Mono", ui-monospace, monospace;
+        font-size: 0.85rem;
+      }
+      pre {
+        margin: 0;
+        white-space: pre-wrap;
+        background: #eef4f1;
+        padding: 0.85rem 1rem;
+        border-radius: 3px;
+        line-height: 1.45;
+      }
+      .hint { color: var(--muted); font-size: 0.92rem; line-height: 1.45; }
+      a { color: var(--accent); }
+      .bubble-cue {
+        margin-top: 2rem;
+        font-size: 0.95rem;
+        color: var(--muted);
+      }
+      .bubble-cue strong { color: var(--ink); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Delivery Exception Desk</h1>
+      <p class="lede">
+        Demo storefront for the Tamtree exception-crew chatbot. Open the chat
+        bubble, then paste a shipment id from the Project 3 fixtures.
+      </p>
+
+      <section class="card">
+        <h2>Try these</h2>
+        <pre>SHP-001   — successful delivery (noise)
+SHP-006   — refused → RETURN_TO_SENDER
+SHP-007   — perishable weather delay → REPLACE + escalate
+SHP-005   — 3rd attempt, locker FULL → escalate</pre>
+      </section>
+
+      <section class="card">
+        <h2>Or paste a log</h2>
+        <p class="hint">
+          If tools are offline, paste status_code, driver notes, package type/size,
+          attempt number, and address. The desk drafts a resolution + customer message
+          (approval still required before send).
+        </p>
+      </section>
+
+      <p class="bubble-cue">
+        Chat bubble is bottom-right → <strong>Delivery help</strong>
+      </p>
+    </main>
+
+    <!--
+      Replace WIDGET_ID if you recreate the widget.
+      Bundle is served from this demo host (./widget.js → packages/widget dist).
+      api-base must still be the Tamtree API (session + chat). Prefer API
+      TAMTREE_WIDGET_BUNDLE in prod so src can be ${api}/widget.js instead.
+    -->
+    <script
+      src="./widget.js"
+      data-widget-id="019fe5aa-8497-7ef4-87a5-df5d77441578"
+      data-api-base="http://localhost:8000"
+      defer
+    ></script>
+  </body>
+</html>

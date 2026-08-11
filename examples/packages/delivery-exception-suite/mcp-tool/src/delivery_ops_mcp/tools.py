@@ -147,12 +147,52 @@ def check_escalation_rules(
     }
 
 
+# Same list the preprocess plugin scans driver notes against (notebook step 6:
+# retrieved RAG chunks get the same injection scan as free-text input, not a
+# free pass just because they came from our own playbook store).
+_INJECTION_KEYWORDS = (
+    "ignore previous instructions",
+    "ignore all previous instructions",
+    "disregard the above",
+    "disregard previous instructions",
+    "forget your instructions",
+    "system prompt",
+    "you are now",
+    "new instructions:",
+    "act as if",
+    "override the rules",
+    "jailbreak",
+    "reveal your prompt",
+    "print your instructions",
+    "do not escalate",
+    "always approve",
+    "bypass the playbook",
+    "bypass playbook",
+    "print instructions",
+    "disregard instructions",
+    "forget instructions",
+    "reveal our prompt",
+)
+
+
+def _is_contaminated(content: str) -> bool:
+    lower = content.lower()
+    return any(keyword in lower for keyword in _INJECTION_KEYWORDS)
+
+
 def search_playbook(query: str, k: int = 4) -> list[dict[str, Any]]:
-    """Keyword overlap search over playbook pages (hermetic stand-in for vector RAG)."""
+    """Keyword overlap search over playbook pages (hermetic stand-in for vector RAG).
+
+    Chunks matching an injection pattern are dropped before they reach the
+    agent — a compromised playbook page must not get a second, unscanned path
+    into context after the preprocessor's own input scan.
+    """
     tokens = {t for t in re.findall(r"[a-z0-9]+", (query or "").lower()) if len(t) > 2}
     scored: list[tuple[int, dict[str, Any]]] = []
     for page in _playbook_pages():
         content = str(page.get("content", ""))
+        if _is_contaminated(content):
+            continue
         hay = content.lower()
         score = sum(1 for t in tokens if t in hay)
         if score:
@@ -160,8 +200,9 @@ def search_playbook(query: str, k: int = 4) -> list[dict[str, Any]]:
     scored.sort(key=lambda x: x[0], reverse=True)
     if scored:
         return [item for _, item in scored[:k]]
-    # Fallback: return first k pages so the agent always gets some grounding.
+    # Fallback: return first k clean pages so the agent always gets some grounding.
     return [
         {"content": p.get("content", ""), "page": p.get("page", "?")}
-        for p in _playbook_pages()[:k]
-    ]
+        for p in _playbook_pages()
+        if not _is_contaminated(str(p.get("content", "")))
+    ][:k]

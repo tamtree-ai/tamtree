@@ -58,7 +58,20 @@ def search_playbook_tool(query: str) -> list[dict]:
 
 
 def main() -> None:
-    mcp.run()
+    import os
+
+    # Tamtree studio sync uses streamable-http (not SSE). Override with
+    # TAMTREE_MCP_TRANSPORT=stdio for local CLI, or sse for legacy clients.
+    transport = os.environ.get("TAMTREE_MCP_TRANSPORT", "streamable-http")
+    if transport == "stdio":
+        mcp.run(transport="stdio")
+        return
+    # host/port for SSE / streamable-http
+    host = os.environ.get("FASTMCP_HOST", "127.0.0.1")
+    port = int(os.environ.get("FASTMCP_PORT", "8765"))
+    mcp.settings.host = host
+    mcp.settings.port = port
+    mcp.run(transport=transport)  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":

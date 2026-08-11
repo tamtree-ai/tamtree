@@ -56,19 +56,19 @@ export function PickChecksStep({
             aria-pressed={checked}
             onClick={() => toggle(rule.detector)}
             className={cn(
-              'flex items-start gap-3 rounded-[10px] border p-3 text-left transition-colors',
+              'flex items-start gap-3 rounded-md border p-3 text-left transition-colors',
               checked ? 'border-brand bg-brand-soft' : 'border-line-2 bg-surface hover:bg-hover',
             )}
           >
             <IconChip icon={detectorIcon(rule.detector)} size={28} />
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[13.5px] font-medium text-ink">{copy.name}</span>
-                <span className="rounded-full bg-neutral-soft px-2 py-0.5 text-[11.5px] text-ink-2">
+                <span className="text-sm font-medium text-ink">{copy.name}</span>
+                <span className="rounded-full bg-neutral-soft px-2 py-0.5 text-xs text-ink-2">
                   {tierLabel(rule.tier)}
                 </span>
               </div>
-              <p className="mt-1 text-[12.5px] text-ink-3">{copy.description}</p>
+              <p className="mt-1 text-sm text-ink-3">{copy.description}</p>
             </div>
           </button>
         );

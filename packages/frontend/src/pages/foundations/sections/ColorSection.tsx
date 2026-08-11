@@ -132,7 +132,7 @@ export function ColorSection() {
                   style={{ background: `var(${s.token})` }}
                 >
                   <span
-                    className={`absolute top-2.5 right-2.5 rounded-sm px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                    className={`absolute top-2.5 right-2.5 rounded-sm px-1.5 py-0.5 font-mono text-xs font-semibold ${
                       s.dark ? 'bg-slate-900/65 text-white' : 'bg-white/90 text-ink'
                     }`}
                   >

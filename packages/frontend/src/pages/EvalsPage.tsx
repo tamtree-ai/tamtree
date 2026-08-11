@@ -84,7 +84,7 @@ function NewSuiteDialog({ onClose, onCreated }: { onClose: () => void; onCreated
     >
       <div className="space-y-3">
         <div>
-          <label className="mb-1.5 block text-[12.5px] font-semibold text-ink-2" htmlFor="suite-name">
+          <label className="mb-1.5 block text-sm font-semibold text-ink-2" htmlFor="suite-name">
             Name
           </label>
           <input
@@ -96,7 +96,7 @@ function NewSuiteDialog({ onClose, onCreated }: { onClose: () => void; onCreated
           />
         </div>
         <div>
-          <label className="mb-1.5 block text-[12.5px] font-semibold text-ink-2" htmlFor="suite-desc">
+          <label className="mb-1.5 block text-sm font-semibold text-ink-2" htmlFor="suite-desc">
             What does it protect? <span className="font-normal text-ink-3">(optional)</span>
           </label>
           <input
@@ -107,7 +107,7 @@ function NewSuiteDialog({ onClose, onCreated }: { onClose: () => void; onCreated
           />
         </div>
         {create.isError && (
-          <p className="text-[12.5px] text-danger-ink">
+          <p className="text-sm text-danger-ink">
             {create.error instanceof Error ? create.error.message : 'Couldn’t create the suite.'}
           </p>
         )}
@@ -154,7 +154,7 @@ function NewCaseDialog({ suite, onClose }: { suite: EvalSuite; onClose: () => vo
       description="A test conversation your agent must pass before publishing."
       footer={
         <>
-          <p className="mr-auto self-center text-[12px] text-ink-3">
+          <p className="mr-auto self-center text-sm text-ink-3">
             Tests run in pretend mode — no real emails, refunds or messages.
           </p>
           <Button variant="ghost" size="sm" onClick={onClose}>
@@ -172,7 +172,7 @@ function NewCaseDialog({ suite, onClose }: { suite: EvalSuite; onClose: () => vo
     >
       <div className="space-y-3">
         <div>
-          <label className="mb-1.5 block text-[12.5px] font-semibold text-ink-2" htmlFor="case-name">
+          <label className="mb-1.5 block text-sm font-semibold text-ink-2" htmlFor="case-name">
             Name
           </label>
           <input
@@ -184,7 +184,7 @@ function NewCaseDialog({ suite, onClose }: { suite: EvalSuite; onClose: () => vo
           />
         </div>
         <div>
-          <label className="mb-1.5 block text-[12.5px] font-semibold text-ink-2" htmlFor="case-message">
+          <label className="mb-1.5 block text-sm font-semibold text-ink-2" htmlFor="case-message">
             What does the customer say?
           </label>
           <textarea
@@ -194,12 +194,12 @@ function NewCaseDialog({ suite, onClose }: { suite: EvalSuite; onClose: () => vo
             value={message}
             onChange={(event) => setMessage(event.target.value)}
           />
-          <p className="mt-1 text-[12px] text-ink-3">
+          <p className="mt-1 text-sm text-ink-3">
             Tip: the best checks come from real runs — open any run and press “Add to eval suite”.
           </p>
         </div>
         <div>
-          <p className="mb-1.5 text-[12.5px] font-semibold text-ink-2">
+          <p className="mb-1.5 text-sm font-semibold text-ink-2">
             What must be true about the answer?
           </p>
           <div className="space-y-2">
@@ -240,12 +240,12 @@ function NewCaseDialog({ suite, onClose }: { suite: EvalSuite; onClose: () => vo
           >
             + Add another rule
           </Button>
-          <p className="mt-1 text-[12px] text-ink-3">
+          <p className="mt-1 text-sm text-ink-3">
             “Judged” rules let an AI grade nuance against your wording.
           </p>
         </div>
         {create.isError && (
-          <p className="text-[12.5px] text-danger-ink">
+          <p className="text-sm text-danger-ink">
             {create.error instanceof Error ? create.error.message : 'Couldn’t create the check.'}
           </p>
         )}
@@ -275,13 +275,13 @@ function CasesCard({ suite }: { suite: EvalSuite }) {
   return (
     <div className="rounded border border-line bg-surface">
       <div className="flex items-center justify-between border-b border-line px-4.5 py-3">
-        <h2 className="text-[14.5px] font-[650] text-ink">Test conversations</h2>
+        <h2 className="text-base font-[650] text-ink">Test conversations</h2>
         <Button variant="secondary" size="sm" onClick={() => setAdding(true)}>
           + New check
         </Button>
       </div>
       {items.length === 0 && !cases.isLoading && (
-        <p className="px-4.5 py-6 text-[12.5px] text-ink-3">
+        <p className="px-4.5 py-6 text-sm text-ink-3">
           No checks yet. Write one here, or open any run and press “Add to eval suite”.
         </p>
       )}
@@ -292,10 +292,10 @@ function CasesCard({ suite }: { suite: EvalSuite }) {
             className="flex items-start gap-3 border-b border-line px-4.5 py-3 last:border-b-0"
           >
             <div className="min-w-0 grow">
-              <p className="text-[13.5px] font-medium text-ink">
+              <p className="text-sm font-medium text-ink">
                 {evalCase.name || 'Untitled check'}
               </p>
-              <p className="mt-0.5 text-[12px] text-ink-3">
+              <p className="mt-0.5 text-sm text-ink-3">
                 {sourceLabel(evalCase.source)}
                 {evalCase.source_run_id && (
                   <>
@@ -306,14 +306,14 @@ function CasesCard({ suite }: { suite: EvalSuite }) {
                   </>
                 )}
               </p>
-              <p className="mt-1 truncate text-[12.5px] text-ink-2">
+              <p className="mt-1 truncate text-sm text-ink-2">
                 {evalCase.assertions.map(assertionClause).join(' · ') || 'no rules'}
               </p>
             </div>
             <button
               type="button"
               aria-label={`Delete ${evalCase.name || 'check'}`}
-              className="shrink-0 text-[12px] text-ink-3 hover:text-danger-ink"
+              className="shrink-0 text-sm text-ink-3 hover:text-danger-ink"
               onClick={() => remove.mutate(evalCase.id)}
             >
               Delete
@@ -363,7 +363,7 @@ function RunsCard({ suite }: { suite: EvalSuite }) {
   return (
     <div className="rounded border border-line bg-surface">
       <div className="flex items-center justify-between gap-2 border-b border-line px-4.5 py-3">
-        <h2 className="text-[14.5px] font-[650] text-ink">Runs</h2>
+        <h2 className="text-base font-[650] text-ink">Runs</h2>
         <div className="flex items-center gap-2">
           <select
             aria-label="Workflow to test"
@@ -389,12 +389,12 @@ function RunsCard({ suite }: { suite: EvalSuite }) {
         </div>
       </div>
       {trigger.isError && (
-        <p className="px-4.5 pt-3 text-[12.5px] text-danger-ink">
+        <p className="px-4.5 pt-3 text-sm text-danger-ink">
           {trigger.error instanceof Error ? trigger.error.message : 'Couldn’t start the run.'}
         </p>
       )}
       {items.length === 0 && (
-        <p className="px-4.5 py-6 text-[12.5px] text-ink-3">
+        <p className="px-4.5 py-6 text-sm text-ink-3">
           Not run yet. Pick a published workflow — tests run in pretend mode, so nothing real
           happens.
         </p>
@@ -411,16 +411,16 @@ function RunsCard({ suite }: { suite: EvalSuite }) {
                 onClick={() => setOpenedRun(opened ? null : run.id)}
               >
                 <span className="min-w-0 grow">
-                  <span className="block text-[13px] font-medium text-ink">
+                  <span className="block text-sm font-medium text-ink">
                     {flowName ?? 'workflow'} · v{run.flow_version}
                   </span>
-                  <span className="block text-[12px] text-ink-3">
+                  <span className="block text-sm text-ink-3">
                     {formatTimestamp(run.created_at)}
                   </span>
                 </span>
                 <span
                   className={cn(
-                    'shrink-0 tabular-nums text-[13px] font-semibold',
+                    'shrink-0 tabular-nums text-sm font-semibold',
                     run.status === 'failed' || (run.score != null && run.score < 0.9)
                       ? 'text-danger-ink'
                       : 'text-good-ink',
@@ -431,13 +431,13 @@ function RunsCard({ suite }: { suite: EvalSuite }) {
               </button>
               {opened && (
                 <div className="space-y-1.5 px-4.5 pb-3">
-                  {run.error && <p className="text-[12.5px] text-danger-ink">{run.error}</p>}
-                  {detail.isLoading && <p className="text-[12.5px] text-ink-3">Loading…</p>}
+                  {run.error && <p className="text-sm text-danger-ink">{run.error}</p>}
+                  {detail.isLoading && <p className="text-sm text-ink-3">Loading…</p>}
                   {(detail.data?.results ?? []).map((outcome) => (
                     <div key={outcome.case_id} className="flex items-start gap-2">
                       <span
                         className={cn(
-                          'mt-0.5 shrink-0 rounded-full px-2 py-0.5 text-[11.5px] font-semibold',
+                          'mt-0.5 shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold',
                           outcome.passed
                             ? 'bg-good-soft text-good-ink'
                             : 'bg-danger-soft text-danger-ink',
@@ -446,11 +446,11 @@ function RunsCard({ suite }: { suite: EvalSuite }) {
                         {outcome.passed ? '✓ Pass' : '✕ Fail'}
                       </span>
                       <span className="min-w-0">
-                        <span className="block text-[12.5px] font-medium text-ink">
+                        <span className="block text-sm font-medium text-ink">
                           {outcome.name || outcome.case_id.slice(0, 8)}
                         </span>
                         {outcome.detail && (
-                          <span className="block text-[12px] text-ink-3">{outcome.detail}</span>
+                          <span className="block text-sm text-ink-3">{outcome.detail}</span>
                         )}
                       </span>
                     </div>
@@ -513,22 +513,22 @@ function GatesCard({ suite }: { suite: EvalSuite }) {
   return (
     <div className="rounded border border-line bg-surface">
       <div className="border-b border-line px-4.5 py-3">
-        <h2 className="text-[14.5px] font-[650] text-ink">Publishing gate</h2>
+        <h2 className="text-base font-[650] text-ink">Publishing gate</h2>
       </div>
       <div className="space-y-3 px-4.5 py-3.5">
-        <p className="text-[12.5px] text-ink-3">
+        <p className="text-sm text-ink-3">
           Workflows gated by this suite can’t publish a version that scores below the bar.
         </p>
         {rows.map(({ flow, gate }) => (
-          <div key={flow.id} className="flex items-center gap-2 text-[13px]">
+          <div key={flow.id} className="flex items-center gap-2 text-sm">
             <span className="min-w-0 grow truncate font-medium text-ink">{flow.name}</span>
-            <span className="shrink-0 text-[12.5px] text-ink-3">
+            <span className="shrink-0 text-sm text-ink-3">
               needs ≥ {Math.round((gate?.threshold ?? 0) * 100)}%
             </span>
             <button
               type="button"
               aria-label={`Remove gate on ${flow.name}`}
-              className="shrink-0 text-[12px] text-ink-3 hover:text-danger-ink"
+              className="shrink-0 text-sm text-ink-3 hover:text-danger-ink"
               onClick={() => detach.mutate(flow.id)}
             >
               Remove
@@ -536,7 +536,7 @@ function GatesCard({ suite }: { suite: EvalSuite }) {
           </div>
         ))}
         {rows.length === 0 && !gated.isLoading && (
-          <p className="text-[12.5px] text-ink-3">Not gating any workflow yet.</p>
+          <p className="text-sm text-ink-3">Not gating any workflow yet.</p>
         )}
         <div className="flex items-center gap-2 border-t border-line pt-3">
           <select
@@ -561,7 +561,7 @@ function GatesCard({ suite }: { suite: EvalSuite }) {
             value={threshold}
             onChange={(event) => setThreshold(event.target.value)}
           />
-          <span className="text-[12.5px] text-ink-3">%</span>
+          <span className="text-sm text-ink-3">%</span>
           <Button
             size="sm"
             variant="secondary"
@@ -590,7 +590,7 @@ function SuiteSettings({ suite }: { suite: EvalSuite }) {
 
   return (
     <div className="flex items-center gap-3">
-      <label className="text-[12.5px] text-ink-3" htmlFor="suite-judge">
+      <label className="text-sm text-ink-3" htmlFor="suite-judge">
         Grading model
       </label>
       <select
@@ -639,8 +639,8 @@ export function EvalsPage() {
 
       {items.length === 0 && !suites.isLoading && (
         <div className="mt-8 rounded border border-dashed border-line-2 bg-surface p-10 text-center">
-          <p className="text-[14px] font-medium text-ink-2">No test suites yet.</p>
-          <p className="mx-auto mt-1 max-w-md text-[12.5px] text-ink-3">
+          <p className="text-base font-medium text-ink-2">No test suites yet.</p>
+          <p className="mx-auto mt-1 max-w-md text-sm text-ink-3">
             Create one, then add checks by hand or straight from any run’s steps. Attach the suite
             to a workflow as a publishing gate and bad versions can’t ship.
           </p>
@@ -661,16 +661,16 @@ export function EvalsPage() {
                 )}
               >
                 <span className="min-w-0 grow">
-                  <span className="block truncate text-[13.5px] font-medium text-ink">
+                  <span className="block truncate text-sm font-medium text-ink">
                     {suite.name}
                   </span>
                   {suite.description && (
-                    <span className="block truncate text-[12px] text-ink-3">
+                    <span className="block truncate text-sm text-ink-3">
                       {suite.description}
                     </span>
                   )}
                 </span>
-                <span className="shrink-0 text-[12px] tabular-nums text-ink-3">
+                <span className="shrink-0 text-sm tabular-nums text-ink-3">
                   {suite.case_count} check{suite.case_count === 1 ? '' : 's'}
                 </span>
               </button>

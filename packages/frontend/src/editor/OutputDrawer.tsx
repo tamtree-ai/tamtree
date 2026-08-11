@@ -41,24 +41,24 @@ export function OutputDrawer({ runId, nodeId, state, pinned, onPin, onUnpin }: O
   return (
     <div className="absolute inset-x-3 bottom-3 z-10 max-h-[45%] overflow-y-auto rounded border border-line bg-surface p-3 shadow-pop">
       <div className="flex items-center gap-2">
-        <span className="font-mono text-[12px] text-ink-2">{nodeId}</span>
+        <span className="font-mono text-sm text-ink-2">{nodeId}</span>
         <span
           className={cn(
-            'rounded-full px-2 py-0.5 text-[11.5px] font-semibold',
+            'rounded-full px-2 py-0.5 text-xs font-semibold',
             STATUS_CHIP[state.status] ?? 'bg-neutral-soft text-ink-2',
           )}
         >
           {state.status === 'running' ? 'Running…' : state.status}
         </span>
         {state.durationMs != null && (
-          <span className="text-[12px] text-ink-3">{state.durationMs} ms</span>
+          <span className="text-sm text-ink-3">{state.durationMs} ms</span>
         )}
         <span className="ml-auto" />
         {pinned && onUnpin && (
           <button
             type="button"
             onClick={onUnpin}
-            className="rounded-full bg-brand-soft-2 px-2 py-0.5 text-[11.5px] font-semibold text-brand-ink hover:opacity-80"
+            className="rounded-full bg-brand-soft-2 px-2 py-0.5 text-xs font-semibold text-brand-ink hover:opacity-80"
           >
             📌 Unpin output
           </button>
@@ -68,7 +68,7 @@ export function OutputDrawer({ runId, nodeId, state, pinned, onPin, onUnpin }: O
             type="button"
             onClick={() => onPin(mainItems)}
             title="Keep this output as test data: later test runs reuse it instead of running the step"
-            className="rounded-full border border-line-2 px-2 py-0.5 text-[11.5px] font-semibold text-ink-2 hover:bg-surface-2"
+            className="rounded-full border border-line-2 px-2 py-0.5 text-xs font-semibold text-ink-2 hover:bg-surface-2"
           >
             📌 Pin output
           </button>
@@ -76,24 +76,24 @@ export function OutputDrawer({ runId, nodeId, state, pinned, onPin, onUnpin }: O
       </div>
 
       {state.status === 'running' && (
-        <p className="mt-2 text-[12.5px] text-ink-3">Waiting for this step to finish…</p>
+        <p className="mt-2 text-sm text-ink-3">Waiting for this step to finish…</p>
       )}
       {output.isLoading && state.status !== 'running' && (
-        <p className="mt-2 text-[12.5px] text-ink-3">Loading output…</p>
+        <p className="mt-2 text-sm text-ink-3">Loading output…</p>
       )}
       {output.isError && (
-        <p className="mt-2 text-[12.5px] text-danger-ink">Couldn’t load this step’s output.</p>
+        <p className="mt-2 text-sm text-danger-ink">Couldn’t load this step’s output.</p>
       )}
       {output.data && ports.length === 0 && (
-        <p className="mt-2 text-[12.5px] text-ink-3">This step produced no output items.</p>
+        <p className="mt-2 text-sm text-ink-3">This step produced no output items.</p>
       )}
 
       {ports.map(([port, items]) => (
         <div key={port} className="mt-2">
-          <p className="text-[12px] font-semibold text-ink-2">
+          <p className="text-sm font-semibold text-ink-2">
             {port} → {items.length} item{items.length === 1 ? '' : 's'}
           </p>
-          <pre className="mt-1 overflow-x-auto rounded bg-surface-2 p-2 font-mono text-[11.5px] leading-relaxed text-ink">
+          <pre className="mt-1 overflow-x-auto rounded bg-surface-2 p-2 font-mono text-xs leading-relaxed text-ink">
             {JSON.stringify(
               items.map((item) => item.json),
               null,

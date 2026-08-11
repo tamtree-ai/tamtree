@@ -41,7 +41,7 @@ export function WriteRuleStep({
           placeholder="Write your rule in markdown — every agent reads this before every reply…"
           value={form.contentMd}
           onChange={(event) => onChange({ ...form, contentMd: event.target.value })}
-          className={cn(fieldClass, 'font-mono text-[12.5px]')}
+          className={cn(fieldClass, 'font-mono text-sm')}
         />
       </div>
     </div>

@@ -126,13 +126,13 @@ export function ActivityFeed({ days = DEFAULT_WINDOW_DAYS, activeWindow, onClear
     <section ref={ref}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-[15px] font-semibold text-ink">Activity log</h2>
-          <p className="mt-0.5 text-[12.5px] text-ink-3">
+          <h2 className="text-lg font-semibold text-ink">Activity log</h2>
+          <p className="mt-0.5 text-sm text-ink-3">
             A record of what actually happened: one line each time a check acted on a real reply, newest
             first. The rules above decide what runs — this is what they did. Nothing here can be edited.
           </p>
           {activeWindow && (
-            <p className="mt-1 text-[12px] text-ink-3">
+            <p className="mt-1 text-sm text-ink-3">
               Narrowed to the period you selected on the chart above.{' '}
               <button type="button" className="text-brand hover:underline" onClick={onClearWindow}>
                 Clear
@@ -211,7 +211,7 @@ export function ActivityFeed({ days = DEFAULT_WINDOW_DAYS, activeWindow, onClear
       {!hasJudge && errorCount > 0 && (
         <button
           type="button"
-          className="mt-3 text-[12.5px] text-ink-3 hover:text-ink-2"
+          className="mt-3 text-sm text-ink-3 hover:text-ink-2"
           onClick={() => setShowErrors((shown) => !shown)}
         >
           {showErrors
@@ -286,11 +286,11 @@ function GroupedFeedRow({ events }: { events: GuardrailEvent[] }) {
       <div className="flex items-start gap-3 p-3.5">
         <IconChip icon={detectorIcon(first.detector)} />
         <div className="min-w-0 flex-1">
-          <div className="text-[13px] font-medium text-ink">
+          <div className="text-sm font-medium text-ink">
             {eventHeadline(first)} <span className="text-ink-3">×{events.length}</span>
           </div>
-          <p className="mt-0.5 break-words text-[12px] text-ink-3">{groupDetail(first)}</p>
-          <div className="mt-1 flex flex-wrap items-center gap-2 text-[11.5px] text-ink-3">
+          <p className="mt-0.5 break-words text-sm text-ink-3">{groupDetail(first)}</p>
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-3">
             <span>{relativeTime(first.created_at)}</span>
             <button type="button" className="text-brand hover:underline" onClick={() => setExpanded((v) => !v)}>
               {expanded ? 'Hide each one' : 'Show each one'}
@@ -298,7 +298,7 @@ function GroupedFeedRow({ events }: { events: GuardrailEvent[] }) {
           </div>
         </div>
         <span
-          className={cn('shrink-0 rounded-full px-2 py-0.5 text-[11.5px] font-medium', actionTone(first))}
+          className={cn('shrink-0 rounded-full px-2 py-0.5 text-xs font-medium', actionTone(first))}
         >
           {first.detector_error ? 'Check errored' : actionOutcome(first.action)}
         </span>
@@ -308,11 +308,11 @@ function GroupedFeedRow({ events }: { events: GuardrailEvent[] }) {
           {events.map((event) => (
             <div key={event.id} className="border-b border-line py-2.5 pr-3.5 last:border-b-0">
               {event.detector_error ? (
-                <p className="break-words text-[12px] text-ink-3">{groupDetail(event)}</p>
+                <p className="break-words text-sm text-ink-3">{groupDetail(event)}</p>
               ) : (
-                event.detail && <p className="break-words text-[12px] text-ink-3">{event.detail}</p>
+                event.detail && <p className="break-words text-sm text-ink-3">{event.detail}</p>
               )}
-              <div className="mt-1 flex flex-wrap items-center gap-2 text-[11.5px] text-ink-3">
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-3">
                 <span>{relativeTime(event.created_at)}</span>
                 {event.run_id && (
                   <Link to={`/runs/${event.run_id}`} className="text-brand hover:underline">
@@ -369,21 +369,21 @@ function FeedRow({ event }: { event: GuardrailEvent }) {
     <div className="flex items-start gap-3 border-b border-line p-3.5 last:border-b-0">
       <IconChip icon={detectorIcon(event.detector)} />
       <div className="min-w-0 flex-1">
-        <div className="text-[13px] font-medium text-ink">{eventHeadline(event)}</div>
+        <div className="text-sm font-medium text-ink">{eventHeadline(event)}</div>
         {/* Detector-authored and it can quote the customer's own words, so it
             renders as text — never as markup. `detector_error` details are a
             raw exception string from the SDK (e.g. "detector error
             (RuntimeError): …") and must never reach the UI verbatim (U2). */}
         {event.detector_error ? (
-          <p className="mt-0.5 break-words text-[12px] text-ink-3">
+          <p className="mt-0.5 break-words text-sm text-ink-3">
             {event.action === 'block'
               ? 'The reply was held back while this check is being fixed.'
               : 'The reply went out unchecked while this check is being fixed.'}
           </p>
         ) : (
-          event.detail && <p className="mt-0.5 break-words text-[12px] text-ink-3">{event.detail}</p>
+          event.detail && <p className="mt-0.5 break-words text-sm text-ink-3">{event.detail}</p>
         )}
-        <div className="mt-1 flex flex-wrap items-center gap-2 text-[11.5px] text-ink-3">
+        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-3">
           <span>{relativeTime(event.created_at)}</span>
           {event.run_id && (
             <>
@@ -397,7 +397,7 @@ function FeedRow({ event }: { event: GuardrailEvent }) {
       </div>
       <span
         className={cn(
-          'shrink-0 rounded-full px-2 py-0.5 text-[11.5px] font-medium',
+          'shrink-0 rounded-full px-2 py-0.5 text-xs font-medium',
           actionTone(event),
         )}
       >

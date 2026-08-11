@@ -189,7 +189,7 @@ export function ModelProfileFields({
               ))}
             </SelectContent>
           </Select>
-          <p className="text-[11px] text-ink-3">
+          <p className="text-xs text-ink-3">
             {MODALITY_HINT[form.modality as Modality] ?? ''}
           </p>
         </div>

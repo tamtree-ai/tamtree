@@ -126,7 +126,7 @@ export function SkillUpdateReview({
           )}
           <SkillDiff before={preview.data.current_md} after={preview.data.upstream_md} />
           {preview.data.upstream_commit && (
-            <p className="text-[12px] text-ink-3">
+            <p className="text-sm text-ink-3">
               Upstream commit{' '}
               <code className="font-mono">{preview.data.upstream_commit.slice(0, 10)}</code>
             </p>

@@ -27,7 +27,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { FlowInitialTile } from '../components/flows/FlowInitialTile';
-import { Badge, Button, CardGrid, CountChip, EmptyState, EntityCard, FilterChip, Identifier, Input, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Modal, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Tabs, TabsList, TabsTrigger, ViewToggle, fieldClass } from '../components/ui';
+import { Badge, Button, CardGrid, CountChip, EmptyState, EntityCard, FilterChip, Identifier, Input, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Modal, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, ViewToggle, fieldClass } from '../components/ui';
 import { newNodeInstance } from '../editor/convert';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
 import { usePageHeader } from '../layouts/AppShell';
@@ -146,7 +146,7 @@ function FlowCardSkeleton() {
       className="flex min-h-[128px] flex-col gap-3 rounded border border-line bg-surface p-4"
     >
       <div className="flex items-start gap-3">
-        <Skeleton className="h-10 w-10 shrink-0 rounded-[10px]" />
+        <Skeleton className="h-10 w-10 shrink-0 rounded-md" />
         <div className="min-w-0 flex-1 space-y-1.5 pt-0.5">
           <Skeleton className="h-3.5 w-2/3" />
           <Skeleton className="h-3 w-full" />
@@ -333,7 +333,7 @@ function OrganizeDialog({
       footer={
         <>
           {save.isError && (
-            <p className="mr-auto self-center text-[12.5px] text-danger-ink">
+            <p className="mr-auto self-center text-sm text-danger-ink">
               {save.error instanceof Error ? save.error.message : 'Could not save.'}
             </p>
           )}
@@ -348,7 +348,7 @@ function OrganizeDialog({
     >
       <div className="space-y-5">
         <div>
-          <label htmlFor="organize-folder" className="text-[13px] font-semibold text-ink">
+          <label htmlFor="organize-folder" className="text-sm font-semibold text-ink">
             Folder
           </label>
           <select
@@ -389,9 +389,9 @@ function OrganizeDialog({
         </div>
 
         <div>
-          <p className="text-[13px] font-semibold text-ink">Tags</p>
+          <p className="text-sm font-semibold text-ink">Tags</p>
           {tags.length === 0 && (
-            <p className="mt-1.5 text-[12.5px] text-ink-3">No tags yet — create one below.</p>
+            <p className="mt-1.5 text-sm text-ink-3">No tags yet — create one below.</p>
           )}
           {tags.length > 0 && (
             <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -403,7 +403,7 @@ function OrganizeDialog({
                     type="button"
                     aria-pressed={on}
                     onClick={() => toggleTag(tag.id)}
-                    className={`rounded-full border px-2.5 py-1 text-[12.5px] font-medium ${
+                    className={`rounded-full border px-2.5 py-1 text-sm font-medium ${
                       on
                         ? 'border-brand bg-brand-soft text-brand-ink'
                         : 'border-line-2 text-ink-2 hover:bg-surface-2'
@@ -438,7 +438,7 @@ function OrganizeDialog({
             </Button>
           </form>
           {addTag.isError && (
-            <p className="mt-1 text-[12.5px] text-danger-ink">
+            <p className="mt-1 text-sm text-danger-ink">
               {addTag.error instanceof Error ? addTag.error.message : 'Could not create the tag.'}
             </p>
           )}
@@ -471,7 +471,7 @@ function RenameFlowDialog({ flow, onClose }: { flow: StudioFlow; onClose: () => 
       footer={
         <>
           {save.isError && (
-            <p className="mr-auto self-center text-[12.5px] text-danger-ink">
+            <p className="mr-auto self-center text-sm text-danger-ink">
               {save.error instanceof Error ? save.error.message : 'Could not rename.'}
             </p>
           )}
@@ -494,7 +494,7 @@ function RenameFlowDialog({ flow, onClose }: { flow: StudioFlow; onClose: () => 
           if (trimmedName) save.mutate();
         }}
       >
-        <label htmlFor="rename-flow-name" className="text-[13px] font-semibold text-ink">
+        <label htmlFor="rename-flow-name" className="text-sm font-semibold text-ink">
           Name
         </label>
         <Input
@@ -551,7 +551,7 @@ function FlowActionsMenu({
           aria-label={`Actions for ${flow.name}`}
           className={
             triggerClassName ??
-            'rounded-[8px] bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink'
+            'rounded-btn bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink'
           }
         >
           <MoreVertical size={15} aria-hidden />
@@ -606,7 +606,7 @@ function FlowPinToggle({
         onToggle();
       }}
       className={cn(
-        'rounded-[8px] bg-surface p-1.5 transition-opacity hover:bg-hover',
+        'rounded-btn bg-surface p-1.5 transition-opacity hover:bg-hover',
         pinned
           ? 'text-brand opacity-100'
           : 'text-ink-3 opacity-0 hover:text-ink group-hover:opacity-100 group-focus-within:opacity-100',
@@ -734,28 +734,26 @@ function FlowsTable({
 }) {
   const navigate = useNavigate();
   return (
-    <div className="mt-4 overflow-hidden rounded border border-line bg-surface">
-      <table className="w-full text-left text-[13.5px]">
+    <TableFrame className="mt-4">
+      <Table>
         <thead>
-          <tr className="border-b border-line text-[12px] uppercase tracking-wide text-ink-3">
-            <th className="px-4.5 py-2.5 font-semibold">Name</th>
-            <th className="px-4.5 py-2.5 font-semibold">Description</th>
-            <th className="px-4.5 py-2.5 font-semibold">Type</th>
-            <th className="px-4.5 py-2.5 font-semibold">Status</th>
-            <th className="px-4.5 py-2.5 font-semibold">Updated</th>
-            <th className="px-4.5 py-2.5" />
-          </tr>
+          <Tr>
+            <Th>Name</Th>
+            <Th>Description</Th>
+            <Th>Type</Th>
+            <Th>Status</Th>
+            <Th>Updated</Th>
+            <Th aria-label="Actions" />
+          </Tr>
         </thead>
         <tbody>
           {flows.map((flow) => {
             const status = flowStatus(flow);
             return (
-              <tr
-                key={flow.id}
-                className="cursor-pointer border-b border-line last:border-b-0 hover:bg-surface-2"
+              <Tr key={flow.id} interactive 
                 onClick={() => navigate(`/flows/${flow.id}/edit`)}
               >
-                <td className="px-4.5 py-3 font-medium text-ink">
+                <Td className="font-medium text-ink">
                   <div className="flex items-center gap-2.5">
                     <FlowInitialTile flow={flow} size="sm" />
                     <span className="truncate">{flow.name}</span>
@@ -766,14 +764,14 @@ function FlowsTable({
                       </>
                     )}
                   </div>
-                </td>
-                <td className="max-w-xs truncate px-4.5 py-3 text-ink-3">{flow.description}</td>
-                <td className="px-4.5 py-3 text-ink-2">{flowTypeLabel(flow)}</td>
-                <td className="px-4.5 py-3">
+                </Td>
+                <Td className="max-w-xs truncate text-ink-3">{flow.description}</Td>
+                <Td className="text-ink-2">{flowTypeLabel(flow)}</Td>
+                <Td>
                   <Badge tone={status.tone}>{status.label}</Badge>
-                </td>
-                <td className="px-4.5 py-3 text-ink-2">{relativeTime(flow.updated_at)}</td>
-                <td className="px-4.5 py-3 text-right" onClick={(event) => event.stopPropagation()}>
+                </Td>
+                <Td className="text-ink-2">{relativeTime(flow.updated_at)}</Td>
+                <Td numeric onClick={(event) => event.stopPropagation()}>
                   <FlowActionsMenu
                     flow={flow}
                     pinned={pinned.has(flow.id)}
@@ -787,15 +785,15 @@ function FlowsTable({
                     onRename={() => onRename(flow)}
                     onRemove={() => onRemove(flow.id)}
                     removing={removingId === flow.id}
-                    triggerClassName="rounded-[8px] p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+                    triggerClassName="rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
                   />
-                </td>
-              </tr>
+                </Td>
+              </Tr>
             );
           })}
         </tbody>
-      </table>
-    </div>
+      </Table>
+    </TableFrame>
   );
 }
 

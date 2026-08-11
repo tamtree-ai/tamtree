@@ -11,7 +11,7 @@ export function LogBlock({ className, children }: { className?: string; children
   return (
     <pre
       className={cn(
-        'overflow-x-auto rounded-md bg-nested px-4 py-3 font-mono text-[12px]',
+        'overflow-x-auto rounded-md bg-nested px-4 py-3 font-mono text-sm',
         'leading-[1.65] whitespace-pre text-ink-2',
         className,
       )}

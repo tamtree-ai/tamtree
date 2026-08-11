@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { ApiError } from '../lib/api';
-import { Button, ConfirmDialog, Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SlidePanel, useToast } from '../components/ui';
+import { Button, ConfirmDialog, Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SlidePanel, Table, TableFrame, Td, Th, Tr, useToast } from '../components/ui';
 import {
   createCredential,
   deleteCredential,
@@ -200,7 +200,7 @@ export function CredentialsPage() {
                   </SelectContent>
                 </Select>
                 {selectedType.description && (
-                  <p className="text-[12px] text-ink-3">{selectedType.description}</p>
+                  <p className="text-sm text-ink-3">{selectedType.description}</p>
                 )}
               </div>
               {selectedType.fields.map((field) => (
@@ -251,17 +251,17 @@ export function CredentialsPage() {
       )}
 
       {credentials.data && credentials.data.items.length > 0 && (
-        <div className="mt-8 overflow-hidden rounded border border-line bg-surface">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-line bg-surface-2 text-ink-3">
-              <tr>
-                <th className="px-4 py-3 font-medium">Name</th>
-                <th className="px-4 py-3 font-medium">Type</th>
-                <th className="px-4 py-3 font-medium">Secret</th>
-                <th className="px-4 py-3 font-medium">Status</th>
-                <th className="px-4 py-3 font-medium">Health</th>
-                <th className="px-4 py-3" />
-              </tr>
+        <TableFrame className="mt-8">
+          <Table>
+            <thead>
+              <Tr>
+                <Th>Name</Th>
+                <Th>Type</Th>
+                <Th>Secret</Th>
+                <Th>Status</Th>
+                <Th>Health</Th>
+                <Th aria-label="Actions" />
+              </Tr>
             </thead>
             <tbody>
               {credentials.data.items.map((row) => {
@@ -270,7 +270,7 @@ export function CredentialsPage() {
                   row.type === 'oauth2' &&
                   (row.oauth_status === 'pending' || row.oauth_status === 'expired');
                 return (
-                  <tr
+                  <Tr
                     key={row.id}
                     id={`credential-row-${row.id}`}
                     className={cn(
@@ -278,18 +278,18 @@ export function CredentialsPage() {
                       row.id === highlightId && 'bg-brand/10',
                     )}
                   >
-                    <td className="px-4 py-3 font-medium text-ink">{row.name}</td>
-                    <td className="px-4 py-3 text-ink-2">{row.type}</td>
-                    <td className="px-4 py-3 text-ink-2">
+                    <Td className="text-ink">{row.name}</Td>
+                    <Td className="text-ink-2">{row.type}</Td>
+                    <Td className="text-ink-2">
                       {row.has_secret ? 'Saved' : 'Missing'}
-                    </td>
-                    <td className="px-4 py-3 text-ink-2">
+                    </Td>
+                    <Td className="text-ink-2">
                       {row.type === 'oauth2' ? oauthStatusLabel(row.oauth_status) : '—'}
-                    </td>
-                    <td className="px-4 py-3 text-ink-2">
+                    </Td>
+                    <Td className="text-ink-2">
                       {probe ? (probe.ok ? 'Working' : probe.message) : '—'}
-                    </td>
-                    <td className="px-4 py-3 text-right">
+                    </Td>
+                    <Td numeric>
                       <div className="flex justify-end gap-2">
                         {needsOAuth && (
                           <Button
@@ -327,13 +327,13 @@ export function CredentialsPage() {
                           Remove
                         </Button>
                       </div>
-                    </td>
-                  </tr>
+                    </Td>
+                  </Tr>
                 );
               })}
             </tbody>
-          </table>
-        </div>
+          </Table>
+        </TableFrame>
       )}
 
       <SlidePanel

@@ -27,7 +27,7 @@ import { KIND_TILE } from './tiles';
 const subTile = KIND_TILE.ai_sub;
 
 const TILE_CLASS =
-  'flex items-center gap-2 rounded-[10px] border border-line bg-surface px-2.5 py-1.5 text-left hover:border-brand hover:shadow-pop';
+  'flex items-center gap-2 rounded-md border border-line bg-surface px-2.5 py-1.5 text-left hover:border-brand hover:shadow-pop';
 
 function TileBody({ tile }: { tile: ReadthroughTile }) {
   return (
@@ -35,22 +35,22 @@ function TileBody({ tile }: { tile: ReadthroughTile }) {
       <span
         aria-hidden
         className={cn(
-          'flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[6px] text-[11px]',
+          'flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-sm text-xs',
           subTile.className,
         )}
       >
         {tile.glyph}
       </span>
       <span className="min-w-0 leading-tight">
-        <span className="flex items-center gap-1.5 text-[11px] font-[650] text-ink">
+        <span className="flex items-center gap-1.5 text-xs font-[650] text-ink">
           {tile.label}
           {tile.badge && (
-            <span className="rounded-full bg-neutral-soft px-1.5 py-px text-[9.5px] font-semibold text-ink-2">
+            <span className="rounded-full bg-neutral-soft px-1.5 py-px text-xs font-semibold text-ink-2">
               {tile.badge}
             </span>
           )}
         </span>
-        <span className="block truncate text-[10.5px] text-ink-3">{tile.detail}</span>
+        <span className="block truncate text-xs text-ink-3">{tile.detail}</span>
       </span>
     </>
   );
@@ -116,7 +116,7 @@ function StripShell({ children }: { children: React.ReactNode }) {
 export function ReadthroughNotice({ children }: { children: React.ReactNode }) {
   return (
     <StripShell>
-      <div className="rounded-[10px] border border-dashed border-line-2 bg-surface/95 px-3 py-2 text-[11.5px] text-ink-3 backdrop-blur">
+      <div className="rounded-md border border-dashed border-line-2 bg-surface/95 px-3 py-2 text-xs text-ink-3 backdrop-blur">
         {children}
       </div>
     </StripShell>
@@ -134,7 +134,7 @@ export function ReadthroughStrip<T extends ReadthroughTile>({
 }) {
   return (
     <StripShell>
-      <div className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-[12px] border border-line bg-surface/90 p-1.5 backdrop-blur">
+      <div className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-md border border-line bg-surface/90 p-1.5 backdrop-blur">
         {tiles.map((tile) => (
           <TileCard key={tile.kind} tile={tile} onActivate={onActivate} />
         ))}

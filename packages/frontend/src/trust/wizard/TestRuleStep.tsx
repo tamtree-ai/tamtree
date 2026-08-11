@@ -76,20 +76,20 @@ export function TestRuleStep({
         >
           Run test
         </Button>
-        <p className="text-[12px] text-ink-3">Optional — you can save without testing.</p>
+        <p className="text-sm text-ink-3">Optional — you can save without testing.</p>
       </div>
 
       {test.isSuccess && <ResultCard result={test.data} />}
 
       {needsJudge && (
         <div className="rounded bg-danger-soft px-3.5 py-3">
-          <p className="text-[13px] font-medium text-ink">Set up a judge model to test this rule.</p>
-          <p className="mt-0.5 text-[12.5px] text-ink-2">
+          <p className="text-sm font-medium text-ink">Set up a judge model to test this rule.</p>
+          <p className="mt-0.5 text-sm text-ink-2">
             You can still save the rule without testing it.
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-3">
             {profiles.length === 0 && !models.isLoading ? (
-              <span className="text-[12.5px] text-ink-3">Add a model profile in Settings first.</span>
+              <span className="text-sm text-ink-3">Add a model profile in Settings first.</span>
             ) : choosing ? (
               <Select onValueChange={(name) => setJudge.mutate(name)} disabled={setJudge.isPending}>
                 <SelectTrigger aria-label="Choose a judge model" className="w-[200px]">
@@ -116,7 +116,7 @@ export function TestRuleStep({
                 )}
                 <button
                   type="button"
-                  className="text-[12.5px] text-ink-2 hover:text-ink"
+                  className="text-sm text-ink-2 hover:text-ink"
                   onClick={() => setChoosing(true)}
                 >
                   Choose another →
@@ -128,7 +128,7 @@ export function TestRuleStep({
       )}
 
       {otherError && (
-        <p className="text-[12.5px] text-danger-ink">
+        <p className="text-sm text-danger-ink">
           {test.error instanceof Error ? test.error.message : 'Something went wrong.'}
         </p>
       )}
@@ -147,11 +147,11 @@ function ResultCard({ result }: { result: PolicyPreviewOut }) {
     <div className="rounded border border-line bg-surface-2 px-3.5 py-3">
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone={tone}>{actionOutcome(result.action)}</Badge>
-        <span className="text-[12px] text-ink-3">{Math.round(result.confidence * 100)}% confidence</span>
+        <span className="text-sm text-ink-3">{Math.round(result.confidence * 100)}% confidence</span>
       </div>
-      {result.reason && <p className="mt-1.5 text-[12.5px] text-ink-2">{result.reason}</p>}
+      {result.reason && <p className="mt-1.5 text-sm text-ink-2">{result.reason}</p>}
       {advisoryNote && (
-        <p className="mt-1.5 text-[12px] text-ink-3">
+        <p className="mt-1.5 text-sm text-ink-3">
           This rule is advisory, so the reply isn’t blocked — it’s a nudge, not a wall.
         </p>
       )}

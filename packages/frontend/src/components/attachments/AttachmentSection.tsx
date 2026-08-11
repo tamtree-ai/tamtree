@@ -149,8 +149,8 @@ function AttachmentGroupHeader({
         />
         <IconChip icon={Plug} tone="brand" size={30} />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[14px] font-medium text-ink">{group.label}</span>
-          <span className="block truncate text-[12px] text-ink-3">
+          <span className="block truncate text-base font-medium text-ink">{group.label}</span>
+          <span className="block truncate text-sm text-ink-3">
             {count} {count === 1 ? 'tool' : 'tools'} attached
           </span>
         </span>
@@ -257,7 +257,7 @@ export function AttachmentSection({
         footnote={footnote}
       >
         {items.length === 0 ? (
-          <p className="px-4 py-3 text-[13px] text-ink-3">{empty}</p>
+          <p className="px-4 py-3 text-sm text-ink-3">{empty}</p>
         ) : (
           <RowList>{rows}</RowList>
         )}
@@ -269,7 +269,7 @@ export function AttachmentSection({
   return (
     <Section title={title} icon={headingIcon} description={hint} anchorId={anchorId} density="compact">
       <div className="-mt-1 mb-2 flex items-center justify-between gap-3">
-        <span className="text-[12px] text-ink-3">
+        <span className="text-sm text-ink-3">
           {items.length === 0 ? 'Nothing attached' : `${items.length} attached`}
         </span>
         <Button variant="ghost" size="sm" onClick={onAdd} icon={<Plus className="h-3.5 w-3.5" />}>
@@ -277,11 +277,11 @@ export function AttachmentSection({
         </Button>
       </div>
       {items.length === 0 ? (
-        <p className="text-[13px] text-ink-3">{empty}</p>
+        <p className="text-sm text-ink-3">{empty}</p>
       ) : (
         <div className="flex flex-col">{rows}</div>
       )}
-      {footnote && <div className="mt-3 text-[12px] text-ink-3">{footnote}</div>}
+      {footnote && <div className="mt-3 text-sm text-ink-3">{footnote}</div>}
     </Section>
   );
 }

@@ -154,7 +154,7 @@ export function Dropzone({
           {staged.map((entry, index) => (
             <li
               key={`${entry.file.name}-${index}`}
-              className="flex items-center justify-between gap-3 rounded border border-line-2 bg-nested px-3 py-2 text-[13px]"
+              className="flex items-center justify-between gap-3 rounded border border-line-2 bg-nested px-3 py-2 text-sm"
             >
               <span className="truncate text-ink" title={entry.file.name}>
                 {entry.file.name}

@@ -66,7 +66,7 @@ export function useCodeRun(
 }
 
 const PANEL_CLASS =
-  'max-h-56 overflow-auto rounded-[8px] border border-line-2 bg-surface-2 p-2.5 font-mono text-[12px] leading-relaxed whitespace-pre-wrap break-words text-ink';
+  'max-h-56 overflow-auto rounded-btn border border-line-2 bg-surface-2 p-2.5 font-mono text-sm leading-relaxed whitespace-pre-wrap break-words text-ink';
 
 function TabButton({
   active,
@@ -84,7 +84,7 @@ function TabButton({
       aria-selected={active}
       onClick={onClick}
       className={cn(
-        'rounded-[6px] px-2 py-[3px] text-[12px] font-semibold',
+        'rounded-sm px-2 py-[3px] text-sm font-semibold',
         active ? 'bg-brand-soft text-brand-ink' : 'text-ink-3 hover:bg-surface-2',
       )}
     >
@@ -133,17 +133,17 @@ export function CodeRunSection({
           }}
           disabled={running || disabled}
           title={disabled ? 'Save this workflow first' : 'Run this step’s code (Cmd/Ctrl-Enter)'}
-          className="rounded-[8px] bg-brand px-3 py-1.5 text-[13px] font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
+          className="rounded-btn bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
         >
           {running ? 'Running…' : '▶ Run code'}
         </button>
         {result && !running && (
-          <span className="text-[12px] text-ink-3">Finished in {result.duration_ms} ms</span>
+          <span className="text-sm text-ink-3">Finished in {result.duration_ms} ms</span>
         )}
       </div>
 
       {!result && !running && (
-        <p className="text-[12px] text-ink-3">Run your code to see its output here.</p>
+        <p className="text-sm text-ink-3">Run your code to see its output here.</p>
       )}
 
       {result && (
@@ -166,7 +166,7 @@ export function CodeRunSection({
             (result.ok ? (
               <pre className={PANEL_CLASS}>{JSON.stringify(result.items ?? [], null, 2)}</pre>
             ) : (
-              <p className="text-[12px] text-ink-3">
+              <p className="text-sm text-ink-3">
                 This run didn’t finish, so there’s no output. See the Error tab.
               </p>
             ))}
@@ -175,7 +175,7 @@ export function CodeRunSection({
             (logs.length > 0 ? (
               <pre className={PANEL_CLASS}>{logs.join('\n')}</pre>
             ) : (
-              <p className="text-[12px] text-ink-3">
+              <p className="text-sm text-ink-3">
                 Nothing logged. Add <code className="font-mono text-ink-2">print()</code> to your
                 code to see output here.
               </p>
@@ -183,7 +183,7 @@ export function CodeRunSection({
 
           {active === 'error' && !result.ok && (
             <div className="flex flex-col gap-1.5">
-              <p className="text-[13px] font-[650] text-danger-ink">
+              <p className="text-sm font-[650] text-danger-ink">
                 {result.error ?? 'Something went wrong.'}
               </p>
               {/* CN7/T4.3: offered only on a failure, and only ever as a
@@ -192,14 +192,14 @@ export function CodeRunSection({
                 <button
                   type="button"
                   onClick={onFixWithAi}
-                  className="self-start rounded-[6px] border border-line-2 px-2 py-[3px] text-[12px] font-semibold text-brand-ink hover:bg-brand-soft"
+                  className="self-start rounded-sm border border-line-2 px-2 py-[3px] text-sm font-semibold text-brand-ink hover:bg-brand-soft"
                 >
                   ✦ Fix with AI
                 </button>
               )}
               {result.detail && result.detail !== result.error && (
                 <details>
-                  <summary className="cursor-pointer text-[12px] text-ink-3">Show details</summary>
+                  <summary className="cursor-pointer text-sm text-ink-3">Show details</summary>
                   <pre className={cn(PANEL_CLASS, 'mt-1.5')}>{result.detail}</pre>
                 </details>
               )}

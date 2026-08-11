@@ -45,7 +45,7 @@ export function RunChip({ progress }: RunChipProps) {
   return (
     <span
       role="status"
-      className={`rounded-full px-2 py-0.5 text-[12px] font-semibold tabular-nums ${CHIP[progress.status]}`}
+      className={`rounded-full px-2 py-0.5 text-sm font-semibold tabular-nums ${CHIP[progress.status]}`}
     >
       {summary.label}
     </span>

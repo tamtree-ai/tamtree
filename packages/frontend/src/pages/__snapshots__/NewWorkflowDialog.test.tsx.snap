@@ -15,13 +15,13 @@ exports[`NewWorkflowDialog > renders the crew selection 1`] = `
     >
       <div>
         <h2
-          class="text-[15px] font-semibold text-ink"
+          class="text-lg font-semibold text-ink"
           id="new-workflow-title"
         >
           New workflow
         </h2>
         <p
-          class="mt-0.5 text-[13px] text-ink-3"
+          class="mt-0.5 text-sm text-ink-3"
         >
           You can change all of this later.
         </p>
@@ -39,13 +39,13 @@ exports[`NewWorkflowDialog > renders the crew selection 1`] = `
     >
       <div>
         <label
-          class="mb-1.5 block text-[12.5px] font-semibold text-ink-2"
+          class="mb-1.5 block text-sm font-semibold text-ink-2"
           for="new-workflow-name"
         >
           Name
         </label>
         <input
-          class="w-full rounded-[8px] border border-line-2 bg-surface px-[11px] py-[7px] text-[13.5px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+          class="w-full rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] text-sm text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
           id="new-workflow-name"
           type="text"
           value="New crew"
@@ -53,7 +53,7 @@ exports[`NewWorkflowDialog > renders the crew selection 1`] = `
       </div>
       <div>
         <p
-          class="mb-2 text-[12.5px] font-semibold text-ink-2"
+          class="mb-2 text-sm font-semibold text-ink-2"
         >
           How should it work?
         </p>
@@ -136,12 +136,12 @@ exports[`NewWorkflowDialog > renders the crew selection 1`] = `
               class="min-w-0"
             >
               <span
-                class="block text-[13.5px] font-semibold text-ink"
+                class="block text-sm font-semibold text-ink"
               >
                 Step by step
               </span>
               <span
-                class="mt-1 block text-[12.5px] leading-snug text-ink-3"
+                class="mt-1 block text-sm leading-snug text-ink-3"
               >
                 Runs fixed steps in order — best for moving data, notifications, and syncs.
               </span>
@@ -262,12 +262,12 @@ exports[`NewWorkflowDialog > renders the crew selection 1`] = `
               class="min-w-0"
             >
               <span
-                class="block text-[13.5px] font-semibold text-ink"
+                class="block text-sm font-semibold text-ink"
               >
                 AI crew
               </span>
               <span
-                class="mt-1 block text-[12.5px] leading-snug text-ink-3"
+                class="mt-1 block text-sm leading-snug text-ink-3"
               >
                 An agent figures out the steps as it goes — best for chat, research, and judgement calls.
               </span>
@@ -275,7 +275,7 @@ exports[`NewWorkflowDialog > renders the crew selection 1`] = `
           </button>
         </div>
         <p
-          class="mt-2 text-[12px] leading-snug text-ink-3"
+          class="mt-2 text-sm leading-snug text-ink-3"
         >
           You can combine them later — run a crew as a pipeline step, or hand a pipeline to a crew as a tool.
         </p>
@@ -285,7 +285,7 @@ exports[`NewWorkflowDialog > renders the crew selection 1`] = `
       class="flex items-center gap-2 border-t border-line px-5 py-3.5"
     >
       <p
-        class="text-[12px] text-ink-3"
+        class="text-sm text-ink-3"
       >
         Starts as a draft — you can test it right away. Publish to turn on triggers and production chat.
       </p>
@@ -324,13 +324,13 @@ exports[`NewWorkflowDialog > renders the pipeline selection 1`] = `
     >
       <div>
         <h2
-          class="text-[15px] font-semibold text-ink"
+          class="text-lg font-semibold text-ink"
           id="new-workflow-title"
         >
           New workflow
         </h2>
         <p
-          class="mt-0.5 text-[13px] text-ink-3"
+          class="mt-0.5 text-sm text-ink-3"
         >
           You can change all of this later.
         </p>
@@ -348,13 +348,13 @@ exports[`NewWorkflowDialog > renders the pipeline selection 1`] = `
     >
       <div>
         <label
-          class="mb-1.5 block text-[12.5px] font-semibold text-ink-2"
+          class="mb-1.5 block text-sm font-semibold text-ink-2"
           for="new-workflow-name"
         >
           Name
         </label>
         <input
-          class="w-full rounded-[8px] border border-line-2 bg-surface px-[11px] py-[7px] text-[13.5px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+          class="w-full rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] text-sm text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
           id="new-workflow-name"
           type="text"
           value="New pipeline"
@@ -362,7 +362,7 @@ exports[`NewWorkflowDialog > renders the pipeline selection 1`] = `
       </div>
       <div>
         <p
-          class="mb-2 text-[12.5px] font-semibold text-ink-2"
+          class="mb-2 text-sm font-semibold text-ink-2"
         >
           How should it work?
         </p>
@@ -445,12 +445,12 @@ exports[`NewWorkflowDialog > renders the pipeline selection 1`] = `
               class="min-w-0"
             >
               <span
-                class="block text-[13.5px] font-semibold text-ink"
+                class="block text-sm font-semibold text-ink"
               >
                 Step by step
               </span>
               <span
-                class="mt-1 block text-[12.5px] leading-snug text-ink-3"
+                class="mt-1 block text-sm leading-snug text-ink-3"
               >
                 Runs fixed steps in order — best for moving data, notifications, and syncs.
               </span>
@@ -571,12 +571,12 @@ exports[`NewWorkflowDialog > renders the pipeline selection 1`] = `
               class="min-w-0"
             >
               <span
-                class="block text-[13.5px] font-semibold text-ink"
+                class="block text-sm font-semibold text-ink"
               >
                 AI crew
               </span>
               <span
-                class="mt-1 block text-[12.5px] leading-snug text-ink-3"
+                class="mt-1 block text-sm leading-snug text-ink-3"
               >
                 An agent figures out the steps as it goes — best for chat, research, and judgement calls.
               </span>
@@ -584,7 +584,7 @@ exports[`NewWorkflowDialog > renders the pipeline selection 1`] = `
           </button>
         </div>
         <p
-          class="mt-2 text-[12px] leading-snug text-ink-3"
+          class="mt-2 text-sm leading-snug text-ink-3"
         >
           You can combine them later — run a crew as a pipeline step, or hand a pipeline to a crew as a tool.
         </p>
@@ -594,7 +594,7 @@ exports[`NewWorkflowDialog > renders the pipeline selection 1`] = `
       class="flex items-center gap-2 border-t border-line px-5 py-3.5"
     >
       <p
-        class="text-[12px] text-ink-3"
+        class="text-sm text-ink-3"
       >
         Starts as a draft — you can test it right away. Publish to turn on triggers and production chat.
       </p>

@@ -39,7 +39,7 @@ export function DriftAlerts() {
     >
       <div className="flex items-center gap-2 px-4 py-2.5">
         <span className="h-2 w-2 shrink-0 rounded-full bg-warn" aria-hidden />
-        <h2 className="text-[13.5px] font-semibold text-warn-ink">
+        <h2 className="text-sm font-semibold text-warn-ink">
           {items.length === 1
             ? '1 check is firing more than it used to'
             : `${items.length} checks are firing more than they used to`}
@@ -56,10 +56,10 @@ export function DriftAlerts() {
               className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 px-4 py-2.5 hover:bg-warn-soft/60"
             >
               <span className="font-medium text-ink">{detectorCopy(alert.detector).name}</span>
-              <span className="text-[13px] text-ink-2">
+              <span className="text-sm text-ink-2">
                 on {alert.flow_name ?? 'a workflow'} v{alert.flow_version} — {driftSummary(alert)}
               </span>
-              <span className="text-[12px] text-ink-3">
+              <span className="text-sm text-ink-3">
                 · {alert.events} in the last {alert.runs} runs
               </span>
             </Link>

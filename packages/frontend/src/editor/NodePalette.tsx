@@ -29,7 +29,7 @@ export const PALETTE_DRAG_TYPE = 'application/tamtree-node';
 export { groupByCategory } from './palette-mode';
 
 const TILE_CLASS =
-  'flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[6px] text-[13px]';
+  'flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-sm text-sm';
 
 export interface NodePaletteProps {
   flowType: FlowDefinition['flow_type'];
@@ -84,7 +84,7 @@ export function NodePalette({
           disabled={item.disabled}
           title={item.disabled ? item.disabledReason : item.label}
           className={cn(
-            'mb-1.5 flex w-full items-center gap-2.5 rounded-[8px] border border-dashed border-line-2 bg-surface px-2.5 py-2 text-left text-[13px] font-[550] text-ink',
+            'mb-1.5 flex w-full items-center gap-2.5 rounded-btn border border-dashed border-line-2 bg-surface px-2.5 py-2 text-left text-sm font-[550] text-ink',
             item.disabled
               ? 'cursor-not-allowed opacity-45'
               : 'cursor-pointer hover:border-brand hover:',
@@ -110,7 +110,7 @@ export function NodePalette({
         disabled={item.disabled}
         title={item.disabled ? item.disabledReason : item.manifest.description}
         className={cn(
-          'mb-1.5 flex w-full items-center gap-2.5 rounded-[8px] border border-line bg-surface px-2.5 py-2 text-left text-[13px] font-[550] text-ink',
+          'mb-1.5 flex w-full items-center gap-2.5 rounded-btn border border-line bg-surface px-2.5 py-2 text-left text-sm font-[550] text-ink',
           item.disabled
             ? 'cursor-not-allowed opacity-45'
             : 'cursor-grab hover:border-brand hover:',
@@ -128,7 +128,7 @@ export function NodePalette({
           // where it came from, which is the thing you cannot tell by looking.
           <span
             title="Authored in this workspace as YAML, not installed as code"
-            className="shrink-0 rounded-[4px] border border-line-2 px-1 py-px text-[9.5px] font-semibold tracking-[.04em] text-ink-3 uppercase"
+            className="shrink-0 rounded-sm border border-line-2 px-1 py-px text-xs font-semibold tracking-[.04em] text-ink-3 uppercase"
           >
             YAML
           </span>
@@ -139,32 +139,32 @@ export function NodePalette({
 
   return (
     <aside className="flex min-h-0 flex-col overflow-y-auto border-r border-line bg-surface">
-      <div className="sticky top-0 z-[2] bg-surface px-4 pt-3.5 pb-2.5 text-[13.5px] font-[650] text-ink">
+      <div className="sticky top-0 z-[2] bg-surface px-4 pt-3.5 pb-2.5 text-sm font-[650] text-ink">
         {PALETTE_HEADER[flowType]}
       </div>
       <div className="flex-1 px-4 pb-6">
         <input
           type="search"
-          className="w-full rounded-[8px] border border-line-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink placeholder:text-ink-3"
+          className="w-full rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] text-sm text-ink placeholder:text-ink-3"
           placeholder={isCrew ? 'Search…' : 'Search steps…'}
           aria-label={isCrew ? 'Search the crew palette' : 'Search steps'}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
         {sections.length === 0 && (
-          <p className="mt-4 text-[12.5px] text-ink-3">
+          <p className="mt-4 text-sm text-ink-3">
             {isCrew ? 'No matches for' : 'No steps match'} “{query.trim()}”.
           </p>
         )}
         {sections.map((section) => (
           <div key={section.key}>
-            <div className="mt-4 mb-1.5 text-[10.5px] font-semibold tracking-[.08em] text-ink-3 uppercase">
+            <div className="mt-4 mb-1.5 text-xs font-semibold tracking-[.08em] text-ink-3 uppercase">
               {section.title}
             </div>
             {section.items.map(renderItem)}
           </div>
         ))}
-        <p className="mt-4 text-[12.5px] text-ink-3">
+        <p className="mt-4 text-sm text-ink-3">
           {isCrew ? crewHint : 'Drag a step onto the canvas, or click to add it.'}
         </p>
       </div>

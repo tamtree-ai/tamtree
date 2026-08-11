@@ -67,13 +67,13 @@ export function PublishControls({
   return (
     <div className="flex items-center gap-3">
       <span
-        className={`rounded-full px-2 py-0.5 text-[12px] font-semibold ${chip.className}`}
+        className={`rounded-full px-2 py-0.5 text-sm font-semibold ${chip.className}`}
         title={chip.title}
       >
         {chip.text}
       </span>
       <label
-        className="flex items-center gap-1.5 text-[12.5px] font-medium text-ink-3"
+        className="flex items-center gap-1.5 text-sm font-medium text-ink-3"
         title={published ? undefined : 'Publish this workflow before turning it on'}
       >
         Active

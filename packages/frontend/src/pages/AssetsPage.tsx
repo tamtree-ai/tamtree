@@ -15,7 +15,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button, Input, Label } from '../components/ui';
+import { Button, Input, Label, Table, Td, Th, Tr } from '../components/ui';
 import { Dropzone, type StagedFile } from '../components/upload/Dropzone';
 import { formatTimestamp } from '../lib/format';
 import { useSession } from '../lib/session';
@@ -43,7 +43,7 @@ const PAGE_SIZE = 24;
 const MAX_ASSET_BYTES = 500 * 1024 * 1024;
 
 const SELECT_CLASS =
-  'rounded-[8px] border border-line-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand';
+  'rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] text-sm text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand';
 
 const KIND_GLYPH: Record<string, string> = {
   image: '🖼️',
@@ -297,7 +297,7 @@ function FilterBar({
           onChange={(event) => onChange({ before: event.target.value })}
         />
       </div>
-      <div className="ml-auto inline-flex overflow-hidden rounded-[8px] border border-line-2">
+      <div className="ml-auto inline-flex overflow-hidden rounded-btn border border-line-2">
         {(['grid', 'table'] as const).map((mode) => (
           <button
             key={mode}
@@ -305,7 +305,7 @@ function FilterBar({
             aria-pressed={view === mode}
             onClick={() => onView(mode)}
             className={cn(
-              'px-3 py-[7px] text-[12.5px] font-semibold capitalize',
+              'px-3 py-[7px] text-sm font-semibold capitalize',
               view === mode ? 'bg-brand-soft text-brand-ink' : 'bg-surface text-ink-2 hover:bg-surface-2',
             )}
           >
@@ -368,10 +368,10 @@ function AssetCard({
         <AssetPreview asset={asset} compact />
       </div>
       <div className="flex flex-col gap-0.5 p-3">
-        <span className="truncate text-[13px] font-medium text-ink" title={asset.name}>
+        <span className="truncate text-sm font-medium text-ink" title={asset.name}>
           {asset.name}
         </span>
-        <span className="text-[11.5px] text-ink-3">
+        <span className="text-xs text-ink-3">
           {assetKindLabel(asset.kind)} · {formatBytes(asset.size_bytes)}
         </span>
       </div>
@@ -389,37 +389,35 @@ function AssetTable({
   onSelect: (id: string) => void;
 }) {
   return (
-    <table className="mt-6 w-full text-left text-[13.5px]">
+    <Table>
       <thead>
-        <tr className="border-b border-line text-[12px] uppercase tracking-wide text-ink-3">
-          <th className="py-2 pr-3 font-semibold">Name</th>
-          <th className="py-2 pr-3 font-semibold">Kind</th>
-          <th className="py-2 pr-3 font-semibold">Source</th>
-          <th className="py-2 pr-3 font-semibold">Size</th>
-          <th className="py-2 font-semibold">Added</th>
-        </tr>
+        <Tr>
+          <Th className="pr-3">Name</Th>
+          <Th className="pr-3">Kind</Th>
+          <Th className="pr-3">Source</Th>
+          <Th className="pr-3">Size</Th>
+          <Th>Added</Th>
+        </Tr>
       </thead>
       <tbody>
         {items.map((asset) => (
-          <tr
+          <Tr
             key={asset.id}
+            interactive
             onClick={() => onSelect(asset.id)}
-            className={cn(
-              'cursor-pointer border-b border-line last:border-b-0 hover:bg-surface-2',
-              asset.id === selectedId && 'bg-brand-soft/40',
-            )}
+            className={cn(asset.id === selectedId && 'bg-brand-soft/40')}
           >
-            <td className="max-w-[18rem] truncate py-3 pr-3 text-ink" title={asset.name}>
+            <Td className="max-w-[18rem] truncate pr-3 text-ink"  title={asset.name}>
               {asset.name}
-            </td>
-            <td className="py-3 pr-3 text-ink-2">{assetKindLabel(asset.kind)}</td>
-            <td className="py-3 pr-3 text-ink-2">{assetSourceLabel(asset.source)}</td>
-            <td className="py-3 pr-3 text-ink-2">{formatBytes(asset.size_bytes)}</td>
-            <td className="py-3 text-ink-2">{formatTimestamp(asset.created_at)}</td>
-          </tr>
+            </Td>
+            <Td className="pr-3 text-ink-2">{assetKindLabel(asset.kind)}</Td>
+            <Td className="pr-3 text-ink-2">{assetSourceLabel(asset.source)}</Td>
+            <Td className="pr-3 text-ink-2">{formatBytes(asset.size_bytes)}</Td>
+            <Td className="text-ink-2">{formatTimestamp(asset.created_at)}</Td>
+          </Tr>
         ))}
       </tbody>
-    </table>
+    </Table>
   );
 }
 
@@ -545,7 +543,7 @@ function AssetDetail({
   return (
     <aside className="flex w-[22rem] shrink-0 flex-col overflow-y-auto border-l border-line bg-surface">
       <div className="flex items-center justify-between border-b border-line px-4 py-3">
-        <h2 className="truncate text-[14px] font-semibold text-ink" title={asset.name}>
+        <h2 className="truncate text-base font-semibold text-ink" title={asset.name}>
           {asset.name}
         </h2>
         <button
@@ -563,11 +561,11 @@ function AssetDetail({
           <AssetPreview asset={asset} />
         </div>
 
-        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-[12.5px]">
+        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-sm">
           <dt className="text-ink-3">Kind</dt>
           <dd className="text-ink-2">{assetKindLabel(asset.kind)}</dd>
           <dt className="text-ink-3">Type</dt>
-          <dd className="truncate font-mono text-[11.5px] text-ink-2" title={asset.mime_type}>
+          <dd className="truncate font-mono text-xs text-ink-2" title={asset.mime_type}>
             {asset.mime_type}
           </dd>
           <dt className="text-ink-3">Size</dt>
@@ -623,7 +621,7 @@ function AssetDetail({
               {assetTags(asset).map((tag) => (
                 <span
                   key={tag}
-                  className="rounded-[6px] bg-surface-2 px-2 py-0.5 text-[11.5px] text-ink-2"
+                  className="rounded-sm bg-surface-2 px-2 py-0.5 text-xs text-ink-2"
                 >
                   {tag}
                 </span>
@@ -639,7 +637,7 @@ function AssetDetail({
             <a
               href={assetContentUrl(asset.id)}
               className={cn(
-                'inline-flex flex-1 items-center justify-center rounded-[7px] border border-line-2 bg-surface px-2.5 py-[5px] text-[12.5px] font-semibold text-ink hover:bg-surface-2',
+                'inline-flex flex-1 items-center justify-center rounded-sm border border-line-2 bg-surface px-2.5 py-[5px] text-sm font-semibold text-ink hover:bg-surface-2',
               )}
             >
               Download
@@ -648,7 +646,7 @@ function AssetDetail({
               {copied ? 'Copied ✓' : 'Copy reference'}
             </Button>
           </div>
-          <p className="font-mono text-[11px] text-ink-3" title={asset.id}>
+          <p className="font-mono text-xs text-ink-3" title={asset.id}>
             {asset.id}
           </p>
 

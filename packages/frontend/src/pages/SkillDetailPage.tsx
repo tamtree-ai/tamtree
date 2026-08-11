@@ -197,7 +197,7 @@ export function SkillDetailPage() {
                 <button
                   type="button"
                   aria-label={`More actions for ${skill.name}`}
-                  className="rounded-[8px] p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+                  className="rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
                 >
                   <MoreHorizontal size={15} aria-hidden />
                 </button>
@@ -295,7 +295,7 @@ export function SkillDetailPage() {
               ) : (
                 <>
                   <RailStat label="Agents using it" value={skill.attached_agents} />
-                  <p className="mt-2 text-[12px] text-ink-3">
+                  <p className="mt-2 text-sm text-ink-3">
                     Attachments are managed on each{' '}
                     <Link to="/agents" className="text-brand hover:underline">
                       agent’s page
@@ -418,18 +418,18 @@ function SkillProvenanceWidget({ skill }: { skill: Skill }) {
         <RailStat label="Last checked" value={formatTimestamp(source.last_checked_at)} />
       )}
       {source.credential_bound && !source.credential_name && (
-        <p className="mt-2 text-[12px] text-danger-ink">
+        <p className="mt-2 text-sm text-danger-ink">
           The credential this was imported with has been deleted, so update checks can no longer
           reach the repository. Import the skill again with a current one.
         </p>
       )}
       {source.upstream_state === 'unknown' && (
-        <p className="mt-2 text-[12px] text-ink-3 italic">
+        <p className="mt-2 text-sm text-ink-3 italic">
           Imported before update tracking — re-import once to enable update alerts.
         </p>
       )}
       {hasUpdateAvailable(skill) && (
-        <p className="mt-2 text-[12px] text-ink-2">A newer version is available upstream.</p>
+        <p className="mt-2 text-sm text-ink-2">A newer version is available upstream.</p>
       )}
     </RailWidget>
   );

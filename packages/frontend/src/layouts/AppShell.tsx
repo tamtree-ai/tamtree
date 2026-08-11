@@ -332,7 +332,7 @@ function CreateWorkspaceDialog({ onClose }: { onClose: () => void }) {
     >
       <form className="space-y-4" onSubmit={submit}>
         <div className="flex flex-col gap-1.5">
-          <label htmlFor="new-workspace-name" className="text-[13px] font-medium text-ink">
+          <label htmlFor="new-workspace-name" className="text-sm font-medium text-ink">
             Name
           </label>
           <input
@@ -344,7 +344,7 @@ function CreateWorkspaceDialog({ onClose }: { onClose: () => void }) {
             onChange={(event) => setName(event.target.value)}
           />
         </div>
-        {error && <p className="text-[13px] text-danger-ink">{error}</p>}
+        {error && <p className="text-sm text-danger-ink">{error}</p>}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>
             Cancel
@@ -424,10 +424,10 @@ export function WorkspaceSwitcher() {
         >
           <TreeLogo />
           <span className="min-w-0 flex-1">
-            <span className="block text-[16px] font-bold tracking-[-.01em] text-ink">
+            <span className="block text-lg font-bold tracking-[-.01em] text-ink">
               Tamtree
             </span>
-            <span className="-mt-0.5 block truncate text-[11.5px] text-ink-3">
+            <span className="-mt-0.5 block truncate text-xs text-ink-3">
               {user?.workspace_name}
             </span>
           </span>
@@ -437,10 +437,10 @@ export function WorkspaceSwitcher() {
       <PopoverContent align="start" className="w-[248px] p-1.5">
         <div className="flex items-center gap-2 rounded-sm px-2.5 py-2">
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[13px] font-semibold text-ink">
+            <span className="block truncate text-sm font-semibold text-ink">
               {user?.workspace_name}
             </span>
-            <span className="block text-[11.5px] text-ink-3">{roleLabel(user?.role)}</span>
+            <span className="block text-xs text-ink-3">{roleLabel(user?.role)}</span>
           </span>
           <Check className="h-4 w-4 shrink-0 text-brand-ink" aria-hidden />
         </div>
@@ -453,21 +453,21 @@ export function WorkspaceSwitcher() {
             className="flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left hover:bg-surface-2 disabled:opacity-60"
           >
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-[13px] font-medium text-ink">{w.name}</span>
-              <span className="block text-[11.5px] text-ink-3">{roleLabel(w.role)}</span>
+              <span className="block truncate text-sm font-medium text-ink">{w.name}</span>
+              <span className="block text-xs text-ink-3">{roleLabel(w.role)}</span>
             </span>
             {pendingId === w.id && (
               <Loader2 className="h-4 w-4 shrink-0 animate-spin text-ink-3" aria-hidden />
             )}
           </button>
         ))}
-        {error && <p className="px-2.5 py-1.5 text-[12px] text-danger-ink">{error}</p>}
+        {error && <p className="px-2.5 py-1.5 text-sm text-danger-ink">{error}</p>}
         <div className="my-1 border-t border-line" />
         <button
           type="button"
           disabled={leaving}
           onClick={() => void onLeave()}
-          className="flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left text-[13px] text-ink-2 hover:bg-surface-2 disabled:opacity-60"
+          className="flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left text-sm text-ink-2 hover:bg-surface-2 disabled:opacity-60"
         >
           <LogOut className="h-4 w-4 shrink-0" aria-hidden />
           {leaving ? 'Leaving…' : 'Leave workspace'}
@@ -479,7 +479,7 @@ export function WorkspaceSwitcher() {
               setOpen(false);
               setCreateOpen(true);
             }}
-            className="flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left text-[13px] text-ink-2 hover:bg-surface-2"
+            className="flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left text-sm text-ink-2 hover:bg-surface-2"
           >
             <Plus className="h-4 w-4 shrink-0" aria-hidden />
             Create workspace
@@ -492,7 +492,7 @@ export function WorkspaceSwitcher() {
               setOpen(false);
               navigate('/settings');
             }}
-            className="flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left text-[13px] text-ink-2 hover:bg-surface-2"
+            className="flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left text-sm text-ink-2 hover:bg-surface-2"
           >
             <Settings className="h-4 w-4 shrink-0" aria-hidden />
             Workspace settings
@@ -533,7 +533,7 @@ export function AppShell() {
        * jump straight past the sidebar's ~20 links to the page content. */}
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-[8px] focus:bg-surface focus:px-3 focus:py-2 focus:text-[13px] focus:font-semibold focus:text-ink focus:shadow-pop focus:outline-2 focus:outline-brand"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-btn focus:bg-surface focus:px-3 focus:py-2 focus:text-sm focus:font-semibold focus:text-ink focus:shadow-pop focus:outline-2 focus:outline-brand"
       >
         Skip to main content
       </a>
@@ -581,14 +581,14 @@ export function AppShell() {
             <SidebarLink item={{ to: '/foundations', label: 'Foundations', icon: Palette }} />
           )}
           <div className="flex items-center gap-2.5 px-2.5 pt-2.5">
-            <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-brand text-[12.5px] font-bold text-white">
+            <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-brand text-sm font-bold text-white">
               {user ? initialsOf(user.name, user.email) : ''}
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-[13px] font-semibold text-ink">
+              <span className="block truncate text-sm font-semibold text-ink">
                 {user?.name || user?.email}
               </span>
-              <span className="block text-[11.5px] text-ink-3 capitalize">{user?.role}</span>
+              <span className="block text-xs text-ink-3 capitalize">{user?.role}</span>
             </span>
             <button
               type="button"
@@ -650,7 +650,7 @@ export function AppShell() {
           <button
             type="button"
             title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            className="rounded-[8px] border border-line-2 bg-surface p-[6px] text-ink-2 hover:bg-surface-2"
+            className="rounded-btn border border-line-2 bg-surface p-[6px] text-ink-2 hover:bg-surface-2"
             onClick={toggle}
           >
             <ThemeIcon className="h-4 w-4" aria-hidden />
@@ -660,7 +660,7 @@ export function AppShell() {
             href="https://tamtree.dev/docs"
             target="_blank"
             rel="noreferrer"
-            className="flex items-center gap-[7px] rounded-[8px] border border-line-2 bg-surface px-2.5 py-[5px] text-[12.5px] font-semibold text-ink hover:bg-surface-2"
+            className="flex items-center gap-[7px] rounded-btn border border-line-2 bg-surface px-2.5 py-[5px] text-sm font-semibold text-ink hover:bg-surface-2"
           >
             <CircleHelp className="h-4 w-4" aria-hidden />
             Help

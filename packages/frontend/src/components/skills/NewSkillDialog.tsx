@@ -230,7 +230,7 @@ export function NewSkillDialog({
                 value={prompt}
                 onChange={(event) => setPrompt(event.target.value)}
                 placeholder="A line or two — e.g. “How to answer a refund request for our EU store, including the 14-day window and what to do when it has passed.”"
-                className="w-full rounded-[8px] border border-line-2 bg-surface px-[11px] py-[7px] text-[13px] leading-relaxed text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+                className="w-full rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] text-sm leading-relaxed text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
               />
             </div>
             <div className="flex flex-col gap-1.5">
@@ -250,7 +250,7 @@ export function NewSkillDialog({
               </Select>
             </div>
             {generate.isPending && (
-              <p className="text-[13px] text-ink-3">The generator is writing your skill…</p>
+              <p className="text-sm text-ink-3">The generator is writing your skill…</p>
             )}
             {generate.isError && (
               <Notice
@@ -392,13 +392,13 @@ function StartOption({
     <button
       type="button"
       onClick={onClick}
-      className="flex flex-col gap-1.5 rounded-[12px] border border-line-2 bg-surface p-4 text-left transition-colors hover:border-brand hover:bg-hover"
+      className="flex flex-col gap-1.5 rounded-md border border-line-2 bg-surface p-4 text-left transition-colors hover:border-brand hover:bg-hover"
     >
-      <span className="flex items-center gap-2 text-[14px] font-bold text-ink">
+      <span className="flex items-center gap-2 text-base font-bold text-ink">
         <span className="text-brand">{icon}</span>
         {title}
       </span>
-      <span className="text-[12.5px] leading-relaxed text-ink-3">{detail}</span>
+      <span className="text-sm leading-relaxed text-ink-3">{detail}</span>
     </button>
   );
 }

@@ -29,9 +29,9 @@ const NEGATIVE = (item: FeedbackItem) => item.rating <= 2;
 function Stat({ k, v, d }: { k: string; v: string; d: string }) {
   return (
     <div className="rounded border border-line bg-surface p-4">
-      <div className="text-[12px] font-semibold uppercase tracking-wide text-ink-3">{k}</div>
+      <div className="text-xs font-semibold uppercase tracking-wide text-ink-3">{k}</div>
       <div className="mt-1 text-lg font-semibold text-ink">{v}</div>
-      <div className="mt-0.5 text-[12.5px] text-ink-3">{d}</div>
+      <div className="mt-0.5 text-sm text-ink-3">{d}</div>
     </div>
   );
 }
@@ -54,15 +54,15 @@ function OnlineQualityCard() {
   return (
     <div className="rounded border border-line bg-surface">
       <div className="border-b border-line px-4.5 py-3">
-        <h2 className="text-[14.5px] font-[650] text-ink">Live quality watch</h2>
+        <h2 className="text-base font-[650] text-ink">Live quality watch</h2>
       </div>
       <div className="space-y-3 px-4.5 py-3.5">
-        <p className="text-[12.5px] text-ink-3">
+        <p className="text-sm text-ink-3">
           Every hour, a sample of real runs is graded by an AI judge. If quality drifts below the
           score a version published with, you get an alert.
         </p>
         <div className="flex items-center gap-2">
-          <label className="w-44 shrink-0 text-[12.5px] text-ink-2" htmlFor="sample-pct">
+          <label className="w-44 shrink-0 text-sm text-ink-2" htmlFor="sample-pct">
             Grade this share of runs
           </label>
           <input
@@ -74,10 +74,10 @@ function OnlineQualityCard() {
             value={sampleValue}
             onChange={(event) => setSamplePct(event.target.value)}
           />
-          <span className="text-[12.5px] text-ink-3">% · 0 turns it off</span>
+          <span className="text-sm text-ink-3">% · 0 turns it off</span>
         </div>
         <div className="flex items-center gap-2">
-          <label className="w-44 shrink-0 text-[12.5px] text-ink-2" htmlFor="drift-pct">
+          <label className="w-44 shrink-0 text-sm text-ink-2" htmlFor="drift-pct">
             Alert when quality drops
           </label>
           <input
@@ -89,12 +89,12 @@ function OnlineQualityCard() {
             value={driftValue}
             onChange={(event) => setDriftPct(event.target.value)}
           />
-          <span className="text-[12.5px] text-ink-3">points below the published score</span>
+          <span className="text-sm text-ink-3">points below the published score</span>
         </div>
         <div className="flex items-center gap-2">
-          {save.isSuccess && <span className="text-[12.5px] text-good-ink">Saved.</span>}
+          {save.isSuccess && <span className="text-sm text-good-ink">Saved.</span>}
           {save.isError && (
-            <span className="text-[12.5px] text-danger-ink">Couldn’t save the settings.</span>
+            <span className="text-sm text-danger-ink">Couldn’t save the settings.</span>
           )}
           <span className="ml-auto" />
           <Button size="sm" disabled={save.isPending || config.isLoading} onClick={() => save.mutate()}>
@@ -148,7 +148,7 @@ export function FeedbackPage() {
                 type="button"
                 onClick={() => setTab(entry.key)}
                 className={cn(
-                  'rounded-full px-3 py-1 text-[12.5px] font-semibold transition-colors',
+                  'rounded-full px-3 py-1 text-sm font-semibold transition-colors',
                   tab === entry.key
                     ? 'bg-brand text-white'
                     : 'border border-line bg-surface text-ink-2 hover:bg-surface-2',
@@ -160,9 +160,9 @@ export function FeedbackPage() {
           </div>
 
           <div className="mt-3 rounded border border-line bg-surface">
-            {feedback.isLoading && <p className="px-4.5 py-6 text-[12.5px] text-ink-3">Loading…</p>}
+            {feedback.isLoading && <p className="px-4.5 py-6 text-sm text-ink-3">Loading…</p>}
             {!feedback.isLoading && items.length === 0 && (
-              <p className="px-4.5 py-6 text-[12.5px] text-ink-3">
+              <p className="px-4.5 py-6 text-sm text-ink-3">
                 Nothing here yet — ratings arrive through the API and chat widget.
               </p>
             )}
@@ -174,7 +174,7 @@ export function FeedbackPage() {
                 <span
                   aria-hidden="true"
                   className={cn(
-                    'flex size-7 shrink-0 items-center justify-center rounded text-[13px]',
+                    'flex size-7 shrink-0 items-center justify-center rounded text-sm',
                     NEGATIVE(item)
                       ? 'bg-danger-soft text-danger-ink'
                       : 'bg-good-soft text-good-ink',
@@ -183,23 +183,23 @@ export function FeedbackPage() {
                   {NEGATIVE(item) ? '👎' : '👍'}
                 </span>
                 <div className="min-w-0 grow">
-                  <p className="text-[13.5px] font-medium text-ink">
+                  <p className="text-sm font-medium text-ink">
                     {item.comment ? `“${item.comment}”` : `${item.rating} of 5 stars`}
                   </p>
-                  <p className="mt-0.5 text-[12px] text-ink-3">
+                  <p className="mt-0.5 text-sm text-ink-3">
                     {flowName(item.flow_id)} · {formatTimestamp(item.created_at)}
                     {item.comment && ` · ${item.rating}/5`}
                   </p>
                 </div>
                 <div className="flex shrink-0 flex-col items-end gap-1.5">
                   {item.seeded_case_id && (
-                    <span className="rounded-full bg-good-soft px-2.5 py-0.5 text-[11.5px] font-semibold text-good-ink">
+                    <span className="rounded-full bg-good-soft px-2.5 py-0.5 text-xs font-semibold text-good-ink">
                       ✓ test case added
                     </span>
                   )}
                   <Link
                     to={`/runs/${item.run_id}`}
-                    className="text-[12px] font-medium text-ink-3 hover:text-ink"
+                    className="text-sm font-medium text-ink-3 hover:text-ink"
                   >
                     See full run
                   </Link>
@@ -208,7 +208,7 @@ export function FeedbackPage() {
             ))}
           </div>
 
-          <div className="mt-4 flex items-start gap-2 rounded border border-line bg-brand-soft/30 px-4 py-3 text-[12.5px] text-ink-2">
+          <div className="mt-4 flex items-start gap-2 rounded border border-line bg-brand-soft/30 px-4 py-3 text-sm text-ink-2">
             <span aria-hidden="true">🔁</span>
             <p>
               <b>The improvement loop:</b> a bad answer becomes a test case → you fix the

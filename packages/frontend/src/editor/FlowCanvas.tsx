@@ -292,7 +292,7 @@ function PanelTabButton({
       aria-selected={active}
       onClick={onClick}
       className={cn(
-        'rounded-[6px] px-2.5 py-[3px] text-[12px] font-semibold',
+        'rounded-sm px-2.5 py-[3px] text-sm font-semibold',
         active ? 'bg-brand-soft text-brand-ink' : 'text-ink-3 hover:bg-surface-2',
       )}
     >
@@ -1998,7 +1998,7 @@ function FlowCanvasInner({
             title="Undo (⌘Z)"
             disabled={composerBusy || !canUndo(history)}
             onClick={undo}
-            className="rounded px-2 py-1 text-[13px] font-medium text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+            className="rounded px-2 py-1 text-sm font-medium text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
           >
             ↶
           </button>
@@ -2008,7 +2008,7 @@ function FlowCanvasInner({
             title="Redo (⇧⌘Z)"
             disabled={composerBusy || !canRedo(history)}
             onClick={redo}
-            className="rounded px-2 py-1 text-[13px] font-medium text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+            className="rounded px-2 py-1 text-sm font-medium text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
           >
             ↷
           </button>
@@ -2028,7 +2028,7 @@ function FlowCanvasInner({
                 }
                 disabled={composerBusy || extracting || !extraction.ok}
                 onClick={() => void moveIntoLoop()}
-                className="flex items-center gap-1.5 rounded px-2 py-1 text-[13px] font-medium text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+                className="flex items-center gap-1.5 rounded px-2 py-1 text-sm font-medium text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
               >
                 <Repeat2 className="h-[14px] w-[14px]" aria-hidden />
                 {extracting ? 'Moving…' : 'Move into a loop'}
@@ -2051,24 +2051,24 @@ function FlowCanvasInner({
               title={extraction.ok ? undefined : extraction.reason}
               disabled={composerBusy || extracting || !extraction.ok}
               onClick={() => void moveIntoLoop()}
-              className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[13px] font-medium text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+              className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm font-medium text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
             >
               <Repeat2 className="h-[14px] w-[14px] shrink-0" aria-hidden />
               Move into a loop
             </button>
             {!extraction.ok && (
-              <p className="max-w-[260px] px-2 pb-1 pt-0.5 text-[11.5px] leading-snug text-ink-3">
+              <p className="max-w-[260px] px-2 pb-1 pt-0.5 text-xs leading-snug text-ink-3">
                 {extraction.reason}
               </p>
             )}
           </div>
         )}
         {composerBusy && (
-          <div className="absolute left-1/2 top-3 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-surface/95 py-1 pl-3.5 pr-1.5 text-[12px] text-ink-2 backdrop-blur">
+          <div className="absolute left-1/2 top-3 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-surface/95 py-1 pl-3.5 pr-1.5 text-sm text-ink-2 backdrop-blur">
             <span className="animate-pulse">Composer is editing</span>
             <button
               type="button"
-              className="rounded-full px-2 py-0.5 text-[12px] font-medium text-ink-2 hover:bg-surface-2"
+              className="rounded-full px-2 py-0.5 text-sm font-medium text-ink-2 hover:bg-surface-2"
               onClick={() => composerStop.current?.()}
             >
               ⏹ Stop
@@ -2172,7 +2172,7 @@ function FlowCanvasInner({
              times out would leave a silently disconnected flow behind. */
           <div
             role="status"
-            className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-surface/95 py-1.5 pl-3.5 pr-1.5 text-[12px] text-ink-2 backdrop-blur"
+            className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-surface/95 py-1.5 pl-3.5 pr-1.5 text-sm text-ink-2 backdrop-blur"
           >
             <span>
               <strong className="font-semibold text-ink">{insertHint.name}</strong> has more than
@@ -2183,7 +2183,7 @@ function FlowCanvasInner({
               type="button"
               aria-label="Dismiss"
               onClick={() => setInsertHint(null)}
-              className="rounded-full px-2 py-0.5 text-[13px] text-ink-3 hover:bg-surface-2 hover:text-ink-2"
+              className="rounded-full px-2 py-0.5 text-sm text-ink-3 hover:bg-surface-2 hover:text-ink-2"
             >
               ✕
             </button>

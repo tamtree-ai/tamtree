@@ -129,7 +129,7 @@ export function SkillRefinePanel({
       }
     >
       {turns.length === 0 && !send.isPending && (
-        <p className="text-[13px] text-ink-3">
+        <p className="text-sm text-ink-3">
           Try “make the steps shorter”, “add an example of a refusal”, or “say when not to use
           this”. Every reply comes back as a suggested document you can look at before it touches
           your draft.
@@ -147,15 +147,15 @@ export function SkillRefinePanel({
               <div className="flex flex-col gap-2">
                 <AssistantBubble content={turn.reply} />
                 {suggestion === null ? (
-                  <p className="text-[12px] text-ink-3">
+                  <p className="text-sm text-ink-3">
                     That came back identical to your draft — nothing to apply.
                   </p>
                 ) : suggestion.state === 'applied' ? (
-                  <p className="text-[12px] text-good-ink">
+                  <p className="text-sm text-good-ink">
                     Applied to your draft. Save when you’re happy with it.
                   </p>
                 ) : suggestion.state === 'dismissed' ? (
-                  <p className="text-[12px] text-ink-3">Dismissed.</p>
+                  <p className="text-sm text-ink-3">Dismissed.</p>
                 ) : (
                   <SuggestionCard
                     suggestion={suggestion}
@@ -211,15 +211,15 @@ function SuggestionCard({
      would then quietly throw those changes away, so say so first. */
   const stale = suggestion.baseline !== current;
   return (
-    <div className="rounded-[10px] border border-line bg-surface-2 p-3">
+    <div className="rounded-md border border-line bg-surface-2 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[12.5px] font-semibold text-ink-2">
+        <span className="text-sm font-semibold text-ink-2">
           Suggested revision · {diffSummary(lineDiff(suggestion.baseline, suggestion.markdown))}
         </span>
         <button
           type="button"
           onClick={onToggle}
-          className="text-[12.5px] font-semibold text-brand hover:underline"
+          className="text-sm font-semibold text-brand hover:underline"
         >
           {expanded ? 'Hide changes' : 'View changes'}
         </button>
@@ -233,7 +233,7 @@ function SuggestionCard({
         />
       )}
       {stale && (
-        <p className="mt-2.5 text-[12px] text-warn-ink">
+        <p className="mt-2.5 text-sm text-warn-ink">
           Your draft has changed since this was written — applying it replaces the draft with this
           version.
         </p>

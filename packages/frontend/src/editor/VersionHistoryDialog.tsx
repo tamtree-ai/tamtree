@@ -79,20 +79,20 @@ function DiffView({
   }, [target.data, baseDefinition]);
 
   if (target.isLoading || (base !== 'draft' && baseVersion.isLoading)) {
-    return <p className="text-[12.5px] text-ink-3">Loading…</p>;
+    return <p className="text-sm text-ink-3">Loading…</p>;
   }
   if (base === 'draft' && !currentDraft) {
-    return <p className="text-[12.5px] text-ink-3">This workflow has no draft to compare against.</p>;
+    return <p className="text-sm text-ink-3">This workflow has no draft to compare against.</p>;
   }
   if (!diff) {
-    return <p className="text-[12.5px] text-danger-ink">Couldn’t load this version.</p>;
+    return <p className="text-sm text-danger-ink">Couldn’t load this version.</p>;
   }
   if (isEmptyDiff(diff)) {
-    return <p className="text-[12.5px] text-ink-3">No changes — these versions are identical.</p>;
+    return <p className="text-sm text-ink-3">No changes — these versions are identical.</p>;
   }
 
   return (
-    <ul className="space-y-1 text-[12.5px] leading-relaxed">
+    <ul className="space-y-1 text-sm leading-relaxed">
       {diff.nodesAdded.map((n) => (
         <li key={`+n${n.id}`} className="text-good-ink">
           + Added step “{n.label}”
@@ -178,10 +178,10 @@ export function VersionHistoryDialog({
         {/* Version list */}
         <div className="max-h-[70vh] overflow-y-auto border-r border-line">
           {versionsQuery.isLoading && (
-            <p className="px-4 py-6 text-[12.5px] text-ink-3">Loading…</p>
+            <p className="px-4 py-6 text-sm text-ink-3">Loading…</p>
           )}
           {!versionsQuery.isLoading && versions.length === 0 && (
-            <p className="px-4 py-6 text-[12.5px] text-ink-3">
+            <p className="px-4 py-6 text-sm text-ink-3">
               No published versions yet. Publish this workflow to start its history.
             </p>
           )}
@@ -207,25 +207,25 @@ export function VersionHistoryDialog({
                 >
                   <span className="min-w-0 grow">
                     <span className="flex items-center gap-2">
-                      <span className="text-[13.5px] font-semibold text-ink">
+                      <span className="text-sm font-semibold text-ink">
                         v{version.version}
                       </span>
                       <span
                         className={cn(
-                          'rounded-full px-2 py-0.5 text-[11.5px] font-semibold',
+                          'rounded-full px-2 py-0.5 text-xs font-semibold',
                           chip.className,
                         )}
                       >
                         {chip.text}
                       </span>
                     </span>
-                    <span className="mt-0.5 block text-[12px] text-ink-3">
+                    <span className="mt-0.5 block text-sm text-ink-3">
                       {formatTimestamp(version.published_at)}
                       {version.published_by && <> · by {version.published_by}</>}
                     </span>
                   </span>
                   {version.eval_score != null && (
-                    <span className="shrink-0 tabular-nums text-[12px] font-semibold text-ink-2">
+                    <span className="shrink-0 tabular-nums text-sm font-semibold text-ink-2">
                       {Math.round(version.eval_score * 100)}%
                     </span>
                   )}
@@ -234,7 +234,7 @@ export function VersionHistoryDialog({
                   <div className="px-4 pb-3">
                     {confirming === version.version ? (
                       <div className="flex items-center gap-2">
-                        <span className="text-[12px] text-ink-3">Republish v{version.version}?</span>
+                        <span className="text-sm text-ink-3">Republish v{version.version}?</span>
                         <span className="ml-auto" />
                         <Button
                           variant="ghost"
@@ -256,7 +256,7 @@ export function VersionHistoryDialog({
                     ) : (
                       <button
                         type="button"
-                        className="text-[12px] font-medium text-brand-ink hover:underline"
+                        className="text-sm font-medium text-brand-ink hover:underline"
                         onClick={() => setConfirming(version.version)}
                       >
                         Roll back to this version
@@ -272,18 +272,18 @@ export function VersionHistoryDialog({
         {/* Diff panel */}
         <div className="max-h-[70vh] overflow-y-auto px-5 py-4">
           {friendlyRollbackError && (
-            <p className="mb-3 rounded border border-danger-soft bg-danger-soft px-3 py-2 text-[12.5px] text-danger-ink">
+            <p className="mb-3 rounded border border-danger-soft bg-danger-soft px-3 py-2 text-sm text-danger-ink">
               {friendlyRollbackError}
             </p>
           )}
           {selectedVersion == null ? (
-            <p className="text-[12.5px] text-ink-3">
+            <p className="text-sm text-ink-3">
               Select a version to see what changed.
             </p>
           ) : (
             <>
               <div className="mb-3 flex items-center gap-2">
-                <label className="text-[12.5px] text-ink-3" htmlFor="compare-base">
+                <label className="text-sm text-ink-3" htmlFor="compare-base">
                   Compare v{selectedVersion} with
                 </label>
                 <select

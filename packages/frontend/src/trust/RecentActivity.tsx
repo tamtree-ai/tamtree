@@ -72,9 +72,9 @@ export function RecentActivity({ range: controlledRange, onRangeChange, onSelect
   return (
     <section>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-[15px] font-semibold text-ink">Recent activity</h2>
+        <h2 className="text-lg font-semibold text-ink">Recent activity</h2>
         <div
-          className="flex overflow-hidden rounded-[10px] border border-line-2"
+          className="flex overflow-hidden rounded-md border border-line-2"
           role="group"
           aria-label="Time range"
         >
@@ -85,7 +85,7 @@ export function RecentActivity({ range: controlledRange, onRangeChange, onSelect
               aria-pressed={range === r.key}
               onClick={() => setRange(r.key)}
               className={cn(
-                'px-3 py-1.5 text-[12.5px] font-medium',
+                'px-3 py-1.5 text-sm font-medium',
                 range === r.key ? 'bg-brand-soft text-brand-ink' : 'text-ink-2 hover:bg-hover',
               )}
             >

@@ -33,7 +33,7 @@ export function AttachmentPicker({
   getBadge?: (choice: Choice) => React.ReactNode;
 }) {
   if (choices.length === 0) {
-    return <p className="text-[13px] text-ink-3">{empty}</p>;
+    return <p className="text-sm text-ink-3">{empty}</p>;
   }
   return (
     <div className="flex flex-col gap-1.5">
@@ -43,7 +43,7 @@ export function AttachmentPicker({
           <label
             key={choice.value}
             className={cn(
-              'flex items-center gap-2 text-[13px] text-ink',
+              'flex items-center gap-2 text-sm text-ink',
               choice.disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
             )}
           >
@@ -55,7 +55,7 @@ export function AttachmentPicker({
               onChange={() => onToggle(choice.value)}
             />
             <span>{choice.label}</span>
-            {choice.note && <span className="text-[12px] text-ink-3">· {choice.note}</span>}
+            {choice.note && <span className="text-sm text-ink-3">· {choice.note}</span>}
             {badge}
           </label>
         );

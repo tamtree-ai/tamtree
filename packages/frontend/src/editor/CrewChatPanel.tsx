@@ -144,14 +144,14 @@ export function CrewChatPanel({ flowId, focusSignal, publishedVersion }: CrewCha
   return (
     <aside className="flex min-h-0 flex-col border-l border-line bg-surface">
       <div className="flex items-center gap-2 border-b border-line px-3.5 py-2.5">
-        <h2 className="text-[13.5px] font-semibold text-ink">Test your crew</h2>
+        <h2 className="text-sm font-semibold text-ink">Test your crew</h2>
         {/* R2-F-004: this used to say "Draft" unconditionally, even once the
             crew had a published version — the badge now reflects reality. */}
-        <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-[11px] font-medium text-ink-3">
+        <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-xs font-medium text-ink-3">
           {publishedVersion ? `Published v${publishedVersion}` : 'Draft'}
         </span>
         <label
-          className="ml-auto flex items-center gap-1.5 text-[12px] text-ink-3"
+          className="ml-auto flex items-center gap-1.5 text-sm text-ink-3"
           title="Run as an untrusted customer channel — side-effecting tools ask for your approval (§6.8)"
         >
           <input
@@ -171,7 +171,7 @@ export function CrewChatPanel({ flowId, focusSignal, publishedVersion }: CrewCha
           <ChatMessageList items={progress.messages} />
         ) : (
           <div className="space-y-3">
-            <p className="text-[13px] text-ink-3">
+            <p className="text-sm text-ink-3">
               Send a message to exercise the draft crew. Traces and replies stream here live.
             </p>
             <Button
@@ -197,7 +197,7 @@ export function CrewChatPanel({ flowId, focusSignal, publishedVersion }: CrewCha
             />
           </div>
         )}
-        {error && <p className="mt-2 text-[12.5px] text-danger-ink">{error}</p>}
+        {error && <p className="mt-2 text-sm text-danger-ink">{error}</p>}
       </div>
       <div className="border-t border-line px-3.5 py-3">
         <ChatInputBar

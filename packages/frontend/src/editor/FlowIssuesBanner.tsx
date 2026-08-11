@@ -52,14 +52,14 @@ export function FlowIssuesBanner({
       className={cn('border-b px-4 py-2.5', tone)}
     >
       <div className="flex items-start gap-3">
-        <p className="flex-1 text-[13px] font-[650]">
+        <p className="flex-1 text-sm font-[650]">
           {issues.length > 0 ? flowIssuesLead(issues) : fallbackMessage}
         </p>
         <button
           type="button"
           onClick={onDismiss}
           aria-label="Dismiss"
-          className="text-[13px] font-semibold opacity-70 hover:opacity-100"
+          className="text-sm font-semibold opacity-70 hover:opacity-100"
         >
           ✕
         </button>
@@ -71,7 +71,7 @@ export function FlowIssuesBanner({
               key={`${issue.code}:${issue.nodeId ?? ''}:${index}`}
               data-testid="flow-issue"
               data-code={issue.code}
-              className="text-[12.5px] text-ink-2"
+              className="text-sm text-ink-2"
             >
               {issue.nodeId && onSelectNode ? (
                 <button

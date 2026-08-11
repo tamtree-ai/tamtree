@@ -43,14 +43,14 @@ export function SkillDiff({
 
   return (
     <div className={cn('flex flex-col gap-2', className)}>
-      {showSummary && <p className="text-[12px] text-ink-3">{summary}</p>}
+      {showSummary && <p className="text-sm text-ink-3">{summary}</p>}
       {shown.length === 0 ? (
-        <p className="rounded-[8px] border border-line bg-surface-2 px-3 py-2.5 text-[12.5px] text-ink-3">
+        <p className="rounded-btn border border-line bg-surface-2 px-3 py-2.5 text-sm text-ink-3">
           The two documents are identical.
         </p>
       ) : (
-        <div className="max-h-[340px] overflow-auto rounded-[8px] border border-line bg-surface-2">
-          <table className="w-full border-collapse font-mono text-[11.5px] leading-[1.7]">
+        <div className="max-h-[340px] overflow-auto rounded-btn border border-line bg-surface-2">
+          <table className="w-full border-collapse font-mono text-xs leading-[1.7]">
             <tbody>
               {shown.map((line, index) => (
                 <tr key={`${line.op}-${line.left}-${line.right}-${index}`} className={ROW_TONE[line.op]}>

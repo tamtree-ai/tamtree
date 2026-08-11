@@ -33,7 +33,7 @@ import { NewSkillDialog } from '../components/skills/NewSkillDialog';
 import { SkillImportDialog } from '../components/skills/SkillImportDialog';
 import { SkillStatusBadge, UpdateAvailableChip } from '../components/skills/SkillStatusBadge';
 import { useUpstreamSweep } from '../components/skills/useUpstreamSweep';
-import { Button, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, FilterChip, Identifier, IdentityTile, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, Skeleton, StatStrip, StatTile, TabCount, Tabs, TabsList, TabsTrigger, ViewToggle, useToast } from '../components/ui';
+import { Button, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, FilterChip, Identifier, IdentityTile, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
 import { usePageHeader } from '../layouts/AppShell';
 import { ApiError } from '../lib/api';
 import { formatTimestamp } from '../lib/format';
@@ -171,7 +171,7 @@ function SkillActionsMenu({
           aria-label={`Actions for ${skill.name}`}
           className={
             triggerClassName ??
-            'rounded-[8px] bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink'
+            'rounded-btn bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink'
           }
         >
           <MoreVertical size={15} aria-hidden />
@@ -209,7 +209,7 @@ function PinToggle({
         onToggle();
       }}
       className={cn(
-        'rounded-[8px] bg-surface p-1.5 transition-opacity hover:bg-hover',
+        'rounded-btn bg-surface p-1.5 transition-opacity hover:bg-hover',
         pinned
           ? 'text-brand opacity-100'
           : 'text-ink-3 opacity-0 hover:text-ink group-hover:opacity-100 group-focus-within:opacity-100',
@@ -309,27 +309,25 @@ function SkillsTable({
 }) {
   const navigate = useNavigate();
   return (
-    <div className="mt-4 overflow-hidden rounded border border-line bg-surface">
-      <table className="w-full text-left text-[13.5px]">
+    <TableFrame className="mt-4">
+      <Table>
         <thead>
-          <tr className="border-b border-line text-[12px] tracking-wide text-ink-3 uppercase">
-            <th className="px-4.5 py-2.5 font-semibold">Name</th>
-            <th className="px-4.5 py-2.5 font-semibold">Description</th>
-            <th className="px-4.5 py-2.5 font-semibold">Source</th>
-            <th className="px-4.5 py-2.5 font-semibold">Safety</th>
-            <th className="px-4.5 py-2.5 font-semibold">Version</th>
-            <th className="px-4.5 py-2.5 font-semibold">Updated</th>
-            <th className="px-4.5 py-2.5" />
-          </tr>
+          <Tr>
+            <Th>Name</Th>
+            <Th>Description</Th>
+            <Th>Source</Th>
+            <Th>Safety</Th>
+            <Th>Version</Th>
+            <Th>Updated</Th>
+            <Th aria-label="Actions" />
+          </Tr>
         </thead>
         <tbody>
           {skills.map((skill) => (
-            <tr
-              key={skill.id}
-              className="cursor-pointer border-b border-line last:border-b-0 hover:bg-surface-2"
+            <Tr key={skill.id} interactive 
               onClick={() => navigate(`/skills/${skill.id}`)}
             >
-              <td className="px-4.5 py-3 font-medium text-ink">
+              <Td className="font-medium text-ink">
                 <div className="flex items-center gap-2.5">
                   <IdentityTile id={skill.id} label={skill.name} size="sm" />
                   <span className="truncate">{skill.name}</span>
@@ -345,20 +343,20 @@ function SkillsTable({
                     </>
                   )}
                 </div>
-              </td>
-              <td className="max-w-xs truncate px-4.5 py-3 text-ink-3">{skill.description}</td>
-              <td className="px-4.5 py-3 text-ink-2">
+              </Td>
+              <Td className="max-w-xs truncate text-ink-3">{skill.description}</Td>
+              <Td className="text-ink-2">
                 {provenanceLabel(skill.source) ?? 'Written here'}
-              </td>
-              <td className="px-4.5 py-3">
+              </Td>
+              <Td>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <SkillStatusBadge status={skill.scan_status} />
                   {hasUpdateAvailable(skill) && <UpdateAvailableChip />}
                 </div>
-              </td>
-              <td className="px-4.5 py-3 text-ink-2">v{skill.version}</td>
-              <td className="px-4.5 py-3 text-ink-2">{formatTimestamp(skill.updated_at)}</td>
-              <td className="px-4.5 py-3 text-right" onClick={(event) => event.stopPropagation()}>
+              </Td>
+              <Td className="text-ink-2">v{skill.version}</Td>
+              <Td className="text-ink-2">{formatTimestamp(skill.updated_at)}</Td>
+              <Td numeric onClick={(event) => event.stopPropagation()}>
                 <SkillActionsMenu
                   skill={skill}
                   pinned={pinned.has(skill.id)}
@@ -366,14 +364,14 @@ function SkillsTable({
                   onTogglePin={() => onTogglePin(skill.id)}
                   onRemove={() => onRemove(skill)}
                   removing={removingId === skill.id}
-                  triggerClassName="rounded-[8px] p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+                  triggerClassName="rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
                 />
-              </td>
-            </tr>
+              </Td>
+            </Tr>
           ))}
         </tbody>
-      </table>
-    </div>
+      </Table>
+    </TableFrame>
   );
 }
 
@@ -445,7 +443,7 @@ function SkillCardSkeleton() {
       className="flex min-h-[128px] flex-col gap-3 rounded border border-line bg-surface p-4"
     >
       <div className="flex items-start gap-3">
-        <Skeleton className="h-10 w-10 shrink-0 rounded-[10px]" />
+        <Skeleton className="h-10 w-10 shrink-0 rounded-md" />
         <div className="min-w-0 flex-1 space-y-1.5 pt-0.5">
           <Skeleton className="h-3.5 w-2/3" />
           <Skeleton className="h-3 w-full" />

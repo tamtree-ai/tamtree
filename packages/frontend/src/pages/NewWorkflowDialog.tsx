@@ -75,10 +75,10 @@ export function NewWorkflowDialog({
       >
         <div className="flex items-start justify-between border-b border-line px-5 py-4">
           <div>
-            <h2 id="new-workflow-title" className="text-[15px] font-semibold text-ink">
+            <h2 id="new-workflow-title" className="text-lg font-semibold text-ink">
               New workflow
             </h2>
-            <p className="mt-0.5 text-[13px] text-ink-3">You can change all of this later.</p>
+            <p className="mt-0.5 text-sm text-ink-3">You can change all of this later.</p>
           </div>
           <button
             type="button"
@@ -91,7 +91,7 @@ export function NewWorkflowDialog({
         </div>
         <div className="space-y-4 px-5 py-4">
           <div>
-            <label htmlFor="new-workflow-name" className="mb-1.5 block text-[12.5px] font-semibold text-ink-2">
+            <label htmlFor="new-workflow-name" className="mb-1.5 block text-sm font-semibold text-ink-2">
               Name
             </label>
             <input
@@ -104,11 +104,11 @@ export function NewWorkflowDialog({
                 nameTouched.current = true;
                 setName(event.target.value);
               }}
-              className="w-full rounded-[8px] border border-line-2 bg-surface px-[11px] py-[7px] text-[13.5px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+              className="w-full rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] text-sm text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
             />
           </div>
           <div>
-            <p className="mb-2 text-[12.5px] font-semibold text-ink-2">How should it work?</p>
+            <p className="mb-2 text-sm font-semibold text-ink-2">How should it work?</p>
             <div className="grid gap-2">
               {CARDS.map((card) => (
                 <button
@@ -126,15 +126,15 @@ export function NewWorkflowDialog({
                     <WorkflowKindThumbnail kind={card.kind} />
                   </span>
                   <span className="min-w-0">
-                    <span className="block text-[13.5px] font-semibold text-ink">{card.title}</span>
-                    <span className="mt-1 block text-[12.5px] leading-snug text-ink-3">
+                    <span className="block text-sm font-semibold text-ink">{card.title}</span>
+                    <span className="mt-1 block text-sm leading-snug text-ink-3">
                       {card.blurb}
                     </span>
                   </span>
                 </button>
               ))}
             </div>
-            <p className="mt-2 text-[12px] leading-snug text-ink-3">
+            <p className="mt-2 text-sm leading-snug text-ink-3">
               You can combine them later — run a crew as a pipeline step, or hand a pipeline to a
               crew as a tool.
             </p>
@@ -144,7 +144,7 @@ export function NewWorkflowDialog({
           {/* R2-F-011/R3-F-007: false for a pipeline, which test-runs as a
               draft — publish gates triggers and production chat, not test
               runs. Reworded to say what it actually gates. */}
-          <p className="text-[12px] text-ink-3">
+          <p className="text-sm text-ink-3">
             Starts as a draft — you can test it right away. Publish to turn on triggers and
             production chat.
           </p>

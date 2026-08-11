@@ -108,7 +108,7 @@ export function McpServerHeaderActions({
           <button
             type="button"
             aria-label={`More actions for ${server.name}`}
-            className="rounded-[8px] bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+            className="rounded-btn bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
           >
             <MoreHorizontal size={15} aria-hidden />
           </button>
@@ -137,7 +137,7 @@ export function McpServerHeaderActions({
         requireTypedConfirmation={usage.length > 0 ? server.name : undefined}
       >
         {usage.length > 0 && (
-          <ul className="list-disc pl-5 text-[13px] text-ink-2">
+          <ul className="list-disc pl-5 text-sm text-ink-2">
             {usage.map((agent) => (
               <li key={agent.agent_id}>{agent.name}</li>
             ))}

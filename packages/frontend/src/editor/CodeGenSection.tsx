@@ -130,7 +130,7 @@ function DiffPreview({ before, after }: { before: string; after: string }) {
   return (
     <pre
       aria-label="Proposed changes"
-      className="max-h-56 overflow-auto rounded-[8px] border border-line-2 bg-surface-2 font-mono text-[12px] leading-relaxed"
+      className="max-h-56 overflow-auto rounded-btn border border-line-2 bg-surface-2 font-mono text-sm leading-relaxed"
     >
       {lines.map((line, index) => (
         <div key={index} className={cn('px-2.5 whitespace-pre-wrap', LINE_CLASS[line.kind])}>
@@ -147,12 +147,12 @@ export function CodeGenSection({ gen }: { gen: CodeGenController }) {
   const isNewCode = !gen.currentCode.trim();
 
   return (
-    <section className="flex flex-col gap-2 rounded-[10px] border border-line-2 bg-surface-2 p-2.5">
+    <section className="flex flex-col gap-2 rounded-md border border-line-2 bg-surface-2 p-2.5">
       <div className="flex items-center gap-1.5">
-        <span className="text-[13px] font-[650] text-ink">
+        <span className="text-sm font-[650] text-ink">
           {gen.mode === 'fix' ? 'Fix with AI' : 'Generate with AI'}
         </span>
-        <span className="rounded-[5px] bg-brand-soft px-1.5 py-[1px] text-[10px] font-bold tracking-wide text-brand-ink uppercase">
+        <span className="rounded-sm bg-brand-soft px-1.5 py-[1px] text-xs font-bold tracking-wide text-brand-ink uppercase">
           Beta
         </span>
       </div>
@@ -170,21 +170,21 @@ export function CodeGenSection({ gen }: { gen: CodeGenController }) {
             }}
             placeholder="Describe what this step should do…"
             aria-label="Describe what this step should do"
-            className="rounded-[8px] border border-line-2 bg-surface p-2 text-[13px] text-ink placeholder:text-ink-3"
+            className="rounded-btn border border-line-2 bg-surface p-2 text-sm text-ink placeholder:text-ink-3"
           />
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={gen.submit}
               disabled={gen.busy || !gen.prompt.trim()}
-              className="rounded-[8px] bg-brand px-3 py-1.5 text-[13px] font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
+              className="rounded-btn bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
             >
               {gen.busy ? 'Writing…' : 'Generate'}
             </button>
             <button
               type="button"
               onClick={gen.close}
-              className="text-[12px] text-ink-3 hover:text-ink"
+              className="text-sm text-ink-3 hover:text-ink"
             >
               Cancel
             </button>
@@ -192,13 +192,13 @@ export function CodeGenSection({ gen }: { gen: CodeGenController }) {
         </>
       )}
 
-      {gen.error && <p className="text-[12px] text-danger-ink">{gen.error}</p>}
+      {gen.error && <p className="text-sm text-danger-ink">{gen.error}</p>}
 
       {gen.result && (
         <>
-          {gen.result.summary && <p className="text-[12px] text-ink-2">{gen.result.summary}</p>}
+          {gen.result.summary && <p className="text-sm text-ink-2">{gen.result.summary}</p>}
           {isNewCode ? (
-            <pre className="max-h-56 overflow-auto rounded-[8px] border border-line-2 bg-surface p-2.5 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-ink">
+            <pre className="max-h-56 overflow-auto rounded-btn border border-line-2 bg-surface p-2.5 font-mono text-sm leading-relaxed whitespace-pre-wrap text-ink">
               {gen.result.code}
             </pre>
           ) : (
@@ -208,18 +208,18 @@ export function CodeGenSection({ gen }: { gen: CodeGenController }) {
             <button
               type="button"
               onClick={gen.apply}
-              className="rounded-[8px] bg-brand px-3 py-1.5 text-[13px] font-semibold text-white hover:bg-brand-hover"
+              className="rounded-btn bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-hover"
             >
               {isNewCode ? 'Insert' : 'Apply'}
             </button>
             <button
               type="button"
               onClick={gen.close}
-              className="text-[12px] text-ink-3 hover:text-ink"
+              className="text-sm text-ink-3 hover:text-ink"
             >
               Discard
             </button>
-            <span className="text-[12px] text-ink-3">
+            <span className="text-sm text-ink-3">
               {/* Never auto-run: a confidently wrong fix should cost a click. */}
               Check it, then run it.
             </span>

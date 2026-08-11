@@ -101,8 +101,8 @@ function DescriptionLede({
 function Fact({ label, value }: { label: React.ReactNode; value: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-1">
-      <span className="text-[12px] text-ink-3">{label}</span>
-      <span className="text-[13px] text-ink">{value}</span>
+      <span className="text-sm text-ink-3">{label}</span>
+      <span className="text-sm text-ink">{value}</span>
     </div>
   );
 }
@@ -444,7 +444,7 @@ export function McpServerDetailPage() {
                 )}
                 {canGovern && (
                   <div className="flex flex-col gap-1.5 border-t border-line pt-4">
-                    <span className="text-[12px] text-ink-3">
+                    <span className="text-sm text-ink-3">
                       {server.credential_id ? 'Relink' : 'Link'} a credential
                     </span>
                     <CredentialControl
@@ -567,12 +567,12 @@ export function McpServerDetailPage() {
         {bulkCandidates && (
           <div className="flex flex-col gap-2">
             {bulkRunning && (
-              <p className="text-[12px] text-ink-3">
+              <p className="text-sm text-ink-3">
                 Marking {bulkProgress.done} of {bulkProgress.total}…
               </p>
             )}
             {!bulkRunning && bulkFailed.length > 0 && (
-              <p className="text-[12px] text-danger-ink">
+              <p className="text-sm text-danger-ink">
                 {bulkFailed.length} tool{bulkFailed.length === 1 ? '' : 's'} didn’t apply — check below, then retry.
               </p>
             )}
@@ -587,9 +587,9 @@ export function McpServerDetailPage() {
                       failedNow && 'bg-danger-soft/40',
                     )}
                   >
-                    <span className="font-mono text-[12px] text-ink">{tool.name}</span>
-                    {tool.description && <span className="text-[11px] text-ink-3">{tool.description}</span>}
-                    {failedNow && <span className="text-[11px] text-danger-ink">Didn’t apply.</span>}
+                    <span className="font-mono text-sm text-ink">{tool.name}</span>
+                    {tool.description && <span className="text-xs text-ink-3">{tool.description}</span>}
+                    {failedNow && <span className="text-xs text-danger-ink">Didn’t apply.</span>}
                   </li>
                 );
               })}

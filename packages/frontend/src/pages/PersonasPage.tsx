@@ -7,7 +7,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Button } from '../components/ui';
+import { Button, Table, TableFrame, Td, Th, Tr } from '../components/ui';
 import { EMPTY_PERSONA_FORM, PersonaFields, personaFormCanSave } from '../components/create/PersonaFields';
 import { formatTimestamp } from '../lib/format';
 import {
@@ -104,25 +104,25 @@ export function PersonasPage() {
       )}
 
       {personas.data && personas.data.items.length > 0 && (
-        <div className="mt-6 overflow-hidden rounded border border-line bg-surface">
-          <table className="w-full text-left text-[13.5px]">
+        <TableFrame className="mt-6">
+          <Table>
             <thead>
-              <tr className="border-b border-line text-[12px] uppercase tracking-wide text-ink-3">
-                <th className="px-4.5 py-2.5 font-semibold">Name</th>
-                <th className="px-4.5 py-2.5 font-semibold">Version</th>
-                <th className="px-4.5 py-2.5 font-semibold">Updated</th>
-                <th className="px-4.5 py-2.5" />
-              </tr>
+              <Tr>
+                <Th>Name</Th>
+                <Th>Version</Th>
+                <Th>Updated</Th>
+                <Th aria-label="Actions" />
+              </Tr>
             </thead>
             <tbody>
               {personas.data.items.map((persona: Persona) => (
-                <tr key={persona.id} className="border-b border-line last:border-b-0">
-                  <td className="px-4.5 py-3 font-medium text-ink">{persona.name}</td>
-                  <td className="px-4.5 py-3 text-ink-2">v{persona.version}</td>
-                  <td className="px-4.5 py-3 text-ink-2">
+                <Tr key={persona.id}>
+                  <Td className="font-medium text-ink">{persona.name}</Td>
+                  <Td className="text-ink-2">v{persona.version}</Td>
+                  <Td className="text-ink-2">
                     {formatTimestamp(persona.updated_at)}
-                  </td>
-                  <td className="px-4.5 py-3 text-right">
+                  </Td>
+                  <Td numeric>
                     <Button
                       variant="ghost"
                       size="sm"
@@ -131,12 +131,12 @@ export function PersonasPage() {
                     >
                       Remove
                     </Button>
-                  </td>
-                </tr>
+                  </Td>
+                </Tr>
               ))}
             </tbody>
-          </table>
-        </div>
+          </Table>
+        </TableFrame>
       )}
     </div>
   );

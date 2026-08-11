@@ -33,10 +33,10 @@ export function AuthLayout({ children }: { children: ReactNode }) {
       >
         <div className="flex items-center gap-3">
           <SideLogo />
-          <span className="text-[19px] font-bold">Tamtree</span>
+          <span className="text-xl font-bold">Tamtree</span>
         </div>
-        <div className="mt-auto max-w-[420px] text-[15px] leading-relaxed">
-          <p className="mb-[18px] text-[22px] leading-[1.35] font-[650]">
+        <div className="mt-auto max-w-[420px] text-lg leading-relaxed">
+          <p className="mb-[18px] text-xl leading-[1.35] font-[650]">
             Automations you can trust,
             <br />
             agents you can supervise.
@@ -45,7 +45,7 @@ export function AuthLayout({ children }: { children: ReactNode }) {
             Build workflows and AI agents on one canvas — with guardrails, evaluations, and cost
             controls built in, not bolted on.
           </p>
-          <div className="mt-3.5 text-[13px] opacity-75">
+          <div className="mt-3.5 text-sm opacity-75">
             Open source · Runs anywhere · Your data stays yours
           </div>
         </div>

@@ -63,25 +63,25 @@ export function RunFailureBanner({
       data-category={failure.category}
       className={cn('mt-6 rounded border px-4.5 py-3.5', tone.box)}
     >
-      <h2 className={cn('text-[14.5px] font-[650]', tone.title)}>{copy.title}</h2>
-      <p className={cn('mt-1 text-[13px]', tone.body)}>{copy.lead}</p>
+      <h2 className={cn('text-base font-[650]', tone.title)}>{copy.title}</h2>
+      <p className={cn('mt-1 text-sm', tone.body)}>{copy.lead}</p>
       {/* Shown only where the worker's own sentence is domain language the
           tenant can act on — never for a platform fault, whose message is the
           fixed template and repeats the ref below. */}
       {copy.showMessage && (
-        <p className="mt-2 text-[13px] text-ink" data-testid="run-failure-message">
+        <p className="mt-2 text-sm text-ink" data-testid="run-failure-message">
           {failure.message}
         </p>
       )}
       <BatchLoss inputItems={inputItems} />
-      <div className="mt-2.5 flex flex-wrap items-center gap-3 text-[12.5px]">
+      <div className="mt-2.5 flex flex-wrap items-center gap-3 text-sm">
         {failure.ref && (
           <span className="text-ink-3">
             Reference{' '}
             {/* Selectable on its own: this is what gets pasted into a support
                 ticket, and a ref half-copied out of a sentence is worse than
                 none. */}
-            <span className="select-all font-mono text-[12px] text-ink-2">{failure.ref}</span>
+            <span className="select-all font-mono text-sm text-ink-2">{failure.ref}</span>
           </span>
         )}
         {flowId && failure.nodeId && (
@@ -92,7 +92,7 @@ export function RunFailureBanner({
             Open the step that failed
           </Link>
         )}
-        <span className="font-mono text-[12px] text-ink-3">{failure.code}</span>
+        <span className="font-mono text-sm text-ink-3">{failure.code}</span>
       </div>
       {details && <TechnicalDetails details={details} />}
     </div>
@@ -128,7 +128,7 @@ export function RunFailureBanner({
 function BatchLoss({ inputItems }: { inputItems?: number }) {
   if (inputItems === undefined || inputItems < 2) return null;
   return (
-    <p className="mt-2 text-[13px] text-ink-2" data-testid="run-failure-batch-loss">
+    <p className="mt-2 text-sm text-ink-2" data-testid="run-failure-batch-loss">
       This step was working through {inputItems} items, and all {inputItems} were lost — a step
       fails as a whole, however far through it got. To keep the ones that worked, select these
       steps on the canvas and choose <strong className="font-semibold">Move into a loop</strong>:
@@ -148,10 +148,10 @@ function BatchLoss({ inputItems }: { inputItems?: number }) {
 function TechnicalDetails({ details }: { details: RunErrorDetails }) {
   return (
     <details className="mt-3 border-t border-line-2 pt-2.5" data-testid="run-failure-details">
-      <summary className="cursor-pointer text-[12.5px] font-semibold text-ink-2">
+      <summary className="cursor-pointer text-sm font-semibold text-ink-2">
         Technical details
       </summary>
-      <dl className="mt-2 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 text-[12px]">
+      <dl className="mt-2 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 text-sm">
         <dt className="text-ink-3">Exception</dt>
         <dd className="font-mono text-ink-2">{details.exception_class}</dd>
         {details.activity && (
@@ -165,8 +165,8 @@ function TechnicalDetails({ details }: { details: RunErrorDetails }) {
         <dt className="text-ink-3">Captured</dt>
         <dd className="text-ink-2">{details.captured_at}</dd>
       </dl>
-      <p className="mt-2 font-mono text-[12px] break-words text-ink-2">{details.message}</p>
-      <pre className="mt-2 max-h-96 overflow-auto rounded bg-surface-2 p-3 font-mono text-[11.5px] leading-relaxed text-ink-2">
+      <p className="mt-2 font-mono text-sm break-words text-ink-2">{details.message}</p>
+      <pre className="mt-2 max-h-96 overflow-auto rounded bg-surface-2 p-3 font-mono text-xs leading-relaxed text-ink-2">
         {details.traceback}
       </pre>
     </details>
@@ -185,7 +185,7 @@ export function RunFailureChip({ failure }: { failure: RunFailure }) {
       title={failure.code}
       data-testid="run-failure-chip"
       className={cn(
-        'inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[12px] font-semibold',
+        'inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-sm font-semibold',
         copy.tone === 'warn' ? 'bg-warn-soft text-warn-ink' : 'bg-neutral-soft text-ink-2',
       )}
     >

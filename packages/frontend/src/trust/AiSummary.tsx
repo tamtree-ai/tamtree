@@ -200,7 +200,7 @@ export function AiSummary({ days, windowLabel }: AiSummaryProps) {
     <section>
       <Card className="relative overflow-hidden p-[18px] pt-5">
         <div className="absolute inset-x-0 top-0 h-0.5 bg-brand" aria-hidden="true" />
-        <div className="flex items-center gap-1.5 text-[11.5px] font-semibold uppercase tracking-wide text-ink-3">
+        <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-ink-3">
           <Sparkles className="h-3.5 w-3.5" />
           Summary
           {hasJudge && (
@@ -216,14 +216,14 @@ export function AiSummary({ days, windowLabel }: AiSummaryProps) {
             </Button>
           )}
         </div>
-        <div className="mt-2.5 text-[13.5px] leading-relaxed text-ink-2">
+        <div className="mt-2.5 text-sm leading-relaxed text-ink-2">
           {showingAi && generated ? <SummaryText text={generated.summary} /> : <p>{mechanical}</p>}
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={openAsk}
-            className="inline-flex items-center gap-1.5 rounded-full bg-brand-soft px-3 py-1 text-[12px] font-semibold text-brand-ink"
+            className="inline-flex items-center gap-1.5 rounded-full bg-brand-soft px-3 py-1 text-sm font-semibold text-brand-ink"
           >
             <Sparkles className="h-3 w-3" aria-hidden />
             Ask about this
@@ -233,7 +233,7 @@ export function AiSummary({ days, windowLabel }: AiSummaryProps) {
               key={label}
               type="button"
               onClick={openAsk}
-              className="rounded-full border border-line-2 bg-surface px-3 py-1 text-[12px] font-medium text-ink-2 transition-colors hover:border-transparent hover:bg-brand-soft hover:text-brand-ink"
+              className="rounded-full border border-line-2 bg-surface px-3 py-1 text-sm font-medium text-ink-2 transition-colors hover:border-transparent hover:bg-brand-soft hover:text-brand-ink"
             >
               {label}
             </button>
@@ -258,7 +258,7 @@ export function AiSummary({ days, windowLabel }: AiSummaryProps) {
                 )}
                 <button
                   type="button"
-                  className="text-[12.5px] font-semibold text-ink-2 underline underline-offset-2"
+                  className="text-sm font-semibold text-ink-2 underline underline-offset-2"
                   onClick={() => setShowMechanical(true)}
                 >
                   Show the counted summary instead
@@ -270,7 +270,7 @@ export function AiSummary({ days, windowLabel }: AiSummaryProps) {
             things that are no longer true. The counts above it are always current.
           </Notice>
         )}
-        <div className="mt-3 flex items-center gap-1.5 text-[11.5px] text-ink-3">
+        <div className="mt-3 flex items-center gap-1.5 text-xs text-ink-3">
           <span
             className={`h-1.5 w-1.5 rounded-full ${showingAi && freshness ? FRESHNESS_DOT[freshness] : 'bg-good'}`}
             aria-hidden="true"

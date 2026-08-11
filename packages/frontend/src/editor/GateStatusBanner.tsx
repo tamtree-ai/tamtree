@@ -61,7 +61,7 @@ export function GateStatusBanner({ flowId, publishStatus, onSettled }: GateStatu
 
   return (
     <div
-      className={`flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-4 py-2 text-[12.5px] ${
+      className={`flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-4 py-2 text-sm ${
         blocked ? 'bg-danger-soft text-danger-ink' : 'bg-warn-soft text-warn-ink'
       }`}
     >

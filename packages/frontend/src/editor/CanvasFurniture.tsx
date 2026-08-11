@@ -43,7 +43,7 @@ const MINIMAP_W = 148;
 const MINIMAP_H = 108;
 
 const BUTTON_CLASS =
-  'flex h-7 items-center justify-center rounded px-2 text-[12px] font-medium text-ink-2 ' +
+  'flex h-7 items-center justify-center rounded px-2 text-sm font-medium text-ink-2 ' +
   'transition-colors duration-micro ease-standard hover:bg-surface-2 hover:text-ink ' +
   'disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent';
 

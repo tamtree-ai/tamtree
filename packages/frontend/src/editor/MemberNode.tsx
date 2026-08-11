@@ -19,7 +19,7 @@ const tile = KIND_TILE.ai_sub;
 function CountChip({ count, label }: { count: number; label: string }) {
   if (count <= 0) return null;
   return (
-    <span className="rounded-full bg-neutral-soft px-1.5 py-0.5 text-[10px] font-semibold text-ink-2">
+    <span className="rounded-full bg-neutral-soft px-1.5 py-0.5 text-xs font-semibold text-ink-2">
       {count} {count === 1 ? label : `${label}s`}
     </span>
   );
@@ -31,7 +31,7 @@ export const MemberNode = memo(function MemberNode({ data, selected }: NodeProps
   return (
     <div
       className={cn(
-        'relative w-[180px] rounded-[12px] border-[1.5px] border-line-2 bg-surface text-[12.5px]',
+        'relative w-[180px] rounded-md border-[1.5px] border-line-2 bg-surface text-sm',
         selected && 'border-brand shadow-pop ring-[3px] ring-brand-soft-2',
       )}
     >
@@ -50,7 +50,7 @@ export const MemberNode = memo(function MemberNode({ data, selected }: NodeProps
         <span
           aria-hidden
           className={cn(
-            'flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[7px] text-[13px]',
+            'flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-sm text-sm',
             tile.className,
           )}
         >
@@ -60,11 +60,11 @@ export const MemberNode = memo(function MemberNode({ data, selected }: NodeProps
           <span className="block truncate leading-[1.25] font-[650] text-ink">
             {name || 'Unnamed member'}
           </span>
-          <span className="block text-[11px] text-ink-3">Crew member</span>
+          <span className="block text-xs text-ink-3">Crew member</span>
         </span>
       </div>
       {description && (
-        <div className="border-t border-line px-[11px] py-[6px] text-[11px] leading-[1.35] text-ink-2">
+        <div className="border-t border-line px-[11px] py-[6px] text-xs leading-[1.35] text-ink-2">
           <span className="line-clamp-2">{description}</span>
         </div>
       )}

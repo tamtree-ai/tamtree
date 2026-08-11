@@ -89,7 +89,7 @@ export function FoundationsPage() {
                   <div className="text-[26px] leading-[1.1] font-bold tracking-[-0.02em] tabular-nums text-slate-100">
                     {n}
                   </div>
-                  <div className="mt-1 text-[11px] font-semibold tracking-[0.08em] text-slate-400 uppercase">
+                  <div className="mt-1 text-xs font-semibold tracking-[0.08em] text-slate-400 uppercase">
                     {l}
                   </div>
                 </div>

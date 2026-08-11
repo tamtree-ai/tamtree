@@ -46,7 +46,7 @@ export function EnforcementPicker({
 }) {
   return (
     <fieldset className="flex flex-col gap-1.5">
-      <legend className="text-[12.5px] font-medium text-ink-2">Enforcement</legend>
+      <legend className="text-sm font-medium text-ink-2">Enforcement</legend>
       <div className="mt-1 grid gap-2 sm:grid-cols-2">
         {ENFORCEMENT_CHOICES.map((choice) => {
           const blocked = choice.adminOnly && !canGovern;
@@ -60,23 +60,23 @@ export function EnforcementPicker({
               title={blocked ? 'Only owners and admins can create a mandatory policy' : undefined}
               onClick={() => onChange(choice.value)}
               className={cn(
-                'rounded-[10px] border p-3 text-left transition-colors',
+                'rounded-md border p-3 text-left transition-colors',
                 selected
                   ? 'border-brand bg-brand-soft'
                   : 'border-line-2 bg-surface hover:bg-hover',
                 blocked && 'cursor-not-allowed opacity-55',
               )}
             >
-              <span className="flex items-center gap-1.5 text-[13px] font-medium text-ink">
+              <span className="flex items-center gap-1.5 text-sm font-medium text-ink">
                 <choice.icon aria-hidden size={15} strokeWidth={2} /> {choice.title}
               </span>
-              <span className="mt-1 block text-[12px] text-ink-3">{choice.blurb}</span>
+              <span className="mt-1 block text-sm text-ink-3">{choice.blurb}</span>
             </button>
           );
         })}
       </div>
       {!canGovern && (
-        <p className="text-[12px] text-ink-3">
+        <p className="text-sm text-ink-3">
           Only owners and admins can set a policy as mandatory.
         </p>
       )}

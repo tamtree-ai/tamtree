@@ -33,7 +33,7 @@ interface PillInputProps {
 }
 
 const PILL_BASE =
-  'inline-block align-baseline select-none rounded-[6px] border px-[7px] text-[12px] mx-[1px] max-w-[240px] overflow-hidden text-ellipsis whitespace-nowrap';
+  'inline-block align-baseline select-none rounded-sm border px-[7px] text-sm mx-[1px] max-w-[240px] overflow-hidden text-ellipsis whitespace-nowrap';
 const REF_PILL = cn(PILL_BASE, 'bg-brand-soft text-brand-ink border-brand-soft-2 font-semibold');
 const REF_PILL_UNKNOWN = cn(
   PILL_BASE,

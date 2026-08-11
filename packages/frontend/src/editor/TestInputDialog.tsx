@@ -59,18 +59,18 @@ export function TestInputDialog({
           value={text}
           onChange={(event) => setText(event.target.value)}
         />
-        {!parsed.ok && <p className="text-[12px] text-warn-ink">{parsed.problem}</p>}
-        <p className="text-[12px] leading-snug text-ink-3">
+        {!parsed.ok && <p className="text-sm text-warn-ink">{parsed.problem}</p>}
+        <p className="text-sm leading-snug text-ink-3">
           Steps read it with <code className="font-mono">{"{{ $json['field'] }}"}</code>. It is used
           for this run only — it isn’t saved with the workflow, and a real trigger sends its own.
         </p>
         {fields.length > 0 && (
-          <p className="text-[12px] leading-snug text-ink-3">
+          <p className="text-sm leading-snug text-ink-3">
             This trigger says it sends: <span className="font-mono">{fields.join(', ')}</span>.
           </p>
         )}
         {text.trim() === '' && (
-          <p className="text-[12px] leading-snug text-ink-3">
+          <p className="text-sm leading-snug text-ink-3">
             Leave it empty to run with no payload.
           </p>
         )}

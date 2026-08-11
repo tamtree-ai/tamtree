@@ -36,7 +36,7 @@ function VersionRow({
     <button
       type="button"
       onClick={onClick}
-      className="flex w-full items-center justify-between gap-2 border-t border-line py-1.5 text-left text-[13px] text-ink first:border-0 hover:text-brand"
+      className="flex w-full items-center justify-between gap-2 border-t border-line py-1.5 text-left text-sm text-ink first:border-0 hover:text-brand"
     >
       <span className="min-w-0 truncate">
         v{item.version} · {relativeTime(item.created_at)} · {changeSummary}
@@ -85,7 +85,7 @@ export function AgentVersionHistoryWidget({
   if (rail.isError) {
     return (
       <RailWidget label="Version history">
-        <p className="text-[13px] text-ink-3">Couldn’t load version history.</p>
+        <p className="text-sm text-ink-3">Couldn’t load version history.</p>
       </RailWidget>
     );
   }
@@ -237,7 +237,7 @@ function AgentVersionDetailDrawer({
           type="button"
           onClick={() => setConfirming(true)}
           disabled={!detailQuery.data}
-          className="text-[14px] font-bold text-brand hover:underline disabled:opacity-50"
+          className="text-base font-bold text-brand hover:underline disabled:opacity-50"
         >
           Restore this version
         </button>
@@ -250,7 +250,7 @@ function AgentVersionDetailDrawer({
           <Skeleton className="h-24 w-full" />
         </div>
       ) : (
-        <div className="flex flex-col gap-5 text-[13px]">
+        <div className="flex flex-col gap-5 text-sm">
           <div className="flex flex-col gap-1">
             <span className="text-xs font-semibold tracking-[0.06em] text-ink-3 uppercase">
               Instructions

@@ -217,7 +217,7 @@ export function FilterBuilder({
           Add filter
         </Button>
         {rows.length > 0 && (
-          <span className="text-[11px] text-ink-3">
+          <span className="text-xs text-ink-3">
             Documents match when the field equals this value.
           </span>
         )}

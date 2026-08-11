@@ -281,11 +281,11 @@ export function AddRuleWizard({ isOpen, onClose, initialKind }: AddRuleWizardPro
           ))}
         </ol>
       )}
-      <p className="mb-4 text-[12.5px] font-medium text-ink-3">
+      <p className="mb-4 text-sm font-medium text-ink-3">
         {totalSteps ? `Step ${stepIndex + 1} of ${totalSteps}` : 'Add a rule'} — {STEP_LABEL[step]}
       </p>
       {(savePolicy.isError || saveChecks.isError) && (
-        <p className="mb-4 text-[12.5px] text-danger-ink">
+        <p className="mb-4 text-sm text-danger-ink">
           {(savePolicy.error ?? saveChecks.error) instanceof Error
             ? (savePolicy.error ?? saveChecks.error)?.message
             : 'Something went wrong.'}

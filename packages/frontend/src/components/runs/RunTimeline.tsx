@@ -111,7 +111,7 @@ export function RunTimeline({ steps, label, selectedNodeId, onSelect }: Props) {
               isSelected && 'bg-surface-2',
             )}
           >
-            <span className="w-28 shrink-0 truncate text-[12px] text-ink-2">{row.label}</span>
+            <span className="w-28 shrink-0 truncate text-sm text-ink-2">{row.label}</span>
             <span className="relative h-2.5 grow rounded-full bg-neutral-soft">
               {row.placed ? (
                 <span
@@ -130,7 +130,7 @@ export function RunTimeline({ steps, label, selectedNodeId, onSelect }: Props) {
                 />
               )}
             </span>
-            <span className="w-14 shrink-0 text-right tabular-nums text-[12px] text-ink-3">
+            <span className="w-14 shrink-0 text-right tabular-nums text-sm text-ink-3">
               {duration}
             </span>
           </button>

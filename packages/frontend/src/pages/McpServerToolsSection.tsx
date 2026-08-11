@@ -67,8 +67,8 @@ function ToolRow({
           className="size-4 shrink-0 text-ink-3 transition-transform group-open:rotate-90"
         />
         <div className="min-w-0 flex-1">
-          <div className="truncate font-mono text-[13px] text-ink">{tool.name}</div>
-          <div className="truncate text-[12px] text-ink-3">{tool.description || 'No description'}</div>
+          <div className="truncate font-mono text-sm text-ink">{tool.name}</div>
+          <div className="truncate text-sm text-ink-3">{tool.description || 'No description'}</div>
         </div>
         <ToolRiskIndicator tool={tool} />
       </summary>
@@ -79,7 +79,7 @@ function ToolRow({
             Test
           </Button>
           {canGovern && (
-            <label className="flex shrink-0 items-center gap-2 text-[12px] text-ink-2">
+            <label className="flex shrink-0 items-center gap-2 text-sm text-ink-2">
               Mark read-only
               <Switch
                 checked={!tool.side_effecting}
@@ -114,13 +114,13 @@ function GroupHeader({
     >
       <span
         className={cn(
-          'text-[12px] font-semibold tracking-wide uppercase',
+          'text-xs font-semibold tracking-wide uppercase',
           tone === 'warn' ? 'text-warn-ink' : 'text-ink-3',
         )}
       >
         {label} · {count}
       </span>
-      {description && <p className="max-w-[560px] text-[12px] text-ink-2 normal-case">{description}</p>}
+      {description && <p className="max-w-[560px] text-sm text-ink-2 normal-case">{description}</p>}
     </div>
   );
 }
@@ -211,7 +211,7 @@ function AsksPersonGroup({
       {readOnlyDeclared.length > 0 && (
         <>
           <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-1.5">
-            <span className="text-[11px] font-medium text-ink-3">{readOnlySubgroupLabel(readOnlyDeclared.length)}</span>
+            <span className="text-xs font-medium text-ink-3">{readOnlySubgroupLabel(readOnlyDeclared.length)}</span>
             {canGovern && onBulkMarkReadOnly && (
               <Button variant="ghost" size="sm" onClick={() => onBulkMarkReadOnly(readOnlyDeclared)}>
                 {markReadOnlyLabel(readOnlyDeclared.length)}
@@ -234,7 +234,7 @@ function AsksPersonGroup({
         <>
           {readOnlyDeclared.length > 0 && (
             <div className="border-b border-line px-4 py-1.5">
-              <span className="text-[11px] font-medium text-ink-3">{otherSubgroupLabel(rest.length)}</span>
+              <span className="text-xs font-medium text-ink-3">{otherSubgroupLabel(rest.length)}</span>
             </div>
           )}
           {rest.map((tool) => (

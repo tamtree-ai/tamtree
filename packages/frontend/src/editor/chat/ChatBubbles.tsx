@@ -16,7 +16,7 @@ import type {
 
 export function UserBubble({ content }: { content: string }) {
   return (
-    <div className="max-w-[78%] self-end rounded-[14px] rounded-br-[4px] bg-brand px-3.5 py-2.5 text-[13.5px] leading-[1.55] text-white">
+    <div className="max-w-[78%] self-end rounded rounded-br-[4px] bg-brand px-3.5 py-2.5 text-sm leading-[1.55] text-white">
       {content}
     </div>
   );
@@ -24,7 +24,7 @@ export function UserBubble({ content }: { content: string }) {
 
 export function AssistantBubble({ content, streaming }: { content: string; streaming?: boolean }) {
   return (
-    <div className="max-w-[78%] self-start whitespace-pre-line rounded-[14px] rounded-bl-[4px] border border-line bg-surface px-3.5 py-2.5 text-[13.5px] leading-[1.55] text-ink">
+    <div className="max-w-[78%] self-start whitespace-pre-line rounded rounded-bl-[4px] border border-line bg-surface px-3.5 py-2.5 text-sm leading-[1.55] text-ink">
       {content}
       {streaming && <span className="ml-0.5 inline-block animate-pulse text-ink-3">▍</span>}
     </div>
@@ -43,11 +43,11 @@ function TraceBubble({
   return (
     <div
       className={cn(
-        'flex max-w-[85%] items-baseline gap-2 self-start rounded-[9px] px-[11px] py-1.5 text-[12px]',
+        'flex max-w-[85%] items-baseline gap-2 self-start rounded-btn px-[11px] py-1.5 text-sm',
         className,
       )}
     >
-      <span className="shrink-0 text-[10px] font-bold tracking-[0.05em]">{tag}</span>
+      <span className="shrink-0 text-xs font-bold tracking-[0.05em]">{tag}</span>
       <span className="min-w-0">{children}</span>
     </div>
   );
@@ -74,7 +74,7 @@ export function ActBubble({
       {actType === 'delegate' ? (
         <>→ {target}</>
       ) : (
-        <span className="font-mono text-[11.5px]">{target}</span>
+        <span className="font-mono text-xs">{target}</span>
       )}
     </TraceBubble>
   );
@@ -95,7 +95,7 @@ export function ObserveBubble({
       {member ? (
         // CW5: a member's returned result is chipped with the member's name.
         <>
-          <span className="mr-1.5 rounded bg-neutral-soft px-1 text-[10px] font-semibold text-ink-2">
+          <span className="mr-1.5 rounded bg-neutral-soft px-1 text-xs font-semibold text-ink-2">
             {member}
           </span>
           {summary}
@@ -110,7 +110,7 @@ export function ObserveBubble({
 export function RetractedBubble() {
   // CW7: shown in place of an answer an async guardrail retracted.
   return (
-    <div className="max-w-[85%] self-start rounded-[9px] border border-dashed border-line-2 bg-surface-2 px-[11px] py-1.5 text-[12px] italic text-ink-3">
+    <div className="max-w-[85%] self-start rounded-btn border border-dashed border-line-2 bg-surface-2 px-[11px] py-1.5 text-sm italic text-ink-3">
       This message was retracted by a guardrail.
     </div>
   );
@@ -148,8 +148,8 @@ export function FlowEditChip({ op, summary }: { op: string; summary: string }) {
   // Deliberately quieter than a trace bubble: these stream in a burst of five
   // or ten per turn, and the assistant's summary is what the user reads.
   return (
-    <div className="flex max-w-[85%] items-baseline gap-2 self-start rounded-[9px] border border-line-2 bg-surface-2 px-[11px] py-1.5 text-[12px] text-ink-2">
-      <span aria-hidden className="shrink-0 text-[11px] text-ink-3">
+    <div className="flex max-w-[85%] items-baseline gap-2 self-start rounded-btn border border-line-2 bg-surface-2 px-[11px] py-1.5 text-sm text-ink-2">
+      <span aria-hidden className="shrink-0 text-xs text-ink-3">
         {FLOW_EDIT_GLYPH[op] ?? '•'}
       </span>
       <span className="min-w-0">{summary}</span>
@@ -166,7 +166,7 @@ export function AwaitingBanner({ state }: { state: AwaitingHumanState }) {
       ? `Waiting for approval: ${state.pendingTool.name}`
       : 'Waiting for you';
   return (
-    <div className="rounded-[12px] border-[1.5px] border-warn bg-warn-soft px-4 py-3 text-[13px] text-warn-ink">
+    <div className="rounded-md border-[1.5px] border-warn bg-warn-soft px-4 py-3 text-sm text-warn-ink">
       <b className="mb-0.5 block">✋ {title}</b>
       {state.prompt}
     </div>
@@ -178,7 +178,7 @@ export function RunBanner({ status, message }: { status: 'succeeded' | 'failed';
   return (
     <div
       className={cn(
-        'rounded-[12px] px-4 py-3 text-[13px] font-semibold',
+        'rounded-md px-4 py-3 text-sm font-semibold',
         good ? 'bg-good-soft text-good-ink' : 'bg-danger-soft text-danger-ink',
       )}
     >
@@ -190,7 +190,7 @@ export function RunBanner({ status, message }: { status: 'succeeded' | 'failed';
 export function UsageFooter({ usage }: { usage: UsageState | null }) {
   if (!usage) return null;
   return (
-    <div className="mt-2.5 flex gap-3.5 border-t border-line pt-2 text-[11.5px] text-ink-3">
+    <div className="mt-2.5 flex gap-3.5 border-t border-line pt-2 text-xs text-ink-3">
       <span>
         Tokens: <b className="text-ink-2">{usage.tokensIn + usage.tokensOut}</b>
       </span>
@@ -228,16 +228,16 @@ export function ApprovalCard({
   const [rejectNote, setRejectNote] = useState('');
 
   return (
-    <div className="rounded-[12px] border border-line bg-surface-2 p-3 text-[13px]">
+    <div className="rounded-md border border-line bg-surface-2 p-3 text-sm">
       <p className="font-semibold text-ink">
-        Approve <span className="font-mono text-[12px]">{pendingTool.name}</span>?
+        Approve <span className="font-mono text-sm">{pendingTool.name}</span>?
       </p>
-      <pre className="mt-2 max-h-28 overflow-auto rounded bg-surface p-2 font-mono text-[11px] text-ink-2">
+      <pre className="mt-2 max-h-28 overflow-auto rounded bg-surface p-2 font-mono text-xs text-ink-2">
         {argsText}
       </pre>
-      <label className="mt-2 block text-[12px] font-medium text-ink-3">Edit arguments</label>
+      <label className="mt-2 block text-sm font-medium text-ink-3">Edit arguments</label>
       <textarea
-        className="mt-1 w-full rounded-[8px] border border-line-2 bg-surface px-2 py-1.5 font-mono text-[11px] text-ink"
+        className="mt-1 w-full rounded-btn border border-line-2 bg-surface px-2 py-1.5 font-mono text-xs text-ink"
         rows={4}
         value={argsText}
         onChange={(event) => setArgsText(event.target.value)}
@@ -294,13 +294,13 @@ export function OpenItemsList({
   onSelectNode?: (nodeId: string) => void;
 }) {
   return (
-    <div className="max-w-[85%] self-start rounded-[12px] border border-line bg-surface-2 px-3 py-2.5">
-      <p className="mb-1.5 text-[12px] font-medium text-ink-2">Open items</p>
+    <div className="max-w-[85%] self-start rounded-md border border-line bg-surface-2 px-3 py-2.5">
+      <p className="mb-1.5 text-sm font-medium text-ink-2">Open items</p>
       <ul className="flex flex-col gap-1">
         {items.map((item, index) => (
           <li
             key={`${index}-${item.text}`}
-            className="flex items-baseline gap-1.5 text-[12.5px] text-ink-2"
+            className="flex items-baseline gap-1.5 text-sm text-ink-2"
           >
             <span aria-hidden className="shrink-0 text-ink-3">
               ◦
@@ -352,7 +352,7 @@ export function ChatMessageList({
         <button
           type="button"
           onClick={() => setShowTrace((was) => !was)}
-          className="self-start text-[11.5px] font-medium text-ink-3 hover:text-ink hover:underline"
+          className="self-start text-xs font-medium text-ink-3 hover:text-ink hover:underline"
         >
           {showTrace ? 'Hide trace' : `Show trace (${hiddenCount} step${hiddenCount === 1 ? '' : 's'})`}
         </button>
@@ -455,13 +455,13 @@ export function ChatInputBar({
   return (
     <div
       className={cn(
-        'mt-3 flex items-center gap-2 rounded-[12px] border border-line-2 bg-surface py-2 pr-2 pl-3.5',
+        'mt-3 flex items-center gap-2 rounded-md border border-line-2 bg-surface py-2 pr-2 pl-3.5',
         !enabled && 'opacity-55',
       )}
     >
       <input
         ref={inputRef}
-        className="min-w-0 flex-1 border-0 bg-transparent text-[13.5px] text-ink outline-none placeholder:text-ink-3 disabled:cursor-not-allowed"
+        className="min-w-0 flex-1 border-0 bg-transparent text-sm text-ink outline-none placeholder:text-ink-3 disabled:cursor-not-allowed"
         placeholder={placeholder}
         value={draft}
         onChange={(event) => setDraft(event.target.value)}

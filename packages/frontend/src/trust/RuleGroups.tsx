@@ -167,8 +167,8 @@ function GroupTabTrigger({
     <TabsTrigger value={value}>
       <TrafficDot status={info.status} />
       <span className="min-w-0">
-        <span className="block text-[13px] font-semibold">{title}</span>
-        <span className={cn('mt-0.5 block text-[11.5px] text-ink-3', STATUS_TEXT_TONE[info.status])}>
+        <span className="block text-sm font-semibold">{title}</span>
+        <span className={cn('mt-0.5 block text-xs text-ink-3', STATUS_TEXT_TONE[info.status])}>
           {info.message}
         </span>
       </span>
@@ -200,7 +200,7 @@ export function RuleGroups({
   if (policiesQuery.isError || guardrailsQuery.isError) {
     return (
       <section>
-        <h2 className="text-[15px] font-semibold text-ink">Your rules</h2>
+        <h2 className="text-lg font-semibold text-ink">Your rules</h2>
         <p className="mt-4 text-sm text-danger-ink">
           Couldn’t load your rules — refresh to try again.
         </p>
@@ -211,7 +211,7 @@ export function RuleGroups({
   if (!policiesQuery.data || !guardrailsQuery.data) {
     return (
       <section>
-        <h2 className="text-[15px] font-semibold text-ink">Your rules</h2>
+        <h2 className="text-lg font-semibold text-ink">Your rules</h2>
         <p className="mt-4 text-sm text-ink-3">Loading…</p>
       </section>
     );
@@ -259,8 +259,8 @@ export function RuleGroups({
 
   return (
     <section>
-      <h2 className="text-[15px] font-semibold text-ink">Your rules</h2>
-      <p className="mt-0.5 text-[12.5px] text-ink-3">
+      <h2 className="text-lg font-semibold text-ink">Your rules</h2>
+      <p className="mt-0.5 text-sm text-ink-3">
         What your AI is told to do, and what runs automatically on every reply.
       </p>
 
@@ -277,7 +277,7 @@ export function RuleGroups({
 
         <TabsContent value="voice" className="mt-0">
           <Card as="section" className="overflow-hidden">
-            <p className="border-b border-line px-4 py-2.5 text-[12px] text-ink-3">
+            <p className="border-b border-line px-4 py-2.5 text-sm text-ink-3">
               {policies.length} {policies.length === 1 ? 'rule' : 'rules'} · {voiceSteppedIn ?? '—'}{' '}
               stepped in
               {policiesOff > 0 && (
@@ -307,12 +307,12 @@ export function RuleGroups({
              * trailing link, `ml-auto`) so "add a rule" doesn't read as an
              * orphaned link when a reader tabs between the three panels. */}
             <div className="flex flex-wrap items-center gap-2.5 border-t border-line px-4 py-3">
-              <span className="text-[12.5px] text-ink-3">
+              <span className="text-sm text-ink-3">
                 Rules you write are checked in plain language against every reply.
               </span>
               <button
                 type="button"
-                className="ml-auto text-[12.5px] font-medium text-brand hover:underline"
+                className="ml-auto text-sm font-medium text-brand hover:underline"
                 onClick={onAddRule}
               >
                 + Add a rule
@@ -323,7 +323,7 @@ export function RuleGroups({
 
         <TabsContent value="safety" className="mt-0">
           <Card as="section" className="overflow-hidden">
-            <p className="border-b border-line px-4 py-2.5 text-[12px] text-ink-3">
+            <p className="border-b border-line px-4 py-2.5 text-sm text-ink-3">
               instant · {safetySteppedIn ?? '—'} stepped in
             </p>
             {safetyRules.length === 0 ? (
@@ -351,7 +351,7 @@ export function RuleGroups({
 
         <TabsContent value="quality" className="mt-0">
           <Card as="section" className="overflow-hidden">
-            <p className="border-b border-line px-4 py-2.5 text-[12px] text-ink-3">
+            <p className="border-b border-line px-4 py-2.5 text-sm text-ink-3">
               <JudgeMeta canGovern={canGovern} />
             </p>
             {qualityRules.length === 0 ? (
@@ -383,7 +383,7 @@ export function RuleGroups({
         </TabsContent>
       </Tabs>
 
-      <p className="mt-3 rounded border border-line bg-neutral-soft px-3.5 py-3 text-[12.5px] text-ink-2">
+      <p className="mt-3 rounded border border-line bg-neutral-soft px-3.5 py-3 text-sm text-ink-2">
         <span className="font-semibold text-ink">Instant vs after the reply:</span> instant
         checks run before anything reaches the customer. Deep AI-judged checks run seconds later
         so nobody waits — if one fails, the reply is retracted and you’re notified. Guardrails
@@ -392,8 +392,8 @@ export function RuleGroups({
 
       {orphans.length > 0 && (
         <div className="mt-5">
-          <h3 className="text-[13px] font-semibold text-ink-2">No longer installed</h3>
-          <p className="mt-0.5 text-[12.5px] text-ink-3">
+          <h3 className="text-sm font-semibold text-ink-2">No longer installed</h3>
+          <p className="mt-0.5 text-sm text-ink-3">
             These settings are left over from a plugin that isn’t installed any more. They do
             nothing until it returns.
           </p>
@@ -441,7 +441,7 @@ function JudgeMeta({ canGovern }: { canGovern: boolean }) {
         onValueChange={(value) => save.mutate(value === 'none' ? null : value)}
         disabled={save.isPending}
       >
-        <SelectTrigger aria-label="Reviewer model" className="h-7 w-[170px] text-[12px]">
+        <SelectTrigger aria-label="Reviewer model" className="h-7 w-[170px] text-sm">
           <SelectValue placeholder="Choose a model" />
         </SelectTrigger>
         <SelectContent>
@@ -503,7 +503,7 @@ function RuleTableHead({ itemLabel }: { itemLabel: string }) {
     <div
       className={cn(
         RULE_ROW_GRID,
-        'items-center border-b border-line bg-nested px-4 py-2.5 text-[11px] font-semibold tracking-[.05em] text-ink-3 uppercase max-[900px]:hidden',
+        'items-center border-b border-line bg-nested px-4 py-2.5 text-xs font-semibold tracking-[.05em] text-ink-3 uppercase max-[900px]:hidden',
       )}
     >
       <span />
@@ -522,10 +522,10 @@ function RuleTableHead({ itemLabel }: { itemLabel: string }) {
 function BuiltInFooter({ note, onAddRule }: { note: string; onAddRule: () => void }) {
   return (
     <div className="flex flex-wrap items-center gap-2.5 border-t border-line px-4 py-3">
-      <span className="text-[12.5px] text-ink-3">{note}</span>
+      <span className="text-sm text-ink-3">{note}</span>
       <button
         type="button"
-        className="ml-auto text-[12.5px] font-medium text-brand hover:underline"
+        className="ml-auto text-sm font-medium text-brand hover:underline"
         onClick={onAddRule}
       >
         Write your own rule instead
@@ -565,7 +565,7 @@ function PolicyRow({ policy, canGovern }: { policy: Policy; canGovern: boolean }
         <IconChip icon={POLICY_ICON} tone={policy.enabled ? 'brand' : 'off'} />
         <div className="min-w-0">
           <Link to={`/trust/policies/${policy.id}`} className="group block min-w-0">
-            <span className="block text-[13.5px] font-medium text-ink group-hover:text-brand">
+            <span className="block text-sm font-medium text-ink group-hover:text-brand">
               {policy.name}
               {!policy.enabled && (
                 <Badge tone="danger" className="ml-2">
@@ -573,7 +573,7 @@ function PolicyRow({ policy, canGovern }: { policy: Policy; canGovern: boolean }
                 </Badge>
               )}
             </span>
-            <span className="mt-0.5 block text-[12.5px] text-ink-3">
+            <span className="mt-0.5 block text-sm text-ink-3">
               v{policy.version} · {relativeTime(policy.updated_at)}
             </span>
           </Link>
@@ -581,7 +581,7 @@ function PolicyRow({ policy, canGovern }: { policy: Policy; canGovern: boolean }
            * model follows, so "off" has to spell out that replies stop being
            * held to it — and that the rule itself is still here. */}
           {!policy.enabled && (
-            <span className="mt-1.5 block text-[12px] font-medium text-danger-ink">
+            <span className="mt-1.5 block text-sm font-medium text-danger-ink">
               Switched off — replies aren’t checked against this rule, and it isn’t sent to your
               AI. The rule and its history are kept.
             </span>
@@ -590,7 +590,7 @@ function PolicyRow({ policy, canGovern }: { policy: Policy; canGovern: boolean }
         {/* A policy_compliance hit can't be attributed to one policy — the
          * only "stepped in" figure Voice & brand gets is the group total
          * above the table (TC-D4). */}
-        <span className={cn('pt-0.5 text-[12.5px] text-ink-3', RULE_ROW_MOVED_CELL, 'max-[900px]:mt-1')}>—</span>
+        <span className={cn('pt-0.5 text-sm text-ink-3', RULE_ROW_MOVED_CELL, 'max-[900px]:mt-1')}>—</span>
         <div className={cn('flex items-center justify-end gap-2.5', RULE_ROW_MOVED_CELL, 'max-[900px]:mt-1.5')}>
           <Badge tone={mandatory ? 'danger' : 'neutral'}>{enforcementLabel(policy.enforcement)}</Badge>
           <Button
@@ -611,7 +611,7 @@ function PolicyRow({ policy, canGovern }: { policy: Policy; canGovern: boolean }
           />
         </div>
         {(remove.isError || toggle.isError) && (
-          <p className="col-span-3 col-start-2 text-[12px] text-danger-ink">
+          <p className="col-span-3 col-start-2 text-sm text-danger-ink">
             {errorMessage(remove.error ?? toggle.error)}
           </p>
         )}
@@ -619,7 +619,7 @@ function PolicyRow({ policy, canGovern }: { policy: Policy; canGovern: boolean }
       {/* B6: the same trailing affordance every check row ends on, so the
        * page's rhythm doesn't change tab to tab. */}
       <div className="flex flex-wrap items-center gap-3 px-4 pb-3 pl-[48px]">
-        <Link to={`/trust/policies/${policy.id}`} className="text-[12px] text-ink-3 hover:text-ink-2">
+        <Link to={`/trust/policies/${policy.id}`} className="text-sm text-ink-3 hover:text-ink-2">
           Edit
         </Link>
       </div>
@@ -683,13 +683,13 @@ export function ProtectionRow({
       <div className={cn(RULE_ROW_GRID, 'items-start p-4')}>
         <IconChip icon={detectorIcon(rule.detector)} tone={rule.enabled ? 'brand' : 'off'} />
         <div className="min-w-0">
-          <span className="block text-[13.5px] font-medium text-ink">
+          <span className="block text-sm font-medium text-ink">
             {copy.name}
-            <span className="ml-2 rounded-full bg-neutral-soft px-2 py-0.5 text-[11.5px] font-normal text-ink-2">
+            <span className="ml-2 rounded-full bg-neutral-soft px-2 py-0.5 text-xs font-normal text-ink-2">
               {tierLabel(rule.tier)}
             </span>
             {rule.overridden && (
-              <span className="ml-2 rounded-full bg-brand-soft px-2 py-0.5 text-[11.5px] font-medium text-brand">
+              <span className="ml-2 rounded-full bg-brand-soft px-2 py-0.5 text-xs font-medium text-brand">
                 Customised
               </span>
             )}
@@ -699,9 +699,9 @@ export function ProtectionRow({
               </Badge>
             )}
           </span>
-          <span className="mt-0.5 block text-[12.5px] text-ink-3">{copy.description}</span>
+          <span className="mt-0.5 block text-sm text-ink-3">{copy.description}</span>
           {lockedOn && (
-            <span className="mt-1.5 block text-[12px] text-ink-2">
+            <span className="mt-1.5 block text-sm text-ink-2">
               Always on while a mandatory policy exists —{' '}
               <button type="button" className="text-brand hover:underline" onClick={onJumpToVoice}>
                 see your policies
@@ -713,7 +713,7 @@ export function ProtectionRow({
 
         <span
           className={cn(
-            'pt-0.5 text-[12.5px]',
+            'pt-0.5 text-sm',
             firedCount ? 'text-ink-2' : 'text-ink-3',
             RULE_ROW_MOVED_CELL,
             'max-[900px]:mt-1',
@@ -754,7 +754,7 @@ export function ProtectionRow({
       <div className="flex flex-wrap items-center gap-3 px-4 pb-3 pl-[48px]">
         <button
           type="button"
-          className="text-[12px] text-ink-3 hover:text-ink-2"
+          className="text-sm text-ink-3 hover:text-ink-2"
           aria-expanded={advanced}
           onClick={() => setAdvanced((open) => !open)}
         >
@@ -763,7 +763,7 @@ export function ProtectionRow({
         {rule.overridden && (
           <button
             type="button"
-            className="text-[12px] text-ink-3 hover:text-ink-2 disabled:opacity-50"
+            className="text-sm text-ink-3 hover:text-ink-2 disabled:opacity-50"
             disabled={disabled}
             onClick={() => reset.mutate()}
           >
@@ -771,7 +771,7 @@ export function ProtectionRow({
           </button>
         )}
         {(save.isError || reset.isError) && (
-          <span className="text-[12px] text-danger-ink">
+          <span className="text-sm text-danger-ink">
             {errorMessage(save.error ?? reset.error)}
           </span>
         )}
@@ -781,8 +781,8 @@ export function ProtectionRow({
         <div className="mx-4 mb-4 ml-[48px] grid gap-3 rounded border border-line bg-surface-2 p-3">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <div className="text-[12.5px] font-medium text-ink">If this check itself errors</div>
-              <p className="text-[12px] text-ink-3">
+              <div className="text-sm font-medium text-ink">If this check itself errors</div>
+              <p className="text-sm text-ink-3">
                 {rule.fail_closed
                   ? 'Block the reply.'
                   : 'Let the reply through with a warning (default).'}
@@ -797,8 +797,8 @@ export function ProtectionRow({
           </div>
           <div className="flex items-start justify-between gap-3">
             <div>
-              <div className="text-[12.5px] font-medium text-ink">When it runs</div>
-              <p className="text-[12px] text-ink-3">
+              <div className="text-sm font-medium text-ink">When it runs</div>
+              <p className="text-sm text-ink-3">
                 Leave this alone unless you know you need it.
               </p>
             </div>
@@ -820,7 +820,7 @@ export function ProtectionRow({
             </Select>
           </div>
           {inlineJudgeWarning && (
-            <p className="rounded bg-warn-soft px-2.5 py-2 text-[12px] text-warn-ink">
+            <p className="rounded bg-warn-soft px-2.5 py-2 text-sm text-warn-ink">
               Runs an extra AI call before every reply — adds seconds of latency and model cost.
               Most teams leave deep checks on “after the reply”.
             </p>
@@ -848,7 +848,7 @@ export function OrphanRow({ rule, canGovern }: { rule: GuardrailRule; canGovern:
   });
   return (
     <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3 last:border-b-0">
-      <span className="text-[13px] text-ink-2">{rule.detector}</span>
+      <span className="text-sm text-ink-2">{rule.detector}</span>
       <Button
         variant="ghost"
         size="sm"

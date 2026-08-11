@@ -308,10 +308,10 @@ export function ComposerChatPanel({
   return (
     <aside className="flex min-h-0 flex-col border-l border-line bg-surface">
       <div className="flex items-center gap-2 border-b border-line px-3.5 py-2.5">
-        <h2 className="text-[13.5px] font-semibold text-ink">Composer</h2>
+        <h2 className="text-sm font-semibold text-ink">Composer</h2>
         {hasProfiles && (
           <select
-            className="ml-auto max-w-[45%] truncate rounded-[8px] border border-line-2 bg-nested px-2 py-1 text-[12px] text-ink"
+            className="ml-auto max-w-[45%] truncate rounded-btn border border-line-2 bg-nested px-2 py-1 text-sm text-ink"
             aria-label="Model"
             value={activeProfileId ?? ''}
             disabled={busy}
@@ -333,13 +333,13 @@ export function ComposerChatPanel({
             <p className="mt-1 text-xs text-ink-3">
               The Composer runs on your own model profiles.
             </p>
-            <Link className="mt-4 text-[13px] font-medium text-brand-ink underline" to="/models">
+            <Link className="mt-4 text-sm font-medium text-brand-ink underline" to="/models">
               Add a model →
             </Link>
           </div>
         ) : messages.length === 0 ? (
           <div className="space-y-3">
-            <p className="text-[13px] text-ink-3">
+            <p className="text-sm text-ink-3">
               Describe what this flow should do and the Composer will build it on the canvas.
               Every turn is one undo away.
             </p>
@@ -348,7 +348,7 @@ export function ComposerChatPanel({
                 <button
                   key={example}
                   type="button"
-                  className="rounded-[9px] border border-line-2 bg-surface-2 px-2.5 py-1.5 text-left text-[12px] text-ink-2 hover:bg-hover"
+                  className="rounded-btn border border-line-2 bg-surface-2 px-2.5 py-1.5 text-left text-sm text-ink-2 hover:bg-hover"
                   onClick={() => setPrefill({ text: example, nonce: index + prefill.nonce + 1 })}
                 >
                   {example}
@@ -359,12 +359,12 @@ export function ComposerChatPanel({
         ) : (
           <ChatMessageList items={messages} onSelectNode={onSelectNode} />
         )}
-        {error && <p className="mt-2 text-[12.5px] text-danger-ink">{error}</p>}
+        {error && <p className="mt-2 text-sm text-danger-ink">{error}</p>}
       </div>
 
       <div className="border-t border-line px-3.5 py-3">
         {busy && (
-          <div className="mb-2 flex items-center gap-2 text-[12px] text-ink-3">
+          <div className="mb-2 flex items-center gap-2 text-sm text-ink-3">
             <span className="animate-pulse">Composer is editing…</span>
             <Button variant="ghost" size="sm" className="ml-auto" onClick={stop}>
               ⏹ Stop

@@ -43,7 +43,7 @@ export function AgentUsagePopover({ agentId }: { agentId: string }) {
             <Link
               key={flow.flow_id}
               to={`/flows/${flow.flow_id}/edit`}
-              className="flex items-center justify-between gap-2 px-4 py-2 text-[13px] text-ink hover:bg-hover"
+              className="flex items-center justify-between gap-2 px-4 py-2 text-sm text-ink hover:bg-hover"
             >
               <span className="min-w-0 truncate">{flow.name}</span>
               <span className="shrink-0 text-ink-3">{flow.flow_type}</span>

@@ -122,11 +122,11 @@ function TierEditor({
     <div className="rounded border border-line bg-surface p-5">
       <div className="flex items-baseline justify-between">
         <div>
-          <h2 className="text-[15px] font-semibold text-ink">{MODEL_TIER_LABEL[tier]}</h2>
-          <p className="mt-0.5 text-[12.5px] text-ink-3">{MODEL_TIER_HINT[tier]}</p>
+          <h2 className="text-lg font-semibold text-ink">{MODEL_TIER_LABEL[tier]}</h2>
+          <p className="mt-0.5 text-sm text-ink-3">{MODEL_TIER_HINT[tier]}</p>
         </div>
         <div className="flex items-center gap-3">
-          {save.isError && <span className="text-[12.5px] text-danger-ink">Couldn’t save.</span>}
+          {save.isError && <span className="text-sm text-danger-ink">Couldn’t save.</span>}
           <Button size="sm" disabled={!dirty || save.isPending} onClick={() => save.mutate()}>
             Save
           </Button>
@@ -135,16 +135,16 @@ function TierEditor({
 
       <ol className="mt-4 flex flex-col gap-1.5">
         {current.length === 0 && (
-          <li className="rounded border border-dashed border-line-2 px-3 py-3 text-[13px] text-ink-3">
+          <li className="rounded border border-dashed border-line-2 px-3 py-3 text-sm text-ink-3">
             No models — this tier falls back to the pinned model or workspace default.
           </li>
         )}
         {current.map((name, index) => (
           <li
             key={name}
-            className="flex items-center gap-2 rounded border border-line px-3 py-2 text-[13px] text-ink"
+            className="flex items-center gap-2 rounded border border-line px-3 py-2 text-sm text-ink"
           >
-            <span className="w-5 text-center text-[12px] font-medium text-ink-3">{index + 1}</span>
+            <span className="w-5 text-center text-sm font-medium text-ink-3">{index + 1}</span>
             <span className="flex-1 truncate">{name}</span>
             <button
               type="button"

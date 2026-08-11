@@ -229,17 +229,17 @@ export function TrustTimeline({ points, bucket, onSelectBucket }: TrustTimelineP
         </svg>
       </div>
 
-      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] text-ink-3">
+      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-3">
         {OUTCOME_SEGMENTS.map(({ key, label, color }) => (
           <span key={key} className="flex items-center gap-1.5">
-            <span aria-hidden className="inline-block size-2 rounded-[3px]" style={{ background: color }} />
+            <span aria-hidden className="inline-block size-2 rounded-sm" style={{ background: color }} />
             {label}
           </span>
         ))}
         <span className="flex items-center gap-1.5">
           <span
             aria-hidden
-            className="inline-block size-2 rounded-[3px]"
+            className="inline-block size-2 rounded-sm"
             style={{ background: 'var(--danger)', opacity: 0.55 }}
           />
           couldn’t run
@@ -247,7 +247,7 @@ export function TrustTimeline({ points, bucket, onSelectBucket }: TrustTimelineP
       </div>
 
       {allZero && (
-        <p className="mt-2 text-[12px] text-ink-3">No checks stepped in during this window.</p>
+        <p className="mt-2 text-sm text-ink-3">No checks stepped in during this window.</p>
       )}
 
       <table className="sr-only">

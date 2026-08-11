@@ -92,7 +92,7 @@ export function ModelPickerControl({
     return (
       <div className="flex flex-col gap-1.5">
         <input
-          className={cn(CONTROL_CLASS, 'font-mono text-[12px]')}
+          className={cn(CONTROL_CLASS, 'font-mono text-sm')}
           aria-label="Model expression"
           spellCheck={false}
           value={profileText}
@@ -101,7 +101,7 @@ export function ModelPickerControl({
         />
         <button
           type="button"
-          className="self-start text-[12px] font-semibold text-brand hover:underline"
+          className="self-start text-sm font-semibold text-brand hover:underline"
           onClick={() => {
             setFxMode(false);
             onChange('model_profile', '');
@@ -119,7 +119,7 @@ export function ModelPickerControl({
   if (profiles.isError) {
     return (
       <input
-        className={cn(CONTROL_CLASS, 'font-mono text-[12px]')}
+        className={cn(CONTROL_CLASS, 'font-mono text-sm')}
         aria-label="Model"
         spellCheck={false}
         value={profileText}
@@ -195,16 +195,16 @@ export function ModelPickerControl({
             )}
           </SelectGroup>
           <SelectSeparator />
-          <SelectItem value={FX_VALUE} className="font-mono text-[12px] text-ink-2">
+          <SelectItem value={FX_VALUE} className="font-mono text-sm text-ink-2">
             ƒx Choose model from step data…
           </SelectItem>
         </SelectContent>
       </Select>
       {unknownProfile && (
-        <p className="text-[12px] text-danger-ink">Unknown model profile — pick another.</p>
+        <p className="text-sm text-danger-ink">Unknown model profile — pick another.</p>
       )}
       {!profiles.isLoading && items.length === 0 && (
-        <p className="text-[12px] text-ink-3">
+        <p className="text-sm text-ink-3">
           <Link to="/models" className="font-semibold text-brand hover:underline">
             Add a model profile →
           </Link>

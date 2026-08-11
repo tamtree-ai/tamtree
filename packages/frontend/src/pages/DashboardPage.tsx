@@ -11,7 +11,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 
 import { InsightsBarChart } from '../components/dashboard/InsightsBarChart';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatStrip, StatTile } from '../components/ui';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatStrip, StatTile, Table, Td, Th, Tr } from '../components/ui';
 import { detectorCopy, listDriftAlerts } from '../lib/guardrails';
 import { getInsightsSummary, type InsightsSummary, type QualityRow } from '../lib/insights';
 import { driftSummary } from '../trust/DriftAlerts';
@@ -57,8 +57,8 @@ function ChartCard({
     <div className="rounded border border-line bg-surface p-4">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <div className="text-[13.5px] font-semibold text-ink">{title}</div>
-          <div className="mt-0.5 text-[12.5px] text-ink-3">{subtitle}</div>
+          <div className="text-sm font-semibold text-ink">{title}</div>
+          <div className="mt-0.5 text-sm text-ink-3">{subtitle}</div>
         </div>
         {legend}
       </div>
@@ -66,7 +66,7 @@ function ChartCard({
         {hasData ? (
           children
         ) : (
-          <div className="flex h-[160px] items-center justify-center text-[13px] text-ink-3">
+          <div className="flex h-[160px] items-center justify-center text-sm text-ink-3">
             No activity in this range yet.
           </div>
         )}
@@ -77,8 +77,8 @@ function ChartCard({
 
 function LegendChip({ color, label }: { color: string; label: string }) {
   return (
-    <span className="flex items-center gap-1.5 text-[12px] text-ink-2">
-      <span className="inline-block size-2.5 rounded-[3px]" style={{ background: color }} />
+    <span className="flex items-center gap-1.5 text-sm text-ink-2">
+      <span className="inline-block size-2.5 rounded-sm" style={{ background: color }} />
       {label}
     </span>
   );
@@ -139,12 +139,12 @@ function GuardrailDriftTile() {
   return (
     <div className="rounded border border-line bg-surface">
       <div className="border-b border-line px-4.5 py-3">
-        <h2 className="text-[13.5px] font-semibold text-ink">Guardrail drift</h2>
+        <h2 className="text-sm font-semibold text-ink">Guardrail drift</h2>
       </div>
       {items.length === 0 ? (
         <div className="flex flex-col items-center justify-center px-4.5 py-8 text-center">
-          <p className="text-[13px] text-ink-2">No checks are firing more than usual.</p>
-          <p className="mt-1 text-[12px] text-ink-3">
+          <p className="text-sm text-ink-2">No checks are firing more than usual.</p>
+          <p className="mt-1 text-sm text-ink-3">
             Each check’s rate is compared with the week before it.
           </p>
         </div>
@@ -155,17 +155,17 @@ function GuardrailDriftTile() {
               key={`${alert.detector}-${alert.flow_id}-${alert.flow_version}`}
               className="flex items-start gap-3 border-b border-line px-4.5 py-3 last:border-b-0"
             >
-              <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-warn-soft text-[13px] text-warn-ink">
+              <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-warn-soft text-sm text-warn-ink">
                 ⚠
               </span>
               <div className="min-w-0">
-                <div className="text-[13px] font-medium text-ink">
+                <div className="text-sm font-medium text-ink">
                   {detectorCopy(alert.detector).name}{' '}
                   <span className="font-normal text-ink-3">
                     on {alert.flow_name ?? 'a workflow'} v{alert.flow_version}
                   </span>
                 </div>
-                <div className="mt-0.5 text-[12px] text-ink-2">{driftSummary(alert)}</div>
+                <div className="mt-0.5 text-sm text-ink-2">{driftSummary(alert)}</div>
               </div>
             </li>
           ))}
@@ -275,64 +275,60 @@ function DashboardBody({ data }: { data: InsightsSummary }) {
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         <div className="rounded border border-line bg-surface">
           <div className="border-b border-line px-4.5 py-3">
-            <h2 className="text-[13.5px] font-semibold text-ink">Most active workflows</h2>
+            <h2 className="text-sm font-semibold text-ink">Most active workflows</h2>
           </div>
           {topFlows.length === 0 ? (
-            <p className="px-4.5 py-8 text-center text-[13px] text-ink-3">
+            <p className="px-4.5 py-8 text-center text-sm text-ink-3">
               No runs in this range yet.
             </p>
           ) : (
-            <table className="w-full text-left text-[13px]">
+            <Table>
               <thead>
-                <tr className="border-b border-line text-[11.5px] uppercase tracking-wide text-ink-3">
-                  <th className="px-4.5 py-2 font-semibold">Workflow</th>
-                  <th className="px-4.5 py-2 text-right font-semibold">Runs</th>
-                  <th className="px-4.5 py-2 text-right font-semibold">Success</th>
-                  <th className="px-4.5 py-2 text-right font-semibold">Cost</th>
-                </tr>
+                <Tr>
+                  <Th>Workflow</Th>
+                  <Th numeric>Runs</Th>
+                  <Th numeric>Success</Th>
+                  <Th numeric>Cost</Th>
+                </Tr>
               </thead>
               <tbody>
                 {topFlows.map((f) => {
                   const success = f.runs > 0 ? ((f.runs - f.failed) / f.runs) * 100 : 100;
                   return (
-                    <tr key={f.flow_id} className="border-b border-line last:border-b-0">
-                      <td className="px-4.5 py-2.5">
+                    <Tr key={f.flow_id}>
+                      <Td>
                         <Link
                           to={`/runs?flow=${f.flow_id}`}
                           className="font-medium text-ink hover:text-brand-ink hover:underline"
                         >
                           {f.name}
                         </Link>
-                      </td>
-                      <td className="px-4.5 py-2.5 text-right tabular-nums text-ink-2">
+                      </Td>
+                      <Td className="tabular-nums text-ink-2" numeric>
                         {nf.format(f.runs)}
-                      </td>
-                      <td
-                        className={`px-4.5 py-2.5 text-right tabular-nums ${
-                          success < 90 ? 'text-danger-ink' : 'text-ink-2'
-                        }`}
-                      >
+                      </Td>
+                      <Td numeric className={success < 90 ? 'text-danger-ink' : 'text-ink-2'}>
                         {success.toFixed(1)}%
-                      </td>
-                      <td className="px-4.5 py-2.5 text-right tabular-nums text-ink-2">
+                      </Td>
+                      <Td className="tabular-nums text-ink-2" numeric>
                         {money(f.cost_usd)}
-                      </td>
-                    </tr>
+                      </Td>
+                    </Tr>
                   );
                 })}
               </tbody>
-            </table>
+            </Table>
           )}
         </div>
 
         <div className="rounded border border-line bg-surface">
           <div className="border-b border-line px-4.5 py-3">
-            <h2 className="text-[13.5px] font-semibold text-ink">Quality drift</h2>
+            <h2 className="text-sm font-semibold text-ink">Quality drift</h2>
           </div>
           {drift.length === 0 ? (
             <div className="flex flex-col items-center justify-center px-4.5 py-8 text-center">
-              <p className="text-[13px] text-ink-2">No drift alerts.</p>
-              <p className="mt-1 text-[12px] text-ink-3">
+              <p className="text-sm text-ink-2">No drift alerts.</p>
+              <p className="mt-1 text-sm text-ink-3">
                 Live answer quality is holding steady against each version’s baseline.
               </p>
             </div>
@@ -343,14 +339,14 @@ function DashboardBody({ data }: { data: InsightsSummary }) {
                   key={`${r.flow_id}-${r.flow_version}-${r.day}`}
                   className="flex items-start gap-3 border-b border-line px-4.5 py-3 last:border-b-0"
                 >
-                  <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-warn-soft text-[13px] text-warn-ink">
+                  <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-warn-soft text-sm text-warn-ink">
                     ⚠
                   </span>
                   <div className="min-w-0">
-                    <div className="text-[13px] font-medium text-ink">
+                    <div className="text-sm font-medium text-ink">
                       {r.name} <span className="font-normal text-ink-3">v{r.flow_version}</span>
                     </div>
-                    <div className="mt-0.5 text-[12px] text-ink-2">
+                    <div className="mt-0.5 text-sm text-ink-2">
                       Quality dropped to {(r.avg_score * 100).toFixed(0)}% on {r.day} ·{' '}
                       {nf.format(r.sample_count)} samples
                     </div>

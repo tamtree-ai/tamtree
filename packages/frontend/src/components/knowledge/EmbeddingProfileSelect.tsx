@@ -110,7 +110,7 @@ export function EmbeddingProfileSelect({
             {remote.map((option) => (
               <SelectItem key={option.value} value={option.value}>
                 {option.label}
-                <span className="ml-2 text-[11px] text-ink-3">{option.hint}</span>
+                <span className="ml-2 text-xs text-ink-3">{option.hint}</span>
               </SelectItem>
             ))}
           </SelectGroup>
@@ -122,7 +122,7 @@ export function EmbeddingProfileSelect({
               <SelectItem key={option.value} value={option.value}>
                 {option.label}
                 {option.hint && (
-                  <span className="ml-2 text-[11px] text-ink-3">{option.hint}</span>
+                  <span className="ml-2 text-xs text-ink-3">{option.hint}</span>
                 )}
               </SelectItem>
             ))}

@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { Button, Switch } from '../components/ui';
+import { Button, Switch, Table, TableFrame, Td, Th, Tr } from '../components/ui';
 import { listPlugins, patchPlugin, type Plugin } from '../lib/plugins';
 
 function PluginRow({
@@ -15,20 +15,20 @@ function PluginRow({
   busy: boolean;
 }) {
   return (
-    <tr className="border-b border-line last:border-b-0">
-      <td className="px-4.5 py-3 font-medium text-ink">{plugin.name}</td>
-      <td className="px-4.5 py-3 text-ink-2">{plugin.version}</td>
-      <td className="px-4.5 py-3 text-ink-2">{plugin.kinds.join(', ')}</td>
-      <td className="px-4.5 py-3 text-ink-2">{plugin.node_count}</td>
-      <td className="px-4.5 py-3">
+    <Tr>
+      <Td className="font-medium text-ink">{plugin.name}</Td>
+      <Td className="text-ink-2">{plugin.version}</Td>
+      <Td className="text-ink-2">{plugin.kinds.join(', ')}</Td>
+      <Td className="text-ink-2">{plugin.node_count}</Td>
+      <Td>
         <Switch
           checked={plugin.enabled}
           disabled={busy}
           onCheckedChange={onToggle}
           aria-label={`${plugin.enabled ? 'Disable' : 'Enable'} ${plugin.name}`}
         />
-      </td>
-    </tr>
+      </Td>
+    </Tr>
   );
 }
 
@@ -82,16 +82,16 @@ export function PluginsPage() {
       )}
 
       {plugins.data && plugins.data.items.length > 0 && (
-        <div className="mt-6 overflow-hidden rounded border border-line bg-surface">
-          <table className="w-full text-left text-[13.5px]">
+        <TableFrame className="mt-6">
+          <Table>
             <thead>
-              <tr className="border-b border-line text-[12px] uppercase tracking-wide text-ink-3">
-                <th className="px-4.5 py-2.5 font-semibold">Plugin</th>
-                <th className="px-4.5 py-2.5 font-semibold">Version</th>
-                <th className="px-4.5 py-2.5 font-semibold">Kinds</th>
-                <th className="px-4.5 py-2.5 font-semibold">Steps</th>
-                <th className="px-4.5 py-2.5 font-semibold">Enabled</th>
-              </tr>
+              <Tr>
+                <Th>Plugin</Th>
+                <Th>Version</Th>
+                <Th>Kinds</Th>
+                <Th>Steps</Th>
+                <Th>Enabled</Th>
+              </Tr>
             </thead>
             <tbody>
               {plugins.data.items.map((plugin) => (
@@ -103,8 +103,8 @@ export function PluginsPage() {
                 />
               ))}
             </tbody>
-          </table>
-        </div>
+          </Table>
+        </TableFrame>
       )}
     </div>
   );

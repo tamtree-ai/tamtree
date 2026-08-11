@@ -16,7 +16,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { RunFailureChip } from '../components/runs/RunFailureBanner';
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
-import { AttentionQueue, Button, fieldClass, type AttentionItem } from '../components/ui';
+import { AttentionQueue, Button, Table, TableFrame, Td, Th, Tr, fieldClass, type AttentionItem } from '../components/ui';
 import { relativeTime } from '../editor/trigger-health';
 import {
   listFlows,
@@ -148,7 +148,7 @@ export function RunsPage() {
           </p>
         </div>
         {filtered && (
-          <Link to="/runs" className="text-[13px] font-medium text-brand-ink hover:underline">
+          <Link to="/runs" className="text-sm font-medium text-brand-ink hover:underline">
             Clear filters
           </Link>
         )}
@@ -205,7 +205,7 @@ export function RunsPage() {
             </option>
           ))}
         </select>
-        <label className="flex items-center gap-1.5 text-[13px] text-ink-2">
+        <label className="flex items-center gap-1.5 text-sm text-ink-2">
           <input
             type="checkbox"
             checked={failuresOnly}
@@ -256,34 +256,32 @@ export function RunsPage() {
       )}
 
       {items.length > 0 && (
-        <div className="mt-6 overflow-hidden rounded border border-line bg-surface">
-          <table className="w-full text-left text-[13.5px]">
+        <TableFrame className="mt-6">
+          <Table>
             <thead>
-              <tr className="border-b border-line text-[12px] uppercase tracking-wide text-ink-3">
-                <th className="px-4.5 py-2.5 font-semibold">Workflow</th>
-                <th className="px-4.5 py-2.5 font-semibold">Status</th>
-                <th className="px-4.5 py-2.5 font-semibold">Checks</th>
-                <th className="px-4.5 py-2.5 font-semibold">Started by</th>
-                <th className="px-4.5 py-2.5 font-semibold">Started</th>
-                <th className="px-4.5 py-2.5 text-right font-semibold">Steps</th>
-                <th className="px-4.5 py-2.5 text-right font-semibold">Duration</th>
-                <th className="px-4.5 py-2.5 text-right font-semibold">Cost</th>
-              </tr>
+              <Tr>
+                <Th>Workflow</Th>
+                <Th>Status</Th>
+                <Th>Checks</Th>
+                <Th>Started by</Th>
+                <Th>Started</Th>
+                <Th numeric>Steps</Th>
+                <Th numeric>Duration</Th>
+                <Th numeric>Cost</Th>
+              </Tr>
             </thead>
             <tbody>
               {items.map((run) => (
-                <tr
-                  key={run.id}
-                  className="cursor-pointer border-b border-line last:border-b-0 hover:bg-surface-2"
+                <Tr key={run.id} interactive 
                   onClick={() => void navigate(`/runs/${run.id}`)}
                 >
-                  <td className="px-4.5 py-3">
+                  <Td>
                     <span className="font-medium text-ink">{run.flow_name}</span>
-                    <div className="font-mono text-[12px] text-ink-3">
+                    <div className="font-mono text-sm text-ink-3">
                       run_{run.id.slice(0, 8)}
                     </div>
-                  </td>
-                  <td className="px-4.5 py-3">
+                  </Td>
+                  <Td>
                     <span className="flex flex-wrap items-center gap-1.5">
                       <RunStatusBadge status={run.status} />
                       {/* T3.2: beside "Failed", one word of blame. A page of
@@ -291,31 +289,31 @@ export function RunsPage() {
                           platform had a bad day" without opening a single run. */}
                       {run.status === 'failed' && <FailureChip run={run} />}
                     </span>
-                  </td>
-                  <td className="px-4.5 py-3">
+                  </Td>
+                  <Td>
                     {/* Empty for a clean run: the column is here to make the
                         few runs the checks acted on findable, not to label
                         every row with the absence of an intervention. */}
                     <TrustStatusBadge status={run.trust_status} />
-                  </td>
-                  <td className="px-4.5 py-3 text-ink-2">{startedByLabel(run)}</td>
-                  <td className="px-4.5 py-3 text-ink-3">{formatTimestamp(run.created_at)}</td>
-                  <td className="px-4.5 py-3 text-right tabular-nums text-ink-2">
+                  </Td>
+                  <Td className="text-ink-2">{startedByLabel(run)}</Td>
+                  <Td className="text-ink-3">{formatTimestamp(run.created_at)}</Td>
+                  <Td className="text-right tabular-nums text-ink-2">
                     {run.step_count}
-                  </td>
-                  <td className="px-4.5 py-3 text-right tabular-nums text-ink-3">
+                  </Td>
+                  <Td className="text-right tabular-nums text-ink-3">
                     {formatDuration(runDurationMs(run))}
-                  </td>
-                  <td className="px-4.5 py-3 text-right tabular-nums text-ink-3">
+                  </Td>
+                  <Td className="text-right tabular-nums text-ink-3">
                     {/* The run row's own rollup, written when the run ended —
                         an unfinished run has not totalled anything yet. */}
                     {MOVING.has(run.status) ? '—' : formatUsd(run.total_cost_usd)}
-                  </td>
-                </tr>
+                  </Td>
+                </Tr>
               ))}
             </tbody>
-          </table>
-        </div>
+          </Table>
+        </TableFrame>
       )}
 
       {runs.hasNextPage && (

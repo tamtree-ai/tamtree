@@ -77,7 +77,7 @@ export function AskDrawer({ isOpen, onClose }: AskDrawerProps) {
         {/* Decision 0a: glass on floating layers only — here, just the header. */}
         <div className="glass flex items-start gap-2.5 border-b border-line px-4 py-3.5">
           <Sparkles className="mt-0.5 h-[18px] w-[18px] shrink-0 text-brand" aria-hidden />
-          <div className="min-w-0 flex-1 text-[14px] font-semibold text-ink">Ask</div>
+          <div className="min-w-0 flex-1 text-base font-semibold text-ink">Ask</div>
           <button
             type="button"
             aria-label="Close"
@@ -87,7 +87,7 @@ export function AskDrawer({ isOpen, onClose }: AskDrawerProps) {
             <X className="h-4 w-4" aria-hidden />
           </button>
         </div>
-        <div className="flex-1 overflow-y-auto p-4 text-[12.5px] text-ink-3">Ask is coming soon.</div>
+        <div className="flex-1 overflow-y-auto p-4 text-sm text-ink-3">Ask is coming soon.</div>
       </div>
     </>
   );

@@ -133,7 +133,7 @@ export function PolicyDetailPage() {
       </div>
 
       {locked && (
-        <p className="mt-3 text-[12.5px] text-ink-3">
+        <p className="mt-3 text-sm text-ink-3">
           Only owners and admins can edit a mandatory policy. Every change is recorded in the
           audit log.
         </p>
@@ -141,7 +141,7 @@ export function PolicyDetailPage() {
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
         <div>
-          <label htmlFor="policy-body" className="text-[12.5px] font-medium text-ink-2">
+          <label htmlFor="policy-body" className="text-sm font-medium text-ink-2">
             Policy text — every agent reads this before every reply.
           </label>
           <textarea
@@ -151,13 +151,13 @@ export function PolicyDetailPage() {
             disabled={locked}
             onChange={(event) => setDraft(event.target.value)}
             className={cn(
-              'mt-1.5 w-full rounded-[8px] border border-line-2 bg-surface px-[11px] py-[9px] font-mono text-[13px] text-ink',
+              'mt-1.5 w-full rounded-btn border border-line-2 bg-surface px-[11px] py-[9px] font-mono text-sm text-ink',
               'placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
               'disabled:opacity-70',
             )}
             placeholder="Write your rules in markdown…"
           />
-          <div className="mt-2 flex flex-wrap items-center gap-3 text-[12px] text-ink-3">
+          <div className="mt-2 flex flex-wrap items-center gap-3 text-sm text-ink-3">
             {dirty ? (
               <>
                 <span className="text-warn-ink">Unsaved changes</span>
@@ -197,7 +197,7 @@ export function PolicyDetailPage() {
           {canGovern && (
             <button
               type="button"
-              className="self-start text-[12px] text-ink-3 hover:text-danger-ink"
+              className="self-start text-sm text-ink-3 hover:text-danger-ink"
               onClick={() => navigate('/trust')}
             >
               Manage all policies →
@@ -236,33 +236,33 @@ function VersionHistory({
 
   return (
     <div className="mt-5 rounded border border-line bg-surface p-4">
-      <h2 className="text-[14px] font-semibold text-ink">History</h2>
-      <p className="mt-0.5 text-[12px] text-ink-3">
+      <h2 className="text-base font-semibold text-ink">History</h2>
+      <p className="mt-0.5 text-sm text-ink-3">
         Every edit is kept. Restoring loads an old version into the editor — saving it creates
         the next version, so nothing is overwritten.
       </p>
 
-      {versions.isLoading && <p className="mt-3 text-[12.5px] text-ink-3">Loading…</p>}
+      {versions.isLoading && <p className="mt-3 text-sm text-ink-3">Loading…</p>}
       {versions.isError && (
-        <p className="mt-3 text-[12.5px] text-danger-ink">Couldn’t load this policy’s history.</p>
+        <p className="mt-3 text-sm text-danger-ink">Couldn’t load this policy’s history.</p>
       )}
 
       {versions.data && (
         <ul className="mt-3 divide-y divide-line">
           {versions.data.items.map((entry: PolicyVersion) => (
             <li key={entry.id} className="flex items-center justify-between gap-3 py-2">
-              <span className="text-[12.5px] text-ink-2">
+              <span className="text-sm text-ink-2">
                 v{entry.version}
-                {entry.is_active && <span className="ml-2 text-[11.5px] text-ink-3">current</span>}
+                {entry.is_active && <span className="ml-2 text-xs text-ink-3">current</span>}
               </span>
               <span className="flex items-center gap-3">
-                <span className="text-[11.5px] text-ink-3">
+                <span className="text-xs text-ink-3">
                   {formatTimestamp(entry.created_at)}
                 </span>
                 {!entry.is_active && (
                   <button
                     type="button"
-                    className="text-[12px] text-brand hover:underline disabled:opacity-50"
+                    className="text-sm text-brand hover:underline disabled:opacity-50"
                     disabled={disabled || busy !== null}
                     onClick={() => void restore(entry.version)}
                   >
@@ -292,12 +292,12 @@ function EnforcementRow({
   return (
     <li className="border-b border-line py-3 last:border-b-0 last:pb-0">
       <div className="flex items-center justify-between gap-3">
-        <span className="text-[12.5px] font-medium text-ink">{title}</span>
+        <span className="text-sm font-medium text-ink">{title}</span>
         <Badge tone={tone === 'on' ? 'good' : 'neutral'} className="shrink-0">
           {state}
         </Badge>
       </div>
-      <p className="mt-0.5 text-[12px] text-ink-3">{children}</p>
+      <p className="mt-0.5 text-sm text-ink-3">{children}</p>
     </li>
   );
 }
@@ -332,7 +332,7 @@ function EnforcementPanel({ policy }: { policy: Policy }) {
 
   return (
     <section className="rounded border border-line bg-surface p-4">
-      <h2 className="text-[15px] font-semibold text-ink">How it’s enforced</h2>
+      <h2 className="text-lg font-semibold text-ink">How it’s enforced</h2>
       <ul className="mt-1">
         <EnforcementRow title="Read by every agent, every turn" state="Always on" tone="on">
           Compiled into the very top of each agent’s instructions, before anything else it is
@@ -415,8 +415,8 @@ function AppliesTo({ policy }: { policy: Policy }) {
   const mandatory = policy.enforcement === 'mandatory';
   return (
     <section className="rounded border border-line bg-surface p-4">
-      <h2 className="text-[15px] font-semibold text-ink">Applies to</h2>
-      <p className="mt-1 text-[12.5px] text-ink-2">
+      <h2 className="text-lg font-semibold text-ink">Applies to</h2>
+      <p className="mt-1 text-sm text-ink-2">
         {mandatory ? (
           <>
             <span className="font-medium text-ink">All agents</span> · no opt-out. Imported

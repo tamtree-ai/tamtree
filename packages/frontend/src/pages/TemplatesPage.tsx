@@ -60,8 +60,8 @@ function SecurityNotes({ inspection }: { inspection: TemplateInspection }) {
   if (notes.length === 0) return null;
   return (
     <div className="rounded border border-line bg-surface-2 px-3.5 py-3">
-      <p className="text-[13px] font-semibold text-ink">Before you install</p>
-      <ul className="mt-1.5 list-disc space-y-1 pl-5 text-[12.5px] text-ink-2">
+      <p className="text-sm font-semibold text-ink">Before you install</p>
+      <ul className="mt-1.5 list-disc space-y-1 pl-5 text-sm text-ink-2">
         {notes.map((note) => (
           <li key={note}>{note}</li>
         ))}
@@ -78,8 +78,8 @@ function SecurityNotes({ inspection }: { inspection: TemplateInspection }) {
 function GrantsPanel({ grants }: { grants: TemplateGrants }) {
   return (
     <div className="rounded border border-warn bg-warn-soft px-3.5 py-3">
-      <p className="text-[13px] font-semibold text-ink">Once installed, this package can</p>
-      <ul className="mt-1.5 space-y-1.5 pl-0 text-[12.5px] text-ink-2">
+      <p className="text-sm font-semibold text-ink">Once installed, this package can</p>
+      <ul className="mt-1.5 space-y-1.5 pl-0 text-sm text-ink-2">
         {grants.endpoints.map((endpoint) => (
           <li key={endpoint.host}>
             <span className="font-medium text-ink">Send data to {endpoint.host}</span>
@@ -165,12 +165,12 @@ function ImportWizard({ source, onClose }: { source: TemplateSource; onClose: ()
         }
       >
         <div className="space-y-4">
-          <p className="text-[13px] text-ink-2">Installed {counts}.</p>
+          <p className="text-sm text-ink-2">Installed {counts}.</p>
           <ul className="space-y-1.5">
             {flows.map(([slug, id]) => (
               <li key={id}>
                 <Link
-                  className="text-[13.5px] font-medium text-brand-ink underline-offset-2 hover:underline"
+                  className="text-sm font-medium text-brand-ink underline-offset-2 hover:underline"
                   to={`/flows/${id}/edit`}
                 >
                   Open “{slug}” on the canvas
@@ -192,12 +192,12 @@ function ImportWizard({ source, onClose }: { source: TemplateSource; onClose: ()
       footer={
         <>
           {install.isError && (
-            <p className="mr-auto self-center text-[12.5px] text-danger-ink">
+            <p className="mr-auto self-center text-sm text-danger-ink">
               {errorMessage(install.error, 'Could not install the template.')}
             </p>
           )}
           {needsAcknowledgement && (
-            <label className="mr-auto flex items-center gap-2 text-[12.5px] text-ink-2">
+            <label className="mr-auto flex items-center gap-2 text-sm text-ink-2">
               <input
                 type="checkbox"
                 checked={acknowledged}
@@ -229,18 +229,18 @@ function ImportWizard({ source, onClose }: { source: TemplateSource; onClose: ()
         {report && (
           <>
             <div>
-              <p className="text-[14px] font-semibold text-ink">
+              <p className="text-base font-semibold text-ink">
                 {report.name}{' '}
                 <span className="font-normal text-ink-3">v{report.version}</span>
               </p>
               {report.description && (
-                <p className="mt-0.5 text-[12.5px] text-ink-3">{report.description}</p>
+                <p className="mt-0.5 text-sm text-ink-3">{report.description}</p>
               )}
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {report.resources.map((resource) => (
                   <span
                     key={`${resource.kind}/${resource.name}`}
-                    className="rounded-full bg-surface-2 px-2 py-0.5 text-[12px] text-ink-2"
+                    className="rounded-full bg-surface-2 px-2 py-0.5 text-sm text-ink-2"
                   >
                     {resource.kind}: {resource.display_name}
                   </span>
@@ -254,7 +254,7 @@ function ImportWizard({ source, onClose }: { source: TemplateSource; onClose: ()
 
             {report.credentials.length > 0 && (
               <div>
-                <p className="text-[13px] font-semibold text-ink">Connect credentials</p>
+                <p className="text-sm font-semibold text-ink">Connect credentials</p>
                 {report.credentials.map((slot) => {
                   const matching = (credentials.data?.items ?? []).filter(
                     (credential) => credential.type === slot.type,
@@ -263,7 +263,7 @@ function ImportWizard({ source, onClose }: { source: TemplateSource; onClose: ()
                     <div key={slot.slot} className="mt-2">
                       <label
                         htmlFor={`cred-${slot.slot}`}
-                        className="text-[12.5px] text-ink-2"
+                        className="text-sm text-ink-2"
                       >
                         {slot.slot} <span className="text-ink-3">({slot.type})</span>
                       </label>
@@ -286,7 +286,7 @@ function ImportWizard({ source, onClose }: { source: TemplateSource; onClose: ()
                         ))}
                       </select>
                       {matching.length === 0 && (
-                        <p className="mt-1 text-[12px] text-warn-ink">
+                        <p className="mt-1 text-sm text-warn-ink">
                           No {slot.type} credential yet — add one under Credentials first.
                         </p>
                       )}
@@ -298,10 +298,10 @@ function ImportWizard({ source, onClose }: { source: TemplateSource; onClose: ()
 
             {report.models.length > 0 && (
               <div>
-                <p className="text-[13px] font-semibold text-ink">Choose models</p>
+                <p className="text-sm font-semibold text-ink">Choose models</p>
                 {report.models.map((slot) => (
                   <div key={slot.slot} className="mt-2">
-                    <label htmlFor={`model-${slot.slot}`} className="text-[12.5px] text-ink-2">
+                    <label htmlFor={`model-${slot.slot}`} className="text-sm text-ink-2">
                       {slot.slot} <span className="text-ink-3">({slot.capability})</span>
                     </label>
                     <select
@@ -381,7 +381,7 @@ function ImportSourceDialog({
             }}
           />
           {readError && (
-            <p className="mt-1.5 text-[12.5px] text-danger-ink">
+            <p className="mt-1.5 text-sm text-danger-ink">
               Couldn’t read that file — is it a template zip?
             </p>
           )}
@@ -394,7 +394,7 @@ function ImportSourceDialog({
           }}
         >
           <div className="flex flex-1 flex-col gap-1.5">
-            <label htmlFor="template-url" className="text-[12.5px] font-medium text-ink-2">
+            <label htmlFor="template-url" className="text-sm font-medium text-ink-2">
               Or import from a URL
             </label>
             <Input
@@ -448,10 +448,10 @@ export function TemplatesPage() {
               className="flex flex-col rounded border border-line bg-surface p-5"
             >
               <div className="flex items-baseline justify-between gap-2">
-                <h2 className="text-[15px] font-semibold text-ink">{entry.name}</h2>
-                <span className="text-[12px] text-ink-3">v{entry.version}</span>
+                <h2 className="text-lg font-semibold text-ink">{entry.name}</h2>
+                <span className="text-sm text-ink-3">v{entry.version}</span>
               </div>
-              <p className="mt-1.5 flex-1 text-[13px] text-ink-2">{entry.description}</p>
+              <p className="mt-1.5 flex-1 text-sm text-ink-2">{entry.description}</p>
               <div className="mt-4">
                 <Button
                   variant="secondary"

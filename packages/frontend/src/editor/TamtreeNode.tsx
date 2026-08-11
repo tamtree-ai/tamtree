@@ -150,7 +150,7 @@ function PortHandle({
           changed. */}
       {labeled && (
         <span
-          className="pointer-events-none absolute whitespace-nowrap text-[9.5px] font-semibold text-ink-3"
+          className="pointer-events-none absolute whitespace-nowrap text-xs font-semibold text-ink-3"
           style={
             position === Position.Right
               ? { left: TILE_SIZE + 8, top: offset, transform: 'translateY(-50%)' }
@@ -343,8 +343,8 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
       >
         <span
           className={cn(
-            'flex max-w-[150px] items-center gap-1 rounded-[9px] border border-line-2 bg-surface px-[9px] py-[3.5px]',
-            'text-[12px] font-[650] leading-none tracking-[-0.012em] text-ink',
+            'flex max-w-[150px] items-center gap-1 rounded-btn border border-line-2 bg-surface px-[9px] py-[3.5px]',
+            'text-sm font-[650] leading-none tracking-[-0.012em] text-ink',
             collapsed ? 'justify-center' : 'whitespace-nowrap',
           )}
           title={tooltip}
@@ -367,7 +367,7 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
             reads or writes is not derivable from anything else on screen. */}
         {subtitle && !collapsed && (
           <span
-            className="max-w-[150px] truncate rounded-[7px] bg-surface-2 px-[7px] py-[2px] text-[10px] font-medium text-ink-2"
+            className="max-w-[150px] truncate rounded-sm bg-surface-2 px-[7px] py-[2px] text-xs font-medium text-ink-2"
             title={subtitle}
           >
             {subtitle}
@@ -382,8 +382,8 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
                 title={tag}
                 style={{ background: tile.soft, color: tile.ink }}
                 className={cn(
-                  'max-w-[108px] overflow-hidden text-ellipsis whitespace-nowrap rounded-[7px] px-[7px] py-[2px]',
-                  'text-[9.5px] font-bold leading-[1.5]',
+                  'max-w-[108px] overflow-hidden text-ellipsis whitespace-nowrap rounded-sm px-[7px] py-[2px]',
+                  'text-xs font-bold leading-[1.5]',
                   // A hairline from the tag's own ink: without it the neutral
                   // Data wash has no edge at all and stops reading as a pill.
                   'border border-[color-mix(in_srgb,currentColor_22%,transparent)]',
@@ -395,7 +395,7 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
             {overflow.length > 0 && (
               <span
                 title={overflow.join(' · ')}
-                className="rounded-[7px] border border-line-2 bg-surface px-[7px] py-[2px] text-[9.5px] font-bold leading-[1.5] tabular-nums text-ink-3"
+                className="rounded-sm border border-line-2 bg-surface px-[7px] py-[2px] text-xs font-bold leading-[1.5] tabular-nums text-ink-3"
               >
                 +{overflow.length}
               </span>
@@ -409,14 +409,14 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
             not mirrored as field-level highlighting in the inspector — one
             error surface, not two. */}
         {runStatus === 'failed' && runError && !collapsed && (
-          <span className="pointer-events-auto max-w-[250px] rounded-[9px] border border-danger-soft bg-danger-soft px-[10px] py-[6px] text-center">
-            <span className="block text-[10.5px] font-semibold leading-[1.4] text-danger-ink">
+          <span className="pointer-events-auto max-w-[250px] rounded-btn border border-danger-soft bg-danger-soft px-[10px] py-[6px] text-center">
+            <span className="block text-xs font-semibold leading-[1.4] text-danger-ink">
               {runError}
             </span>
             {runId && (
               <Link
                 to={`/runs/${runId}`}
-                className="mt-1 inline-block text-[10.5px] font-bold text-danger hover:underline"
+                className="mt-1 inline-block text-xs font-bold text-danger hover:underline"
               >
                 Open trace →
               </Link>

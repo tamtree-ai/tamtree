@@ -43,7 +43,7 @@ export function JudgeModelBar() {
   const matched = profileName ? (models.data?.items.find((item) => item.name === profileName) ?? null) : null;
 
   return (
-    <div className="mt-6 flex items-center gap-1.5 text-[12.5px] text-ink-2">
+    <div className="mt-6 flex items-center gap-1.5 text-sm text-ink-2">
       {editing ? (
         <>
           <Select onValueChange={(name) => save.mutate(name)} disabled={save.isPending}>
@@ -60,7 +60,7 @@ export function JudgeModelBar() {
           </Select>
           <button
             type="button"
-            className="text-[12px] text-ink-3 hover:text-ink"
+            className="text-sm text-ink-3 hover:text-ink"
             onClick={() => setEditing(false)}
             disabled={save.isPending}
           >
@@ -90,7 +90,7 @@ export function JudgeModelBar() {
         </>
       )}
       {save.isError && (
-        <span className="text-[12px] text-danger-ink">
+        <span className="text-sm text-danger-ink">
           {save.error instanceof Error ? save.error.message : 'Something went wrong.'}
         </span>
       )}

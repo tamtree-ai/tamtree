@@ -34,14 +34,14 @@ export function LoginPage() {
 
   return (
     <AuthLayout>
-      <h1 className="text-[28px] font-bold tracking-[-.01em] text-ink">Welcome back</h1>
-      <p className="mt-[5px] mb-6 text-[12.5px] text-ink-3">
+      <h1 className="text-2xl font-bold tracking-[-.01em] text-ink">Welcome back</h1>
+      <p className="mt-[5px] mb-6 text-sm text-ink-3">
         {inviteToken
           ? 'Sign in to add this account to the workspace you were invited to.'
           : 'Sign in to your workspace to continue.'}
       </p>
       {inviteToken && (
-        <p className="mb-4 rounded-sm bg-brand-soft px-3 py-2 text-[13px] text-brand-ink">
+        <p className="mb-4 rounded-sm bg-brand-soft px-3 py-2 text-sm text-brand-ink">
           You’re joining an existing workspace — signing in adds this account to it.
         </p>
       )}
@@ -75,7 +75,7 @@ export function LoginPage() {
             />
           </div>
           {error && (
-            <p className="rounded-sm bg-danger-soft px-3 py-2 text-[13px] text-danger-ink">
+            <p className="rounded-sm bg-danger-soft px-3 py-2 text-sm text-danger-ink">
               {error}
             </p>
           )}
@@ -84,7 +84,7 @@ export function LoginPage() {
           </Button>
         </form>
       </Card>
-      <p className="mt-[18px] text-center text-[12.5px] text-ink-3">
+      <p className="mt-[18px] text-center text-sm text-ink-3">
         New here?{' '}
         <Link to="/register" className="font-medium text-brand-ink hover:underline">
           Create your workspace

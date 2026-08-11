@@ -70,7 +70,7 @@ function Highlighted({ text, query }: { text: string; query: string }) {
       {text.split(pattern).map((part, index) =>
         // Split with a capture group puts the delimiters at odd indices.
         index % 2 === 1 ? (
-          <mark key={index} className="rounded-[3px] bg-brand-soft-2 px-0.5 text-ink">
+          <mark key={index} className="rounded-sm bg-brand-soft-2 px-0.5 text-ink">
             {part}
           </mark>
         ) : (
@@ -92,7 +92,7 @@ function ExplainBars({ chunk }: { chunk: SearchChunk }) {
   return (
     <div className="mt-2 grid gap-1.5">
       {rows.map(([label, rank, absent]) => (
-        <div key={label} className="flex items-center gap-2 text-[11.5px]">
+        <div key={label} className="flex items-center gap-2 text-xs">
           <span className="w-16 shrink-0 text-ink-3">{label}</span>
           {rank === null ? (
             <span className="text-ink-3 italic">{absent}</span>
@@ -148,7 +148,7 @@ function ChunkMeta({ metadata }: { metadata: Record<string, unknown> }) {
   const section = metadata?.headings_path;
   const page = metadata?.page;
   const url = typeof metadata?.url === 'string' ? metadata.url : null;
-  const chip = 'rounded-full bg-nested px-2 py-0.5 text-[11px] text-ink-3';
+  const chip = 'rounded-full bg-nested px-2 py-0.5 text-xs text-ink-3';
 
   if (entries.length === 0 && !section && page === undefined && !url) return null;
   return (
@@ -162,7 +162,7 @@ function ChunkMeta({ metadata }: { metadata: Record<string, unknown> }) {
           href={url}
           target="_blank"
           rel="noreferrer noopener"
-          className="rounded-full bg-nested px-2 py-0.5 text-[11px] text-brand hover:underline"
+          className="rounded-full bg-nested px-2 py-0.5 text-xs text-brand hover:underline"
         >
           Open source ↗
         </a>
@@ -184,11 +184,11 @@ function UsedSummary({ used }: { used: SearchUsedConfig }) {
   return (
     <>
     {degraded !== '' && (
-      <p className="mt-2 rounded border border-line-2 bg-surface px-2 py-1 text-[11.5px] text-ink-2">
+      <p className="mt-2 rounded border border-line-2 bg-surface px-2 py-1 text-xs text-ink-2">
         {degraded}
       </p>
     )}
-    <p className="mt-2 text-[11.5px] text-ink-3">
+    <p className="mt-2 text-xs text-ink-3">
       Searched with {RETRIEVER_MODE_LABEL[used.mode as RetrieverMode] ?? used.mode} · top {used.k} ·{' '}
       {distanceMetricLabel(used.distance_metric)}
       {used.alpha !== null && ` · balance ${Math.round(used.alpha * 100)}% meaning`}
@@ -286,7 +286,7 @@ export function SearchPlayground({
 
   return (
     <section className="rounded border border-line-2 bg-nested p-4">
-      <h3 className="text-[13px] font-semibold text-ink">Test a question</h3>
+      <h3 className="text-sm font-semibold text-ink">Test a question</h3>
       <p className="mt-0.5 text-xs text-ink-3">See exactly what agents would find.</p>
 
       <div className="mt-3 flex gap-2">
@@ -309,7 +309,7 @@ export function SearchPlayground({
 
       <button
         type="button"
-        className="mt-2 text-[11.5px] text-brand hover:underline"
+        className="mt-2 text-xs text-brand hover:underline"
         onClick={() => setTuningOpen((open) => !open)}
         aria-expanded={tuningOpen}
       >
@@ -371,7 +371,7 @@ export function SearchPlayground({
                 value={[alpha]}
                 onValueChange={([next]) => setAlpha(next)}
               />
-              <div className="flex justify-between text-[11px] text-ink-3">
+              <div className="flex justify-between text-xs text-ink-3">
                 <span>Keywords</span>
                 <span>{Math.round(alpha * 100)}% meaning</span>
                 <span>Meaning</span>
@@ -393,7 +393,7 @@ export function SearchPlayground({
                 ))}
               </SelectContent>
             </Select>
-            <p className="text-[11px] text-ink-3">
+            <p className="text-xs text-ink-3">
               Adds the pieces next to each match. Useful when an answer straddles a boundary.
             </p>
           </div>
@@ -408,7 +408,7 @@ export function SearchPlayground({
             />
           </div>
 
-          <label className="flex items-center gap-2 text-[11.5px] text-ink-2">
+          <label className="flex items-center gap-2 text-xs text-ink-2">
             <input
               type="checkbox"
               checked={rerank}
@@ -417,7 +417,7 @@ export function SearchPlayground({
             Re-rank the results
           </label>
 
-          <label className="flex items-center gap-2 text-[11.5px] text-ink-2">
+          <label className="flex items-center gap-2 text-xs text-ink-2">
             <input
               type="checkbox"
               checked={graphExpand}
@@ -426,7 +426,7 @@ export function SearchPlayground({
             Follow related topics
           </label>
 
-          <label className="flex items-center gap-2 text-[11.5px] text-ink-2">
+          <label className="flex items-center gap-2 text-xs text-ink-2">
             <input
               type="checkbox"
               checked={explain}
@@ -466,7 +466,7 @@ export function SearchPlayground({
                     )}
                   >
                     <div className="flex items-baseline justify-between gap-3">
-                      <span className="truncate text-[12.5px] font-medium text-ink">
+                      <span className="truncate text-sm font-medium text-ink">
                         {chunk.via === 'graph'
                           ? // P10.2: the *reason* is the label. "Context" alone
                             // beside a passage from a different document is a
@@ -478,18 +478,18 @@ export function SearchPlayground({
                             : `${position.get(chunk.id)}. ${chunk.document_title || 'Untitled document'}`}
                       </span>
                       {chunk.is_context ? (
-                        <span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-[10.5px] font-semibold tracking-wide text-ink-3 uppercase">
+                        <span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-xs font-semibold tracking-wide text-ink-3 uppercase">
                           {chunk.via === 'graph' ? 'Related' : 'Context'}
                         </span>
                       ) : (
-                        <span className="shrink-0 text-[11.5px] text-ink-3">
+                        <span className="shrink-0 text-xs text-ink-3">
                           {maxScore > 0 ? Math.round((chunk.score / maxScore) * 100) : 0}% match
                         </span>
                       )}
                     </div>
                     <p
                       className={cn(
-                        'mt-1.5 whitespace-pre-wrap text-[12.5px] text-ink-2',
+                        'mt-1.5 whitespace-pre-wrap text-sm text-ink-2',
                         !isOpen && 'line-clamp-6',
                       )}
                     >
@@ -497,7 +497,7 @@ export function SearchPlayground({
                     </p>
                     <button
                       type="button"
-                      className="mt-1 text-[11px] text-brand hover:underline"
+                      className="mt-1 text-xs text-brand hover:underline"
                       onClick={() =>
                         setExpanded((current) => ({ ...current, [chunk.id]: !isOpen }))
                       }

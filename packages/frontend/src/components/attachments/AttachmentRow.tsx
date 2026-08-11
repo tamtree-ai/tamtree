@@ -30,7 +30,7 @@ export function AttachmentBadgeChip({
   return (
     <span
       className={cn(
-        'shrink-0 rounded-full px-2 py-0.5 text-[12px] font-semibold',
+        'shrink-0 rounded-full px-2 py-0.5 text-sm font-semibold',
         BADGE_TONE[tone],
       )}
     >
@@ -78,12 +78,12 @@ export function AttachmentRow({
             </button>
           </PopoverTrigger>
           <PopoverContent className="p-3">
-            <p className="text-[13px] font-semibold text-ink">{item.name}</p>
-            {item.detail && <p className="mt-1 text-[12px] text-ink-3">{item.detail}</p>}
+            <p className="text-sm font-semibold text-ink">{item.name}</p>
+            {item.detail && <p className="mt-1 text-sm text-ink-3">{item.detail}</p>}
             {item.facts && item.facts.length > 0 && (
               <dl className="mt-2 flex flex-col gap-1">
                 {item.facts.map((fact) => (
-                  <div key={fact.label} className="flex gap-2 text-[12px]">
+                  <div key={fact.label} className="flex gap-2 text-sm">
                     <dt className="shrink-0 text-ink-3">{fact.label}</dt>
                     <dd className="min-w-0 flex-1 text-ink-2">{fact.value}</dd>
                   </div>

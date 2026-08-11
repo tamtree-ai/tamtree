@@ -77,7 +77,7 @@ export function KnowledgeBaseFields({
               onChange({ ...form, embedProfile: value === WORKSPACE_DEFAULT ? '' : value })
             }
           />
-          <p className="text-[11px] text-ink-3">
+          <p className="text-xs text-ink-3">
             Turns your documents into vectors. It cannot be changed later without re-indexing.
           </p>
         </div>

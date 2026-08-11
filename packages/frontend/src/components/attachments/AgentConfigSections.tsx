@@ -217,7 +217,7 @@ export function AgentConfigSections({
           actions={
             <button
               type="button"
-              className="text-[13px] font-semibold text-brand hover:underline"
+              className="text-sm font-semibold text-brand hover:underline"
               onClick={() => failedCatalogs.forEach((entry) => void entry.query.refetch())}
             >
               Retry
@@ -359,14 +359,14 @@ export function AgentConfigSections({
           </div>
 
           {mandatoryPolicies.length > 0 && (
-            <div className="rounded-[8px] border border-line-2 bg-neutral-soft/40 p-3">
-              <p className="mb-1.5 text-[12px] font-semibold tracking-wide text-ink-3 uppercase">
+            <div className="rounded-btn border border-line-2 bg-neutral-soft/40 p-3">
+              <p className="mb-1.5 text-xs font-semibold tracking-wide text-ink-3 uppercase">
                 Always applied
               </p>
               <ul className="flex flex-col gap-1">
                 {mandatoryPolicies.map((policy) => (
-                  <li key={policy.id} className="flex items-center gap-2 text-[13px] text-ink-2">
-                    <span className="rounded-full bg-danger-soft px-2 py-0.5 text-[11px] font-semibold text-danger-ink">
+                  <li key={policy.id} className="flex items-center gap-2 text-sm text-ink-2">
+                    <span className="rounded-full bg-danger-soft px-2 py-0.5 text-xs font-semibold text-danger-ink">
                       Mandatory
                     </span>
                     <span>{policy.name}</span>
@@ -379,7 +379,7 @@ export function AgentConfigSections({
           <div className="flex flex-col gap-1.5">
             <Label>Optional policies</Label>
             {policyRows.length === 0 ? (
-              <p className="text-[13px] text-ink-3">No optional policies attached.</p>
+              <p className="text-sm text-ink-3">No optional policies attached.</p>
             ) : (
               <RowList>
                 {policyRows.map((item) => (
@@ -402,7 +402,7 @@ export function AgentConfigSections({
                 doesn't say optional policies are a real, ownable thing that
                 just hasn't been written yet, or where to go write one. */}
             {advisoryPolicies.length === 0 && (
-              <p className="text-[12px] text-ink-3">
+              <p className="text-sm text-ink-3">
                 Optional (advisory) policies are written in{' '}
                 <Link to="/trust" className="text-brand hover:underline">
                   Trust
@@ -492,10 +492,10 @@ export function AgentConfigSections({
             <p className="text-xs text-ink-3">{MEMORY_MODE_HINT[form.memory_mode]}</p>
           </div>
 
-          <label className="flex items-center justify-between gap-3 border-t border-line pt-3 text-[13px] text-ink">
+          <label className="flex items-center justify-between gap-3 border-t border-line pt-3 text-sm text-ink">
             <span>
               Let it create helpers on the fly
-              <span className="mt-0.5 block text-[12px] text-ink-3">
+              <span className="mt-0.5 block text-sm text-ink-3">
                 Ad-hoc general sub-agents for work you haven’t defined.
               </span>
             </span>

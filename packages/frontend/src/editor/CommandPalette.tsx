@@ -169,13 +169,13 @@ export function CommandPalette({ open, onClose, commands, onSearchSteps }: Comma
         aria-label="Command palette"
         onClick={(event) => event.stopPropagation()}
         onKeyDown={onKeyDown}
-        className="flex max-h-[64vh] w-full max-w-[600px] flex-col overflow-hidden rounded-[16px] border border-line bg-surface shadow-pop animate-[slideUp_200ms_cubic-bezier(0.16,1,0.3,1)_forwards]"
+        className="flex max-h-[64vh] w-full max-w-[600px] flex-col overflow-hidden rounded border border-line bg-surface shadow-pop animate-[slideUp_200ms_cubic-bezier(0.16,1,0.3,1)_forwards]"
       >
         {/* `flex-none` on the bands, `min-h-0` on the scroller — flex children
             shrink by default, and under `max-height` this row would otherwise
             collapse and clip its own input. */}
         <div className="flex flex-none items-center gap-2 border-b border-line px-4 py-3">
-          <span aria-hidden className="text-[13px] text-ink-3">
+          <span aria-hidden className="text-sm text-ink-3">
             ⌘
           </span>
           <input
@@ -185,13 +185,13 @@ export function CommandPalette({ open, onClose, commands, onSearchSteps }: Comma
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Type a command, or a step to jump to…"
             aria-label="Search commands"
-            className="min-w-0 flex-1 bg-transparent text-[14px] text-ink outline-none placeholder:text-ink-3"
+            className="min-w-0 flex-1 bg-transparent text-base text-ink outline-none placeholder:text-ink-3"
           />
         </div>
 
         <div ref={list} className="min-h-0 flex-1 overflow-y-auto p-2">
           {visible.length === 0 ? (
-            <p className="px-2 py-8 text-center text-[13px] text-ink-3">
+            <p className="px-2 py-8 text-center text-sm text-ink-3">
               No command matches “{query.trim()}”.
               {onSearchSteps && (
                 <>
@@ -204,7 +204,7 @@ export function CommandPalette({ open, onClose, commands, onSearchSteps }: Comma
           ) : (
             sections.map(([name, items]) => (
               <section key={name} className="mb-1">
-                <h3 className="px-2 pb-1 pt-2 text-[10.5px] font-semibold uppercase tracking-[.08em] text-ink-3">
+                <h3 className="px-2 pb-1 pt-2 text-xs font-semibold uppercase tracking-[.08em] text-ink-3">
                   {name}
                 </h3>
                 {items.map((command) => {
@@ -221,7 +221,7 @@ export function CommandPalette({ open, onClose, commands, onSearchSteps }: Comma
                       onMouseEnter={() => setCursor(position)}
                       onClick={() => commit(command)}
                       className={cn(
-                        'flex w-full items-center gap-3 rounded-[8px] px-2.5 py-2 text-left text-[13px]',
+                        'flex w-full items-center gap-3 rounded-btn px-2.5 py-2 text-left text-sm',
                         'transition-colors duration-micro ease-standard',
                         command.disabledReason
                           ? 'cursor-not-allowed text-ink-3'
@@ -231,7 +231,7 @@ export function CommandPalette({ open, onClose, commands, onSearchSteps }: Comma
                       )}
                     >
                       <span className="min-w-0 flex-1 truncate">{command.label}</span>
-                      <span className="shrink-0 text-[11.5px] text-ink-3">
+                      <span className="shrink-0 text-xs text-ink-3">
                         {command.disabledReason ?? command.hint}
                       </span>
                     </button>
@@ -242,7 +242,7 @@ export function CommandPalette({ open, onClose, commands, onSearchSteps }: Comma
           )}
         </div>
 
-        <div className="flex flex-none items-center gap-4 border-t border-line bg-surface-2 px-4 py-2 text-[10.5px] text-ink-3">
+        <div className="flex flex-none items-center gap-4 border-t border-line bg-surface-2 px-4 py-2 text-xs text-ink-3">
           <span>↑↓ move</span>
           <span>⏎ run</span>
           <span>esc close</span>

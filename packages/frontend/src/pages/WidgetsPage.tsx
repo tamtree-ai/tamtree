@@ -9,7 +9,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 
-import { Button, Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch } from '../components/ui';
+import { Button, Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Table, TableFrame, Td, Th, Tr } from '../components/ui';
 import { listFlows } from '../lib/flows';
 import { cn } from '../lib/utils';
 import {
@@ -210,38 +210,38 @@ function WidgetList({
   }
 
   return (
-    <div className="mt-8 overflow-hidden rounded border border-line bg-surface">
-      <table className="w-full text-left text-sm">
-        <thead className="border-b border-line bg-surface-2 text-ink-3">
-          <tr>
-            <th className="px-4 py-3 font-medium">Name</th>
-            <th className="px-4 py-3 font-medium">Mode</th>
-            <th className="px-4 py-3 font-medium">Origins</th>
-            <th className="px-4 py-3 font-medium">Status</th>
-            <th className="px-4 py-3" />
-          </tr>
+    <TableFrame className="mt-8">
+      <Table>
+        <thead>
+          <Tr>
+            <Th>Name</Th>
+            <Th>Mode</Th>
+            <Th>Origins</Th>
+            <Th>Status</Th>
+            <Th aria-label="Actions" />
+          </Tr>
         </thead>
         <tbody>
           {widgets.map((widget) => (
-            <tr key={widget.id} className="border-b border-line last:border-0">
-              <td className="px-4 py-3 font-medium text-ink">{widget.name}</td>
-              <td className="px-4 py-3 text-ink-2">{widget.config.mode ?? 'bubble'}</td>
-              <td className="px-4 py-3 text-ink-2">
+            <Tr key={widget.id}>
+              <Td className="text-ink">{widget.name}</Td>
+              <Td className="text-ink-2">{widget.config.mode ?? 'bubble'}</Td>
+              <Td className="text-ink-2">
                 {widget.allowed_origins.includes('*')
                   ? 'Any'
                   : widget.allowed_origins.length || 'None'}
-              </td>
-              <td className="px-4 py-3 text-ink-2">{widget.is_active ? 'Active' : 'Paused'}</td>
-              <td className="px-4 py-3 text-right">
+              </Td>
+              <Td className="text-ink-2">{widget.is_active ? 'Active' : 'Paused'}</Td>
+              <Td numeric>
                 <Button variant="ghost" size="sm" onClick={() => onOpen(widget)}>
                   Edit &amp; embed
                 </Button>
-              </td>
-            </tr>
+              </Td>
+            </Tr>
           ))}
         </tbody>
-      </table>
-    </div>
+      </Table>
+    </TableFrame>
   );
 }
 
@@ -384,7 +384,7 @@ function WidgetEditor({
               value={form.config.greeting ?? ''}
               onChange={(event) => setConfig({ greeting: event.target.value })}
               className={cn(
-                'w-full rounded-[8px] border border-line-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink',
+                'w-full rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] text-sm text-ink',
                 'placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
               )}
             />
@@ -400,11 +400,11 @@ function WidgetEditor({
                 setForm((prev) => ({ ...prev, allowed_origins: event.target.value }))
               }
               className={cn(
-                'w-full rounded-[8px] border border-line-2 bg-surface px-[11px] py-[7px] font-mono text-[12px] text-ink',
+                'w-full rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] font-mono text-sm text-ink',
                 'placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
               )}
             />
-            <p className="text-[12px] text-ink-3">
+            <p className="text-sm text-ink-3">
               One per line. Only these sites can embed the widget. Leave empty (or use{' '}
               <code>*</code>) to allow any.
             </p>
@@ -460,7 +460,7 @@ function WidgetEditor({
         {widget ? (
           <EmbedPanel widget={widget} form={form} />
         ) : (
-          <div className="rounded border border-dashed border-line-2 bg-surface p-5 text-center text-[12px] text-ink-3">
+          <div className="rounded border border-dashed border-line-2 bg-surface p-5 text-center text-sm text-ink-3">
             Create the widget to get its embed snippet.
           </div>
         )}
@@ -477,18 +477,18 @@ function WidgetPreview({ form }: { form: WidgetForm }) {
   const greeting = form.config.greeting || 'Hi! How can I help?';
   return (
     <div className="rounded border border-line bg-surface p-5">
-      <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-3">Preview</p>
-      <div className="mt-3 overflow-hidden rounded-[10px] border border-line">
+      <p className="text-xs font-semibold uppercase tracking-wide text-ink-3">Preview</p>
+      <div className="mt-3 overflow-hidden rounded-md border border-line">
         <div className="px-4 py-3 text-sm font-semibold text-white" style={{ background: accent }}>
           {title}
         </div>
         <div className="bg-surface-2 px-4 py-5">
-          <div className="max-w-[80%] rounded-[10px] bg-surface px-3 py-2 text-[13px] text-ink shadow-sm">
+          <div className="max-w-[80%] rounded-md bg-surface px-3 py-2 text-sm text-ink shadow-sm">
             {greeting}
           </div>
         </div>
         <div className="flex items-center gap-2 border-t border-line px-3 py-2">
-          <div className="flex-1 rounded-full bg-surface-2 px-3 py-1.5 text-[12px] text-ink-3">
+          <div className="flex-1 rounded-full bg-surface-2 px-3 py-1.5 text-sm text-ink-3">
             {form.config.placeholder || 'Type a message…'}
           </div>
           <div
@@ -538,14 +538,14 @@ function EmbedPanel({ widget, form }: { widget: Widget; form: WidgetForm }) {
           {copied ? 'Copied' : 'Copy'}
         </Button>
       </div>
-      <div className="mt-3 inline-flex rounded-[8px] border border-line-2 p-0.5">
+      <div className="mt-3 inline-flex rounded-btn border border-line-2 p-0.5">
         {VARIANTS.map((option) => (
           <button
             key={option.value}
             type="button"
             onClick={() => setVariant(option.value)}
             className={cn(
-              'rounded-[6px] px-2.5 py-1 text-[12px] font-medium',
+              'rounded-sm px-2.5 py-1 text-sm font-medium',
               variant === option.value ? 'bg-brand-soft text-brand-ink' : 'text-ink-3',
             )}
           >
@@ -553,17 +553,17 @@ function EmbedPanel({ widget, form }: { widget: Widget; form: WidgetForm }) {
           </button>
         ))}
       </div>
-      <pre className="mt-3 overflow-x-auto rounded-[8px] bg-surface-2 p-3 text-[11.5px] leading-relaxed text-ink">
+      <pre className="mt-3 overflow-x-auto rounded-btn bg-surface-2 p-3 text-xs leading-relaxed text-ink">
         <code>{snippet}</code>
       </pre>
       {variant === 'iframe' && iframeNeedsHost && (
-        <p className="mt-2 text-[12px] text-ink-3">
+        <p className="mt-2 text-sm text-ink-3">
           The iframe is served from <code>{origin}</code> — add that origin (or <code>*</code>) to
           Allowed origins so it can connect.
         </p>
       )}
       {!widget.is_active && (
-        <p className="mt-2 text-[12px] text-danger-ink">
+        <p className="mt-2 text-sm text-danger-ink">
           This widget is paused — visitors can&apos;t connect until it&apos;s active.
         </p>
       )}

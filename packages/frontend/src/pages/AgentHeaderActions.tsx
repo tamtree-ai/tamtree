@@ -94,7 +94,7 @@ export function AgentHeaderActions({ agentId, form }: AgentHeaderActionsProps) {
           <button
             type="button"
             aria-label={`More actions for ${form.name || 'this agent'}`}
-            className="rounded-[8px] bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+            className="rounded-btn bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
           >
             <MoreHorizontal size={15} aria-hidden />
           </button>
@@ -129,7 +129,7 @@ export function AgentHeaderActions({ agentId, form }: AgentHeaderActionsProps) {
         requireTypedConfirmation={usedByFlows.length > 0 ? form.name.trim() : undefined}
       >
         {usedByFlows.length > 0 && (
-          <ul className="list-disc pl-5 text-[13px] text-ink-2">
+          <ul className="list-disc pl-5 text-sm text-ink-2">
             {usedByFlows.map((flow) => (
               <li key={flow.flow_id}>{flow.name}</li>
             ))}

@@ -299,9 +299,9 @@ export function SkillImportDialog({
                 onChange={(event) => setUrl(event.target.value)}
               />
               {urlWrong ? (
-                <p className="text-[12px] text-danger-ink">{urlWrong}</p>
+                <p className="text-sm text-danger-ink">{urlWrong}</p>
               ) : (
-                <p className="text-[12px] text-ink-3">
+                <p className="text-sm text-ink-3">
                   Marketplace pages usually point at a GitHub repository — paste that repository’s
                   URL.
                 </p>
@@ -331,7 +331,7 @@ export function SkillImportDialog({
               {gitCredentials.length === 0 ? (
                 <>
                   <Label>Credential</Label>
-                  <p className="text-[12px] text-ink-3">
+                  <p className="text-sm text-ink-3">
                     Public repositories need none. To import a private one, save a{' '}
                     <span className="font-semibold text-ink-2">Basic auth</span> credential under{' '}
                     <Link to="/credentials" className="font-semibold text-brand hover:underline">
@@ -359,14 +359,14 @@ export function SkillImportDialog({
                       ))}
                     </SelectContent>
                   </Select>
-                  <p className="text-[12px] text-ink-3">
+                  <p className="text-sm text-ink-3">
                     Only needed for a private repository. It stays bound to the skills this import
                     creates, so update checks can authenticate too.
                   </p>
                 </>
               )}
             </div>
-            <p className="flex items-start gap-2 text-[12px] text-ink-3">
+            <p className="flex items-start gap-2 text-sm text-ink-3">
               <GitBranch size={14} aria-hidden className="mt-0.5 shrink-0" />
               Tamtree looks for a <code className="font-mono">SKILL.md</code> in each folder, and
               falls back to every <code className="font-mono">.md</code> file it finds.
@@ -388,7 +388,7 @@ export function SkillImportDialog({
                 setFiles(picked.slice(0, MAX_UPLOAD_FILES));
                 setDropped(Math.max(0, picked.length - MAX_UPLOAD_FILES));
               }}
-              className="text-[13px] text-ink-2 file:mr-3 file:rounded-[8px] file:border file:border-line-2 file:bg-surface file:px-3 file:py-1.5 file:text-[13px] file:font-semibold file:text-ink-2"
+              className="text-sm text-ink-2 file:mr-3 file:rounded-btn file:border file:border-line-2 file:bg-surface file:px-3 file:py-1.5 file:text-sm file:font-semibold file:text-ink-2"
             />
             {dropped > 0 && (
               <Notice
@@ -399,7 +399,7 @@ export function SkillImportDialog({
                 second batch.
               </Notice>
             )}
-            <p className="flex items-start gap-2 text-[12px] text-ink-3">
+            <p className="flex items-start gap-2 text-sm text-ink-3">
               <FileUp size={14} aria-hidden className="mt-0.5 shrink-0" />
               Each file must start with a <code className="font-mono">---</code> block naming the
               skill. Files are imported one at a time, so one bad file doesn’t stop the rest.
@@ -417,7 +417,7 @@ export function SkillImportDialog({
               value={pasted}
               onChange={(event) => setPasted(event.target.value)}
               placeholder={'---\nname: refund-policy\ndescription: When a customer asks for a refund.\n---\n\nWhat the agent should do…'}
-              className="w-full rounded-[8px] border border-line-2 bg-surface px-[11px] py-[7px] font-mono text-[12px] leading-relaxed text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+              className="w-full rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] font-mono text-sm leading-relaxed text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
             />
           </div>
         </TabsContent>
@@ -443,7 +443,7 @@ export function SkillImportDialog({
           {outcomes.map((outcome, index) => (
             <li
               key={outcomeKey(outcome, index)}
-              className="flex items-baseline gap-2 rounded-[8px] border border-line bg-surface-2 px-3 py-2 text-[12.5px]"
+              className="flex items-baseline gap-2 rounded-btn border border-line bg-surface-2 px-3 py-2 text-sm"
             >
               <span aria-hidden className={outcome.ok ? 'text-good-ink' : 'text-danger-ink'}>
                 {outcome.ok ? '✓' : '✕'}

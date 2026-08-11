@@ -57,7 +57,7 @@ function usageMeter(summary: UsageSummary) {
   const over = spent > limit;
   return (
     <div className="mt-4">
-      <div className="flex items-baseline justify-between text-[13px]">
+      <div className="flex items-baseline justify-between text-sm">
         <span className="text-ink-2">Budget usage</span>
         <span className={cn('font-semibold', over ? 'text-danger-ink' : 'text-ink')}>
           {formatUsd(spent)} of {formatUsd(limit)}
@@ -80,7 +80,7 @@ function usageMeter(summary: UsageSummary) {
         />
       </div>
       {over && (
-        <p className="mt-2 text-[12.5px] text-danger-ink">
+        <p className="mt-2 text-sm text-danger-ink">
           You&apos;ve reached your monthly budget — new runs are paused until you raise the limit or
           the month resets.
         </p>
@@ -92,19 +92,19 @@ function usageMeter(summary: UsageSummary) {
 function UsageCard({ summary }: { summary: UsageSummary }) {
   return (
     <section className="rounded border border-line bg-surface p-5">
-      <h2 className="text-[15px] font-semibold text-ink">Spent this month</h2>
+      <h2 className="text-lg font-semibold text-ink">Spent this month</h2>
       <p className="mt-1 text-sm text-ink-3">{formatMonth(summary.month)} usage for this workspace.</p>
       <dl className="mt-4 grid gap-3 sm:grid-cols-3">
         <div>
-          <dt className="text-[12px] font-semibold tracking-wide text-ink-3 uppercase">Tokens in</dt>
+          <dt className="text-xs font-semibold tracking-wide text-ink-3 uppercase">Tokens in</dt>
           <dd className="mt-1 text-lg font-semibold text-ink">{formatTokens(summary.tokens_in)}</dd>
         </div>
         <div>
-          <dt className="text-[12px] font-semibold tracking-wide text-ink-3 uppercase">Tokens out</dt>
+          <dt className="text-xs font-semibold tracking-wide text-ink-3 uppercase">Tokens out</dt>
           <dd className="mt-1 text-lg font-semibold text-ink">{formatTokens(summary.tokens_out)}</dd>
         </div>
         <div>
-          <dt className="text-[12px] font-semibold tracking-wide text-ink-3 uppercase">Spend</dt>
+          <dt className="text-xs font-semibold tracking-wide text-ink-3 uppercase">Spend</dt>
           <dd className="mt-1 text-lg font-semibold text-ink">{formatUsd(summary.cost_usd)}</dd>
         </div>
       </dl>
@@ -154,14 +154,14 @@ function BudgetForm({
           value={limit}
           onChange={(event) => setLimit(event.target.value)}
         />
-        <p className="text-[12.5px] text-ink-3">
+        <p className="text-sm text-ink-3">
           New runs are blocked once spend this month reaches this amount.
         </p>
       </div>
       <div className="flex items-center justify-between gap-3 rounded border border-line bg-surface-2 px-3 py-2.5">
         <div>
-          <p className="text-[13px] font-medium text-ink">Enforce budget</p>
-          <p className="text-[12.5px] text-ink-3">When off, usage is tracked but runs are not blocked.</p>
+          <p className="text-sm font-medium text-ink">Enforce budget</p>
+          <p className="text-sm text-ink-3">When off, usage is tracked but runs are not blocked.</p>
         </div>
         <Switch checked={enabled} onCheckedChange={setEnabled} aria-label="Enforce budget" />
       </div>
@@ -186,9 +186,9 @@ function BudgetSummary({ budget, onEdit }: { budget: Budget; onEdit: () => void 
   return (
     <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
       <div>
-        <p className="text-[13px] text-ink-3">Monthly budget</p>
+        <p className="text-sm text-ink-3">Monthly budget</p>
         <p className="text-lg font-semibold text-ink">{formatUsd(budget.monthly_limit_usd)}</p>
-        <p className="mt-1 text-[12.5px] text-ink-3">
+        <p className="mt-1 text-sm text-ink-3">
           {budget.enabled ? 'Enforced — new runs stop at the limit.' : 'Tracking only — not enforced.'}
         </p>
       </div>
@@ -253,7 +253,7 @@ export function BudgetsPage() {
           <section className="rounded border border-line bg-surface p-5">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h2 className="text-[15px] font-semibold text-ink">Monthly budget</h2>
+                <h2 className="text-lg font-semibold text-ink">Monthly budget</h2>
                 <p className="mt-1 text-sm text-ink-3">
                   Set a USD limit for this workspace. You can change or remove it any time.
                 </p>
@@ -273,8 +273,8 @@ export function BudgetsPage() {
             {budget && !editing && (
               <div className="mt-3 flex items-center justify-between gap-3 rounded border border-line bg-surface-2 px-3 py-2.5">
                 <div>
-                  <p className="text-[13px] font-medium text-ink">Enforce budget</p>
-                  <p className="text-[12.5px] text-ink-3">
+                  <p className="text-sm font-medium text-ink">Enforce budget</p>
+                  <p className="text-sm text-ink-3">
                     {budget.enabled ? 'New runs are blocked at the limit.' : 'Runs are not blocked.'}
                   </p>
                 </div>
@@ -302,7 +302,7 @@ export function BudgetsPage() {
             )}
 
             {!budget && !editing && (
-              <p className="mt-3 text-[13px] text-ink-3">
+              <p className="mt-3 text-sm text-ink-3">
                 No budget yet — set one above to cap monthly spend.
               </p>
             )}

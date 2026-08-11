@@ -2,9 +2,16 @@
  * AgentConfigDrawer — configure the crew's lead agent without leaving the
  * workflow (Task 3.2, DoD-3). A read-through tile used to be a one-way door: it
  * navigated to `/agents/{id}`, dropping the canvas, the selection, and the crew
- * chat. Now it opens this drawer over the editor, scrolled to the tile's
- * section, with the full `AgentConfigSections` form and an "Open full editor"
- * escape hatch (IM4) for anyone who wants the page anyway.
+ * chat. Now it takes over the editor's third-column panel cell, scrolled to
+ * the tile's section, with the full `AgentConfigSections` form and an "Open
+ * full editor" escape hatch (IM4) for anyone who wants the page anyway.
+ *
+ * issues-manual #4: this used to render as a `SlidePanel` — a fixed,
+ * whole-screen overlay — which covered the crew's test-chat panel rather than
+ * coexisting with it the way the ordinary node inspector does. `ParamPanel`
+ * and the chat/composer panels already share the third column via a CSS
+ * `hidden` swap (`EditorSidePanel`, `FlowCanvas.tsx`); this now takes the same
+ * cell the same way instead of a modal overlay above everything.
  *
  * Saving goes through the shared `useAgentEditor`, so the drawer and the page
  * PATCH identically — including the fact that an agent PATCH activates
@@ -16,6 +23,7 @@
  * `['agent', id]`, which is the key `AgentReadthrough` fetches on (IM4).
  */
 
+import { X } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { Link } from 'react-router';
 
@@ -23,7 +31,6 @@ import { AgentConfigSections } from '../components/attachments/AgentConfigSectio
 import { revealAgentAnchor, type AgentFacet } from '../components/attachments/agent-anchors';
 import { useAgentEditor } from '../components/attachments/useAgentEditor';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
-import { SlidePanel } from '../components/ui/slide-panel';
 import { Button } from '../components/ui/button';
 import { guardedClose } from '../lib/guarded-close';
 import { facetAnchorId } from './agent-config-drawer';
@@ -47,7 +54,7 @@ export function AgentConfigDrawer({ agentId, facet, onClose }: AgentConfigDrawer
   useEffect(() => {
     if (!anchor || !form || !body.current) return;
     // The section lives inside the panel's own scroll container, so scrolling
-    // it into view moves the drawer, not the page behind it. `model` and
+    // it into view moves the panel, not the canvas behind it. `model` and
     // `memory` now sit inside the Advanced-settings disclosure, so the anchor
     // must be revealed (its ancestor `<details>` opened) before it can scroll.
     revealAgentAnchor(body.current, anchor)?.scrollIntoView({ block: 'start' });
@@ -57,44 +64,32 @@ export function AgentConfigDrawer({ agentId, facet, onClose }: AgentConfigDrawer
   const close = guardedClose(dirty && !save.isPending, onClose);
 
   return (
-    <SlidePanel
-      isOpen
-      onClose={close}
-      title={agent?.name ?? 'Agent'}
-      subtitle={
-        agent ? (
-          <span>
-            Version {agent.version} · changes apply to every crew using this agent ·{' '}
-            <Link to={`/agents/${agentId}`} className="text-brand hover:underline">
-              Open full editor
-            </Link>
-          </span>
-        ) : undefined
-      }
-      footer={
-        <div className="flex w-full items-center justify-end gap-3">
-          {save.isError && (
-            <span className="mr-auto text-sm text-critical-ink">
-              {save.error instanceof Error ? save.error.message : 'Save failed.'}
-            </span>
+    <div className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)_auto] border-l border-hairline bg-surface">
+      <div className="flex items-start justify-between gap-3 border-b border-hairline px-4 py-3">
+        <div className="min-w-0">
+          <h2 className="truncate text-[15px] font-semibold text-ink">{agent?.name ?? 'Agent'}</h2>
+          {agent && (
+            <p className="mt-1 text-[12px] text-ink-3">
+              Version {agent.version} · changes apply to every crew using this agent ·{' '}
+              <Link to={`/agents/${agentId}`} className="text-brand hover:underline">
+                Open full editor
+              </Link>
+            </p>
           )}
-          {save.isSuccess && !save.isPending && !dirty && (
-            <span className="mr-auto text-sm text-good-ink">Saved</span>
-          )}
-          {/* No footer "Close": the panel's own ✕, Escape and overlay click all
-              route through the same guarded `close`, and a second control with
-              the same name would only make the dirty prompt harder to reason
-              about. */}
-          <Button
-            disabled={save.isPending || !form || form.name.trim() === ''}
-            onClick={() => save.mutate()}
-          >
-            {save.isPending ? 'Saving…' : 'Save changes'}
-          </Button>
         </div>
-      }
-    >
-      <div ref={body}>
+        {/* No other close route in this variant: there is no overlay to click
+            through and Escape is not bound here, so the ✕ is the one guarded
+            path back to whatever the cell showed before. */}
+        <button
+          type="button"
+          aria-label="Close"
+          className="-mr-1 shrink-0 rounded-full p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+          onClick={close}
+        >
+          <X className="h-4 w-4" aria-hidden />
+        </button>
+      </div>
+      <div ref={body} className="min-h-0 overflow-y-auto px-4 py-4">
         {agentQuery.isError ? (
           <p className="text-sm text-critical-ink">Couldn’t load this agent.</p>
         ) : !form ? (
@@ -112,6 +107,22 @@ export function AgentConfigDrawer({ agentId, facet, onClose }: AgentConfigDrawer
           />
         )}
       </div>
-    </SlidePanel>
+      <div className="flex items-center justify-end gap-3 border-t border-hairline px-4 py-3">
+        {save.isError && (
+          <span className="mr-auto text-sm text-critical-ink">
+            {save.error instanceof Error ? save.error.message : 'Save failed.'}
+          </span>
+        )}
+        {save.isSuccess && !save.isPending && !dirty && (
+          <span className="mr-auto text-sm text-good-ink">Saved</span>
+        )}
+        <Button
+          disabled={save.isPending || !form || form.name.trim() === ''}
+          onClick={() => save.mutate()}
+        >
+          {save.isPending ? 'Saving…' : 'Save changes'}
+        </Button>
+      </div>
+    </div>
   );
 }

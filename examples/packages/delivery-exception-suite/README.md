@@ -31,13 +31,40 @@ Given noisy delivery-log rows for a shipment, the suite:
    tier-calibrated customer message, and surface supervisor escalation when the
    deterministic rule engine fires.
 
+## Chatbot widget (Delivery Exception Desk)
+
+Embeddable chat bubble backed by **Exception crew**.
+
+1. Serve the widget bundle from the API:
+   ```bash
+   export TAMTREE_WIDGET_BUNDLE=$PWD/packages/widget/dist/tamtree-widget.iife.js
+   # restart `tamtree api` after setting this
+   ```
+2. Open the demo page:
+   ```bash
+   cd examples/packages/delivery-exception-suite/demo && ./serve.sh
+   # → http://127.0.0.1:8766/exception-desk.html
+   ```
+3. Click **Delivery help** (bottom-right) → try `SHP-007`.
+
+Studio: **Connect → Widgets → Delivery Exception Desk**.  
+Iframe: `http://localhost:8000/widget/<widget-id>/embed`.
+
+Walk all 10 notebook shipments (SHP-001…SHP-010) against a checklist of
+expected outcomes: [`demo/test-cases.md`](demo/test-cases.md).
+
 ## Quick start
 
 ```bash
 # 1. MCP tools (hermetic fixtures — no DB/API)
 cd mcp-tool && pip install -e ".[dev]"   # or: uv sync
 uv run pytest tests
-delivery-ops-mcp                         # stdio MCP server
+# Studio registration needs HTTPS + streamable-http (default). Local demo:
+FASTMCP_HOST=127.0.0.1 FASTMCP_PORT=8765 delivery-ops-mcp
+# then expose with HTTPS (Tamtree rejects http://), e.g.:
+#   cloudflared tunnel --url http://127.0.0.1:8765 --http-host-header 127.0.0.1:8765
+# Register Connect → MCP → url https://…/mcp, approve tools, attach to Exception lead.
+# CLI-only: TAMTREE_MCP_TRANSPORT=stdio delivery-ops-mcp
 
 # 2. Preprocess plugin (install into the Tamtree image / venv, then recycle)
 cd ../plugin && pip install -e .

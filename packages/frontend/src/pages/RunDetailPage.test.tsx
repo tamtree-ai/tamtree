@@ -503,6 +503,33 @@ describe('RunDetailPage', () => {
     expect(await screen.findByText(/"greeting": "hello"/)).toBeTruthy();
   });
 
+  it('shows the run-level Output section for a succeeded run with an assembled output', async () => {
+    stubApi(
+      baseRoutes({
+        [`/api/runs/${RUN_ID}/output`]: {
+          output_ref: 'ws/w/runs/r/steps/greet/output.json',
+          ports: { main: [{ json: { greeting: 'hello' } }] },
+        },
+      }),
+    );
+    mount();
+
+    expect(await screen.findByText('Output')).toBeTruthy();
+    expect(await screen.findByText('what this run produced')).toBeTruthy();
+  });
+
+  it('shows no Output section for a run with nothing assembled', async () => {
+    stubApi(
+      baseRoutes({
+        [`/api/runs/${RUN_ID}/output`]: { output_ref: null, ports: {} },
+      }),
+    );
+    mount();
+
+    expect(await screen.findByText('Support Assistant')).toBeTruthy();
+    expect(screen.queryByText('what this run produced')).toBeNull();
+  });
+
   it('auto-selects the failed step and shows its error', async () => {
     stubApi(
       baseRoutes({
@@ -855,6 +882,79 @@ function parkedRoutes(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
+
+/** `stubApi`, plus a chosen status for the cancel POST. */
+function stubApiWithCancel(routes: Record<string, unknown>, cancelStatus = 202) {
+  const fetchMock = stubApi(routes);
+  const passthrough = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (input, init) => {
+    const path = String(input).replace(/^https?:\/\/[^/]+/, '').split('?')[0];
+    if (init?.method === 'POST' && path === `/api/runs/${RUN_ID}/cancel`) {
+      const body =
+        cancelStatus === 202
+          ? { run_id: RUN_ID }
+          : { error: { code: 'conflict', message: 'run has already finished' } };
+      return new Response(JSON.stringify(body), {
+        status: cancelStatus,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return passthrough(input, init);
+  });
+  return fetchMock;
+}
+
+describe('stopping a run', () => {
+  it('offers no Stop button once a run has finished', async () => {
+    stubApi(baseRoutes());
+    mount();
+
+    expect(await screen.findByText('Support Assistant')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Stop run' })).toBeNull();
+  });
+
+  it('confirms, then requests the cancel, for a run still in progress', async () => {
+    const fetchMock = stubApiWithCancel(
+      baseRoutes({
+        [`/api/runs/${RUN_ID}`]: {
+          ...(baseRoutes()[`/api/runs/${RUN_ID}`] as object),
+          status: 'running',
+        },
+      }),
+    );
+    mount();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop run' }));
+    expect(screen.getByText('Stop this run?')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+
+    await vi.waitFor(() => {
+      const posted = fetchMock.mock.calls.find(
+        ([input, init]) =>
+          init?.method === 'POST' && String(input).endsWith(`/api/runs/${RUN_ID}/cancel`),
+      );
+      expect(posted).toBeTruthy();
+    });
+  });
+
+  it('says so when a run has already finished underneath the request', async () => {
+    stubApiWithCancel(
+      baseRoutes({
+        [`/api/runs/${RUN_ID}`]: {
+          ...(baseRoutes()[`/api/runs/${RUN_ID}`] as object),
+          status: 'running',
+        },
+      }),
+      409,
+    );
+    mount();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop run' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+
+    expect(await screen.findByText('run has already finished')).toBeTruthy();
+  });
+});
 
 /** `stubApi`, plus a chosen status for the decision POST. */
 function stubApiWithDecision(routes: Record<string, unknown>, decisionStatus = 202) {

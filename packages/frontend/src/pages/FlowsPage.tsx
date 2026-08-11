@@ -47,6 +47,7 @@ import { TabCount, Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { ViewToggle } from '../components/ui/view-toggle';
 import { newNodeInstance } from '../editor/convert';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
+import { useNow } from '../hooks/useNow';
 import { usePageHeader } from '../layouts/AppShell';
 import { api, ApiError } from '../lib/api';
 import { flowChips, flowStatus, flowTypeLabel } from '../lib/flow-card';
@@ -750,6 +751,7 @@ function FlowsTable({
   removingId: string | undefined;
 }) {
   const navigate = useNavigate();
+  const now = useNow();
   return (
     <div className="mt-4 overflow-hidden rounded border border-hairline bg-surface shadow-card">
       <table className="w-full text-left text-[13.5px]">
@@ -789,7 +791,7 @@ function FlowsTable({
                 <td className="px-4.5 py-3">
                   <Badge tone={status.tone}>{status.label}</Badge>
                 </td>
-                <td className="px-4.5 py-3 text-ink-2">{relativeTime(flow.updated_at)}</td>
+                <td className="px-4.5 py-3 text-ink-2">{relativeTime(flow.updated_at, now)}</td>
                 <td className="px-4.5 py-3 text-right" onClick={(event) => event.stopPropagation()}>
                   <FlowActionsMenu
                     flow={flow}

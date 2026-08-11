@@ -2110,8 +2110,9 @@ class PipelineActivities:
             error["node_id"] = inp.failed_node_id or inp.error.node_id or ""
         elif inp.status == "cancelled" and inp.cancel_reason:
             error = {"message": inp.cancel_reason, "node_id": inp.failed_node_id or ""}
+        run_output_ref: str | None = None
         if self._ctx.runs is not None:
-            await self._ctx.runs.transition_run(
+            run_output_ref = await self._ctx.runs.transition_run(
                 inp.run.workspace_id, inp.run.run_id, inp.status, error=error
             )
         if inp.status == "cancelled" and inp.cancel_reason == "budget_exceeded":
@@ -2146,7 +2147,7 @@ class PipelineActivities:
                     seq=0,
                     ts=datetime.now(UTC),
                     status=inp.status,
-                    output_ref=None,  # run-level output assembly lands at P1.8
+                    output_ref=run_output_ref,
                     duration_ms=0,
                     total_cost_usd=total_cost,
                 ),

@@ -35,6 +35,7 @@ import { ModelsPage } from './pages/ModelsPage';
 import { ObservabilityPage } from './pages/ObservabilityPage';
 import { PersonasPage } from './pages/PersonasPage';
 import { PluginsPage } from './pages/PluginsPage';
+import { FoundationsPage } from './pages/foundations/FoundationsPage';
 import { Placeholder } from './pages/Placeholder';
 import { PolicyDetailPage } from './pages/PolicyDetailPage';
 import { PolicyDetailRedirect } from './pages/PolicyDetailRedirect';
@@ -95,6 +96,14 @@ export function App() {
               a viewer may read it while SettingsPage is admin-only (OB-T8). */}
           <Route path="/settings/observability" element={<ObservabilityPage />} />
           <Route path="/settings/*" element={<SettingsPage />} />
+          {/* The design-system reference, dev only. The guard is a static
+              `import.meta.env.DEV` rather than a variable so Vite's define
+              substitution folds it to `false` at build time and Rollup drops
+              the whole subtree — verified by grepping dist/ in
+              foundations-dev-only.test.tsx. */}
+          {import.meta.env.DEV && (
+            <Route path="/foundations" element={<FoundationsPage />} />
+          )}
           <Route path="*" element={<Placeholder title="Not found" lands="a valid route" />} />
         </Route>
       </Route>

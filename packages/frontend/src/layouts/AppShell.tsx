@@ -30,6 +30,7 @@ import {
   MessageCircle,
   MessageSquareHeart,
   Moon,
+  Palette,
   Plus,
   Search,
   Settings,
@@ -572,6 +573,12 @@ export function AppShell() {
                 excludes: ['/settings/observability'],
               }}
             />
+          )}
+          {/* Meridian's reference page. Same static `import.meta.env.DEV`
+              guard as its route in App.tsx, so neither the link nor the page
+              exists in a production build. */}
+          {import.meta.env.DEV && (
+            <SidebarLink item={{ to: '/foundations', label: 'Foundations', icon: Palette }} />
           )}
           <div className="flex items-center gap-2.5 px-2.5 pt-2.5">
             <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-brand text-[12.5px] font-bold text-white">

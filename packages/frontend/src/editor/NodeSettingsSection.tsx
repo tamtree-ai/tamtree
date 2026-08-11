@@ -20,8 +20,7 @@
  */
 
 import { SelectControl } from '../components/fields/paramFields';
-import { Label } from '../components/ui/label';
-import { Switch } from '../components/ui/switch';
+import { Label, Switch } from '../components/ui';
 import { CONTROL_CLASS } from './controls';
 import type { NodeSettings, ParamField } from './types';
 

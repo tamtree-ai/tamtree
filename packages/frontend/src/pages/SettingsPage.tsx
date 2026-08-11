@@ -10,11 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { Button } from '../components/ui/button';
-import { fieldClass, Input } from '../components/ui/input';
-import { Label } from '../components/ui/label';
-import { Modal } from '../components/ui/modal';
-import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
+import { Button, Input, Label, Modal, Tabs, TabsList, TabsTrigger, fieldClass } from '../components/ui';
 import { ApiError } from '../lib/api';
 import {
   clearCodeEgressPolicy,

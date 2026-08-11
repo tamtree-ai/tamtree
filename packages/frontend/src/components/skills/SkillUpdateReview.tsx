@@ -19,10 +19,7 @@ import { useState } from 'react';
 
 import { SkillDiff } from './SkillDiff';
 import { importSkillUpdate, previewSkillUpdate } from '../../lib/skills';
-import { Button } from '../ui/button';
-import { Modal } from '../ui/modal';
-import { Notice } from '../ui/notice';
-import { Skeleton } from '../ui/skeleton';
+import { Button, Modal, Notice, Skeleton } from '../ui';
 
 export function SkillUpdateReview({
   skillId,

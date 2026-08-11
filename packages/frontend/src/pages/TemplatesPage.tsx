@@ -10,9 +10,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button } from '../components/ui/button';
-import { fieldClass, Input } from '../components/ui/input';
-import { Modal } from '../components/ui/modal';
+import { Button, Input, Modal, fieldClass } from '../components/ui';
 import { ApiError } from '../lib/api';
 import { listCredentials } from '../lib/credentials';
 import { listModelProfiles } from '../lib/models';

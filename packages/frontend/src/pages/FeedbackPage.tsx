@@ -9,8 +9,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button } from '../components/ui/button';
-import { fieldClass } from '../components/ui/input';
+import { Button, fieldClass } from '../components/ui';
 import { getOnlineConfig, putOnlineConfig } from '../lib/evals';
 import { listFeedback, type FeedbackItem } from '../lib/feedback';
 import { listFlows } from '../lib/flows';

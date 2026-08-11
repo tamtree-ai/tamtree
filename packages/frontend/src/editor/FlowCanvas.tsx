@@ -38,7 +38,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useAttachedTools } from '../components/attachments/useAttachedTools';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
-import { useToast } from '../components/ui/toast';
+import { useToast } from '../components/ui';
 import {
   createFlow,
   listFlows,

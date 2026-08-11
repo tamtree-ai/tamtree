@@ -14,9 +14,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Button } from '../components/ui/button';
-import { fieldClass } from '../components/ui/input';
-import { Modal } from '../components/ui/modal';
+import { Button, Modal, fieldClass } from '../components/ui';
 import { listFlows } from '../lib/flows';
 import { oppositeKind, type ConversionEligibility } from './conversion';
 import type { FlowSettings, VariableSpec } from './types';

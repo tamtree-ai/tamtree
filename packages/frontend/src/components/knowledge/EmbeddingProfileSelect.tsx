@@ -28,7 +28,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { listExtensions } from '../../lib/extensions';
 import { listModelProfilesByModality } from '../../lib/models';
-import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '../ui/select';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '../ui';
 
 /** The empty value: "whatever the workspace default is". A real choice, and the
  *  one every knowledge base starts with, so it is an item rather than a

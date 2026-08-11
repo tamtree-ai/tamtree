@@ -6,8 +6,7 @@
 
 import type { ReactNode } from 'react';
 
-import { Input } from '../ui/input';
-import { Label } from '../ui/label';
+import { Input, Label } from '../ui';
 import type { McpAuthType } from '../../lib/tools';
 
 export interface AuthField {

@@ -13,10 +13,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { ExtensionConfigForm, type ExtensionConfigValue } from '../ExtensionConfigForm';
-import { Button } from '../ui/button';
-import { Input } from '../ui/input';
-import { Label } from '../ui/label';
+import { ExtensionConfigForm, type ExtensionConfigValue } from './ExtensionConfigForm';
+import { Button, Input, Label } from '../ui';
 import { listExtensions } from '../../lib/extensions';
 import type { Extension } from '../../lib/extensions';
 import {

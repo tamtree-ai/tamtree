@@ -10,14 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, Plus, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
-import { Button } from '../components/ui/button';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '../components/ui/select';
+import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui';
 import { listModelProfiles } from '../lib/models';
 import {
   MODEL_TIERS,

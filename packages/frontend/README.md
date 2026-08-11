@@ -10,9 +10,13 @@ for editing surfaces, Radix UI primitives.
 
 - `src/pages/` — one file per route (`AgentsPage.tsx`, `AgentDetailPage.tsx`,
   …), flat rather than nested by folder.
-- `src/components/` — `ui/` (59 design-system primitives — see below), plus
-  feature groupings (`agents/`, `attachments/`, `create/`, `editor/`,
-  `fields/`) and top-level pieces (`AuthLayout.tsx`, `AgentTracePanel.tsx`).
+- `src/components/` — `ui/` is the shared design-system library (50 modules)
+  and the single import surface: `import { Button, Badge } from
+  '../components/ui'`, never a deep path. Everything else is a feature folder
+  (`agents/`, `attachments/`, `auth/`, `create/`, `dashboard/`, `editor/`,
+  `fields/`, `flows/`, `knowledge/`, `runs/`, `skills/`, `upload/`). Nothing
+  sits loose at the top level: if a component has one consumer it belongs to
+  that feature, so "is this safe to reuse?" is answerable from the path.
 - `src/layouts/AppShell.tsx` — owns the page `<h1>` and nav via
   `usePageHeader(...)`; pages never render their own back-link or duplicate
   heading.
@@ -36,13 +40,24 @@ pages besides `AgentsPage` are partial or unmigrated. See
 [docs/internals/frontend.md](../../docs/internals/frontend.md) for the fuller
 design-system writeup.
 
-Shared primitives live in `src/components/ui/`: `page-header.tsx`,
-`section.tsx`, `sticky-action-bar.tsx`, `rail-widget.tsx`, `meta-bar.tsx`,
-`stat-strip.tsx`/`stat-tile.tsx`, `card-grid.tsx`, `entity-card.tsx`,
-`list-toolbar.tsx`, `row-list.tsx`, `tabs.tsx`, `filter-chip.tsx`,
-`view-toggle.tsx`, `empty-state.tsx`, and more. Design tokens (type scale,
-spacing, radii, `shadow-card`) are normative — no raw hex, no bare Tailwind
-palette classes.
+Shared primitives live in `src/components/ui/` and are re-exported from
+`index.ts`: `page-header.tsx`, `section.tsx`, `sticky-action-bar.tsx`,
+`rail-widget.tsx`, `meta-bar.tsx`, `stat-strip.tsx`/`stat-tile.tsx`,
+`card-grid.tsx`, `entity-card.tsx`, `list-toolbar.tsx`, `row-list.tsx`,
+`tabs.tsx`, `filter-chip.tsx`, `view-toggle.tsx`, `empty-state.tsx`,
+`status-edge.tsx`, `meter.tsx`, `timeline.tsx`, `log-block.tsx`,
+`choice.tsx`, and more.
+
+The system is **Meridian v3.0** (`src/index.css` owns every token; the
+planning repo's `demo/v3.0/` holds the reference screens). It is
+hairline-first: a panel rests flat on a 1px `--line` border and the only
+shadows are `shadow-pop` (things that float) and `shadow-bar` (the save bar).
+Four radii, six type steps, one hue per state, and an 11px uppercase
+micro-label everywhere a label appears. Tokens are normative — no raw hex, no
+bare Tailwind palette classes, and no arbitrary `text-[13px]`/`rounded-[10px]`
+values. `src/editor/tokens.test.ts` enforces the parts that can be checked
+from source, including that every `var(--…)` in `src` names a declared
+token.
 
 ## State/API pattern
 

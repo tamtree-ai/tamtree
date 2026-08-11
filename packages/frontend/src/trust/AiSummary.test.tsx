@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ToastProvider } from '../components/ui/toast';
+import { ToastProvider } from '../components/ui';
 import { AskDrawerContext } from '../layouts/AppShell';
 import {
   computeSummaryFreshness,

@@ -25,12 +25,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Sparkles, Wand2 } from 'lucide-react';
 import { useState } from 'react';
 
-import { Button } from '../components/ui/button';
-import { Card } from '../components/ui/card';
-import { Modal } from '../components/ui/modal';
-import { Notice } from '../components/ui/notice';
-import { Skeleton } from '../components/ui/skeleton';
-import { useToast } from '../components/ui/toast';
+import { Button, Card, Modal, Notice, Skeleton, useToast } from '../components/ui';
 import { useAskDrawer } from '../layouts/AppShell';
 import { ApiError } from '../lib/api';
 import { relativeTime } from '../lib/format';

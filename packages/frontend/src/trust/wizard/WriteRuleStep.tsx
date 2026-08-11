@@ -1,5 +1,4 @@
-import { fieldClass, Input } from '../../components/ui/input';
-import { Label } from '../../components/ui/label';
+import { Input, Label, fieldClass } from '../../components/ui';
 import { EnforcementPicker } from '../EnforcementPicker';
 import { useSession } from '../../lib/session';
 import { cn } from '../../lib/utils';

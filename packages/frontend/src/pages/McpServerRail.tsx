@@ -10,9 +10,7 @@
 import { Activity, Cable, Users, Wrench } from 'lucide-react';
 import { Link } from 'react-router';
 
-import { RailEmpty, RailStat, RailWidget } from '../components/ui/rail-widget';
-import { Skeleton } from '../components/ui/skeleton';
-import { Sparkline } from '../components/ui/sparkline';
+import { RailEmpty, RailStat, RailWidget, Skeleton, Sparkline } from '../components/ui';
 import type { McpServerRollupItem } from '../lib/mcp-rollup';
 import { authTypeLabel } from '../lib/mcp-server-card';
 import { relativeTime } from '../lib/format';

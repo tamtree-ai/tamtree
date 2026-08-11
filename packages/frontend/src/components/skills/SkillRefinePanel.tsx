@@ -28,9 +28,7 @@ import { SkillDiff } from './SkillDiff';
 import { AssistantBubble, ChatInputBar, UserBubble } from '../../editor/chat/ChatBubbles';
 import { diffSummary, lineDiff } from '../../lib/line-diff';
 import { refineSkill, trimTranscript, type RefineTurn } from '../../lib/skills';
-import { Button } from '../ui/button';
-import { Notice } from '../ui/notice';
-import { SlidePanel } from '../ui/slide-panel';
+import { Button, Notice, SlidePanel } from '../ui';
 
 interface Suggestion {
   markdown: string;

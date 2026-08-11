@@ -5,7 +5,7 @@
  * future screen that shows a run.
  */
 
-import { cn } from '../lib/utils';
+import { cn } from '../../lib/utils';
 
 const BADGE: Record<string, { label: string; className: string; dot: boolean }> = {
   queued: { label: 'Queued', className: 'bg-neutral-soft text-ink-2', dot: false },

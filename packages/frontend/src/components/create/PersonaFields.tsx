@@ -7,8 +7,7 @@
  * used for its own create `Modal`.
  */
 
-import { Input } from '../ui/input';
-import { Label } from '../ui/label';
+import { Input, Label } from '../ui';
 import { cn } from '../../lib/utils';
 
 export interface PersonaFormState {

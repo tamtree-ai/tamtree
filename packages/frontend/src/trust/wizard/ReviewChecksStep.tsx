@@ -1,4 +1,4 @@
-import { IconChip } from '../../components/ui/icon-chip';
+import { IconChip } from '../../components/ui';
 import { detectorIcon } from '../../lib/icons';
 import { detectorCopy } from '../../lib/guardrails';
 

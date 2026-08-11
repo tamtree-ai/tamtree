@@ -9,7 +9,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 
-import { Button } from '../components/ui/button';
+import { Button } from '../components/ui';
 import { WorkflowKindThumbnail } from '../editor/WorkflowKindThumbnail';
 import type { WorkflowKind } from './FlowsPage';
 

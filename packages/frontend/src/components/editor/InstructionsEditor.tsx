@@ -41,7 +41,7 @@ import {
   normalizeMarkdown,
   roundTripMarkdown,
 } from './instructions-markdown';
-import { Label } from '../ui/label';
+import { Label } from '../ui';
 import { cn } from '../../lib/utils';
 
 export interface InstructionsEditorProps {

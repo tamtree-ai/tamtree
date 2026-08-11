@@ -2,8 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { Button } from '../components/ui/button';
-import { Switch } from '../components/ui/switch';
+import { Button, Switch } from '../components/ui';
 import { listPlugins, patchPlugin, type Plugin } from '../lib/plugins';
 
 function PluginRow({

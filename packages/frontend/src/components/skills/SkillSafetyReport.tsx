@@ -17,8 +17,7 @@
 
 import { Ban, Hand, Info, type LucideIcon } from 'lucide-react';
 
-import { Disclosure } from '../ui/disclosure';
-import { Notice } from '../ui/notice';
+import { Disclosure, Notice } from '../ui';
 import { cn } from '../../lib/utils';
 import {
   findingCopy,

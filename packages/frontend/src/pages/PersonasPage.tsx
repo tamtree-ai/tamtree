@@ -7,7 +7,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Button } from '../components/ui/button';
+import { Button } from '../components/ui';
 import { EMPTY_PERSONA_FORM, PersonaFields, personaFormCanSave } from '../components/create/PersonaFields';
 import { formatTimestamp } from '../lib/format';
 import {

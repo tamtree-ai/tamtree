@@ -18,10 +18,10 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { getRunEventPayload, type RunEventOut, type StepOut } from '../lib/flows';
-import { getObservabilityConfig } from '../lib/observability';
-import { formatDuration, formatTokens, formatUsd } from '../lib/format';
-import { cn } from '../lib/utils';
+import { getRunEventPayload, type RunEventOut, type StepOut } from '../../lib/flows';
+import { getObservabilityConfig } from '../../lib/observability';
+import { formatDuration, formatTokens, formatUsd } from '../../lib/format';
+import { cn } from '../../lib/utils';
 
 /** Does this step have agent internals worth a trace panel? */
 export function hasAgentTrace(step: StepOut): boolean {

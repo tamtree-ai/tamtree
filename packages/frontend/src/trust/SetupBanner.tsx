@@ -10,14 +10,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
 
-import { Button } from '../components/ui/button';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '../components/ui/select';
+import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui';
 import { getJudgeProfile, putJudgeProfile } from '../lib/guardrails';
 import { listModelProfiles } from '../lib/models';
 

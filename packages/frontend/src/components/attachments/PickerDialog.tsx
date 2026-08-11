@@ -22,9 +22,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { Button } from '../ui/button';
-import { Modal } from '../ui/modal';
-import { StatusDot, type StatusTone } from '../ui/meta-bar';
+import { Button, Modal, StatusDot, type StatusTone } from '../ui';
 import { AttachmentBadgeChip } from './AttachmentRow';
 import type { AttachmentBadge } from './attachment-items';
 import { cn } from '../../lib/utils';

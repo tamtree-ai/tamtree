@@ -1,0 +1,96 @@
+/* The shared design-system library — one import surface for every primitive.
+ *
+ * Generated from the modules' own exports. `components/ui/` is deliberately
+ * *only* shared primitives: anything with a single consumer lives in a feature
+ * folder (`components/runs/`, `components/knowledge/`, `src/trust/`, …) so that
+ * "is this safe to reuse?" is answerable from the import path alone.
+ */
+
+export { AttentionQueue } from './attention-queue';
+export type { AttentionItem, AttentionQueueProps, AttentionTone } from './attention-queue';
+export { Badge } from './badge';
+export type { BadgeProps, BadgeTone } from './badge';
+export { Button } from './button';
+export type { ButtonProps } from './button';
+export { Card, CardContent, CardFooter, CardHeader, CardTitle } from './card';
+export type { CardProps } from './card';
+export { CardGrid } from './card-grid';
+export type { CardGridProps } from './card-grid';
+export { Choice } from './choice';
+export type { ChoiceProps } from './choice';
+export { Combobox } from './combobox';
+export type { ComboboxOption, ComboboxProps } from './combobox';
+export { ConfirmDialog } from './confirm-dialog';
+export type { ConfirmDialogProps } from './confirm-dialog';
+export { CountChip } from './count-chip';
+export type { CountChipProps } from './count-chip';
+export { Disclosure } from './disclosure';
+export type { DisclosureProps } from './disclosure';
+export { EmptyState } from './empty-state';
+export type { EmptyStateProps } from './empty-state';
+export { EntityCard } from './entity-card';
+export type { EntityCardProps } from './entity-card';
+export { FilterChip, FilterChipGroup } from './filter-chip';
+export type { FilterChipGroupProps, FilterChipOption, FilterChipProps } from './filter-chip';
+export { IconChip } from './icon-chip';
+export type { IconChipProps, IconChipTone } from './icon-chip';
+export { Identifier } from './identifier';
+export { IdentityTile } from './identity-tile';
+export type { IdentityTileProps } from './identity-tile';
+export { Input, fieldClass } from './input';
+export { Label } from './label';
+export { ListToolbar } from './list-toolbar';
+export type { ListToolbarProps } from './list-toolbar';
+export { LogBlock, logSpan } from './log-block';
+export { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from './menu';
+export type { MenuItemProps } from './menu';
+export { MetaBar, StatusDot } from './meta-bar';
+export type { MetaBarProps, StatusTone } from './meta-bar';
+export { Meter } from './meter';
+export type { MeterProps, MeterTone } from './meter';
+export { Modal } from './modal';
+export type { ModalProps } from './modal';
+export { ModelChip, providerMark } from './model-chip';
+export type { ModelChipProps } from './model-chip';
+export { Notice } from './notice';
+export type { NoticeProps, NoticeTone } from './notice';
+export { PageHeader } from './page-header';
+export type { PageHeaderProps } from './page-header';
+export { Pager } from './pager';
+export type { PagerProps } from './pager';
+export { ParamTable } from './param-table';
+export { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from './popover';
+export { RailEmpty, RailStat, RailWidget } from './rail-widget';
+export type { RailWidgetProps } from './rail-widget';
+export { Row, RowAddButton, RowList } from './row-list';
+export type { RowAddButtonProps, RowProps } from './row-list';
+export { Section } from './section';
+export type { SectionProps } from './section';
+export { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from './select';
+export { Skeleton } from './skeleton';
+export { SlidePanel } from './slide-panel';
+export type { SlidePanelProps } from './slide-panel';
+export { Slider } from './slider';
+export { Sparkline } from './sparkline';
+export type { SparklineProps } from './sparkline';
+export { StatStrip } from './stat-strip';
+export type { StatStripProps } from './stat-strip';
+export { StatTile } from './stat-tile';
+export type { StatTileProps } from './stat-tile';
+export { StatusEdge, statusEdge } from './status-edge';
+export type { EdgeTone, StatusEdgeProps } from './status-edge';
+export { StickyActionBar } from './sticky-action-bar';
+export type { StickyActionBarProps } from './sticky-action-bar';
+export { Switch } from './switch';
+export { TabCount, Tabs, TabsContent, TabsList, TabsTrigger } from './tabs';
+export { TagInput } from './tag-input';
+export type { TagInputProps } from './tag-input';
+export { Timeline, TimelineItem } from './timeline';
+export type { TimelineItemProps, TimelineTone } from './timeline';
+export { ToastProvider, useToast } from './toast';
+export type { ToastVariant } from './toast';
+export { ToolRiskIndicator } from './tool-risk-indicator';
+export { Tooltip } from './tooltip';
+export type { TooltipProps } from './tooltip';
+export { ViewToggle } from './view-toggle';
+export type { ViewToggleOption, ViewToggleProps } from './view-toggle';

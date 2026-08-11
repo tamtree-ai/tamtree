@@ -35,18 +35,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 
-import { Card } from '../components/ui/card';
-import { EmptyState } from '../components/ui/empty-state';
-import { IconChip } from '../components/ui/icon-chip';
-import { Pager } from '../components/ui/pager';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '../components/ui/select';
-import { Skeleton } from '../components/ui/skeleton';
+import { Card, EmptyState, IconChip, Pager, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton } from '../components/ui';
 import { relativeTime } from '../lib/format';
 import { detectorIcon } from '../lib/icons';
 import {

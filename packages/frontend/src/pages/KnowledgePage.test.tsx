@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ToastProvider } from '../components/ui/toast';
+import { ToastProvider } from '../components/ui';
 import { PageHeaderContext } from '../layouts/AppShell';
 import type { KnowledgeBase } from '../lib/knowledge';
 import { KnowledgePage } from './KnowledgePage';

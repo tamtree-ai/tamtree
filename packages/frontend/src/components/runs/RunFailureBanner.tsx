@@ -14,9 +14,9 @@
 
 import { Link } from 'react-router';
 
-import { cn } from '../lib/utils';
-import type { RunErrorDetails } from '../lib/flows';
-import { failureCopy, type RunFailure } from '../lib/run-errors';
+import { cn } from '../../lib/utils';
+import type { RunErrorDetails } from '../../lib/flows';
+import { failureCopy, type RunFailure } from '../../lib/run-errors';
 
 const TONE = {
   warn: {

@@ -17,12 +17,7 @@ import { useState } from 'react';
 
 import { SkillStatusBadge } from './SkillStatusBadge';
 import type { SkillEditor } from './useSkillEditor';
-import { Badge } from '../ui/badge';
-import { ConfirmDialog } from '../ui/confirm-dialog';
-import { RailEmpty, RailWidget } from '../ui/rail-widget';
-import { Skeleton } from '../ui/skeleton';
-import { SlidePanel } from '../ui/slide-panel';
-import { useToast } from '../ui/toast';
+import { Badge, ConfirmDialog, RailEmpty, RailWidget, Skeleton, SlidePanel, useToast } from '../ui';
 import { relativeTime } from '../../lib/format';
 import { getSkillVersion, listSkillVersions, type SkillVersionSummary } from '../../lib/skills';
 

@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { Button } from '../components/ui/button';
+import { Button } from '../components/ui';
 import { useRunStream } from '../hooks/useRunStream';
 import { runTriggerErrorMessage } from '../lib/api';
 import {

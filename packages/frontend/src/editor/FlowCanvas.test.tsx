@@ -4,7 +4,7 @@ import { StrictMode } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ToastProvider } from '../components/ui/toast';
+import { ToastProvider } from '../components/ui';
 import type { CanvasNode } from './convert';
 import { EditorSidePanel, FlowCanvas, isEditableTarget } from './FlowCanvas';
 import { applyRunEvent, newRunProgress, type RunProgress } from './run';

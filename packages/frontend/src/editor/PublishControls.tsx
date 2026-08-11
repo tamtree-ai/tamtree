@@ -6,8 +6,7 @@
  * toggle stays disabled until the first publish.
  */
 
-import { Button } from '../components/ui/button';
-import { Switch } from '../components/ui/switch';
+import { Button, Switch } from '../components/ui';
 
 export interface PublishControlsProps {
   publishedVersion: number;

@@ -14,7 +14,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 
-import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popover';
+import { Popover, PopoverContent, PopoverTrigger } from '../components/ui';
 import { getAgentUsage } from '../lib/agents';
 
 export function AgentUsagePopover({ agentId }: { agentId: string }) {

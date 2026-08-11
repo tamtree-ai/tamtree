@@ -9,9 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 
-import { Button } from '../components/ui/button';
-import { Modal } from '../components/ui/modal';
-import { useToast } from '../components/ui/toast';
+import { Button, Modal, useToast } from '../components/ui';
 import { FlowCanvas } from '../editor/FlowCanvas';
 import { FlowSettingsDialog } from '../editor/FlowSettingsDialog';
 import { GateStatusBanner } from '../editor/GateStatusBanner';

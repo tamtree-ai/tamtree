@@ -9,7 +9,7 @@
  * of an agent that already has them, via the D-AI4 summaries.
  */
 
-import type { StatusTone } from '../ui/meta-bar';
+import type { StatusTone } from '../ui';
 import type { PickerAdapter, PickerGroup, PickerResult } from './PickerDialog';
 import { toolBadge, toolSource } from './attachment-items';
 import { listMcpServers, listTools, type Tool } from '../../lib/tools';

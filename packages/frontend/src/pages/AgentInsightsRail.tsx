@@ -13,9 +13,7 @@ import { Activity, Coins, Cpu, Workflow } from 'lucide-react';
 import { Link } from 'react-router';
 
 import { AGENT_SECTION_ANCHORS, revealAgentAnchor } from '../components/attachments/agent-anchors';
-import { ModelChip } from '../components/ui/model-chip';
-import { RailEmpty, RailStat, RailWidget } from '../components/ui/rail-widget';
-import { Skeleton } from '../components/ui/skeleton';
+import { ModelChip, RailEmpty, RailStat, RailWidget, Skeleton } from '../components/ui';
 import type { Agent, AgentInsights } from '../lib/agents';
 import type { ModelProfile } from '../lib/models';
 

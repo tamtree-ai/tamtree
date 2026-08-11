@@ -24,7 +24,7 @@ import {
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
-import { SearchPlayground } from '../components/SearchPlayground';
+import { SearchPlayground } from '../components/knowledge/SearchPlayground';
 import { FilterBuilder, type FilterMap } from '../components/knowledge/FilterBuilder';
 import {
   EmbeddingProfileSelect,
@@ -33,32 +33,9 @@ import {
 import { GraphProfileSelect } from '../components/knowledge/GraphProfileSelect';
 import { KnowledgeGraph } from '../components/knowledge/KnowledgeGraph';
 import { RerankProfileSelect } from '../components/knowledge/RerankProfileSelect';
-import { Button } from '../components/ui/button';
-import { ConfirmDialog } from '../components/ui/confirm-dialog';
-import { Disclosure } from '../components/ui/disclosure';
-import { EmptyState } from '../components/ui/empty-state';
-import { IdentityTile } from '../components/ui/identity-tile';
-import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../components/ui/menu';
-import { MetaBar } from '../components/ui/meta-bar';
-import { PageHeader } from '../components/ui/page-header';
-import { RailEmpty, RailStat, RailWidget } from '../components/ui/rail-widget';
-import { Section } from '../components/ui/section';
-import { Skeleton } from '../components/ui/skeleton';
-import { StickyActionBar } from '../components/ui/sticky-action-bar';
-import { useToast } from '../components/ui/toast';
+import { Button, ConfirmDialog, Disclosure, EmptyState, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, MetaBar, PageHeader, RailEmpty, RailStat, RailWidget, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton, Slider, StickyActionBar, TagInput, useToast } from '../components/ui';
 import { usePageHeader, useLeaveGuard } from '../layouts/AppShell';
-import { Input } from '../components/ui/input';
-import { Label } from '../components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '../components/ui/select';
-import { ExtensionConfigForm, type ExtensionConfigValue } from '../components/ExtensionConfigForm';
-import { Slider } from '../components/ui/slider';
-import { TagInput } from '../components/ui/tag-input';
+import { ExtensionConfigForm, type ExtensionConfigValue } from '../components/knowledge/ExtensionConfigForm';
 import { listExtensions } from '../lib/extensions';
 import { listVectorStoreConnections, storeLabel } from '../lib/vectorStores';
 import { StoragePicker, type StorageChoice } from '../components/knowledge/StoragePicker';

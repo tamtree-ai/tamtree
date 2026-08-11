@@ -15,18 +15,9 @@ import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
-import { Label } from '../components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '../components/ui/select';
+import { Disclosure, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Switch } from '../components/ui';
 import { FilterBuilder, type FilterMap } from '../components/knowledge/FilterBuilder';
 import { listKnowledgeBases } from '../lib/knowledge';
-import { Slider } from '../components/ui/slider';
-import { Switch } from '../components/ui/switch';
 import { cn } from '../lib/utils';
 import { CodeEditor, type CodeLanguage } from './CodeEditor';
 import { CodeGenSection, useCodeGen } from './CodeGenSection';
@@ -57,7 +48,6 @@ import { ModelPickerControl } from './ModelPickerControl';
 import type { UpstreamRef } from './InsertDataMenu';
 import { tileFor } from './tiles';
 import { TONE_DOT, healthBadge } from './trigger-health';
-import { Disclosure } from '../components/ui/disclosure';
 import { NodeIcon } from './node-icons';
 import { NodeSettingsSection } from './NodeSettingsSection';
 import { groupParams } from './param-groups';

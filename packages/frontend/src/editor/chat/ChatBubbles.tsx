@@ -5,8 +5,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
-import { Button } from '../../components/ui/button';
-import { Input } from '../../components/ui/input';
+import { Button, Input } from '../../components/ui';
 import { cn } from '../../lib/utils';
 import type {
   AwaitingHumanState,

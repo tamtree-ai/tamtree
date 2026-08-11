@@ -16,17 +16,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectLabel,
-  SelectSeparator,
-  SelectTrigger,
-  SelectValue,
-} from '../components/ui/select';
-import { ModelChip } from '../components/ui/model-chip';
+import { ModelChip, Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from '../components/ui';
 import { cn } from '../lib/utils';
 import { listModelProfiles } from '../lib/models';
 import { listRoutingRules, MODEL_TIER_HINT, MODEL_TIER_LABEL, MODEL_TIERS } from '../lib/routing';

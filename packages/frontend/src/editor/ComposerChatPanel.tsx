@@ -21,7 +21,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button } from '../components/ui/button';
+import { Button } from '../components/ui';
 import { useRunStream } from '../hooks/useRunStream';
 import {
   composerErrorMessage,

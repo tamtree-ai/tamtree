@@ -8,11 +8,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 
-import { Button } from '../components/ui/button';
-import { Input } from '../components/ui/input';
-import { ParamTable } from '../components/ui/param-table';
-import { SlidePanel } from '../components/ui/slide-panel';
-import { Switch } from '../components/ui/switch';
+import { Button, Input, ParamTable, SlidePanel, Switch } from '../components/ui';
 import { comesFrom } from '../lib/tool-display';
 import { readSchemaProps } from '../lib/tool-schema';
 import { setToolRisk, testTool, type Tool, type ToolTestResult } from '../lib/tools';

@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { RunEventOut, StepOut } from '../lib/flows';
+import type { RunEventOut, StepOut } from '../../lib/flows';
 import { AgentTracePanel, eventsForStep, hasAgentTrace } from './AgentTracePanel';
 
 const RUN_ID = '01980000-0000-7000-8000-00000000000a';

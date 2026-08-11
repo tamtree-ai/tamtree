@@ -5,9 +5,7 @@
  * didn't open from).
  */
 
-import { Input } from '../ui/input';
-import { Label } from '../ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
+import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui';
 import { PROVIDERS, providerFor } from '../../lib/model-providers';
 import {
   MODALITIES,

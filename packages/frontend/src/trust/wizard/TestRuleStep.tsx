@@ -8,17 +8,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Badge, type BadgeTone } from '../../components/ui/badge';
-import { fieldClass } from '../../components/ui/input';
-import { Button } from '../../components/ui/button';
-import { Label } from '../../components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '../../components/ui/select';
+import { Badge, Button, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, fieldClass, type BadgeTone } from '../../components/ui';
 import { ApiError } from '../../lib/api';
 import { actionOutcome, putJudgeProfile } from '../../lib/guardrails';
 import { listModelProfiles } from '../../lib/models';

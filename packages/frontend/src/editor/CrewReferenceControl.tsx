@@ -15,13 +15,7 @@ import { useQuery } from '@tanstack/react-query';
 import { listFlows, type StudioFlow } from '../lib/flows';
 import { cn } from '../lib/utils';
 import { CONTROL_CLASS } from './controls';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '../components/ui/select';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui';
 
 /** The runtime resolves `crew_flow_id` against published crews only
  *  (`resolve_published`), so this is exactly what the step can run. */

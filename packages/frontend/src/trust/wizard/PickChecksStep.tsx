@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 
-import { EmptyState } from '../../components/ui/empty-state';
-import { IconChip } from '../../components/ui/icon-chip';
+import { EmptyState, IconChip } from '../../components/ui';
 import { detectorIcon } from '../../lib/icons';
 import { detectorCopy, listGuardrails, tierLabel, type GuardrailRule } from '../../lib/guardrails';
 import { cn } from '../../lib/utils';

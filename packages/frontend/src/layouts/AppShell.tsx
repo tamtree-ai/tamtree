@@ -64,10 +64,7 @@ import {
   useWorkspaces,
 } from '../lib/session';
 import { useTheme } from '../lib/theme';
-import { Button } from '../components/ui/button';
-import { fieldClass } from '../components/ui/input';
-import { Modal } from '../components/ui/modal';
-import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popover';
+import { Button, Modal, Popover, PopoverContent, PopoverTrigger, fieldClass } from '../components/ui';
 
 const ROLE_LABEL: Record<string, string> = {
   owner: 'Owner',

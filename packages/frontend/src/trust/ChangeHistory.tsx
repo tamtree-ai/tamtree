@@ -26,10 +26,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { Badge, type BadgeTone } from '../components/ui/badge';
-import { Card } from '../components/ui/card';
-import { Pager } from '../components/ui/pager';
-import { Skeleton } from '../components/ui/skeleton';
+import { Badge, Card, Pager, Skeleton, type BadgeTone } from '../components/ui';
 import { relativeTime } from '../lib/format';
 import { detectorCopy } from '../lib/guardrails';
 import { useSession } from '../lib/session';

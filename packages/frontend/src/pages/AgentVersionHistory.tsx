@@ -15,12 +15,7 @@ import { useState } from 'react';
 
 import { versionToUpdate } from '../components/attachments/agent-form';
 import type { AgentEditor } from '../components/attachments/useAgentEditor';
-import { ConfirmDialog } from '../components/ui/confirm-dialog';
-import { Pager } from '../components/ui/pager';
-import { RailEmpty, RailWidget } from '../components/ui/rail-widget';
-import { Skeleton } from '../components/ui/skeleton';
-import { SlidePanel } from '../components/ui/slide-panel';
-import { useToast } from '../components/ui/toast';
+import { ConfirmDialog, Pager, RailEmpty, RailWidget, Skeleton, SlidePanel, useToast } from '../components/ui';
 import { deriveChangeSummary } from '../lib/agent-version-summary';
 import { type AgentVersionSummary, getAgentVersion, getAgentVersions } from '../lib/agents';
 import { relativeTime } from '../lib/format';

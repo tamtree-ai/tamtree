@@ -20,9 +20,9 @@
  * duration nobody recorded.
  */
 
-import type { StepOut } from '../lib/flows';
-import { formatDuration } from '../lib/format';
-import { cn } from '../lib/utils';
+import type { StepOut } from '../../lib/flows';
+import { formatDuration } from '../../lib/format';
+import { cn } from '../../lib/utils';
 
 /** Reserved status tokens — the same vocabulary `RunStatusBadge` speaks. */
 const BAR_COLOR: Record<string, string> = {

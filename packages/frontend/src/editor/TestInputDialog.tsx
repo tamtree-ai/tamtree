@@ -10,8 +10,7 @@
 
 import { useState } from 'react';
 
-import { Button } from '../components/ui/button';
-import { Modal } from '../components/ui/modal';
+import { Button, Modal } from '../components/ui';
 import { parseTestInput, sampleFromSchema } from './test-input';
 
 export function TestInputDialog({

@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ToastProvider } from '../components/ui/toast';
+import { ToastProvider } from '../components/ui';
 import type { Credential, CredentialTypeSpec } from '../lib/credentials';
 import { CredentialsPage } from './CredentialsPage';
 

@@ -8,8 +8,7 @@
 
 import { StoragePicker } from '../knowledge/StoragePicker';
 import { EmbeddingProfileSelect, WORKSPACE_DEFAULT } from '../knowledge/EmbeddingProfileSelect';
-import { Input } from '../ui/input';
-import { Label } from '../ui/label';
+import { Input, Label } from '../ui';
 
 export interface KnowledgeBaseFormState {
   name: string;

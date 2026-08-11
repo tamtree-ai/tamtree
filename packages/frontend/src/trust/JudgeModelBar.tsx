@@ -11,13 +11,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Pencil } from 'lucide-react';
 
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '../components/ui/select';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui';
 import { getJudgeProfile, putJudgeProfile } from '../lib/guardrails';
 import { providerLabel } from '../lib/model-providers';
 import { listModelProfiles } from '../lib/models';

@@ -14,15 +14,7 @@
 import { ChevronRight, Wrench } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
-import { Button } from '../components/ui/button';
-import { EmptyState } from '../components/ui/empty-state';
-import { FilterChipGroup } from '../components/ui/filter-chip';
-import { ListToolbar } from '../components/ui/list-toolbar';
-import { ParamTable } from '../components/ui/param-table';
-import { Section } from '../components/ui/section';
-import { Skeleton } from '../components/ui/skeleton';
-import { Switch } from '../components/ui/switch';
-import { ToolRiskIndicator } from '../components/ui/tool-risk-indicator';
+import { Button, EmptyState, FilterChipGroup, ListToolbar, ParamTable, Section, Skeleton, Switch, ToolRiskIndicator } from '../components/ui';
 import { declaresReadOnly, markReadOnlyLabel, otherSubgroupLabel, readOnlySubgroupLabel } from '../lib/tool-annotations';
 import type { Tool } from '../lib/tools';
 import { cn } from '../lib/utils';

@@ -17,8 +17,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
-import { Badge } from '../components/ui/badge';
-import { Button } from '../components/ui/button';
+import { Badge, Button } from '../components/ui';
 import { listEvalSuites } from '../lib/evals';
 import { formatTimestamp } from '../lib/format';
 import { getJudgeProfile, listGuardrails, actionOutcome } from '../lib/guardrails';

@@ -37,18 +37,7 @@ import {
   type ParsedSkill,
 } from '../../lib/skillmd';
 import { InstructionsEditor } from '../editor/InstructionsEditor';
-import { Button } from '../ui/button';
-import { Input } from '../ui/input';
-import { Label } from '../ui/label';
-import { Modal } from '../ui/modal';
-import { Notice } from '../ui/notice';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '../ui/select';
+import { Button, Input, Label, Modal, Notice, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui';
 
 type Step = 'choose' | 'blank' | 'describe' | 'draft';
 

@@ -18,15 +18,7 @@
 import { useQuery } from '@tanstack/react-query';
 
 import { listModelProfilesByModality } from '../../lib/models';
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectLabel,
-  SelectTrigger,
-  SelectValue,
-} from '../ui/select';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '../ui';
 
 /** Radix cannot hold `''` as an item value, and "off" is a choice worth naming
  *  rather than a blank row. Never stored: the API reads `''` as off. */

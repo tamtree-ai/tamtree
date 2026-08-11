@@ -23,8 +23,7 @@ import { AgentConfigSections } from '../components/attachments/AgentConfigSectio
 import { revealAgentAnchor, type AgentFacet } from '../components/attachments/agent-anchors';
 import { useAgentEditor } from '../components/attachments/useAgentEditor';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
-import { SlidePanel } from '../components/ui/slide-panel';
-import { Button } from '../components/ui/button';
+import { Button, SlidePanel } from '../components/ui';
 import { guardedClose } from '../lib/guarded-close';
 import { facetAnchorId } from './agent-config-drawer';
 

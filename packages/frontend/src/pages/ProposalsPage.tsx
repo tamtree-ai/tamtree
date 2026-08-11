@@ -10,7 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button } from '../components/ui/button';
+import { Button } from '../components/ui';
 import { ApiError } from '../lib/api';
 import {
   applyProposal,

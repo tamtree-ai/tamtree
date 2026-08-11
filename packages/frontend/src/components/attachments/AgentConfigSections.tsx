@@ -48,15 +48,7 @@ import type { useAttachmentCatalogs } from './useAttachmentCatalogs';
 import type { AgentEditor } from './useAgentEditor';
 import type { Agent } from '../../lib/agents';
 import { InstructionsEditor } from '../editor/InstructionsEditor';
-import { Disclosure } from '../ui/disclosure';
-import { IconChip } from '../ui/icon-chip';
-import { Notice } from '../ui/notice';
-import { RowAddButton, RowList } from '../ui/row-list';
-import { Section } from '../ui/section';
-import { Input } from '../ui/input';
-import { Label } from '../ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
-import { Switch } from '../ui/switch';
+import { Disclosure, IconChip, Input, Label, Notice, RowAddButton, RowList, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch } from '../ui';
 import {
   MEMORY_MODES,
   MEMORY_MODE_HINT,

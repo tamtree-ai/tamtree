@@ -8,8 +8,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Button } from '../components/ui/button';
-import { Input } from '../components/ui/input';
+import { Button, Input } from '../components/ui';
 import { formatTimestamp } from '../lib/format';
 import {
   deleteMemory,

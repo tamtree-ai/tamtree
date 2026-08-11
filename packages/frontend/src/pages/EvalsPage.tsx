@@ -10,9 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button } from '../components/ui/button';
-import { fieldClass } from '../components/ui/input';
-import { Modal } from '../components/ui/modal';
+import { Button, Modal, fieldClass } from '../components/ui';
 import {
   createEvalCase,
   createEvalSuite,

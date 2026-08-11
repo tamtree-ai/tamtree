@@ -37,15 +37,7 @@ import { PickerDialog, type PickerOption } from '../components/attachments/Picke
 import { toolPickerAdapter } from '../components/attachments/tool-picker';
 import { useAttachedTools } from '../components/attachments/useAttachedTools';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
-import { Button } from '../components/ui/button';
-import { Label } from '../components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '../components/ui/select';
+import { Button, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui';
 import { listTools } from '../lib/tools';
 import { cn } from '../lib/utils';
 import { AgentReferenceControl, useAgentName } from './AgentReferenceControl';

@@ -15,9 +15,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button } from '../components/ui/button';
-import { Input } from '../components/ui/input';
-import { Label } from '../components/ui/label';
+import { Button, Input, Label } from '../components/ui';
 import { Dropzone, type StagedFile } from '../components/upload/Dropzone';
 import { formatTimestamp } from '../lib/format';
 import { useSession } from '../lib/session';

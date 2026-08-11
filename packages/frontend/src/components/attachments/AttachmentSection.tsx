@@ -11,10 +11,7 @@
 import { ChevronDown, Plug, Plus, Trash2, type LucideIcon } from 'lucide-react';
 import { Fragment, useState } from 'react';
 
-import { Button } from '../ui/button';
-import { IconChip } from '../ui/icon-chip';
-import { RowAddButton, RowList } from '../ui/row-list';
-import { Section } from '../ui/section';
+import { Button, IconChip, RowAddButton, RowList, Section } from '../ui';
 import { AttachmentRow } from './AttachmentRow';
 import { BUILT_IN_ITEM_GROUP, type AttachmentItem } from './attachment-items';
 import { cn } from '../../lib/utils';

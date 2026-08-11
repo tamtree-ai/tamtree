@@ -45,8 +45,7 @@ import {
   fetchKnowledgeGraph,
 } from '../../lib/knowledge';
 import { cn } from '../../lib/utils';
-import { Button } from '../ui/button';
-import { Input } from '../ui/input';
+import { Button, Input } from '../ui';
 import { layoutGraph, radiusFor } from './graph-layout';
 
 /** What the canvas asks for. Matches the endpoint's own default, stated here so

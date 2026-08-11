@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { NONE, type AgentFormState } from '../components/attachments/agent-form';
-import { ToastProvider } from '../components/ui/toast';
+import { ToastProvider } from '../components/ui';
 import { AgentHeaderActions } from './AgentHeaderActions';
 
 const FORM: AgentFormState = {

@@ -12,7 +12,7 @@ import { CircleAlert, CircleCheck, Loader, RefreshCw } from 'lucide-react';
 
 import { skillStatus } from '../../lib/skill-card';
 import type { ScanStatus } from '../../lib/skills';
-import { Badge } from '../ui/badge';
+import { Badge } from '../ui';
 
 const STATUS_ICON = {
   clean: CircleCheck,

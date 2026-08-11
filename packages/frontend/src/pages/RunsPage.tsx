@@ -13,12 +13,10 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { AlertTriangle } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
-import { RunFailureChip } from '../components/RunFailureBanner';
-import { RunStatusBadge, startedByLabel } from '../components/RunStatusBadge';
-import { TrustStatusBadge } from '../components/TrustStatusBadge';
-import { AttentionQueue, type AttentionItem } from '../components/ui/attention-queue';
-import { Button } from '../components/ui/button';
-import { fieldClass } from '../components/ui/input';
+import { RunFailureChip } from '../components/runs/RunFailureBanner';
+import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
+import { TrustStatusBadge } from '../trust/TrustStatusBadge';
+import { AttentionQueue, Button, fieldClass, type AttentionItem } from '../components/ui';
 import { relativeTime } from '../editor/trigger-health';
 import {
   listFlows,

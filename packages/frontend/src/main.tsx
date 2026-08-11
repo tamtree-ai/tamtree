@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
 
 import { App } from './App';
-import { ToastProvider } from './components/ui/toast';
+import { ToastProvider } from './components/ui';
 import { initTheme } from './lib/theme';
 import './index.css';
 

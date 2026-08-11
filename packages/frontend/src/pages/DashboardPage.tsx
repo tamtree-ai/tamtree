@@ -10,16 +10,8 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { InsightsBarChart } from '../components/InsightsBarChart';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '../components/ui/select';
-import { StatStrip } from '../components/ui/stat-strip';
-import { StatTile } from '../components/ui/stat-tile';
+import { InsightsBarChart } from '../components/dashboard/InsightsBarChart';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatStrip, StatTile } from '../components/ui';
 import { detectorCopy, listDriftAlerts } from '../lib/guardrails';
 import { getInsightsSummary, type InsightsSummary, type QualityRow } from '../lib/insights';
 import { driftSummary } from '../trust/DriftAlerts';

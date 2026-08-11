@@ -12,7 +12,7 @@
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popover';
+import { Popover, PopoverContent, PopoverTrigger } from '../components/ui';
 import { getNodeOutput, listTriggerHealth } from '../lib/flows';
 import type { PinnedData } from './types';
 

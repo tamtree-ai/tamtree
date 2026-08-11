@@ -1,4 +1,4 @@
-import { Badge } from '../../components/ui/badge';
+import { Badge } from '../../components/ui';
 import { TRUST_TEMPLATES, type TrustTemplateRule } from '../../lib/trustTemplates';
 import { enforcementLabel } from '../../lib/trust';
 import { cn } from '../../lib/utils';

@@ -26,7 +26,7 @@ import { listCredentials, oauthAuthorizeUrl } from '../../lib/credentials';
 import { loadParamOptions } from '../../lib/extensions';
 import { listKnowledgeBases } from '../../lib/knowledge';
 import { cn } from '../../lib/utils';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui';
 
 /** A field is visible unless a `display_options.show` clause excludes it: for
  *  each named sibling param, the current value must be one of the listed values.

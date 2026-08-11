@@ -35,15 +35,11 @@ import {
   type RetrieverMode,
   type SearchChunk,
   type SearchUsedConfig,
-} from '../lib/knowledge';
-import { cn } from '../lib/utils';
-import { degradedNotice } from '../lib/vectorStores';
-import { FilterBuilder, type FilterMap } from './knowledge/FilterBuilder';
-import { Button } from './ui/button';
-import { Input } from './ui/input';
-import { Label } from './ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
-import { Slider } from './ui/slider';
+} from '../../lib/knowledge';
+import { cn } from '../../lib/utils';
+import { degradedNotice } from '../../lib/vectorStores';
+import { FilterBuilder, type FilterMap } from './FilterBuilder';
+import { Button, Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider } from '../ui';
 
 /** Escape a query term before it goes into a `RegExp` — a query is free text,
  *  and `c++` or `a(b` would otherwise throw rather than highlight. */

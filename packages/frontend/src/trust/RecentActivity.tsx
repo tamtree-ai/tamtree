@@ -10,9 +10,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { TrustTimeline } from '../components/TrustTimeline';
-import { Card } from '../components/ui/card';
-import { StatTile } from '../components/ui/stat-tile';
+import { TrustTimeline } from './TrustTimeline';
+import { Card, StatTile } from '../components/ui';
 import { cn } from '../lib/utils';
 import { RANGES, type RangeKey } from '../lib/trust';
 import {

@@ -18,8 +18,7 @@ import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 
-import { Card } from '../components/ui/card';
-import { IconChip } from '../components/ui/icon-chip';
+import { Card, IconChip } from '../components/ui';
 import { getCodeEgressPolicy } from '../lib/codeEgress';
 import { listEvalSuites } from '../lib/evals';
 import { CODE_EGRESS_ICON, QUALITY_GATES_ICON } from '../lib/icons';

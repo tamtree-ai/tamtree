@@ -19,10 +19,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { formToCreate, type AgentFormState } from '../components/attachments/agent-form';
-import { Button } from '../components/ui/button';
-import { ConfirmDialog } from '../components/ui/confirm-dialog';
-import { Menu, MenuContent, MenuItem, MenuTrigger } from '../components/ui/menu';
-import { useToast } from '../components/ui/toast';
+import { Button, ConfirmDialog, Menu, MenuContent, MenuItem, MenuTrigger, useToast } from '../components/ui';
 import { ApiError } from '../lib/api';
 import { createAgent, deleteAgent, getAgentUsage } from '../lib/agents';
 

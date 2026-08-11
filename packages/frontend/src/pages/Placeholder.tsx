@@ -3,7 +3,7 @@
  * later phase — plain language for the user, the roadmap task for the team.
  */
 
-import { EmptyState } from '../components/ui/empty-state';
+import { EmptyState } from '../components/ui';
 
 export function Placeholder({ title, lands }: { title: string; lands: string }) {
   return (

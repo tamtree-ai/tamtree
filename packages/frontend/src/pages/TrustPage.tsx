@@ -9,7 +9,7 @@
 import { Plus, ShieldCheck } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 
-import { Button } from '../components/ui/button';
+import { Button } from '../components/ui';
 import { usePageHeader } from '../layouts/AppShell';
 import { ActivityFeed } from '../trust/ActivityFeed';
 import { AiSummary } from '../trust/AiSummary';

@@ -12,9 +12,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 
-import { Button } from '../components/ui/button';
-import { fieldClass } from '../components/ui/input';
-import { Modal } from '../components/ui/modal';
+import { Button, Modal, fieldClass } from '../components/ui';
 import { ApiError } from '../lib/api';
 import {
   getFlowVersion,

@@ -14,20 +14,19 @@
 
 import { useState } from 'react';
 
-import { Label } from './ui/label';
-import { Switch } from './ui/switch';
-import { CONTROL_CLASS, toText } from '../editor/controls';
-import type { CredentialRequirement, ParamField } from '../editor/types';
-import type { Extension, ProbeResult } from '../lib/extensions';
-import { probeExtension } from '../lib/extensions';
-import { cn } from '../lib/utils';
+import { Label, Switch } from '../ui';
+import { CONTROL_CLASS, toText } from '../../editor/controls';
+import type { CredentialRequirement, ParamField } from '../../editor/types';
+import type { Extension, ProbeResult } from '../../lib/extensions';
+import { probeExtension } from '../../lib/extensions';
+import { cn } from '../../lib/utils';
 import {
   CredentialControl,
   JsonControl,
   type LoadOptionsContext,
   SelectControl,
   isFieldVisible,
-} from './fields/paramFields';
+} from '../fields/paramFields';
 
 export interface ExtensionConfigValue {
   config: Record<string, unknown>;

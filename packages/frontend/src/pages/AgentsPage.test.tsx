@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ToastProvider } from '../components/ui/toast';
+import { ToastProvider } from '../components/ui';
 import { PageHeaderContext } from '../layouts/AppShell';
 import type { AgentRollup, AgentRollupEntry } from '../lib/agent-rollup';
 import type { Agent } from '../lib/agents';

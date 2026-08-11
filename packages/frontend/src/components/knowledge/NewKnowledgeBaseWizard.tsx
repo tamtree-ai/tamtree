@@ -36,10 +36,7 @@ import {
   fileToDocument,
 } from '../../lib/knowledge';
 import { cn } from '../../lib/utils';
-import { Button } from '../ui/button';
-import { Input } from '../ui/input';
-import { Label } from '../ui/label';
-import { useToast } from '../ui/toast';
+import { Button, Input, Label, useToast } from '../ui';
 import { Dropzone, type StagedFile } from '../upload/Dropzone';
 import { EmbeddingProfileSelect, WORKSPACE_DEFAULT } from './EmbeddingProfileSelect';
 import { StoragePicker, type StorageChoice } from './StoragePicker';

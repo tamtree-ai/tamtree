@@ -10,8 +10,7 @@
 
 import { X } from 'lucide-react';
 
-import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
-import { Row } from '../ui/row-list';
+import { Popover, PopoverContent, PopoverTrigger, Row } from '../ui';
 import type { AttachmentBadgeTone, AttachmentItem } from './attachment-items';
 import { cn } from '../../lib/utils';
 

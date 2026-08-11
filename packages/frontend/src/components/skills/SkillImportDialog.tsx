@@ -29,13 +29,7 @@ import { FileUp, GitBranch, ShieldCheck } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button } from '../ui/button';
-import { Input } from '../ui/input';
-import { Label } from '../ui/label';
-import { Modal } from '../ui/modal';
-import { Notice } from '../ui/notice';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
+import { Button, Input, Label, Modal, Notice, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Tabs, TabsContent, TabsList, TabsTrigger } from '../ui';
 import { listCredentials } from '../../lib/credentials';
 import {
   createSkill,

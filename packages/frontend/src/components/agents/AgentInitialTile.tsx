@@ -10,7 +10,7 @@
 
 import { agentAttentionTone } from '../../lib/agent-card';
 import type { Agent } from '../../lib/agents';
-import { IdentityTile } from '../ui/identity-tile';
+import { IdentityTile } from '../ui';
 
 export function AgentInitialTile({
   agent,

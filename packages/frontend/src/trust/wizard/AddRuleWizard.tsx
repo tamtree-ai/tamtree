@@ -14,8 +14,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
-import { Button } from '../../components/ui/button';
-import { Modal } from '../../components/ui/modal';
+import { Button, Modal } from '../../components/ui';
 import { guardedClose } from '../../lib/guarded-close';
 import { createPolicy, type PolicyEnforcement } from '../../lib/policies';
 import { upsertGuardrail } from '../../lib/guardrails';

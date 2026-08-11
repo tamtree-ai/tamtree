@@ -1,11 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 
-import { AuthLayout } from '../components/AuthLayout';
-import { Button } from '../components/ui/button';
-import { Card } from '../components/ui/card';
-import { Input } from '../components/ui/input';
-import { Label } from '../components/ui/label';
+import { AuthLayout } from '../components/auth/AuthLayout';
+import { Button, Card, Input, Label } from '../components/ui';
 import { useSessionActions } from '../lib/session';
 import { authErrorMessage } from './RegisterPage';
 

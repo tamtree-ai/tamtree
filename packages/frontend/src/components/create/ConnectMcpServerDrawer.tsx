@@ -29,8 +29,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
 
 import { createMcpServer, syncMcpServer, type McpServer } from '../../lib/tools';
-import { Button } from '../ui/button';
-import { SlidePanel } from '../ui/slide-panel';
+import { Button, SlidePanel } from '../ui';
 import {
   EMPTY_MCP_CONNECT_FORM,
   McpConnectFields,

@@ -33,27 +33,8 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { AttentionQueue, type AttentionItem } from '../components/ui/attention-queue';
-import { Button } from '../components/ui/button';
-import { CardGrid } from '../components/ui/card-grid';
-import { ConfirmDialog } from '../components/ui/confirm-dialog';
+import { AttentionQueue, Button, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, FilterChip, FilterChipGroup, Identifier, IdentityTile, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Tabs, TabsList, TabsTrigger, ToolRiskIndicator, ViewToggle, type AttentionItem, useToast } from '../components/ui';
 import { ConnectMcpServerDrawer } from '../components/create/ConnectMcpServerDrawer';
-import { CountChip } from '../components/ui/count-chip';
-import { EmptyState } from '../components/ui/empty-state';
-import { EntityCard } from '../components/ui/entity-card';
-import { FilterChip, FilterChipGroup } from '../components/ui/filter-chip';
-import { Identifier } from '../components/ui/identifier';
-import { IdentityTile } from '../components/ui/identity-tile';
-import { ListToolbar } from '../components/ui/list-toolbar';
-import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../components/ui/menu';
-import { Skeleton } from '../components/ui/skeleton';
-import { Sparkline } from '../components/ui/sparkline';
-import { StatStrip } from '../components/ui/stat-strip';
-import { StatTile } from '../components/ui/stat-tile';
-import { TabCount, Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
-import { ToolRiskIndicator } from '../components/ui/tool-risk-indicator';
-import { useToast } from '../components/ui/toast';
-import { ViewToggle } from '../components/ui/view-toggle';
 import { usePageHeader } from '../layouts/AppShell';
 import { relativeTime } from '../lib/format';
 import {

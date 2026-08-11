@@ -131,7 +131,7 @@ export function ModelsPage() {
           <p className="mt-1 text-xs text-ink-3">
             Add a model so your workflows and agents have something to think with.
           </p>
-          <Button className="mt-4" variant="soft" onClick={() => setAdding(true)}>
+          <Button className="mt-4" variant="secondary" onClick={() => setAdding(true)}>
             Add your first model
           </Button>
         </div>
@@ -188,7 +188,7 @@ export function ModelsPage() {
                     <td className="px-4.5 py-3">
                       <div className="flex items-center gap-2">
                         <Button
-                          variant="soft"
+                          variant="secondary"
                           size="sm"
                           disabled={test.isPending}
                           onClick={() => test.mutate(profile.id)}

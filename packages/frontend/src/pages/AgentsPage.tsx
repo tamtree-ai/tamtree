@@ -731,7 +731,7 @@ export function AgentsPage() {
           detail="An agent is a reusable job description — build one once, then reference it from any crew or workflow."
           action={
             <div className="mt-4 flex flex-col items-center gap-2">
-              <Button variant="soft" onClick={() => setAdding(true)}>
+              <Button variant="secondary" onClick={() => setAdding(true)}>
                 Create your first agent
               </Button>
               <Link to="/templates" className="text-xs text-ink-3 underline hover:text-ink-2">
@@ -804,7 +804,7 @@ export function AgentsPage() {
               title="No agents match these filters."
               detail="Try a different search, tab, or filter."
               action={
-                <Button className="mt-4" variant="soft" onClick={clearFilters}>
+                <Button className="mt-4" variant="secondary" onClick={clearFilters}>
                   Clear filters
                 </Button>
               }

@@ -638,7 +638,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                     title="No documents yet."
                     detail="Add a file, a web page or anything else this deployment can read, and it will be indexed for retrieval."
                     action={
-                      <Button variant="soft" onClick={() => setAdding(true)}>
+                      <Button variant="secondary" onClick={() => setAdding(true)}>
                         Add documents
                       </Button>
                     }
@@ -1351,7 +1351,7 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
           <div className="mt-2">
             <Button
               type="button"
-              variant="soft"
+              variant="secondary"
               size="sm"
               disabled={!canAdd || loadPreview.isPending}
               onClick={() => loadPreview.mutate()}

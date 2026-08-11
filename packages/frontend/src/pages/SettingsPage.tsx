@@ -136,7 +136,7 @@ function SecretReveal({
         </code>
         <Button
           type="button"
-          variant="soft"
+          variant="secondary"
           size="sm"
           onClick={() => {
             void copyToClipboard(value).then(() => setCopied(true));

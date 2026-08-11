@@ -64,11 +64,11 @@ export function SlidePanel({
       >
         <div className="flex items-start justify-between border-b border-line px-8 py-6">
           <div className="min-w-0">
-            <h2 id={titleId} className="text-[22px] font-bold text-ink">
+            <h2 id={titleId} className="text-xl font-[620] text-ink">
               {title}
             </h2>
             {subtitle && (
-              <div className="mt-1 flex gap-2 text-[13px] text-ink-3">{subtitle}</div>
+              <div className="mt-1 flex gap-2 text-sm text-ink-3">{subtitle}</div>
             )}
           </div>
           <button

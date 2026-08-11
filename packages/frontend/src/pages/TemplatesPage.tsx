@@ -366,7 +366,7 @@ function ImportSourceDialog({
         <div>
           <Button
             type="button"
-            variant="soft"
+            variant="secondary"
             onClick={() => fileInput.current?.click()}
           >
             Choose a .zip file…
@@ -456,7 +456,7 @@ export function TemplatesPage() {
               <p className="mt-1.5 flex-1 text-[13px] text-ink-2">{entry.description}</p>
               <div className="mt-4">
                 <Button
-                  variant="soft"
+                  variant="secondary"
                   size="sm"
                   onClick={() => setSource({ gallery: entry.name })}
                 >

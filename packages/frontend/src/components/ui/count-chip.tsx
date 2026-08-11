@@ -17,7 +17,7 @@ export function CountChip({ count, label, tone = 'neutral' }: CountChipProps) {
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-medium',
+        'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium',
         tone === 'neutral'
           ? 'border border-line bg-nested text-ink-2'
           : 'bg-warn-soft text-warn-ink',

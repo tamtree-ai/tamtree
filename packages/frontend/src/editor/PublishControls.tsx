@@ -87,7 +87,7 @@ export function PublishControls({
       </label>
       <span title={publishBlockedReason ?? undefined}>
         <Button
-          variant="soft"
+          variant="secondary"
           size="sm"
           onClick={onPublish}
           disabled={publishPending || gating || lintBlocked}

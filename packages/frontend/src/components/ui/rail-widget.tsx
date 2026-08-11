@@ -53,7 +53,7 @@ export function RailStat({
   className?: string;
 }) {
   return (
-    <div className={cn('flex items-center justify-between gap-3 py-1 text-[13px]', className)}>
+    <div className={cn('flex items-center justify-between gap-3 py-1 text-sm', className)}>
       <span className="min-w-0 text-ink-2">{label}</span>
       <span className="shrink-0 font-medium text-ink tabular-nums">{value}</span>
     </div>
@@ -69,5 +69,5 @@ export function RailStat({
  * point.
  */
 export function RailEmpty({ children }: { children: ReactNode }) {
-  return <p className="text-[12px] text-ink-3 italic">{children}</p>;
+  return <p className="text-xs text-ink-3 italic">{children}</p>;
 }

@@ -830,7 +830,7 @@ export function ToolsPage() {
               detail="An MCP server brings in real actions your agents can take — search, send, update. Connect one to get started."
               action={
                 <div className="mt-4 flex flex-col items-center gap-2">
-                  <Button variant="soft" onClick={() => setConnecting(true)}>
+                  <Button variant="secondary" onClick={() => setConnecting(true)}>
                     Connect your first MCP server
                   </Button>
                   <a
@@ -887,7 +887,7 @@ export function ToolsPage() {
                 title="No servers match these filters."
                 detail="Try a different search, tab, or filter."
                 action={
-                  <Button className="mt-4" variant="soft" onClick={clearFilters}>
+                  <Button className="mt-4" variant="secondary" onClick={clearFilters}>
                     Clear filters
                   </Button>
                 }

@@ -293,13 +293,13 @@ exports[`NewWorkflowDialog > renders the crew selection 1`] = `
         class="ml-auto"
       />
       <button
-        class="inline-flex items-center justify-center gap-2 whitespace-nowrap font-bold transition-all duration-[250ms] disabled:pointer-events-none disabled:opacity-65 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-ring)] min-h-8 px-3 py-1 text-[13px] rounded-[8px] border border-line-2 bg-surface text-ink-2 hover:bg-hover hover:text-ink"
+        class="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-btn border border-transparent text-sm font-[560] transition-[background-color,border-color,color] duration-[110ms] ease-[cubic-bezier(0.2,0.6,0.3,1)] disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-ring)] h-7 px-2.5 text-ink-2 hover:bg-surface-2 hover:text-ink"
         type="button"
       >
         Cancel
       </button>
       <button
-        class="inline-flex items-center justify-center gap-2 whitespace-nowrap font-bold transition-all duration-[250ms] disabled:pointer-events-none disabled:opacity-65 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-ring)] min-h-8 px-3 py-1 text-[13px] rounded-[8px] bg-brand text-white hover:bg-brand-hover"
+        class="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-btn border border-transparent text-sm font-[560] transition-[background-color,border-color,color] duration-[110ms] ease-[cubic-bezier(0.2,0.6,0.3,1)] disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-ring)] h-7 px-2.5 bg-brand-solid text-ink-inv hover:bg-brand-hover active:bg-brand-press"
         type="submit"
       >
         Create & open canvas
@@ -602,13 +602,13 @@ exports[`NewWorkflowDialog > renders the pipeline selection 1`] = `
         class="ml-auto"
       />
       <button
-        class="inline-flex items-center justify-center gap-2 whitespace-nowrap font-bold transition-all duration-[250ms] disabled:pointer-events-none disabled:opacity-65 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-ring)] min-h-8 px-3 py-1 text-[13px] rounded-[8px] border border-line-2 bg-surface text-ink-2 hover:bg-hover hover:text-ink"
+        class="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-btn border border-transparent text-sm font-[560] transition-[background-color,border-color,color] duration-[110ms] ease-[cubic-bezier(0.2,0.6,0.3,1)] disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-ring)] h-7 px-2.5 text-ink-2 hover:bg-surface-2 hover:text-ink"
         type="button"
       >
         Cancel
       </button>
       <button
-        class="inline-flex items-center justify-center gap-2 whitespace-nowrap font-bold transition-all duration-[250ms] disabled:pointer-events-none disabled:opacity-65 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-ring)] min-h-8 px-3 py-1 text-[13px] rounded-[8px] bg-brand text-white hover:bg-brand-hover"
+        class="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-btn border border-transparent text-sm font-[560] transition-[background-color,border-color,color] duration-[110ms] ease-[cubic-bezier(0.2,0.6,0.3,1)] disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-ring)] h-7 px-2.5 bg-brand-solid text-ink-inv hover:bg-brand-hover active:bg-brand-press"
         type="submit"
       >
         Create & open canvas

@@ -149,7 +149,7 @@ export function ChangeHistory() {
                     <span className="text-ink-2">
                       {entry.actor_name || entry.actor_role || 'Someone'}
                     </span>
-                    <Badge tone={tone(entry)} size="xs">
+                    <Badge tone={tone(entry)}>
                       {verb(entry)}
                     </Badge>
                     <span className="text-ink">{targetName(entry)}</span>

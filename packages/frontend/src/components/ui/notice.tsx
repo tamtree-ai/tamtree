@@ -54,12 +54,12 @@ export function Notice({ tone, title, children, icon, actions, className }: Noti
   return (
     <div
       role={tone === 'error' || tone === 'warn' ? 'alert' : 'status'}
-      className={cn('flex gap-[11px] rounded-[11px] border px-[15px] py-[13px]', TONE_BOX[tone], className)}
+      className={cn('flex gap-[11px] rounded-md border px-[15px] py-[13px]', TONE_BOX[tone], className)}
     >
       <Icon aria-hidden size={20} strokeWidth={2} className={cn('mt-0.5 shrink-0', ink)} />
       <div className="min-w-0 flex-1">
-        <div className={cn('text-[13px] font-semibold', ink)}>{title}</div>
-        {children && <div className="mt-[3px] text-[12.5px] text-ink-2">{children}</div>}
+        <div className={cn('text-sm font-semibold', ink)}>{title}</div>
+        {children && <div className="mt-[3px] text-sm text-ink-2">{children}</div>}
         {actions && <div className="mt-[9px] flex flex-wrap items-center gap-3.5">{actions}</div>}
       </div>
     </div>

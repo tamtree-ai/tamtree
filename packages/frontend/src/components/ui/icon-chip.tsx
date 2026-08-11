@@ -50,7 +50,7 @@ export function IconChip({ icon: Icon, tone = 'brand', size = 34, className }: I
     <span
       aria-hidden
       className={cn(
-        'grid shrink-0 place-items-center rounded-[10px]',
+        'grid shrink-0 place-items-center rounded-md',
         TONE_CLASSES[tone],
         className,
       )}

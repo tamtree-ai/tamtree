@@ -12,7 +12,7 @@ export function ParamTable({ schema }: { schema: Record<string, unknown> }) {
 
   if (props.length === 0) {
     return (
-      <p className="text-[13px] text-ink-3">
+      <p className="text-sm text-ink-3">
         No parameters described. Agents call this tool with a free-form input.
       </p>
     );
@@ -23,11 +23,11 @@ export function ParamTable({ schema }: { schema: Record<string, unknown> }) {
       {props.map((prop) => (
         <li key={prop.name} className="py-2">
           <div className="flex items-center gap-2">
-            <code className="font-mono text-[13px] text-ink">{prop.name}</code>
-            <span className="text-[11px] text-ink-3">{prop.type}</span>
+            <code className="font-mono text-sm text-ink">{prop.name}</code>
+            <span className="text-xs text-ink-3">{prop.type}</span>
             {prop.required && <Badge tone="neutral">required</Badge>}
           </div>
-          {prop.description && <p className="mt-0.5 text-[12px] text-ink-3">{prop.description}</p>}
+          {prop.description && <p className="mt-0.5 text-xs text-ink-3">{prop.description}</p>}
         </li>
       ))}
     </ul>

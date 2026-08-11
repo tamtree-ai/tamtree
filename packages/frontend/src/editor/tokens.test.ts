@@ -190,3 +190,56 @@ describe('meridian token layer', () => {
     expect(indexCss).not.toContain(retired);
   });
 });
+
+/* ── Nothing may reference a token that does not exist ──────────────────────
+   An undefined custom property fails *silently*: `var(--gone)` simply doesn't
+   apply, so the element keeps its inherited value and the page looks almost
+   right. The Meridian migration produced exactly this — a save bar offset by
+   `var(--sidebar-w)` after that token was renamed, an active tab reaching for
+   `--elev-1` after the elevation scale was deleted. Neither failed to compile
+   and neither failed a test.
+
+   So the whole of `src` is checked against the tokens actually declared, not
+   just index.css. This is the assertion that makes the hard rename safe.     */
+describe('token references resolve', () => {
+  /** Every `--name` declared across the two token files. */
+  const declared = new Set(
+    [...(css + indexCss).matchAll(/^\s*(--[a-z0-9-]+)\s*:/gm)].map((m) => m[1]),
+  );
+
+  /* Tailwind owns these namespaces — they are consumed as utilities
+     (`rounded-sm`, `text-xs`), and the `--color-*`/`--radius-*`/`--text-*`
+     entries in `@theme inline` are its inputs, not ours to resolve. */
+  const TAILWIND_OWNED = /^--(color|radius|text|font|spacing|transition|ease|tw)-/;
+  /* Set by a third party at runtime, so they are never declared by us. */
+  const THIRD_PARTY = /^--radix-/;
+
+  it('every var(--token) in src names a declared token', async () => {
+    const { globSync } = await import('node:fs');
+    const offenders: string[] = [];
+    for (const file of globSync('src/**/*.{ts,tsx,css}')) {
+      // Tests quote token names as expected *values* (card-grid.test.tsx
+      // asserts the `--min` its subject sets), so they are assertions about
+      // strings rather than references that have to resolve at paint time.
+      if (/\.test\.tsx?$/.test(file)) continue;
+      const source = read(file);
+      // A component may declare its own property inline (card-grid's `--min`);
+      // if the file sets it, the file may read it.
+      const local = new Set(
+        [...source.matchAll(/'(--[a-z0-9-]+)'\s*:|^\s*(--[a-z0-9-]+)\s*:/gm)].map(
+          (m) => m[1] ?? m[2],
+        ),
+      );
+      for (const [, name] of source.matchAll(/var\((--[a-z0-9-]+)/g)) {
+        // A trailing hyphen means the name was built from a template literal
+        // (`var(--code-${kind})`) or is a `*` wildcard in prose — either way
+        // there is no single token to check.
+        if (name.endsWith('-')) continue;
+        if (declared.has(name) || local.has(name)) continue;
+        if (TAILWIND_OWNED.test(name) || THIRD_PARTY.test(name)) continue;
+        offenders.push(`${file}: var(${name})`);
+      }
+    }
+    expect(offenders, 'reference a token that is not declared').toEqual([]);
+  });
+});

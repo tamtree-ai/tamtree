@@ -210,7 +210,7 @@ export function FilterBuilder({
       <div className="flex items-center gap-3">
         <Button
           type="button"
-          variant="soft"
+          variant="secondary"
           size="sm"
           onClick={() => {
             setNextId(nextId + 1);

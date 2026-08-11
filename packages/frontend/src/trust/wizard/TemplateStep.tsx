@@ -51,7 +51,7 @@ export function TemplateStep({
                 >
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-[13px] font-medium text-ink">{rule.name}</span>
-                    <Badge tone={rule.enforcement === 'mandatory' ? 'danger' : 'neutral'} size="xs">
+                    <Badge tone={rule.enforcement === 'mandatory' ? 'danger' : 'neutral'}>
                       {enforcementLabel(rule.enforcement)}
                     </Badge>
                   </div>

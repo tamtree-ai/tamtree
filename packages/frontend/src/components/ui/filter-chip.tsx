@@ -17,12 +17,14 @@ import { cn } from '../../lib/utils';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from './menu';
 
 const CHIP_BASE =
-  'inline-flex h-[30px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-3 text-[12.5px] font-medium transition-colors';
+  'inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-sm font-[520] transition-[background-color,border-color,color]';
 
 function chipTone(active: boolean) {
   return active
-    ? 'border-brand-soft bg-brand-soft text-brand-ink'
-    : 'border-line bg-surface text-ink-2 hover:text-ink';
+    ? 'border-brand bg-brand-soft text-brand-ink'
+    // --line-2, not --line: a chip is a control you press, which 1.4.11 holds
+    // to 3:1 against the surface behind it.
+    : 'border-line-2 bg-surface text-ink-2 hover:border-line-strong hover:text-ink';
 }
 
 export interface FilterChipOption {

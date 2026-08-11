@@ -104,7 +104,9 @@ describe('Section', () => {
       </Section>,
     );
     const heading = screen.getByRole('heading', { name: 'Tools' });
-    expect(heading.className).toContain('text-[14px]');
+    // --t-sm, off the scale rather than an arbitrary px value: the drawer's
+    // column is too narrow for the 20px page-density title.
+    expect(heading.className).toContain('text-sm');
     expect(heading.className).not.toContain('text-xl');
   });
 
@@ -180,7 +182,7 @@ describe('StickyActionBar', () => {
   it('offsets by the sidebar token, never a hardcoded width', () => {
     render(<StickyActionBar left="You have unsaved changes." actions={<button>Save</button>} />);
     const region = screen.getByRole('region', { name: 'Unsaved changes' });
-    expect(region).toHaveStyle({ left: 'var(--sidebar-w)' });
+    expect(region).toHaveStyle({ left: 'var(--rail-w)' });
     expect(region.className).not.toMatch(/left-\[\d+px\]/);
   });
 

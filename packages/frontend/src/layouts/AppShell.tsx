@@ -538,7 +538,7 @@ export function AppShell() {
        * absolutely-positioned descendants (Tailwind's `sr-only` is one). A
        * static aside leaves them anchored to #root (`position: relative` in
        * index.css), where its own overflow-y-auto can't clip them. */}
-      <aside className="relative flex w-(--sidebar-w) shrink-0 flex-col overflow-y-auto border-r border-line bg-surface px-3 pt-[18px] pb-6">
+      <aside className="relative flex w-(--rail-w) shrink-0 flex-col overflow-y-auto border-r border-line bg-surface px-3 pt-[18px] pb-6">
         <WorkspaceSwitcher />
         <nav className="flex-1" aria-label="Primary">
           {NAV_GROUPS.map((group) => (
@@ -597,7 +597,7 @@ export function AppShell() {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-(--header-h) shrink-0 items-center gap-3.5 border-b border-line bg-surface px-8">
+        <header className="flex h-(--bar-h) shrink-0 items-center gap-3.5 border-b border-line bg-surface px-8">
           {pageHeader?.back ? (
             <Link
               to={pageHeader.back}

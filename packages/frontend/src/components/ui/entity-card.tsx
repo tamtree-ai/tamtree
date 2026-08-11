@@ -79,14 +79,14 @@ export function EntityCard({
           <div className="flex items-center gap-2">
             <Link
               to={to}
-              className="truncate text-[14px] font-medium text-ink after:absolute after:inset-0 hover:underline"
+              className="truncate text-base font-medium text-ink after:absolute after:inset-0 hover:underline"
             >
               {title}
             </Link>
             {badge}
           </div>
           {description && (
-            <div className="mt-0.5 line-clamp-2 text-[12px] text-ink-3">{description}</div>
+            <div className="mt-0.5 line-clamp-2 text-xs text-ink-3">{description}</div>
           )}
         </div>
       </div>
@@ -96,7 +96,7 @@ export function EntityCard({
       {metrics}
 
       {footer && (
-        <div className="mt-auto flex items-center justify-between gap-2 text-[12px] text-ink-3">
+        <div className="mt-auto flex items-center justify-between gap-2 text-xs text-ink-3">
           {footer}
         </div>
       )}

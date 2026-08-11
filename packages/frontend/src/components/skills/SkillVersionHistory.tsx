@@ -39,8 +39,8 @@ function VersionRow({ item, onClick }: { item: SkillVersionSummary; onClick: () 
         v{item.version} · {relativeTime(item.created_at)}
       </span>
       <span className="flex shrink-0 items-center gap-1.5">
-        {item.is_active && <Badge tone="brand" size="xs">Active</Badge>}
-        <SkillStatusBadge status={item.scan_status} size="xs" />
+        {item.is_active && <Badge tone="brand">Active</Badge>}
+        <SkillStatusBadge status={item.scan_status} />
       </span>
     </button>
   );
@@ -172,9 +172,9 @@ function SkillVersionDetailPanel({
       ) : (
         <div className="flex flex-col gap-4 text-[13px]">
           <div className="flex items-center gap-2">
-            <SkillStatusBadge status={detail.data.scan_status} size="xs" />
+            <SkillStatusBadge status={detail.data.scan_status} />
             {detail.data.is_active && (
-              <Badge tone="brand" size="xs">
+              <Badge tone="brand">
                 Active
               </Badge>
             )}

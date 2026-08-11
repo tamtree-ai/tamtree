@@ -53,7 +53,7 @@ export function TagInput({
   return (
     <div
       className={cn(
-        'flex flex-wrap items-center gap-1 rounded-[8px] border border-line-2 bg-surface px-1.5 py-1',
+        'flex flex-wrap items-center gap-1 rounded-btn border border-line-2 bg-surface px-1.5 py-1',
         'focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-brand',
         disabled && 'opacity-50',
       )}
@@ -61,7 +61,7 @@ export function TagInput({
       {value.map((tag) => (
         <span
           key={tag}
-          className="flex items-center gap-1 rounded-full bg-nested px-2 py-0.5 text-[11.5px] text-ink-2"
+          className="flex items-center gap-1 rounded-full bg-nested px-2 py-0.5 text-xs text-ink-2"
         >
           {tag}
           <button
@@ -93,7 +93,7 @@ export function TagInput({
           }
         }}
         onBlur={() => commit(draft)}
-        className="min-w-[6rem] flex-1 bg-transparent px-1 py-0.5 text-[12.5px] text-ink placeholder:text-ink-3 focus:outline-none"
+        className="min-w-[6rem] flex-1 bg-transparent px-1 py-0.5 text-sm text-ink placeholder:text-ink-3 focus:outline-none"
       />
     </div>
   );

@@ -279,7 +279,7 @@ export function ToolDetailDrawer({
 
             <Button
               className="mt-3"
-              variant="soft"
+              variant="secondary"
               disabled={runDisabled}
               onClick={() => {
                 const input = buildInput();

@@ -294,7 +294,7 @@ function EnforcementRow({
     <li className="border-b border-line py-3 last:border-b-0 last:pb-0">
       <div className="flex items-center justify-between gap-3">
         <span className="text-[12.5px] font-medium text-ink">{title}</span>
-        <Badge tone={tone === 'on' ? 'good' : 'neutral'} size="xs" className="shrink-0">
+        <Badge tone={tone === 'on' ? 'good' : 'neutral'} className="shrink-0">
           {state}
         </Badge>
       </div>

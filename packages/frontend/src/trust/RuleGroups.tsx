@@ -303,7 +303,7 @@ export function RuleGroups({
                 title="No policies yet."
                 detail="Rules you write will appear here."
                 action={
-                  <Button className="mt-3" variant="soft" size="sm" onClick={onAddRule}>
+                  <Button className="mt-3" variant="secondary" size="sm" onClick={onAddRule}>
                     Add your first rule
                   </Button>
                 }
@@ -581,7 +581,7 @@ function PolicyRow({ policy, canGovern }: { policy: Policy; canGovern: boolean }
             <span className="block text-[13.5px] font-medium text-ink group-hover:text-brand">
               {policy.name}
               {!policy.enabled && (
-                <Badge tone="danger" size="xs" className="ml-2">
+                <Badge tone="danger" className="ml-2">
                   Off
                 </Badge>
               )}
@@ -707,7 +707,7 @@ export function ProtectionRow({
               </span>
             )}
             {!rule.enabled && (
-              <Badge tone="danger" size="xs" className="ml-2">
+              <Badge tone="danger" className="ml-2">
                 Off
               </Badge>
             )}

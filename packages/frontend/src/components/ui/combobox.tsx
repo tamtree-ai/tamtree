@@ -83,7 +83,7 @@ export function Combobox({
           aria-label={ariaLabel}
           disabled={disabled}
           className={cn(
-            'flex w-full items-center justify-between gap-2 rounded-[8px] border border-line-2 bg-surface px-[11px] py-[7px] text-left text-[13px]',
+            'flex w-full items-center justify-between gap-2 rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] text-left text-sm',
             'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand disabled:opacity-50',
             value ? 'text-ink' : 'text-ink-3',
           )}
@@ -110,7 +110,7 @@ export function Combobox({
               else if (custom) choose(search.trim());
             }
           }}
-          className="mb-1 w-full rounded-[6px] border border-line-2 bg-nested px-2 py-1.5 text-[12.5px] text-ink placeholder:text-ink-3 focus:outline-none"
+          className="mb-1 w-full rounded-sm border border-line-2 bg-nested px-2 py-1.5 text-sm text-ink placeholder:text-ink-3 focus:outline-none"
         />
         <ul role="listbox" className="max-h-56 overflow-y-auto">
           {matches.map((option) => (
@@ -121,13 +121,13 @@ export function Combobox({
                 aria-selected={option.value === value}
                 onClick={() => choose(option.value)}
                 className={cn(
-                  'w-full rounded-[6px] px-2 py-1.5 text-left text-[12.5px] hover:bg-surface-2',
+                  'w-full rounded-sm px-2 py-1.5 text-left text-sm hover:bg-surface-2',
                   option.value === value ? 'text-ink font-medium' : 'text-ink-2',
                 )}
               >
                 <span className="block truncate">{option.label ?? option.value}</span>
                 {option.hint && (
-                  <span className="block truncate text-[11px] text-ink-3">{option.hint}</span>
+                  <span className="block truncate text-xs text-ink-3">{option.hint}</span>
                 )}
               </button>
             </li>
@@ -137,14 +137,14 @@ export function Combobox({
               <button
                 type="button"
                 onClick={() => choose(search.trim())}
-                className="w-full rounded-[6px] px-2 py-1.5 text-left text-[12.5px] text-ink-2 hover:bg-surface-2"
+                className="w-full rounded-sm px-2 py-1.5 text-left text-sm text-ink-2 hover:bg-surface-2"
               >
                 Use “{search.trim()}”
               </button>
             </li>
           )}
           {matches.length === 0 && !custom && (
-            <li className="px-2 py-1.5 text-[12px] text-ink-3">Nothing matches.</li>
+            <li className="px-2 py-1.5 text-xs text-ink-3">Nothing matches.</li>
           )}
         </ul>
       </PopoverContent>

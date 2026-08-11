@@ -98,7 +98,7 @@ export function McpServerHeaderActions({
       </Button>
       {(server.status === 'pending_review' || needsReviewCount > 0) && (
         <Button
-          variant="soft"
+          variant="secondary"
           onClick={() => approve.mutate()}
           disabled={approve.isPending}
           icon={<ShieldCheck className="h-4 w-4" aria-hidden />}

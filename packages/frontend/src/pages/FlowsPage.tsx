@@ -1027,7 +1027,7 @@ export function FlowsPage() {
           action={
             <div className="mt-4 flex flex-col items-center gap-2">
               <Button
-                variant="soft"
+                variant="secondary"
                 onClick={openDialog}
                 disabled={create.isPending || !manifestsQuery.data}
               >
@@ -1112,7 +1112,7 @@ export function FlowsPage() {
               title="No workflows match these filters."
               detail="Try a different search, tab, or filter."
               action={
-                <Button className="mt-4" variant="soft" onClick={clearFilters}>
+                <Button className="mt-4" variant="secondary" onClick={clearFilters}>
                   Clear filters
                 </Button>
               }

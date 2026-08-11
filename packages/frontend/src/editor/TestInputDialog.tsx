@@ -55,7 +55,7 @@ export function TestInputDialog({
           aria-label="Test input payload"
           rows={8}
           spellCheck={false}
-          className="w-full rounded-[10px] border border-line-2 bg-nested px-4 py-2.5 font-mono text-[13px] text-ink placeholder:text-ink-3 transition-all focus:border-brand focus:bg-surface focus:shadow-[0_0_0_3px_var(--brand-ring)] focus:outline-none"
+          className="w-full rounded-sm border border-line-2 bg-surface px-2.5 py-[7px] font-mono text-sm text-ink placeholder:text-ink-3 transition-[border-color,box-shadow] hover:border-line-strong focus:border-brand focus:shadow-[0_0_0_3px_var(--brand-ring)] focus:outline-none"
           placeholder={sampleFromSchema(schema)}
           value={text}
           onChange={(event) => setText(event.target.value)}

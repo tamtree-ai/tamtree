@@ -210,7 +210,7 @@ export function AiSummary({ days, windowLabel }: AiSummaryProps) {
           Summary
           {hasJudge && (
             <Button
-              variant="soft"
+              variant="secondary"
               size="sm"
               className="ml-auto"
               icon={<Wand2 className="h-3.5 w-3.5" aria-hidden />}

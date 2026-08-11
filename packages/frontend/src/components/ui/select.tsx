@@ -2,7 +2,7 @@
  * Select — a thin shadcn-style wrapper over Radix Select (do not hand-roll
  * overlays; see planning/frontend-design-alignment.md). The trigger mirrors the
  * demo `.select` (hairline border, 8px radius, 13px ink); the popover rides
- * the warm `--shadow-lg` token so it reads like the rest of the chrome.
+ * the `--shadow-pop` token so it reads like the rest of the chrome.
  */
 
 import * as SelectPrimitive from '@radix-ui/react-select';
@@ -23,7 +23,7 @@ export const SelectLabel = forwardRef<
   <SelectPrimitive.Label
     ref={ref}
     className={cn(
-      'px-2.5 pt-2 pb-1 text-[10.5px] font-semibold tracking-[.08em] text-ink-3 uppercase',
+      'px-2.5 pt-2 pb-1 text-xs font-semibold tracking-[.08em] text-ink-3 uppercase',
       className,
     )}
     {...props}
@@ -51,9 +51,9 @@ export const SelectTrigger = forwardRef<
     ref={ref}
     className={cn(
       // DS field recipe (matches the Input primitive) + trigger layout.
-      'flex w-full items-center justify-between gap-2 rounded-[10px] border border-line-2 bg-nested px-4 py-2.5 text-[14px] text-ink',
-      'transition-all focus:border-brand focus:bg-surface focus:shadow-[0_0_0_3px_var(--brand-ring)] focus:outline-none',
-      'disabled:opacity-55 disabled:cursor-not-allowed data-[placeholder]:text-ink-3',
+      'flex w-full items-center justify-between gap-2 rounded-sm border border-line-2 bg-surface px-2.5 py-[7px] text-base text-ink',
+      'transition-[border-color,box-shadow] hover:border-line-strong focus:border-brand focus:shadow-[0_0_0_3px_var(--brand-ring)] focus:outline-none',
+      'disabled:bg-surface-2 disabled:text-ink-3 disabled:cursor-not-allowed data-[placeholder]:text-ink-3',
       className,
     )}
     {...props}
@@ -75,7 +75,7 @@ export const SelectContent = forwardRef<
       ref={ref}
       position={position}
       className={cn(
-        'z-50 max-h-72 min-w-[8rem] overflow-hidden rounded-[8px] border border-line-2 bg-popover shadow-pop',
+        'z-50 max-h-72 min-w-[8rem] overflow-hidden rounded-btn border border-line-2 bg-popover shadow-pop',
         position === 'popper' && 'w-[var(--radix-select-trigger-width)]',
         className,
       )}
@@ -98,7 +98,7 @@ export const SelectItem = forwardRef<
   <SelectPrimitive.Item
     ref={ref}
     className={cn(
-      'relative flex cursor-pointer select-none items-center rounded-[6px] py-[6px] pl-2.5 pr-8 text-[13px] text-ink',
+      'relative flex cursor-pointer select-none items-center rounded-sm py-[6px] pl-2.5 pr-8 text-sm text-ink',
       'data-[highlighted]:bg-hover data-[highlighted]:outline-none data-[state=checked]:text-brand-ink',
       'data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
       className,
@@ -107,7 +107,7 @@ export const SelectItem = forwardRef<
   >
     <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
     {hint && (
-      <span className="ml-auto max-w-[55%] truncate pl-3 text-[11.5px] text-ink-3">{hint}</span>
+      <span className="ml-auto max-w-[55%] truncate pl-3 text-xs text-ink-3">{hint}</span>
     )}
     <span className="absolute right-2.5 flex items-center">
       <SelectPrimitive.ItemIndicator>

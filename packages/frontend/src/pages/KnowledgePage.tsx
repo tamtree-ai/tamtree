@@ -358,7 +358,7 @@ export function KnowledgePage() {
           title="No knowledge bases yet."
           detail="A knowledge base is a set of documents your agents can look things up in — a handbook, a docs site, a spreadsheet of past tickets."
           action={
-            <Button variant="soft" onClick={() => setAdding(true)}>
+            <Button variant="secondary" onClick={() => setAdding(true)}>
               Create your first knowledge base
             </Button>
           }
@@ -371,7 +371,7 @@ export function KnowledgePage() {
           title="No knowledge bases match these filters."
           detail="Try a different search, tab, or filter."
           action={
-            <Button variant="soft" onClick={clearFilters} disabled={!filtersActive}>
+            <Button variant="secondary" onClick={clearFilters} disabled={!filtersActive}>
               Clear filters
             </Button>
           }

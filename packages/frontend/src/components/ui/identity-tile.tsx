@@ -13,8 +13,8 @@ import { identityClasses, monogram } from '../../lib/identity';
 import { cn } from '../../lib/utils';
 
 const SIZE_CLASSES = {
-  md: 'h-10 w-10 rounded-[10px] text-[15px]',
-  sm: 'h-7 w-7 rounded-[7px] text-[12px]',
+  md: 'h-10 w-10 rounded-md text-lg',
+  sm: 'h-7 w-7 rounded-sm text-xs',
 } as const;
 
 export interface IdentityTileProps {

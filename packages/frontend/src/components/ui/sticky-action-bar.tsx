@@ -5,7 +5,7 @@
  * Task 5.1 (C6). Extracted from `AgentDetailPage`, which inlined it; the policy,
  * knowledge and flow-settings editors want the same thing.
  *
- * It offsets by `var(--sidebar-w)` rather than a hardcoded pixel value — the
+ * It offsets by `var(--rail-w)` rather than a hardcoded pixel value — the
  * mock's `left: 232px` is a mock-ism, and the real sidebar width is a token.
  */
 
@@ -37,14 +37,14 @@ export function StickyActionBar({
     <div
       role="region"
       aria-label={label}
-      style={{ left: 'var(--sidebar-w)' }}
+      style={{ left: 'var(--rail-w)' }}
       className={cn(
         'fixed right-0 bottom-0 z-40 border-t border-line bg-surface/95 px-8 py-4 shadow-bar backdrop-blur-[6px]',
         className,
       )}
     >
       <div className="flex items-center justify-between gap-4">
-        <div className="min-w-0 text-[13px] text-ink-2">{left}</div>
+        <div className="min-w-0 text-sm text-ink-2">{left}</div>
         <div className="flex shrink-0 items-center gap-3">{actions}</div>
       </div>
     </div>

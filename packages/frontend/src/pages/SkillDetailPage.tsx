@@ -183,7 +183,7 @@ export function SkillDetailPage() {
                 `v${skill.version}`,
                 attachmentLabel(skill.attached_agents),
                 provenance,
-                hasUpdateAvailable(skill) ? <UpdateAvailableChip key="update" size="xs" /> : null,
+                hasUpdateAvailable(skill) ? <UpdateAvailableChip key="update" /> : null,
               ]}
             />
           }
@@ -236,7 +236,7 @@ export function SkillDetailPage() {
             icon={RefreshCw}
             title={`A newer version is available from ${repoLabel(skill.source?.repo_url)}`}
             actions={
-              <Button size="sm" variant="soft" onClick={() => setReviewingUpdate(true)}>
+              <Button size="sm" variant="secondary" onClick={() => setReviewingUpdate(true)}>
                 Review update
               </Button>
             }

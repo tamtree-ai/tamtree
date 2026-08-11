@@ -195,7 +195,7 @@ function BudgetSummary({ budget, onEdit }: { budget: Budget; onEdit: () => void 
           {budget.enabled ? 'Enforced — new runs stop at the limit.' : 'Tracking only — not enforced.'}
         </p>
       </div>
-      <Button variant="soft" size="sm" onClick={onEdit}>
+      <Button variant="secondary" size="sm" onClick={onEdit}>
         Edit budget
       </Button>
     </div>

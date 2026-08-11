@@ -212,7 +212,7 @@ function WidgetList({
         <p className="mt-1 text-xs text-ink-3">
           Create one to embed a crew as a chat widget on your site.
         </p>
-        <Button className="mt-4" variant="soft" onClick={() => onOpen('new')}>
+        <Button className="mt-4" variant="secondary" onClick={() => onOpen('new')}>
           Create your first widget
         </Button>
       </div>

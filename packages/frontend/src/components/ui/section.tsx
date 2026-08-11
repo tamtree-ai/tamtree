@@ -70,20 +70,20 @@ export function Section({
         id={anchorId}
         aria-labelledby={headingId}
         className={cn(
-          'scroll-mt-20 rounded border border-line bg-surface p-5',
+          'scroll-mt-20 rounded border border-line bg-surface p-4',
           className,
         )}
       >
         <div className="mb-3 flex items-baseline justify-between gap-3">
-          <h2 id={headingId} className="flex items-center gap-1.5 text-[14px] font-semibold text-ink">
+          <h2 id={headingId} className="flex items-center gap-1.5 text-sm font-[580] text-ink">
             {Icon && <Icon size={14} aria-hidden className="shrink-0 text-ink-3" />}
             {title}
             {count && <span className="ml-1 font-medium text-ink-3">{count}</span>}
           </h2>
-          {actions ?? (description && <span className="text-[12px] text-ink-3">{description}</span>)}
+          {actions ?? (description && <span className="text-xs text-ink-3">{description}</span>)}
         </div>
         {children}
-        {footnote && <p className="mt-3 text-[12px] text-ink-3">{footnote}</p>}
+        {footnote && <p className="mt-3 text-xs text-ink-3">{footnote}</p>}
       </section>
     );
   }
@@ -92,7 +92,7 @@ export function Section({
     <section id={anchorId} aria-labelledby={headingId} className={cn('scroll-mt-20', className)}>
       <div className="mb-4 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
         <div className="min-w-0 flex-1">
-          <h2 id={headingId} className="flex items-center gap-2 text-xl font-semibold tracking-tight text-ink">
+          <h2 id={headingId} className="flex items-center gap-2 text-xl font-[620] tracking-[-0.01em] text-ink">
             {Icon && <Icon size={20} aria-hidden className="shrink-0 text-ink-3" />}
             {title}
             {count && <span className="ml-1.5 font-medium text-ink-3">{count}</span>}
@@ -103,8 +103,8 @@ export function Section({
         </div>
         {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
       </div>
-      <div className="rounded border border-line-2 bg-surface">{children}</div>
-      {footnote && <p className="mt-2 text-[12px] text-ink-3">{footnote}</p>}
+      <div className="rounded border border-line bg-surface">{children}</div>
+      {footnote && <p className="mt-2 text-xs text-ink-3">{footnote}</p>}
     </section>
   );
 }

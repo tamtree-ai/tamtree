@@ -20,6 +20,6 @@ export function Identifier({
   className?: string;
 }) {
   return (
-    <span className={cn('font-mono text-[12px] text-ink-3', className)}>{children}</span>
+    <span className={cn('font-mono text-xs text-ink-3', className)}>{children}</span>
   );
 }

@@ -385,7 +385,7 @@ export function McpServerToolsSection({
             action={
               <Button
                 className="mt-4"
-                variant="soft"
+                variant="secondary"
                 onClick={() => {
                   setSearch('');
                   setRisk('all');

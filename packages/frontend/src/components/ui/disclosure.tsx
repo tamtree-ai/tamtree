@@ -50,9 +50,9 @@ export function Disclosure({
       >
         {icon && <IconChip icon={icon} tone="neutral" size={32} />}
         <span className="min-w-0 flex-1">
-          <span className="block text-[14px] font-semibold text-ink">{title}</span>
+          <span className="block text-base font-semibold text-ink">{title}</span>
           {description && (
-            <span className="mt-0.5 block text-[12px] text-ink-3">{description}</span>
+            <span className="mt-0.5 block text-xs text-ink-3">{description}</span>
           )}
         </span>
         <ChevronDown

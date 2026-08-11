@@ -239,7 +239,7 @@ export function RunsPage() {
             <>
               <p className="text-sm text-ink-2">No runs match these filters.</p>
               <p className="mt-1 text-xs text-ink-3">Try a wider time range, or clear them.</p>
-              <Button className="mt-4" variant="soft" onClick={() => void navigate('/runs')}>
+              <Button className="mt-4" variant="secondary" onClick={() => void navigate('/runs')}>
                 Clear filters
               </Button>
             </>
@@ -249,7 +249,7 @@ export function RunsPage() {
               <p className="mt-1 text-xs text-ink-3">
                 Open a workflow and press Test run — every execution lands here.
               </p>
-              <Button className="mt-4" variant="soft" onClick={() => void navigate('/flows')}>
+              <Button className="mt-4" variant="secondary" onClick={() => void navigate('/flows')}>
                 Go to workflows
               </Button>
             </>

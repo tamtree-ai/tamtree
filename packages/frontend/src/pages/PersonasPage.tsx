@@ -97,7 +97,7 @@ export function PersonasPage() {
           <p className="mt-1 text-xs text-ink-3">
             Add a persona so your agents speak with a consistent voice.
           </p>
-          <Button className="mt-4" variant="soft" onClick={() => setAdding(true)}>
+          <Button className="mt-4" variant="secondary" onClick={() => setAdding(true)}>
             Add your first persona
           </Button>
         </div>

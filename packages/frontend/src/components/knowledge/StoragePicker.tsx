@@ -210,7 +210,7 @@ export function StoragePicker({
                       <Button
                         type="button"
                         size="sm"
-                        variant="soft"
+                        variant="secondary"
                         onClick={() => setConfiguring(null)}
                       >
                         Cancel

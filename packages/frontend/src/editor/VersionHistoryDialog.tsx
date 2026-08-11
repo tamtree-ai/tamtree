@@ -247,7 +247,7 @@ export function VersionHistoryDialog({
                           Cancel
                         </Button>
                         <Button
-                          variant="soft"
+                          variant="secondary"
                           size="sm"
                           onClick={() => rollback.mutate(version.version)}
                           disabled={rollback.isPending}

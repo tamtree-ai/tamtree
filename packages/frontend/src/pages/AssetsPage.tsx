@@ -158,7 +158,7 @@ export function AssetsPage() {
                 : 'Once files are uploaded or a workflow saves output, they’ll appear here.'}
             </p>
             {canWrite && (
-              <Button className="mt-4" variant="soft" onClick={() => setUploadOpen(true)}>
+              <Button className="mt-4" variant="secondary" onClick={() => setUploadOpen(true)}>
                 Upload your first file
               </Button>
             )}

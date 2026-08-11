@@ -53,8 +53,8 @@ export function Row({ icon, title, meta, badge, actions, className }: RowProps) 
       {icon}
       {/* min-w-0 is what allows the truncation below to actually happen. */}
       <div className="min-w-0 flex-1">
-        <div className="truncate text-[14px] font-medium text-ink">{title}</div>
-        {meta && <div className="truncate text-[12px] text-ink-3">{meta}</div>}
+        <div className="truncate text-base font-medium text-ink">{title}</div>
+        {meta && <div className="truncate text-xs text-ink-3">{meta}</div>}
       </div>
       {badge}
       {actions}
@@ -80,11 +80,11 @@ export function RowAddButton({ label, onClick, available, disabled }: RowAddButt
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="group flex w-full items-center gap-3 border-t border-line px-4 py-3 text-left text-[13px] font-medium text-ink-3 transition-colors hover:text-brand-ink disabled:pointer-events-none disabled:opacity-65"
+      className="group flex w-full items-center gap-3 border-t border-line px-4 py-3 text-left text-sm font-medium text-ink-3 transition-colors hover:text-brand-ink disabled:pointer-events-none disabled:opacity-65"
     >
       <span
         aria-hidden
-        className="grid size-8 shrink-0 place-items-center rounded-[10px] bg-nested text-ink-3 transition-colors group-hover:bg-brand-soft group-hover:text-brand-ink"
+        className="grid size-8 shrink-0 place-items-center rounded-md bg-nested text-ink-3 transition-colors group-hover:bg-brand-soft group-hover:text-brand-ink"
       >
         <Plus className="size-4" />
       </span>

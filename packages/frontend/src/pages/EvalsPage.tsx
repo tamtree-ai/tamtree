@@ -278,7 +278,7 @@ function CasesCard({ suite }: { suite: EvalSuite }) {
     <div className="rounded border border-line bg-surface">
       <div className="flex items-center justify-between border-b border-line px-4.5 py-3">
         <h2 className="text-[14.5px] font-[650] text-ink">Test conversations</h2>
-        <Button variant="soft" size="sm" onClick={() => setAdding(true)}>
+        <Button variant="secondary" size="sm" onClick={() => setAdding(true)}>
           + New check
         </Button>
       </div>
@@ -381,7 +381,7 @@ function RunsCard({ suite }: { suite: EvalSuite }) {
             ))}
           </select>
           <Button
-            variant="soft"
+            variant="secondary"
             size="sm"
             disabled={!flowId || suite.case_count === 0 || trigger.isPending}
             onClick={() => trigger.mutate()}
@@ -566,7 +566,7 @@ function GatesCard({ suite }: { suite: EvalSuite }) {
           <span className="text-[12.5px] text-ink-3">%</span>
           <Button
             size="sm"
-            variant="soft"
+            variant="secondary"
             disabled={!flowId || attach.isPending}
             onClick={() => attach.mutate()}
           >

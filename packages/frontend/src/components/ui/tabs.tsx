@@ -52,13 +52,13 @@ export const TabsTrigger = forwardRef<
       className={cn(
         variant === 'segmented' &&
           cn(
-            'group flex min-w-[186px] flex-1 items-center gap-2.5 rounded-[9px] border border-transparent px-3 py-2.5 text-left text-ink-2',
+            'group flex min-w-[186px] flex-1 items-center gap-2.5 rounded-btn border border-transparent px-3 py-2.5 text-left text-ink-2',
             'transition-colors hover:bg-black/3',
-            'data-[state=active]:border-line data-[state=active]:bg-surface data-[state=active]:text-ink data-[state=active]:shadow-[var(--elev-1)]',
+            'data-[state=active]:border-line data-[state=active]:bg-surface data-[state=active]:text-ink',
           ),
         variant === 'underline' &&
           cn(
-            'flex items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-3 py-2.5 text-[13.5px] font-medium text-ink-3',
+            'flex items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-3 py-2.5 text-sm font-medium text-ink-3',
             'transition-colors hover:text-ink-2',
             'data-[state=active]:border-brand data-[state=active]:text-ink',
           ),
@@ -77,7 +77,7 @@ export function TabCount({ count, active }: { count: number; active?: boolean })
   return (
     <span
       className={cn(
-        'rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums',
+        'rounded-full px-1.5 py-0.5 text-xs font-semibold tabular-nums',
         active ? 'bg-brand-soft text-brand-ink' : 'bg-surface-2 text-ink-3',
       )}
     >

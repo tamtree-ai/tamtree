@@ -38,7 +38,7 @@ export function Tooltip({ content, children, className }: TooltipProps) {
       <span
         role="tooltip"
         className={cn(
-          'glass pointer-events-none absolute bottom-[calc(100%+8px)] left-1/2 z-40 w-[262px] -translate-x-1/2 rounded-[10px] border border-line-2 px-3 py-2.5 text-left text-[12px] leading-[1.45] font-normal text-ink shadow-[var(--elev-3)] transition-[opacity,transform] duration-[var(--dur-fast)] [transition-timing-function:var(--ease)]',
+          'glass pointer-events-none absolute bottom-[calc(100%+8px)] left-1/2 z-40 w-[262px] -translate-x-1/2 rounded-md border border-line-2 px-3 py-2.5 text-left text-xs leading-[1.45] font-normal text-ink shadow-pop transition-[opacity,transform] duration-[var(--fast)] [transition-timing-function:var(--ease)]',
           open ? 'translate-y-0 opacity-100' : 'translate-y-[3px] opacity-0',
         )}
       >

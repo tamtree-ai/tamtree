@@ -93,7 +93,7 @@ const STATE_CLASS: Record<TileState, string> = {
   running: 'border-[3px] border-brand tamtree-tile-running',
   errored: 'border-[3px] border-danger shadow-[0_0_0_3px_var(--danger-soft)]',
   warn: 'border-[3px] border-warn',
-  selected: 'border border-brand shadow-[0_0_0_2px_var(--brand),var(--shadow-lg)] scale-[1.06]',
+  selected: 'border border-brand shadow-[0_0_0_2px_var(--brand),var(--shadow-pop)] scale-[1.06]',
   succeeded: 'border-[3px] border-good',
   idle: 'border hover:border-brand hover:shadow-[0_0_0_1px_var(--brand)]',
 };

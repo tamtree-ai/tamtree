@@ -277,8 +277,8 @@ function SkillCard({
       description={skill.description}
       chips={
         <>
-          <SkillStatusBadge status={skill.scan_status} size="xs" />
-          {hasUpdateAvailable(skill) && <UpdateAvailableChip size="xs" />}
+          <SkillStatusBadge status={skill.scan_status} />
+          {hasUpdateAvailable(skill) && <UpdateAvailableChip />}
           {blocking > 0 ? (
             <CountChip
               count={blocking}
@@ -369,8 +369,8 @@ function SkillsTable({
               </td>
               <td className="px-4.5 py-3">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <SkillStatusBadge status={skill.scan_status} size="xs" />
-                  {hasUpdateAvailable(skill) && <UpdateAvailableChip size="xs" />}
+                  <SkillStatusBadge status={skill.scan_status} />
+                  {hasUpdateAvailable(skill) && <UpdateAvailableChip />}
                 </div>
               </td>
               <td className="px-4.5 py-3 text-ink-2">v{skill.version}</td>
@@ -635,7 +635,7 @@ export function SkillsPage() {
           detail="A skill is a reusable procedure you write once — a refund policy, a house style, a checklist — and attach to any agent that needs it."
           action={
             <div className="mt-4 flex flex-col items-center gap-2">
-              <Button variant="soft" onClick={() => setAdding(true)}>
+              <Button variant="secondary" onClick={() => setAdding(true)}>
                 Create your first skill
               </Button>
             </div>
@@ -705,7 +705,7 @@ export function SkillsPage() {
               title="No skills match these filters."
               detail="Try a different search, tab, or filter."
               action={
-                <Button className="mt-4" variant="soft" onClick={clearFilters}>
+                <Button className="mt-4" variant="secondary" onClick={clearFilters}>
                   Clear filters
                 </Button>
               }

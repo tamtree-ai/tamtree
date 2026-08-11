@@ -45,6 +45,7 @@ class StudioRunOut:
             trigger_type (str):
             trust_status (str):
             error_details (Union['ErrorDetailsOut', None, Unset]):
+            output_ref (Union[None, Unset, str]):
     """
 
     completed_at: Union[None, datetime.datetime]
@@ -64,6 +65,7 @@ class StudioRunOut:
     trigger_type: str
     trust_status: str
     error_details: Union["ErrorDetailsOut", None, Unset] = UNSET
+    output_ref: Union[None, Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -122,6 +124,12 @@ class StudioRunOut:
         else:
             error_details = self.error_details
 
+        output_ref: Union[None, Unset, str]
+        if isinstance(self.output_ref, Unset):
+            output_ref = UNSET
+        else:
+            output_ref = self.output_ref
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -146,6 +154,8 @@ class StudioRunOut:
         )
         if error_details is not UNSET:
             field_dict["error_details"] = error_details
+        if output_ref is not UNSET:
+            field_dict["output_ref"] = output_ref
 
         return field_dict
 
@@ -244,6 +254,15 @@ class StudioRunOut:
 
         error_details = _parse_error_details(d.pop("error_details", UNSET))
 
+        def _parse_output_ref(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        output_ref = _parse_output_ref(d.pop("output_ref", UNSET))
+
         studio_run_out = cls(
             completed_at=completed_at,
             created_at=created_at,
@@ -262,6 +281,7 @@ class StudioRunOut:
             trigger_type=trigger_type,
             trust_status=trust_status,
             error_details=error_details,
+            output_ref=output_ref,
         )
 
         studio_run_out.additional_properties = d

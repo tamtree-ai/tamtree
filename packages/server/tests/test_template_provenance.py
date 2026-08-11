@@ -1,5 +1,6 @@
-"""A1/A2 — template provenance (`template_installs` / `template_install_resources`,
-migration `0089`):
+"""A1/A2/A3/A4 — template provenance (`template_installs` /
+`template_install_resources`, migration `0089`, and the two read APIs over
+them):
 
 - grants: `tamtree_app` holds full CRUD on both tables, `tamtree_engine` and
   `tamtree_ai` hold nothing — the pinned matrix in
@@ -11,11 +12,14 @@ migration `0089`):
 - a failing (re-)install rolls back the provenance rows with everything else
   (the `0035` guarantee, re-asserted for the new tables);
 - an imported skill's `skill_source_refs.source_name` is the package name
-  (the `template_io.py:1101` one-liner).
+  (the `template_io.py:1101` one-liner);
+- `GET /api/templates/installs` / `installs/{id}`: shapes, resource
+  `display_name`/`exists`, tombstone on a deleted resource, 404 on an unknown
+  id, RLS through the route (not just the table);
+- `GET /api/templates/origin/{kind}/{resource_id}`: 200 shape, 404 on no
+  recorded origin.
 
-A3/A4 (the read APIs) are a later batch — these tests reach the tables
-directly, the way `test_skill_provenance.py`'s RLS test reaches
-`skill_source_refs` directly.
+A5/A6 (the UI) are a later batch.
 """
 
 import dataclasses
@@ -346,3 +350,161 @@ async def test_imported_skills_source_name_is_the_package_name(
             )
         ).one()
     assert row.source_name == "support-escalation-crew"
+
+
+# -- A3: GET /api/templates/installs -----------------------------------------------
+
+
+async def test_list_installs_is_newest_first_with_resource_counts(
+    importer: httpx.AsyncClient,
+) -> None:
+    first = await importer.post(
+        "/api/templates/import", json={"gallery": "support-crew"}, headers=CSRF
+    )
+    assert first.status_code == 201, first.text
+    second = await importer.post(
+        "/api/templates/import", json={"gallery": "data-stamper"}, headers=CSRF
+    )
+    assert second.status_code == 201, second.text
+
+    listed = await importer.get("/api/templates/installs")
+    assert listed.status_code == 200, listed.text
+    items = listed.json()["items"]
+    assert [item["package_name"] for item in items] == ["data-stamper", "support-crew"]
+    assert items[0]["id"] == second.json()["install_id"]
+    assert items[0]["source_kind"] == "gallery"
+    assert items[0]["source_ref"] == "data-stamper"
+    # a resource-bearing count, not the literal zero a naive join would give
+    assert items[0]["resource_count"] == sum(
+        len(second.json()[field])
+        for field in ("flows", "agents", "skills", "personas", "knowledge_bases", "policies")
+    )
+
+
+async def test_list_installs_resolves_imported_by_to_a_display_name(
+    importer: httpx.AsyncClient,
+) -> None:
+    resp = await importer.post(
+        "/api/templates/import", json={"gallery": "support-crew"}, headers=CSRF
+    )
+    assert resp.status_code == 201, resp.text
+
+    listed = await importer.get("/api/templates/installs")
+    assert listed.status_code == 200, listed.text
+    # `_register`'s fixture registers as "Provenance importer"
+    assert listed.json()["items"][0]["imported_by"] == "Provenance importer"
+
+
+async def test_installs_list_is_scoped_by_workspace_through_the_route(
+    exporter: httpx.AsyncClient, importer: httpx.AsyncClient
+) -> None:
+    """RLS through the actual route, not just the table directly (that's
+    `test_installs_are_invisible_across_workspaces` above)."""
+    resp = await importer.post(
+        "/api/templates/import", json={"gallery": "support-crew"}, headers=CSRF
+    )
+    assert resp.status_code == 201, resp.text
+
+    listed = await exporter.get("/api/templates/installs")
+    assert listed.status_code == 200, listed.text
+    assert listed.json()["items"] == []
+
+
+# -- A3: GET /api/templates/installs/{id} ------------------------------------------
+
+
+async def test_get_install_returns_resources_with_display_names(
+    importer: httpx.AsyncClient,
+) -> None:
+    resp = await importer.post(
+        "/api/templates/import", json={"gallery": "support-escalation-crew"}, headers=CSRF
+    )
+    assert resp.status_code == 201, resp.text
+    created = resp.json()
+
+    detail = await importer.get(f"/api/templates/installs/{created['install_id']}")
+    assert detail.status_code == 200, detail.text
+    body = detail.json()
+    assert body["package_name"] == "support-escalation-crew"
+
+    by_kind_slug = {(r["kind"], r["slug"]): r for r in body["resources"]}
+    agent = by_kind_slug[("Agent", "escalation-lead")]
+    assert agent["resource_id"] == created["agents"]["escalation-lead"]
+    assert agent["exists"] is True
+    assert agent["display_name"] == "Escalation lead"
+
+
+async def test_get_install_404s_on_an_unknown_id(importer: httpx.AsyncClient) -> None:
+    detail = await importer.get(f"/api/templates/installs/{uuid.uuid4()}")
+    assert detail.status_code == 404, detail.text
+
+
+async def test_get_install_is_404_across_workspaces(
+    exporter: httpx.AsyncClient, importer: httpx.AsyncClient
+) -> None:
+    resp = await importer.post(
+        "/api/templates/import", json={"gallery": "support-crew"}, headers=CSRF
+    )
+    assert resp.status_code == 201, resp.text
+
+    detail = await exporter.get(f"/api/templates/installs/{resp.json()['install_id']}")
+    assert detail.status_code == 404, detail.text
+
+
+async def test_get_install_tombstones_a_deleted_resource(
+    importer: httpx.AsyncClient,
+) -> None:
+    """A1's deletion semantics: the row survives the resource and renders as
+    a tombstone (`exists: false`, `display_name: null`) rather than dropping
+    out of the list or breaking the response."""
+    resp = await importer.post(
+        "/api/templates/import", json={"gallery": "support-escalation-crew"}, headers=CSRF
+    )
+    assert resp.status_code == 201, resp.text
+    created = resp.json()
+    kb_id = created["knowledge_bases"]["product-help-center"]
+
+    deleted = await importer.delete(f"/api/knowledge-bases/{kb_id}", headers=CSRF)
+    assert deleted.status_code == 204, deleted.text
+
+    detail = await importer.get(f"/api/templates/installs/{created['install_id']}")
+    assert detail.status_code == 200, detail.text
+    by_kind_slug = {(r["kind"], r["slug"]): r for r in detail.json()["resources"]}
+    tombstoned = by_kind_slug[("KnowledgeBase", "product-help-center")]
+    assert tombstoned["exists"] is False
+    assert tombstoned["display_name"] is None
+    # everything else in the same install is unaffected
+    assert by_kind_slug[("Agent", "escalation-lead")]["exists"] is True
+
+
+# -- A4: GET /api/templates/origin/{kind}/{resource_id} -----------------------------
+
+
+async def test_get_origin_returns_the_owning_install(importer: httpx.AsyncClient) -> None:
+    resp = await importer.post(
+        "/api/templates/import", json={"gallery": "support-escalation-crew"}, headers=CSRF
+    )
+    assert resp.status_code == 201, resp.text
+    created = resp.json()
+    agent_id = created["agents"]["escalation-lead"]
+
+    origin = await importer.get(f"/api/templates/origin/Agent/{agent_id}")
+    assert origin.status_code == 200, origin.text
+    body = origin.json()
+    assert body["install_id"] == created["install_id"]
+    assert body["package_name"] == "support-escalation-crew"
+    assert body["slug"] == "escalation-lead"
+
+
+async def test_get_origin_404s_for_a_resource_with_no_recorded_origin(
+    importer: httpx.AsyncClient,
+) -> None:
+    created = await importer.post(
+        "/api/agents",
+        json={"name": "Hand-built agent", "instructions": "Do the thing."},
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+
+    origin = await importer.get(f"/api/templates/origin/Agent/{created.json()['id']}")
+    assert origin.status_code == 404, origin.text

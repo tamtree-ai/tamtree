@@ -20,9 +20,11 @@ import base64
 import binascii
 import io
 import zipfile
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import yaml
 from fastapi import APIRouter, Depends, Response
@@ -30,6 +32,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_sdk import SafeHttpClient, TemplateManifest, WorkspaceContext
+from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES, GROUP_NODES
 
 from tamtree_server.audit import _actor_user_id, record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
@@ -195,6 +198,49 @@ class ImportResponse(BaseModel):
     policies: dict[str, str]
 
 
+class InstallSummaryOut(BaseModel):
+    id: str
+    package_name: str
+    package_version: str
+    source_kind: str
+    source_ref: str | None
+    # A3: the importer's *display name*, not their id — resolved server-side
+    # (LEFT JOIN users) the same way `guardrails_api.py`'s change-history
+    # `actor_name` is, because that is what the Installed-packages list (A5)
+    # needs directly. `None` for an api-key/system import or a since-deleted
+    # user, same as `record_audit`'s own actor resolution.
+    imported_by: str | None
+    created_at: datetime
+    resource_count: int
+
+
+class InstallResourceOut(BaseModel):
+    kind: str
+    slug: str
+    resource_id: str
+    # `None` for a kind this server build doesn't know how to resolve a name
+    # for (forward compat with a future ninth kind); distinct from `exists`
+    # being `False`, which means the row is a tombstone.
+    display_name: str | None
+    exists: bool
+
+
+class InstallDetailOut(InstallSummaryOut):
+    resources: list[InstallResourceOut]
+
+
+class InstallListOut(BaseModel):
+    items: list[InstallSummaryOut]
+
+
+class OriginOut(BaseModel):
+    install_id: str
+    package_name: str
+    package_version: str
+    slug: str
+    imported_at: datetime
+
+
 class GalleryEntry(BaseModel):
     name: str
     version: str
@@ -347,6 +393,62 @@ async def _record_install(
             )
             resource_count += 1
     return str(install_id), resource_count
+
+
+# A4: the table each directly-modeled kind lives in — all six share a `name`
+# column, which doubles as the display name (there is no separate title
+# field anywhere in this closure).
+_DIRECT_KIND_TABLES: dict[str, str] = {
+    "Flow": "flows",
+    "Agent": "agents",
+    "Skill": "skills",
+    "Persona": "personas",
+    "KnowledgeBase": "knowledge_bases",
+    "Policy": "policies",
+}
+
+# KnowledgeSource and Node are declarative extensions (0051): both kinds
+# share one table, keyed apart by `family`, and `name` there is already the
+# author-facing identifier — not a separate display column.
+_DECLARATIVE_KIND_FAMILIES: dict[str, str] = {
+    "KnowledgeSource": GROUP_KNOWLEDGE_SOURCES,
+    "Node": GROUP_NODES,
+}
+
+
+async def _resolve_display_names(
+    conn: AsyncConnection, workspace_id: str, rows: Sequence[Any]
+) -> dict[tuple[str, str], str]:
+    """A3: `display_name` for a batch of `(kind, resource_id)` resource rows.
+    One query per *kind actually present* — eight is the ceiling, not the
+    common case, since most installs don't touch every kind. A resource_id
+    missing from its table is the tombstone case (A1's deletion semantics):
+    it is simply absent from the returned mapping, not an error."""
+    by_kind: dict[str, list[str]] = {}
+    for row in rows:
+        by_kind.setdefault(row.kind, []).append(str(row.resource_id))
+
+    names: dict[tuple[str, str], str] = {}
+    for kind, ids in by_kind.items():
+        if kind in _DIRECT_KIND_TABLES:
+            table = _DIRECT_KIND_TABLES[kind]
+            found = await conn.execute(
+                text(f"SELECT id, name FROM {table} WHERE workspace_id = :ws AND id = ANY(:ids)"),
+                {"ws": workspace_id, "ids": ids},
+            )
+        elif kind in _DECLARATIVE_KIND_FAMILIES:
+            found = await conn.execute(
+                text(
+                    "SELECT id, name FROM declarative_extensions"
+                    " WHERE workspace_id = :ws AND family = :family AND id = ANY(:ids)"
+                ),
+                {"ws": workspace_id, "family": _DECLARATIVE_KIND_FAMILIES[kind], "ids": ids},
+            )
+        else:
+            continue  # forward compat: an unrecognized kind resolves to no name
+        for found_row in found:
+            names[(kind, str(found_row.id))] = found_row.name
+    return names
 
 
 # -- routes ---------------------------------------------------------------------
@@ -541,3 +643,121 @@ async def list_gallery(ctx: WorkspaceDep, deps: DepsDep) -> GalleryPage:
                 )
             )
     return GalleryPage(items=items)
+
+
+@templates_router.get("/templates/installs")
+async def list_installs(ctx: WorkspaceDep, deps: DepsDep) -> InstallListOut:
+    """A3: "what did package X give me" — every install in this workspace,
+    newest first."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT ti.id, ti.package_name, ti.package_version, ti.source_kind,"
+                    "  ti.source_ref, u.display_name AS imported_by, ti.created_at,"
+                    "  (SELECT count(*) FROM template_install_resources r"
+                    "    WHERE r.install_id = ti.id) AS resource_count"
+                    " FROM template_installs ti LEFT JOIN users u ON u.id = ti.imported_by"
+                    " ORDER BY ti.created_at DESC"
+                )
+            )
+        ).all()
+    return InstallListOut(
+        items=[
+            InstallSummaryOut(
+                id=str(row.id),
+                package_name=row.package_name,
+                package_version=row.package_version,
+                source_kind=row.source_kind,
+                source_ref=row.source_ref,
+                imported_by=row.imported_by,
+                created_at=row.created_at,
+                resource_count=row.resource_count,
+            )
+            for row in rows
+        ]
+    )
+
+
+@templates_router.get("/templates/installs/{install_id}")
+async def get_install(install_id: str, ctx: WorkspaceDep, deps: DepsDep) -> InstallDetailOut:
+    """A3: "what did package X give me", one install's full resource list.
+    A tombstoned resource (A1's deletion semantics) renders with
+    `exists: false` and `display_name: null` rather than dropping out — a
+    package the workspace has since edited down still answers the question."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        install_row = (
+            await conn.execute(
+                text(
+                    "SELECT ti.id, ti.package_name, ti.package_version, ti.source_kind,"
+                    "  ti.source_ref, u.display_name AS imported_by, ti.created_at"
+                    " FROM template_installs ti LEFT JOIN users u ON u.id = ti.imported_by"
+                    " WHERE ti.id = :id"
+                ),
+                {"id": install_id},
+            )
+        ).one_or_none()
+        if install_row is None:
+            raise ApiError(404, "not_found", "no install with that id in this workspace")
+        resource_rows = (
+            await conn.execute(
+                text(
+                    "SELECT kind, slug, resource_id FROM template_install_resources"
+                    " WHERE install_id = :id ORDER BY kind, slug"
+                ),
+                {"id": install_id},
+            )
+        ).all()
+        display_names = await _resolve_display_names(conn, ctx.workspace_id, resource_rows)
+
+    return InstallDetailOut(
+        id=str(install_row.id),
+        package_name=install_row.package_name,
+        package_version=install_row.package_version,
+        source_kind=install_row.source_kind,
+        source_ref=install_row.source_ref,
+        imported_by=install_row.imported_by,
+        created_at=install_row.created_at,
+        resource_count=len(resource_rows),
+        resources=[
+            InstallResourceOut(
+                kind=row.kind,
+                slug=row.slug,
+                resource_id=str(row.resource_id),
+                display_name=display_names.get((row.kind, str(row.resource_id))),
+                exists=(row.kind, str(row.resource_id)) in display_names,
+            )
+            for row in resource_rows
+        ],
+    )
+
+
+@templates_router.get("/templates/origin/{kind}/{resource_id}")
+async def get_origin(kind: str, resource_id: str, ctx: WorkspaceDep, deps: DepsDep) -> OriginOut:
+    """A4: "where did this resource come from" — a standalone lookup a detail
+    page fetches alongside its main query, rather than a field threaded
+    through every detail response (seven detail APIs would each need a new
+    join for a chip off their critical path)."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT ti.id AS install_id, ti.package_name, ti.package_version,"
+                    "  tir.slug, tir.created_at AS imported_at"
+                    " FROM template_install_resources tir"
+                    " JOIN template_installs ti ON ti.id = tir.install_id"
+                    " WHERE tir.workspace_id = :ws AND tir.kind = :kind"
+                    "  AND tir.resource_id = :resource_id"
+                ),
+                {"ws": ctx.workspace_id, "kind": kind, "resource_id": resource_id},
+            )
+        ).one_or_none()
+    if row is None:
+        raise ApiError(404, "not_found", "no recorded origin for this resource")
+    return OriginOut(
+        install_id=str(row.install_id),
+        package_name=row.package_name,
+        package_version=row.package_version,
+        slug=row.slug,
+        imported_at=row.imported_at,
+    )

@@ -42,7 +42,7 @@ import { SkillUpdateReview } from '../components/skills/SkillUpdateReview';
 import { SkillVersionHistoryWidget } from '../components/skills/SkillVersionHistory';
 import { useSkillEditor } from '../components/skills/useSkillEditor';
 import { InstructionsEditor } from '../components/editor/InstructionsEditor';
-import { Button, ConfirmDialog, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuTrigger, MetaBar, Notice, PageHeader, RailEmpty, RailStat, RailWidget, Section, Skeleton, StatusDot, StickyActionBar, useToast } from '../components/ui';
+import { Button, ConfirmDialog, DETAIL_GRID_COLUMNS, DETAIL_PAGE_WRAPPER, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuTrigger, MetaBar, Notice, PageHeader, RailEmpty, RailStat, RailWidget, Section, Skeleton, StatusDot, StickyActionBar, useToast } from '../components/ui';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { ApiError } from '../lib/api';
 import { formatTimestamp } from '../lib/format';
@@ -57,8 +57,6 @@ import {
 import { checkSkillUpstream, deleteSkill, type Skill } from '../lib/skills';
 import { NAME_MAX_LENGTH } from '../lib/skillmd';
 
-const DETAIL_PAGE_WRAPPER = 'mx-auto flex max-w-[1280px] flex-col gap-6';
-const DETAIL_GRID_COLUMNS = 'minmax(0, 760px) minmax(320px, 1fr)';
 
 const BODY_PLACEHOLDER =
   'Write the procedure the agent should follow — the steps, the rules, the examples. Plain words beat clever prompting.';

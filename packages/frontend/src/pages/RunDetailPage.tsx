@@ -477,7 +477,7 @@ function StepInspector({
 
   return (
     <div className="rounded border border-line bg-surface">
-      <div className="flex items-center justify-between border-b border-line px-4.5 py-3">
+      <div className="flex items-center justify-between border-b border-line px-6 py-3">
         <h2 className="text-base font-[650] text-ink">
           Step {index + 1} · {displayName}
         </h2>
@@ -785,7 +785,7 @@ export function RunDetailPage() {
 
       {steps.length > 0 && (
         <div className="mt-6 rounded border border-line bg-surface">
-          <div className="flex items-center justify-between border-b border-line px-4.5 py-3">
+          <div className="flex items-center justify-between border-b border-line px-6 py-3">
             <h2 className="text-base font-[650] text-ink">Where the time went</h2>
             <span className="text-sm text-ink-3">each bar is one step, to scale</span>
           </div>
@@ -804,7 +804,7 @@ export function RunDetailPage() {
           be unreachable for exactly the runs it was written for. */}
       {steps.length === 0 && traceEvents.length > 0 && (
         <div className="mt-6 rounded border border-line bg-surface">
-          <div className="flex items-center justify-between border-b border-line px-4.5 py-3">
+          <div className="flex items-center justify-between border-b border-line px-6 py-3">
             <h2 className="text-base font-[650] text-ink">What the agent did</h2>
             <span className="text-sm text-ink-3">this run worked as one agent, not steps</span>
           </div>
@@ -822,12 +822,12 @@ export function RunDetailPage() {
 
       <div className="mt-6 grid items-start gap-4 lg:grid-cols-[1.1fr_0.9fr]">
         <div className="rounded border border-line bg-surface">
-          <div className="flex items-center justify-between border-b border-line px-4.5 py-3">
+          <div className="flex items-center justify-between border-b border-line px-6 py-3">
             <h2 className="text-base font-[650] text-ink">What happened, step by step</h2>
             <span className="text-sm text-ink-3">click a step for its output</span>
           </div>
           {steps.length === 0 && (
-            <p className="px-4.5 py-6 text-sm text-ink-3">
+            <p className="px-6 py-6 text-sm text-ink-3">
               {!terminal
                 ? 'Waiting for the first step…'
                 : traceEvents.length > 0
@@ -848,7 +848,7 @@ export function RunDetailPage() {
                   type="button"
                   onClick={() => step.node_id && setPicked(step.node_id)}
                   className={cn(
-                    'flex w-full items-center gap-3 border-b border-line px-4.5 py-3 text-left last:border-b-0 hover:bg-surface-2',
+                    'flex w-full items-center gap-3 border-b border-line px-6 py-3 text-left last:border-b-0 hover:bg-surface-2',
                     isSelected && 'bg-surface-2',
                   )}
                 >

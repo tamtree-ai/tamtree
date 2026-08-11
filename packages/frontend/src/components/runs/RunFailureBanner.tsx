@@ -62,7 +62,7 @@ export function RunFailureBanner({
       role="alert"
       data-testid="run-failure-banner"
       data-category={failure.category}
-      className={cn('mt-6 rounded border px-4.5 py-3.5', tone.box)}
+      className={cn('mt-6 rounded border px-6 py-3.5', tone.box)}
     >
       <h2 className={cn('text-base font-[650]', tone.title)}>{copy.title}</h2>
       <p className={cn('mt-1 text-sm', tone.body)}>{copy.lead}</p>

@@ -112,7 +112,7 @@ export function ObservabilityConnectors({ capturePrompts }: { capturePrompts: bo
       className="rounded border border-line bg-surface"
       data-testid="workspace-connectors"
     >
-      <div className="border-b border-line px-4.5 py-3">
+      <div className="border-b border-line px-6 py-3">
         <h2 className="text-base font-[650] text-ink">Your own platforms</h2>
         <p className="mt-0.5 text-sm text-ink-3">
           Send this workspace’s traces to a platform you control, in addition to wherever your

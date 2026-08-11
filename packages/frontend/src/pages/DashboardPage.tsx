@@ -7,6 +7,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
+import { Home } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
@@ -15,6 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatStri
 import { detectorCopy, listDriftAlerts } from '../lib/guardrails';
 import { getInsightsSummary, type InsightsSummary, type QualityRow } from '../lib/insights';
 import { driftSummary } from '../trust/DriftAlerts';
+import { usePageHeader } from '../layouts/AppShell';
 
 const RANGES = [
   { value: '7', label: 'Last 7 days' },
@@ -85,6 +87,7 @@ function LegendChip({ color, label }: { color: string; label: string }) {
 }
 
 export function DashboardPage() {
+  usePageHeader({ title: 'Home', icon: Home });
   const [days, setDays] = useState('30');
   const query = useQuery({
     queryKey: ['insights', days],
@@ -95,7 +98,6 @@ export function DashboardPage() {
     <div className="p-8">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold text-ink">Home</h1>
           <p className="mt-1 text-sm text-ink-3">
             Spend, quality, and activity across your workspace.
           </p>
@@ -138,11 +140,11 @@ function GuardrailDriftTile() {
   const items = alerts.data?.items ?? [];
   return (
     <div className="rounded border border-line bg-surface">
-      <div className="border-b border-line px-4.5 py-3">
+      <div className="border-b border-line px-6 py-3">
         <h2 className="text-sm font-semibold text-ink">Guardrail drift</h2>
       </div>
       {items.length === 0 ? (
-        <div className="flex flex-col items-center justify-center px-4.5 py-8 text-center">
+        <div className="flex flex-col items-center justify-center px-6 py-8 text-center">
           <p className="text-sm text-ink-2">No checks are firing more than usual.</p>
           <p className="mt-1 text-sm text-ink-3">
             Each check’s rate is compared with the week before it.
@@ -153,7 +155,7 @@ function GuardrailDriftTile() {
           {items.map((alert) => (
             <li
               key={`${alert.detector}-${alert.flow_id}-${alert.flow_version}`}
-              className="flex items-start gap-3 border-b border-line px-4.5 py-3 last:border-b-0"
+              className="flex items-start gap-3 border-b border-line px-6 py-3 last:border-b-0"
             >
               <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-warn-soft text-sm text-warn-ink">
                 ⚠
@@ -274,11 +276,11 @@ function DashboardBody({ data }: { data: InsightsSummary }) {
       {/* most-active flows + drift alerts (quality, then guardrails) */}
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         <div className="rounded border border-line bg-surface">
-          <div className="border-b border-line px-4.5 py-3">
+          <div className="border-b border-line px-6 py-3">
             <h2 className="text-sm font-semibold text-ink">Most active workflows</h2>
           </div>
           {topFlows.length === 0 ? (
-            <p className="px-4.5 py-8 text-center text-sm text-ink-3">
+            <p className="px-6 py-8 text-center text-sm text-ink-3">
               No runs in this range yet.
             </p>
           ) : (
@@ -322,11 +324,11 @@ function DashboardBody({ data }: { data: InsightsSummary }) {
         </div>
 
         <div className="rounded border border-line bg-surface">
-          <div className="border-b border-line px-4.5 py-3">
+          <div className="border-b border-line px-6 py-3">
             <h2 className="text-sm font-semibold text-ink">Quality drift</h2>
           </div>
           {drift.length === 0 ? (
-            <div className="flex flex-col items-center justify-center px-4.5 py-8 text-center">
+            <div className="flex flex-col items-center justify-center px-6 py-8 text-center">
               <p className="text-sm text-ink-2">No drift alerts.</p>
               <p className="mt-1 text-sm text-ink-3">
                 Live answer quality is holding steady against each version’s baseline.
@@ -337,7 +339,7 @@ function DashboardBody({ data }: { data: InsightsSummary }) {
               {drift.map((r) => (
                 <li
                   key={`${r.flow_id}-${r.flow_version}-${r.day}`}
-                  className="flex items-start gap-3 border-b border-line px-4.5 py-3 last:border-b-0"
+                  className="flex items-start gap-3 border-b border-line px-6 py-3 last:border-b-0"
                 >
                   <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-warn-soft text-sm text-warn-ink">
                     ⚠

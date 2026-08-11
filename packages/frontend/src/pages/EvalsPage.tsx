@@ -7,6 +7,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ListChecks } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
@@ -31,6 +32,7 @@ import { listFlows, listGates, removeGate, upsertGate, type StudioFlow } from '.
 import { formatTimestamp } from '../lib/format';
 import { listModelProfiles } from '../lib/models';
 import { cn } from '../lib/utils';
+import { usePageHeader } from '../layouts/AppShell';
 
 const RUN_POLL_MS = 1500;
 const TERMINAL_EVAL_RUN = new Set(['succeeded', 'failed']);
@@ -274,14 +276,14 @@ function CasesCard({ suite }: { suite: EvalSuite }) {
 
   return (
     <div className="rounded border border-line bg-surface">
-      <div className="flex items-center justify-between border-b border-line px-4.5 py-3">
+      <div className="flex items-center justify-between border-b border-line px-6 py-3">
         <h2 className="text-base font-[650] text-ink">Test conversations</h2>
         <Button variant="secondary" size="sm" onClick={() => setAdding(true)}>
           + New check
         </Button>
       </div>
       {items.length === 0 && !cases.isLoading && (
-        <p className="px-4.5 py-6 text-sm text-ink-3">
+        <p className="px-6 py-6 text-sm text-ink-3">
           No checks yet. Write one here, or open any run and press “Add to eval suite”.
         </p>
       )}
@@ -289,7 +291,7 @@ function CasesCard({ suite }: { suite: EvalSuite }) {
         {items.map((evalCase: EvalCase) => (
           <div
             key={evalCase.id}
-            className="flex items-start gap-3 border-b border-line px-4.5 py-3 last:border-b-0"
+            className="flex items-start gap-3 border-b border-line px-6 py-3 last:border-b-0"
           >
             <div className="min-w-0 grow">
               <p className="text-sm font-medium text-ink">
@@ -362,7 +364,7 @@ function RunsCard({ suite }: { suite: EvalSuite }) {
 
   return (
     <div className="rounded border border-line bg-surface">
-      <div className="flex items-center justify-between gap-2 border-b border-line px-4.5 py-3">
+      <div className="flex items-center justify-between gap-2 border-b border-line px-6 py-3">
         <h2 className="text-base font-[650] text-ink">Runs</h2>
         <div className="flex items-center gap-2">
           <select
@@ -389,12 +391,12 @@ function RunsCard({ suite }: { suite: EvalSuite }) {
         </div>
       </div>
       {trigger.isError && (
-        <p className="px-4.5 pt-3 text-sm text-danger-ink">
+        <p className="px-6 pt-3 text-sm text-danger-ink">
           {trigger.error instanceof Error ? trigger.error.message : 'Couldn’t start the run.'}
         </p>
       )}
       {items.length === 0 && (
-        <p className="px-4.5 py-6 text-sm text-ink-3">
+        <p className="px-6 py-6 text-sm text-ink-3">
           Not run yet. Pick a published workflow — tests run in pretend mode, so nothing real
           happens.
         </p>
@@ -407,7 +409,7 @@ function RunsCard({ suite }: { suite: EvalSuite }) {
             <div key={run.id} className="border-b border-line last:border-b-0">
               <button
                 type="button"
-                className="flex w-full items-center gap-3 px-4.5 py-3 text-left hover:bg-surface-2"
+                className="flex w-full items-center gap-3 px-6 py-3 text-left hover:bg-surface-2"
                 onClick={() => setOpenedRun(opened ? null : run.id)}
               >
                 <span className="min-w-0 grow">
@@ -430,7 +432,7 @@ function RunsCard({ suite }: { suite: EvalSuite }) {
                 </span>
               </button>
               {opened && (
-                <div className="space-y-1.5 px-4.5 pb-3">
+                <div className="space-y-1.5 px-6 pb-3">
                   {run.error && <p className="text-sm text-danger-ink">{run.error}</p>}
                   {detail.isLoading && <p className="text-sm text-ink-3">Loading…</p>}
                   {(detail.data?.results ?? []).map((outcome) => (
@@ -512,10 +514,10 @@ function GatesCard({ suite }: { suite: EvalSuite }) {
 
   return (
     <div className="rounded border border-line bg-surface">
-      <div className="border-b border-line px-4.5 py-3">
+      <div className="border-b border-line px-6 py-3">
         <h2 className="text-base font-[650] text-ink">Publishing gate</h2>
       </div>
-      <div className="space-y-3 px-4.5 py-3.5">
+      <div className="space-y-3 px-6 py-3.5">
         <p className="text-sm text-ink-3">
           Workflows gated by this suite can’t publish a version that scores below the bar.
         </p>
@@ -617,6 +619,7 @@ function SuiteSettings({ suite }: { suite: EvalSuite }) {
 // -- page ---------------------------------------------------------------------
 
 export function EvalsPage() {
+  usePageHeader({ title: 'Evaluations', icon: ListChecks });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
 
@@ -628,7 +631,6 @@ export function EvalsPage() {
     <div className="p-8">
       <div className="flex items-start justify-between">
         <div>
-          <h1 className="text-xl font-semibold text-ink">Evaluations</h1>
           <p className="mt-1 max-w-2xl text-sm text-ink-3">
             Test conversations that keep your agents honest. Before a new version can go live it
             must pass its checks — like tests for software, but written in plain language.

@@ -94,7 +94,7 @@ export function RunTimeline({ steps, label, selectedNodeId, onSelect }: Props) {
   const rows = timelineRows(steps, label);
 
   return (
-    <div className="px-4.5 py-3" data-testid="run-timeline">
+    <div className="px-6 py-3" data-testid="run-timeline">
       {rows.map((row, index) => {
         const { step } = row;
         const isSelected = step.node_id != null && step.node_id === selectedNodeId;

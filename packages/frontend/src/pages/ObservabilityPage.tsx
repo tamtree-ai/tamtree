@@ -60,7 +60,7 @@ OTEL_SERVICE_NAME=tamtree`;
 function Card({ title, blurb, children }: { title: string; blurb: string; children: React.ReactNode }) {
   return (
     <section className="rounded border border-line bg-surface">
-      <div className="border-b border-line px-4.5 py-3">
+      <div className="border-b border-line px-6 py-3">
         <h2 className="text-base font-[650] text-ink">{title}</h2>
         <p className="mt-0.5 text-sm text-ink-3">{blurb}</p>
       </div>

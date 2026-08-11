@@ -7,6 +7,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Lightbulb } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
@@ -20,6 +21,7 @@ import {
 } from '../lib/proposals';
 import { formatTimestamp } from '../lib/format';
 import { cn } from '../lib/utils';
+import { usePageHeader } from '../layouts/AppShell';
 
 const TABS = [
   { key: 'open', label: 'Open' },
@@ -171,6 +173,7 @@ function ProposalCard({ proposal }: { proposal: ChangeProposal }) {
 }
 
 export function ProposalsPage() {
+  usePageHeader({ title: 'Suggested fixes', icon: Lightbulb });
   const [tab, setTab] = useState<TabKey>('open');
   const proposals = useQuery({
     queryKey: ['change-proposals', tab],
@@ -180,7 +183,6 @@ export function ProposalsPage() {
 
   return (
     <div className="p-8">
-      <h1 className="text-xl font-semibold text-ink">Suggested fixes</h1>
       <p className="mt-1 text-sm text-ink-3">
         Instruction changes suggested from real runs. Applying edits the workflow’s draft — nothing
         goes live until the workflow is published, and publishing runs its eval gate.

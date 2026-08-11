@@ -5,6 +5,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Wallet } from 'lucide-react';
 import { useState } from 'react';
 
 import { Button, Input, Label, Switch } from '../components/ui';
@@ -16,6 +17,7 @@ import {
   type UsageSummary,
 } from '../lib/budgets';
 import { cn } from '../lib/utils';
+import { usePageHeader } from '../layouts/AppShell';
 
 const EMPTY_LIMIT = '';
 
@@ -200,6 +202,7 @@ function BudgetSummary({ budget, onEdit }: { budget: Budget; onEdit: () => void 
 }
 
 export function BudgetsPage() {
+  usePageHeader({ title: 'Budgets', icon: Wallet });
   const queryClient = useQueryClient();
   const summary = useQuery({ queryKey: ['usage-summary'], queryFn: getUsageSummary });
   const [editing, setEditing] = useState(false);
@@ -232,7 +235,6 @@ export function BudgetsPage() {
   return (
     <div className="p-8">
       <div>
-        <h1 className="text-xl font-semibold text-ink">Budgets</h1>
         <p className="mt-1 text-sm text-ink-3">
           See what this workspace has spent on AI this month and set a monthly cap so new runs pause
           when you reach it.

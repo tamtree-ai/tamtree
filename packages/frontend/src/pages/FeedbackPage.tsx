@@ -6,6 +6,7 @@
  */
 
 import { useMutation, useQuery } from '@tanstack/react-query';
+import { MessageSquareHeart } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
@@ -15,6 +16,7 @@ import { listFeedback, type FeedbackItem } from '../lib/feedback';
 import { listFlows } from '../lib/flows';
 import { formatTimestamp } from '../lib/format';
 import { cn } from '../lib/utils';
+import { usePageHeader } from '../layouts/AppShell';
 
 const TABS = [
   { key: 'all', label: 'All feedback' },
@@ -53,10 +55,10 @@ function OnlineQualityCard() {
 
   return (
     <div className="rounded border border-line bg-surface">
-      <div className="border-b border-line px-4.5 py-3">
+      <div className="border-b border-line px-6 py-3">
         <h2 className="text-base font-[650] text-ink">Live quality watch</h2>
       </div>
-      <div className="space-y-3 px-4.5 py-3.5">
+      <div className="space-y-3 px-6 py-3.5">
         <p className="text-sm text-ink-3">
           Every hour, a sample of real runs is graded by an AI judge. If quality drifts below the
           score a version published with, you get an alert.
@@ -107,6 +109,7 @@ function OnlineQualityCard() {
 }
 
 export function FeedbackPage() {
+  usePageHeader({ title: 'Feedback', icon: MessageSquareHeart });
   const [tab, setTab] = useState<TabKey>('all');
   const feedback = useQuery({ queryKey: ['feedback'], queryFn: () => listFeedback({ limit: 200 }) });
   const flows = useQuery({ queryKey: ['flows'], queryFn: () => listFlows() });
@@ -122,7 +125,6 @@ export function FeedbackPage() {
 
   return (
     <div className="p-8">
-      <h1 className="text-xl font-semibold text-ink">Feedback</h1>
       <p className="mt-1 max-w-2xl text-sm text-ink-3">
         What real users think of your agents’ answers. Bad answers become test cases automatically —
         so the same mistake can’t ship again.
@@ -160,16 +162,16 @@ export function FeedbackPage() {
           </div>
 
           <div className="mt-3 rounded border border-line bg-surface">
-            {feedback.isLoading && <p className="px-4.5 py-6 text-sm text-ink-3">Loading…</p>}
+            {feedback.isLoading && <p className="px-6 py-6 text-sm text-ink-3">Loading…</p>}
             {!feedback.isLoading && items.length === 0 && (
-              <p className="px-4.5 py-6 text-sm text-ink-3">
+              <p className="px-6 py-6 text-sm text-ink-3">
                 Nothing here yet — ratings arrive through the API and chat widget.
               </p>
             )}
             {items.map((item) => (
               <div
                 key={item.id}
-                className="flex items-start gap-3 border-b border-line px-4.5 py-3 last:border-b-0"
+                className="flex items-start gap-3 border-b border-line px-6 py-3 last:border-b-0"
               >
                 <span
                   aria-hidden="true"

@@ -7,6 +7,7 @@
  */
 
 import { useMutation, useQuery } from '@tanstack/react-query';
+import { LayoutTemplate } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Link } from 'react-router';
 
@@ -14,6 +15,7 @@ import { Button, Input, Modal, fieldClass } from '../components/ui';
 import { ApiError } from '../lib/api';
 import { listCredentials } from '../lib/credentials';
 import { listModelProfiles } from '../lib/models';
+import { usePageHeader } from '../layouts/AppShell';
 import {
   fileToBase64,
   grantsAreEmpty,
@@ -414,6 +416,7 @@ function ImportSourceDialog({
 }
 
 export function TemplatesPage() {
+  usePageHeader({ title: 'Templates', icon: LayoutTemplate });
   const gallery = useQuery({ queryKey: ['template-gallery'], queryFn: listGallery });
   const [picking, setPicking] = useState(false);
   const [source, setSource] = useState<TemplateSource | null>(null);
@@ -422,7 +425,6 @@ export function TemplatesPage() {
     <div className="p-8">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-xl font-semibold text-ink">Templates</h1>
           <p className="mt-1 text-sm text-ink-3">
             Ready-made setups — install one, connect your own credentials and models, then make
             it yours. Everything arrives as drafts.

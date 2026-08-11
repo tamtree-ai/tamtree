@@ -112,6 +112,19 @@ export const listInstalls = () =>
 export const getInstall = (installId: string) =>
   api<TemplateInstallDetail>(`/api/templates/installs/${installId}`);
 
+/** A4: "where did this resource come from" — one recorded install, or a 404
+ *  when this resource (or its workspace) has no provenance on record. */
+export interface TemplateOrigin {
+  install_id: string;
+  package_name: string;
+  package_version: string;
+  slug: string;
+  imported_at: string;
+}
+
+export const getOrigin = (kind: string, resourceId: string) =>
+  api<TemplateOrigin>(`/api/templates/origin/${kind}/${resourceId}`);
+
 export const inspectTemplate = (source: TemplateSource) =>
   api<TemplateInspection>('/api/templates/inspect', { method: 'POST', body: source });
 

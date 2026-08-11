@@ -57,6 +57,7 @@ import {
   SelectValue,
 } from '../components/ui/select';
 import { ExtensionConfigForm, type ExtensionConfigValue } from '../components/ExtensionConfigForm';
+import { TemplateOriginChip } from '../components/TemplateOriginChip';
 import { Slider } from '../components/ui/slider';
 import { TagInput } from '../components/ui/tag-input';
 import { listExtensions } from '../lib/extensions';
@@ -536,15 +537,18 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
       <div className={WRAPPER}>
         <PageHeader
           eyebrow={
-            <MetaBar
-              items={[
-                `${docs.length} ${docs.length === 1 ? 'document' : 'documents'} · ${kb.chunk_count} indexed`,
-                <span key="storage">
-                  Storage: <StorageName kb={kb} />
-                </span>,
-                lastSyncedLabel(kb.last_synced_at),
-              ]}
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              <MetaBar
+                items={[
+                  `${docs.length} ${docs.length === 1 ? 'document' : 'documents'} · ${kb.chunk_count} indexed`,
+                  <span key="storage">
+                    Storage: <StorageName kb={kb} />
+                  </span>,
+                  lastSyncedLabel(kb.last_synced_at),
+                ]}
+              />
+              <TemplateOriginChip kind="KnowledgeBase" resourceId={kb.id} />
+            </div>
           }
           title={
             <span className="flex items-center gap-3">

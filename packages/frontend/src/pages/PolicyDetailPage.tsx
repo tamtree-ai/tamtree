@@ -17,6 +17,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
+import { TemplateOriginChip } from '../components/TemplateOriginChip';
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
 import { listEvalSuites } from '../lib/evals';
@@ -114,6 +115,7 @@ export function PolicyDetailPage() {
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="font-display text-xl font-semibold text-ink">{policy.name}</h1>
             {enforcementBadge(policy)}
+            <TemplateOriginChip kind="Policy" resourceId={policy.id} />
           </div>
           <p className="mt-1 text-sm text-ink-3">
             Every agent reads this before every reply.

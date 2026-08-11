@@ -383,6 +383,31 @@ async def test_the_reserved_group_is_not_a_family(api: httpx.AsyncClient) -> Non
     assert (await api.get("/api/extensions?family=model_providers")).status_code == 404
 
 
+async def test_family_omitted_returns_the_union_across_every_family(
+    api: httpx.AsyncClient,
+) -> None:
+    """An inventory view: nothing here is per-family, so omitting `family`
+    must return every family at once, each item still carrying its own."""
+    items = _by_name((await api.get("/api/extensions")).json())
+    assert items["acmevector"]["family"] == "vector_stores"
+    assert items["localonnx"]["family"] == "embedding_providers"
+    # The reserved group is not addressable per-family (D9) and must not leak
+    # into the union either.
+    assert all(item["family"] != "model_providers" for item in items.values())
+
+
+async def test_family_omitted_matches_the_per_family_responses(
+    api: httpx.AsyncClient, ext_app: FastAPI, app_engine: AsyncEngine
+) -> None:
+    """The per-family shape is unchanged: a union item is byte-identical to
+    what its own `?family=` call already returns."""
+    await _install_declarative(app_engine, ext_app.state.v1.workspace_id)
+    per_family = _by_name((await api.get("/api/extensions?family=knowledge_sources")).json())
+    union = _by_name((await api.get("/api/extensions")).json())
+    for name, item in per_family.items():
+        assert union[name] == item
+
+
 async def test_requires_a_workspace(ext_app: FastAPI) -> None:
     transport = httpx.ASGITransport(app=ext_app)
     async with httpx.AsyncClient(transport=transport, base_url=PUBLIC_URL) as anon:

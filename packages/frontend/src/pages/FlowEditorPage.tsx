@@ -9,6 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 
+import { TemplateOriginChip } from '../components/TemplateOriginChip';
 import { Button } from '../components/ui/button';
 import { Modal } from '../components/ui/modal';
 import { useToast } from '../components/ui/toast';
@@ -472,6 +473,7 @@ export function FlowEditorPage() {
         >
           {flow!.flow_type === 'crew' ? 'AI crew' : 'Step-by-step'}
         </span>
+        <TemplateOriginChip kind="Flow" resourceId={id} />
         {flow!.flow_type === 'crew' && (
           <span className="hidden text-[12px] text-ink-3 sm:inline">
             Runs through conversations — test it in the chat panel.

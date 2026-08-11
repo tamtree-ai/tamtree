@@ -255,14 +255,9 @@ async def _declarative_extensions(
     return items
 
 
-@extensions_router.get("/extensions")
-async def list_extensions(family: str, ctx: WorkspaceDep, deps: DepsDep) -> ExtensionPage:
-    """Every extension in one family, both tiers, tier-labelled.
-
-    Workspace-scoped: the declarative half comes from this workspace's rows, so
-    another tenant's extensions are not listable here even by name."""
-    group = family_group(family)
-    disabled = await disabled_plugins(deps, ctx.workspace_id)
+async def _family_extensions(
+    deps: V1Deps, group: str, family: str, ctx: WorkspaceDep, *, disabled: set[str]
+) -> list[ExtensionOut]:
     items = _code_extensions(deps, group, family, disabled=disabled)
     known = {item.name for item in items}
     # Code wins a name clash (D-G5), so a shadowed declarative row is not listed
@@ -272,6 +267,28 @@ async def list_extensions(family: str, ctx: WorkspaceDep, deps: DepsDep) -> Exte
         for item in await _declarative_extensions(deps, group, family, ctx.workspace_id)
         if item.name not in known
     ]
+    return items
+
+
+@extensions_router.get("/extensions")
+async def list_extensions(
+    ctx: WorkspaceDep, deps: DepsDep, family: str | None = None
+) -> ExtensionPage:
+    """Every extension in one family, both tiers, tier-labelled.
+
+    Workspace-scoped: the declarative half comes from this workspace's rows, so
+    another tenant's extensions are not listable here even by name.
+
+    `family` omitted returns the union across every addressable family (an
+    inventory view) — the per-family shape is unchanged either way."""
+    disabled = await disabled_plugins(deps, ctx.workspace_id)
+    items: list[ExtensionOut] = []
+    if family is not None:
+        group = family_group(family)
+        items = await _family_extensions(deps, group, family, ctx, disabled=disabled)
+    else:
+        for name, group in _FAMILIES.items():
+            items += await _family_extensions(deps, group, name, ctx, disabled=disabled)
     return ExtensionPage(items=sorted(items, key=lambda item: (item.tier, item.name)))
 
 

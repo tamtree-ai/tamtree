@@ -14,6 +14,7 @@
 
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
+import { ExternalLink, GitBranch, Gauge } from 'lucide-react';
 import { Link, useParams } from 'react-router';
 
 import { AgentTracePanel, hasAgentTrace } from '../components/runs/AgentTracePanel';
@@ -21,7 +22,19 @@ import { RunFailureBanner } from '../components/runs/RunFailureBanner';
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
 import { RunTimeline } from '../components/runs/RunTimeline';
-import { Button, LogBlock, Modal, fieldClass } from '../components/ui';
+import {
+  Button,
+  DETAIL_PAGE_FRAME,
+  DETAIL_PAGE_WRAPPER,
+  LogBlock,
+  MetaBar,
+  Modal,
+  PageHeader,
+  StatStrip,
+  buttonClass,
+  fieldClass,
+} from '../components/ui';
+import { usePageHeader } from '../layouts/AppShell';
 import { KIND_TILE, tileFor } from '../editor/tiles';
 import type { NodeManifest } from '../editor/types';
 import { useRunStream } from '../hooks/useRunStream';
@@ -547,6 +560,9 @@ function StepInspector({
 }
 
 export function RunDetailPage() {
+  /* The shell owns the header; `back` is what turns its title into the
+     ← Runs link, which is why this page renders no in-page one. */
+  usePageHeader({ title: 'Run Details', icon: Gauge, back: '/runs' });
   const { id = '' } = useParams();
   const [picked, setPicked] = useState<string | null>(null);
   // Flips on any stream error, and never back: once we have fallen back to
@@ -677,50 +693,56 @@ export function RunDetailPage() {
           : 'all steps finished';
 
   return (
-    <div className="p-8">
-      <Link to="/runs" className="text-sm font-medium text-ink-3 hover:text-ink">
-        ← Runs
-      </Link>
-      <div className="mt-2 flex items-start justify-between">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-xl font-semibold text-ink">{run.flow_name}</h1>
-            <RunStatusBadge status={run.status} />
-            {/* OB2-T8: what the checks did to this run, next to how it ended —
-                the two are independent, and a blocked run that still succeeded
-                is exactly the case a single badge would misreport. */}
-            <TrustStatusBadge status={run.trust_status} />
-          </div>
-          <p className="mt-1 text-sm text-ink-3">
-            Started by {startedByLabel(run)} · {formatTimestamp(run.created_at)} ·{' '}
-            <span className="font-mono text-sm">run_{run.id.slice(0, 8)}</span>
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          {/* OB2-T14: only the platforms this workspace actually exports to,
-              and only where the vendor's trace page can be addressed — the
-              server answers with an empty list otherwise, and nothing renders. */}
-          {traceLinks.map((link) => (
-            <a
-              key={link.connector_id}
-              href={link.url}
-              target="_blank"
-              rel="noreferrer noopener"
-              className="rounded border border-line bg-surface px-3 py-1.5 text-sm font-semibold text-ink-2 hover:bg-surface-2"
+    <div className={DETAIL_PAGE_FRAME}>
+      <div className={DETAIL_PAGE_WRAPPER}>
+      <PageHeader
+        eyebrow={
+          <MetaBar
+            items={[
+              <RunStatusBadge key="status" status={run.status} />,
+              /* OB2-T8: what the checks did to this run, next to how it ended —
+                 the two are independent, and a blocked run that still succeeded
+                 is exactly the case a single badge would misreport. */
+              <TrustStatusBadge key="trust" status={run.trust_status} />,
+              `Started by ${startedByLabel(run)}`,
+              formatTimestamp(run.created_at),
+              <span key="id" className="font-mono">
+                run_{run.id.slice(0, 8)}
+              </span>,
+            ]}
+          />
+        }
+        title={run.flow_name}
+        actions={
+          <>
+            {/* OB2-T14: only the platforms this workspace actually exports to,
+                and only where the vendor's trace page can be addressed — the
+                server answers with an empty list otherwise, and nothing
+                renders. */}
+            {traceLinks.map((link) => (
+              <a
+                key={link.connector_id}
+                href={link.url}
+                target="_blank"
+                rel="noreferrer noopener"
+                className={buttonClass({ variant: 'ghost' })}
+              >
+                <ExternalLink className="h-4 w-4" aria-hidden />
+                Open in {link.name}
+              </a>
+            ))}
+            <Link
+              to={`/flows/${run.flow_id}/edit`}
+              className={buttonClass({ variant: 'secondary' })}
             >
-              Open in {link.name}
-            </a>
-          ))}
-          <Link
-            to={`/flows/${run.flow_id}/edit`}
-            className="rounded border border-line bg-surface px-3 py-1.5 text-sm font-semibold text-ink-2 hover:bg-surface-2"
-          >
-            Open workflow
-          </Link>
-        </div>
-      </div>
+              <GitBranch className="h-4 w-4" aria-hidden />
+              Open workflow
+            </Link>
+          </>
+        }
+      />
 
-      <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <StatStrip>
         <Stat k="Progress" v={`${steps.length} step${steps.length === 1 ? '' : 's'}`} d={progressDetail} />
         <Stat
           k="Duration"
@@ -733,7 +755,7 @@ export function RunDetailPage() {
           d={usage.tokens > 0 ? `${formatTokens(usage.tokens)} tokens` : 'no model calls'}
         />
         <Stat k="Version" v={run.flow_version === 0 ? 'Draft' : `v${run.flow_version}`} d="what this run executed" />
-      </div>
+      </StatStrip>
 
       {pending && (
         <ApprovalBanner
@@ -873,6 +895,7 @@ export function RunDetailPage() {
             Select a step to see its output.
           </div>
         )}
+      </div>
       </div>
     </div>
   );

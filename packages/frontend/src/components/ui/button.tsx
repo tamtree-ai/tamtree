@@ -40,6 +40,22 @@ const buttonVariants = cva(
   },
 );
 
+/**
+ * The button recipe as a class string, for anchors that should *look* like a
+ * button without becoming one.
+ *
+ * A destination is a link: middle-click, copy-link-address, open-in-new-tab and
+ * the `link` role all come from a real `<a href>` and none of them survive an
+ * `onClick` that calls `window.open`. Reach for this whenever the thing being
+ * pressed navigates somewhere, and for `<Button>` whenever it acts.
+ */
+export function buttonClass(
+  opts: VariantProps<typeof buttonVariants> = {},
+  className?: string,
+): string {
+  return cn(buttonVariants(opts), className);
+}
+
 export interface ButtonProps
   extends ButtonHTMLAttributes<HTMLButtonElement>,
     VariantProps<typeof buttonVariants> {

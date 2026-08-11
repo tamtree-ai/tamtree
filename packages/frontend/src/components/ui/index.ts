@@ -10,7 +10,7 @@ export { AttentionQueue } from './attention-queue';
 export type { AttentionItem, AttentionQueueProps, AttentionTone } from './attention-queue';
 export { Badge } from './badge';
 export type { BadgeProps, BadgeTone } from './badge';
-export { Button } from './button';
+export { Button, buttonClass } from './button';
 export type { ButtonProps } from './button';
 export { Card, CardContent, CardFooter, CardHeader, CardTitle } from './card';
 export type { CardProps } from './card';

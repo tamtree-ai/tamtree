@@ -83,7 +83,7 @@ function askChipsFor(detectorErrors: number): string[] {
 const FRESHNESS_DOT: Record<SummaryFreshness, string> = {
   match: 'bg-good',
   log_moved: 'bg-ink-3',
-  material: 'bg-warning',
+  material: 'bg-warn',
 };
 
 /** A `GuardrailSummary` with every field a generated one always carries —
@@ -141,7 +141,7 @@ export function AiSummary({ days, windowLabel }: AiSummaryProps) {
   if (stats.isError || guardrails.isError || policies.isError) {
     return (
       <section>
-        <p className="text-sm text-critical-ink">Couldn’t load the summary — refresh to try again.</p>
+        <p className="text-sm text-danger-ink">Couldn’t load the summary — refresh to try again.</p>
       </section>
     );
   }
@@ -204,7 +204,7 @@ export function AiSummary({ days, windowLabel }: AiSummaryProps) {
   return (
     <section>
       <Card className="relative overflow-hidden p-[18px] pt-5">
-        <div className="absolute inset-x-0 top-0 h-0.5 bg-brand-gradient" aria-hidden="true" />
+        <div className="absolute inset-x-0 top-0 h-0.5 bg-brand" aria-hidden="true" />
         <div className="flex items-center gap-1.5 text-[11.5px] font-semibold uppercase tracking-wide text-ink-3">
           <Sparkles className="h-3.5 w-3.5" />
           Summary
@@ -238,7 +238,7 @@ export function AiSummary({ days, windowLabel }: AiSummaryProps) {
               key={label}
               type="button"
               onClick={openAsk}
-              className="rounded-full border border-hairline-2 bg-surface px-3 py-1 text-[12px] font-medium text-ink-2 transition-colors hover:border-transparent hover:bg-brand-soft hover:text-brand-ink"
+              className="rounded-full border border-line-2 bg-surface px-3 py-1 text-[12px] font-medium text-ink-2 transition-colors hover:border-transparent hover:bg-brand-soft hover:text-brand-ink"
             >
               {label}
             </button>
@@ -246,7 +246,7 @@ export function AiSummary({ days, windowLabel }: AiSummaryProps) {
         </div>
         {showingAi && freshness === 'material' && (
           <Notice
-            tone="warning"
+            tone="warn"
             title="This summary is out of date"
             className="mt-3"
             actions={
@@ -357,7 +357,7 @@ function SummaryText({ text }: { text: string }) {
 function AiSummarySkeleton() {
   return (
     <Card className="relative overflow-hidden p-[18px] pt-5">
-      <div className="absolute inset-x-0 top-0 h-0.5 bg-brand-gradient" aria-hidden="true" />
+      <div className="absolute inset-x-0 top-0 h-0.5 bg-brand" aria-hidden="true" />
       <Skeleton className="h-3 w-16" />
       <Skeleton className="mt-3 h-3.5 w-[92%]" />
       <Skeleton className="mt-2.5 h-3.5 w-[78%]" />

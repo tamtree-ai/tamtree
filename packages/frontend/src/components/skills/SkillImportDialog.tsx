@@ -305,7 +305,7 @@ export function SkillImportDialog({
                 onChange={(event) => setUrl(event.target.value)}
               />
               {urlWrong ? (
-                <p className="text-[12px] text-critical-ink">{urlWrong}</p>
+                <p className="text-[12px] text-danger-ink">{urlWrong}</p>
               ) : (
                 <p className="text-[12px] text-ink-3">
                   Marketplace pages usually point at a GitHub repository — paste that repository’s
@@ -394,11 +394,11 @@ export function SkillImportDialog({
                 setFiles(picked.slice(0, MAX_UPLOAD_FILES));
                 setDropped(Math.max(0, picked.length - MAX_UPLOAD_FILES));
               }}
-              className="text-[13px] text-ink-2 file:mr-3 file:rounded-[8px] file:border file:border-hairline-2 file:bg-surface file:px-3 file:py-1.5 file:text-[13px] file:font-semibold file:text-ink-2"
+              className="text-[13px] text-ink-2 file:mr-3 file:rounded-[8px] file:border file:border-line-2 file:bg-surface file:px-3 file:py-1.5 file:text-[13px] file:font-semibold file:text-ink-2"
             />
             {dropped > 0 && (
               <Notice
-                tone="warning"
+                tone="warn"
                 title={`Only the first ${MAX_UPLOAD_FILES} of your ${dropped + MAX_UPLOAD_FILES} files will be imported`}
               >
                 {MAX_UPLOAD_FILES} files at a time is the limit. Bring the other {dropped} over in a
@@ -423,7 +423,7 @@ export function SkillImportDialog({
               value={pasted}
               onChange={(event) => setPasted(event.target.value)}
               placeholder={'---\nname: refund-policy\ndescription: When a customer asks for a refund.\n---\n\nWhat the agent should do…'}
-              className="w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] font-mono text-[12px] leading-relaxed text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+              className="w-full rounded-[8px] border border-line-2 bg-surface px-[11px] py-[7px] font-mono text-[12px] leading-relaxed text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
             />
           </div>
         </TabsContent>
@@ -449,13 +449,13 @@ export function SkillImportDialog({
           {outcomes.map((outcome, index) => (
             <li
               key={outcomeKey(outcome, index)}
-              className="flex items-baseline gap-2 rounded-[8px] border border-hairline bg-surface-2 px-3 py-2 text-[12.5px]"
+              className="flex items-baseline gap-2 rounded-[8px] border border-line bg-surface-2 px-3 py-2 text-[12.5px]"
             >
-              <span aria-hidden className={outcome.ok ? 'text-good-ink' : 'text-critical-ink'}>
+              <span aria-hidden className={outcome.ok ? 'text-good-ink' : 'text-danger-ink'}>
                 {outcome.ok ? '✓' : '✕'}
               </span>
               <span className="font-mono text-ink-2">{outcome.file}</span>
-              <span className={outcome.ok ? 'text-ink-3' : 'text-critical-ink'}>
+              <span className={outcome.ok ? 'text-ink-3' : 'text-danger-ink'}>
                 {outcome.message}
               </span>
             </li>

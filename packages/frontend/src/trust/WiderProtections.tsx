@@ -84,7 +84,7 @@ function ProtectionRow({
   children: ReactNode;
 }) {
   return (
-    <div className="flex items-start gap-3 border-b border-hairline p-4 last:border-b-0">
+    <div className="flex items-start gap-3 border-b border-line p-4 last:border-b-0">
       <IconChip icon={icon} />
       <div className="min-w-0 flex-1">
         <div className="text-[13.5px] font-medium text-ink">{title}</div>

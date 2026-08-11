@@ -102,7 +102,7 @@ describe('skillRating', () => {
     // point is that advisory findings cannot gate anything.
     const caution = skillRating('clean', [finding('near_threshold_entropy', 'warn')]);
     expect(caution.rating).toBe('caution');
-    expect(caution.tone).toBe('warning');
+    expect(caution.tone).toBe('warn');
     expect(caution.summary).toMatch(/agents can attach it/i);
   });
 

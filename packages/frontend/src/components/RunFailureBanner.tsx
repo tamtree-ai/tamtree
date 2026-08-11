@@ -19,14 +19,14 @@ import type { RunErrorDetails } from '../lib/flows';
 import { failureCopy, type RunFailure } from '../lib/run-errors';
 
 const TONE = {
-  warning: {
-    box: 'border-warning-ink/35 bg-warning-soft',
-    title: 'text-warning-ink',
+  warn: {
+    box: 'border-warn-ink/35 bg-warn-soft',
+    title: 'text-warn-ink',
     body: 'text-ink-2',
   },
-  critical: {
-    box: 'border-critical-ink/35 bg-critical-soft',
-    title: 'text-critical-ink',
+  danger: {
+    box: 'border-danger-ink/35 bg-danger-soft',
+    title: 'text-danger-ink',
     body: 'text-ink-2',
   },
 } as const;
@@ -147,7 +147,7 @@ function BatchLoss({ inputItems }: { inputItems?: number }) {
  */
 function TechnicalDetails({ details }: { details: RunErrorDetails }) {
   return (
-    <details className="mt-3 border-t border-hairline-2 pt-2.5" data-testid="run-failure-details">
+    <details className="mt-3 border-t border-line-2 pt-2.5" data-testid="run-failure-details">
       <summary className="cursor-pointer text-[12.5px] font-semibold text-ink-2">
         Technical details
       </summary>
@@ -186,7 +186,7 @@ export function RunFailureChip({ failure }: { failure: RunFailure }) {
       data-testid="run-failure-chip"
       className={cn(
         'inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[12px] font-semibold',
-        copy.tone === 'warning' ? 'bg-warning-soft text-warning-ink' : 'bg-neutral-soft text-ink-2',
+        copy.tone === 'warn' ? 'bg-warn-soft text-warn-ink' : 'bg-neutral-soft text-ink-2',
       )}
     >
       {copy.chip}

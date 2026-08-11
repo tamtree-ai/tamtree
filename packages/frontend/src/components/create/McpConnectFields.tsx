@@ -107,7 +107,7 @@ export function McpConnectFields({
         <Label htmlFor={`${formId}-auth`}>Authentication</Label>
         <select
           id={`${formId}-auth`}
-          className="rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+          className="rounded-[8px] border border-line-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
           value={form.auth_type}
           onChange={(event) =>
             onChange({ ...form, auth_type: event.target.value as McpAuthType, auth: {} })
@@ -147,7 +147,7 @@ export function McpConnectFields({
         <p className="mt-3 text-[12px] text-ink-3">{oauthHint}</p>
       )}
 
-      {error && <p className="mt-3 text-sm text-critical-ink">{error}</p>}
+      {error && <p className="mt-3 text-sm text-danger-ink">{error}</p>}
     </form>
   );
 }

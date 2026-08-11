@@ -14,7 +14,7 @@ import { cn } from '../../lib/utils';
 
 const ROW_TONE = {
   added: 'bg-good-soft text-good-ink',
-  removed: 'bg-critical-soft text-critical-ink',
+  removed: 'bg-danger-soft text-danger-ink',
   context: 'text-ink-2',
 } as const;
 
@@ -45,19 +45,19 @@ export function SkillDiff({
     <div className={cn('flex flex-col gap-2', className)}>
       {showSummary && <p className="text-[12px] text-ink-3">{summary}</p>}
       {shown.length === 0 ? (
-        <p className="rounded-[8px] border border-hairline bg-surface-2 px-3 py-2.5 text-[12.5px] text-ink-3">
+        <p className="rounded-[8px] border border-line bg-surface-2 px-3 py-2.5 text-[12.5px] text-ink-3">
           The two documents are identical.
         </p>
       ) : (
-        <div className="max-h-[340px] overflow-auto rounded-[8px] border border-hairline bg-surface-2">
+        <div className="max-h-[340px] overflow-auto rounded-[8px] border border-line bg-surface-2">
           <table className="w-full border-collapse font-mono text-[11.5px] leading-[1.7]">
             <tbody>
               {shown.map((line, index) => (
                 <tr key={`${line.op}-${line.left}-${line.right}-${index}`} className={ROW_TONE[line.op]}>
-                  <td className="w-9 shrink-0 border-r border-hairline px-1.5 text-right align-top text-ink-3 tabular-nums select-none">
+                  <td className="w-9 shrink-0 border-r border-line px-1.5 text-right align-top text-ink-3 tabular-nums select-none">
                     {line.left ?? ''}
                   </td>
-                  <td className="w-9 shrink-0 border-r border-hairline px-1.5 text-right align-top text-ink-3 tabular-nums select-none">
+                  <td className="w-9 shrink-0 border-r border-line px-1.5 text-right align-top text-ink-3 tabular-nums select-none">
                     {line.right ?? ''}
                   </td>
                   <td className="w-4 pl-2 align-top select-none">{MARKER[line.op]}</td>

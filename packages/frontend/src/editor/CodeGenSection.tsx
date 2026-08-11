@@ -120,7 +120,7 @@ export type CodeGenController = ReturnType<typeof useCodeGen>;
 const LINE_CLASS: Record<DiffLine['kind'], string> = {
   same: 'text-ink-3',
   add: 'bg-good-soft text-ink',
-  remove: 'bg-critical-soft text-ink-2 line-through decoration-ink-3/60',
+  remove: 'bg-danger-soft text-ink-2 line-through decoration-ink-3/60',
 };
 
 const PREFIX: Record<DiffLine['kind'], string> = { same: '  ', add: '+ ', remove: '- ' };
@@ -130,7 +130,7 @@ function DiffPreview({ before, after }: { before: string; after: string }) {
   return (
     <pre
       aria-label="Proposed changes"
-      className="max-h-56 overflow-auto rounded-[8px] border border-hairline-2 bg-surface-2 font-mono text-[12px] leading-relaxed"
+      className="max-h-56 overflow-auto rounded-[8px] border border-line-2 bg-surface-2 font-mono text-[12px] leading-relaxed"
     >
       {lines.map((line, index) => (
         <div key={index} className={cn('px-2.5 whitespace-pre-wrap', LINE_CLASS[line.kind])}>
@@ -147,7 +147,7 @@ export function CodeGenSection({ gen }: { gen: CodeGenController }) {
   const isNewCode = !gen.currentCode.trim();
 
   return (
-    <section className="flex flex-col gap-2 rounded-[10px] border border-hairline-2 bg-surface-2 p-2.5">
+    <section className="flex flex-col gap-2 rounded-[10px] border border-line-2 bg-surface-2 p-2.5">
       <div className="flex items-center gap-1.5">
         <span className="text-[13px] font-[650] text-ink">
           {gen.mode === 'fix' ? 'Fix with AI' : 'Generate with AI'}
@@ -170,7 +170,7 @@ export function CodeGenSection({ gen }: { gen: CodeGenController }) {
             }}
             placeholder="Describe what this step should do…"
             aria-label="Describe what this step should do"
-            className="rounded-[8px] border border-hairline-2 bg-surface p-2 text-[13px] text-ink placeholder:text-ink-3"
+            className="rounded-[8px] border border-line-2 bg-surface p-2 text-[13px] text-ink placeholder:text-ink-3"
           />
           <div className="flex items-center gap-2">
             <button
@@ -192,13 +192,13 @@ export function CodeGenSection({ gen }: { gen: CodeGenController }) {
         </>
       )}
 
-      {gen.error && <p className="text-[12px] text-critical-ink">{gen.error}</p>}
+      {gen.error && <p className="text-[12px] text-danger-ink">{gen.error}</p>}
 
       {gen.result && (
         <>
           {gen.result.summary && <p className="text-[12px] text-ink-2">{gen.result.summary}</p>}
           {isNewCode ? (
-            <pre className="max-h-56 overflow-auto rounded-[8px] border border-hairline-2 bg-surface p-2.5 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-ink">
+            <pre className="max-h-56 overflow-auto rounded-[8px] border border-line-2 bg-surface p-2.5 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-ink">
               {gen.result.code}
             </pre>
           ) : (

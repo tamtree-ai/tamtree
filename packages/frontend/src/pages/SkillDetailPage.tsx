@@ -78,7 +78,7 @@ const BODY_PLACEHOLDER =
 
 /** The hero's status dot tone. `pending` is not a problem, but it is not
  *  "fine" either — nothing can attach the skill yet. */
-const DOT_TONE = { clean: 'good', pending: 'warning', quarantined: 'critical' } as const;
+const DOT_TONE = { clean: 'good', pending: 'warn', quarantined: 'danger' } as const;
 
 export function SkillDetailPage() {
   const { id = '' } = useParams<{ id: string }>();
@@ -138,7 +138,7 @@ export function SkillDetailPage() {
   if (skillsQuery.isError) {
     return (
       <div className="p-8">
-        <p className="text-sm text-critical-ink">Couldn’t load this skill.</p>
+        <p className="text-sm text-danger-ink">Couldn’t load this skill.</p>
         <Button variant="ghost" className="mt-3" onClick={() => void skillsQuery.refetch()}>
           Retry
         </Button>
@@ -192,7 +192,7 @@ export function SkillDetailPage() {
               <IdentityTile
                 id={skill.id}
                 label={draft.name || skill.name}
-                tone={skillAttentionTone(skill) === 'neutral' ? undefined : 'warning'}
+                tone={skillAttentionTone(skill) === 'neutral' ? undefined : 'warn'}
               />
               {draft.name || skill.name}
             </span>
@@ -232,7 +232,7 @@ export function SkillDetailPage() {
 
         {hasUpdateAvailable(skill) && (
           <Notice
-            tone="warning"
+            tone="warn"
             icon={RefreshCw}
             title={`A newer version is available from ${repoLabel(skill.source?.repo_url)}`}
             actions={
@@ -331,7 +331,7 @@ export function SkillDetailPage() {
         visible={dirty}
         left={
           save.isError ? (
-            <span className="text-critical-ink">
+            <span className="text-danger-ink">
               {save.error instanceof Error ? save.error.message : 'Save failed.'}
             </span>
           ) : (
@@ -431,7 +431,7 @@ function SkillProvenanceWidget({ skill }: { skill: Skill }) {
         <RailStat label="Last checked" value={formatTimestamp(source.last_checked_at)} />
       )}
       {source.credential_bound && !source.credential_name && (
-        <p className="mt-2 text-[12px] text-critical-ink">
+        <p className="mt-2 text-[12px] text-danger-ink">
           The credential this was imported with has been deleted, so update checks can no longer
           reach the repository. Import the skill again with a current one.
         </p>

@@ -88,14 +88,14 @@ describe('EntityCard', () => {
 
   it('defaults to a neutral border', () => {
     const { container } = renderCard();
-    expect(container.querySelector('.group')?.className).toContain('border-hairline');
+    expect(container.querySelector('.group')?.className).toContain('border-line');
   });
 
   it('tones the border warning or critical without that being the only signal', () => {
-    const { container: warning } = renderCard({ tone: 'warning' });
-    expect(warning.querySelector('.group')?.className).toContain('border-warning-ink/35');
-    const { container: critical } = renderCard({ tone: 'critical' });
-    expect(critical.querySelector('.group')?.className).toContain('border-critical-ink/35');
+    const { container: warning } = renderCard({ tone: 'warn' });
+    expect(warning.querySelector('.group')?.className).toContain('border-warn-ink/35');
+    const { container: critical } = renderCard({ tone: 'danger' });
+    expect(critical.querySelector('.group')?.className).toContain('border-danger-ink/35');
   });
 
   it('renders `metrics` between `chips` and `footer`', () => {

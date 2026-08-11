@@ -84,7 +84,7 @@ function DescriptionLede({
         }}
         placeholder="What this agent is for"
         aria-label="Description"
-        className="w-full max-w-[640px] rounded border border-hairline bg-surface px-2 py-1 text-lg text-ink-2 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+        className="w-full max-w-[640px] rounded border border-line bg-surface px-2 py-1 text-lg text-ink-2 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
       />
     );
   }
@@ -190,7 +190,7 @@ export function AgentDetailPage() {
   if (agentQuery.isError) {
     return (
       <div className="p-8">
-        <p className="text-sm text-critical-ink">Couldn’t load this agent.</p>
+        <p className="text-sm text-danger-ink">Couldn’t load this agent.</p>
         <Button variant="ghost" className="mt-3" onClick={() => void agentQuery.refetch()}>
           Retry
         </Button>
@@ -256,7 +256,7 @@ export function AgentDetailPage() {
         visible={dirty}
         left={
           save.isError ? (
-            <span className="text-critical-ink">
+            <span className="text-danger-ink">
               {save.error instanceof Error ? save.error.message : 'Save failed.'}
             </span>
           ) : (

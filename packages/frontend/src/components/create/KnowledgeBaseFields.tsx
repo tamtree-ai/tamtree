@@ -113,7 +113,7 @@ export function KnowledgeBaseFields({
           />
         </div>
       </div>
-      {error && <p className="mt-3 text-sm text-critical-ink">{error}</p>}
+      {error && <p className="mt-3 text-sm text-danger-ink">{error}</p>}
     </form>
   );
 }

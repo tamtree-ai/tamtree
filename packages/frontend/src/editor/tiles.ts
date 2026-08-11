@@ -60,9 +60,9 @@ export interface Tile {
 export const KIND_TILE: Record<NodeManifest['kind'], Tile> = {
   trigger: {
     glyph: '⚡',
-    className: 'bg-warning-soft text-warning-ink',
-    soft: 'var(--warning-soft)',
-    ink: 'var(--warning-ink)',
+    className: 'bg-warn-soft text-warn-ink',
+    soft: 'var(--warn-soft)',
+    ink: 'var(--warn-ink)',
   },
   action: {
     glyph: '◇',

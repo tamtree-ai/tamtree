@@ -63,7 +63,7 @@ export function EnforcementPicker({
                 'rounded-[10px] border p-3 text-left transition-colors',
                 selected
                   ? 'border-brand bg-brand-soft'
-                  : 'border-hairline-2 bg-surface hover:bg-hover',
+                  : 'border-line-2 bg-surface hover:bg-hover',
                 blocked && 'cursor-not-allowed opacity-55',
               )}
             >

@@ -41,14 +41,14 @@ export interface EntityCardProps {
   /** Border treatment only (TC-D9: never the sole signal — the caller still
    *  surfaces the reason via a chip, badge or the identity tile). Tokenises
    *  the mock's yellow/red card border. */
-  tone?: 'neutral' | 'warning' | 'critical';
+  tone?: 'neutral' | 'warn' | 'danger';
   className?: string;
 }
 
 const TONE_BORDER: Record<NonNullable<EntityCardProps['tone']>, string> = {
-  neutral: 'border-hairline hover:border-hairline-2',
-  warning: 'border-warning-ink/35 hover:border-warning-ink/50',
-  critical: 'border-critical-ink/35 hover:border-critical-ink/50',
+  neutral: 'border-line hover:border-line-2',
+  warn: 'border-warn-ink/35 hover:border-warn-ink/50',
+  danger: 'border-danger-ink/35 hover:border-danger-ink/50',
 };
 
 export function EntityCard({
@@ -68,7 +68,7 @@ export function EntityCard({
   return (
     <div
       className={cn(
-        'group relative flex min-h-[128px] flex-col gap-3 rounded border bg-surface p-4 shadow-card transition',
+        'group relative flex min-h-[128px] flex-col gap-3 rounded border bg-surface p-4 transition',
         TONE_BORDER[tone],
         className,
       )}

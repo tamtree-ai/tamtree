@@ -276,7 +276,7 @@ export function AddRuleWizard({ isOpen, onClose, initialKind }: AddRuleWizardPro
               aria-current={index === stepIndex ? 'step' : undefined}
               className={cn(
                 'h-1.5 flex-1 rounded-full',
-                index <= stepIndex ? 'bg-brand' : 'bg-hairline-2',
+                index <= stepIndex ? 'bg-brand' : 'bg-line-2',
               )}
             />
           ))}
@@ -286,7 +286,7 @@ export function AddRuleWizard({ isOpen, onClose, initialKind }: AddRuleWizardPro
         {totalSteps ? `Step ${stepIndex + 1} of ${totalSteps}` : 'Add a rule'} — {STEP_LABEL[step]}
       </p>
       {(savePolicy.isError || saveChecks.isError) && (
-        <p className="mb-4 text-[12.5px] text-critical-ink">
+        <p className="mb-4 text-[12.5px] text-danger-ink">
           {(savePolicy.error ?? saveChecks.error) instanceof Error
             ? (savePolicy.error ?? saveChecks.error)?.message
             : 'Something went wrong.'}

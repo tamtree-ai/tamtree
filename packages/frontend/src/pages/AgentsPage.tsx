@@ -134,7 +134,7 @@ function matchesCapability(agent: Agent, capability: CapabilityFilter): boolean 
     case 'persona':
       return Boolean(agent.persona_name);
     case 'review':
-      return agentAttentionTone(agent) === 'warning';
+      return agentAttentionTone(agent) === 'warn';
   }
 }
 
@@ -191,7 +191,7 @@ function AgentActionsMenu({
           aria-label={`Actions for ${agent.name}`}
           className={
             triggerClassName ??
-            'rounded-[8px] bg-surface p-1.5 text-ink-3 shadow-card hover:bg-hover hover:text-ink'
+            'rounded-[8px] bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink'
           }
         >
           <MoreVertical size={15} aria-hidden />
@@ -239,7 +239,7 @@ function PinToggle({
         onToggle();
       }}
       className={cn(
-        'rounded-[8px] bg-surface p-1.5 shadow-card transition-opacity hover:bg-hover',
+        'rounded-[8px] bg-surface p-1.5 transition-opacity hover:bg-hover',
         pinned
           ? 'text-brand opacity-100'
           : 'text-ink-3 opacity-0 hover:text-ink group-hover:opacity-100 group-focus-within:opacity-100',
@@ -286,7 +286,7 @@ function AgentCard({
           {agentCapabilityChips(agent, entry?.referenced_by_flows).map((chip) => (
             <CountChip key={chip.label} count={chip.count} label={chip.label} tone={chip.tone} />
           ))}
-          {tone === 'warning' && <CountChip count="!" label="needs review" tone="warning" />}
+          {tone === 'warn' && <CountChip count="!" label="needs review" tone="warn" />}
         </>
       }
       footer={
@@ -343,10 +343,10 @@ function AgentsTable({
 }) {
   const navigate = useNavigate();
   return (
-    <div className="mt-4 overflow-hidden rounded border border-hairline bg-surface shadow-card">
+    <div className="mt-4 overflow-hidden rounded border border-line bg-surface">
       <table className="w-full text-left text-[13.5px]">
         <thead>
-          <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
+          <tr className="border-b border-line text-[12px] uppercase tracking-wide text-ink-3">
             <th className="px-4.5 py-2.5 font-semibold">Name</th>
             <th className="px-4.5 py-2.5 font-semibold">Description</th>
             <th className="px-4.5 py-2.5 font-semibold">Model</th>
@@ -359,7 +359,7 @@ function AgentsTable({
           {agents.map((agent) => (
             <tr
               key={agent.id}
-              className="cursor-pointer border-b border-hairline last:border-b-0 hover:bg-surface-2"
+              className="cursor-pointer border-b border-line last:border-b-0 hover:bg-surface-2"
               onClick={() => navigate(`/agents/${agent.id}`)}
             >
               <td className="px-4.5 py-3 font-medium text-ink">
@@ -466,7 +466,7 @@ function AgentCardSkeleton() {
   return (
     <div
       aria-hidden
-      className="flex min-h-[128px] flex-col gap-3 rounded border border-hairline bg-surface p-4 shadow-card"
+      className="flex min-h-[128px] flex-col gap-3 rounded border border-line bg-surface p-4"
     >
       <div className="flex items-start gap-3">
         <Skeleton className="h-10 w-10 shrink-0 rounded-[10px]" />
@@ -664,7 +664,7 @@ export function AgentsPage() {
 
       {adding && (
         <form
-          className="mt-6 rounded border border-hairline bg-surface p-5 shadow-card"
+          className="mt-6 rounded border border-line bg-surface p-5"
           onSubmit={(event) => {
             event.preventDefault();
             create.mutate();
@@ -689,14 +689,14 @@ export function AgentsPage() {
                 value={form.instructions}
                 onChange={(event) => setForm({ ...form, instructions: event.target.value })}
                 className={cn(
-                  'w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink',
+                  'w-full rounded-[8px] border border-line-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink',
                   'placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
                 )}
               />
             </div>
           </div>
           {create.isError && (
-            <p className="mt-3 text-sm text-critical-ink">
+            <p className="mt-3 text-sm text-danger-ink">
               {create.error instanceof Error ? create.error.message : 'Something went wrong.'}
             </p>
           )}
@@ -719,7 +719,7 @@ export function AgentsPage() {
         </>
       )}
       {agents.isError && (
-        <p className="mt-6 text-sm text-critical-ink">
+        <p className="mt-6 text-sm text-danger-ink">
           Couldn’t load your agents — refresh to try again.
         </p>
       )}

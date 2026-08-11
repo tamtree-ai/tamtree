@@ -45,7 +45,7 @@ const PAGE_SIZE = 24;
 const MAX_ASSET_BYTES = 500 * 1024 * 1024;
 
 const SELECT_CLASS =
-  'rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand';
+  'rounded-[8px] border border-line-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand';
 
 const KIND_GLYPH: Record<string, string> = {
   image: '🖼️',
@@ -120,7 +120,7 @@ export function AssetsPage() {
       <div className="min-w-0 flex-1 overflow-y-auto p-8">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <h1 className="font-display text-xl font-semibold text-ink">Assets</h1>
+            <h1 className="text-xl font-semibold text-ink">Assets</h1>
             <p className="mt-1 text-sm text-ink-3">
               Your workspace’s library of images, audio, video, and brand files — uploaded here or
               saved by your workflows.
@@ -144,13 +144,13 @@ export function AssetsPage() {
 
         {assets.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
         {assets.isError && (
-          <p className="mt-6 text-sm text-critical-ink">
+          <p className="mt-6 text-sm text-danger-ink">
             Couldn’t load your assets — refresh to try again.
           </p>
         )}
 
         {assets.data && items.length === 0 && (
-          <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-hairline-2 bg-surface px-6 py-16 text-center">
+          <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-line-2 bg-surface px-6 py-16 text-center">
             <p className="text-sm text-ink-2">No assets yet.</p>
             <p className="mt-1 text-xs text-ink-3">
               {canWrite
@@ -299,7 +299,7 @@ function FilterBar({
           onChange={(event) => onChange({ before: event.target.value })}
         />
       </div>
-      <div className="ml-auto inline-flex overflow-hidden rounded-[8px] border border-hairline-2">
+      <div className="ml-auto inline-flex overflow-hidden rounded-[8px] border border-line-2">
         {(['grid', 'table'] as const).map((mode) => (
           <button
             key={mode}
@@ -342,7 +342,7 @@ function AssetPreview({ asset, compact = false }: { asset: Asset; compact?: bool
     return <video controls src={src} className="max-h-full max-w-full" />;
   }
   return (
-    <span className="text-3xl" aria-hidden>
+    <span className="text-2xl" aria-hidden>
       {KIND_GLYPH[asset.kind] ?? KIND_GLYPH.other}
     </span>
   );
@@ -362,8 +362,8 @@ function AssetCard({
       type="button"
       onClick={onSelect}
       className={cn(
-        'flex flex-col overflow-hidden rounded border bg-surface text-left shadow-card transition',
-        selected ? 'border-brand ring-1 ring-brand' : 'border-hairline hover:border-hairline-2',
+        'flex flex-col overflow-hidden rounded border bg-surface text-left transition',
+        selected ? 'border-brand ring-1 ring-brand' : 'border-line hover:border-line-2',
       )}
     >
       <div className="flex h-28 items-center justify-center overflow-hidden bg-surface-2">
@@ -393,7 +393,7 @@ function AssetTable({
   return (
     <table className="mt-6 w-full text-left text-[13.5px]">
       <thead>
-        <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
+        <tr className="border-b border-line text-[12px] uppercase tracking-wide text-ink-3">
           <th className="py-2 pr-3 font-semibold">Name</th>
           <th className="py-2 pr-3 font-semibold">Kind</th>
           <th className="py-2 pr-3 font-semibold">Source</th>
@@ -407,7 +407,7 @@ function AssetTable({
             key={asset.id}
             onClick={() => onSelect(asset.id)}
             className={cn(
-              'cursor-pointer border-b border-hairline last:border-b-0 hover:bg-surface-2',
+              'cursor-pointer border-b border-line last:border-b-0 hover:bg-surface-2',
               asset.id === selectedId && 'bg-brand-soft/40',
             )}
           >
@@ -459,7 +459,7 @@ function UploadPanel({ onClose, onUploaded }: { onClose: () => void; onUploaded:
   const allDone = staged.length > 0 && staged.every((s) => s.status === 'done');
 
   return (
-    <div className="mt-6 rounded border border-hairline bg-surface p-5 shadow-card">
+    <div className="mt-6 rounded border border-line bg-surface p-5">
       <Dropzone
         staged={staged}
         onAdd={(next) => setStaged((prev) => [...prev, ...next])}
@@ -545,8 +545,8 @@ function AssetDetail({
   const dirty = name.trim() !== asset.name || tags !== assetTags(asset).join(', ');
 
   return (
-    <aside className="flex w-[22rem] shrink-0 flex-col overflow-y-auto border-l border-hairline bg-surface">
-      <div className="flex items-center justify-between border-b border-hairline px-4 py-3">
+    <aside className="flex w-[22rem] shrink-0 flex-col overflow-y-auto border-l border-line bg-surface">
+      <div className="flex items-center justify-between border-b border-line px-4 py-3">
         <h2 className="truncate text-[14px] font-semibold text-ink" title={asset.name}>
           {asset.name}
         </h2>
@@ -561,7 +561,7 @@ function AssetDetail({
       </div>
 
       <div className="flex flex-col gap-4 p-4">
-        <div className="flex min-h-[8rem] items-center justify-center overflow-hidden rounded border border-hairline-2 bg-surface-2 p-2">
+        <div className="flex min-h-[8rem] items-center justify-center overflow-hidden rounded border border-line-2 bg-surface-2 p-2">
           <AssetPreview asset={asset} />
         </div>
 
@@ -612,7 +612,7 @@ function AssetDetail({
                 Save changes
               </Button>
               {save.isError && (
-                <span className="text-xs text-critical-ink">{errorMessage(save.error)}</span>
+                <span className="text-xs text-danger-ink">{errorMessage(save.error)}</span>
               )}
               {save.isSuccess && !dirty && (
                 <span className="text-xs text-good-ink">Saved</span>
@@ -634,14 +634,14 @@ function AssetDetail({
           )
         )}
 
-        <hr className="border-hairline" />
+        <hr className="border-line" />
 
         <div className="flex flex-col gap-2">
           <div className="flex gap-2">
             <a
               href={assetContentUrl(asset.id)}
               className={cn(
-                'inline-flex flex-1 items-center justify-center rounded-[7px] border border-hairline-2 bg-surface px-2.5 py-[5px] text-[12.5px] font-semibold text-ink hover:bg-surface-2',
+                'inline-flex flex-1 items-center justify-center rounded-[7px] border border-line-2 bg-surface px-2.5 py-[5px] text-[12.5px] font-semibold text-ink hover:bg-surface-2',
               )}
             >
               Download
@@ -681,7 +681,7 @@ function AssetDetail({
               </Button>
             ))}
           {remove.isError && (
-            <span className="text-xs text-critical-ink">{errorMessage(remove.error)}</span>
+            <span className="text-xs text-danger-ink">{errorMessage(remove.error)}</span>
           )}
         </div>
       </div>

@@ -44,7 +44,7 @@ describe('flowAttentionTone', () => {
   });
 
   it('is warning only when the last publish attempt is blocked', () => {
-    expect(flowAttentionTone(makeFlow({ publish_status: 'blocked' }))).toBe('warning');
+    expect(flowAttentionTone(makeFlow({ publish_status: 'blocked' }))).toBe('warn');
   });
 });
 
@@ -63,13 +63,13 @@ describe('flowStatus', () => {
   it('reads Pending gate while a publish is running its gate', () => {
     expect(
       flowStatus(makeFlow({ published_version: 1, publish_status: 'pending_gate' })),
-    ).toEqual({ label: 'Pending gate', tone: 'warning' });
+    ).toEqual({ label: 'Pending gate', tone: 'warn' });
   });
 
   it('reads Blocked when the last publish attempt failed its gate — outranks published_version', () => {
     expect(flowStatus(makeFlow({ published_version: 2, publish_status: 'blocked' }))).toEqual({
       label: 'Blocked',
-      tone: 'critical',
+      tone: 'danger',
     });
   });
 });
@@ -106,10 +106,10 @@ describe('flowChips', () => {
   it('adds a warning-toned failed-run chip only when the rollup entry has failures', () => {
     expect(flowChips(makeFlow(), makeEntry({ failed_runs: 0 }))).toEqual([]);
     expect(flowChips(makeFlow(), makeEntry({ failed_runs: 1 }))).toEqual([
-      { count: 1, label: 'failed run', tone: 'warning' },
+      { count: 1, label: 'failed run', tone: 'warn' },
     ]);
     expect(flowChips(makeFlow(), makeEntry({ failed_runs: 3 }))).toEqual([
-      { count: 3, label: 'failed runs', tone: 'warning' },
+      { count: 3, label: 'failed runs', tone: 'warn' },
     ]);
   });
 
@@ -122,7 +122,7 @@ describe('flowChips', () => {
     ).toEqual([
       { count: 1, label: 'tag' },
       { count: 1, label: 'folder' },
-      { count: 2, label: 'failed runs', tone: 'warning' },
+      { count: 2, label: 'failed runs', tone: 'warn' },
     ]);
   });
 });

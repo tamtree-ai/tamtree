@@ -16,7 +16,7 @@ function PluginRow({
   busy: boolean;
 }) {
   return (
-    <tr className="border-b border-hairline last:border-b-0">
+    <tr className="border-b border-line last:border-b-0">
       <td className="px-4.5 py-3 font-medium text-ink">{plugin.name}</td>
       <td className="px-4.5 py-3 text-ink-2">{plugin.version}</td>
       <td className="px-4.5 py-3 text-ink-2">{plugin.kinds.join(', ')}</td>
@@ -50,7 +50,7 @@ export function PluginsPage() {
     <div className="p-8">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="font-display text-xl font-semibold text-ink">Community nodes</h1>
+          <h1 className="text-xl font-semibold text-ink">Community nodes</h1>
           <p className="mt-1 text-sm text-ink-3">
             Extra step types installed alongside Tamtree. Turned-off plugins are hidden from the
             workflow editor.
@@ -63,18 +63,18 @@ export function PluginsPage() {
 
       {plugins.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
       {plugins.isError && (
-        <p className="mt-6 text-sm text-critical-ink">
+        <p className="mt-6 text-sm text-danger-ink">
           Couldn&apos;t load your plugins — refresh to try again.
         </p>
       )}
       {toggle.isError && (
-        <p className="mt-4 text-sm text-critical-ink">
+        <p className="mt-4 text-sm text-danger-ink">
           Couldn&apos;t update that plugin — refresh and try again.
         </p>
       )}
 
       {plugins.data && plugins.data.items.length === 0 && (
-        <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-hairline-2 bg-surface px-6 py-16 text-center">
+        <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-line-2 bg-surface px-6 py-16 text-center">
           <p className="text-sm text-ink-2">No plugins installed.</p>
           <p className="mt-1 text-xs text-ink-3">
             Plugins installed on the server appear here after a restart.
@@ -83,10 +83,10 @@ export function PluginsPage() {
       )}
 
       {plugins.data && plugins.data.items.length > 0 && (
-        <div className="mt-6 overflow-hidden rounded border border-hairline bg-surface shadow-card">
+        <div className="mt-6 overflow-hidden rounded border border-line bg-surface">
           <table className="w-full text-left text-[13.5px]">
             <thead>
-              <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
+              <tr className="border-b border-line text-[12px] uppercase tracking-wide text-ink-3">
                 <th className="px-4.5 py-2.5 font-semibold">Plugin</th>
                 <th className="px-4.5 py-2.5 font-semibold">Version</th>
                 <th className="px-4.5 py-2.5 font-semibold">Kinds</th>

@@ -130,7 +130,7 @@ export function WidgetsPage() {
     <div className="p-8">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="font-display text-xl font-semibold text-ink">Widgets</h1>
+          <h1 className="text-xl font-semibold text-ink">Widgets</h1>
           <p className="mt-1 text-sm text-ink-3">
             Embed a crew as a chat widget on your website. Paste the snippet once — edits here go
             live without re-pasting.
@@ -144,7 +144,7 @@ export function WidgetsPage() {
       </div>
 
       {widgets.isError && (
-        <p className="mt-6 text-sm text-critical-ink">
+        <p className="mt-6 text-sm text-danger-ink">
           Couldn&apos;t load your widgets — refresh to try again.
         </p>
       )}
@@ -196,7 +196,7 @@ function WidgetList({
 
   if (noCrewFlows) {
     return (
-      <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-hairline-2 bg-surface px-6 py-16 text-center">
+      <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-line-2 bg-surface px-6 py-16 text-center">
         <p className="text-sm text-ink-2">You need a crew workflow first.</p>
         <p className="mt-1 text-xs text-ink-3">
           A chat widget runs on a crew. Build a crew workflow, then come back to embed it.
@@ -207,7 +207,7 @@ function WidgetList({
 
   if (widgets.length === 0) {
     return (
-      <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-hairline-2 bg-surface px-6 py-16 text-center">
+      <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-line-2 bg-surface px-6 py-16 text-center">
         <p className="text-sm text-ink-2">No widgets yet.</p>
         <p className="mt-1 text-xs text-ink-3">
           Create one to embed a crew as a chat widget on your site.
@@ -220,9 +220,9 @@ function WidgetList({
   }
 
   return (
-    <div className="mt-8 overflow-hidden rounded border border-hairline bg-surface shadow-card">
+    <div className="mt-8 overflow-hidden rounded border border-line bg-surface">
       <table className="w-full text-left text-sm">
-        <thead className="border-b border-hairline bg-surface-2 text-ink-3">
+        <thead className="border-b border-line bg-surface-2 text-ink-3">
           <tr>
             <th className="px-4 py-3 font-medium">Name</th>
             <th className="px-4 py-3 font-medium">Mode</th>
@@ -233,7 +233,7 @@ function WidgetList({
         </thead>
         <tbody>
           {widgets.map((widget) => (
-            <tr key={widget.id} className="border-b border-hairline last:border-0">
+            <tr key={widget.id} className="border-b border-line last:border-0">
               <td className="px-4 py-3 font-medium text-ink">{widget.name}</td>
               <td className="px-4 py-3 text-ink-2">{widget.config.mode ?? 'bubble'}</td>
               <td className="px-4 py-3 text-ink-2">
@@ -286,7 +286,7 @@ function WidgetEditor({
   return (
     <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[1fr_360px]">
       <form
-        className="rounded border border-hairline bg-surface p-5 shadow-card"
+        className="rounded border border-line bg-surface p-5"
         onSubmit={(event) => {
           event.preventDefault();
           if (canSave) onSave();
@@ -355,7 +355,7 @@ function WidgetEditor({
               <input
                 type="color"
                 aria-label="Accent color swatch"
-                className="h-9 w-10 shrink-0 cursor-pointer rounded border border-hairline-2 bg-surface"
+                className="h-9 w-10 shrink-0 cursor-pointer rounded border border-line-2 bg-surface"
                 value={form.config.accent ?? DEFAULT_ACCENT}
                 onChange={(event) => setConfig({ accent: event.target.value })}
               />
@@ -394,7 +394,7 @@ function WidgetEditor({
               value={form.config.greeting ?? ''}
               onChange={(event) => setConfig({ greeting: event.target.value })}
               className={cn(
-                'w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink',
+                'w-full rounded-[8px] border border-line-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink',
                 'placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
               )}
             />
@@ -410,7 +410,7 @@ function WidgetEditor({
                 setForm((prev) => ({ ...prev, allowed_origins: event.target.value }))
               }
               className={cn(
-                'w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] font-mono text-[12px] text-ink',
+                'w-full rounded-[8px] border border-line-2 bg-surface px-[11px] py-[7px] font-mono text-[12px] text-ink',
                 'placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
               )}
             />
@@ -444,7 +444,7 @@ function WidgetEditor({
           </div>
         </div>
 
-        {error && <p className="mt-3 text-sm text-critical-ink">{error}</p>}
+        {error && <p className="mt-3 text-sm text-danger-ink">{error}</p>}
 
         <div className="mt-5 flex items-center justify-between">
           <div>
@@ -470,7 +470,7 @@ function WidgetEditor({
         {widget ? (
           <EmbedPanel widget={widget} form={form} />
         ) : (
-          <div className="rounded border border-dashed border-hairline-2 bg-surface p-5 text-center text-[12px] text-ink-3">
+          <div className="rounded border border-dashed border-line-2 bg-surface p-5 text-center text-[12px] text-ink-3">
             Create the widget to get its embed snippet.
           </div>
         )}
@@ -486,9 +486,9 @@ function WidgetPreview({ form }: { form: WidgetForm }) {
   const title = form.config.title || form.name || 'Chat';
   const greeting = form.config.greeting || 'Hi! How can I help?';
   return (
-    <div className="rounded border border-hairline bg-surface p-5 shadow-card">
+    <div className="rounded border border-line bg-surface p-5">
       <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-3">Preview</p>
-      <div className="mt-3 overflow-hidden rounded-[10px] border border-hairline">
+      <div className="mt-3 overflow-hidden rounded-[10px] border border-line">
         <div className="px-4 py-3 text-sm font-semibold text-white" style={{ background: accent }}>
           {title}
         </div>
@@ -497,7 +497,7 @@ function WidgetPreview({ form }: { form: WidgetForm }) {
             {greeting}
           </div>
         </div>
-        <div className="flex items-center gap-2 border-t border-hairline px-3 py-2">
+        <div className="flex items-center gap-2 border-t border-line px-3 py-2">
           <div className="flex-1 rounded-full bg-surface-2 px-3 py-1.5 text-[12px] text-ink-3">
             {form.config.placeholder || 'Type a message…'}
           </div>
@@ -541,14 +541,14 @@ function EmbedPanel({ widget, form }: { widget: Widget; form: WidgetForm }) {
     variant === 'iframe' && !originsSet.includes('*') && !originsSet.includes(origin);
 
   return (
-    <div className="rounded border border-hairline bg-surface p-5 shadow-card">
+    <div className="rounded border border-line bg-surface p-5">
       <div className="flex items-center justify-between">
         <p className="text-sm font-semibold text-ink">Embed snippet</p>
         <Button variant="ghost" size="sm" onClick={copy}>
           {copied ? 'Copied' : 'Copy'}
         </Button>
       </div>
-      <div className="mt-3 inline-flex rounded-[8px] border border-hairline-2 p-0.5">
+      <div className="mt-3 inline-flex rounded-[8px] border border-line-2 p-0.5">
         {VARIANTS.map((option) => (
           <button
             key={option.value}
@@ -573,7 +573,7 @@ function EmbedPanel({ widget, form }: { widget: Widget; form: WidgetForm }) {
         </p>
       )}
       {!widget.is_active && (
-        <p className="mt-2 text-[12px] text-critical-ink">
+        <p className="mt-2 text-[12px] text-danger-ink">
           This widget is paused — visitors can&apos;t connect until it&apos;s active.
         </p>
       )}

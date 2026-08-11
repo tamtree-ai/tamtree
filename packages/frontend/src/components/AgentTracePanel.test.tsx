@@ -117,7 +117,7 @@ describe('AgentTracePanel', () => {
       event({ event: 'guardrail', seq: 1, payload: { action: 'block', rule: 'No refunds' } }),
     ]);
     expect(screen.getByText(/Guardrail block · No refunds/)).toBeTruthy();
-    expect(container.querySelector('.bg-critical-soft')).toBeTruthy();
+    expect(container.querySelector('.bg-danger-soft')).toBeTruthy();
   });
 
   it('offers the setting when prompt capture is off', () => {

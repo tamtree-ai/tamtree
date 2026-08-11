@@ -169,7 +169,7 @@ describe('state precedence', () => {
     const cases: [Partial<TamtreeNodeData>, boolean, string][] = [
       [{ runStatus: 'running', lintMessage: 'x' }, true, 'running'],
       [{ runStatus: 'failed', lintMessage: 'x' }, true, 'errored'],
-      [{ lintMessage: 'x' }, true, 'warning'],
+      [{ lintMessage: 'x' }, true, 'warn'],
       [{ runStatus: 'succeeded' }, true, 'selected'],
       [{ runStatus: 'succeeded' }, false, 'succeeded'],
       [{}, false, 'idle'],

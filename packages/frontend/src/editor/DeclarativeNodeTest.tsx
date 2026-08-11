@@ -56,7 +56,7 @@ export function DeclarativeNodeTest({ nodeType, params, credentialId }: Declarat
 
   return (
     <div className="flex flex-col gap-2">
-      <hr className="border-hairline" />
+      <hr className="border-line" />
       <button
         type="button"
         disabled={running}
@@ -72,7 +72,7 @@ export function DeclarativeNodeTest({ nodeType, params, credentialId }: Declarat
       {result && (
         <p
           role="status"
-          className={cn('text-[12px]', result.ok ? 'text-success-ink' : 'text-critical-ink')}
+          className={cn('text-[12px]', result.ok ? 'text-success-ink' : 'text-danger-ink')}
         >
           {result.ok ? 'Request succeeded.' : 'Request failed.'} {result.detail}
         </p>

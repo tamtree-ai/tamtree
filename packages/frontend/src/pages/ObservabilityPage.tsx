@@ -62,8 +62,8 @@ OTEL_SERVICE_NAME=tamtree`;
 
 function Card({ title, blurb, children }: { title: string; blurb: string; children: React.ReactNode }) {
   return (
-    <section className="rounded border border-hairline bg-surface shadow-card">
-      <div className="border-b border-hairline px-4.5 py-3">
+    <section className="rounded border border-line bg-surface">
+      <div className="border-b border-line px-4.5 py-3">
         <h2 className="text-[14.5px] font-[650] text-ink">{title}</h2>
         <p className="mt-0.5 text-[12.5px] text-ink-3">{blurb}</p>
       </div>
@@ -187,7 +187,7 @@ export function ObservabilityPage() {
                     <span className="text-[12.5px] text-ink-3">Saved.</span>
                   )}
                   {save.isError && (
-                    <span className="text-[12.5px] text-critical-ink">
+                    <span className="text-[12.5px] text-danger-ink">
                       Couldn’t save — try again.
                     </span>
                   )}
@@ -231,7 +231,7 @@ export function ObservabilityPage() {
                     ? new Date(traces.last_export_at * 1000).toLocaleString()
                     : 'Nothing exported yet'}
                   {traces?.last_ok === false && (
-                    <span className="ml-1.5 text-critical-ink">— failed</span>
+                    <span className="ml-1.5 text-danger-ink">— failed</span>
                   )}
                 </dd>
               </div>
@@ -242,7 +242,7 @@ export function ObservabilityPage() {
               {traces?.last_error && (
                 <div className="sm:col-span-2">
                   <dt className="text-[12px] uppercase tracking-wide text-ink-3">Last error</dt>
-                  <dd className="font-mono text-[12px] text-critical-ink">{traces.last_error}</dd>
+                  <dd className="font-mono text-[12px] text-danger-ink">{traces.last_error}</dd>
                 </div>
               )}
               <div className="sm:col-span-2">
@@ -256,7 +256,7 @@ export function ObservabilityPage() {
             </dl>
           )}
           {canEdit && (
-            <div className="mt-4 flex items-center gap-2 border-t border-hairline pt-3">
+            <div className="mt-4 flex items-center gap-2 border-t border-line pt-3">
               <Button
                 variant="ghost"
                 size="sm"
@@ -291,7 +291,7 @@ export function ObservabilityPage() {
           <div className="mt-3 overflow-x-auto">
             <table className="w-full text-left text-[12.5px]">
               <thead>
-                <tr className="border-b border-hairline text-[11.5px] uppercase tracking-wide text-ink-3">
+                <tr className="border-b border-line text-[11.5px] uppercase tracking-wide text-ink-3">
                   <th className="py-1.5 pr-3 font-semibold">Platform</th>
                   <th className="py-1.5 pr-3 font-semibold">Endpoint</th>
                   <th className="py-1.5 font-semibold">Headers</th>
@@ -299,7 +299,7 @@ export function ObservabilityPage() {
               </thead>
               <tbody>
                 {RECIPES.map((recipe) => (
-                  <tr key={recipe.platform} className="border-b border-hairline last:border-b-0">
+                  <tr key={recipe.platform} className="border-b border-line last:border-b-0">
                     <td className="py-2 pr-3 font-medium text-ink">{recipe.platform}</td>
                     <td className="py-2 pr-3 font-mono text-[11.5px] text-ink-2">
                       {recipe.endpoint}

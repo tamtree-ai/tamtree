@@ -30,7 +30,7 @@ export interface RailWidgetProps {
 
 export function RailWidget({ label, icon: Icon, right, className, children }: RailWidgetProps) {
   return (
-    <section className={cn('rounded border border-hairline-2 bg-surface p-4', className)}>
+    <section className={cn('rounded border border-line-2 bg-surface p-4', className)}>
       <div className="mb-3 flex items-center gap-2">
         <h3 className="flex flex-1 items-center gap-1.5 text-xs font-semibold tracking-[0.06em] text-brand-ink uppercase">
           {Icon && <Icon size={13} aria-hidden />}

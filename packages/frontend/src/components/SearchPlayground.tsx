@@ -74,7 +74,7 @@ function Highlighted({ text, query }: { text: string; query: string }) {
       {text.split(pattern).map((part, index) =>
         // Split with a capture group puts the delimiters at odd indices.
         index % 2 === 1 ? (
-          <mark key={index} className="rounded-[3px] bg-brand-glow px-0.5 text-ink">
+          <mark key={index} className="rounded-[3px] bg-brand-soft-2 px-0.5 text-ink">
             {part}
           </mark>
         ) : (
@@ -188,7 +188,7 @@ function UsedSummary({ used }: { used: SearchUsedConfig }) {
   return (
     <>
     {degraded !== '' && (
-      <p className="mt-2 rounded border border-hairline-2 bg-surface px-2 py-1 text-[11.5px] text-ink-2">
+      <p className="mt-2 rounded border border-line-2 bg-surface px-2 py-1 text-[11.5px] text-ink-2">
         {degraded}
       </p>
     )}
@@ -289,7 +289,7 @@ export function SearchPlayground({
   };
 
   return (
-    <section className="rounded border border-hairline-2 bg-canvas p-4">
+    <section className="rounded border border-line-2 bg-nested p-4">
       <h3 className="text-[13px] font-semibold text-ink">Test a question</h3>
       <p className="mt-0.5 text-xs text-ink-3">See exactly what agents would find.</p>
 
@@ -321,7 +321,7 @@ export function SearchPlayground({
       </button>
 
       {tuningOpen && (
-        <div className="mt-2 grid gap-3 rounded border border-hairline bg-nested p-3">
+        <div className="mt-2 grid gap-3 rounded border border-line bg-nested p-3">
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor={`pg-mode-${kb.id}`}>Search mode</Label>
@@ -442,7 +442,7 @@ export function SearchPlayground({
       )}
 
       {search.isError && (
-        <p className="mt-3 text-sm text-critical-ink">
+        <p className="mt-3 text-sm text-danger-ink">
           {search.error instanceof Error ? search.error.message : 'Something went wrong.'}
         </p>
       )}
@@ -465,8 +465,8 @@ export function SearchPlayground({
                     className={cn(
                       'rounded border p-3',
                       chunk.is_context
-                        ? 'ml-4 border-dashed border-hairline-2 bg-nested'
-                        : 'border-hairline bg-surface',
+                        ? 'ml-4 border-dashed border-line-2 bg-nested'
+                        : 'border-line bg-surface',
                     )}
                   >
                     <div className="flex items-baseline justify-between gap-3">

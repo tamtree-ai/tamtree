@@ -23,7 +23,7 @@ export function arePortsCompatible(fromType: PortType, toType: PortType): boolea
 /** Handle accent per port type — status colors stay reserved for state. */
 export const PORT_COLORS: Record<PortType, string> = {
   main: 'var(--ink-3)',
-  error: 'var(--critical)',
+  error: 'var(--danger)',
   ai_model: 'var(--brand)',
   ai_tool: 'var(--brand)',
   ai_memory: 'var(--brand)',

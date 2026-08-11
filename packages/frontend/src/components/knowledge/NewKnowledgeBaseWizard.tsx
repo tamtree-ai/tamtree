@@ -209,7 +209,7 @@ export function NewKnowledgeBaseWizard({ onClose }: { onClose: () => void }) {
   const canCreate = effectiveName.trim() !== '' && kind !== null && !create.isPending;
 
   return (
-    <div className="mt-6 rounded border border-hairline bg-surface p-5 shadow-card">
+    <div className="mt-6 rounded border border-line bg-surface p-5">
       {!selected ? (
         <>
           <h2 className="text-[13px] font-semibold text-ink">What’s going in?</h2>
@@ -217,7 +217,7 @@ export function NewKnowledgeBaseWizard({ onClose }: { onClose: () => void }) {
             Pick where the content comes from. You can add more later.
           </p>
           {sources.isError && (
-            <p className="mt-3 text-xs text-critical-ink">
+            <p className="mt-3 text-xs text-danger-ink">
               Couldn’t load the installed sources — upload and paste still work.
             </p>
           )}
@@ -227,7 +227,7 @@ export function NewKnowledgeBaseWizard({ onClose }: { onClose: () => void }) {
                 key={tile.kind}
                 type="button"
                 onClick={() => pick(tile.kind)}
-                className="flex flex-col items-start gap-1 rounded border border-hairline-2 bg-canvas p-4 text-left hover:border-brand hover:bg-hover"
+                className="flex flex-col items-start gap-1 rounded border border-line-2 bg-nested p-4 text-left hover:border-brand hover:bg-hover"
               >
                 <span className="flex items-center gap-2 text-[13px] font-medium text-ink">
                   <TileIcon kind={tile.kind} />
@@ -278,7 +278,7 @@ export function NewKnowledgeBaseWizard({ onClose }: { onClose: () => void }) {
                   onChange={(event) => setText(event.target.value)}
                   placeholder="Paste the text your agents should be able to answer from."
                   className={cn(
-                    'w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink',
+                    'w-full rounded-[8px] border border-line-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink',
                     'placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
                   )}
                 />
@@ -328,7 +328,7 @@ export function NewKnowledgeBaseWizard({ onClose }: { onClose: () => void }) {
           </button>
 
           {tuning && (
-            <div className="mt-3 grid gap-4 rounded border border-hairline-2 bg-canvas p-4">
+            <div className="mt-3 grid gap-4 rounded border border-line-2 bg-nested p-4">
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="wizard-embed">Embedding model</Label>
                 <EmbeddingProfileSelect

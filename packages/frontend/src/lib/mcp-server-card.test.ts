@@ -68,11 +68,11 @@ describe('serverCountChips', () => {
     ]);
     expect(serverCountChips(server, makeItem({ needs_review_count: 1 }))).toEqual([
       { count: 5, label: 'tools' },
-      { count: 1, label: 'needs review', tone: 'warning' },
+      { count: 1, label: 'needs review', tone: 'warn' },
     ]);
     expect(serverCountChips(server, makeItem({ needs_review_count: 2 }))).toEqual([
       { count: 5, label: 'tools' },
-      { count: 2, label: 'need review', tone: 'warning' },
+      { count: 2, label: 'need review', tone: 'warn' },
     ]);
   });
 
@@ -121,15 +121,15 @@ describe('serverNeverSynced / serverIsStale', () => {
 
 describe('serverAttentionTone', () => {
   it('critical on an errored server', () => {
-    expect(serverAttentionTone(makeServer({ status: 'error' }))).toBe('critical');
+    expect(serverAttentionTone(makeServer({ status: 'error' }))).toBe('danger');
   });
 
   it('warning on pending review', () => {
-    expect(serverAttentionTone(makeServer({ status: 'pending_review' }))).toBe('warning');
+    expect(serverAttentionTone(makeServer({ status: 'pending_review' }))).toBe('warn');
   });
 
   it('warning on never synced', () => {
-    expect(serverAttentionTone(makeServer({ last_sync_at: null }))).toBe('warning');
+    expect(serverAttentionTone(makeServer({ last_sync_at: null }))).toBe('warn');
   });
 
   it('neutral on a healthy, synced server', () => {
@@ -166,7 +166,7 @@ describe('serverAttentionItem', () => {
     const item = makeItem({ needs_review_count: 2 });
     expect(serverAttentionItem(server, item)).toEqual({
       kind: 'review',
-      tone: 'warning',
+      tone: 'warn',
       meta: '2 tools have changed',
     });
   });
@@ -180,7 +180,7 @@ describe('serverAttentionItem', () => {
     const server = makeServer({ status: 'error', last_error: 'Connection refused', last_sync_at: null });
     expect(serverAttentionItem(server, makeItem())).toEqual({
       kind: 'error',
-      tone: 'critical',
+      tone: 'danger',
       meta: 'Connection refused',
     });
   });
@@ -194,7 +194,7 @@ describe('serverAttentionItem', () => {
     const server = makeServer({ last_sync_at: null });
     expect(serverAttentionItem(server, makeItem())).toEqual({
       kind: 'never_synced',
-      tone: 'warning',
+      tone: 'warn',
       meta: 'Never synced',
     });
   });

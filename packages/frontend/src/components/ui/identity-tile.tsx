@@ -2,7 +2,7 @@
  * IdentityTile — a monogram tile whose colour is derived from an id, not
  * stored (task 7.3, generalised at P-TOOLS.2): the same id always renders
  * the same hue, so colour + letters become the thing a person recognises an
- * entity by. `tone="warning"` overrides the derived hue — a real problem
+ * entity by. `tone="warn"` overrides the derived hue — a real problem
  * outranks decoration.
  *
  * Shared by agents (`AgentInitialTile`) and MCP servers, so identity reads
@@ -22,7 +22,7 @@ export interface IdentityTileProps {
   id: string;
   /** The tile's monogram derives from this — the entity's display name. */
   label: string;
-  tone?: 'warning';
+  tone?: 'warn';
   size?: keyof typeof SIZE_CLASSES;
   className?: string;
 }
@@ -35,8 +35,8 @@ export function IdentityTile({ id, label, tone, size = 'md', className }: Identi
       className={cn(
         'grid shrink-0 place-items-center border font-semibold',
         SIZE_CLASSES[size],
-        tone === 'warning'
-          ? 'border-warning-ink/35 bg-warning-soft text-warning-ink'
+        tone === 'warn'
+          ? 'border-warn-ink/35 bg-warn-soft text-warn-ink'
           : `${identity.bg} ${identity.text} ${identity.border}`,
         className,
       )}

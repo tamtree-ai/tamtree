@@ -22,7 +22,7 @@ const CHIP_BASE =
 function chipTone(active: boolean) {
   return active
     ? 'border-brand-soft bg-brand-soft text-brand-ink'
-    : 'border-hairline bg-surface text-ink-2 hover:text-ink';
+    : 'border-line bg-surface text-ink-2 hover:text-ink';
 }
 
 export interface FilterChipOption {

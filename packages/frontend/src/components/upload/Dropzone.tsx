@@ -126,7 +126,7 @@ export function Dropzone({
         className={cn(
           'flex flex-col items-center justify-center rounded border border-dashed px-6 py-10 text-center',
           disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
-          dragging ? 'border-brand bg-brand-soft/40' : 'border-hairline-2 bg-canvas',
+          dragging ? 'border-brand bg-brand-soft/40' : 'border-line-2 bg-nested',
         )}
       >
         <p className="text-sm text-ink-2">Drag files here, or click to choose</p>
@@ -154,7 +154,7 @@ export function Dropzone({
           {staged.map((entry, index) => (
             <li
               key={`${entry.file.name}-${index}`}
-              className="flex items-center justify-between gap-3 rounded border border-hairline-2 bg-canvas px-3 py-2 text-[13px]"
+              className="flex items-center justify-between gap-3 rounded border border-line-2 bg-nested px-3 py-2 text-[13px]"
             >
               <span className="truncate text-ink" title={entry.file.name}>
                 {entry.file.name}
@@ -163,7 +163,7 @@ export function Dropzone({
                 className={cn(
                   'shrink-0 text-xs',
                   entry.status === 'done' && 'text-good-ink',
-                  entry.status === 'error' && 'text-critical-ink',
+                  entry.status === 'error' && 'text-danger-ink',
                   (entry.status === 'pending' || entry.status === 'uploading') && 'text-ink-3',
                 )}
                 title={entry.error}

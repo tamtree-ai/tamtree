@@ -10,7 +10,7 @@ import { cn } from '../../lib/utils';
 export interface CountChipProps {
   count: number | string;
   label: string;
-  tone?: 'neutral' | 'warning';
+  tone?: 'neutral' | 'warn';
 }
 
 export function CountChip({ count, label, tone = 'neutral' }: CountChipProps) {
@@ -19,8 +19,8 @@ export function CountChip({ count, label, tone = 'neutral' }: CountChipProps) {
       className={cn(
         'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-medium',
         tone === 'neutral'
-          ? 'border border-hairline bg-nested text-ink-2'
-          : 'bg-warning-soft text-warning-ink',
+          ? 'border border-line bg-nested text-ink-2'
+          : 'bg-warn-soft text-warn-ink',
       )}
     >
       <span className={cn('tabular-nums', tone === 'neutral' && 'font-semibold text-ink')}>

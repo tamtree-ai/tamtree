@@ -45,7 +45,7 @@ export function RegisterPage() {
 
   return (
     <AuthLayout>
-      <h1 className="font-display text-[28px] font-bold tracking-[-.01em] text-ink">
+      <h1 className="text-[28px] font-bold tracking-[-.01em] text-ink">
         {inviteToken ? 'Accept your invite' : 'Create your workspace'}
       </h1>
       <p className="mt-[5px] mb-6 text-[12.5px] text-ink-3">
@@ -102,7 +102,7 @@ export function RegisterPage() {
             <p className="mt-[5px] text-[12.5px] text-ink-3">At least 10 characters.</p>
           </div>
           {error && (
-            <p className="rounded-sm bg-critical-soft px-3 py-2 text-[13px] text-critical-ink">
+            <p className="rounded-sm bg-danger-soft px-3 py-2 text-[13px] text-danger-ink">
               {error}
             </p>
           )}

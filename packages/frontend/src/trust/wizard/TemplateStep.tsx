@@ -22,7 +22,7 @@ export function TemplateStep({
           'rounded-[10px] border p-3 text-left transition-colors',
           selectedId === BLANK_ID
             ? 'border-brand bg-brand-soft'
-            : 'border-hairline-2 bg-surface hover:bg-hover',
+            : 'border-line-2 bg-surface hover:bg-hover',
         )}
       >
         <span className="text-[13.5px] font-medium text-ink">Start from blank</span>
@@ -46,12 +46,12 @@ export function TemplateStep({
                     'rounded-[10px] border p-3 text-left transition-colors',
                     selected
                       ? 'border-brand bg-brand-soft'
-                      : 'border-hairline-2 bg-surface hover:bg-hover',
+                      : 'border-line-2 bg-surface hover:bg-hover',
                   )}
                 >
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-[13px] font-medium text-ink">{rule.name}</span>
-                    <Badge tone={rule.enforcement === 'mandatory' ? 'critical' : 'neutral'} size="xs">
+                    <Badge tone={rule.enforcement === 'mandatory' ? 'danger' : 'neutral'} size="xs">
                       {enforcementLabel(rule.enforcement)}
                     </Badge>
                   </div>

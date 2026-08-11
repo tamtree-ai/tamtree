@@ -29,7 +29,7 @@ const NEGATIVE = (item: FeedbackItem) => item.rating <= 2;
 
 function Stat({ k, v, d }: { k: string; v: string; d: string }) {
   return (
-    <div className="rounded border border-hairline bg-surface p-4 shadow-card">
+    <div className="rounded border border-line bg-surface p-4">
       <div className="text-[12px] font-semibold uppercase tracking-wide text-ink-3">{k}</div>
       <div className="mt-1 text-lg font-semibold text-ink">{v}</div>
       <div className="mt-0.5 text-[12.5px] text-ink-3">{d}</div>
@@ -53,8 +53,8 @@ function OnlineQualityCard() {
   const driftValue = driftPct ?? String(Math.round((config.data?.drift_delta ?? 0.1) * 100));
 
   return (
-    <div className="rounded border border-hairline bg-surface shadow-card">
-      <div className="border-b border-hairline px-4.5 py-3">
+    <div className="rounded border border-line bg-surface">
+      <div className="border-b border-line px-4.5 py-3">
         <h2 className="text-[14.5px] font-[650] text-ink">Live quality watch</h2>
       </div>
       <div className="space-y-3 px-4.5 py-3.5">
@@ -95,7 +95,7 @@ function OnlineQualityCard() {
         <div className="flex items-center gap-2">
           {save.isSuccess && <span className="text-[12.5px] text-good-ink">Saved.</span>}
           {save.isError && (
-            <span className="text-[12.5px] text-critical-ink">Couldn’t save the settings.</span>
+            <span className="text-[12.5px] text-danger-ink">Couldn’t save the settings.</span>
           )}
           <span className="ml-auto" />
           <Button size="sm" disabled={save.isPending || config.isLoading} onClick={() => save.mutate()}>
@@ -123,7 +123,7 @@ export function FeedbackPage() {
 
   return (
     <div className="p-8">
-      <h1 className="font-display text-xl font-semibold text-ink">Feedback</h1>
+      <h1 className="text-xl font-semibold text-ink">Feedback</h1>
       <p className="mt-1 max-w-2xl text-sm text-ink-3">
         What real users think of your agents’ answers. Bad answers become test cases automatically —
         so the same mistake can’t ship again.
@@ -152,7 +152,7 @@ export function FeedbackPage() {
                   'rounded-full px-3 py-1 text-[12.5px] font-semibold transition-colors',
                   tab === entry.key
                     ? 'bg-brand text-white'
-                    : 'border border-hairline bg-surface text-ink-2 hover:bg-surface-2',
+                    : 'border border-line bg-surface text-ink-2 hover:bg-surface-2',
                 )}
               >
                 {entry.label}
@@ -160,7 +160,7 @@ export function FeedbackPage() {
             ))}
           </div>
 
-          <div className="mt-3 rounded border border-hairline bg-surface shadow-card">
+          <div className="mt-3 rounded border border-line bg-surface">
             {feedback.isLoading && <p className="px-4.5 py-6 text-[12.5px] text-ink-3">Loading…</p>}
             {!feedback.isLoading && items.length === 0 && (
               <p className="px-4.5 py-6 text-[12.5px] text-ink-3">
@@ -170,14 +170,14 @@ export function FeedbackPage() {
             {items.map((item) => (
               <div
                 key={item.id}
-                className="flex items-start gap-3 border-b border-hairline px-4.5 py-3 last:border-b-0"
+                className="flex items-start gap-3 border-b border-line px-4.5 py-3 last:border-b-0"
               >
                 <span
                   aria-hidden="true"
                   className={cn(
                     'flex size-7 shrink-0 items-center justify-center rounded text-[13px]',
                     NEGATIVE(item)
-                      ? 'bg-critical-soft text-critical-ink'
+                      ? 'bg-danger-soft text-danger-ink'
                       : 'bg-good-soft text-good-ink',
                   )}
                 >
@@ -209,7 +209,7 @@ export function FeedbackPage() {
             ))}
           </div>
 
-          <div className="mt-4 flex items-start gap-2 rounded border border-hairline bg-brand-soft/30 px-4 py-3 text-[12.5px] text-ink-2">
+          <div className="mt-4 flex items-start gap-2 rounded border border-line bg-brand-soft/30 px-4 py-3 text-[12.5px] text-ink-2">
             <span aria-hidden="true">🔁</span>
             <p>
               <b>The improvement loop:</b> a bad answer becomes a test case → you fix the

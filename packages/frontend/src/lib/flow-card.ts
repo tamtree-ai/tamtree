@@ -13,11 +13,11 @@ function plural(count: number, singular: string, pluralForm = `${singular}s`): s
 /** `warning` iff something *true* needs attention: the last publish attempt
  *  failed its gate. A tone override outranks the identity tile's derived
  *  hue. */
-export function flowAttentionTone(flow: StudioFlow): 'neutral' | 'warning' {
-  return flow.publish_status === 'blocked' ? 'warning' : 'neutral';
+export function flowAttentionTone(flow: StudioFlow): 'neutral' | 'warn' {
+  return flow.publish_status === 'blocked' ? 'warn' : 'neutral';
 }
 
-export type FlowStatusTone = 'neutral' | 'good' | 'warning' | 'critical';
+export type FlowStatusTone = 'neutral' | 'good' | 'warn' | 'danger';
 
 export interface FlowStatus {
   label: string;
@@ -27,8 +27,8 @@ export interface FlowStatus {
 /** One `Badge` word for the card/table — never the `badge` slot, which the
  *  skill reserves for one `<Identifier>` (here `v{published_version}`). */
 export function flowStatus(flow: StudioFlow): FlowStatus {
-  if (flow.publish_status === 'blocked') return { label: 'Blocked', tone: 'critical' };
-  if (flow.publish_status === 'pending_gate') return { label: 'Pending gate', tone: 'warning' };
+  if (flow.publish_status === 'blocked') return { label: 'Blocked', tone: 'danger' };
+  if (flow.publish_status === 'pending_gate') return { label: 'Pending gate', tone: 'warn' };
   if (flow.published_version > 0) return { label: 'Published', tone: 'good' };
   return { label: 'Draft', tone: 'neutral' };
 }
@@ -36,7 +36,7 @@ export function flowStatus(flow: StudioFlow): FlowStatus {
 export interface FlowChip {
   count: number | string;
   label: string;
-  tone?: 'warning';
+  tone?: 'warn';
 }
 
 /** Chips in display order, omitting any that would read as zero. Failed
@@ -55,7 +55,7 @@ export function flowChips(flow: StudioFlow, entry?: FlowRollupEntry): FlowChip[]
     chips.push({
       count: entry.failed_runs,
       label: plural(entry.failed_runs, 'failed run'),
-      tone: 'warning',
+      tone: 'warn',
     });
   }
 

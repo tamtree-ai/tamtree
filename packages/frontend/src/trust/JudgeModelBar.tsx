@@ -37,7 +37,7 @@ export function JudgeModelBar() {
   });
 
   if (judge.isLoading || models.isLoading) {
-    return <div className="mt-6 h-[13px] w-52 animate-pulse rounded bg-hairline" aria-hidden="true" />;
+    return <div className="mt-6 h-[13px] w-52 animate-pulse rounded bg-line" aria-hidden="true" />;
   }
 
   // Same U4 lesson as SetupBanner: a failed fetch is not "no judge configured"
@@ -96,7 +96,7 @@ export function JudgeModelBar() {
         </>
       )}
       {save.isError && (
-        <span className="text-[12px] text-critical-ink">
+        <span className="text-[12px] text-danger-ink">
           {save.error instanceof Error ? save.error.message : 'Something went wrong.'}
         </span>
       )}

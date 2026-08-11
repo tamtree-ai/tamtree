@@ -61,7 +61,7 @@ function SecurityNotes({ inspection }: { inspection: TemplateInspection }) {
   }
   if (notes.length === 0) return null;
   return (
-    <div className="rounded border border-hairline bg-surface-2 px-3.5 py-3">
+    <div className="rounded border border-line bg-surface-2 px-3.5 py-3">
       <p className="text-[13px] font-semibold text-ink">Before you install</p>
       <ul className="mt-1.5 list-disc space-y-1 pl-5 text-[12.5px] text-ink-2">
         {notes.map((note) => (
@@ -79,7 +79,7 @@ function SecurityNotes({ inspection }: { inspection: TemplateInspection }) {
  */
 function GrantsPanel({ grants }: { grants: TemplateGrants }) {
   return (
-    <div className="rounded border border-warning bg-warning-surface px-3.5 py-3">
+    <div className="rounded border border-warn bg-warn-soft px-3.5 py-3">
       <p className="text-[13px] font-semibold text-ink">Once installed, this package can</p>
       <ul className="mt-1.5 space-y-1.5 pl-0 text-[12.5px] text-ink-2">
         {grants.endpoints.map((endpoint) => (
@@ -194,7 +194,7 @@ function ImportWizard({ source, onClose }: { source: TemplateSource; onClose: ()
       footer={
         <>
           {install.isError && (
-            <p className="mr-auto self-center text-[12.5px] text-critical-ink">
+            <p className="mr-auto self-center text-[12.5px] text-danger-ink">
               {errorMessage(install.error, 'Could not install the template.')}
             </p>
           )}
@@ -224,7 +224,7 @@ function ImportWizard({ source, onClose }: { source: TemplateSource; onClose: ()
       <div className="max-h-[60vh] space-y-4 overflow-y-auto">
         {inspection.isLoading && <p className="text-sm text-ink-3">Checking the package…</p>}
         {inspection.isError && (
-          <p className="text-sm text-critical-ink">
+          <p className="text-sm text-danger-ink">
             {errorMessage(inspection.error, 'This package could not be read.')}
           </p>
         )}
@@ -288,7 +288,7 @@ function ImportWizard({ source, onClose }: { source: TemplateSource; onClose: ()
                         ))}
                       </select>
                       {matching.length === 0 && (
-                        <p className="mt-1 text-[12px] text-warning-ink">
+                        <p className="mt-1 text-[12px] text-warn-ink">
                           No {slot.type} credential yet — add one under Credentials first.
                         </p>
                       )}
@@ -383,7 +383,7 @@ function ImportSourceDialog({
             }}
           />
           {readError && (
-            <p className="mt-1.5 text-[12.5px] text-critical-ink">
+            <p className="mt-1.5 text-[12.5px] text-danger-ink">
               Couldn’t read that file — is it a template zip?
             </p>
           )}
@@ -424,7 +424,7 @@ export function TemplatesPage() {
     <div className="p-8">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="font-display text-xl font-semibold text-ink">Templates</h1>
+          <h1 className="text-xl font-semibold text-ink">Templates</h1>
           <p className="mt-1 text-sm text-ink-3">
             Ready-made setups — install one, connect your own credentials and models, then make
             it yours. Everything arrives as drafts.
@@ -435,7 +435,7 @@ export function TemplatesPage() {
 
       {gallery.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
       {gallery.isError && (
-        <p className="mt-6 text-sm text-critical-ink">Couldn’t load the gallery.</p>
+        <p className="mt-6 text-sm text-danger-ink">Couldn’t load the gallery.</p>
       )}
       {gallery.data && gallery.data.items.length === 0 && (
         <p className="mt-6 text-sm text-ink-3">
@@ -447,7 +447,7 @@ export function TemplatesPage() {
           {gallery.data.items.map((entry) => (
             <div
               key={entry.name}
-              className="flex flex-col rounded border border-hairline bg-surface p-5 shadow-card"
+              className="flex flex-col rounded border border-line bg-surface p-5"
             >
               <div className="flex items-baseline justify-between gap-2">
                 <h2 className="text-[15px] font-semibold text-ink">{entry.name}</h2>

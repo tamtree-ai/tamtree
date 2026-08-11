@@ -67,7 +67,7 @@ export function LoopBodyReferenceControl({
         </p>
       )}
       {dangling && (
-        <p className="text-xs text-critical-ink">
+        <p className="text-xs text-danger-ink">
           This loop points at a flow that no longer exists ({selectedId}). Pick another.
         </p>
       )}

@@ -37,9 +37,9 @@ const PILL_BASE =
 const REF_PILL = cn(PILL_BASE, 'bg-brand-soft text-brand-ink border-brand-soft-2 font-semibold');
 const REF_PILL_UNKNOWN = cn(
   PILL_BASE,
-  'bg-warning-soft text-warning-ink border-warning font-semibold',
+  'bg-warn-soft text-warn-ink border-warn font-semibold',
 );
-const EXPR_PILL = cn(PILL_BASE, 'bg-neutral-soft text-ink-2 border-hairline-2 font-mono');
+const EXPR_PILL = cn(PILL_BASE, 'bg-neutral-soft text-ink-2 border-line-2 font-mono');
 
 /** The inner text of a `{{ … }}` expr chip, braces stripped and trimmed. */
 function exprInner(raw: string): string {

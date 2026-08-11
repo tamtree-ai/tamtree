@@ -62,7 +62,7 @@ function ChartCard({
   children: React.ReactNode;
 }) {
   return (
-    <div className="rounded border border-hairline bg-surface p-4 shadow-card">
+    <div className="rounded border border-line bg-surface p-4">
       <div className="flex items-start justify-between gap-3">
         <div>
           <div className="text-[13.5px] font-semibold text-ink">{title}</div>
@@ -103,7 +103,7 @@ export function DashboardPage() {
     <div className="p-8">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h1 className="font-display text-xl font-semibold text-ink">Home</h1>
+          <h1 className="text-xl font-semibold text-ink">Home</h1>
           <p className="mt-1 text-sm text-ink-3">
             Spend, quality, and activity across your workspace.
           </p>
@@ -124,7 +124,7 @@ export function DashboardPage() {
 
       {query.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
       {query.isError && (
-        <p className="mt-6 text-sm text-critical-ink">
+        <p className="mt-6 text-sm text-danger-ink">
           Couldn’t load your insights — refresh to try again.
         </p>
       )}
@@ -145,8 +145,8 @@ function GuardrailDriftTile() {
   const alerts = useQuery({ queryKey: ['guardrail-drift-alerts'], queryFn: listDriftAlerts });
   const items = alerts.data?.items ?? [];
   return (
-    <div className="rounded border border-hairline bg-surface shadow-card">
-      <div className="border-b border-hairline px-4.5 py-3">
+    <div className="rounded border border-line bg-surface">
+      <div className="border-b border-line px-4.5 py-3">
         <h2 className="text-[13.5px] font-semibold text-ink">Guardrail drift</h2>
       </div>
       {items.length === 0 ? (
@@ -161,9 +161,9 @@ function GuardrailDriftTile() {
           {items.map((alert) => (
             <li
               key={`${alert.detector}-${alert.flow_id}-${alert.flow_version}`}
-              className="flex items-start gap-3 border-b border-hairline px-4.5 py-3 last:border-b-0"
+              className="flex items-start gap-3 border-b border-line px-4.5 py-3 last:border-b-0"
             >
-              <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-warning-soft text-[13px] text-warning-ink">
+              <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-warn-soft text-[13px] text-warn-ink">
                 ⚠
               </span>
               <div className="min-w-0">
@@ -211,7 +211,7 @@ function DashboardBody({ data }: { data: InsightsSummary }) {
           value={`${failureRate.toFixed(1)}%`}
           detail={
             totals.failed > 0 ? (
-              <Link to="/runs" className="text-critical-ink hover:underline">
+              <Link to="/runs" className="text-danger-ink hover:underline">
                 {nf.format(totals.failed)} of {nf.format(totals.runs)} runs failed
               </Link>
             ) : (
@@ -244,7 +244,7 @@ function DashboardBody({ data }: { data: InsightsSummary }) {
           legend={
             <span className="flex gap-3">
               <LegendChip color="var(--good)" label="Succeeded" />
-              <LegendChip color="var(--critical)" label="Failed" />
+              <LegendChip color="var(--danger)" label="Failed" />
             </span>
           }
         >
@@ -257,7 +257,7 @@ function DashboardBody({ data }: { data: InsightsSummary }) {
                 color: 'var(--good)',
                 values: daily.map((d) => Math.max(d.runs - d.failed, 0)),
               },
-              { label: 'Failed', color: 'var(--critical)', values: daily.map((d) => d.failed) },
+              { label: 'Failed', color: 'var(--danger)', values: daily.map((d) => d.failed) },
             ]}
             formatAxis={(v) => nf.format(Math.round(v))}
             formatValue={(v) => nf.format(Math.round(v))}
@@ -281,8 +281,8 @@ function DashboardBody({ data }: { data: InsightsSummary }) {
 
       {/* most-active flows + drift alerts (quality, then guardrails) */}
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
-        <div className="rounded border border-hairline bg-surface shadow-card">
-          <div className="border-b border-hairline px-4.5 py-3">
+        <div className="rounded border border-line bg-surface">
+          <div className="border-b border-line px-4.5 py-3">
             <h2 className="text-[13.5px] font-semibold text-ink">Most active workflows</h2>
           </div>
           {topFlows.length === 0 ? (
@@ -292,7 +292,7 @@ function DashboardBody({ data }: { data: InsightsSummary }) {
           ) : (
             <table className="w-full text-left text-[13px]">
               <thead>
-                <tr className="border-b border-hairline text-[11.5px] uppercase tracking-wide text-ink-3">
+                <tr className="border-b border-line text-[11.5px] uppercase tracking-wide text-ink-3">
                   <th className="px-4.5 py-2 font-semibold">Workflow</th>
                   <th className="px-4.5 py-2 text-right font-semibold">Runs</th>
                   <th className="px-4.5 py-2 text-right font-semibold">Success</th>
@@ -303,7 +303,7 @@ function DashboardBody({ data }: { data: InsightsSummary }) {
                 {topFlows.map((f) => {
                   const success = f.runs > 0 ? ((f.runs - f.failed) / f.runs) * 100 : 100;
                   return (
-                    <tr key={f.flow_id} className="border-b border-hairline last:border-b-0">
+                    <tr key={f.flow_id} className="border-b border-line last:border-b-0">
                       <td className="px-4.5 py-2.5">
                         <Link
                           to={`/runs?flow=${f.flow_id}`}
@@ -317,7 +317,7 @@ function DashboardBody({ data }: { data: InsightsSummary }) {
                       </td>
                       <td
                         className={`px-4.5 py-2.5 text-right tabular-nums ${
-                          success < 90 ? 'text-critical-ink' : 'text-ink-2'
+                          success < 90 ? 'text-danger-ink' : 'text-ink-2'
                         }`}
                       >
                         {success.toFixed(1)}%
@@ -333,8 +333,8 @@ function DashboardBody({ data }: { data: InsightsSummary }) {
           )}
         </div>
 
-        <div className="rounded border border-hairline bg-surface shadow-card">
-          <div className="border-b border-hairline px-4.5 py-3">
+        <div className="rounded border border-line bg-surface">
+          <div className="border-b border-line px-4.5 py-3">
             <h2 className="text-[13.5px] font-semibold text-ink">Quality drift</h2>
           </div>
           {drift.length === 0 ? (
@@ -349,9 +349,9 @@ function DashboardBody({ data }: { data: InsightsSummary }) {
               {drift.map((r) => (
                 <li
                   key={`${r.flow_id}-${r.flow_version}-${r.day}`}
-                  className="flex items-start gap-3 border-b border-hairline px-4.5 py-3 last:border-b-0"
+                  className="flex items-start gap-3 border-b border-line px-4.5 py-3 last:border-b-0"
                 >
-                  <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-warning-soft text-[13px] text-warning-ink">
+                  <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-warn-soft text-[13px] text-warn-ink">
                     ⚠
                   </span>
                   <div className="min-w-0">

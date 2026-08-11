@@ -188,7 +188,7 @@ export function MemberInspector({
       className={cn('flex min-h-0 flex-col gap-4 overflow-y-auto p-4', readOnly && 'opacity-60')}
     >
       {readOnly && (
-        <p className="-mx-4 -mt-4 border-b border-hairline bg-surface-2 px-4 py-2 text-[12px] text-ink-3">
+        <p className="-mx-4 -mt-4 border-b border-line bg-surface-2 px-4 py-2 text-[12px] text-ink-3">
           The Composer is editing this flow — your changes are paused.
         </p>
       )}
@@ -398,7 +398,7 @@ export function MemberInspector({
         <Note>This member also follows the crew's policies.</Note>
       </div>
 
-      <div className="mt-auto border-t border-hairline pt-4">
+      <div className="mt-auto border-t border-line pt-4">
         {confirming ? (
           <div className="flex flex-col gap-2">
             <p className="text-[12.5px] text-ink-2">Remove this member from the crew?</p>

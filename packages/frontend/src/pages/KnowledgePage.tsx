@@ -330,7 +330,7 @@ export function KnowledgePage() {
           {Array.from({ length: 6 }).map((_entry, index) => (
             <div
               key={`skeleton-${index}`}
-              className="flex min-h-[128px] flex-col gap-3 rounded border border-hairline bg-surface p-4 shadow-card"
+              className="flex min-h-[128px] flex-col gap-3 rounded border border-line bg-surface p-4"
             >
               <div className="flex items-start gap-3">
                 <Skeleton className="h-10 w-10 rounded-[10px]" />
@@ -347,7 +347,7 @@ export function KnowledgePage() {
       )}
 
       {kbs.isError && (
-        <p className="mt-6 text-sm text-critical-ink">
+        <p className="mt-6 text-sm text-danger-ink">
           Couldn’t load your knowledge bases — refresh to try again.
         </p>
       )}
@@ -389,7 +389,7 @@ export function KnowledgePage() {
                 <IdentityTile
                   id={kb.id}
                   label={kb.name}
-                  tone={kbAttentionTone(kb) === 'warning' ? 'warning' : undefined}
+                  tone={kbAttentionTone(kb) === 'warn' ? 'warn' : undefined}
                 />
               }
               title={kb.name}
@@ -435,10 +435,10 @@ export function KnowledgePage() {
       )}
 
       {visible.length > 0 && view === 'table' && (
-        <div className="mt-4 overflow-hidden rounded border border-hairline bg-surface shadow-card">
+        <div className="mt-4 overflow-hidden rounded border border-line bg-surface">
           <table className="w-full text-left text-[13.5px]">
             <thead>
-              <tr className="border-b border-hairline text-[12px] tracking-wide text-ink-3 uppercase">
+              <tr className="border-b border-line text-[12px] tracking-wide text-ink-3 uppercase">
                 <th className="px-4.5 py-2.5 font-semibold">Name</th>
                 <th className="px-4.5 py-2.5 font-semibold">Description</th>
                 <th className="px-4.5 py-2.5 font-semibold">Documents</th>
@@ -451,7 +451,7 @@ export function KnowledgePage() {
               {visible.map((kb) => (
                 <tr
                   key={kb.id}
-                  className="cursor-pointer border-b border-hairline last:border-b-0 hover:bg-surface-2"
+                  className="cursor-pointer border-b border-line last:border-b-0 hover:bg-surface-2"
                   onClick={() => navigate(`/knowledge/${kb.id}`)}
                 >
                   <td className="px-4.5 py-3 font-medium text-ink">
@@ -460,7 +460,7 @@ export function KnowledgePage() {
                         id={kb.id}
                         label={kb.name}
                         size="sm"
-                        tone={kbAttentionTone(kb) === 'warning' ? 'warning' : undefined}
+                        tone={kbAttentionTone(kb) === 'warn' ? 'warn' : undefined}
                       />
                       {kb.name}
                       {pinned.has(kb.id) && (
@@ -529,13 +529,13 @@ function ActivityMark({ kb }: { kb: KnowledgeBase }) {
     <span
       className={cn(
         'inline-flex items-center gap-1 text-[11px]',
-        working ? 'text-running-ink' : 'text-critical-ink',
+        working ? 'text-running-ink' : 'text-danger-ink',
       )}
     >
       <span
         className={cn(
           'size-1.5 rounded-full',
-          working ? 'animate-pulse bg-running-ink' : 'bg-critical-ink',
+          working ? 'animate-pulse bg-running-ink' : 'bg-danger-ink',
         )}
       />
       {activity.label}

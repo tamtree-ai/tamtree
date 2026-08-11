@@ -220,7 +220,7 @@ export function AgentConfigSections({
     <div className="flex flex-col gap-5">
       {failedCatalogs.length > 0 && (
         <Notice
-          tone="warning"
+          tone="warn"
           title={`Couldn't load ${failedCatalogs.map((entry) => entry.label).join(', ')} — some options may be missing.`}
           actions={
             <button
@@ -367,14 +367,14 @@ export function AgentConfigSections({
           </div>
 
           {mandatoryPolicies.length > 0 && (
-            <div className="rounded-[8px] border border-hairline-2 bg-neutral-soft/40 p-3">
+            <div className="rounded-[8px] border border-line-2 bg-neutral-soft/40 p-3">
               <p className="mb-1.5 text-[12px] font-semibold tracking-wide text-ink-3 uppercase">
                 Always applied
               </p>
               <ul className="flex flex-col gap-1">
                 {mandatoryPolicies.map((policy) => (
                   <li key={policy.id} className="flex items-center gap-2 text-[13px] text-ink-2">
-                    <span className="rounded-full bg-critical-soft px-2 py-0.5 text-[11px] font-semibold text-critical-ink">
+                    <span className="rounded-full bg-danger-soft px-2 py-0.5 text-[11px] font-semibold text-danger-ink">
                       Mandatory
                     </span>
                     <span>{policy.name}</span>
@@ -500,7 +500,7 @@ export function AgentConfigSections({
             <p className="text-xs text-ink-3">{MEMORY_MODE_HINT[form.memory_mode]}</p>
           </div>
 
-          <label className="flex items-center justify-between gap-3 border-t border-hairline pt-3 text-[13px] text-ink">
+          <label className="flex items-center justify-between gap-3 border-t border-line pt-3 text-[13px] text-ink">
             <span>
               Let it create helpers on the fly
               <span className="mt-0.5 block text-[12px] text-ink-3">

@@ -33,7 +33,7 @@ function VersionRow({ item, onClick }: { item: SkillVersionSummary; onClick: () 
     <button
       type="button"
       onClick={onClick}
-      className="flex w-full items-center justify-between gap-2 border-t border-hairline py-1.5 text-left text-[13px] text-ink first:border-0 hover:text-brand"
+      className="flex w-full items-center justify-between gap-2 border-t border-line py-1.5 text-left text-[13px] text-ink first:border-0 hover:text-brand"
     >
       <span className="min-w-0 truncate">
         v{item.version} · {relativeTime(item.created_at)}
@@ -183,7 +183,7 @@ function SkillVersionDetailPanel({
             <span className="text-xs font-semibold tracking-[0.06em] text-ink-3 uppercase">
               SKILL.md
             </span>
-            <pre className="overflow-x-auto rounded border border-hairline bg-nested px-3 py-2.5 font-mono text-[12px] whitespace-pre-wrap text-ink-2">
+            <pre className="overflow-x-auto rounded border border-line bg-nested px-3 py-2.5 font-mono text-[12px] whitespace-pre-wrap text-ink-2">
               {detail.data.content_md}
             </pre>
           </div>

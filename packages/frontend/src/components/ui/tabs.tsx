@@ -32,7 +32,7 @@ export const TabsList = forwardRef<
       ref={ref}
       className={cn(
         variant === 'segmented' && 'flex gap-1.5 overflow-x-auto rounded-xl bg-surface-2 p-1.5',
-        variant === 'underline' && 'flex gap-0.5 overflow-x-auto border-b border-hairline',
+        variant === 'underline' && 'flex gap-0.5 overflow-x-auto border-b border-line',
         className,
       )}
       {...props}
@@ -54,7 +54,7 @@ export const TabsTrigger = forwardRef<
           cn(
             'group flex min-w-[186px] flex-1 items-center gap-2.5 rounded-[9px] border border-transparent px-3 py-2.5 text-left text-ink-2',
             'transition-colors hover:bg-black/3',
-            'data-[state=active]:border-hairline data-[state=active]:bg-surface data-[state=active]:text-ink data-[state=active]:shadow-[var(--elev-1)]',
+            'data-[state=active]:border-line data-[state=active]:bg-surface data-[state=active]:text-ink data-[state=active]:shadow-[var(--elev-1)]',
           ),
         variant === 'underline' &&
           cn(

@@ -27,9 +27,9 @@ import { cn } from '../lib/utils';
 /** Reserved status tokens — the same vocabulary `RunStatusBadge` speaks. */
 const BAR_COLOR: Record<string, string> = {
   succeeded: 'var(--good-ink)',
-  failed: 'var(--critical-ink)',
+  failed: 'var(--danger-ink)',
   running: 'var(--running-ink)',
-  awaiting_human: 'var(--warning-ink)',
+  awaiting_human: 'var(--warn-ink)',
   cancelled: 'var(--ink-3)',
   skipped: 'var(--ink-3)',
   queued: 'var(--ink-3)',

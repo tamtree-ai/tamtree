@@ -112,10 +112,10 @@ export function ObservabilityConnectors({ capturePrompts }: { capturePrompts: bo
 
   return (
     <section
-      className="rounded border border-hairline bg-surface shadow-card"
+      className="rounded border border-line bg-surface"
       data-testid="workspace-connectors"
     >
-      <div className="border-b border-hairline px-4.5 py-3">
+      <div className="border-b border-line px-4.5 py-3">
         <h2 className="text-[14.5px] font-[650] text-ink">Your own platforms</h2>
         <p className="mt-0.5 text-[12.5px] text-ink-3">
           Send this workspace’s traces to a platform you control, in addition to wherever your
@@ -136,7 +136,7 @@ export function ObservabilityConnectors({ capturePrompts }: { capturePrompts: bo
               return (
                 <li
                   key={connector.id}
-                  className="rounded border border-hairline p-3"
+                  className="rounded border border-line p-3"
                   data-testid={`connector-${connector.id}`}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
@@ -176,7 +176,7 @@ export function ObservabilityConnectors({ capturePrompts }: { capturePrompts: bo
                     </div>
                   </div>
 
-                  <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-hairline pt-3">
+                  <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-line pt-3">
                     <div className="flex items-center gap-2">
                       <Switch
                         id={`content-${connector.id}`}
@@ -230,7 +230,7 @@ export function ObservabilityConnectors({ capturePrompts }: { capturePrompts: bo
           </ul>
         )}
 
-        <div className="mt-4 border-t border-hairline pt-3">
+        <div className="mt-4 border-t border-line pt-3">
           {adding ? (
             <AddConnectorForm
               presets={Array.isArray(presets.data) ? presets.data : []}
@@ -307,7 +307,7 @@ function AddConnectorForm({
         <Label htmlFor="connector-preset">Platform</Label>
         <select
           id="connector-preset"
-          className="mt-1 w-full rounded border border-hairline bg-surface px-2 py-1.5 text-[13px] text-ink"
+          className="mt-1 w-full rounded border border-line bg-surface px-2 py-1.5 text-[13px] text-ink"
           value={presetName}
           onChange={(event) => choosePreset(event.target.value)}
         >
@@ -349,7 +349,7 @@ function AddConnectorForm({
         <Label htmlFor="connector-credential">Credential</Label>
         <select
           id="connector-credential"
-          className="mt-1 w-full rounded border border-hairline bg-surface px-2 py-1.5 text-[13px] text-ink"
+          className="mt-1 w-full rounded border border-line bg-surface px-2 py-1.5 text-[13px] text-ink"
           value={credentialId}
           onChange={(event) => setCredentialId(event.target.value)}
         >
@@ -398,7 +398,7 @@ function AddConnectorForm({
           Cancel
         </Button>
         {create.isError && (
-          <span className="text-[12.5px] text-critical-ink">
+          <span className="text-[12.5px] text-danger-ink">
             {create.error instanceof Error ? create.error.message : 'Could not save.'}
           </span>
         )}

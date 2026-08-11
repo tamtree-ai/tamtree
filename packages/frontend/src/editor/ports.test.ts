@@ -47,6 +47,6 @@ describe('PORT_COLORS', () => {
     for (const type of types) {
       expect(PORT_COLORS[type]).toBeTruthy();
     }
-    expect(PORT_COLORS.error).toBe('var(--critical)');
+    expect(PORT_COLORS.error).toBe('var(--danger)');
   });
 });

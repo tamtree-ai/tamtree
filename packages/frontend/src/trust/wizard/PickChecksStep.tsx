@@ -25,7 +25,7 @@ export function PickChecksStep({
     return <p className="text-sm text-ink-3">Loading…</p>;
   }
   if (guardrails.isError) {
-    return <p className="text-sm text-critical-ink">Couldn’t load your checks — refresh to try again.</p>;
+    return <p className="text-sm text-danger-ink">Couldn’t load your checks — refresh to try again.</p>;
   }
 
   const candidates = offRules(guardrails.data?.items ?? []);
@@ -58,7 +58,7 @@ export function PickChecksStep({
             onClick={() => toggle(rule.detector)}
             className={cn(
               'flex items-start gap-3 rounded-[10px] border p-3 text-left transition-colors',
-              checked ? 'border-brand bg-brand-soft' : 'border-hairline-2 bg-surface hover:bg-hover',
+              checked ? 'border-brand bg-brand-soft' : 'border-line-2 bg-surface hover:bg-hover',
             )}
           >
             <IconChip icon={detectorIcon(rule.detector)} size={28} />

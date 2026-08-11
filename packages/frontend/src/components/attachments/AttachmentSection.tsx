@@ -133,7 +133,7 @@ function AttachmentGroupHeader({
   return (
     <div
       className={cn(
-        'flex items-center gap-3 border-b border-hairline last:border-0',
+        'flex items-center gap-3 border-b border-line last:border-0',
         compact ? 'py-2.5' : 'px-4 py-3',
       )}
     >
@@ -175,7 +175,7 @@ function AttachmentGroupHeader({
           onClick={onRemoveAll}
           aria-label={`Remove all ${group.label} tools`}
           title="Remove all tools from this server"
-          className="shrink-0 rounded p-1.5 text-ink-3 hover:bg-critical-soft hover:text-critical-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+          className="shrink-0 rounded p-1.5 text-ink-3 hover:bg-danger-soft hover:text-danger-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
         >
           <Trash2 className="h-4 w-4" />
         </button>

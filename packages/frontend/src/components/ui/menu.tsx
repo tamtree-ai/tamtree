@@ -25,7 +25,7 @@ export function MenuContent({
         align={align}
         sideOffset={sideOffset}
         className={cn(
-          'z-50 max-h-80 min-w-[180px] max-w-[22rem] overflow-y-auto rounded-[8px] border border-hairline-2 bg-popover py-1 shadow-card-lg',
+          'z-50 max-h-80 min-w-[180px] max-w-[22rem] overflow-y-auto rounded-[8px] border border-line-2 bg-popover py-1 shadow-pop',
           'data-[state=open]:animate-[fadeInDown_150ms_ease]',
           className,
         )}
@@ -58,7 +58,7 @@ export function MenuItem({
       className={cn(
         'flex w-full cursor-pointer items-center gap-3 px-4 py-2 text-[13px] font-medium text-ink outline-none',
         'data-[highlighted]:bg-hover',
-        danger && 'text-critical-ink data-[highlighted]:bg-critical-soft',
+        danger && 'text-danger-ink data-[highlighted]:bg-danger-soft',
         disabled && 'pointer-events-none opacity-50',
         className,
       )}
@@ -71,5 +71,5 @@ export function MenuItem({
 }
 
 export function MenuSeparator() {
-  return <DropdownMenu.Separator className="my-1 h-px bg-hairline" />;
+  return <DropdownMenu.Separator className="my-1 h-px bg-line" />;
 }

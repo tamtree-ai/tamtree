@@ -45,7 +45,7 @@ function ValueBlock({ label, value, tone }: { label: string; value: string; tone
           'mt-1 whitespace-pre-wrap rounded border px-2.5 py-2 text-[12.5px] leading-relaxed',
           tone === 'new'
             ? 'border-brand/30 bg-brand-soft/30 text-ink'
-            : 'border-hairline bg-surface-2 text-ink-2',
+            : 'border-line bg-surface-2 text-ink-2',
         )}
       >
         {value || <span className="text-ink-3">(empty)</span>}
@@ -84,7 +84,7 @@ function ProposalCard({ proposal }: { proposal: ChangeProposal }) {
   const open = proposal.status === 'open';
 
   return (
-    <div className="rounded border border-hairline bg-surface p-4.5 shadow-card">
+    <div className="rounded border border-line bg-surface p-4.5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-[13.5px] font-semibold text-ink">Rewrite {targetLabel(proposal)}</p>
@@ -140,7 +140,7 @@ function ProposalCard({ proposal }: { proposal: ChangeProposal }) {
       {notice && <p className="mt-3 text-[12.5px] text-ink-2">{notice}</p>}
 
       {open && (
-        <div className="mt-3 flex items-center gap-2 border-t border-hairline pt-3">
+        <div className="mt-3 flex items-center gap-2 border-t border-line pt-3">
           {proposal.agent_id ? (
             <p className="text-[12.5px] text-ink-3">
               These instructions live on a standalone agent — apply the wording on its page, then
@@ -180,7 +180,7 @@ export function ProposalsPage() {
 
   return (
     <div className="p-8">
-      <h1 className="font-display text-xl font-semibold text-ink">Suggested fixes</h1>
+      <h1 className="text-xl font-semibold text-ink">Suggested fixes</h1>
       <p className="mt-1 text-sm text-ink-3">
         Instruction changes suggested from real runs. Applying edits the workflow’s draft — nothing
         goes live until the workflow is published, and publishing runs its eval gate.
@@ -196,7 +196,7 @@ export function ProposalsPage() {
               'rounded-full px-3 py-1 text-[12.5px] font-semibold transition-colors',
               tab === entry.key
                 ? 'bg-brand text-white'
-                : 'border border-hairline bg-surface text-ink-2 hover:bg-surface-2',
+                : 'border border-line bg-surface text-ink-2 hover:bg-surface-2',
             )}
           >
             {entry.label}
@@ -207,10 +207,10 @@ export function ProposalsPage() {
       <div className="mt-4 space-y-3">
         {proposals.isLoading && <p className="text-sm text-ink-3">Loading…</p>}
         {proposals.isError && (
-          <p className="text-sm text-critical-ink">Couldn’t load the suggestions.</p>
+          <p className="text-sm text-danger-ink">Couldn’t load the suggestions.</p>
         )}
         {!proposals.isLoading && !proposals.isError && items.length === 0 && (
-          <div className="rounded border border-dashed border-hairline-2 bg-surface p-8 text-center">
+          <div className="rounded border border-dashed border-line-2 bg-surface p-8 text-center">
             <p className="text-[13.5px] font-medium text-ink-2">
               {tab === 'open' ? 'Nothing waiting for review.' : `No ${tab} suggestions.`}
             </p>

@@ -179,7 +179,7 @@ function splitSelectors(value: string): string[] {
 
 function statusClass(status: string): string {
   if (status === 'ready') return 'text-good-ink';
-  if (status === 'error') return 'text-critical-ink';
+  if (status === 'error') return 'text-danger-ink';
   if (status === 'ingesting') return 'text-running-ink';
   return 'text-ink-3';
 }
@@ -621,7 +621,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
               count={ingestActivityLabel(docs) ? <>· {ingestActivityLabel(docs)}</> : undefined}
             >
               {adding && (
-                <div className="border-b border-hairline-2 p-5">
+                <div className="border-b border-line-2 p-5">
                   <AddDocumentForm
                     kbId={kb.id}
                     onAdded={() => {
@@ -649,7 +649,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-[13.5px]">
                     <thead>
-                      <tr className="border-b border-hairline text-[12px] tracking-wide text-ink-3 uppercase">
+                      <tr className="border-b border-line text-[12px] tracking-wide text-ink-3 uppercase">
                         <th className="px-4 py-2.5 font-semibold">Document</th>
                         <th className="px-4 py-2.5 font-semibold">Tags</th>
                         <th className="px-4 py-2.5 font-semibold">Status</th>
@@ -659,7 +659,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                     </thead>
                     <tbody>
                       {orderDocuments(docs).map(({ doc, isChild }) => (
-                        <tr key={doc.id} className="border-b border-hairline last:border-b-0">
+                        <tr key={doc.id} className="border-b border-line last:border-b-0">
                           <td
                             className={cn('max-w-[16rem] px-4 py-3 text-ink', isChild && 'pl-9')}
                             title={doc.uri}
@@ -823,7 +823,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
         visible={dirty}
         left={
           save.isError ? (
-            <span className="text-critical-ink">Couldn’t save these settings.</span>
+            <span className="text-danger-ink">Couldn’t save these settings.</span>
           ) : (
             <span>Unsaved changes in {draftDirty.join(', ')}.</span>
           )
@@ -936,7 +936,7 @@ function IndexingRunsPanel({ runs, loading }: { runs: IndexingRun[]; loading: bo
       {runs.length > 0 && (
         <table className="mt-2 w-full text-left text-[12.5px]">
           <thead>
-            <tr className="border-b border-hairline text-[11px] uppercase tracking-wide text-ink-3">
+            <tr className="border-b border-line text-[11px] uppercase tracking-wide text-ink-3">
               <th className="py-1.5 pr-3 font-semibold">Run</th>
               <th className="py-1.5 pr-3 font-semibold">Status</th>
               <th className="py-1.5 pr-3 font-semibold">Took</th>
@@ -946,7 +946,7 @@ function IndexingRunsPanel({ runs, loading }: { runs: IndexingRun[]; loading: bo
           </thead>
           <tbody>
             {runs.map((run) => (
-              <tr key={run.run_id} className="border-b border-hairline last:border-b-0">
+              <tr key={run.run_id} className="border-b border-line last:border-b-0">
                 <td className="py-2 pr-3">
                   <Link to={`/runs/${run.run_id}`} className="text-brand hover:underline">
                     {run.started_at ? formatTimestamp(run.started_at) : 'not started'}
@@ -1148,7 +1148,7 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
 
   return (
     <form
-      className="mt-5 grid gap-3 rounded border border-hairline-2 bg-canvas p-4"
+      className="mt-5 grid gap-3 rounded border border-line-2 bg-nested p-4"
       onSubmit={(event) => {
         event.preventDefault();
         addDoc.mutate();
@@ -1181,7 +1181,7 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
             </SelectContent>
           </Select>
           {selectedSource !== null && (
-            <div className="mt-1 rounded border border-hairline-2 bg-surface p-3">
+            <div className="mt-1 rounded border border-line-2 bg-surface p-3">
               <ExtensionConfigForm
                 extension={selectedSource}
                 value={extensionConfig}
@@ -1206,7 +1206,7 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
         // P6.2: only once there is a link to apply them to. Shown inline rather
         // than behind the disclosure because "one page or the whole site" is the
         // choice that changes what gets created, and it is not an advanced one.
-        <div className="flex flex-col gap-2 rounded border border-hairline-2 bg-surface p-3">
+        <div className="flex flex-col gap-2 rounded border border-line-2 bg-surface p-3">
           <label className="flex items-center gap-2 text-[13px] text-ink">
             <input
               type="checkbox"
@@ -1323,7 +1323,7 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
           value={form.text}
           onChange={(event) => edit({ text: event.target.value })}
           className={cn(
-            'w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink',
+            'w-full rounded-[8px] border border-line-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink',
             'placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
           )}
         />
@@ -1343,7 +1343,7 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
       </div>
 
       {format !== null && preview === null && (
-        <div className="rounded border border-hairline-2 bg-surface p-3">
+        <div className="rounded border border-line-2 bg-surface p-3">
           <p className="text-xs text-ink-2">
             This looks like a {STRUCTURED_FORMAT_LABEL[format] ?? format} file. Choose which fields
             to search on, or add it as-is to index the whole file as text.
@@ -1360,7 +1360,7 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
             </Button>
           </div>
           {loadPreview.isError && (
-            <p className="mt-2 text-xs text-critical-ink">
+            <p className="mt-2 text-xs text-danger-ink">
               {loadPreview.error instanceof Error
                 ? loadPreview.error.message
                 : 'Could not read that file.'}
@@ -1372,7 +1372,7 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
       {preview !== null && <FieldPicker preview={preview} picks={picks} onChange={setPicks} />}
 
       {addDoc.isError && (
-        <p className="text-sm text-critical-ink">
+        <p className="text-sm text-danger-ink">
           {addDoc.error instanceof Error ? addDoc.error.message : 'Something went wrong.'}
         </p>
       )}
@@ -1426,7 +1426,7 @@ function FieldPicker({
   const searchable = preview.fields.filter((field) => picks[field.name]?.embed).length;
 
   return (
-    <div className="rounded border border-hairline-2 bg-surface p-3">
+    <div className="rounded border border-line-2 bg-surface p-3">
       <p className="text-[13px] font-semibold text-ink">Fields</p>
       <p className="mt-0.5 text-[11px] text-ink-3">
         About {preview.record_count_estimate.toLocaleString()} records. “Search on” fields are what
@@ -1434,7 +1434,7 @@ function FieldPicker({
       </p>
       <table className="mt-2 w-full text-left text-[12.5px]">
         <thead>
-          <tr className="border-b border-hairline text-[11px] uppercase tracking-wide text-ink-3">
+          <tr className="border-b border-line text-[11px] uppercase tracking-wide text-ink-3">
             <th className="py-1.5 pr-3 font-semibold">Field</th>
             <th className="py-1.5 pr-3 font-semibold">Search on</th>
             <th className="py-1.5 font-semibold">Filter by</th>
@@ -1442,7 +1442,7 @@ function FieldPicker({
         </thead>
         <tbody>
           {preview.fields.map((field) => (
-            <tr key={field.name} className="border-b border-hairline last:border-b-0">
+            <tr key={field.name} className="border-b border-line last:border-b-0">
               <td className="max-w-[14rem] py-2 pr-3">
                 <span className="block truncate text-ink">{field.name}</span>
                 {field.sample_values.length > 0 && (
@@ -1472,7 +1472,7 @@ function FieldPicker({
         </tbody>
       </table>
       {searchable === 0 && (
-        <p className="mt-2 text-[11px] text-critical-ink">
+        <p className="mt-2 text-[11px] text-danger-ink">
           Choose at least one field to search on.
         </p>
       )}
@@ -1717,23 +1717,23 @@ function DocumentStatusCell({ doc }: { doc: KbDocument }) {
         <span
           className={cn(
             'block max-w-[14rem] truncate text-xs font-normal',
-            failure ? 'text-ink-3' : 'text-warning-ink',
+            failure ? 'text-ink-3' : 'text-warn-ink',
           )}
         >
           {failure || doc.warning}
         </span>
       )}
       {open && (
-        <div className="mt-1 w-full rounded border border-hairline-2 bg-surface p-2">
+        <div className="mt-1 w-full rounded border border-line-2 bg-surface p-2">
           {failure && (
-            <p className="whitespace-pre-wrap text-xs font-normal text-critical-ink">{failure}</p>
+            <p className="whitespace-pre-wrap text-xs font-normal text-danger-ink">{failure}</p>
           )}
           {/* P6.2: not an error — the document is ready and searchable, it just
               is not scoped the way it was set up. */}
           {doc.warning && (
             <p
               className={cn(
-                'whitespace-pre-wrap text-xs font-normal text-warning-ink',
+                'whitespace-pre-wrap text-xs font-normal text-warn-ink',
                 failure && 'mt-1.5',
               )}
             >
@@ -1890,7 +1890,7 @@ function PrepSettings({
               value={prep.prompt ?? ''}
               onChange={(event) => edit({ prompt: event.target.value })}
               className={cn(
-                'w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink',
+                'w-full rounded-[8px] border border-line-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink',
                 'placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
               )}
             />
@@ -1924,7 +1924,7 @@ function PrepSettings({
             value={prep.script ?? ''}
             onChange={(event) => edit({ script: event.target.value })}
             className={cn(
-              'w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] font-mono text-[12px] text-ink',
+              'w-full rounded-[8px] border border-line-2 bg-surface px-[11px] py-[7px] font-mono text-[12px] text-ink',
               'placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
             )}
           />
@@ -2059,7 +2059,7 @@ function RetrievalSettings({
             value={draft.retriever_top_k}
             onChange={(event) => onChange({ retriever_top_k: event.target.value })}
           />
-          {!kValid && <p className="text-[11px] text-critical-ink">Between 1 and 50.</p>}
+          {!kValid && <p className="text-[11px] text-danger-ink">Between 1 and 50.</p>}
         </div>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor={`ret-min-${kb.id}`}>Relevance floor</Label>
@@ -2077,7 +2077,7 @@ function RetrievalSettings({
               ? 'Blends ranks — scores are tiny (~0–0.03). Leave blank unless you know the scale.'
               : 'Drops results scoring below this. Leave blank for no floor.'}
           </p>
-          {!scoreValid && <p className="text-[11px] text-critical-ink">Zero or more.</p>}
+          {!scoreValid && <p className="text-[11px] text-danger-ink">Zero or more.</p>}
         </div>
       </div>
 

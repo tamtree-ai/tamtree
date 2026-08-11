@@ -234,7 +234,7 @@ export function SelectControl({
         // API, so the fix is nearly always "try again" rather than "correct the
         // manifest" — and an author who has just created a knowledge base in
         // another tab should not have to reselect the step to see it.
-        <p role="alert" className="flex items-center gap-1.5 text-[11px] text-critical-ink">
+        <p role="alert" className="flex items-center gap-1.5 text-[11px] text-danger-ink">
           Couldn&rsquo;t load {field.label.toLowerCase()} choices.
           <button
             type="button"
@@ -246,7 +246,7 @@ export function SelectControl({
         </p>
       ) : (
         failed && (
-          <p role="alert" className="text-[11px] text-critical-ink">
+          <p role="alert" className="text-[11px] text-danger-ink">
             {fromSpec.error instanceof Error ? fromSpec.error.message : 'Could not load choices.'}
           </p>
         )

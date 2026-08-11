@@ -85,7 +85,7 @@ function LlmCallRow({ runId, event }: { runId: string; event: RunEventOut }) {
   const tokens = (payload.tokens_in ?? 0) + (payload.tokens_out ?? 0);
 
   return (
-    <div className="rounded border border-hairline-2 bg-surface-2 px-3 py-2">
+    <div className="rounded border border-line-2 bg-surface-2 px-3 py-2">
       <div className="flex flex-wrap items-center gap-2 text-[12px] text-ink-2">
         <span className="font-semibold text-ink">Model call</span>
         {payload.model && <span className="font-mono text-[11.5px]">{payload.model}</span>}
@@ -117,7 +117,7 @@ function LlmCallRow({ runId, event }: { runId: string; event: RunEventOut }) {
               {body.data && (
                 <div className="space-y-2">
                   {body.data.truncated && (
-                    <p className="rounded bg-warning-soft px-2 py-1 text-[11.5px] text-warning-ink">
+                    <p className="rounded bg-warn-soft px-2 py-1 text-[11.5px] text-warn-ink">
                       This transcript was too long to store in full and has been shortened.
                     </p>
                   )}
@@ -189,7 +189,7 @@ function TraceRow({ runId, event }: { runId: string; event: RunEventOut }) {
 
   if (event.event === 'observe') {
     return (
-      <p className="border-l-2 border-hairline-2 pl-2 text-[12.5px] text-ink-3">
+      <p className="border-l-2 border-line-2 pl-2 text-[12.5px] text-ink-3">
         {label}
         {summaryOf(event) || 'Got a result back.'}
       </p>
@@ -203,7 +203,7 @@ function TraceRow({ runId, event }: { runId: string; event: RunEventOut }) {
       <p
         className={cn(
           'rounded px-2 py-1 text-[12px] font-semibold',
-          blocked ? 'bg-critical-soft text-critical-ink' : 'bg-warning-soft text-warning-ink',
+          blocked ? 'bg-danger-soft text-danger-ink' : 'bg-warn-soft text-warn-ink',
         )}
       >
         {label}
@@ -215,7 +215,7 @@ function TraceRow({ runId, event }: { runId: string; event: RunEventOut }) {
 
   if (event.event === 'awaiting_human') {
     return (
-      <p className="rounded bg-warning-soft px-2 py-1 text-[12px] font-semibold text-warning-ink">
+      <p className="rounded bg-warn-soft px-2 py-1 text-[12px] font-semibold text-warn-ink">
         {label}Waited for a person
       </p>
     );
@@ -260,7 +260,7 @@ export function AgentTracePanel({ runId, step, events, loading, standalone = fal
 
   return (
     <section
-      className={standalone ? '' : 'mt-4 border-t border-hairline pt-3'}
+      className={standalone ? '' : 'mt-4 border-t border-line pt-3'}
       data-testid="agent-trace"
     >
       {!standalone && (

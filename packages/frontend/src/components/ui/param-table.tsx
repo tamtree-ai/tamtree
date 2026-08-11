@@ -19,7 +19,7 @@ export function ParamTable({ schema }: { schema: Record<string, unknown> }) {
   }
 
   return (
-    <ul className="divide-y divide-hairline border-t border-hairline">
+    <ul className="divide-y divide-line border-t border-line">
       {props.map((prop) => (
         <li key={prop.name} className="py-2">
           <div className="flex items-center gap-2">

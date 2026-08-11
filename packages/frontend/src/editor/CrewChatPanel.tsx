@@ -142,8 +142,8 @@ export function CrewChatPanel({ flowId, focusSignal, publishedVersion }: CrewCha
   const canStart = !progress || progress.messages.length === 0;
 
   return (
-    <aside className="flex min-h-0 flex-col border-l border-hairline bg-surface">
-      <div className="flex items-center gap-2 border-b border-hairline px-3.5 py-2.5">
+    <aside className="flex min-h-0 flex-col border-l border-line bg-surface">
+      <div className="flex items-center gap-2 border-b border-line px-3.5 py-2.5">
         <h2 className="text-[13.5px] font-semibold text-ink">Test your crew</h2>
         {/* R2-F-004: this used to say "Draft" unconditionally, even once the
             crew had a published version — the badge now reflects reality. */}
@@ -197,9 +197,9 @@ export function CrewChatPanel({ flowId, focusSignal, publishedVersion }: CrewCha
             />
           </div>
         )}
-        {error && <p className="mt-2 text-[12.5px] text-critical-ink">{error}</p>}
+        {error && <p className="mt-2 text-[12.5px] text-danger-ink">{error}</p>}
       </div>
-      <div className="border-t border-hairline px-3.5 py-3">
+      <div className="border-t border-line px-3.5 py-3">
         <ChatInputBar
           enabled={inputEnabled}
           pending={pending}

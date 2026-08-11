@@ -46,7 +46,7 @@ export function Row({ icon, title, meta, badge, actions, className }: RowProps) 
   return (
     <div
       className={cn(
-        'flex items-center gap-3 border-b border-hairline px-4 py-3 last:border-0',
+        'flex items-center gap-3 border-b border-line px-4 py-3 last:border-0',
         className,
       )}
     >
@@ -80,7 +80,7 @@ export function RowAddButton({ label, onClick, available, disabled }: RowAddButt
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="group flex w-full items-center gap-3 border-t border-hairline px-4 py-3 text-left text-[13px] font-medium text-ink-3 transition-colors hover:text-brand-ink disabled:pointer-events-none disabled:opacity-65"
+      className="group flex w-full items-center gap-3 border-t border-line px-4 py-3 text-left text-[13px] font-medium text-ink-3 transition-colors hover:text-brand-ink disabled:pointer-events-none disabled:opacity-65"
     >
       <span
         aria-hidden

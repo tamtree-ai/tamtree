@@ -94,7 +94,7 @@ export function autoPickStep(steps: StepOut[]): StepOut | null {
 function StepFailureNotice({ error }: { error: Record<string, unknown> | null }) {
   const failure = parseStepFailure(error);
   return (
-    <div className="mb-3 rounded bg-critical-soft px-3 py-2 text-[12.5px] text-critical-ink">
+    <div className="mb-3 rounded bg-danger-soft px-3 py-2 text-[12.5px] text-danger-ink">
       {failure.field && (
         <p className="mb-0.5 font-semibold">
           Problem with the “{failure.field}” setting on this step
@@ -202,7 +202,7 @@ function AddToSuiteDialog({
               </p>
             )}
             {add.isError && (
-              <p className="text-[12.5px] text-critical-ink">
+              <p className="text-[12.5px] text-danger-ink">
                 {add.error instanceof Error ? add.error.message : 'Couldn’t save the case.'}
               </p>
             )}
@@ -295,7 +295,7 @@ function SuggestFixDialog({
               />
             </div>
             {suggest.isError && (
-              <p className="text-[12.5px] text-critical-ink">
+              <p className="text-[12.5px] text-danger-ink">
                 {suggest.error instanceof Error
                   ? suggest.error.message
                   : 'Couldn’t save the suggestion.'}
@@ -367,10 +367,10 @@ function ApprovalBanner({
   const raced = decide.error instanceof ApiError && decide.error.status === 409;
 
   return (
-    <div className="mt-6 rounded border border-warning-ink/25 bg-warning-soft p-4.5">
+    <div className="mt-6 rounded border border-warn-ink/25 bg-warn-soft p-4.5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-[14.5px] font-[650] text-warning-ink">{pending.title}</h2>
+          <h2 className="text-[14.5px] font-[650] text-warn-ink">{pending.title}</h2>
           <p className="mt-1 text-[12.5px] text-ink-2">
             {pending.message || 'This run is waiting for you before it goes any further.'}
           </p>
@@ -398,7 +398,7 @@ function ApprovalBanner({
         onChange={(event) => setNote(event.target.value)}
       />
       {decide.isError && (
-        <p className="mt-2 text-[12.5px] text-critical-ink">
+        <p className="mt-2 text-[12.5px] text-danger-ink">
           {raced
             ? 'Someone already answered this — refreshing.'
             : decide.error instanceof Error
@@ -412,7 +412,7 @@ function ApprovalBanner({
 
 function Stat({ k, v, d }: { k: string; v: string; d: string }) {
   return (
-    <div className="rounded border border-hairline bg-surface p-4 shadow-card">
+    <div className="rounded border border-line bg-surface p-4">
       <div className="text-[12px] font-semibold uppercase tracking-wide text-ink-3">{k}</div>
       <div className="mt-1 text-lg font-semibold text-ink">{v}</div>
       <div className="mt-0.5 text-[12.5px] text-ink-3">{d}</div>
@@ -465,8 +465,8 @@ function StepInspector({
   const fixTarget = proposalTarget(step);
 
   return (
-    <div className="rounded border border-hairline bg-surface shadow-card">
-      <div className="flex items-center justify-between border-b border-hairline px-4.5 py-3">
+    <div className="rounded border border-line bg-surface">
+      <div className="flex items-center justify-between border-b border-line px-4.5 py-3">
         <h2 className="text-[14.5px] font-[650] text-ink">
           Step {index + 1} · {displayName}
         </h2>
@@ -484,7 +484,7 @@ function StepInspector({
             </p>
             {output.isLoading && <p className="mt-2 text-[12.5px] text-ink-3">Loading output…</p>}
             {output.isError && (
-              <p className="mt-2 text-[12.5px] text-critical-ink">
+              <p className="mt-2 text-[12.5px] text-danger-ink">
                 Couldn’t load this step’s output.
               </p>
             )}
@@ -518,7 +518,7 @@ function StepInspector({
           />
         )}
         {finished && (
-          <div className="mt-3 flex items-center gap-2 border-t border-hairline pt-3">
+          <div className="mt-3 flex items-center gap-2 border-t border-line pt-3">
             <Button variant="ghost" size="sm" onClick={() => setAction('case')}>
               Add to eval suite
             </Button>
@@ -644,7 +644,7 @@ export function RunDetailPage() {
   }
   if (runQuery.isError || !runQuery.data) {
     return (
-      <div className="p-8 text-sm text-critical-ink">
+      <div className="p-8 text-sm text-danger-ink">
         Couldn’t load this run — it may belong to another workspace.
       </div>
     );
@@ -686,7 +686,7 @@ export function RunDetailPage() {
       <div className="mt-2 flex items-start justify-between">
         <div>
           <div className="flex items-center gap-2.5">
-            <h1 className="font-display text-xl font-semibold text-ink">{run.flow_name}</h1>
+            <h1 className="text-xl font-semibold text-ink">{run.flow_name}</h1>
             <RunStatusBadge status={run.status} />
             {/* OB2-T8: what the checks did to this run, next to how it ended —
                 the two are independent, and a blocked run that still succeeded
@@ -708,14 +708,14 @@ export function RunDetailPage() {
               href={link.url}
               target="_blank"
               rel="noreferrer noopener"
-              className="rounded border border-hairline bg-surface px-3 py-1.5 text-[13px] font-semibold text-ink-2 hover:bg-surface-2"
+              className="rounded border border-line bg-surface px-3 py-1.5 text-[13px] font-semibold text-ink-2 hover:bg-surface-2"
             >
               Open in {link.name}
             </a>
           ))}
           <Link
             to={`/flows/${run.flow_id}/edit`}
-            className="rounded border border-hairline bg-surface px-3 py-1.5 text-[13px] font-semibold text-ink-2 hover:bg-surface-2"
+            className="rounded border border-line bg-surface px-3 py-1.5 text-[13px] font-semibold text-ink-2 hover:bg-surface-2"
           >
             Open workflow
           </Link>
@@ -764,8 +764,8 @@ export function RunDetailPage() {
       )}
 
       {steps.length > 0 && (
-        <div className="mt-6 rounded border border-hairline bg-surface shadow-card">
-          <div className="flex items-center justify-between border-b border-hairline px-4.5 py-3">
+        <div className="mt-6 rounded border border-line bg-surface">
+          <div className="flex items-center justify-between border-b border-line px-4.5 py-3">
             <h2 className="text-[14.5px] font-[650] text-ink">Where the time went</h2>
             <span className="text-[12px] text-ink-3">each bar is one step, to scale</span>
           </div>
@@ -783,8 +783,8 @@ export function RunDetailPage() {
           has no step to hang off. Without this the agent's whole story would
           be unreachable for exactly the runs it was written for. */}
       {steps.length === 0 && traceEvents.length > 0 && (
-        <div className="mt-6 rounded border border-hairline bg-surface shadow-card">
-          <div className="flex items-center justify-between border-b border-hairline px-4.5 py-3">
+        <div className="mt-6 rounded border border-line bg-surface">
+          <div className="flex items-center justify-between border-b border-line px-4.5 py-3">
             <h2 className="text-[14.5px] font-[650] text-ink">What the agent did</h2>
             <span className="text-[12px] text-ink-3">this run worked as one agent, not steps</span>
           </div>
@@ -801,8 +801,8 @@ export function RunDetailPage() {
       )}
 
       <div className="mt-6 grid items-start gap-4 lg:grid-cols-[1.1fr_0.9fr]">
-        <div className="rounded border border-hairline bg-surface shadow-card">
-          <div className="flex items-center justify-between border-b border-hairline px-4.5 py-3">
+        <div className="rounded border border-line bg-surface">
+          <div className="flex items-center justify-between border-b border-line px-4.5 py-3">
             <h2 className="text-[14.5px] font-[650] text-ink">What happened, step by step</h2>
             <span className="text-[12px] text-ink-3">click a step for its output</span>
           </div>
@@ -828,7 +828,7 @@ export function RunDetailPage() {
                   type="button"
                   onClick={() => step.node_id && setPicked(step.node_id)}
                   className={cn(
-                    'flex w-full items-center gap-3 border-b border-hairline px-4.5 py-3 text-left last:border-b-0 hover:bg-surface-2',
+                    'flex w-full items-center gap-3 border-b border-line px-4.5 py-3 text-left last:border-b-0 hover:bg-surface-2',
                     isSelected && 'bg-surface-2',
                   )}
                 >
@@ -871,7 +871,7 @@ export function RunDetailPage() {
             traceLoading={traceQuery.isLoading}
           />
         ) : (
-          <div className="rounded border border-dashed border-hairline-2 bg-surface p-6 text-center text-[12.5px] text-ink-3">
+          <div className="rounded border border-dashed border-line-2 bg-surface p-6 text-center text-[12.5px] text-ink-3">
             Select a step to see its output.
           </div>
         )}

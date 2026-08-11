@@ -37,7 +37,7 @@ export const SelectSeparator = forwardRef<
 >(({ className, ...props }, ref) => (
   <SelectPrimitive.Separator
     ref={ref}
-    className={cn('mx-1 my-1 h-px bg-hairline', className)}
+    className={cn('mx-1 my-1 h-px bg-line', className)}
     {...props}
   />
 ));
@@ -51,8 +51,8 @@ export const SelectTrigger = forwardRef<
     ref={ref}
     className={cn(
       // DS field recipe (matches the Input primitive) + trigger layout.
-      'flex w-full items-center justify-between gap-2 rounded-[10px] border border-hairline-2 bg-nested px-4 py-2.5 text-[14px] text-ink',
-      'transition-all focus:border-brand focus:bg-surface focus:shadow-[0_0_0_3px_var(--brand-glow)] focus:outline-none',
+      'flex w-full items-center justify-between gap-2 rounded-[10px] border border-line-2 bg-nested px-4 py-2.5 text-[14px] text-ink',
+      'transition-all focus:border-brand focus:bg-surface focus:shadow-[0_0_0_3px_var(--brand-ring)] focus:outline-none',
       'disabled:opacity-55 disabled:cursor-not-allowed data-[placeholder]:text-ink-3',
       className,
     )}
@@ -75,7 +75,7 @@ export const SelectContent = forwardRef<
       ref={ref}
       position={position}
       className={cn(
-        'z-50 max-h-72 min-w-[8rem] overflow-hidden rounded-[8px] border border-hairline-2 bg-popover shadow-card-lg',
+        'z-50 max-h-72 min-w-[8rem] overflow-hidden rounded-[8px] border border-line-2 bg-popover shadow-pop',
         position === 'popper' && 'w-[var(--radix-select-trigger-width)]',
         className,
       )}

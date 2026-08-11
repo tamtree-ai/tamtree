@@ -288,7 +288,7 @@ export function crewMemberGraph(
       label: DELEGATE_EDGE_LABEL,
       selectable: false,
       deletable: false,
-      style: { stroke: 'var(--hairline-2)', strokeWidth: 2 },
+      style: { stroke: 'var(--line-2)', strokeWidth: 2 },
       labelStyle: { fill: 'var(--ink-3)', fontSize: 10, fontWeight: 600 },
       labelBgStyle: { fill: 'var(--surface)' },
     })),

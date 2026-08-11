@@ -33,7 +33,7 @@ describe('PillInput rendering', () => {
     );
     const pill = textbox(container).querySelector('[data-kind="ref"]') as HTMLElement;
     expect(pill.textContent).toBe('n1 · email_body');
-    expect(pill.className).toContain('warning');
+    expect(pill.className).toContain('warn');
     expect(pill.title).toContain('Unknown step');
   });
 

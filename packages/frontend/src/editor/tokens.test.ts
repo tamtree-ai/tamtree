@@ -166,6 +166,10 @@ describe('meridian token layer', () => {
   /* The retired v2.0 vocabulary. Each entry is a name the app used to draw
      with; a hit here means a hard rename was partially undone, which is exactly
      how the two palettes would start shipping together. */
+  /* NB: this list is the one place in the app where the retired spellings must
+     survive verbatim — it is the assertion. A find-and-replace across `src`
+     will happily rewrite them into the new names and quietly invert every
+     check, so keep this array out of any future codemod. */
   it.each([
     '--hairline',
     '--critical',

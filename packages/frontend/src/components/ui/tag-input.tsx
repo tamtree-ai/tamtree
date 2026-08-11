@@ -53,7 +53,7 @@ export function TagInput({
   return (
     <div
       className={cn(
-        'flex flex-wrap items-center gap-1 rounded-[8px] border border-hairline-2 bg-surface px-1.5 py-1',
+        'flex flex-wrap items-center gap-1 rounded-[8px] border border-line-2 bg-surface px-1.5 py-1',
         'focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-brand',
         disabled && 'opacity-50',
       )}

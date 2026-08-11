@@ -42,13 +42,13 @@ export function PublishControls({
   if (gating) {
     chip = {
       text: 'Gate running…',
-      className: 'bg-warning-soft text-warning-ink',
+      className: 'bg-warn-soft text-warn-ink',
       title: 'A promotion gate is running its eval suites before this version publishes',
     };
   } else if (blocked) {
     chip = {
       text: 'Gate blocked',
-      className: 'bg-critical-soft text-critical-ink',
+      className: 'bg-danger-soft text-danger-ink',
       title: 'The last publish did not meet its eval-gate threshold and was not activated',
     };
   } else if (published) {

@@ -181,7 +181,7 @@ export function ConnectMcpServerDrawer({
             tab that just opened, then click <span className="font-medium">Sync</span>.
           </p>
           {sync.isError && (
-            <p className="text-critical-ink">Couldn’t sync yet — finish signing in and try again.</p>
+            <p className="text-danger-ink">Couldn’t sync yet — finish signing in and try again.</p>
           )}
         </div>
       )}

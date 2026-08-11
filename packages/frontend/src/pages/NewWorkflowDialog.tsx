@@ -65,7 +65,7 @@ export function NewWorkflowDialog({
       <form
         role="dialog"
         aria-labelledby="new-workflow-title"
-        className="w-full max-w-lg rounded border border-hairline bg-surface shadow-card"
+        className="w-full max-w-lg rounded border border-line bg-surface"
         onClick={(event) => event.stopPropagation()}
         onSubmit={(event) => {
           event.preventDefault();
@@ -73,7 +73,7 @@ export function NewWorkflowDialog({
           onCreate(trimmedName);
         }}
       >
-        <div className="flex items-start justify-between border-b border-hairline px-5 py-4">
+        <div className="flex items-start justify-between border-b border-line px-5 py-4">
           <div>
             <h2 id="new-workflow-title" className="text-[15px] font-semibold text-ink">
               New workflow
@@ -104,7 +104,7 @@ export function NewWorkflowDialog({
                 nameTouched.current = true;
                 setName(event.target.value);
               }}
-              className="w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13.5px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+              className="w-full rounded-[8px] border border-line-2 bg-surface px-[11px] py-[7px] text-[13.5px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
             />
           </div>
           <div>
@@ -118,7 +118,7 @@ export function NewWorkflowDialog({
                   className={`flex items-center gap-3.5 rounded border px-3.5 py-3 text-left transition-colors ${
                     kind === card.kind
                       ? 'border-brand bg-brand-soft/40'
-                      : 'border-hairline hover:bg-surface-2'
+                      : 'border-line hover:bg-surface-2'
                   }`}
                   onClick={() => onKindChange(card.kind)}
                 >
@@ -140,7 +140,7 @@ export function NewWorkflowDialog({
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2 border-t border-hairline px-5 py-3.5">
+        <div className="flex items-center gap-2 border-t border-line px-5 py-3.5">
           {/* R2-F-011/R3-F-007: false for a pipeline, which test-runs as a
               draft — publish gates triggers and production chat, not test
               runs. Reworded to say what it actually gates. */}

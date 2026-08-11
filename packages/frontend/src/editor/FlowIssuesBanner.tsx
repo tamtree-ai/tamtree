@@ -16,8 +16,8 @@ import { flowIssuesLead, type FlowIssue } from '../lib/flow-issues';
 
 /** Amber for "you can fix this here", neutral-red for a missing referent. */
 const TONE = {
-  workflow: 'border-warning-ink/35 bg-warning-soft text-warning-ink',
-  resource: 'border-critical-ink/35 bg-critical-soft text-critical-ink',
+  workflow: 'border-warn-ink/35 bg-warn-soft text-warn-ink',
+  resource: 'border-danger-ink/35 bg-danger-soft text-danger-ink',
 } as const;
 
 export function FlowIssuesBanner({

@@ -18,14 +18,14 @@ export const Switch = forwardRef<
     className={cn(
       'peer inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors',
       'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-50',
-      'data-[state=checked]:bg-brand data-[state=unchecked]:bg-hairline-2',
+      'data-[state=checked]:bg-brand data-[state=unchecked]:bg-line-2',
       className,
     )}
     {...props}
   >
     <SwitchPrimitive.Thumb
       className={cn(
-        'pointer-events-none block size-[18px] translate-x-[3px] rounded-full bg-white shadow-card transition-transform',
+        'pointer-events-none block size-[18px] translate-x-[3px] rounded-full bg-white transition-transform',
         'data-[state=checked]:translate-x-[23px]',
       )}
     />

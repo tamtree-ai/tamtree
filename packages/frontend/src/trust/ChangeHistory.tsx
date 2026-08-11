@@ -62,10 +62,10 @@ function verb(entry: AuditEntry): string {
 }
 
 function tone(entry: AuditEntry): BadgeTone {
-  if (entry.outcome === 'denied') return 'critical';
+  if (entry.outcome === 'denied') return 'danger';
   if (entry.action === 'policy.create') return 'good';
-  if (entry.action === 'policy.delete') return 'critical';
-  if (entry.action === 'policy.downgrade' || entry.action === 'guardrail.disable') return 'warning';
+  if (entry.action === 'policy.delete') return 'danger';
+  if (entry.action === 'policy.downgrade' || entry.action === 'guardrail.disable') return 'warn';
   return 'neutral';
 }
 
@@ -115,7 +115,7 @@ export function ChangeHistory() {
         Change history
       </button>
       {open && (
-        <div className="border-t border-hairline p-4">
+        <div className="border-t border-line p-4">
           <p className="text-[12.5px] text-ink-3">
             Only changes to a mandatory policy are recorded here — editing an advisory policy
             isn’t audited. The most recent 200 changes,{' '}
@@ -133,7 +133,7 @@ export function ChangeHistory() {
             </div>
           )}
           {audit.isError && (
-            <p className="mt-3 text-[12.5px] text-critical-ink">
+            <p className="mt-3 text-[12.5px] text-danger-ink">
               Couldn’t load the change history — refresh to try again.
             </p>
           )}
@@ -143,7 +143,7 @@ export function ChangeHistory() {
 
           {entries.length > 0 && (
             <>
-              <ul className="mt-3 divide-y divide-hairline">
+              <ul className="mt-3 divide-y divide-line">
                 {entries.map((entry) => (
                   <li key={entry.id} className="flex flex-wrap items-center gap-2 py-2 text-[12.5px]">
                     <span className="text-ink-2">

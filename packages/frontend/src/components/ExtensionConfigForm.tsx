@@ -177,7 +177,7 @@ export function ExtensionConfigForm({ extension, value, onChange, readOnlyProbe 
         <div className="flex items-center gap-2">
           <span className="text-[14px] font-semibold text-ink">{manifest.display_name}</span>
           {/* Tier is provenance, never a behavioural branch (§17.8). */}
-          <span className="rounded-[5px] border border-hairline-2 px-1.5 py-px text-[11px] text-ink-3">
+          <span className="rounded-[5px] border border-line-2 px-1.5 py-px text-[11px] text-ink-3">
             {manifest.tier === 'declarative' ? 'No-code' : 'Plugin'}
           </span>
           {manifest.badges.map((badge) => (
@@ -200,7 +200,7 @@ export function ExtensionConfigForm({ extension, value, onChange, readOnlyProbe 
           <div key={field.name} className="flex flex-col gap-1.5">
             <Label>
               {field.label}
-              {field.required && <span className="ml-0.5 text-critical-ink">*</span>}
+              {field.required && <span className="ml-0.5 text-danger-ink">*</span>}
             </Label>
             <ParamControl
               field={field}
@@ -221,7 +221,7 @@ export function ExtensionConfigForm({ extension, value, onChange, readOnlyProbe 
         <div key={requirement.type} className="flex flex-col gap-1.5">
           <Label>
             {requirement.type}
-            {(requirement.required ?? true) && <span className="ml-0.5 text-critical-ink">*</span>}
+            {(requirement.required ?? true) && <span className="ml-0.5 text-danger-ink">*</span>}
           </Label>
           <CredentialControl
             value={value.credentials[requirement.type] ?? ''}
@@ -250,7 +250,7 @@ export function ExtensionConfigForm({ extension, value, onChange, readOnlyProbe 
               role="status"
               className={cn(
                 'text-[12px]',
-                probe.ok ? 'text-success-ink' : 'text-critical-ink',
+                probe.ok ? 'text-success-ink' : 'text-danger-ink',
               )}
             >
               {probe.ok ? 'Connected.' : 'Could not connect.'} {probe.detail}

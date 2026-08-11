@@ -41,7 +41,7 @@ function VersionRow({
     <button
       type="button"
       onClick={onClick}
-      className="flex w-full items-center justify-between gap-2 border-t border-hairline py-1.5 text-left text-[13px] text-ink first:border-0 hover:text-brand"
+      className="flex w-full items-center justify-between gap-2 border-t border-line py-1.5 text-left text-[13px] text-ink first:border-0 hover:text-brand"
     >
       <span className="min-w-0 truncate">
         v{item.version} · {relativeTime(item.created_at)} · {changeSummary}

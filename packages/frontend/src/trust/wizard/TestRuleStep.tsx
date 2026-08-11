@@ -92,7 +92,7 @@ export function TestRuleStep({
       {test.isSuccess && <ResultCard result={test.data} />}
 
       {needsJudge && (
-        <div className="rounded bg-serious-soft px-3.5 py-3">
+        <div className="rounded bg-danger-soft px-3.5 py-3">
           <p className="text-[13px] font-medium text-ink">Set up a judge model to test this rule.</p>
           <p className="mt-0.5 text-[12.5px] text-ink-2">
             You can still save the rule without testing it.
@@ -138,7 +138,7 @@ export function TestRuleStep({
       )}
 
       {otherError && (
-        <p className="text-[12.5px] text-critical-ink">
+        <p className="text-[12.5px] text-danger-ink">
           {test.error instanceof Error ? test.error.message : 'Something went wrong.'}
         </p>
       )}
@@ -151,10 +151,10 @@ function ResultCard({ result }: { result: PolicyPreviewOut }) {
   // blocking (TC-D3: advisory violation -> allow, never blocks) — that's not
   // a bug, so it gets its own tone rather than reading as a clean pass.
   const advisoryNote = !result.violated && Boolean(result.reason);
-  const tone: BadgeTone = result.violated ? 'critical' : advisoryNote ? 'warning' : 'good';
+  const tone: BadgeTone = result.violated ? 'danger' : advisoryNote ? 'warn' : 'good';
 
   return (
-    <div className="rounded border border-hairline bg-surface-2 px-3.5 py-3">
+    <div className="rounded border border-line bg-surface-2 px-3.5 py-3">
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone={tone}>{actionOutcome(result.action)}</Badge>
         <span className="text-[12px] text-ink-3">{Math.round(result.confidence * 100)}% confidence</span>

@@ -15,7 +15,7 @@ export const Card = forwardRef<HTMLDivElement, CardProps>(
   ({ className, as: Tag = 'div', ...props }, ref) => (
     <Tag
       ref={ref}
-      className={cn('rounded border border-hairline bg-surface shadow-card', className)}
+      className={cn('rounded border border-line bg-surface', className)}
       {...props}
     />
   ),
@@ -26,7 +26,7 @@ export const CardHeader = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivEleme
   ({ className, ...props }, ref) => (
     <div
       ref={ref}
-      className={cn('flex items-center gap-2.5 border-b border-hairline px-5 py-4', className)}
+      className={cn('flex items-center gap-2.5 border-b border-line px-5 py-4', className)}
       {...props}
     />
   ),

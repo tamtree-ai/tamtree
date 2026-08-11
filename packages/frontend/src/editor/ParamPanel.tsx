@@ -242,7 +242,7 @@ function CredentialSlotRow({
     <div className="flex flex-col gap-1.5">
       <Label>
         {label}
-        {(requirement.required ?? true) && <span className="ml-0.5 text-critical-ink">*</span>}
+        {(requirement.required ?? true) && <span className="ml-0.5 text-danger-ink">*</span>}
       </Label>
       <CredentialControl
         value={value}
@@ -419,14 +419,14 @@ function InputDataControl({
               <button
                 type="button"
                 aria-label={`Remove input ${index + 1}`}
-                className="shrink-0 rounded-[6px] border border-hairline-2 px-2 py-[7px] text-[12px] text-ink-3 hover:bg-surface-2"
+                className="shrink-0 rounded-[6px] border border-line-2 px-2 py-[7px] text-[12px] text-ink-3 hover:bg-surface-2"
                 onClick={() => commit(rows.filter((_, i) => i !== index))}
               >
                 ✕
               </button>
             </div>
             {isDuplicate && (
-              <p className="text-[12px] text-critical-ink">Two inputs can’t share a name.</p>
+              <p className="text-[12px] text-danger-ink">Two inputs can’t share a name.</p>
             )}
           </div>
         );
@@ -434,7 +434,7 @@ function InputDataControl({
       <div className="flex items-center justify-between">
         <button
           type="button"
-          className="self-start rounded-[8px] border border-hairline-2 px-2.5 py-1 text-[12px] font-semibold text-ink-2 hover:bg-surface-2"
+          className="self-start rounded-[8px] border border-line-2 px-2.5 py-1 text-[12px] font-semibold text-ink-2 hover:bg-surface-2"
           onClick={() => commit([...rows, { key: '', value: '' }])}
         >
           + Add input
@@ -582,7 +582,7 @@ function PackagesControl({
               <button
                 type="button"
                 aria-label={`Remove package ${index + 1}`}
-                className="shrink-0 rounded-[6px] border border-hairline-2 px-2 py-[7px] text-[12px] text-ink-3 hover:bg-surface-2"
+                className="shrink-0 rounded-[6px] border border-line-2 px-2 py-[7px] text-[12px] text-ink-3 hover:bg-surface-2"
                 onClick={() => commit(rows.filter((_, i) => i !== index))}
               >
                 ✕
@@ -613,14 +613,14 @@ function PackagesControl({
 
       <button
         type="button"
-        className="self-start rounded-[8px] border border-hairline-2 px-2.5 py-1 text-[12px] font-semibold text-ink-2 hover:bg-surface-2"
+        className="self-start rounded-[8px] border border-line-2 px-2.5 py-1 text-[12px] font-semibold text-ink-2 hover:bg-surface-2"
         onClick={() => commit([...rows, { name: '', version: '' }])}
       >
         + Add package
       </button>
 
       {status?.status === 'failed' && status.error && (
-        <p className="text-[12px] text-critical-ink">{status.error}</p>
+        <p className="text-[12px] text-danger-ink">{status.error}</p>
       )}
       {field.description && <p className="text-[12px] text-ink-3">{field.description}</p>}
     </div>
@@ -635,7 +635,7 @@ function PackageStatusChip({ status }: { status: PackageSet['status'] }) {
       className={cn(
         'rounded-[6px] px-1.5 py-[2px] text-[11px] font-semibold',
         status === 'ready' && 'bg-positive-soft text-positive-ink',
-        status === 'failed' && 'bg-critical-soft text-critical-ink',
+        status === 'failed' && 'bg-danger-soft text-danger-ink',
         status === 'resolving' && 'bg-surface-2 text-ink-3',
       )}
     >
@@ -691,7 +691,7 @@ function NetworkControl({
               <button
                 type="button"
                 aria-label={`Remove website ${index + 1}`}
-                className="shrink-0 rounded-[6px] border border-hairline-2 px-2 py-[7px] text-[12px] text-ink-3 hover:bg-surface-2"
+                className="shrink-0 rounded-[6px] border border-line-2 px-2 py-[7px] text-[12px] text-ink-3 hover:bg-surface-2"
                 onClick={() => commit(rows.filter((_, i) => i !== index))}
               >
                 ✕
@@ -700,7 +700,7 @@ function NetworkControl({
           ))}
           <button
             type="button"
-            className="self-start rounded-[8px] border border-hairline-2 px-2.5 py-1 text-[12px] font-semibold text-ink-2 hover:bg-surface-2"
+            className="self-start rounded-[8px] border border-line-2 px-2.5 py-1 text-[12px] font-semibold text-ink-2 hover:bg-surface-2"
             onClick={() => commit([...rows, ''])}
           >
             + Add website
@@ -712,7 +712,7 @@ function NetworkControl({
         </div>
       )}
       {level === 'full' && (
-        <p className="text-[12px] text-warning-ink">
+        <p className="text-[12px] text-warn-ink">
           Your code can reach any address this server can, including internal ones. Prefer listing
           just the websites you need.
         </p>
@@ -934,7 +934,7 @@ function FxToggle({ pressed, onToggle }: { pressed: boolean; onToggle: () => voi
         'rounded-[6px] border px-[7px] py-[1px] font-mono text-[11px] font-semibold',
         pressed
           ? 'border-brand-soft-2 bg-brand-soft text-brand-ink'
-          : 'border-hairline-2 text-ink-3 hover:bg-surface-2',
+          : 'border-line-2 text-ink-3 hover:bg-surface-2',
       )}
     >
       ƒx
@@ -950,7 +950,7 @@ function FieldRow(props: FieldControlProps) {
   const [fxMode, setFxMode] = useState(false);
   if (field.type === 'notice') {
     return (
-      <div className="flex gap-2 rounded-[8px] border border-hairline bg-surface-2 px-3 py-2.5 text-[13px] text-ink-2">
+      <div className="flex gap-2 rounded-[8px] border border-line bg-surface-2 px-3 py-2.5 text-[13px] text-ink-2">
         <span aria-hidden>💡</span>
         <div>{field.description ?? field.label}</div>
       </div>
@@ -1000,7 +1000,7 @@ function FieldRow(props: FieldControlProps) {
   const label = (
     <Label>
       {field.label}
-      {field.required && <span className="ml-0.5 text-critical-ink">*</span>}
+      {field.required && <span className="ml-0.5 text-danger-ink">*</span>}
     </Label>
   );
   // CN7/T4.2: generation sits on the code field's own header, next to what it
@@ -1049,7 +1049,7 @@ function TriggerActivity({ health }: { health: TriggerHealth }) {
   const badge = healthBadge(health);
   return (
     <section className="flex flex-col gap-2">
-      <hr className="border-hairline" />
+      <hr className="border-line" />
       <h3 className="text-[12px] font-[650] text-ink-2">Trigger activity</h3>
       <p className="flex items-center gap-2 text-[13px] text-ink">
         <span aria-hidden className={cn('size-2 shrink-0 rounded-full', TONE_DOT[badge.tone])} />
@@ -1089,7 +1089,7 @@ function LastRunLine({ state }: { state?: NodeRunState }) {
   }
   const tone =
     state.status === 'failed'
-      ? 'text-critical-ink'
+      ? 'text-danger-ink'
       : state.status === 'running'
         ? 'text-running-ink'
         : 'text-good-ink';
@@ -1206,7 +1206,7 @@ export function ParamPanel({
   );
   if (!instance || !manifest) {
     return (
-      <aside className="flex h-full w-full items-center justify-center border-l border-hairline bg-surface p-6 text-center text-[13px] text-ink-3">
+      <aside className="flex h-full w-full items-center justify-center border-l border-line bg-surface p-6 text-center text-[13px] text-ink-3">
         Select a step to configure it.
       </aside>
     );
@@ -1342,12 +1342,12 @@ export function ParamPanel({
             );
 
   return (
-    <aside className="flex h-full w-full flex-col border-l border-hairline bg-surface">
+    <aside className="flex h-full w-full flex-col border-l border-line bg-surface">
       {/* Header: what this step is, which one it is, and how it last did.
           "Run from here" moved to the persistent footer — it is an action on
           the step, and actions live together at the bottom where they stay
           reachable however far the fields scroll. */}
-      <header className="flex items-start gap-2.5 border-b border-hairline px-4 py-3">
+      <header className="flex items-start gap-2.5 border-b border-line px-4 py-3">
         <span
           className={cn(
             'flex size-8 shrink-0 items-center justify-center rounded-[8px]',
@@ -1377,7 +1377,7 @@ export function ParamPanel({
       </header>
 
       {readOnly && (
-        <p className="border-b border-hairline bg-surface-2 px-4 py-2 text-[12px] text-ink-3">
+        <p className="border-b border-line bg-surface-2 px-4 py-2 text-[12px] text-ink-3">
           The Composer is editing this flow — your changes are paused.
         </p>
       )}
@@ -1397,7 +1397,7 @@ export function ParamPanel({
             onChange={(credentialId) => onCredentialChange?.(requirement.type, credentialId)}
           />
         ))}
-        {slots.length > 0 && visible.length > 0 && <hr className="border-hairline" />}
+        {slots.length > 0 && visible.length > 0 && <hr className="border-line" />}
         {isKnowledgeBoundNode && (
           <KnowledgeTargetNotice
             nodeType={manifest.name}
@@ -1421,7 +1421,7 @@ export function ParamPanel({
                 <div className="flex flex-col gap-4 px-4 pb-4">
                   {advanced.map(renderField)}
                   {onSettingsChange && (
-                    <div className="flex flex-col gap-3 border-t border-hairline pt-4">
+                    <div className="flex flex-col gap-3 border-t border-line pt-4">
                       <h4 className="text-[12px] font-semibold tracking-[0.04em] text-ink-3 uppercase">
                         Error handling &amp; retries
                       </h4>
@@ -1463,7 +1463,7 @@ export function ParamPanel({
           which one you had scrolled to. A footer outside the scrolling body
           fixes the answer at "down there, always". */}
       {(onRunFrom || onDuplicate || onDelete) && (
-        <footer className="flex items-center gap-2 border-t border-hairline bg-surface-2 px-4 py-2.5">
+        <footer className="flex items-center gap-2 border-t border-line bg-surface-2 px-4 py-2.5">
           {onRunFrom && (
             <button
               type="button"
@@ -1475,7 +1475,7 @@ export function ParamPanel({
                     'Earlier steps need pinned outputs before this step can run on its own')
                   : 'Run only this step and everything after it'
               }
-              className="rounded-[8px] border border-hairline-2 bg-surface px-2.5 py-1 text-[12px] font-semibold text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-[8px] border border-line-2 bg-surface px-2.5 py-1 text-[12px] font-semibold text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-50"
             >
               ▶ Run from here
             </button>
@@ -1498,7 +1498,7 @@ export function ParamPanel({
               onClick={onDelete}
               disabled={readOnly}
               title="Remove this step from the workflow"
-              className="rounded-[8px] px-2.5 py-1 text-[12px] font-medium text-critical-ink hover:bg-critical-soft disabled:opacity-50"
+              className="rounded-[8px] px-2.5 py-1 text-[12px] font-medium text-danger-ink hover:bg-danger-soft disabled:opacity-50"
             >
               Delete
             </button>

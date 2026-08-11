@@ -86,7 +86,7 @@ export function CanvasFurniture({ selectedId, showMiniMap = true }: CanvasFurnit
           style={{ width: MINIMAP_W, height: MINIMAP_H }}
           /* React Flow places the minimap absolutely; this one is stacked by
              the flex column above the button bar, so that is neutralised. */
-          className="pointer-events-auto !relative !bottom-auto !right-auto !m-0 overflow-hidden rounded-md border border-hairline !bg-surface shadow-card"
+          className="pointer-events-auto !relative !bottom-auto !right-auto !m-0 overflow-hidden rounded-md border border-line !bg-surface"
           pannable
           zoomable
           ariaLabel="Workflow minimap"
@@ -97,7 +97,7 @@ export function CanvasFurniture({ selectedId, showMiniMap = true }: CanvasFurnit
           maskColor="var(--brand-soft)"
         />
       )}
-      <div className="pointer-events-auto flex items-center gap-0.5 rounded-md border border-hairline bg-surface/95 p-1 shadow-card backdrop-blur">
+      <div className="pointer-events-auto flex items-center gap-0.5 rounded-md border border-line bg-surface/95 p-1 backdrop-blur">
         <button type="button" aria-label="Zoom out" title="Zoom out" className={BUTTON_CLASS} onClick={() => zoomOut()}>
           −
         </button>
@@ -112,7 +112,7 @@ export function CanvasFurniture({ selectedId, showMiniMap = true }: CanvasFurnit
         <button type="button" aria-label="Zoom in" title="Zoom in" className={BUTTON_CLASS} onClick={() => zoomIn()}>
           +
         </button>
-        <span aria-hidden className="mx-0.5 h-4 w-px bg-hairline-2" />
+        <span aria-hidden className="mx-0.5 h-4 w-px bg-line-2" />
         <button type="button" title="Fit the whole workflow in view" className={BUTTON_CLASS} onClick={onFit}>
           Fit
         </button>

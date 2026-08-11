@@ -32,7 +32,7 @@ describe('kbAttentionTone', () => {
     // "Empty" is not a problem — it is a base someone made a minute ago.
     expect(kbAttentionTone(kb())).toBe('neutral');
     expect(kbAttentionTone(kb({ document_count: 0 }))).toBe('neutral');
-    expect(kbAttentionTone(kb({ error_document_count: 1 }))).toBe('warning');
+    expect(kbAttentionTone(kb({ error_document_count: 1 }))).toBe('warn');
   });
 });
 

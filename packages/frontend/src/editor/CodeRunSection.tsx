@@ -66,7 +66,7 @@ export function useCodeRun(
 }
 
 const PANEL_CLASS =
-  'max-h-56 overflow-auto rounded-[8px] border border-hairline-2 bg-surface-2 p-2.5 font-mono text-[12px] leading-relaxed whitespace-pre-wrap break-words text-ink';
+  'max-h-56 overflow-auto rounded-[8px] border border-line-2 bg-surface-2 p-2.5 font-mono text-[12px] leading-relaxed whitespace-pre-wrap break-words text-ink';
 
 function TabButton({
   active,
@@ -122,7 +122,7 @@ export function CodeRunSection({
 
   return (
     <section ref={strip} className="flex flex-col gap-2">
-      <hr className="border-hairline" />
+      <hr className="border-line" />
       <div className="flex items-center gap-2">
         <button
           ref={runButtonRef}
@@ -183,7 +183,7 @@ export function CodeRunSection({
 
           {active === 'error' && !result.ok && (
             <div className="flex flex-col gap-1.5">
-              <p className="text-[13px] font-[650] text-critical-ink">
+              <p className="text-[13px] font-[650] text-danger-ink">
                 {result.error ?? 'Something went wrong.'}
               </p>
               {/* CN7/T4.3: offered only on a failure, and only ever as a
@@ -192,7 +192,7 @@ export function CodeRunSection({
                 <button
                   type="button"
                   onClick={onFixWithAi}
-                  className="self-start rounded-[6px] border border-hairline-2 px-2 py-[3px] text-[12px] font-semibold text-brand-ink hover:bg-brand-soft"
+                  className="self-start rounded-[6px] border border-line-2 px-2 py-[3px] text-[12px] font-semibold text-brand-ink hover:bg-brand-soft"
                 >
                   ✦ Fix with AI
                 </button>

@@ -15,7 +15,7 @@ describe('Row', () => {
         icon={<IconChip icon={Wrench} tone="neutral" size={32} />}
         title="dummy_calculate"
         meta={<Identifier>shopify.lookup_order</Identifier>}
-        badge={<Badge tone="warning">Approval required</Badge>}
+        badge={<Badge tone="warn">Approval required</Badge>}
         actions={<button type="button">Remove</button>}
       />,
     );
@@ -85,8 +85,8 @@ describe('IconChip tones', () => {
   it('maps every semantic tone onto its soft/ink token pair', () => {
     const cases = [
       ['good', 'bg-good-soft'],
-      ['warning', 'bg-warning-soft'],
-      ['critical', 'bg-critical-soft'],
+      ['warn', 'bg-warn-soft'],
+      ['danger', 'bg-danger-soft'],
       ['neutral', 'bg-neutral-soft'],
       ['running', 'bg-running-soft'],
       ['brand', 'bg-brand-soft'],

@@ -14,7 +14,7 @@ import type { PinnedItem } from './types';
 
 const STATUS_CHIP: Record<string, string> = {
   succeeded: 'bg-good-soft text-good-ink',
-  failed: 'bg-critical-soft text-critical-ink',
+  failed: 'bg-danger-soft text-danger-ink',
   running: 'bg-running-soft text-running-ink',
 };
 
@@ -39,7 +39,7 @@ export function OutputDrawer({ runId, nodeId, state, pinned, onPin, onUnpin }: O
   const ports = output.data ? Object.entries(output.data.ports) : [];
   const mainItems = (output.data?.ports.main ?? []) as PinnedItem[];
   return (
-    <div className="absolute inset-x-3 bottom-3 z-10 max-h-[45%] overflow-y-auto rounded border border-hairline bg-surface p-3 shadow-card-lg">
+    <div className="absolute inset-x-3 bottom-3 z-10 max-h-[45%] overflow-y-auto rounded border border-line bg-surface p-3 shadow-pop">
       <div className="flex items-center gap-2">
         <span className="font-mono text-[12px] text-ink-2">{nodeId}</span>
         <span
@@ -68,7 +68,7 @@ export function OutputDrawer({ runId, nodeId, state, pinned, onPin, onUnpin }: O
             type="button"
             onClick={() => onPin(mainItems)}
             title="Keep this output as test data: later test runs reuse it instead of running the step"
-            className="rounded-full border border-hairline-2 px-2 py-0.5 text-[11.5px] font-semibold text-ink-2 hover:bg-surface-2"
+            className="rounded-full border border-line-2 px-2 py-0.5 text-[11.5px] font-semibold text-ink-2 hover:bg-surface-2"
           >
             📌 Pin output
           </button>
@@ -82,7 +82,7 @@ export function OutputDrawer({ runId, nodeId, state, pinned, onPin, onUnpin }: O
         <p className="mt-2 text-[12.5px] text-ink-3">Loading output…</p>
       )}
       {output.isError && (
-        <p className="mt-2 text-[12.5px] text-critical-ink">Couldn’t load this step’s output.</p>
+        <p className="mt-2 text-[12.5px] text-danger-ink">Couldn’t load this step’s output.</p>
       )}
       {output.data && ports.length === 0 && (
         <p className="mt-2 text-[12.5px] text-ink-3">This step produced no output items.</p>

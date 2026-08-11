@@ -188,12 +188,12 @@ export function NodePickerPopover({
         aria-label={title ?? 'Add a step'}
         onClick={(event) => event.stopPropagation()}
         onKeyDown={onKeyDown}
-        className="flex max-h-[72vh] w-full max-w-[664px] flex-col overflow-hidden rounded-[16px] border border-hairline bg-surface shadow-card-lg animate-[slideUp_200ms_cubic-bezier(0.16,1,0.3,1)_forwards]"
+        className="flex max-h-[72vh] w-full max-w-[664px] flex-col overflow-hidden rounded-[16px] border border-line bg-surface shadow-pop animate-[slideUp_200ms_cubic-bezier(0.16,1,0.3,1)_forwards]"
       >
         {/* `flex:none` on the fixed bands and `min-h-0` on the scrolling one:
             flex children shrink by default, so under `max-height` the search
             row and the category rail collapse and clip their own content. */}
-        <div className="flex flex-none items-center gap-2 border-b border-hairline px-4 py-3">
+        <div className="flex flex-none items-center gap-2 border-b border-line px-4 py-3">
           <span aria-hidden className="text-[13px] text-ink-3">
             ⌕
           </span>
@@ -217,7 +217,7 @@ export function NodePickerPopover({
         <div className="flex min-h-0 flex-1">
           <nav
             aria-label="Categories"
-            className="flex w-[196px] flex-none flex-col gap-px overflow-y-auto border-r border-hairline bg-surface-2 p-2"
+            className="flex w-[196px] flex-none flex-col gap-px overflow-y-auto border-r border-line bg-surface-2 p-2"
           >
             <CategoryRow
               label="All steps"
@@ -271,7 +271,7 @@ export function NodePickerPopover({
           </div>
         </div>
 
-        <div className="flex flex-none items-center gap-4 border-t border-hairline bg-surface-2 px-4 py-2 text-[10.5px] text-ink-3">
+        <div className="flex flex-none items-center gap-4 border-t border-line bg-surface-2 px-4 py-2 text-[10.5px] text-ink-3">
           <span>↑↓←→ move</span>
           <span>⏎ add</span>
           <span>esc close</span>
@@ -299,7 +299,7 @@ function CategoryRow({
       aria-pressed={active}
       className={cn(
         'flex items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[12.5px] transition-colors duration-micro ease-standard',
-        active ? 'bg-surface font-semibold text-ink shadow-card' : 'text-ink-2 hover:bg-surface',
+        active ? 'bg-surface font-semibold text-ink' : 'text-ink-2 hover:bg-surface',
       )}
     >
       <span className="min-w-0 flex-1 truncate">{label}</span>

@@ -186,12 +186,12 @@ function RunProgressBar({ run }: { run: RunProgress | null | undefined }) {
       aria-valuemax={run.totalSteps}
       aria-valuenow={summary.completed}
       aria-valuetext={summary.label}
-      className="pointer-events-none absolute inset-x-0 top-0 z-20 h-[2px] bg-hairline-2"
+      className="pointer-events-none absolute inset-x-0 top-0 z-20 h-[2px] bg-line-2"
     >
       <div
         className={cn(
           'h-full transition-[width] duration-moderate ease-standard',
-          summary.failed ? 'bg-critical' : done ? 'bg-good' : 'bg-brand',
+          summary.failed ? 'bg-danger' : done ? 'bg-good' : 'bg-brand',
         )}
         style={{ width: `${summary.fraction * 100}%` }}
       />
@@ -389,7 +389,7 @@ export function EditorSidePanel({
             <div
               role="tablist"
               aria-label="Crew editor"
-              className="flex items-center gap-1 border-b border-l border-hairline bg-surface px-2.5 py-1.5"
+              className="flex items-center gap-1 border-b border-l border-line bg-surface px-2.5 py-1.5"
             >
               <PanelTabButton active={panelTab === 'build'} onClick={() => setPanelTab('build')}>
                 Build
@@ -1991,7 +1991,7 @@ function FlowCanvasInner({
           data-pan-armed={panArmed || undefined}
         >
         <RunProgressBar run={run} />
-        <div className="absolute left-3 top-3 z-10 flex items-center gap-1 rounded-md border border-hairline bg-surface/95 p-1 shadow-card backdrop-blur">
+        <div className="absolute left-3 top-3 z-10 flex items-center gap-1 rounded-md border border-line bg-surface/95 p-1 backdrop-blur">
           <button
             type="button"
             aria-label="Undo"
@@ -2018,7 +2018,7 @@ function FlowCanvasInner({
               body yet. `title` carries the reason verbatim from the pure rule. */}
           {definition.flow_type === 'pipeline' && (
             <>
-              <span className="mx-0.5 h-4 w-px bg-hairline" aria-hidden />
+              <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />
               <button
                 type="button"
                 title={
@@ -2041,7 +2041,7 @@ function FlowCanvasInner({
             list of greyed-out verbs. */}
         {menuAt && (
           <div
-            className="absolute z-20 min-w-[210px] rounded-md border border-hairline bg-surface p-1 shadow-card-lg"
+            className="absolute z-20 min-w-[210px] rounded-md border border-line bg-surface p-1 shadow-pop"
             style={{ left: menuAt.x, top: menuAt.y }}
             role="menu"
           >
@@ -2064,7 +2064,7 @@ function FlowCanvasInner({
           </div>
         )}
         {composerBusy && (
-          <div className="absolute left-1/2 top-3 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-hairline bg-surface/95 py-1 pl-3.5 pr-1.5 text-[12px] text-ink-2 shadow-card backdrop-blur">
+          <div className="absolute left-1/2 top-3 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-surface/95 py-1 pl-3.5 pr-1.5 text-[12px] text-ink-2 backdrop-blur">
             <span className="animate-pulse">Composer is editing</span>
             <button
               type="button"
@@ -2118,7 +2118,7 @@ function FlowCanvasInner({
              stray Backspace mid-turn cannot remove a node the composer is
              about to hand back in its definition. */
           deleteKeyCode={composerBusy ? null : ['Backspace', 'Delete']}
-          /* Edges get their own token, not `--hairline-2`: that is a *border*
+          /* Edges get their own token, not `--line-2`: that is a *border*
              colour, and once tiles carry borders of their own an edge drawn in
              the same value stops reading as a connection. */
           defaultEdgeOptions={{ style: { stroke: 'var(--edge)', strokeWidth: 2 } }}
@@ -2172,7 +2172,7 @@ function FlowCanvasInner({
              times out would leave a silently disconnected flow behind. */
           <div
             role="status"
-            className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-hairline bg-surface/95 py-1.5 pl-3.5 pr-1.5 text-[12px] text-ink-2 shadow-card backdrop-blur"
+            className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-surface/95 py-1.5 pl-3.5 pr-1.5 text-[12px] text-ink-2 backdrop-blur"
           >
             <span>
               <strong className="font-semibold text-ink">{insertHint.name}</strong> has more than

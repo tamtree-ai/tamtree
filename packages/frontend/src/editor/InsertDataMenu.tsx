@@ -187,7 +187,7 @@ export function InsertDataMenu({
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="inline-flex items-center gap-1 rounded-[6px] border border-hairline-2 bg-surface px-[8px] py-[3px] text-[12px] text-ink-2 hover:bg-surface-2"
+          className="inline-flex items-center gap-1 rounded-[6px] border border-line-2 bg-surface px-[8px] py-[3px] text-[12px] text-ink-2 hover:bg-surface-2"
         >
           <span aria-hidden className="text-[13px] leading-none">
             ＋
@@ -196,7 +196,7 @@ export function InsertDataMenu({
         </button>
       </PopoverTrigger>
       <PopoverContent aria-label="Insert data">
-        <div className="border-b border-hairline px-3 py-2">
+        <div className="border-b border-line px-3 py-2">
           <p className="text-[12.5px] font-semibold text-ink">Insert data</p>
           <p className="text-[11.5px] text-ink-3">{subtitle}</p>
         </div>

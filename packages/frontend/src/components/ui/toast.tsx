@@ -32,7 +32,7 @@ const AUTO_DISMISS_MS = 4000;
 
 const VARIANT = {
   success: { border: 'border-l-good', icon: CheckCircle2, iconColor: 'text-good-ink' },
-  error: { border: 'border-l-critical', icon: XCircle, iconColor: 'text-critical-ink' },
+  error: { border: 'border-l-danger', icon: XCircle, iconColor: 'text-danger-ink' },
   info: { border: 'border-l-running', icon: Info, iconColor: 'text-running-ink' },
 } as const;
 
@@ -65,7 +65,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             <div
               key={t.id}
               role="status"
-              className={`pointer-events-auto flex min-w-[280px] max-w-[420px] items-center gap-3 rounded-[12px] border border-l-[3px] border-hairline-2 bg-surface px-4 py-3 shadow-card-lg animate-[toastIn_350ms_cubic-bezier(0.16,1,0.3,1)_forwards] ${meta.border}`}
+              className={`pointer-events-auto flex min-w-[280px] max-w-[420px] items-center gap-3 rounded-[12px] border border-l-[3px] border-line-2 bg-surface px-4 py-3 shadow-pop animate-[toastIn_350ms_cubic-bezier(0.16,1,0.3,1)_forwards] ${meta.border}`}
             >
               <Icon className={`h-[18px] w-[18px] shrink-0 ${meta.iconColor}`} aria-hidden />
               <span className="flex-1 text-[13px] font-medium text-ink">{t.message}</span>

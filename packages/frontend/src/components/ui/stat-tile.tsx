@@ -22,7 +22,7 @@ export interface StatTileProps {
 
 const DELTA_TONE: Record<'up' | 'down' | 'flat', string> = {
   up: 'text-good-ink',
-  down: 'text-critical-ink',
+  down: 'text-danger-ink',
   flat: 'text-ink-3',
 };
 
@@ -34,7 +34,7 @@ const DELTA_WORD: Record<'up' | 'down' | 'flat', string> = {
 
 export function StatTile({ label, value, detail, tone, delta }: StatTileProps) {
   return (
-    <div className="flex flex-col rounded border border-hairline bg-surface p-4 shadow-card">
+    <div className="flex flex-col rounded border border-line bg-surface p-4">
       <div className="flex h-[18px] items-center justify-between gap-2">
         <span className="whitespace-nowrap text-[12px] font-medium text-ink-3">{label}</span>
         {delta && (
@@ -51,8 +51,8 @@ export function StatTile({ label, value, detail, tone, delta }: StatTileProps) {
       </div>
       <div
         className={cn(
-          'font-display mt-1.5 text-[26px] font-semibold leading-none tabular-nums',
-          tone === 'alert' ? 'text-warning-ink' : tone === 'muted' ? 'text-ink-3' : 'text-ink',
+          'mt-1.5 text-[26px] font-semibold leading-none tabular-nums',
+          tone === 'alert' ? 'text-warn-ink' : tone === 'muted' ? 'text-ink-3' : 'text-ink',
         )}
       >
         {value}

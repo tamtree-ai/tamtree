@@ -32,14 +32,14 @@ const SEVERITY: Record<FindingSeverity, { icon: LucideIcon; ink: string; wash: s
   {
     block: {
       icon: Ban,
-      ink: 'text-critical-ink',
-      wash: 'bg-critical-soft',
+      ink: 'text-danger-ink',
+      wash: 'bg-danger-soft',
       word: 'Blocking',
     },
     warn: {
       icon: Hand,
-      ink: 'text-warning-ink',
-      wash: 'bg-warning-soft',
+      ink: 'text-warn-ink',
+      wash: 'bg-warn-soft',
       word: 'Worth a look',
     },
     info: {
@@ -55,7 +55,7 @@ function FindingRow({ finding }: { finding: ScanFinding }) {
   const Icon = severity.icon;
   const copy = findingCopy(finding);
   return (
-    <li className="flex gap-3 border-t border-hairline px-5 py-4 first:border-0">
+    <li className="flex gap-3 border-t border-line px-5 py-4 first:border-0">
       <span
         aria-hidden
         className={cn(

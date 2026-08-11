@@ -34,8 +34,8 @@ export function EmptyCanvasState({ onAddStep }: EmptyCanvasStateProps) {
        prompt, not a modal, and trapping the pointer would make an empty canvas
        feel broken rather than empty. */
     <div className="pointer-events-none absolute inset-0 z-[5] flex items-center justify-center p-6">
-      <div className="pointer-events-auto flex max-w-[420px] flex-col items-center gap-3 rounded-[18px] border-2 border-dashed border-hairline-2 bg-surface/80 px-8 py-9 text-center shadow-card backdrop-blur">
-        <h2 className="font-display text-[19px] font-bold text-ink">What are you trying to build?</h2>
+      <div className="pointer-events-auto flex max-w-[420px] flex-col items-center gap-3 rounded-[18px] border-2 border-dashed border-line-2 bg-surface/80 px-8 py-9 text-center backdrop-blur">
+        <h2 className="text-[19px] font-bold text-ink">What are you trying to build?</h2>
         <p className="text-[13px] leading-[1.5] text-ink-2">
           A workflow is a sequence of steps. Most start with a trigger — something that says when to
           run — and go from there.
@@ -43,13 +43,13 @@ export function EmptyCanvasState({ onAddStep }: EmptyCanvasStateProps) {
         <button
           type="button"
           onClick={onAddStep}
-          className="mt-1 rounded-[10px] bg-brand px-4 py-2 text-[13px] font-semibold text-white shadow-card transition-colors duration-micro ease-standard hover:bg-brand-hover"
+          className="mt-1 rounded-[10px] bg-brand px-4 py-2 text-[13px] font-semibold text-white transition-colors duration-micro ease-standard hover:bg-brand-hover"
         >
           Add the first step
         </button>
         <p className="text-[11.5px] text-ink-3">
           or press{' '}
-          <kbd className="rounded-[4px] border border-hairline-2 bg-surface px-[5px] font-sans text-[11px]">
+          <kbd className="rounded-[4px] border border-line-2 bg-surface px-[5px] font-sans text-[11px]">
             ⌘K
           </kbd>{' '}
           for anything else

@@ -39,7 +39,7 @@ export function StickyActionBar({
       aria-label={label}
       style={{ left: 'var(--sidebar-w)' }}
       className={cn(
-        'fixed right-0 bottom-0 z-40 border-t border-hairline bg-surface/95 px-8 py-4 shadow-card-lg backdrop-blur-[6px]',
+        'fixed right-0 bottom-0 z-40 border-t border-line bg-surface/95 px-8 py-4 shadow-bar backdrop-blur-[6px]',
         className,
       )}
     >

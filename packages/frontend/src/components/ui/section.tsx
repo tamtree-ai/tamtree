@@ -70,7 +70,7 @@ export function Section({
         id={anchorId}
         aria-labelledby={headingId}
         className={cn(
-          'scroll-mt-20 rounded border border-hairline bg-surface p-5 shadow-card',
+          'scroll-mt-20 rounded border border-line bg-surface p-5',
           className,
         )}
       >
@@ -103,7 +103,7 @@ export function Section({
         </div>
         {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
       </div>
-      <div className="rounded border border-hairline-2 bg-surface">{children}</div>
+      <div className="rounded border border-line-2 bg-surface">{children}</div>
       {footnote && <p className="mt-2 text-[12px] text-ink-3">{footnote}</p>}
     </section>
   );

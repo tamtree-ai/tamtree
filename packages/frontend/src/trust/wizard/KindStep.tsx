@@ -42,7 +42,7 @@ export function KindStep({
             onClick={() => onChange(choice.value)}
             className={cn(
               'rounded-[12px] border p-4 text-left transition-colors',
-              selected ? 'border-brand bg-brand-soft' : 'border-hairline-2 bg-surface hover:bg-hover',
+              selected ? 'border-brand bg-brand-soft' : 'border-line-2 bg-surface hover:bg-hover',
             )}
           >
             <span className="flex items-center gap-1.5 text-[15px] font-semibold text-ink">

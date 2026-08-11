@@ -26,7 +26,7 @@ export function AgentInitialTile({
     <IdentityTile
       id={agent.id}
       label={agent.name}
-      tone={tone === 'warning' ? 'warning' : undefined}
+      tone={tone === 'warn' ? 'warn' : undefined}
       size={size}
       className={className}
     />

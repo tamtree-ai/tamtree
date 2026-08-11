@@ -213,7 +213,7 @@ function SuggestionCard({
      would then quietly throw those changes away, so say so first. */
   const stale = suggestion.baseline !== current;
   return (
-    <div className="rounded-[10px] border border-hairline bg-surface-2 p-3">
+    <div className="rounded-[10px] border border-line bg-surface-2 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-[12.5px] font-semibold text-ink-2">
           Suggested revision · {diffSummary(lineDiff(suggestion.baseline, suggestion.markdown))}
@@ -235,7 +235,7 @@ function SuggestionCard({
         />
       )}
       {stale && (
-        <p className="mt-2.5 text-[12px] text-warning-ink">
+        <p className="mt-2.5 text-[12px] text-warn-ink">
           Your draft has changed since this was written — applying it replaces the draft with this
           version.
         </p>

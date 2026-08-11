@@ -89,7 +89,7 @@ export function ModelsPage() {
     <div className="p-8">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="font-display text-xl font-semibold text-ink">Models</h1>
+          <h1 className="text-xl font-semibold text-ink">Models</h1>
           <p className="mt-1 text-sm text-ink-3">
             The AI models your workflows and agents can use. Keys are stored encrypted and
             never shown again.
@@ -101,7 +101,7 @@ export function ModelsPage() {
       </div>
 
       {(adding || isEditing) && (
-        <div className="mt-6 rounded border border-hairline bg-surface p-5 shadow-card">
+        <div className="mt-6 rounded border border-line bg-surface p-5">
           <ModelProfileFields
             formId={FORM_ID}
             form={form}
@@ -120,13 +120,13 @@ export function ModelsPage() {
 
       {profiles.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
       {profiles.isError && (
-        <p className="mt-6 text-sm text-critical-ink">
+        <p className="mt-6 text-sm text-danger-ink">
           Couldn’t load your models — refresh to try again.
         </p>
       )}
 
       {profiles.data && profiles.data.items.length === 0 && !adding && (
-        <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-hairline-2 bg-surface px-6 py-16 text-center">
+        <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-line-2 bg-surface px-6 py-16 text-center">
           <p className="text-sm text-ink-2">No models yet.</p>
           <p className="mt-1 text-xs text-ink-3">
             Add a model so your workflows and agents have something to think with.
@@ -138,10 +138,10 @@ export function ModelsPage() {
       )}
 
       {profiles.data && profiles.data.items.length > 0 && (
-        <div className="mt-6 overflow-hidden rounded border border-hairline bg-surface shadow-card">
+        <div className="mt-6 overflow-hidden rounded border border-line bg-surface">
           <table className="w-full text-left text-[13.5px]">
             <thead>
-              <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
+              <tr className="border-b border-line text-[12px] uppercase tracking-wide text-ink-3">
                 <th className="px-4.5 py-2.5 font-semibold">Name</th>
                 <th className="px-4.5 py-2.5 font-semibold">Model</th>
                 <th className="px-4.5 py-2.5 font-semibold">For</th>
@@ -155,7 +155,7 @@ export function ModelsPage() {
               {profiles.data.items.map((profile: ModelProfile) => {
                 const result = testResults[profile.id];
                 return (
-                  <tr key={profile.id} className="border-b border-hairline last:border-b-0">
+                  <tr key={profile.id} className="border-b border-line last:border-b-0">
                     <td className="px-4.5 py-3 font-medium text-ink">{profile.name}</td>
                     <td className="px-4.5 py-3 text-ink-2">
                       {providerLabel(profile.provider)} · {profile.model}
@@ -200,7 +200,7 @@ export function ModelsPage() {
                             className={
                               result.ok
                                 ? 'text-[12px] text-good-ink'
-                                : 'text-[12px] text-critical-ink'
+                                : 'text-[12px] text-danger-ink'
                             }
                           >
                             {result.ok

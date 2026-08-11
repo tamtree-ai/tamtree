@@ -35,14 +35,14 @@ describe('healthBadge', () => {
       health({ last_status: 'error', last_error: 'the endpoint could not be reached' }),
       NOW,
     );
-    expect(badge.tone).toBe('critical');
+    expect(badge.tone).toBe('danger');
     expect(badge.label).toBe('Not working');
     expect(badge.tooltip).toContain('the endpoint could not be reached');
   });
 
   it('warns rather than alarms on skipped and filtered', () => {
-    expect(healthBadge(health({ last_status: 'skipped' }), NOW).tone).toBe('warning');
-    expect(healthBadge(health({ last_status: 'filtered' }), NOW).tone).toBe('warning');
+    expect(healthBadge(health({ last_status: 'skipped' }), NOW).tone).toBe('warn');
+    expect(healthBadge(health({ last_status: 'filtered' }), NOW).tone).toBe('warn');
   });
 
   it('explains a skip in terms of the limit that caused it, in plain language', () => {
@@ -60,7 +60,7 @@ describe('healthBadge', () => {
       }),
       NOW,
     );
-    expect(badge.tone).toBe('warning');
+    expect(badge.tone).toBe('warn');
     expect(badge.label).toBe('Not run');
     expect(badge.tooltip).toContain('AI crew');
     expect(badge.tooltip).toContain('conversations');

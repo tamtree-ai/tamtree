@@ -83,7 +83,7 @@ export function Combobox({
           aria-label={ariaLabel}
           disabled={disabled}
           className={cn(
-            'flex w-full items-center justify-between gap-2 rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-left text-[13px]',
+            'flex w-full items-center justify-between gap-2 rounded-[8px] border border-line-2 bg-surface px-[11px] py-[7px] text-left text-[13px]',
             'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand disabled:opacity-50',
             value ? 'text-ink' : 'text-ink-3',
           )}
@@ -110,7 +110,7 @@ export function Combobox({
               else if (custom) choose(search.trim());
             }
           }}
-          className="mb-1 w-full rounded-[6px] border border-hairline-2 bg-canvas px-2 py-1.5 text-[12.5px] text-ink placeholder:text-ink-3 focus:outline-none"
+          className="mb-1 w-full rounded-[6px] border border-line-2 bg-nested px-2 py-1.5 text-[12.5px] text-ink placeholder:text-ink-3 focus:outline-none"
         />
         <ul role="listbox" className="max-h-56 overflow-y-auto">
           {matches.map((option) => (

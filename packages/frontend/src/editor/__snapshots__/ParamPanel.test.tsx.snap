@@ -3,10 +3,10 @@
 exports[`ParamPanel field rendering > renders the boolean field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col border-l border-hairline bg-surface"
+    class="flex h-full w-full flex-col border-l border-line bg-surface"
   >
     <header
-      class="flex items-start gap-2.5 border-b border-hairline px-4 py-3"
+      class="flex items-start gap-2.5 border-b border-line px-4 py-3"
     >
       <span
         aria-hidden="true"
@@ -67,14 +67,14 @@ exports[`ParamPanel field rendering > renders the boolean field 1`] = `
           <button
             aria-checked="true"
             aria-label="Enabled"
-            class="peer inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-brand data-[state=unchecked]:bg-hairline-2"
+            class="peer inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-brand data-[state=unchecked]:bg-line-2"
             data-state="checked"
             role="switch"
             type="button"
             value="on"
           >
             <span
-              class="pointer-events-none block size-[18px] translate-x-[3px] rounded-full bg-white shadow-card transition-transform data-[state=checked]:translate-x-[23px]"
+              class="pointer-events-none block size-[18px] translate-x-[3px] rounded-full bg-white transition-transform data-[state=checked]:translate-x-[23px]"
               data-state="checked"
             />
           </button>
@@ -88,10 +88,10 @@ exports[`ParamPanel field rendering > renders the boolean field 1`] = `
 exports[`ParamPanel field rendering > renders the code field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col border-l border-hairline bg-surface"
+    class="flex h-full w-full flex-col border-l border-line bg-surface"
   >
     <header
-      class="flex items-start gap-2.5 border-b border-hairline px-4 py-3"
+      class="flex items-start gap-2.5 border-b border-line px-4 py-3"
     >
       <span
         aria-hidden="true"
@@ -222,10 +222,10 @@ exports[`ParamPanel field rendering > renders the code field 1`] = `
 exports[`ParamPanel field rendering > renders the collection field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col border-l border-hairline bg-surface"
+    class="flex h-full w-full flex-col border-l border-line bg-surface"
   >
     <header
-      class="flex items-start gap-2.5 border-b border-hairline px-4 py-3"
+      class="flex items-start gap-2.5 border-b border-line px-4 py-3"
     >
       <span
         aria-hidden="true"
@@ -282,7 +282,7 @@ exports[`ParamPanel field rendering > renders the collection field 1`] = `
           class="flex flex-col gap-1"
         >
           <textarea
-            class="w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand font-mono text-[12px] leading-relaxed"
+            class="w-full rounded-[8px] border border-line-2 bg-surface px-[11px] py-[7px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand font-mono text-[12px] leading-relaxed"
             rows="5"
             spellcheck="false"
           >
@@ -298,10 +298,10 @@ exports[`ParamPanel field rendering > renders the collection field 1`] = `
 exports[`ParamPanel field rendering > renders the credential field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col border-l border-hairline bg-surface"
+    class="flex h-full w-full flex-col border-l border-line bg-surface"
   >
     <header
-      class="flex items-start gap-2.5 border-b border-hairline px-4 py-3"
+      class="flex items-start gap-2.5 border-b border-line px-4 py-3"
     >
       <span
         aria-hidden="true"
@@ -361,7 +361,7 @@ exports[`ParamPanel field rendering > renders the credential field 1`] = `
             aria-autocomplete="none"
             aria-expanded="false"
             aria-label="Credential"
-            class="flex w-full items-center justify-between gap-2 rounded-[10px] border border-hairline-2 bg-nested px-4 py-2.5 text-[14px] text-ink transition-all focus:border-brand focus:bg-surface focus:shadow-[0_0_0_3px_var(--brand-glow)] focus:outline-none disabled:opacity-55 disabled:cursor-not-allowed data-[placeholder]:text-ink-3"
+            class="flex w-full items-center justify-between gap-2 rounded-[10px] border border-line-2 bg-nested px-4 py-2.5 text-[14px] text-ink transition-all focus:border-brand focus:bg-surface focus:shadow-[0_0_0_3px_var(--brand-ring)] focus:outline-none disabled:opacity-55 disabled:cursor-not-allowed data-[placeholder]:text-ink-3"
             data-placeholder=""
             data-state="closed"
             dir="ltr"
@@ -413,10 +413,10 @@ exports[`ParamPanel field rendering > renders the credential field 1`] = `
 exports[`ParamPanel field rendering > renders the json field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col border-l border-hairline bg-surface"
+    class="flex h-full w-full flex-col border-l border-line bg-surface"
   >
     <header
-      class="flex items-start gap-2.5 border-b border-hairline px-4 py-3"
+      class="flex items-start gap-2.5 border-b border-line px-4 py-3"
     >
       <span
         aria-hidden="true"
@@ -473,7 +473,7 @@ exports[`ParamPanel field rendering > renders the json field 1`] = `
           class="flex flex-col gap-1"
         >
           <textarea
-            class="w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand font-mono text-[12px] leading-relaxed"
+            class="w-full rounded-[8px] border border-line-2 bg-surface px-[11px] py-[7px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand font-mono text-[12px] leading-relaxed"
             rows="4"
             spellcheck="false"
           >
@@ -489,10 +489,10 @@ exports[`ParamPanel field rendering > renders the json field 1`] = `
 exports[`ParamPanel field rendering > renders the load_options field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col border-l border-hairline bg-surface"
+    class="flex h-full w-full flex-col border-l border-line bg-surface"
   >
     <header
-      class="flex items-start gap-2.5 border-b border-hairline px-4 py-3"
+      class="flex items-start gap-2.5 border-b border-line px-4 py-3"
     >
       <span
         aria-hidden="true"
@@ -549,7 +549,7 @@ exports[`ParamPanel field rendering > renders the load_options field 1`] = `
           aria-autocomplete="none"
           aria-expanded="false"
           aria-label="Channel"
-          class="flex w-full items-center justify-between gap-2 rounded-[10px] border border-hairline-2 bg-nested px-4 py-2.5 text-[14px] text-ink transition-all focus:border-brand focus:bg-surface focus:shadow-[0_0_0_3px_var(--brand-glow)] focus:outline-none disabled:opacity-55 disabled:cursor-not-allowed data-[placeholder]:text-ink-3"
+          class="flex w-full items-center justify-between gap-2 rounded-[10px] border border-line-2 bg-nested px-4 py-2.5 text-[14px] text-ink transition-all focus:border-brand focus:bg-surface focus:shadow-[0_0_0_3px_var(--brand-ring)] focus:outline-none disabled:opacity-55 disabled:cursor-not-allowed data-[placeholder]:text-ink-3"
           data-placeholder=""
           data-state="closed"
           dir="ltr"
@@ -588,10 +588,10 @@ exports[`ParamPanel field rendering > renders the load_options field 1`] = `
 exports[`ParamPanel field rendering > renders the multi_options field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col border-l border-hairline bg-surface"
+    class="flex h-full w-full flex-col border-l border-line bg-surface"
   >
     <header
-      class="flex items-start gap-2.5 border-b border-hairline px-4 py-3"
+      class="flex items-start gap-2.5 border-b border-line px-4 py-3"
     >
       <span
         aria-hidden="true"
@@ -675,10 +675,10 @@ exports[`ParamPanel field rendering > renders the multi_options field 1`] = `
 exports[`ParamPanel field rendering > renders the notice field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col border-l border-hairline bg-surface"
+    class="flex h-full w-full flex-col border-l border-line bg-surface"
   >
     <header
-      class="flex items-start gap-2.5 border-b border-hairline px-4 py-3"
+      class="flex items-start gap-2.5 border-b border-line px-4 py-3"
     >
       <span
         aria-hidden="true"
@@ -724,7 +724,7 @@ exports[`ParamPanel field rendering > renders the notice field 1`] = `
       class="flex flex-1 flex-col gap-4 overflow-y-auto p-4"
     >
       <div
-        class="flex gap-2 rounded-[8px] border border-hairline bg-surface-2 px-3 py-2.5 text-[13px] text-ink-2"
+        class="flex gap-2 rounded-[8px] border border-line bg-surface-2 px-3 py-2.5 text-[13px] text-ink-2"
       >
         <span
           aria-hidden="true"
@@ -743,10 +743,10 @@ exports[`ParamPanel field rendering > renders the notice field 1`] = `
 exports[`ParamPanel field rendering > renders the number field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col border-l border-hairline bg-surface"
+    class="flex h-full w-full flex-col border-l border-line bg-surface"
   >
     <header
-      class="flex items-start gap-2.5 border-b border-hairline px-4 py-3"
+      class="flex items-start gap-2.5 border-b border-line px-4 py-3"
     >
       <span
         aria-hidden="true"
@@ -800,7 +800,7 @@ exports[`ParamPanel field rendering > renders the number field 1`] = `
           Count
         </label>
         <input
-          class="w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+          class="w-full rounded-[8px] border border-line-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
           type="number"
           value="3"
         />
@@ -813,10 +813,10 @@ exports[`ParamPanel field rendering > renders the number field 1`] = `
 exports[`ParamPanel field rendering > renders the options field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col border-l border-hairline bg-surface"
+    class="flex h-full w-full flex-col border-l border-line bg-surface"
   >
     <header
-      class="flex items-start gap-2.5 border-b border-hairline px-4 py-3"
+      class="flex items-start gap-2.5 border-b border-line px-4 py-3"
     >
       <span
         aria-hidden="true"
@@ -873,7 +873,7 @@ exports[`ParamPanel field rendering > renders the options field 1`] = `
           aria-autocomplete="none"
           aria-expanded="false"
           aria-label="Method"
-          class="flex w-full items-center justify-between gap-2 rounded-[10px] border border-hairline-2 bg-nested px-4 py-2.5 text-[14px] text-ink transition-all focus:border-brand focus:bg-surface focus:shadow-[0_0_0_3px_var(--brand-glow)] focus:outline-none disabled:opacity-55 disabled:cursor-not-allowed data-[placeholder]:text-ink-3"
+          class="flex w-full items-center justify-between gap-2 rounded-[10px] border border-line-2 bg-nested px-4 py-2.5 text-[14px] text-ink transition-all focus:border-brand focus:bg-surface focus:shadow-[0_0_0_3px_var(--brand-ring)] focus:outline-none disabled:opacity-55 disabled:cursor-not-allowed data-[placeholder]:text-ink-3"
           data-placeholder=""
           data-state="closed"
           dir="ltr"
@@ -912,10 +912,10 @@ exports[`ParamPanel field rendering > renders the options field 1`] = `
 exports[`ParamPanel field rendering > renders the string field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col border-l border-hairline bg-surface"
+    class="flex h-full w-full flex-col border-l border-line bg-surface"
   >
     <header
-      class="flex items-start gap-2.5 border-b border-hairline px-4 py-3"
+      class="flex items-start gap-2.5 border-b border-line px-4 py-3"
     >
       <span
         aria-hidden="true"
@@ -973,7 +973,7 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
           </label>
           <button
             aria-pressed="false"
-            class="rounded-[6px] border px-[7px] py-[1px] font-mono text-[11px] font-semibold border-hairline-2 text-ink-3 hover:bg-surface-2"
+            class="rounded-[6px] border px-[7px] py-[1px] font-mono text-[11px] font-semibold border-line-2 text-ink-3 hover:bg-surface-2"
             title="Edit as expression"
             type="button"
           >
@@ -986,7 +986,7 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
           <div
             aria-label="Name"
             aria-multiline="false"
-            class="w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand whitespace-pre-wrap break-words caret-brand"
+            class="w-full rounded-[8px] border border-line-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand whitespace-pre-wrap break-words caret-brand"
             contenteditable="true"
             role="textbox"
             spellcheck="false"
@@ -995,7 +995,7 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
             <button
               aria-expanded="false"
               aria-haspopup="dialog"
-              class="inline-flex items-center gap-1 rounded-[6px] border border-hairline-2 bg-surface px-[8px] py-[3px] text-[12px] text-ink-2 hover:bg-surface-2"
+              class="inline-flex items-center gap-1 rounded-[6px] border border-line-2 bg-surface px-[8px] py-[3px] text-[12px] text-ink-2 hover:bg-surface-2"
               data-state="closed"
               type="button"
             >
@@ -1018,10 +1018,10 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
 exports[`manifest credential slots > matches the snapshot for a credential slot row 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col border-l border-hairline bg-surface"
+    class="flex h-full w-full flex-col border-l border-line bg-surface"
   >
     <header
-      class="flex items-start gap-2.5 border-b border-hairline px-4 py-3"
+      class="flex items-start gap-2.5 border-b border-line px-4 py-3"
     >
       <span
         aria-hidden="true"
@@ -1074,7 +1074,7 @@ exports[`manifest credential slots > matches the snapshot for a credential slot 
         >
           slack_api
           <span
-            class="ml-0.5 text-critical-ink"
+            class="ml-0.5 text-danger-ink"
           >
             *
           </span>
@@ -1086,7 +1086,7 @@ exports[`manifest credential slots > matches the snapshot for a credential slot 
             aria-autocomplete="none"
             aria-expanded="false"
             aria-label="slack_api"
-            class="flex w-full items-center justify-between gap-2 rounded-[10px] border border-hairline-2 bg-nested px-4 py-2.5 text-[14px] text-ink transition-all focus:border-brand focus:bg-surface focus:shadow-[0_0_0_3px_var(--brand-glow)] focus:outline-none disabled:opacity-55 disabled:cursor-not-allowed data-[placeholder]:text-ink-3"
+            class="flex w-full items-center justify-between gap-2 rounded-[10px] border border-line-2 bg-nested px-4 py-2.5 text-[14px] text-ink transition-all focus:border-brand focus:bg-surface focus:shadow-[0_0_0_3px_var(--brand-ring)] focus:outline-none disabled:opacity-55 disabled:cursor-not-allowed data-[placeholder]:text-ink-3"
             data-placeholder=""
             data-state="closed"
             dir="ltr"

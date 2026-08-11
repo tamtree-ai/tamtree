@@ -65,14 +65,14 @@ describe('failureCopy', () => {
 
   it('tells the tenant a workflow problem is theirs to fix, in their words', () => {
     const copy = copyFor('workflow.invalid_definition');
-    expect(copy.tone).toBe('warning');
+    expect(copy.tone).toBe('warn');
     expect(copy.showMessage).toBe(true); // the worker's sentence is domain language
     expect(copy.title).toMatch(/problem in the workflow/i);
   });
 
   it('tells the tenant a platform problem is not theirs, and shows no detail', () => {
     const copy = copyFor('platform.schema_drift');
-    expect(copy.tone).toBe('critical');
+    expect(copy.tone).toBe('danger');
     expect(copy.showMessage).toBe(false);
     expect(copy.lead).toMatch(/not the cause/i);
   });
@@ -100,7 +100,7 @@ describe('failureCopy', () => {
     // The worker's sentence names the host but speaks allowlist; the author's
     // next move may be to ask for it rather than to edit anything.
     const copy = copyFor('workflow.egress_blocked');
-    expect(copy.tone).toBe('warning'); // theirs to resolve, not our outage
+    expect(copy.tone).toBe('warn'); // theirs to resolve, not our outage
     expect(copy.showMessage).toBe(true); // the sentence names the host
     expect(copy.lead).toMatch(/ask an administrator/i);
   });

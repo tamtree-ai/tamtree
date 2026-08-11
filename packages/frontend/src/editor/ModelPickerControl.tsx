@@ -155,7 +155,7 @@ export function ModelPickerControl({
       <Select value={selected} onValueChange={onValueChange} disabled={profiles.isLoading}>
         <SelectTrigger
           aria-label="Model"
-          className={cn(unknownProfile && 'text-critical-ink')}
+          className={cn(unknownProfile && 'text-danger-ink')}
         >
           <SelectValue placeholder={profiles.isLoading ? 'Loading models…' : 'Choose a model'} />
         </SelectTrigger>
@@ -197,7 +197,7 @@ export function ModelPickerControl({
             {unknownProfile && (
               <SelectItem
                 value={`profile:${profileText}`}
-                className="text-critical-ink"
+                className="text-danger-ink"
                 hint="unknown — pick another"
               >
                 {profileText}
@@ -211,7 +211,7 @@ export function ModelPickerControl({
         </SelectContent>
       </Select>
       {unknownProfile && (
-        <p className="text-[12px] text-critical-ink">Unknown model profile — pick another.</p>
+        <p className="text-[12px] text-danger-ink">Unknown model profile — pick another.</p>
       )}
       {!profiles.isLoading && items.length === 0 && (
         <p className="text-[12px] text-ink-3">

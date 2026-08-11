@@ -55,12 +55,12 @@ export function TestInputDialog({
           aria-label="Test input payload"
           rows={8}
           spellCheck={false}
-          className="w-full rounded-[10px] border border-hairline-2 bg-nested px-4 py-2.5 font-mono text-[13px] text-ink placeholder:text-ink-3 transition-all focus:border-brand focus:bg-surface focus:shadow-[0_0_0_3px_var(--brand-glow)] focus:outline-none"
+          className="w-full rounded-[10px] border border-line-2 bg-nested px-4 py-2.5 font-mono text-[13px] text-ink placeholder:text-ink-3 transition-all focus:border-brand focus:bg-surface focus:shadow-[0_0_0_3px_var(--brand-ring)] focus:outline-none"
           placeholder={sampleFromSchema(schema)}
           value={text}
           onChange={(event) => setText(event.target.value)}
         />
-        {!parsed.ok && <p className="text-[12px] text-warning-ink">{parsed.problem}</p>}
+        {!parsed.ok && <p className="text-[12px] text-warn-ink">{parsed.problem}</p>}
         <p className="text-[12px] leading-snug text-ink-3">
           Steps read it with <code className="font-mono">{"{{ $json['field'] }}"}</code>. It is used
           for this run only — it isn’t saved with the workflow, and a real trigger sends its own.

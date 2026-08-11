@@ -37,7 +37,7 @@ export function LoginPage() {
 
   return (
     <AuthLayout>
-      <h1 className="font-display text-[28px] font-bold tracking-[-.01em] text-ink">Welcome back</h1>
+      <h1 className="text-[28px] font-bold tracking-[-.01em] text-ink">Welcome back</h1>
       <p className="mt-[5px] mb-6 text-[12.5px] text-ink-3">
         {inviteToken
           ? 'Sign in to add this account to the workspace you were invited to.'
@@ -78,7 +78,7 @@ export function LoginPage() {
             />
           </div>
           {error && (
-            <p className="rounded-sm bg-critical-soft px-3 py-2 text-[13px] text-critical-ink">
+            <p className="rounded-sm bg-danger-soft px-3 py-2 text-[13px] text-danger-ink">
               {error}
             </p>
           )}

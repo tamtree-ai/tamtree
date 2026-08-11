@@ -150,7 +150,7 @@ export function CredentialsPage() {
     <div className="p-8">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="font-display text-xl font-semibold text-ink">Credentials</h1>
+          <h1 className="text-xl font-semibold text-ink">Credentials</h1>
           <p className="mt-1 text-sm text-ink-3">
             Connected accounts and API keys. Stored encrypted — never shown again after saving.
           </p>
@@ -231,7 +231,7 @@ export function CredentialsPage() {
               ))}
             </div>
             {create.isError && (
-              <p className="mt-3 text-sm text-critical-ink">
+              <p className="mt-3 text-sm text-danger-ink">
                 {create.error instanceof Error ? create.error.message : 'Something went wrong.'}
               </p>
             )}
@@ -245,13 +245,13 @@ export function CredentialsPage() {
         <p className="mt-6 text-sm text-ink-3">Loading…</p>
       )}
       {(credentials.isError || types.isError) && (
-        <p className="mt-6 text-sm text-critical-ink">
+        <p className="mt-6 text-sm text-danger-ink">
           Couldn&apos;t load your credentials — refresh to try again.
         </p>
       )}
 
       {credentials.data && credentials.data.items.length === 0 && !adding && (
-        <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-hairline-2 bg-surface px-6 py-16 text-center">
+        <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-line-2 bg-surface px-6 py-16 text-center">
           <p className="text-sm text-ink-2">No credentials yet.</p>
           <p className="mt-1 text-xs text-ink-3">
             Add one so your workflows can sign in to the services they work with.
@@ -263,9 +263,9 @@ export function CredentialsPage() {
       )}
 
       {credentials.data && credentials.data.items.length > 0 && (
-        <div className="mt-8 overflow-hidden rounded border border-hairline bg-surface shadow-card">
+        <div className="mt-8 overflow-hidden rounded border border-line bg-surface">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-hairline bg-surface-2 text-ink-3">
+            <thead className="border-b border-line bg-surface-2 text-ink-3">
               <tr>
                 <th className="px-4 py-3 font-medium">Name</th>
                 <th className="px-4 py-3 font-medium">Type</th>
@@ -286,7 +286,7 @@ export function CredentialsPage() {
                     key={row.id}
                     id={`credential-row-${row.id}`}
                     className={cn(
-                      'border-b border-hairline last:border-0',
+                      'border-b border-line last:border-0',
                       row.id === highlightId && 'bg-brand/10',
                     )}
                   >
@@ -413,7 +413,7 @@ export function CredentialsPage() {
               ))}
             </div>
             {rotate.isError && (
-              <p className="mt-3 text-sm text-critical-ink">
+              <p className="mt-3 text-sm text-danger-ink">
                 {rotate.error instanceof Error ? rotate.error.message : 'Something went wrong.'}
               </p>
             )}

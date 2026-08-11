@@ -185,7 +185,7 @@ export function ActivityFeed({ days = DEFAULT_WINDOW_DAYS, activeWindow, onClear
 
       {showSkeleton && <LogSkeleton />}
       {inView && events.isError && (
-        <p className="mt-4 text-sm text-critical-ink">
+        <p className="mt-4 text-sm text-danger-ink">
           Couldn’t load guardrail activity — refresh to try again.
         </p>
       )}
@@ -293,7 +293,7 @@ function GroupedFeedRow({ events }: { events: GuardrailEvent[] }) {
   const first = events[0];
 
   return (
-    <div className="border-b border-hairline last:border-b-0">
+    <div className="border-b border-line last:border-b-0">
       <div className="flex items-start gap-3 p-3.5">
         <IconChip icon={detectorIcon(first.detector)} />
         <div className="min-w-0 flex-1">
@@ -315,9 +315,9 @@ function GroupedFeedRow({ events }: { events: GuardrailEvent[] }) {
         </span>
       </div>
       {expanded && (
-        <div className="border-t border-hairline bg-neutral-soft/40 pl-[52px]">
+        <div className="border-t border-line bg-neutral-soft/40 pl-[52px]">
           {events.map((event) => (
-            <div key={event.id} className="border-b border-hairline py-2.5 pr-3.5 last:border-b-0">
+            <div key={event.id} className="border-b border-line py-2.5 pr-3.5 last:border-b-0">
               {event.detector_error ? (
                 <p className="break-words text-[12px] text-ink-3">{groupDetail(event)}</p>
               ) : (
@@ -377,7 +377,7 @@ function SeedCaseAction({ event }: { event: GuardrailEvent }) {
 
 function FeedRow({ event }: { event: GuardrailEvent }) {
   return (
-    <div className="flex items-start gap-3 border-b border-hairline p-3.5 last:border-b-0">
+    <div className="flex items-start gap-3 border-b border-line p-3.5 last:border-b-0">
       <IconChip icon={detectorIcon(event.detector)} />
       <div className="min-w-0 flex-1">
         <div className="text-[13px] font-medium text-ink">{eventHeadline(event)}</div>

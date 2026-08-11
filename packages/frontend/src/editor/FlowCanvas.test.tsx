@@ -1638,7 +1638,7 @@ describe('the live run layer', () => {
     const fill = screen.getByRole('progressbar').firstElementChild as HTMLElement;
     // Two of two reported (one succeeded, one blamed) — but the bar's colour
     // is what says the run did not finish well.
-    expect(fill.className).toContain('bg-critical');
+    expect(fill.className).toContain('bg-danger');
     expect(screen.getByRole('progressbar').getAttribute('aria-valuetext')).toMatch(/^Run failed/);
   });
 

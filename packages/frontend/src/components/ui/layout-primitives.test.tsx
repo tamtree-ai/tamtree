@@ -36,10 +36,10 @@ describe('StatusDot', () => {
   });
 
   it('carries the halo for the tone it was given', () => {
-    const { container } = render(<StatusDot tone="critical" label="Failing" />);
+    const { container } = render(<StatusDot tone="danger" label="Failing" />);
     const dot = container.querySelector('[aria-hidden]');
-    expect(dot?.className).toContain('bg-critical');
-    expect(dot?.className).toContain('var(--critical-soft)');
+    expect(dot?.className).toContain('bg-danger');
+    expect(dot?.className).toContain('var(--danger-soft)');
   });
 });
 
@@ -59,11 +59,14 @@ describe('PageHeader', () => {
     expect(screen.getByRole('button', { name: 'Test' })).toBeInTheDocument();
   });
 
-  it('uses the display face at the D7 scale ceiling, not the mock 38px', () => {
+  /* Meridian ships one family, so there is no display face to opt into — the
+     page title is distinguished by size alone. `text-2xl` is --t-display (28px)
+     and the largest step in the system: one per page, nothing above it. */
+  it('sets the page title at the scale ceiling', () => {
     router(<PageHeader title="Refund Assistant" />);
     const heading = screen.getByRole('heading', { level: 1 });
-    expect(heading.className).toContain('font-display');
-    expect(heading.className).toContain('text-3xl');
+    expect(heading.className).not.toContain('font-display');
+    expect(heading.className).toContain('text-2xl');
   });
 
   it('renders the back link only when asked', () => {

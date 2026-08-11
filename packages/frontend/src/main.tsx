@@ -6,8 +6,6 @@ import { BrowserRouter } from 'react-router';
 import { App } from './App';
 import { ToastProvider } from './components/ui/toast';
 import { initTheme } from './lib/theme';
-import '@fontsource-variable/raleway';
-import '@fontsource-variable/dm-sans';
 import './index.css';
 
 initTheme();

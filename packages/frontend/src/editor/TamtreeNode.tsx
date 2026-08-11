@@ -66,7 +66,7 @@ const ICON_SIZE = 44;
 type TileState =
   | 'running'
   | 'errored'
-  | 'warning'
+  | 'warn'
   | 'selected'
   | 'succeeded'
   | 'idle';
@@ -76,7 +76,7 @@ type TileState =
 function tileState(runStatus: RunStatus, lint: boolean, selected: boolean): TileState {
   if (runStatus === 'running') return 'running';
   if (runStatus === 'failed') return 'errored';
-  if (lint) return 'warning';
+  if (lint) return 'warn';
   if (selected) return 'selected';
   if (runStatus === 'succeeded') return 'succeeded';
   return 'idle';
@@ -91,8 +91,8 @@ function tileState(runStatus: RunStatus, lint: boolean, selected: boolean): Tile
  *  1px→3px swap happens inside the same constant 72×72. */
 const STATE_CLASS: Record<TileState, string> = {
   running: 'border-[3px] border-brand tamtree-tile-running',
-  errored: 'border-[3px] border-critical shadow-[0_0_0_3px_var(--critical-soft)]',
-  warning: 'border-[3px] border-warning',
+  errored: 'border-[3px] border-danger shadow-[0_0_0_3px_var(--danger-soft)]',
+  warn: 'border-[3px] border-warn',
   selected: 'border border-brand shadow-[0_0_0_2px_var(--brand),var(--shadow-lg)] scale-[1.06]',
   succeeded: 'border-[3px] border-good',
   idle: 'border hover:border-brand hover:shadow-[0_0_0_1px_var(--brand)]',
@@ -308,13 +308,13 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
             title="Test runs reuse this step’s pinned output"
             ariaLabel="Pinned"
             role="img"
-            className="border-page bg-surface text-ink-3 shadow-card"
+            className="border-page bg-surface text-ink-3"
           >
             <Glyph name="pin" size={10} strokeWidth={2} />
           </Badge>
         )}
         {lintMessage && (
-          <Badge corner="tr" role="alert" title={lintMessage} ariaLabel={lintMessage} className="bg-warning text-white">
+          <Badge corner="tr" role="alert" title={lintMessage} ariaLabel={lintMessage} className="bg-warn text-white">
             <Glyph name="warn" size={11} strokeWidth={2.4} />
           </Badge>
         )}
@@ -329,7 +329,7 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
           </Badge>
         )}
         {runStatus === 'failed' && (
-          <Badge corner="br" role="status" ariaLabel="Failed" className="bg-critical text-white">
+          <Badge corner="br" role="status" ariaLabel="Failed" className="bg-danger text-white">
             <Glyph name="cross" size={10} strokeWidth={2.6} />
           </Badge>
         )}
@@ -343,8 +343,8 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
       >
         <span
           className={cn(
-            'flex max-w-[150px] items-center gap-1 rounded-[9px] border border-hairline-2 bg-surface px-[9px] py-[3.5px]',
-            'text-[12px] font-[650] leading-none tracking-[-0.012em] text-ink shadow-card',
+            'flex max-w-[150px] items-center gap-1 rounded-[9px] border border-line-2 bg-surface px-[9px] py-[3.5px]',
+            'text-[12px] font-[650] leading-none tracking-[-0.012em] text-ink',
             collapsed ? 'justify-center' : 'whitespace-nowrap',
           )}
           title={tooltip}
@@ -395,7 +395,7 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
             {overflow.length > 0 && (
               <span
                 title={overflow.join(' · ')}
-                className="rounded-[7px] border border-hairline-2 bg-surface px-[7px] py-[2px] text-[9.5px] font-bold leading-[1.5] tabular-nums text-ink-3"
+                className="rounded-[7px] border border-line-2 bg-surface px-[7px] py-[2px] text-[9.5px] font-bold leading-[1.5] tabular-nums text-ink-3"
               >
                 +{overflow.length}
               </span>
@@ -409,14 +409,14 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
             not mirrored as field-level highlighting in the inspector — one
             error surface, not two. */}
         {runStatus === 'failed' && runError && !collapsed && (
-          <span className="pointer-events-auto max-w-[250px] rounded-[9px] border border-critical-soft bg-critical-soft px-[10px] py-[6px] text-center shadow-card">
-            <span className="block text-[10.5px] font-semibold leading-[1.4] text-critical-ink">
+          <span className="pointer-events-auto max-w-[250px] rounded-[9px] border border-danger-soft bg-danger-soft px-[10px] py-[6px] text-center">
+            <span className="block text-[10.5px] font-semibold leading-[1.4] text-danger-ink">
               {runError}
             </span>
             {runId && (
               <Link
                 to={`/runs/${runId}`}
-                className="mt-1 inline-block text-[10.5px] font-bold text-critical hover:underline"
+                className="mt-1 inline-block text-[10.5px] font-bold text-danger hover:underline"
               >
                 Open trace →
               </Link>

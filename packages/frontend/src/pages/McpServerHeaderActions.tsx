@@ -111,7 +111,7 @@ export function McpServerHeaderActions({
           <button
             type="button"
             aria-label={`More actions for ${server.name}`}
-            className="rounded-[8px] bg-surface p-1.5 text-ink-3 shadow-card hover:bg-hover hover:text-ink"
+            className="rounded-[8px] bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
           >
             <MoreHorizontal size={15} aria-hidden />
           </button>

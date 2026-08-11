@@ -109,7 +109,7 @@ function NewSuiteDialog({ onClose, onCreated }: { onClose: () => void; onCreated
           />
         </div>
         {create.isError && (
-          <p className="text-[12.5px] text-critical-ink">
+          <p className="text-[12.5px] text-danger-ink">
             {create.error instanceof Error ? create.error.message : 'Couldn’t create the suite.'}
           </p>
         )}
@@ -247,7 +247,7 @@ function NewCaseDialog({ suite, onClose }: { suite: EvalSuite; onClose: () => vo
           </p>
         </div>
         {create.isError && (
-          <p className="text-[12.5px] text-critical-ink">
+          <p className="text-[12.5px] text-danger-ink">
             {create.error instanceof Error ? create.error.message : 'Couldn’t create the check.'}
           </p>
         )}
@@ -275,8 +275,8 @@ function CasesCard({ suite }: { suite: EvalSuite }) {
   const items = cases.data?.items ?? [];
 
   return (
-    <div className="rounded border border-hairline bg-surface shadow-card">
-      <div className="flex items-center justify-between border-b border-hairline px-4.5 py-3">
+    <div className="rounded border border-line bg-surface">
+      <div className="flex items-center justify-between border-b border-line px-4.5 py-3">
         <h2 className="text-[14.5px] font-[650] text-ink">Test conversations</h2>
         <Button variant="soft" size="sm" onClick={() => setAdding(true)}>
           + New check
@@ -291,7 +291,7 @@ function CasesCard({ suite }: { suite: EvalSuite }) {
         {items.map((evalCase: EvalCase) => (
           <div
             key={evalCase.id}
-            className="flex items-start gap-3 border-b border-hairline px-4.5 py-3 last:border-b-0"
+            className="flex items-start gap-3 border-b border-line px-4.5 py-3 last:border-b-0"
           >
             <div className="min-w-0 grow">
               <p className="text-[13.5px] font-medium text-ink">
@@ -315,7 +315,7 @@ function CasesCard({ suite }: { suite: EvalSuite }) {
             <button
               type="button"
               aria-label={`Delete ${evalCase.name || 'check'}`}
-              className="shrink-0 text-[12px] text-ink-3 hover:text-critical-ink"
+              className="shrink-0 text-[12px] text-ink-3 hover:text-danger-ink"
               onClick={() => remove.mutate(evalCase.id)}
             >
               Delete
@@ -363,8 +363,8 @@ function RunsCard({ suite }: { suite: EvalSuite }) {
   const items = runs.data?.items ?? [];
 
   return (
-    <div className="rounded border border-hairline bg-surface shadow-card">
-      <div className="flex items-center justify-between gap-2 border-b border-hairline px-4.5 py-3">
+    <div className="rounded border border-line bg-surface">
+      <div className="flex items-center justify-between gap-2 border-b border-line px-4.5 py-3">
         <h2 className="text-[14.5px] font-[650] text-ink">Runs</h2>
         <div className="flex items-center gap-2">
           <select
@@ -391,7 +391,7 @@ function RunsCard({ suite }: { suite: EvalSuite }) {
         </div>
       </div>
       {trigger.isError && (
-        <p className="px-4.5 pt-3 text-[12.5px] text-critical-ink">
+        <p className="px-4.5 pt-3 text-[12.5px] text-danger-ink">
           {trigger.error instanceof Error ? trigger.error.message : 'Couldn’t start the run.'}
         </p>
       )}
@@ -406,7 +406,7 @@ function RunsCard({ suite }: { suite: EvalSuite }) {
           const flowName = flows.data?.items.find((flow) => flow.id === run.flow_id)?.name;
           const opened = openedRun === run.id;
           return (
-            <div key={run.id} className="border-b border-hairline last:border-b-0">
+            <div key={run.id} className="border-b border-line last:border-b-0">
               <button
                 type="button"
                 className="flex w-full items-center gap-3 px-4.5 py-3 text-left hover:bg-surface-2"
@@ -424,7 +424,7 @@ function RunsCard({ suite }: { suite: EvalSuite }) {
                   className={cn(
                     'shrink-0 tabular-nums text-[13px] font-semibold',
                     run.status === 'failed' || (run.score != null && run.score < 0.9)
-                      ? 'text-critical-ink'
+                      ? 'text-danger-ink'
                       : 'text-good-ink',
                   )}
                 >
@@ -433,7 +433,7 @@ function RunsCard({ suite }: { suite: EvalSuite }) {
               </button>
               {opened && (
                 <div className="space-y-1.5 px-4.5 pb-3">
-                  {run.error && <p className="text-[12.5px] text-critical-ink">{run.error}</p>}
+                  {run.error && <p className="text-[12.5px] text-danger-ink">{run.error}</p>}
                   {detail.isLoading && <p className="text-[12.5px] text-ink-3">Loading…</p>}
                   {(detail.data?.results ?? []).map((outcome) => (
                     <div key={outcome.case_id} className="flex items-start gap-2">
@@ -442,7 +442,7 @@ function RunsCard({ suite }: { suite: EvalSuite }) {
                           'mt-0.5 shrink-0 rounded-full px-2 py-0.5 text-[11.5px] font-semibold',
                           outcome.passed
                             ? 'bg-good-soft text-good-ink'
-                            : 'bg-critical-soft text-critical-ink',
+                            : 'bg-danger-soft text-danger-ink',
                         )}
                       >
                         {outcome.passed ? '✓ Pass' : '✕ Fail'}
@@ -513,8 +513,8 @@ function GatesCard({ suite }: { suite: EvalSuite }) {
   );
 
   return (
-    <div className="rounded border border-hairline bg-surface shadow-card">
-      <div className="border-b border-hairline px-4.5 py-3">
+    <div className="rounded border border-line bg-surface">
+      <div className="border-b border-line px-4.5 py-3">
         <h2 className="text-[14.5px] font-[650] text-ink">Publishing gate</h2>
       </div>
       <div className="space-y-3 px-4.5 py-3.5">
@@ -530,7 +530,7 @@ function GatesCard({ suite }: { suite: EvalSuite }) {
             <button
               type="button"
               aria-label={`Remove gate on ${flow.name}`}
-              className="shrink-0 text-[12px] text-ink-3 hover:text-critical-ink"
+              className="shrink-0 text-[12px] text-ink-3 hover:text-danger-ink"
               onClick={() => detach.mutate(flow.id)}
             >
               Remove
@@ -540,7 +540,7 @@ function GatesCard({ suite }: { suite: EvalSuite }) {
         {rows.length === 0 && !gated.isLoading && (
           <p className="text-[12.5px] text-ink-3">Not gating any workflow yet.</p>
         )}
-        <div className="flex items-center gap-2 border-t border-hairline pt-3">
+        <div className="flex items-center gap-2 border-t border-line pt-3">
           <select
             aria-label="Workflow to gate"
             className={cn(fieldClass, 'min-w-0 grow')}
@@ -630,7 +630,7 @@ export function EvalsPage() {
     <div className="p-8">
       <div className="flex items-start justify-between">
         <div>
-          <h1 className="font-display text-xl font-semibold text-ink">Evaluations</h1>
+          <h1 className="text-xl font-semibold text-ink">Evaluations</h1>
           <p className="mt-1 max-w-2xl text-sm text-ink-3">
             Test conversations that keep your agents honest. Before a new version can go live it
             must pass its checks — like tests for software, but written in plain language.
@@ -640,7 +640,7 @@ export function EvalsPage() {
       </div>
 
       {items.length === 0 && !suites.isLoading && (
-        <div className="mt-8 rounded border border-dashed border-hairline-2 bg-surface p-10 text-center">
+        <div className="mt-8 rounded border border-dashed border-line-2 bg-surface p-10 text-center">
           <p className="text-[14px] font-medium text-ink-2">No test suites yet.</p>
           <p className="mx-auto mt-1 max-w-md text-[12.5px] text-ink-3">
             Create one, then add checks by hand or straight from any run’s steps. Attach the suite
@@ -651,14 +651,14 @@ export function EvalsPage() {
 
       {items.length > 0 && (
         <div className="mt-6 grid items-start gap-4 lg:grid-cols-[0.32fr_0.68fr]">
-          <div className="rounded border border-hairline bg-surface shadow-card">
+          <div className="rounded border border-line bg-surface">
             {items.map((suite) => (
               <button
                 key={suite.id}
                 type="button"
                 onClick={() => setSelectedId(suite.id)}
                 className={cn(
-                  'flex w-full items-center gap-3 border-b border-hairline px-4 py-3 text-left last:border-b-0 hover:bg-surface-2',
+                  'flex w-full items-center gap-3 border-b border-line px-4 py-3 text-left last:border-b-0 hover:bg-surface-2',
                   selected?.id === suite.id && 'bg-surface-2',
                 )}
               >

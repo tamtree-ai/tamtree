@@ -40,9 +40,9 @@ type CompareBase = number | 'draft';
 
 function statusChip(version: FlowVersion): { text: string; className: string } {
   if (version.status === 'pending_gate')
-    return { text: 'Gate running…', className: 'bg-warning-soft text-warning-ink' };
+    return { text: 'Gate running…', className: 'bg-warn-soft text-warn-ink' };
   if (version.status === 'blocked')
-    return { text: 'Gate blocked', className: 'bg-critical-soft text-critical-ink' };
+    return { text: 'Gate blocked', className: 'bg-danger-soft text-danger-ink' };
   if (version.status === 'archived')
     return { text: 'Archived', className: 'bg-surface-2 text-ink-3' };
   // published
@@ -87,7 +87,7 @@ function DiffView({
     return <p className="text-[12.5px] text-ink-3">This workflow has no draft to compare against.</p>;
   }
   if (!diff) {
-    return <p className="text-[12.5px] text-critical-ink">Couldn’t load this version.</p>;
+    return <p className="text-[12.5px] text-danger-ink">Couldn’t load this version.</p>;
   }
   if (isEmptyDiff(diff)) {
     return <p className="text-[12.5px] text-ink-3">No changes — these versions are identical.</p>;
@@ -101,7 +101,7 @@ function DiffView({
         </li>
       ))}
       {diff.nodesRemoved.map((n) => (
-        <li key={`-n${n.id}`} className="text-critical-ink">
+        <li key={`-n${n.id}`} className="text-danger-ink">
           − Removed step “{n.label}”
         </li>
       ))}
@@ -122,7 +122,7 @@ function DiffView({
         </li>
       ))}
       {diff.connectionsRemoved.map((c, i) => (
-        <li key={`-c${i}`} className="text-critical-ink">
+        <li key={`-c${i}`} className="text-danger-ink">
           − Removed link “{c.fromLabel}” → “{c.toLabel}”
         </li>
       ))}
@@ -176,9 +176,9 @@ export function VersionHistoryDialog({
       maxWidth={640}
       bodyClassName="p-0"
     >
-      <div className="grid max-h-[70vh] grid-cols-[0.42fr_0.58fr] border-t border-hairline">
+      <div className="grid max-h-[70vh] grid-cols-[0.42fr_0.58fr] border-t border-line">
         {/* Version list */}
-        <div className="max-h-[70vh] overflow-y-auto border-r border-hairline">
+        <div className="max-h-[70vh] overflow-y-auto border-r border-line">
           {versionsQuery.isLoading && (
             <p className="px-4 py-6 text-[12.5px] text-ink-3">Loading…</p>
           )}
@@ -195,7 +195,7 @@ export function VersionHistoryDialog({
               <div
                 key={version.version}
                 className={cn(
-                  'border-b border-hairline last:border-b-0',
+                  'border-b border-line last:border-b-0',
                   isSelected && 'bg-surface-2',
                 )}
               >
@@ -274,7 +274,7 @@ export function VersionHistoryDialog({
         {/* Diff panel */}
         <div className="max-h-[70vh] overflow-y-auto px-5 py-4">
           {friendlyRollbackError && (
-            <p className="mb-3 rounded border border-critical-soft bg-critical-soft px-3 py-2 text-[12.5px] text-critical-ink">
+            <p className="mb-3 rounded border border-danger-soft bg-danger-soft px-3 py-2 text-[12.5px] text-danger-ink">
               {friendlyRollbackError}
             </p>
           )}

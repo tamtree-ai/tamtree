@@ -160,7 +160,7 @@ function FlowCardSkeleton() {
   return (
     <div
       aria-hidden
-      className="flex min-h-[128px] flex-col gap-3 rounded border border-hairline bg-surface p-4 shadow-card"
+      className="flex min-h-[128px] flex-col gap-3 rounded border border-line bg-surface p-4"
     >
       <div className="flex items-start gap-3">
         <Skeleton className="h-10 w-10 shrink-0 rounded-[10px]" />
@@ -350,7 +350,7 @@ function OrganizeDialog({
       footer={
         <>
           {save.isError && (
-            <p className="mr-auto self-center text-[12.5px] text-critical-ink">
+            <p className="mr-auto self-center text-[12.5px] text-danger-ink">
               {save.error instanceof Error ? save.error.message : 'Could not save.'}
             </p>
           )}
@@ -423,7 +423,7 @@ function OrganizeDialog({
                     className={`rounded-full border px-2.5 py-1 text-[12.5px] font-medium ${
                       on
                         ? 'border-brand bg-brand-soft text-brand-ink'
-                        : 'border-hairline-2 text-ink-2 hover:bg-surface-2'
+                        : 'border-line-2 text-ink-2 hover:bg-surface-2'
                     }`}
                   >
                     {tag.name}
@@ -455,7 +455,7 @@ function OrganizeDialog({
             </Button>
           </form>
           {addTag.isError && (
-            <p className="mt-1 text-[12.5px] text-critical-ink">
+            <p className="mt-1 text-[12.5px] text-danger-ink">
               {addTag.error instanceof Error ? addTag.error.message : 'Could not create the tag.'}
             </p>
           )}
@@ -488,7 +488,7 @@ function RenameFlowDialog({ flow, onClose }: { flow: StudioFlow; onClose: () => 
       footer={
         <>
           {save.isError && (
-            <p className="mr-auto self-center text-[12.5px] text-critical-ink">
+            <p className="mr-auto self-center text-[12.5px] text-danger-ink">
               {save.error instanceof Error ? save.error.message : 'Could not rename.'}
             </p>
           )}
@@ -568,7 +568,7 @@ function FlowActionsMenu({
           aria-label={`Actions for ${flow.name}`}
           className={
             triggerClassName ??
-            'rounded-[8px] bg-surface p-1.5 text-ink-3 shadow-card hover:bg-hover hover:text-ink'
+            'rounded-[8px] bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink'
           }
         >
           <MoreVertical size={15} aria-hidden />
@@ -623,7 +623,7 @@ function FlowPinToggle({
         onToggle();
       }}
       className={cn(
-        'rounded-[8px] bg-surface p-1.5 shadow-card transition-opacity hover:bg-hover',
+        'rounded-[8px] bg-surface p-1.5 transition-opacity hover:bg-hover',
         pinned
           ? 'text-brand opacity-100'
           : 'text-ink-3 opacity-0 hover:text-ink group-hover:opacity-100 group-focus-within:opacity-100',
@@ -669,7 +669,7 @@ function FlowCard({
   return (
     <EntityCard
       to={`/flows/${flow.id}/edit`}
-      tone={status.tone === 'critical' ? 'critical' : 'neutral'}
+      tone={status.tone === 'danger' ? 'danger' : 'neutral'}
       leading={<FlowInitialTile flow={flow} />}
       title={flow.name}
       badge={<Identifier>v{flow.published_version}</Identifier>}
@@ -751,10 +751,10 @@ function FlowsTable({
 }) {
   const navigate = useNavigate();
   return (
-    <div className="mt-4 overflow-hidden rounded border border-hairline bg-surface shadow-card">
+    <div className="mt-4 overflow-hidden rounded border border-line bg-surface">
       <table className="w-full text-left text-[13.5px]">
         <thead>
-          <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
+          <tr className="border-b border-line text-[12px] uppercase tracking-wide text-ink-3">
             <th className="px-4.5 py-2.5 font-semibold">Name</th>
             <th className="px-4.5 py-2.5 font-semibold">Description</th>
             <th className="px-4.5 py-2.5 font-semibold">Type</th>
@@ -769,7 +769,7 @@ function FlowsTable({
             return (
               <tr
                 key={flow.id}
-                className="cursor-pointer border-b border-hairline last:border-b-0 hover:bg-surface-2"
+                className="cursor-pointer border-b border-line last:border-b-0 hover:bg-surface-2"
                 onClick={() => navigate(`/flows/${flow.id}/edit`)}
               >
                 <td className="px-4.5 py-3 font-medium text-ink">
@@ -1001,7 +1001,7 @@ export function FlowsPage() {
         Build a pipeline or crew on the canvas, test it, then publish it.
       </p>
 
-      {exportError && <p className="mt-4 text-sm text-critical-ink">{exportError}</p>}
+      {exportError && <p className="mt-4 text-sm text-danger-ink">{exportError}</p>}
 
       {flows.isLoading && (
         <>
@@ -1014,7 +1014,7 @@ export function FlowsPage() {
         </>
       )}
       {flows.isError && (
-        <p className="mt-6 text-sm text-critical-ink">
+        <p className="mt-6 text-sm text-danger-ink">
           Couldn’t load your workflows — refresh to try again.
         </p>
       )}

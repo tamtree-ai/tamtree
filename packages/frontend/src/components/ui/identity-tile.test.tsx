@@ -18,8 +18,8 @@ describe('IdentityTile', () => {
   });
 
   it('lets a warning tone override the derived hue', () => {
-    const { container } = render(<IdentityTile id="server-1" label="X" tone="warning" />);
-    expect(container.firstElementChild?.className).toContain('bg-warning-soft');
+    const { container } = render(<IdentityTile id="server-1" label="X" tone="warn" />);
+    expect(container.firstElementChild?.className).toContain('bg-warn-soft');
   });
 
   it('defaults to the 40px card size', () => {

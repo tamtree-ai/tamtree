@@ -9,11 +9,11 @@ export function ReviewChecksStep({ selected }: { selected: string[] }) {
         Turning {selected.length === 1 ? 'this check' : `these ${selected.length} checks`} on, with
         their default settings — you can fine-tune each one afterwards under “Your rules”.
       </p>
-      <div className="overflow-hidden rounded border border-hairline bg-surface">
+      <div className="overflow-hidden rounded border border-line bg-surface">
         {selected.map((detector) => {
           const copy = detectorCopy(detector);
           return (
-            <div key={detector} className="flex items-start gap-3 border-b border-hairline p-3 last:border-b-0">
+            <div key={detector} className="flex items-start gap-3 border-b border-line p-3 last:border-b-0">
               <IconChip icon={detectorIcon(detector)} size={28} />
               <div>
                 <p className="text-[13.5px] font-medium text-ink">{copy.name}</p>

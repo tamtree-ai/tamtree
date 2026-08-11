@@ -31,8 +31,8 @@ export const MemberNode = memo(function MemberNode({ data, selected }: NodeProps
   return (
     <div
       className={cn(
-        'relative w-[180px] rounded-[12px] border-[1.5px] border-hairline-2 bg-surface text-[12.5px] shadow-card',
-        selected && 'border-brand shadow-card-lg ring-[3px] ring-brand-soft-2',
+        'relative w-[180px] rounded-[12px] border-[1.5px] border-line-2 bg-surface text-[12.5px]',
+        selected && 'border-brand shadow-pop ring-[3px] ring-brand-soft-2',
       )}
     >
       <Handle
@@ -43,7 +43,7 @@ export const MemberNode = memo(function MemberNode({ data, selected }: NodeProps
           width: 10,
           height: 10,
           background: 'var(--surface)',
-          border: '2px solid var(--hairline-2)',
+          border: '2px solid var(--line-2)',
         }}
       />
       <div className="flex items-center gap-2 px-[11px] py-[9px]">
@@ -64,12 +64,12 @@ export const MemberNode = memo(function MemberNode({ data, selected }: NodeProps
         </span>
       </div>
       {description && (
-        <div className="border-t border-hairline px-[11px] py-[6px] text-[11px] leading-[1.35] text-ink-2">
+        <div className="border-t border-line px-[11px] py-[6px] text-[11px] leading-[1.35] text-ink-2">
           <span className="line-clamp-2">{description}</span>
         </div>
       )}
       {(toolCount > 0 || skillCount > 0) && (
-        <div className="flex flex-wrap items-center gap-1.5 border-t border-hairline px-[11px] py-[7px]">
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-line px-[11px] py-[7px]">
           <CountChip count={toolCount} label="tool" />
           <CountChip count={skillCount} label="skill" />
         </div>

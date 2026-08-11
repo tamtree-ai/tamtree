@@ -120,7 +120,7 @@ interface FailureCopy {
   /** Whether the worker's message is worth showing the tenant verbatim. */
   showMessage: boolean;
   /** Amber for "you can fix this", red for "we broke it". */
-  tone: 'warning' | 'critical';
+  tone: 'warn' | 'danger';
   /** Short label for the runs-list chip. */
   chip: string;
 }
@@ -130,7 +130,7 @@ const CATEGORY_COPY: Record<ErrorCategory, FailureCopy> = {
     title: 'This run failed because of a problem in the workflow',
     lead: () => 'The workflow could not run as written. Fix it and run again.',
     showMessage: true,
-    tone: 'warning',
+    tone: 'warn',
     chip: 'Workflow',
   },
   resource: {
@@ -144,7 +144,7 @@ const CATEGORY_COPY: Record<ErrorCategory, FailureCopy> = {
       'The workflow points at something that has since been deleted or unpublished — it' +
       ' resolved when this workflow was published. Re-publish to re-check its references.',
     showMessage: true,
-    tone: 'warning',
+    tone: 'warn',
     chip: 'Missing',
   },
   platform: {
@@ -153,7 +153,7 @@ const CATEGORY_COPY: Record<ErrorCategory, FailureCopy> = {
     // The worker's sentence for a platform fault is the fixed template — it
     // repeats the ref the banner already shows and says nothing else.
     showMessage: false,
-    tone: 'critical',
+    tone: 'danger',
     chip: 'Platform',
   },
   transient: {
@@ -163,7 +163,7 @@ const CATEGORY_COPY: Record<ErrorCategory, FailureCopy> = {
         ? `We tried ${failure.attempt} times. Your workflow is not the cause — re-running may succeed.`
         : 'Your workflow is not the cause — re-running may succeed.',
     showMessage: false,
-    tone: 'critical',
+    tone: 'danger',
     chip: 'Temporary',
   },
 };

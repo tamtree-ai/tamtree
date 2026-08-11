@@ -49,9 +49,9 @@ describe('skillStatus', () => {
   });
 
   it('reserves the critical tone for the one state that blocks attaching', () => {
-    expect(skillStatus('quarantined').tone).toBe('critical');
+    expect(skillStatus('quarantined').tone).toBe('danger');
     expect(skillStatus('clean').tone).toBe('good');
-    expect(skillStatus('pending').tone).toBe('warning');
+    expect(skillStatus('pending').tone).toBe('warn');
   });
 });
 
@@ -120,12 +120,12 @@ describe('attachmentLabel', () => {
 
 describe('skillAttentionTone', () => {
   it('is critical when blocked, warning on an advisory finding, else neutral', () => {
-    expect(skillAttentionTone(skill({ scan_status: 'quarantined' }))).toBe('critical');
+    expect(skillAttentionTone(skill({ scan_status: 'quarantined' }))).toBe('danger');
     expect(
       skillAttentionTone(
         skill({ scan_findings: [{ rule: 'weak_description', detail: 'x', severity: 'warn' }] }),
       ),
-    ).toBe('warning');
+    ).toBe('warn');
     expect(
       skillAttentionTone(
         skill({ scan_findings: [{ rule: 'external_urls', detail: 'x', severity: 'info' }] }),

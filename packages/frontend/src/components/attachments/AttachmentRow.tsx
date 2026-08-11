@@ -17,8 +17,8 @@ import { cn } from '../../lib/utils';
 
 const BADGE_TONE: Record<AttachmentBadgeTone, string> = {
   neutral: 'bg-neutral-soft text-ink-2',
-  warning: 'bg-warning-soft text-warning-ink',
-  critical: 'bg-critical-soft text-critical-ink',
+  warn: 'bg-warn-soft text-warn-ink',
+  danger: 'bg-danger-soft text-danger-ink',
 };
 
 export function AttachmentBadgeChip({

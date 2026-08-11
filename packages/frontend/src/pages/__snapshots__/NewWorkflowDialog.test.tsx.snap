@@ -7,11 +7,11 @@ exports[`NewWorkflowDialog > renders the crew selection 1`] = `
 >
   <form
     aria-labelledby="new-workflow-title"
-    class="w-full max-w-lg rounded border border-hairline bg-surface shadow-card"
+    class="w-full max-w-lg rounded border border-line bg-surface"
     role="dialog"
   >
     <div
-      class="flex items-start justify-between border-b border-hairline px-5 py-4"
+      class="flex items-start justify-between border-b border-line px-5 py-4"
     >
       <div>
         <h2
@@ -45,7 +45,7 @@ exports[`NewWorkflowDialog > renders the crew selection 1`] = `
           Name
         </label>
         <input
-          class="w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13.5px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+          class="w-full rounded-[8px] border border-line-2 bg-surface px-[11px] py-[7px] text-[13.5px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
           id="new-workflow-name"
           type="text"
           value="New crew"
@@ -62,7 +62,7 @@ exports[`NewWorkflowDialog > renders the crew selection 1`] = `
         >
           <button
             aria-pressed="false"
-            class="flex items-center gap-3.5 rounded border px-3.5 py-3 text-left transition-colors border-hairline hover:bg-surface-2"
+            class="flex items-center gap-3.5 rounded border px-3.5 py-3 text-left transition-colors border-line hover:bg-surface-2"
             type="button"
           >
             <span
@@ -282,7 +282,7 @@ exports[`NewWorkflowDialog > renders the crew selection 1`] = `
       </div>
     </div>
     <div
-      class="flex items-center gap-2 border-t border-hairline px-5 py-3.5"
+      class="flex items-center gap-2 border-t border-line px-5 py-3.5"
     >
       <p
         class="text-[12px] text-ink-3"
@@ -293,13 +293,13 @@ exports[`NewWorkflowDialog > renders the crew selection 1`] = `
         class="ml-auto"
       />
       <button
-        class="inline-flex items-center justify-center gap-2 whitespace-nowrap font-bold transition-all duration-[250ms] disabled:pointer-events-none disabled:opacity-65 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-glow)] min-h-8 px-3 py-1 text-[13px] rounded-[8px] border border-hairline-2 bg-surface text-ink-2 hover:bg-hover hover:text-ink"
+        class="inline-flex items-center justify-center gap-2 whitespace-nowrap font-bold transition-all duration-[250ms] disabled:pointer-events-none disabled:opacity-65 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-ring)] min-h-8 px-3 py-1 text-[13px] rounded-[8px] border border-line-2 bg-surface text-ink-2 hover:bg-hover hover:text-ink"
         type="button"
       >
         Cancel
       </button>
       <button
-        class="inline-flex items-center justify-center gap-2 whitespace-nowrap font-bold transition-all duration-[250ms] disabled:pointer-events-none disabled:opacity-65 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-glow)] min-h-8 px-3 py-1 text-[13px] rounded-[8px] bg-brand text-white shadow-card hover:bg-brand-hover"
+        class="inline-flex items-center justify-center gap-2 whitespace-nowrap font-bold transition-all duration-[250ms] disabled:pointer-events-none disabled:opacity-65 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-ring)] min-h-8 px-3 py-1 text-[13px] rounded-[8px] bg-brand text-white hover:bg-brand-hover"
         type="submit"
       >
         Create & open canvas
@@ -316,11 +316,11 @@ exports[`NewWorkflowDialog > renders the pipeline selection 1`] = `
 >
   <form
     aria-labelledby="new-workflow-title"
-    class="w-full max-w-lg rounded border border-hairline bg-surface shadow-card"
+    class="w-full max-w-lg rounded border border-line bg-surface"
     role="dialog"
   >
     <div
-      class="flex items-start justify-between border-b border-hairline px-5 py-4"
+      class="flex items-start justify-between border-b border-line px-5 py-4"
     >
       <div>
         <h2
@@ -354,7 +354,7 @@ exports[`NewWorkflowDialog > renders the pipeline selection 1`] = `
           Name
         </label>
         <input
-          class="w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13.5px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+          class="w-full rounded-[8px] border border-line-2 bg-surface px-[11px] py-[7px] text-[13.5px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
           id="new-workflow-name"
           type="text"
           value="New pipeline"
@@ -458,7 +458,7 @@ exports[`NewWorkflowDialog > renders the pipeline selection 1`] = `
           </button>
           <button
             aria-pressed="false"
-            class="flex items-center gap-3.5 rounded border px-3.5 py-3 text-left transition-colors border-hairline hover:bg-surface-2"
+            class="flex items-center gap-3.5 rounded border px-3.5 py-3 text-left transition-colors border-line hover:bg-surface-2"
             type="button"
           >
             <span
@@ -591,7 +591,7 @@ exports[`NewWorkflowDialog > renders the pipeline selection 1`] = `
       </div>
     </div>
     <div
-      class="flex items-center gap-2 border-t border-hairline px-5 py-3.5"
+      class="flex items-center gap-2 border-t border-line px-5 py-3.5"
     >
       <p
         class="text-[12px] text-ink-3"
@@ -602,13 +602,13 @@ exports[`NewWorkflowDialog > renders the pipeline selection 1`] = `
         class="ml-auto"
       />
       <button
-        class="inline-flex items-center justify-center gap-2 whitespace-nowrap font-bold transition-all duration-[250ms] disabled:pointer-events-none disabled:opacity-65 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-glow)] min-h-8 px-3 py-1 text-[13px] rounded-[8px] border border-hairline-2 bg-surface text-ink-2 hover:bg-hover hover:text-ink"
+        class="inline-flex items-center justify-center gap-2 whitespace-nowrap font-bold transition-all duration-[250ms] disabled:pointer-events-none disabled:opacity-65 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-ring)] min-h-8 px-3 py-1 text-[13px] rounded-[8px] border border-line-2 bg-surface text-ink-2 hover:bg-hover hover:text-ink"
         type="button"
       >
         Cancel
       </button>
       <button
-        class="inline-flex items-center justify-center gap-2 whitespace-nowrap font-bold transition-all duration-[250ms] disabled:pointer-events-none disabled:opacity-65 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-glow)] min-h-8 px-3 py-1 text-[13px] rounded-[8px] bg-brand text-white shadow-card hover:bg-brand-hover"
+        class="inline-flex items-center justify-center gap-2 whitespace-nowrap font-bold transition-all duration-[250ms] disabled:pointer-events-none disabled:opacity-65 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-ring)] min-h-8 px-3 py-1 text-[13px] rounded-[8px] bg-brand text-white hover:bg-brand-hover"
         type="submit"
       >
         Create & open canvas

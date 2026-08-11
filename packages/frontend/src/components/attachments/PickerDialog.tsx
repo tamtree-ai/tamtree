@@ -376,7 +376,7 @@ export function PickerDialog({
           onChange={(event) => setQuery(event.target.value)}
           placeholder={`Search ${plural}…`}
           aria-label={`Search ${plural}`}
-          className="w-full rounded-[8px] border border-hairline-2 bg-surface py-2 pr-3 pl-9 text-[13px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+          className="w-full rounded-[8px] border border-line-2 bg-surface py-2 pr-3 pl-9 text-[13px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
         />
       </label>
 
@@ -416,7 +416,7 @@ export function PickerDialog({
               const isIndeterminate = !isChecked && attachedInGroup > 0;
               const isFetchingGroup = fetchingGroups.has(group.id);
               return (
-                <div key={group.id} className="border-b border-hairline last:border-0">
+                <div key={group.id} className="border-b border-line last:border-0">
                   <div className="flex items-center gap-2 py-2.5">
                     {adapter.groupContents && (
                       <input
@@ -594,7 +594,7 @@ function OptionList({
   return (
     <div className="flex flex-col">
       {onToggleAll && selectable.length > 1 && (
-        <div className="flex items-center justify-end border-b border-hairline py-1.5">
+        <div className="flex items-center justify-end border-b border-line py-1.5">
           <button
             type="button"
             className="text-[12px] font-semibold text-brand hover:underline"
@@ -612,7 +612,7 @@ function OptionList({
           <label
             key={option.id}
             className={cn(
-              'flex items-center gap-3 border-b border-hairline py-2 last:border-0',
+              'flex items-center gap-3 border-b border-line py-2 last:border-0',
               disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
             )}
           >

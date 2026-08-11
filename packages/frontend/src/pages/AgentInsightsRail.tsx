@@ -165,7 +165,7 @@ export function AgentInsightsRail({
               <Link
                 key={flow.flow_id}
                 to={`/flows/${flow.flow_id}/edit`}
-                className="flex items-center justify-between gap-2 border-t border-hairline py-1.5 text-[13px] text-ink first:border-0 hover:text-brand"
+                className="flex items-center justify-between gap-2 border-t border-line py-1.5 text-[13px] text-ink first:border-0 hover:text-brand"
               >
                 <span className="min-w-0 truncate">{flow.name}</span>
                 <span className="shrink-0 text-ink-3 tabular-nums">{nf.format(flow.runs)}</span>

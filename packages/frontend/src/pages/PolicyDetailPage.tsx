@@ -44,7 +44,7 @@ function BackLink() {
 function enforcementBadge(policy: Policy) {
   const mandatory = policy.enforcement === 'mandatory';
   return (
-    <Badge tone={mandatory ? 'critical' : 'neutral'}>
+    <Badge tone={mandatory ? 'danger' : 'neutral'}>
       {mandatory ? 'Mandatory' : 'Advisory'} · v{policy.version}
     </Badge>
   );
@@ -112,7 +112,7 @@ export function PolicyDetailPage() {
       <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="font-display text-xl font-semibold text-ink">{policy.name}</h1>
+            <h1 className="text-xl font-semibold text-ink">{policy.name}</h1>
             {enforcementBadge(policy)}
           </div>
           <p className="mt-1 text-sm text-ink-3">
@@ -152,7 +152,7 @@ export function PolicyDetailPage() {
             disabled={locked}
             onChange={(event) => setDraft(event.target.value)}
             className={cn(
-              'mt-1.5 w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[9px] font-mono text-[13px] text-ink',
+              'mt-1.5 w-full rounded-[8px] border border-line-2 bg-surface px-[11px] py-[9px] font-mono text-[13px] text-ink',
               'placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
               'disabled:opacity-70',
             )}
@@ -161,7 +161,7 @@ export function PolicyDetailPage() {
           <div className="mt-2 flex flex-wrap items-center gap-3 text-[12px] text-ink-3">
             {dirty ? (
               <>
-                <span className="text-warning-ink">Unsaved changes</span>
+                <span className="text-warn-ink">Unsaved changes</span>
                 <button
                   type="button"
                   className="hover:text-ink-2"
@@ -174,7 +174,7 @@ export function PolicyDetailPage() {
               <span>Last updated {formatTimestamp(policy.updated_at)}</span>
             )}
             {save.isError && (
-              <span className="text-critical-ink">
+              <span className="text-danger-ink">
                 {save.error instanceof Error ? save.error.message : 'Something went wrong.'}
               </span>
             )}
@@ -198,7 +198,7 @@ export function PolicyDetailPage() {
           {canGovern && (
             <button
               type="button"
-              className="self-start text-[12px] text-ink-3 hover:text-critical-ink"
+              className="self-start text-[12px] text-ink-3 hover:text-danger-ink"
               onClick={() => navigate('/trust')}
             >
               Manage all policies →
@@ -236,7 +236,7 @@ function VersionHistory({
   };
 
   return (
-    <div className="mt-5 rounded border border-hairline bg-surface p-4 shadow-card">
+    <div className="mt-5 rounded border border-line bg-surface p-4">
       <h2 className="text-[14px] font-semibold text-ink">History</h2>
       <p className="mt-0.5 text-[12px] text-ink-3">
         Every edit is kept. Restoring loads an old version into the editor — saving it creates
@@ -245,11 +245,11 @@ function VersionHistory({
 
       {versions.isLoading && <p className="mt-3 text-[12.5px] text-ink-3">Loading…</p>}
       {versions.isError && (
-        <p className="mt-3 text-[12.5px] text-critical-ink">Couldn’t load this policy’s history.</p>
+        <p className="mt-3 text-[12.5px] text-danger-ink">Couldn’t load this policy’s history.</p>
       )}
 
       {versions.data && (
-        <ul className="mt-3 divide-y divide-hairline">
+        <ul className="mt-3 divide-y divide-line">
           {versions.data.items.map((entry: PolicyVersion) => (
             <li key={entry.id} className="flex items-center justify-between gap-3 py-2">
               <span className="text-[12.5px] text-ink-2">
@@ -291,7 +291,7 @@ function EnforcementRow({
   children: React.ReactNode;
 }) {
   return (
-    <li className="border-b border-hairline py-3 last:border-b-0 last:pb-0">
+    <li className="border-b border-line py-3 last:border-b-0 last:pb-0">
       <div className="flex items-center justify-between gap-3">
         <span className="text-[12.5px] font-medium text-ink">{title}</span>
         <Badge tone={tone === 'on' ? 'good' : 'neutral'} size="xs" className="shrink-0">
@@ -332,7 +332,7 @@ function EnforcementPanel({ policy }: { policy: Policy }) {
   const gated = mandatory && policySuites.length > 0;
 
   return (
-    <section className="rounded border border-hairline bg-surface p-4 shadow-card">
+    <section className="rounded border border-line bg-surface p-4">
       <h2 className="text-[15px] font-semibold text-ink">How it’s enforced</h2>
       <ul className="mt-1">
         <EnforcementRow title="Read by every agent, every turn" state="Always on" tone="on">
@@ -415,7 +415,7 @@ function EnforcementPanel({ policy }: { policy: Policy }) {
 function AppliesTo({ policy }: { policy: Policy }) {
   const mandatory = policy.enforcement === 'mandatory';
   return (
-    <section className="rounded border border-hairline bg-surface p-4 shadow-card">
+    <section className="rounded border border-line bg-surface p-4">
       <h2 className="text-[15px] font-semibold text-ink">Applies to</h2>
       <p className="mt-1 text-[12.5px] text-ink-2">
         {mandatory ? (

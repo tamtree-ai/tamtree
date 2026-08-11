@@ -21,7 +21,7 @@ export interface SkillRatingSpec {
   rating: SkillRating;
   label: string;
   /** `Notice` tone — error for blocked, warning for caution, and so on. */
-  tone: 'error' | 'warning' | 'info' | 'success';
+  tone: 'error' | 'warn' | 'info' | 'success';
   summary: string;
 }
 
@@ -43,7 +43,7 @@ const RATINGS: Record<SkillRating, SkillRatingSpec> = {
   caution: {
     rating: 'caution',
     label: 'Use with care',
-    tone: 'warning',
+    tone: 'warn',
     summary:
       'This skill passed and agents can attach it. There are a few things worth a look before you do.',
   },

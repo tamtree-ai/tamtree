@@ -315,12 +315,12 @@ export function actionBreakdown(byAction: Record<string, number>): { action: str
  * to it — so this only has to be defensible, not load-bearing.
  */
 export function actionTone(event: Pick<GuardrailEvent, 'action' | 'detector_error'>): string {
-  if (event.detector_error) return 'bg-warning-soft text-warning-ink';
+  if (event.detector_error) return 'bg-warn-soft text-warn-ink';
   if (event.action === 'block' || event.action === 'retract_and_regenerate') {
-    return 'bg-critical-soft text-critical-ink';
+    return 'bg-danger-soft text-danger-ink';
   }
   if (event.action === 'escalate_to_human' || event.action === 'flag') {
-    return 'bg-warning-soft text-warning-ink';
+    return 'bg-warn-soft text-warn-ink';
   }
   return 'bg-neutral-soft text-ink-2';
 }

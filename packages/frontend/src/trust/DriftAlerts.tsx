@@ -34,26 +34,26 @@ export function DriftAlerts() {
 
   return (
     <div
-      className="mt-6 overflow-hidden rounded border border-warning-soft bg-warning-soft/40"
+      className="mt-6 overflow-hidden rounded border border-warn-soft bg-warn-soft/40"
       data-testid="drift-alerts"
     >
       <div className="flex items-center gap-2 px-4 py-2.5">
-        <span className="h-2 w-2 shrink-0 rounded-full bg-warning" aria-hidden />
-        <h2 className="text-[13.5px] font-semibold text-warning-ink">
+        <span className="h-2 w-2 shrink-0 rounded-full bg-warn" aria-hidden />
+        <h2 className="text-[13.5px] font-semibold text-warn-ink">
           {items.length === 1
             ? '1 check is firing more than it used to'
             : `${items.length} checks are firing more than they used to`}
         </h2>
       </div>
-      <ul className="border-t border-warning-soft">
+      <ul className="border-t border-warn-soft">
         {items.map((alert) => (
           <li
             key={`${alert.detector}:${alert.flow_id}:${alert.flow_version}`}
-            className="border-b border-warning-soft/60 last:border-b-0"
+            className="border-b border-warn-soft/60 last:border-b-0"
           >
             <Link
               to={`/runs?flow=${alert.flow_id}&trust=flagged,redacted,regenerated,escalated,blocked`}
-              className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 px-4 py-2.5 hover:bg-warning-soft/60"
+              className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 px-4 py-2.5 hover:bg-warn-soft/60"
             >
               <span className="font-medium text-ink">{detectorCopy(alert.detector).name}</span>
               <span className="text-[13px] text-ink-2">

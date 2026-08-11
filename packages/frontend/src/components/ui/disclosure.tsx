@@ -39,7 +39,7 @@ export function Disclosure({
   return (
     <details
       open={defaultOpen}
-      className={cn('group rounded border border-hairline-2 bg-surface', className)}
+      className={cn('group rounded border border-line-2 bg-surface', className)}
     >
       <summary
         className={cn(
@@ -60,7 +60,7 @@ export function Disclosure({
           className="size-4 shrink-0 text-ink-3 transition-transform group-open:rotate-180"
         />
       </summary>
-      <div className="border-t border-hairline px-4 py-4">{children}</div>
+      <div className="border-t border-line px-4 py-4">{children}</div>
     </details>
   );
 }

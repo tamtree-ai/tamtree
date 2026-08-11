@@ -127,7 +127,7 @@ export function RunsPage() {
   );
   const attentionItems: AttentionItem[] = alerts.map((trigger) => ({
     id: trigger.trigger_id,
-    tone: 'critical',
+    tone: 'danger',
     icon: AlertTriangle,
     title: trigger.flow_name,
     meta: (
@@ -143,7 +143,7 @@ export function RunsPage() {
     <div className="p-8">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="font-display text-xl font-semibold text-ink">Runs</h1>
+          <h1 className="text-xl font-semibold text-ink">Runs</h1>
           <p className="mt-1 text-sm text-ink-3">
             Every time a workflow does its job, it shows up here — click any run to see what
             happened, step by step.
@@ -226,13 +226,13 @@ export function RunsPage() {
 
       {runs.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
       {runs.isError && (
-        <p className="mt-6 text-sm text-critical-ink">
+        <p className="mt-6 text-sm text-danger-ink">
           Couldn’t load your runs — refresh to try again.
         </p>
       )}
 
       {runs.data && items.length === 0 && (
-        <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-hairline-2 bg-surface px-6 py-16 text-center">
+        <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-line-2 bg-surface px-6 py-16 text-center">
           {filtered ? (
             // "Nothing matched" is a different problem from "nothing exists",
             // and sending someone to build a workflow would be wrong advice.
@@ -258,10 +258,10 @@ export function RunsPage() {
       )}
 
       {items.length > 0 && (
-        <div className="mt-6 overflow-hidden rounded border border-hairline bg-surface shadow-card">
+        <div className="mt-6 overflow-hidden rounded border border-line bg-surface">
           <table className="w-full text-left text-[13.5px]">
             <thead>
-              <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
+              <tr className="border-b border-line text-[12px] uppercase tracking-wide text-ink-3">
                 <th className="px-4.5 py-2.5 font-semibold">Workflow</th>
                 <th className="px-4.5 py-2.5 font-semibold">Status</th>
                 <th className="px-4.5 py-2.5 font-semibold">Checks</th>
@@ -276,7 +276,7 @@ export function RunsPage() {
               {items.map((run) => (
                 <tr
                   key={run.id}
-                  className="cursor-pointer border-b border-hairline last:border-b-0 hover:bg-surface-2"
+                  className="cursor-pointer border-b border-line last:border-b-0 hover:bg-surface-2"
                   onClick={() => void navigate(`/runs/${run.id}`)}
                 >
                   <td className="px-4.5 py-3">

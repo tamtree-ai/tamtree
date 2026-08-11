@@ -18,9 +18,9 @@ describe('CountChip', () => {
   it('tones warning distinctly from neutral', () => {
     const { container: neutral } = render(<CountChip count={2} label="needs review" />);
     const { container: warning } = render(
-      <CountChip count={2} label="needs review" tone="warning" />,
+      <CountChip count={2} label="needs review" tone="warn" />,
     );
     expect(neutral.firstElementChild?.className).toContain('bg-nested');
-    expect(warning.firstElementChild?.className).toContain('bg-warning-soft');
+    expect(warning.firstElementChild?.className).toContain('bg-warn-soft');
   });
 });

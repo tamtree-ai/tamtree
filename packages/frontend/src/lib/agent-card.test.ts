@@ -122,17 +122,17 @@ describe('agentAttentionTone', () => {
 
   it('warns on a suspended tool', () => {
     const agent = makeAgent({ tools: [makeTool({ review_status: 'suspended' })] });
-    expect(agentAttentionTone(agent)).toBe('warning');
+    expect(agentAttentionTone(agent)).toBe('warn');
   });
 
   it('warns on a tool pending review', () => {
     const agent = makeAgent({ tools: [makeTool({ review_status: 'pending_review' })] });
-    expect(agentAttentionTone(agent)).toBe('warning');
+    expect(agentAttentionTone(agent)).toBe('warn');
   });
 
   it('warns on a quarantined skill', () => {
     const agent = makeAgent({ skills: [makeSkill({ scan_status: 'quarantined' })] });
-    expect(agentAttentionTone(agent)).toBe('warning');
+    expect(agentAttentionTone(agent)).toBe('warn');
   });
 
   it('does not warn on an approved tool or a clean skill', () => {

@@ -72,10 +72,10 @@ export function AskDrawer({ isOpen, onClose }: AskDrawerProps) {
         role="dialog"
         aria-modal="false"
         aria-label="Ask about Tamtree"
-        className="fixed inset-y-0 right-0 z-[70] flex w-[min(486px,100vw)] flex-col border-l border-hairline-2 bg-surface shadow-card-lg animate-[slideInRight_250ms_ease_forwards]"
+        className="fixed inset-y-0 right-0 z-[70] flex w-[min(486px,100vw)] flex-col border-l border-line-2 bg-surface shadow-pop animate-[slideInRight_250ms_ease_forwards]"
       >
         {/* Decision 0a: glass on floating layers only — here, just the header. */}
-        <div className="glass flex items-start gap-2.5 border-b border-hairline px-4 py-3.5">
+        <div className="glass flex items-start gap-2.5 border-b border-line px-4 py-3.5">
           <Sparkles className="mt-0.5 h-[18px] w-[18px] shrink-0 text-brand" aria-hidden />
           <div className="min-w-0 flex-1 text-[14px] font-semibold text-ink">Ask</div>
           <button

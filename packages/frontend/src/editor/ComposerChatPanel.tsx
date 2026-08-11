@@ -306,12 +306,12 @@ export function ComposerChatPanel({
   const examples = flowType === 'crew' ? CREW_EXAMPLES : PIPELINE_EXAMPLES;
 
   return (
-    <aside className="flex min-h-0 flex-col border-l border-hairline bg-surface">
-      <div className="flex items-center gap-2 border-b border-hairline px-3.5 py-2.5">
+    <aside className="flex min-h-0 flex-col border-l border-line bg-surface">
+      <div className="flex items-center gap-2 border-b border-line px-3.5 py-2.5">
         <h2 className="text-[13.5px] font-semibold text-ink">Composer</h2>
         {hasProfiles && (
           <select
-            className="ml-auto max-w-[45%] truncate rounded-[8px] border border-hairline-2 bg-nested px-2 py-1 text-[12px] text-ink"
+            className="ml-auto max-w-[45%] truncate rounded-[8px] border border-line-2 bg-nested px-2 py-1 text-[12px] text-ink"
             aria-label="Model"
             value={activeProfileId ?? ''}
             disabled={busy}
@@ -328,7 +328,7 @@ export function ComposerChatPanel({
 
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-3.5 py-3">
         {!hasProfiles && !profiles.isLoading ? (
-          <div className="flex flex-col items-center justify-center rounded border border-dashed border-hairline-2 bg-surface px-6 py-12 text-center">
+          <div className="flex flex-col items-center justify-center rounded border border-dashed border-line-2 bg-surface px-6 py-12 text-center">
             <p className="text-sm text-ink-2">No models yet.</p>
             <p className="mt-1 text-xs text-ink-3">
               The Composer runs on your own model profiles.
@@ -348,7 +348,7 @@ export function ComposerChatPanel({
                 <button
                   key={example}
                   type="button"
-                  className="rounded-[9px] border border-hairline-2 bg-surface-2 px-2.5 py-1.5 text-left text-[12px] text-ink-2 hover:bg-hover"
+                  className="rounded-[9px] border border-line-2 bg-surface-2 px-2.5 py-1.5 text-left text-[12px] text-ink-2 hover:bg-hover"
                   onClick={() => setPrefill({ text: example, nonce: index + prefill.nonce + 1 })}
                 >
                   {example}
@@ -359,10 +359,10 @@ export function ComposerChatPanel({
         ) : (
           <ChatMessageList items={messages} onSelectNode={onSelectNode} />
         )}
-        {error && <p className="mt-2 text-[12.5px] text-critical-ink">{error}</p>}
+        {error && <p className="mt-2 text-[12.5px] text-danger-ink">{error}</p>}
       </div>
 
-      <div className="border-t border-hairline px-3.5 py-3">
+      <div className="border-t border-line px-3.5 py-3">
         {busy && (
           <div className="mb-2 flex items-center gap-2 text-[12px] text-ink-3">
             <span className="animate-pulse">Composer is editing…</span>

@@ -43,36 +43,36 @@ describe('toolBadge', () => {
   it('warns that a side-effecting tool pauses for approval', () => {
     expect(toolBadge(tool({ side_effecting: true }))).toEqual({
       label: '✋ Approval required',
-      tone: 'warning',
+      tone: 'warn',
     });
   });
 
   it('lets status decay outrank risk — a suspended tool will not run at all', () => {
     expect(toolBadge(tool({ side_effecting: true, review_status: 'suspended' }))).toEqual({
       label: 'Suspended — won’t run',
-      tone: 'critical',
+      tone: 'danger',
     });
     expect(toolBadge(tool({ review_status: 'pending_review' }))).toEqual({
       label: 'Changed — needs review',
-      tone: 'critical',
+      tone: 'danger',
     });
   });
 
   it('says a granted side-effecting tool runs without asking (hil-gate-triage phase 3)', () => {
     expect(
       toolBadge(tool({ side_effecting: true, allow_autonomous: true })),
-    ).toEqual({ label: 'Runs without asking', tone: 'warning' });
+    ).toEqual({ label: 'Runs without asking', tone: 'warn' });
   });
 
   it('still lets status decay outrank a grant — a suspended or needs-review tool still won\'t run', () => {
     expect(
       toolBadge(tool({ side_effecting: true, allow_autonomous: true, review_status: 'suspended' })),
-    ).toEqual({ label: 'Suspended — won’t run', tone: 'critical' });
+    ).toEqual({ label: 'Suspended — won’t run', tone: 'danger' });
     expect(
       toolBadge(
         tool({ side_effecting: true, allow_autonomous: true, review_status: 'pending_review' }),
       ),
-    ).toEqual({ label: 'Changed — needs review', tone: 'critical' });
+    ).toEqual({ label: 'Changed — needs review', tone: 'danger' });
   });
 
   it('ignores a grant on a read-only tool', () => {
@@ -104,10 +104,10 @@ describe('skillBadge', () => {
   });
 
   it('flags a skill that is still scanning or quarantined', () => {
-    expect(skillBadge(skill({ scan_status: 'pending' }))?.tone).toBe('warning');
+    expect(skillBadge(skill({ scan_status: 'pending' }))?.tone).toBe('warn');
     expect(skillBadge(skill({ scan_status: 'quarantined' }))).toEqual({
       label: 'Quarantined',
-      tone: 'critical',
+      tone: 'danger',
     });
   });
 });
@@ -151,7 +151,7 @@ describe('item builders', () => {
 describe('withAutonomy (hil-gate-triage phase 3)', () => {
   it('shows the granted badge and rewords the Risk fact for a gated tool', () => {
     const item = withAutonomy(toolItem(tool({ side_effecting: true })), true);
-    expect(item.badge).toEqual({ label: 'Runs without asking', tone: 'warning' });
+    expect(item.badge).toEqual({ label: 'Runs without asking', tone: 'warn' });
     expect(item.facts).toContainEqual({
       label: 'Risk',
       value: 'Performs a real action — you have allowed this agent to run it without asking',
@@ -160,7 +160,7 @@ describe('withAutonomy (hil-gate-triage phase 3)', () => {
 
   it('leaves the badge alone when not granted', () => {
     const item = withAutonomy(toolItem(tool({ side_effecting: true })), false);
-    expect(item.badge).toEqual({ label: '✋ Approval required', tone: 'warning' });
+    expect(item.badge).toEqual({ label: '✋ Approval required', tone: 'warn' });
   });
 
   it('leaves a suspended/needs-review badge alone even when granted — status decay still outranks it', () => {
@@ -168,13 +168,13 @@ describe('withAutonomy (hil-gate-triage phase 3)', () => {
       toolItem(tool({ side_effecting: true, review_status: 'suspended' })),
       true,
     );
-    expect(suspended.badge).toEqual({ label: 'Suspended — won’t run', tone: 'critical' });
+    expect(suspended.badge).toEqual({ label: 'Suspended — won’t run', tone: 'danger' });
 
     const pending = withAutonomy(
       toolItem(tool({ side_effecting: true, review_status: 'pending_review' })),
       true,
     );
-    expect(pending.badge).toEqual({ label: 'Changed — needs review', tone: 'critical' });
+    expect(pending.badge).toEqual({ label: 'Changed — needs review', tone: 'danger' });
   });
 
   it('leaves a read-only (ungated) row untouched even if passed true', () => {
@@ -198,7 +198,7 @@ describe('buildAttachmentItems', () => {
     expect(rows[1]).toMatchObject({
       id: 'gone',
       name: 'Unavailable',
-      badge: { label: 'Unavailable', tone: 'critical' },
+      badge: { label: 'Unavailable', tone: 'danger' },
     });
   });
 });

@@ -9,7 +9,7 @@
 
 import type { Skill, SkillSource, ScanStatus } from './skills';
 
-export type SkillBadgeTone = 'good' | 'warning' | 'critical';
+export type SkillBadgeTone = 'good' | 'warn' | 'danger';
 
 export interface SkillStatusSpec {
   label: string;
@@ -30,12 +30,12 @@ export const SKILL_STATUS: Record<ScanStatus, SkillStatusSpec> = {
   },
   pending: {
     label: 'Checking…',
-    tone: 'warning',
+    tone: 'warn',
     hint: 'Waiting for the safety check — usually under a minute.',
   },
   quarantined: {
     label: 'Quarantined',
-    tone: 'critical',
+    tone: 'danger',
     hint: 'Tamtree blocked this skill, so no agent can attach it.',
   },
 };
@@ -102,9 +102,9 @@ export function attachmentLabel(count: number): string {
 
 /** The card border tone. A blocked skill is a real problem; one still being
  *  checked is not, so it stays neutral — the badge already says so. */
-export function skillAttentionTone(skill: Skill): 'neutral' | 'warning' | 'critical' {
-  if (skill.scan_status === 'quarantined') return 'critical';
-  if (skill.scan_findings.some((finding) => finding.severity === 'warn')) return 'warning';
+export function skillAttentionTone(skill: Skill): 'neutral' | 'warn' | 'danger' {
+  if (skill.scan_status === 'quarantined') return 'danger';
+  if (skill.scan_findings.some((finding) => finding.severity === 'warn')) return 'warn';
   return 'neutral';
 }
 

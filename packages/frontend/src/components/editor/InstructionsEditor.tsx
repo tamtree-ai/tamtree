@@ -170,13 +170,13 @@ export function InstructionsEditor({
           aria-pressed={raw}
           aria-label="Raw markdown"
           onClick={() => setRaw((m) => !m)}
-          className="flex items-center gap-0.5 rounded-[7px] border border-hairline-2 bg-surface-2 p-0.5"
+          className="flex items-center gap-0.5 rounded-[7px] border border-line-2 bg-surface-2 p-0.5"
         >
           <span
             aria-hidden
             className={cn(
               'rounded-[5px] px-2 py-[3px] text-[11px]',
-              raw ? 'text-ink-3' : 'bg-surface font-semibold text-ink shadow-card',
+              raw ? 'text-ink-3' : 'bg-surface font-semibold text-ink',
             )}
           >
             WYSIWYG
@@ -194,7 +194,7 @@ export function InstructionsEditor({
       </div>
 
       {lossy && (
-        <div className="rounded-[8px] border border-hairline bg-surface-2 px-3 py-2.5 text-[12px] text-ink-2">
+        <div className="rounded-[8px] border border-line bg-surface-2 px-3 py-2.5 text-[12px] text-ink-2">
           This text uses formatting the visual editor would change — edit it as markdown, or{' '}
           <button
             type="button"
@@ -207,7 +207,7 @@ export function InstructionsEditor({
         </div>
       )}
 
-      <div className="rounded-[8px] border border-hairline-2 bg-surface focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-brand">
+      <div className="rounded-[8px] border border-line-2 bg-surface focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-brand">
         {raw && (
           <textarea
             ref={rawRef}
@@ -247,7 +247,7 @@ export function InstructionsEditor({
 function Toolbar({ editor }: { editor: Editor | null }) {
   if (!editor) return null;
   return (
-    <div className="flex flex-wrap items-center gap-0.5 border-b border-hairline px-1.5 py-1">
+    <div className="flex flex-wrap items-center gap-0.5 border-b border-line px-1.5 py-1">
       <ToolbarButton
         label="Bold"
         icon={<Bold size={14} />}
@@ -344,5 +344,5 @@ function ToolbarButton({
 }
 
 function ToolbarSeparator() {
-  return <span aria-hidden className="mx-1 h-4 w-px bg-hairline-2" />;
+  return <span aria-hidden className="mx-1 h-4 w-px bg-line-2" />;
 }

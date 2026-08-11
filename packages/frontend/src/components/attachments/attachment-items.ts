@@ -18,7 +18,7 @@ import type { Skill } from '../../lib/skills';
 import type { Tool } from '../../lib/tools';
 
 /** Badge tones map onto the product's soft/ink token pairs. */
-export type AttachmentBadgeTone = 'neutral' | 'warning' | 'critical';
+export type AttachmentBadgeTone = 'neutral' | 'warn' | 'danger';
 
 export interface AttachmentBadge {
   label: string;
@@ -85,7 +85,7 @@ export function toolSource(tool: {
 /** The badge a granted side-effecting tool shows. One constant, because
  *  `toolBadge` and `withAutonomy` both reach for it and the two must never
  *  say different things about the same state. */
-const AUTONOMOUS_BADGE: AttachmentBadge = { label: 'Runs without asking', tone: 'warning' };
+const AUTONOMOUS_BADGE: AttachmentBadge = { label: 'Runs without asking', tone: 'warn' };
 
 /**
  * The single badge a tool row shows. Status decay outranks risk: a suspended
@@ -101,19 +101,19 @@ export function toolBadge(tool: {
   allow_autonomous?: boolean;
 }): AttachmentBadge {
   if (tool.review_status === 'suspended') {
-    return { label: 'Suspended — won’t run', tone: 'critical' };
+    return { label: 'Suspended — won’t run', tone: 'danger' };
   }
   if (tool.review_status === 'pending_review') {
-    return { label: 'Changed — needs review', tone: 'critical' };
+    return { label: 'Changed — needs review', tone: 'danger' };
   }
   if (tool.side_effecting && tool.allow_autonomous) return AUTONOMOUS_BADGE;
-  if (tool.side_effecting) return { label: '✋ Approval required', tone: 'warning' };
+  if (tool.side_effecting) return { label: '✋ Approval required', tone: 'warn' };
   return { label: 'Read-only', tone: 'neutral' };
 }
 
 export function skillBadge(skill: { scan_status: string }): AttachmentBadge | undefined {
-  if (skill.scan_status === 'pending') return { label: 'Still being checked', tone: 'warning' };
-  if (skill.scan_status === 'quarantined') return { label: 'Quarantined', tone: 'critical' };
+  if (skill.scan_status === 'pending') return { label: 'Still being checked', tone: 'warn' };
+  if (skill.scan_status === 'quarantined') return { label: 'Quarantined', tone: 'danger' };
   return undefined; // clean — the row's "safety-checked" detail line says it
 }
 
@@ -156,7 +156,7 @@ export function toolItem(tool: AgentToolSummary | Tool): AttachmentItem {
  * returned unchanged: it was never gated, so a grant means nothing on it.
  */
 export function withAutonomy(item: AttachmentItem, allowAutonomous: boolean): AttachmentItem {
-  if (!item.gated || !allowAutonomous || item.badge?.tone === 'critical') return item;
+  if (!item.gated || !allowAutonomous || item.badge?.tone === 'danger') return item;
   return {
     ...item,
     badge: AUTONOMOUS_BADGE,
@@ -227,7 +227,7 @@ export function unavailableItem(id: string): AttachmentItem {
     id,
     name: 'Unavailable',
     detail: 'This item no longer exists — remove it.',
-    badge: { label: 'Unavailable', tone: 'critical' },
+    badge: { label: 'Unavailable', tone: 'danger' },
   };
 }
 

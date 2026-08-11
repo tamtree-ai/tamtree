@@ -45,7 +45,7 @@ export function RoutingPage() {
   return (
     <div className="p-8">
       <div>
-        <h1 className="font-display text-xl font-semibold text-ink">Routing</h1>
+        <h1 className="text-xl font-semibold text-ink">Routing</h1>
         <p className="mt-1 text-sm text-ink-3">
           Group your models into three tiers. Agents and workflow steps pick a tier instead of a
           single model — a tier tries its models in order, moving to the next if one fails.
@@ -56,7 +56,7 @@ export function RoutingPage() {
         <p className="mt-6 text-sm text-ink-3">Loading…</p>
       )}
       {(rules.isError || models.isError) && (
-        <p className="mt-6 text-sm text-critical-ink">
+        <p className="mt-6 text-sm text-danger-ink">
           Couldn’t load routing — refresh to try again.
         </p>
       )}
@@ -64,7 +64,7 @@ export function RoutingPage() {
       {rules.data && models.data && (
         <div className="mt-6 flex flex-col gap-5">
           {profileNames.length === 0 && (
-            <div className="rounded border border-dashed border-hairline-2 bg-surface px-6 py-8 text-center text-sm text-ink-2">
+            <div className="rounded border border-dashed border-line-2 bg-surface px-6 py-8 text-center text-sm text-ink-2">
               Add model profiles on the <span className="font-medium">Models</span> page first, then
               group them into tiers here.
             </div>
@@ -126,14 +126,14 @@ function TierEditor({
   };
 
   return (
-    <div className="rounded border border-hairline bg-surface p-5 shadow-card">
+    <div className="rounded border border-line bg-surface p-5">
       <div className="flex items-baseline justify-between">
         <div>
           <h2 className="text-[15px] font-semibold text-ink">{MODEL_TIER_LABEL[tier]}</h2>
           <p className="mt-0.5 text-[12.5px] text-ink-3">{MODEL_TIER_HINT[tier]}</p>
         </div>
         <div className="flex items-center gap-3">
-          {save.isError && <span className="text-[12.5px] text-critical-ink">Couldn’t save.</span>}
+          {save.isError && <span className="text-[12.5px] text-danger-ink">Couldn’t save.</span>}
           <Button size="sm" disabled={!dirty || save.isPending} onClick={() => save.mutate()}>
             Save
           </Button>
@@ -142,14 +142,14 @@ function TierEditor({
 
       <ol className="mt-4 flex flex-col gap-1.5">
         {current.length === 0 && (
-          <li className="rounded border border-dashed border-hairline-2 px-3 py-3 text-[13px] text-ink-3">
+          <li className="rounded border border-dashed border-line-2 px-3 py-3 text-[13px] text-ink-3">
             No models — this tier falls back to the pinned model or workspace default.
           </li>
         )}
         {current.map((name, index) => (
           <li
             key={name}
-            className="flex items-center gap-2 rounded border border-hairline px-3 py-2 text-[13px] text-ink"
+            className="flex items-center gap-2 rounded border border-line px-3 py-2 text-[13px] text-ink"
           >
             <span className="w-5 text-center text-[12px] font-medium text-ink-3">{index + 1}</span>
             <span className="flex-1 truncate">{name}</span>
@@ -175,7 +175,7 @@ function TierEditor({
               type="button"
               aria-label={`Remove ${name}`}
               onClick={() => setNames(current.filter((n) => n !== name))}
-              className="rounded p-1 text-ink-3 hover:text-critical-ink"
+              className="rounded p-1 text-ink-3 hover:text-danger-ink"
             >
               <X size={15} />
             </button>

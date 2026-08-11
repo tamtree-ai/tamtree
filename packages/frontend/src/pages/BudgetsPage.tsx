@@ -62,7 +62,7 @@ function usageMeter(summary: UsageSummary) {
     <div className="mt-4">
       <div className="flex items-baseline justify-between text-[13px]">
         <span className="text-ink-2">Budget usage</span>
-        <span className={cn('font-semibold', over ? 'text-critical-ink' : 'text-ink')}>
+        <span className={cn('font-semibold', over ? 'text-danger-ink' : 'text-ink')}>
           {formatUsd(spent)} of {formatUsd(limit)}
         </span>
       </div>
@@ -77,13 +77,13 @@ function usageMeter(summary: UsageSummary) {
         <div
           className={cn(
             'h-full rounded-full transition-[width]',
-            over ? 'bg-critical-ink' : ratio >= 0.85 ? 'bg-running-ink' : 'bg-brand',
+            over ? 'bg-danger-ink' : ratio >= 0.85 ? 'bg-running-ink' : 'bg-brand',
           )}
           style={{ width: `${Math.max(ratio * 100, spent > 0 ? 2 : 0)}%` }}
         />
       </div>
       {over && (
-        <p className="mt-2 text-[12.5px] text-critical-ink">
+        <p className="mt-2 text-[12.5px] text-danger-ink">
           You&apos;ve reached your monthly budget — new runs are paused until you raise the limit or
           the month resets.
         </p>
@@ -94,7 +94,7 @@ function usageMeter(summary: UsageSummary) {
 
 function UsageCard({ summary }: { summary: UsageSummary }) {
   return (
-    <section className="rounded border border-hairline bg-surface p-5 shadow-card">
+    <section className="rounded border border-line bg-surface p-5">
       <h2 className="text-[15px] font-semibold text-ink">Spent this month</h2>
       <p className="mt-1 text-sm text-ink-3">{formatMonth(summary.month)} usage for this workspace.</p>
       <dl className="mt-4 grid gap-3 sm:grid-cols-3">
@@ -161,7 +161,7 @@ function BudgetForm({
           New runs are blocked once spend this month reaches this amount.
         </p>
       </div>
-      <div className="flex items-center justify-between gap-3 rounded border border-hairline bg-surface-2 px-3 py-2.5">
+      <div className="flex items-center justify-between gap-3 rounded border border-line bg-surface-2 px-3 py-2.5">
         <div>
           <p className="text-[13px] font-medium text-ink">Enforce budget</p>
           <p className="text-[12.5px] text-ink-3">When off, usage is tracked but runs are not blocked.</p>
@@ -169,7 +169,7 @@ function BudgetForm({
         <Switch checked={enabled} onCheckedChange={setEnabled} aria-label="Enforce budget" />
       </div>
       {save.isError && (
-        <p className="text-sm text-critical-ink">
+        <p className="text-sm text-danger-ink">
           {save.error instanceof Error ? save.error.message : 'Could not save the budget.'}
         </p>
       )}
@@ -235,7 +235,7 @@ export function BudgetsPage() {
   return (
     <div className="p-8">
       <div>
-        <h1 className="font-display text-xl font-semibold text-ink">Budgets</h1>
+        <h1 className="text-xl font-semibold text-ink">Budgets</h1>
         <p className="mt-1 text-sm text-ink-3">
           See what this workspace has spent on AI this month and set a monthly cap so new runs pause
           when you reach it.
@@ -244,7 +244,7 @@ export function BudgetsPage() {
 
       {summary.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
       {summary.isError && (
-        <p className="mt-6 text-sm text-critical-ink">
+        <p className="mt-6 text-sm text-danger-ink">
           Couldn&apos;t load usage — refresh to try again.
         </p>
       )}
@@ -253,7 +253,7 @@ export function BudgetsPage() {
         <div className="mt-6 max-w-3xl space-y-6">
           <UsageCard summary={summary.data} />
 
-          <section className="rounded border border-hairline bg-surface p-5 shadow-card">
+          <section className="rounded border border-line bg-surface p-5">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2 className="text-[15px] font-semibold text-ink">Monthly budget</h2>
@@ -274,7 +274,7 @@ export function BudgetsPage() {
             </div>
 
             {budget && !editing && (
-              <div className="mt-3 flex items-center justify-between gap-3 rounded border border-hairline bg-surface-2 px-3 py-2.5">
+              <div className="mt-3 flex items-center justify-between gap-3 rounded border border-line bg-surface-2 px-3 py-2.5">
                 <div>
                   <p className="text-[13px] font-medium text-ink">Enforce budget</p>
                   <p className="text-[12.5px] text-ink-3">

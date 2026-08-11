@@ -273,7 +273,7 @@ function ServerActionsMenu({
           aria-label={`Actions for ${server.name}`}
           className={
             triggerClassName ??
-            'rounded-[8px] bg-surface p-1.5 text-ink-3 shadow-card hover:bg-hover hover:text-ink'
+            'rounded-[8px] bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink'
           }
         >
           <MoreVertical size={15} aria-hidden />
@@ -319,7 +319,7 @@ function ServerPinToggle({
         onToggle();
       }}
       className={cn(
-        'rounded-[8px] bg-surface p-1.5 shadow-card transition-opacity hover:bg-hover',
+        'rounded-[8px] bg-surface p-1.5 transition-opacity hover:bg-hover',
         pinned
           ? 'text-brand opacity-100'
           : 'text-ink-3 opacity-0 hover:text-ink group-hover:opacity-100 group-focus-within:opacity-100',
@@ -335,7 +335,7 @@ function ConnectTile({ onClick }: { onClick: () => void }) {
     <button
       type="button"
       onClick={onClick}
-      className="flex min-h-[128px] flex-col items-center justify-center gap-1.5 rounded border border-dashed border-hairline-2 bg-surface p-4 text-center text-ink-3 transition hover:border-hairline hover:text-ink-2"
+      className="flex min-h-[128px] flex-col items-center justify-center gap-1.5 rounded border border-dashed border-line-2 bg-surface p-4 text-center text-ink-3 transition hover:border-line hover:text-ink-2"
     >
       <Plus className="h-5 w-5" aria-hidden />
       <span className="text-[13px] font-medium">Connect another server</span>
@@ -373,7 +373,7 @@ function ServerCard({
     <EntityCard
       to={`/tools/servers/${server.id}`}
       tone={tone}
-      leading={<IdentityTile id={server.id} label={server.name} tone={tone === 'warning' ? 'warning' : undefined} />}
+      leading={<IdentityTile id={server.id} label={server.name} tone={tone === 'warn' ? 'warn' : undefined} />}
       title={server.name}
       badge={<Identifier>{authTypeLabel(server.auth_type)}</Identifier>}
       // R2-F-012/R3-F-008: omit the slot rather than fill it with "No
@@ -448,10 +448,10 @@ function ServersTable({
 }) {
   const navigate = useNavigate();
   return (
-    <div className="mt-4 overflow-hidden rounded border border-hairline bg-surface shadow-card">
+    <div className="mt-4 overflow-hidden rounded border border-line bg-surface">
       <table className="w-full text-left text-[13.5px]">
         <thead>
-          <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
+          <tr className="border-b border-line text-[12px] uppercase tracking-wide text-ink-3">
             <th className="px-4.5 py-2.5 font-semibold">Name</th>
             <th className="px-4.5 py-2.5 font-semibold">Description</th>
             <th className="px-4.5 py-2.5 font-semibold">Tools</th>
@@ -465,7 +465,7 @@ function ServersTable({
             return (
               <tr
                 key={server.id}
-                className="cursor-pointer border-b border-hairline last:border-b-0 hover:bg-surface-2"
+                className="cursor-pointer border-b border-line last:border-b-0 hover:bg-surface-2"
                 onClick={() => navigate(`/tools/servers/${server.id}`)}
               >
                 <td className="px-4.5 py-3 font-medium text-ink">
@@ -559,7 +559,7 @@ function ServerCardSkeleton() {
   return (
     <div
       aria-hidden
-      className="flex min-h-[128px] flex-col gap-3 rounded border border-hairline bg-surface p-4 shadow-card"
+      className="flex min-h-[128px] flex-col gap-3 rounded border border-line bg-surface p-4"
     >
       <div className="flex items-start gap-3">
         <Skeleton className="h-10 w-10 shrink-0 rounded-[10px]" />
@@ -747,7 +747,7 @@ export function ToolsPage() {
       )}
 
       {servers.isError && (
-        <p className="mt-6 text-sm text-critical-ink">
+        <p className="mt-6 text-sm text-danger-ink">
           Couldn’t load your MCP servers — refresh to try again.
         </p>
       )}
@@ -984,7 +984,7 @@ function AllToolsTable({
   if (loading) return <p className="mt-6 text-sm text-ink-3">Loading…</p>;
   if (error) {
     return (
-      <p className="mt-6 text-sm text-critical-ink">Couldn’t load your tools — refresh to try again.</p>
+      <p className="mt-6 text-sm text-danger-ink">Couldn’t load your tools — refresh to try again.</p>
     );
   }
   if (tools.length === 0) {
@@ -997,10 +997,10 @@ function AllToolsTable({
     );
   }
   return (
-    <div className="mt-4 overflow-hidden rounded border border-hairline bg-surface shadow-card">
+    <div className="mt-4 overflow-hidden rounded border border-line bg-surface">
       <table className="w-full text-left text-[13.5px]">
         <thead>
-          <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
+          <tr className="border-b border-line text-[12px] uppercase tracking-wide text-ink-3">
             <th className="px-4.5 py-2.5 font-semibold">Tool</th>
             <th className="px-4.5 py-2.5 font-semibold">Comes from</th>
             <th className="px-4.5 py-2.5 font-semibold">Risk</th>
@@ -1011,7 +1011,7 @@ function AllToolsTable({
             <tr
               key={tool.id}
               onClick={() => onSelect(tool)}
-              className="cursor-pointer border-b border-hairline last:border-b-0 hover:bg-surface-2"
+              className="cursor-pointer border-b border-line last:border-b-0 hover:bg-surface-2"
             >
               <td className="px-4.5 py-3 align-top">
                 <div className="font-medium text-ink">{tool.name}</div>

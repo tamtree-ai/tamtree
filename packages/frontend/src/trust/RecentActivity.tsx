@@ -75,7 +75,7 @@ export function RecentActivity({ range: controlledRange, onRangeChange, onSelect
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-[15px] font-semibold text-ink">Recent activity</h2>
         <div
-          className="flex overflow-hidden rounded-[10px] border border-hairline-2"
+          className="flex overflow-hidden rounded-[10px] border border-line-2"
           role="group"
           aria-label="Time range"
         >
@@ -97,7 +97,7 @@ export function RecentActivity({ range: controlledRange, onRangeChange, onSelect
       </div>
 
       {stats.isError && (
-        <p className="mt-4 text-sm text-critical-ink">
+        <p className="mt-4 text-sm text-danger-ink">
           Couldn’t load guardrail activity — refresh to try again.
         </p>
       )}

@@ -110,7 +110,7 @@ function EditableFlowName({
           setEditing(false);
         }
       }}
-      className="max-w-[280px] rounded border border-hairline-2 bg-surface px-1.5 py-0.5 text-[14px] font-[650] text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+      className="max-w-[280px] rounded border border-line-2 bg-surface px-1.5 py-0.5 text-[14px] font-[650] text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
     />
   );
 }
@@ -417,7 +417,7 @@ export function FlowEditorPage() {
   }
   if (flowQuery.isError || manifestsQuery.isError || !editorDefinition) {
     return (
-      <div className="flex h-full items-center justify-center text-critical-ink">
+      <div className="flex h-full items-center justify-center text-danger-ink">
         Couldn’t load this workflow — refresh to try again.
       </div>
     );
@@ -449,7 +449,7 @@ export function FlowEditorPage() {
     refusal instanceof Error && refusalIssues.length === 0 ? refusal.message : null;
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center gap-3 border-b border-hairline bg-surface px-4 py-2">
+      <div className="flex items-center gap-3 border-b border-line bg-surface px-4 py-2">
         <Link to="/flows" className="text-[13px] font-medium text-ink-3 hover:text-ink">
           ← Workflows
         </Link>
@@ -469,16 +469,16 @@ export function FlowEditorPage() {
           </span>
         )}
         {flowLevelLint.map((issue) => (
-          <span key={issue.message} className="truncate text-[12.5px] font-medium text-warning-ink">
+          <span key={issue.message} className="truncate text-[12.5px] font-medium text-warn-ink">
             ⚠ {issue.message}
           </span>
         ))}
         {progress && <RunChip progress={progress} />}
         {progress?.error && (
-          <span className="truncate text-[12.5px] text-critical-ink">{progress.error}</span>
+          <span className="truncate text-[12.5px] text-danger-ink">{progress.error}</span>
         )}
         {run.isError && (
-          <span className="truncate text-[12.5px] text-critical-ink">
+          <span className="truncate text-[12.5px] text-danger-ink">
             {runTriggerErrorMessage(run.error)}
           </span>
         )}
@@ -535,7 +535,7 @@ export function FlowEditorPage() {
       {isManagedByCode && (
         <div
           role="alert"
-          className="flex items-center gap-2 border-b border-hairline bg-warning-soft px-4 py-2 text-[12.5px] font-medium text-warning-ink"
+          className="flex items-center gap-2 border-b border-line bg-warn-soft px-4 py-2 text-[12.5px] font-medium text-warn-ink"
         >
           <span aria-hidden>⚠</span>
           <span>

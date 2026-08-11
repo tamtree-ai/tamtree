@@ -68,7 +68,7 @@ function ToolRow({
   pending: boolean;
 }) {
   return (
-    <details className="group border-b border-hairline last:border-0">
+    <details className="group border-b border-line last:border-0">
       <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 hover:bg-hover [&::-webkit-details-marker]:hidden">
         <ChevronRight
           aria-hidden
@@ -80,7 +80,7 @@ function ToolRow({
         </div>
         <ToolRiskIndicator tool={tool} />
       </summary>
-      <div className="border-t border-hairline px-4 py-4">
+      <div className="border-t border-line px-4 py-4">
         <ParamTable schema={tool.input_schema} />
         <div className="mt-4 flex items-center justify-between gap-3">
           <Button variant="ghost" size="sm" onClick={() => onTest(tool)}>
@@ -111,19 +111,19 @@ function GroupHeader({
   label: string;
   count: number;
   description?: string;
-  tone?: 'warning';
+  tone?: 'warn';
 }) {
   return (
     <div
       className={cn(
-        'flex flex-col gap-1 border-b border-hairline px-4 py-2.5',
-        tone === 'warning' ? 'bg-warning-soft/40' : 'bg-surface-2',
+        'flex flex-col gap-1 border-b border-line px-4 py-2.5',
+        tone === 'warn' ? 'bg-warn-soft/40' : 'bg-surface-2',
       )}
     >
       <span
         className={cn(
           'text-[12px] font-semibold tracking-wide uppercase',
-          tone === 'warning' ? 'text-warning-ink' : 'text-ink-3',
+          tone === 'warn' ? 'text-warn-ink' : 'text-ink-3',
         )}
       >
         {label} · {count}
@@ -149,7 +149,7 @@ function ToolGroup({
   label: string;
   count: number;
   description?: string;
-  tone?: 'warning';
+  tone?: 'warn';
   tools: Tool[];
   canGovern: boolean;
   onTest: (tool: Tool) => void;
@@ -218,7 +218,7 @@ function AsksPersonGroup({
       />
       {readOnlyDeclared.length > 0 && (
         <>
-          <div className="flex items-center justify-between gap-3 border-b border-hairline px-4 py-1.5">
+          <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-1.5">
             <span className="text-[11px] font-medium text-ink-3">{readOnlySubgroupLabel(readOnlyDeclared.length)}</span>
             {canGovern && onBulkMarkReadOnly && (
               <Button variant="ghost" size="sm" onClick={() => onBulkMarkReadOnly(readOnlyDeclared)}>
@@ -241,7 +241,7 @@ function AsksPersonGroup({
       {rest.length > 0 && (
         <>
           {readOnlyDeclared.length > 0 && (
-            <div className="border-b border-hairline px-4 py-1.5">
+            <div className="border-b border-line px-4 py-1.5">
               <span className="text-[11px] font-medium text-ink-3">{otherSubgroupLabel(rest.length)}</span>
             </div>
           )}
@@ -366,7 +366,7 @@ export function McpServerToolsSection({
           </div>
         ) : error ? (
           <div className="p-5 pt-0">
-            <p className="text-sm text-critical-ink">Couldn’t load this server’s tools.</p>
+            <p className="text-sm text-danger-ink">Couldn’t load this server’s tools.</p>
             <Button variant="ghost" className="mt-3" onClick={onRetry}>
               Retry
             </Button>
@@ -396,7 +396,7 @@ export function McpServerToolsSection({
             }
           />
         ) : (
-          <div className="border-t border-hairline">
+          <div className="border-t border-line">
             <ToolGroup
               label="Read-only"
               count={readonlyTools.length}
@@ -418,7 +418,7 @@ export function McpServerToolsSection({
               id={CHANGED_GROUP_ANCHOR}
               label="Changed — paused"
               count={changedTools.length}
-              tone="warning"
+              tone="warn"
               tools={changedTools}
               canGovern={canGovern}
               onTest={onTest}

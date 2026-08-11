@@ -59,10 +59,10 @@ export function SlidePanel({
         aria-modal
         aria-labelledby={titleId}
         style={{ width: `min(${width ?? 'var(--panel-w)'}${width ? 'px' : ''}, 100vw)` }}
-        className="absolute inset-y-0 right-0 flex flex-col bg-surface shadow-card-lg animate-[slideInRight_250ms_ease_forwards]"
+        className="absolute inset-y-0 right-0 flex flex-col bg-surface shadow-pop animate-[slideInRight_250ms_ease_forwards]"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="flex items-start justify-between border-b border-hairline px-8 py-6">
+        <div className="flex items-start justify-between border-b border-line px-8 py-6">
           <div className="min-w-0">
             <h2 id={titleId} className="text-[22px] font-bold text-ink">
               {title}
@@ -82,7 +82,7 @@ export function SlidePanel({
         </div>
         <div className="flex-1 overflow-y-auto px-8 py-6">{children}</div>
         {footer && (
-          <div className="flex justify-end gap-4 border-t border-hairline px-8 py-4">{footer}</div>
+          <div className="flex justify-end gap-4 border-t border-line px-8 py-4">{footer}</div>
         )}
       </div>
     </div>

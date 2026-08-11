@@ -17,11 +17,11 @@ import { comesFrom } from '../lib/tool-display';
 import { readSchemaProps } from '../lib/tool-schema';
 import { setToolRisk, testTool, type Tool, type ToolTestResult } from '../lib/tools';
 
-function Pill({ tone, children }: { tone: 'good' | 'warning' | 'critical' | 'neutral'; children: React.ReactNode }) {
+function Pill({ tone, children }: { tone: 'good' | 'warn' | 'danger' | 'neutral'; children: React.ReactNode }) {
   const cls = {
     good: 'bg-good-soft text-good-ink',
-    warning: 'bg-warning-soft text-warning-ink',
-    critical: 'bg-critical-soft text-critical-ink',
+    warn: 'bg-warn-soft text-warn-ink',
+    danger: 'bg-danger-soft text-danger-ink',
     neutral: 'bg-neutral-soft text-ink-2',
   }[tone];
   return (
@@ -122,12 +122,12 @@ export function ToolDetailDrawer({
       <div className="flex flex-wrap items-center gap-2">
         <Pill tone="neutral">{comesFrom(tool)}</Pill>
         {tool.side_effecting ? (
-          <Pill tone="warning">Needs approval</Pill>
+          <Pill tone="warn">Needs approval</Pill>
         ) : (
           <Pill tone="neutral">Read-only</Pill>
         )}
         {!approved && (
-          <Pill tone={tool.review_status === 'suspended' ? 'critical' : 'warning'}>
+          <Pill tone={tool.review_status === 'suspended' ? 'danger' : 'warn'}>
             {tool.review_status === 'suspended' ? 'Suspended' : 'Review changes'}
           </Pill>
         )}
@@ -169,7 +169,7 @@ export function ToolDetailDrawer({
 
       {/* Governance (admins only) */}
       {canGovern && (
-        <section className="mt-6 rounded border border-hairline bg-surface-2 p-4">
+        <section className="mt-6 rounded border border-line bg-surface-2 p-4">
           <div className="flex items-start justify-between gap-3">
             <div>
               <h3 className="text-[13px] font-semibold text-ink">Risk level</h3>
@@ -188,7 +188,7 @@ export function ToolDetailDrawer({
             </label>
           </div>
           {risk.isError && (
-            <p className="mt-2 text-[12px] text-critical-ink">
+            <p className="mt-2 text-[12px] text-danger-ink">
               Couldn’t change the risk level — you may not have permission.
             </p>
           )}
@@ -223,7 +223,7 @@ export function ToolDetailDrawer({
 
             {jsonMode ? (
               <textarea
-                className="mt-2 h-28 w-full rounded border border-hairline bg-surface px-3 py-2 font-mono text-[12px] text-ink outline-none focus:border-brand"
+                className="mt-2 h-28 w-full rounded border border-line bg-surface px-3 py-2 font-mono text-[12px] text-ink outline-none focus:border-brand"
                 value={rawJson}
                 onChange={(event) => setRawJson(event.target.value)}
                 spellCheck={false}
@@ -234,7 +234,7 @@ export function ToolDetailDrawer({
                   <div key={prop.name} className="flex flex-col gap-1">
                     <label className="text-[12px] text-ink-2" htmlFor={`arg-${prop.name}`}>
                       <code className="font-mono">{prop.name}</code>
-                      {prop.required && <span className="text-critical-ink"> *</span>}
+                      {prop.required && <span className="text-danger-ink"> *</span>}
                     </label>
                     {prop.type === 'boolean' ? (
                       <Switch
@@ -259,11 +259,11 @@ export function ToolDetailDrawer({
             )}
 
             {parseError && (
-              <p className="mt-2 text-[12px] text-critical-ink">That isn’t valid JSON.</p>
+              <p className="mt-2 text-[12px] text-danger-ink">That isn’t valid JSON.</p>
             )}
 
             {tool.side_effecting && (
-              <label className="mt-3 flex items-start gap-2 rounded border border-warning-soft bg-warning-soft/40 px-3 py-2 text-[12px] text-warning-ink">
+              <label className="mt-3 flex items-start gap-2 rounded border border-warn-soft bg-warn-soft/40 px-3 py-2 text-[12px] text-warn-ink">
                 <input
                   type="checkbox"
                   className="mt-0.5"
@@ -292,15 +292,15 @@ export function ToolDetailDrawer({
             </Button>
 
             {run.isError && (
-              <p className="mt-2 text-[12px] text-critical-ink">
+              <p className="mt-2 text-[12px] text-danger-ink">
                 Couldn’t run the tool — {run.error instanceof Error ? run.error.message : 'try again.'}
               </p>
             )}
 
             {result && (
-              <div className="mt-3 rounded border border-hairline bg-surface-2">
-                <div className="flex items-center gap-2 border-b border-hairline px-3 py-2">
-                  {result.ok ? <Pill tone="good">Success</Pill> : <Pill tone="critical">Error</Pill>}
+              <div className="mt-3 rounded border border-line bg-surface-2">
+                <div className="flex items-center gap-2 border-b border-line px-3 py-2">
+                  {result.ok ? <Pill tone="good">Success</Pill> : <Pill tone="danger">Error</Pill>}
                   <span className="text-[12px] text-ink-3">{result.duration_ms} ms</span>
                   {result.deduplicated && <Pill tone="neutral">deduplicated</Pill>}
                 </div>

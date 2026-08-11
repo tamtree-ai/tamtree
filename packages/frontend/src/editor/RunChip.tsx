@@ -19,7 +19,7 @@ import type { RunProgress } from './run';
 const CHIP: Record<RunProgress['status'], string> = {
   running: 'bg-running-soft text-running-ink',
   succeeded: 'bg-good-soft text-good-ink',
-  failed: 'bg-critical-soft text-critical-ink',
+  failed: 'bg-danger-soft text-danger-ink',
 };
 
 export interface RunChipProps {

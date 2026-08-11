@@ -341,7 +341,7 @@ function CreateWorkspaceDialog({ onClose }: { onClose: () => void }) {
             onChange={(event) => setName(event.target.value)}
           />
         </div>
-        {error && <p className="text-[13px] text-critical-ink">{error}</p>}
+        {error && <p className="text-[13px] text-danger-ink">{error}</p>}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>
             Cancel
@@ -458,8 +458,8 @@ export function WorkspaceSwitcher() {
             )}
           </button>
         ))}
-        {error && <p className="px-2.5 py-1.5 text-[12px] text-critical-ink">{error}</p>}
-        <div className="my-1 border-t border-hairline" />
+        {error && <p className="px-2.5 py-1.5 text-[12px] text-danger-ink">{error}</p>}
+        <div className="my-1 border-t border-line" />
         <button
           type="button"
           disabled={leaving}
@@ -530,7 +530,7 @@ export function AppShell() {
        * jump straight past the sidebar's ~20 links to the page content. */}
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-[8px] focus:bg-surface focus:px-3 focus:py-2 focus:text-[13px] focus:font-semibold focus:text-ink focus:shadow-card-lg focus:outline-2 focus:outline-brand"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-[8px] focus:bg-surface focus:px-3 focus:py-2 focus:text-[13px] focus:font-semibold focus:text-ink focus:shadow-pop focus:outline-2 focus:outline-brand"
       >
         Skip to main content
       </a>
@@ -538,7 +538,7 @@ export function AppShell() {
        * absolutely-positioned descendants (Tailwind's `sr-only` is one). A
        * static aside leaves them anchored to #root (`position: relative` in
        * index.css), where its own overflow-y-auto can't clip them. */}
-      <aside className="relative flex w-(--sidebar-w) shrink-0 flex-col overflow-y-auto border-r border-hairline bg-surface px-3 pt-[18px] pb-6">
+      <aside className="relative flex w-(--sidebar-w) shrink-0 flex-col overflow-y-auto border-r border-line bg-surface px-3 pt-[18px] pb-6">
         <WorkspaceSwitcher />
         <nav className="flex-1" aria-label="Primary">
           {NAV_GROUPS.map((group) => (
@@ -554,7 +554,7 @@ export function AppShell() {
             </div>
           ))}
         </nav>
-        <div className="mt-auto border-t border-hairline pt-3.5">
+        <div className="mt-auto border-t border-line pt-3.5">
           <SidebarLink item={{ to: '/budgets', label: 'Budgets', icon: Wallet }} />
           {/* Not admin-gated: a viewer may read what this workspace records
               about its runs, they just cannot change it (OB-T8). */}
@@ -572,7 +572,7 @@ export function AppShell() {
             />
           )}
           <div className="flex items-center gap-2.5 px-2.5 pt-2.5">
-            <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-brand-gradient text-[12.5px] font-bold text-white">
+            <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-brand text-[12.5px] font-bold text-white">
               {user ? initialsOf(user.name, user.email) : ''}
             </span>
             <span className="min-w-0 flex-1">
@@ -597,12 +597,12 @@ export function AppShell() {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-(--header-h) shrink-0 items-center gap-3.5 border-b border-hairline bg-surface px-8">
+        <header className="flex h-(--header-h) shrink-0 items-center gap-3.5 border-b border-line bg-surface px-8">
           {pageHeader?.back ? (
             <Link
               to={pageHeader.back}
               onClick={(e) => leaveGuardRef.current?.(e)}
-              className="flex items-center gap-2 font-display text-[19px] font-bold text-ink hover:text-brand-ink"
+              className="flex items-center gap-2 text-[19px] font-bold text-ink hover:text-brand-ink"
             >
               <ArrowLeft className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
               {pageHeader.icon && (
@@ -611,7 +611,7 @@ export function AppShell() {
               {pageHeader.title}
             </Link>
           ) : pageHeader ? (
-            <h1 className="flex items-center gap-2 font-display text-[19px] font-bold text-ink">
+            <h1 className="flex items-center gap-2 text-[19px] font-bold text-ink">
               {pageHeader.icon && (
                 <pageHeader.icon className="h-[18px] w-[18px] shrink-0 text-brand-ink" aria-hidden />
               )}
@@ -624,7 +624,7 @@ export function AppShell() {
           )}
           <span className="flex-1" />
           {pageHeader?.action}
-          <span className="flex w-[300px] items-center gap-2 rounded-[10px] border border-hairline-2 bg-nested px-3 py-1.5 text-[13px] text-ink-3">
+          <span className="flex w-[300px] items-center gap-2 rounded-[10px] border border-line-2 bg-nested px-3 py-1.5 text-[13px] text-ink-3">
             <Search className="h-4 w-4" aria-hidden />
             Search flows, agents, runs…
             {/* The search behind this chip was never wired, so the ⌘K hint is
@@ -633,7 +633,7 @@ export function AppShell() {
                 hint comes off there rather than pointing at the wrong thing.
                 It goes back the moment this search becomes real. */}
             {!isEditorRoute(location.pathname) && (
-              <kbd className="ml-auto rounded-[4px] border border-hairline-2 bg-surface px-[5px] font-sans text-[11px]">
+              <kbd className="ml-auto rounded-[4px] border border-line-2 bg-surface px-[5px] font-sans text-[11px]">
                 ⌘K
               </kbd>
             )}
@@ -641,7 +641,7 @@ export function AppShell() {
           <button
             type="button"
             title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            className="rounded-[8px] border border-hairline-2 bg-surface p-[6px] text-ink-2 hover:bg-surface-2"
+            className="rounded-[8px] border border-line-2 bg-surface p-[6px] text-ink-2 hover:bg-surface-2"
             onClick={toggle}
           >
             <ThemeIcon className="h-4 w-4" aria-hidden />
@@ -651,7 +651,7 @@ export function AppShell() {
             href="https://tamtree.dev/docs"
             target="_blank"
             rel="noreferrer"
-            className="flex items-center gap-[7px] rounded-[8px] border border-hairline-2 bg-surface px-2.5 py-[5px] text-[12.5px] font-semibold text-ink hover:bg-surface-2"
+            className="flex items-center gap-[7px] rounded-[8px] border border-line-2 bg-surface px-2.5 py-[5px] text-[12.5px] font-semibold text-ink hover:bg-surface-2"
           >
             <CircleHelp className="h-4 w-4" aria-hidden />
             Help

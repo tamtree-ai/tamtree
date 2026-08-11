@@ -51,7 +51,7 @@ export function PersonasPage() {
     <div className="p-8">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="font-display text-xl font-semibold text-ink">Personas</h1>
+          <h1 className="text-xl font-semibold text-ink">Personas</h1>
           <p className="mt-1 text-sm text-ink-3">
             Voice and brand profiles your agents can use — tone, style, language, and examples.
           </p>
@@ -62,7 +62,7 @@ export function PersonasPage() {
       </div>
 
       {adding && (
-        <div className="mt-6 rounded border border-hairline bg-surface p-5 shadow-card">
+        <div className="mt-6 rounded border border-line bg-surface p-5">
           <PersonaFields
             formId={FORM_ID}
             form={form}
@@ -86,13 +86,13 @@ export function PersonasPage() {
 
       {personas.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
       {personas.isError && (
-        <p className="mt-6 text-sm text-critical-ink">
+        <p className="mt-6 text-sm text-danger-ink">
           Couldn’t load your personas — refresh to try again.
         </p>
       )}
 
       {personas.data && personas.data.items.length === 0 && !adding && (
-        <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-hairline-2 bg-surface px-6 py-16 text-center">
+        <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-line-2 bg-surface px-6 py-16 text-center">
           <p className="text-sm text-ink-2">No personas yet.</p>
           <p className="mt-1 text-xs text-ink-3">
             Add a persona so your agents speak with a consistent voice.
@@ -104,10 +104,10 @@ export function PersonasPage() {
       )}
 
       {personas.data && personas.data.items.length > 0 && (
-        <div className="mt-6 overflow-hidden rounded border border-hairline bg-surface shadow-card">
+        <div className="mt-6 overflow-hidden rounded border border-line bg-surface">
           <table className="w-full text-left text-[13.5px]">
             <thead>
-              <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
+              <tr className="border-b border-line text-[12px] uppercase tracking-wide text-ink-3">
                 <th className="px-4.5 py-2.5 font-semibold">Name</th>
                 <th className="px-4.5 py-2.5 font-semibold">Version</th>
                 <th className="px-4.5 py-2.5 font-semibold">Updated</th>
@@ -116,7 +116,7 @@ export function PersonasPage() {
             </thead>
             <tbody>
               {personas.data.items.map((persona: Persona) => (
-                <tr key={persona.id} className="border-b border-hairline last:border-b-0">
+                <tr key={persona.id} className="border-b border-line last:border-b-0">
                   <td className="px-4.5 py-3 font-medium text-ink">{persona.name}</td>
                   <td className="px-4.5 py-3 text-ink-2">v{persona.version}</td>
                   <td className="px-4.5 py-3 text-ink-2">

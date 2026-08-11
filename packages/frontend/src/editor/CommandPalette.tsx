@@ -169,12 +169,12 @@ export function CommandPalette({ open, onClose, commands, onSearchSteps }: Comma
         aria-label="Command palette"
         onClick={(event) => event.stopPropagation()}
         onKeyDown={onKeyDown}
-        className="flex max-h-[64vh] w-full max-w-[600px] flex-col overflow-hidden rounded-[16px] border border-hairline bg-surface shadow-card-lg animate-[slideUp_200ms_cubic-bezier(0.16,1,0.3,1)_forwards]"
+        className="flex max-h-[64vh] w-full max-w-[600px] flex-col overflow-hidden rounded-[16px] border border-line bg-surface shadow-pop animate-[slideUp_200ms_cubic-bezier(0.16,1,0.3,1)_forwards]"
       >
         {/* `flex-none` on the bands, `min-h-0` on the scroller — flex children
             shrink by default, and under `max-height` this row would otherwise
             collapse and clip its own input. */}
-        <div className="flex flex-none items-center gap-2 border-b border-hairline px-4 py-3">
+        <div className="flex flex-none items-center gap-2 border-b border-line px-4 py-3">
           <span aria-hidden className="text-[13px] text-ink-3">
             ⌘
           </span>
@@ -196,7 +196,7 @@ export function CommandPalette({ open, onClose, commands, onSearchSteps }: Comma
               {onSearchSteps && (
                 <>
                   <br />
-                  Press <kbd className="rounded border border-hairline-2 px-1">⏎</kbd> to look for a
+                  Press <kbd className="rounded border border-line-2 px-1">⏎</kbd> to look for a
                   step by that name instead.
                 </>
               )}
@@ -242,7 +242,7 @@ export function CommandPalette({ open, onClose, commands, onSearchSteps }: Comma
           )}
         </div>
 
-        <div className="flex flex-none items-center gap-4 border-t border-hairline bg-surface-2 px-4 py-2 text-[10.5px] text-ink-3">
+        <div className="flex flex-none items-center gap-4 border-t border-line bg-surface-2 px-4 py-2 text-[10.5px] text-ink-3">
           <span>↑↓ move</span>
           <span>⏎ run</span>
           <span>esc close</span>

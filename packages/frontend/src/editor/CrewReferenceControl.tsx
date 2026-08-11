@@ -62,7 +62,7 @@ export function CrewReferenceControl({
         </SelectContent>
       </Select>
       {dangling && (
-        <p className="text-xs text-critical-ink">
+        <p className="text-xs text-danger-ink">
           This step points at a crew that no longer exists ({selectedId}). Pick another.
         </p>
       )}

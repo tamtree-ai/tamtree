@@ -188,7 +188,7 @@ function SkillActionsMenu({
           aria-label={`Actions for ${skill.name}`}
           className={
             triggerClassName ??
-            'rounded-[8px] bg-surface p-1.5 text-ink-3 shadow-card hover:bg-hover hover:text-ink'
+            'rounded-[8px] bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink'
           }
         >
           <MoreVertical size={15} aria-hidden />
@@ -226,7 +226,7 @@ function PinToggle({
         onToggle();
       }}
       className={cn(
-        'rounded-[8px] bg-surface p-1.5 shadow-card transition-opacity hover:bg-hover',
+        'rounded-[8px] bg-surface p-1.5 transition-opacity hover:bg-hover',
         pinned
           ? 'text-brand opacity-100'
           : 'text-ink-3 opacity-0 hover:text-ink group-hover:opacity-100 group-focus-within:opacity-100',
@@ -266,7 +266,7 @@ function SkillCard({
         <IdentityTile
           id={skill.id}
           label={skill.name}
-          tone={tone === 'neutral' ? undefined : 'warning'}
+          tone={tone === 'neutral' ? undefined : 'warn'}
         />
       }
       title={skill.name}
@@ -283,10 +283,10 @@ function SkillCard({
             <CountChip
               count={blocking}
               label={blocking === 1 ? 'problem found' : 'problems found'}
-              tone="warning"
+              tone="warn"
             />
           ) : (
-            cautions > 0 && <CountChip count={cautions} label="to look at" tone="warning" />
+            cautions > 0 && <CountChip count={cautions} label="to look at" tone="warn" />
           )}
         </>
       }
@@ -326,10 +326,10 @@ function SkillsTable({
 }) {
   const navigate = useNavigate();
   return (
-    <div className="mt-4 overflow-hidden rounded border border-hairline bg-surface shadow-card">
+    <div className="mt-4 overflow-hidden rounded border border-line bg-surface">
       <table className="w-full text-left text-[13.5px]">
         <thead>
-          <tr className="border-b border-hairline text-[12px] tracking-wide text-ink-3 uppercase">
+          <tr className="border-b border-line text-[12px] tracking-wide text-ink-3 uppercase">
             <th className="px-4.5 py-2.5 font-semibold">Name</th>
             <th className="px-4.5 py-2.5 font-semibold">Description</th>
             <th className="px-4.5 py-2.5 font-semibold">Source</th>
@@ -343,7 +343,7 @@ function SkillsTable({
           {skills.map((skill) => (
             <tr
               key={skill.id}
-              className="cursor-pointer border-b border-hairline last:border-b-0 hover:bg-surface-2"
+              className="cursor-pointer border-b border-line last:border-b-0 hover:bg-surface-2"
               onClick={() => navigate(`/skills/${skill.id}`)}
             >
               <td className="px-4.5 py-3 font-medium text-ink">
@@ -459,7 +459,7 @@ function SkillCardSkeleton() {
   return (
     <div
       aria-hidden
-      className="flex min-h-[128px] flex-col gap-3 rounded border border-hairline bg-surface p-4 shadow-card"
+      className="flex min-h-[128px] flex-col gap-3 rounded border border-line bg-surface p-4"
     >
       <div className="flex items-start gap-3">
         <Skeleton className="h-10 w-10 shrink-0 rounded-[10px]" />
@@ -623,7 +623,7 @@ export function SkillsPage() {
         </>
       )}
       {skills.isError && (
-        <p className="mt-6 text-sm text-critical-ink">
+        <p className="mt-6 text-sm text-danger-ink">
           Couldn’t load your skills — refresh to try again.
         </p>
       )}

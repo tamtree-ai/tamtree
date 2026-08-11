@@ -27,7 +27,7 @@ import { KIND_TILE } from './tiles';
 const subTile = KIND_TILE.ai_sub;
 
 const TILE_CLASS =
-  'flex items-center gap-2 rounded-[10px] border border-hairline bg-surface px-2.5 py-1.5 text-left shadow-card hover:border-brand hover:shadow-card-lg';
+  'flex items-center gap-2 rounded-[10px] border border-line bg-surface px-2.5 py-1.5 text-left hover:border-brand hover:shadow-pop';
 
 function TileBody({ tile }: { tile: ReadthroughTile }) {
   return (
@@ -116,7 +116,7 @@ function StripShell({ children }: { children: React.ReactNode }) {
 export function ReadthroughNotice({ children }: { children: React.ReactNode }) {
   return (
     <StripShell>
-      <div className="rounded-[10px] border border-dashed border-hairline-2 bg-surface/95 px-3 py-2 text-[11.5px] text-ink-3 shadow-card backdrop-blur">
+      <div className="rounded-[10px] border border-dashed border-line-2 bg-surface/95 px-3 py-2 text-[11.5px] text-ink-3 backdrop-blur">
         {children}
       </div>
     </StripShell>
@@ -134,7 +134,7 @@ export function ReadthroughStrip<T extends ReadthroughTile>({
 }) {
   return (
     <StripShell>
-      <div className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-[12px] border border-hairline bg-surface/90 p-1.5 shadow-card backdrop-blur">
+      <div className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-[12px] border border-line bg-surface/90 p-1.5 backdrop-blur">
         {tiles.map((tile) => (
           <TileCard key={tile.kind} tile={tile} onActivate={onActivate} />
         ))}

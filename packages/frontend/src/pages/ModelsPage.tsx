@@ -9,7 +9,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Button, Switch } from '../components/ui';
+import { Button, Switch, Table, TableFrame, Td, Th, Tr } from '../components/ui';
 import {
   EMPTY_MODEL_PROFILE_FORM,
   ModelProfileFields,
@@ -137,45 +137,45 @@ export function ModelsPage() {
       )}
 
       {profiles.data && profiles.data.items.length > 0 && (
-        <div className="mt-6 overflow-hidden rounded border border-line bg-surface">
-          <table className="w-full text-left text-[13.5px]">
+        <TableFrame className="mt-6">
+          <Table>
             <thead>
-              <tr className="border-b border-line text-[12px] uppercase tracking-wide text-ink-3">
-                <th className="px-4.5 py-2.5 font-semibold">Name</th>
-                <th className="px-4.5 py-2.5 font-semibold">Model</th>
-                <th className="px-4.5 py-2.5 font-semibold">For</th>
-                <th className="px-4.5 py-2.5 font-semibold">Key</th>
-                <th className="px-4.5 py-2.5 font-semibold">Default</th>
-                <th className="px-4.5 py-2.5 font-semibold">Connection</th>
-                <th className="px-4.5 py-2.5" />
-              </tr>
+              <Tr>
+                <Th>Name</Th>
+                <Th>Model</Th>
+                <Th>For</Th>
+                <Th>Key</Th>
+                <Th>Default</Th>
+                <Th>Connection</Th>
+                <Th aria-label="Actions" />
+              </Tr>
             </thead>
             <tbody>
               {profiles.data.items.map((profile: ModelProfile) => {
                 const result = testResults[profile.id];
                 return (
-                  <tr key={profile.id} className="border-b border-line last:border-b-0">
-                    <td className="px-4.5 py-3 font-medium text-ink">{profile.name}</td>
-                    <td className="px-4.5 py-3 text-ink-2">
+                  <Tr key={profile.id}>
+                    <Td className="font-medium text-ink">{profile.name}</Td>
+                    <Td className="text-ink-2">
                       {providerLabel(profile.provider)} · {profile.model}
-                    </td>
-                    <td className="px-4.5 py-3">
-                      <span className="rounded-full bg-neutral-soft px-2 py-0.5 text-[12px] font-semibold text-ink-2">
+                    </Td>
+                    <Td>
+                      <span className="rounded-full bg-neutral-soft px-2 py-0.5 text-xs font-semibold text-ink-2">
                         {modalityLabel(profile.modality)}
                       </span>
-                    </td>
-                    <td className="px-4.5 py-3">
+                    </Td>
+                    <Td>
                       {profile.has_credential ? (
-                        <span className="rounded-full bg-good-soft px-2 py-0.5 text-[12px] font-semibold text-good-ink">
+                        <span className="rounded-full bg-good-soft px-2 py-0.5 text-xs font-semibold text-good-ink">
                           Key saved
                         </span>
                       ) : (
-                        <span className="rounded-full bg-neutral-soft px-2 py-0.5 text-[12px] font-semibold text-ink-2">
+                        <span className="rounded-full bg-neutral-soft px-2 py-0.5 text-xs font-semibold text-ink-2">
                           No key
                         </span>
                       )}
-                    </td>
-                    <td className="px-4.5 py-3">
+                    </Td>
+                    <Td>
                       <Switch
                         checked={profile.is_default}
                         aria-label={`Use ${profile.name} by default`}
@@ -183,8 +183,8 @@ export function ModelsPage() {
                           setDefault.mutate({ id: profile.id, isDefault: checked })
                         }
                       />
-                    </td>
-                    <td className="px-4.5 py-3">
+                    </Td>
+                    <Td>
                       <div className="flex items-center gap-2">
                         <Button
                           variant="secondary"
@@ -198,8 +198,8 @@ export function ModelsPage() {
                           <span
                             className={
                               result.ok
-                                ? 'text-[12px] text-good-ink'
-                                : 'text-[12px] text-danger-ink'
+                                ? 'text-xs text-good-ink'
+                                : 'text-xs text-danger-ink'
                             }
                           >
                             {result.ok
@@ -215,8 +215,8 @@ export function ModelsPage() {
                           </span>
                         )}
                       </div>
-                    </td>
-                    <td className="px-4.5 py-3 text-right">
+                    </Td>
+                    <Td className="text-right">
                       <div className="flex items-center justify-end gap-1">
                         <Button variant="ghost" size="sm" onClick={() => editProfile(profile)}>
                           Edit
@@ -230,13 +230,13 @@ export function ModelsPage() {
                           Remove
                         </Button>
                       </div>
-                    </td>
-                  </tr>
+                    </Td>
+                  </Tr>
                 );
               })}
             </tbody>
-          </table>
-        </div>
+          </Table>
+        </TableFrame>
       )}
     </div>
   );

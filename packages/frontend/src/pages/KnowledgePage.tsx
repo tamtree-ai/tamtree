@@ -22,7 +22,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { NewKnowledgeBaseWizard } from '../components/knowledge/NewKnowledgeBaseWizard';
-import { Button, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, FilterChip, IdentityTile, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Skeleton, StatStrip, StatTile, TabCount, Tabs, TabsList, TabsTrigger, ViewToggle, useToast } from '../components/ui';
+import { Button, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, FilterChip, IdentityTile, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
 import { usePageHeader } from '../layouts/AppShell';
 import { formatTimestamp } from '../lib/format';
 import {
@@ -318,7 +318,7 @@ export function KnowledgePage() {
               className="flex min-h-[128px] flex-col gap-3 rounded border border-line bg-surface p-4"
             >
               <div className="flex items-start gap-3">
-                <Skeleton className="h-10 w-10 rounded-[10px]" />
+                <Skeleton className="h-10 w-10 rounded-md" />
                 <div className="flex-1">
                   <Skeleton className="h-4 w-32" />
                   <Skeleton className="mt-2 h-3 w-48" />
@@ -396,7 +396,7 @@ export function KnowledgePage() {
                   aria-label={`Pin ${kb.name}`}
                   aria-pressed={pinned.has(kb.id)}
                   className={cn(
-                    'rounded-[8px] p-1.5 text-ink-3 hover:bg-hover hover:text-ink',
+                    'rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink',
                     pinned.has(kb.id) && 'text-brand',
                   )}
                   onClick={() => togglePin(kb.id)}
@@ -420,26 +420,26 @@ export function KnowledgePage() {
       )}
 
       {visible.length > 0 && view === 'table' && (
-        <div className="mt-4 overflow-hidden rounded border border-line bg-surface">
-          <table className="w-full text-left text-[13.5px]">
+        <TableFrame className="mt-4">
+          <Table>
             <thead>
-              <tr className="border-b border-line text-[12px] tracking-wide text-ink-3 uppercase">
-                <th className="px-4.5 py-2.5 font-semibold">Name</th>
-                <th className="px-4.5 py-2.5 font-semibold">Description</th>
-                <th className="px-4.5 py-2.5 font-semibold">Documents</th>
-                <th className="px-4.5 py-2.5 font-semibold">Embedding</th>
-                <th className="px-4.5 py-2.5 font-semibold">Last synced</th>
-                <th className="px-4.5 py-2.5" />
-              </tr>
+              <Tr>
+                <Th>Name</Th>
+                <Th>Description</Th>
+                <Th>Documents</Th>
+                <Th>Embedding</Th>
+                <Th>Last synced</Th>
+                <Th aria-label="Actions" />
+              </Tr>
             </thead>
             <tbody>
               {visible.map((kb) => (
-                <tr
+                <Tr
                   key={kb.id}
-                  className="cursor-pointer border-b border-line last:border-b-0 hover:bg-surface-2"
+                  interactive
                   onClick={() => navigate(`/knowledge/${kb.id}`)}
                 >
-                  <td className="px-4.5 py-3 font-medium text-ink">
+                  <Td className="font-medium text-ink">
                     <span className="flex items-center gap-2">
                       <IdentityTile
                         id={kb.id}
@@ -455,21 +455,18 @@ export function KnowledgePage() {
                         </>
                       )}
                     </span>
-                  </td>
-                  <td className="max-w-xs truncate px-4.5 py-3 text-ink-3">
+                  </Td>
+                  <Td className="max-w-xs truncate text-ink-3">
                     {kb.description || '—'}
-                  </td>
-                  <td className="px-4.5 py-3 text-ink-2 tabular-nums">
+                  </Td>
+                  <Td className="text-ink-2 tabular-nums">
                     {nf.format(kb.document_count)}
-                  </td>
-                  <td className="px-4.5 py-3 text-ink-2">{kbEmbeddingLabel(kb) ?? '—'}</td>
-                  <td className="px-4.5 py-3 text-ink-2">
+                  </Td>
+                  <Td className="text-ink-2">{kbEmbeddingLabel(kb) ?? '—'}</Td>
+                  <Td className="text-ink-2">
                     {kb.last_synced_at ? formatTimestamp(kb.last_synced_at) : '—'}
-                  </td>
-                  <td
-                    className="px-4.5 py-3 text-right"
-                    onClick={(event) => event.stopPropagation()}
-                  >
+                  </Td>
+                  <Td numeric onClick={(event) => event.stopPropagation()}>
                     <KbActionsMenu
                       kb={kb}
                       pinned={pinned.has(kb.id)}
@@ -479,12 +476,12 @@ export function KnowledgePage() {
                       onPin={() => togglePin(kb.id)}
                       onDelete={() => setConfirming(kb)}
                     />
-                  </td>
-                </tr>
+                  </Td>
+                </Tr>
               ))}
             </tbody>
-          </table>
-        </div>
+          </Table>
+        </TableFrame>
       )}
 
       <ConfirmDialog
@@ -513,7 +510,7 @@ function ActivityMark({ kb }: { kb: KnowledgeBase }) {
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1 text-[11px]',
+        'inline-flex items-center gap-1 text-xs',
         working ? 'text-running-ink' : 'text-danger-ink',
       )}
     >
@@ -564,7 +561,7 @@ function KbActionsMenu({
       <MenuTrigger
         aria-label={`Actions for ${kb.name}`}
         className={
-          dense ? 'rounded-[8px] p-1.5 text-ink-3 hover:bg-hover hover:text-ink' : undefined
+          dense ? 'rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink' : undefined
         }
       >
         <MoreVertical size={15} aria-hidden />

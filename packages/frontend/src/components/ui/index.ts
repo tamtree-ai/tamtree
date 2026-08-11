@@ -24,6 +24,7 @@ export { ConfirmDialog } from './confirm-dialog';
 export type { ConfirmDialogProps } from './confirm-dialog';
 export { CountChip } from './count-chip';
 export type { CountChipProps } from './count-chip';
+export { Table, TableFrame, Td, TdTitle, Th, Tr } from './data-table';
 export { Disclosure } from './disclosure';
 export type { DisclosureProps } from './disclosure';
 export { EmptyState } from './empty-state';

@@ -1,5 +1,5 @@
-import { Badge, StatTile, statusEdge } from '../../../components/ui';
-import { FSection, Specimen, Stage, StageNote } from '../chrome';
+import { Badge, StatTile, Table, TableFrame, Td, TdTitle, Th, Tr } from '../../../components/ui';
+import { FSection, Specimen, StageNote } from '../chrome';
 
 const ROWS = [
   { name: 'Refund Assistant', model: 'claude-sonnet-5', runs: '1,284', fail: '0.4%', tone: 'good', state: 'Healthy' },
@@ -33,39 +33,32 @@ export function DataSection() {
       </Specimen>
 
       <Specimen title="Table" code=".table" note="Status is the row edge; the badge says what the colour cannot.">
-        <Stage flush className="overflow-x-auto">
-          <table className="w-full border-collapse text-sm">
+        <TableFrame>
+          <Table>
             <thead>
-              <tr>
-                {['Agent', 'Model', 'Runs · 30d', 'Failure', 'State'].map((h, i) => (
-                  <th
-                    key={h}
-                    className={`border-b border-line bg-nested px-4 py-2.5 text-xs font-semibold tracking-[0.06em] whitespace-nowrap text-ink-3 uppercase ${
-                      i > 1 ? 'text-right' : 'text-left'
-                    } ${i === 0 ? 'pl-[19px]' : ''}`}
-                  >
-                    {h}
-                  </th>
-                ))}
-              </tr>
+              <Tr>
+                <Th>Agent</Th>
+                <Th>Model</Th>
+                <Th numeric>Runs · 30d</Th>
+                <Th numeric>Failure</Th>
+                <Th numeric>State</Th>
+              </Tr>
             </thead>
             <tbody>
               {ROWS.map((r) => (
-                <tr key={r.name} className="transition-colors hover:bg-nested">
-                  <td className={`${statusEdge(r.tone)} border-b border-line py-3 pl-[19px] font-[560] text-ink`}>
-                    {r.name}
-                  </td>
-                  <td className="border-b border-line px-4 py-3 font-mono text-xs text-ink-2">{r.model}</td>
-                  <td className="border-b border-line px-4 py-3 text-right tabular-nums">{r.runs}</td>
-                  <td className="border-b border-line px-4 py-3 text-right tabular-nums">{r.fail}</td>
-                  <td className="border-b border-line px-4 py-3 text-right">
+                <Tr key={r.name} interactive>
+                  <TdTitle tone={r.tone}>{r.name}</TdTitle>
+                  <Td className="font-mono text-xs text-ink-2">{r.model}</Td>
+                  <Td numeric>{r.runs}</Td>
+                  <Td numeric>{r.fail}</Td>
+                  <Td numeric>
                     <Badge tone={r.tone}>{r.state}</Badge>
-                  </td>
-                </tr>
+                  </Td>
+                </Tr>
               ))}
             </tbody>
-          </table>
-        </Stage>
+          </Table>
+        </TableFrame>
       </Specimen>
     </FSection>
   );

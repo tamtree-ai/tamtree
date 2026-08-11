@@ -10,7 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { Button, Input, Label, Modal, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, fieldClass } from '../components/ui';
+import { Button, EmptyState, Input, Label, Modal, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, fieldClass } from '../components/ui';
 import { ApiError } from '../lib/api';
 import {
   clearCodeEgressPolicy,
@@ -30,6 +30,8 @@ import {
   type KeyScope,
 } from '../lib/keys';
 import { useSession, useSessionActions } from '../lib/session';
+import { Lock, Settings } from 'lucide-react';
+import { usePageHeader } from '../layouts/AppShell';
 import {
   addMember,
   changeMemberRole,
@@ -1039,13 +1041,11 @@ function AuditTab() {
 function AdminOnly() {
   return (
     <div className="p-8">
-      <h1 className="text-xl font-semibold text-ink">Settings</h1>
-      <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-line-2 bg-surface px-6 py-16 text-center">
-        <p className="text-sm text-ink-2">Workspace settings are admin-only.</p>
-        <p className="mt-1 max-w-md text-sm text-ink-3">
-          Ask a workspace admin or owner to change members, API keys, or workspace details for you.
-        </p>
-      </div>
+      <EmptyState
+        icon={Lock}
+        title="Workspace settings are admin-only"
+        detail="Ask a workspace admin or owner to change members, API keys, or workspace details for you."
+      />
     </div>
   );
 }
@@ -1053,6 +1053,10 @@ function AdminOnly() {
 export function SettingsPage() {
   const { data: user, isLoading } = useSession();
   const [tab, setTab] = useState<TabId>('workspace');
+
+  /* Above the early returns, so it covers the admin-only branch too: both used
+     to print their own "Settings" heading under the shell's. */
+  usePageHeader({ title: 'Settings', icon: Settings });
 
   if (isLoading) return <p className="p-8 text-sm text-ink-3">Loading…</p>;
 
@@ -1064,12 +1068,9 @@ export function SettingsPage() {
 
   return (
     <div className="p-8">
-      <div>
-        <h1 className="text-xl font-semibold text-ink">Settings</h1>
-        <p className="mt-1 text-sm text-ink-3">
-          Workspace, people and keys — the controls that keep everything safe and affordable.
-        </p>
-      </div>
+      <p className="text-sm text-ink-3">
+        Workspace, people and keys — the controls that keep everything safe and affordable.
+      </p>
 
       <Tabs className="mt-5" value={tab} onValueChange={(value) => setTab(value as TabId)}>
         <TabsList aria-label="Settings" variant="underline">

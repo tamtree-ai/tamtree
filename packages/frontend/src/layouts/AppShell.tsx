@@ -135,14 +135,11 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
 /* The demo shell's tree logo, re-branded to the burnt-orange gradient (D8). */
 function TreeLogo() {
   return (
-    <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden>
-      <defs>
-        <linearGradient id="tt-logo" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#db5210" />
-          <stop offset="1" stopColor="#f47a3e" />
-        </linearGradient>
-      </defs>
-      <rect width="30" height="30" rx="8" fill="url(#tt-logo)" />
+    <svg width="30" height="30" viewBox="0 0 30 30" className="text-brand" aria-hidden>
+      {/* Flat --brand, not a gradient: rule 01 — colour is meaning, and the
+          mark is identity, not decoration. `currentColor` so the one place
+          that sets the hue is the class on the element above. */}
+      <rect width="30" height="30" rx="8" fill="currentColor" />
       <path
         d="M15 5.5c-3.6 0-6.2 2.7-6.2 5.8 0 2.2 1.3 3.9 3.1 4.9-.4 1.5-1.2 2.7-2.5 3.8 2-.2 3.6-.9 4.8-2 .3 0 .5.1.8.1 3.6 0 6.2-2.7 6.2-5.9S18.6 5.5 15 5.5z"
         fill="#fff"
@@ -274,13 +271,21 @@ function SidebarLink({ item }: { item: NavItem }) {
       to={item.to}
       aria-current={isActive ? 'page' : undefined}
       className={cn(
-        'flex items-center gap-2.5 rounded-sm px-2.5 py-2 text-[14px] font-medium text-ink-2',
-        'hover:bg-surface-2 hover:text-ink',
-        isActive && 'bg-brand-soft font-semibold text-brand-ink hover:bg-brand-soft',
+        'relative flex items-center gap-2.5 rounded-sm px-3 py-[7px] text-sm font-medium text-ink-2',
+        'transition-[background-color,color] hover:bg-surface-2 hover:text-ink',
+        // The active item takes a brand wash, brand text, a brand icon *and* a
+        // 2px edge in the rail's own padding. The wash alone is easy to lose
+        // against a scrolled list of twenty destinations; the edge is what you
+        // actually find your place by.
+        isActive &&
+          'bg-brand-soft font-semibold text-brand hover:bg-brand-soft ' +
+            'before:absolute before:inset-y-1.5 before:-left-2 before:w-0.5 ' +
+            'before:rounded-r-sm before:bg-brand before:content-[""]',
       )}
     >
       <Icon
-        className={cn('h-4 w-4 shrink-0', isActive ? 'opacity-100' : 'opacity-75')}
+        className={cn('h-4 w-4 shrink-0', isActive ? 'text-brand' : 'text-ink-3')}
+        strokeWidth={1.6}
         aria-hidden
       />
       {item.label}
@@ -535,12 +540,12 @@ export function AppShell() {
        * absolutely-positioned descendants (Tailwind's `sr-only` is one). A
        * static aside leaves them anchored to #root (`position: relative` in
        * index.css), where its own overflow-y-auto can't clip them. */}
-      <aside className="relative flex w-(--rail-w) shrink-0 flex-col overflow-y-auto border-r border-line bg-surface px-3 pt-[18px] pb-6">
+      <aside className="relative flex w-(--rail-w) shrink-0 flex-col overflow-y-auto border-r border-line bg-surface px-2.5 pt-3.5 pb-5">
         <WorkspaceSwitcher />
         <nav className="flex-1" aria-label="Primary">
           {NAV_GROUPS.map((group) => (
             <div key={group.label} className="mt-3.5">
-              <div className="px-2.5 pb-1.5 text-[11px] font-semibold tracking-[.08em] text-ink-3 uppercase">
+              <div className="px-3 pb-2 text-xs font-bold tracking-[0.14em] text-ink-3 uppercase">
                 {group.label}
               </div>
               <div className="space-y-0.5">
@@ -594,12 +599,12 @@ export function AppShell() {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-(--bar-h) shrink-0 items-center gap-3.5 border-b border-line bg-surface px-8">
+        <header className="flex h-(--bar-h) shrink-0 items-center gap-3.5 border-b border-line bg-surface px-6">
           {pageHeader?.back ? (
             <Link
               to={pageHeader.back}
               onClick={(e) => leaveGuardRef.current?.(e)}
-              className="flex items-center gap-2 text-[19px] font-bold text-ink hover:text-brand-ink"
+              className="flex items-center gap-2 text-xl font-[620] tracking-[-0.01em] text-ink hover:text-brand-ink"
             >
               <ArrowLeft className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
               {pageHeader.icon && (
@@ -608,20 +613,20 @@ export function AppShell() {
               {pageHeader.title}
             </Link>
           ) : pageHeader ? (
-            <h1 className="flex items-center gap-2 text-[19px] font-bold text-ink">
+            <h1 className="flex items-center gap-2 text-xl font-[620] tracking-[-0.01em] text-ink">
               {pageHeader.icon && (
                 <pageHeader.icon className="h-[18px] w-[18px] shrink-0 text-brand-ink" aria-hidden />
               )}
               {pageHeader.title}
             </h1>
           ) : (
-            <span className="text-[13px] text-ink-3">
+            <span className="text-sm text-ink-3">
               <b className="font-semibold text-ink">{crumbFor(location.pathname)}</b>
             </span>
           )}
           <span className="flex-1" />
           {pageHeader?.action}
-          <span className="flex w-[300px] items-center gap-2 rounded-[10px] border border-line-2 bg-nested px-3 py-1.5 text-[13px] text-ink-3">
+          <span className="flex h-8 w-[300px] items-center gap-2.5 rounded-md border border-line-2 bg-nested px-3 text-sm font-medium text-ink-3">
             <Search className="h-4 w-4" aria-hidden />
             Search flows, agents, runs…
             {/* The search behind this chip was never wired, so the ⌘K hint is
@@ -630,7 +635,7 @@ export function AppShell() {
                 hint comes off there rather than pointing at the wrong thing.
                 It goes back the moment this search becomes real. */}
             {!isEditorRoute(location.pathname) && (
-              <kbd className="ml-auto rounded-[4px] border border-line-2 bg-surface px-[5px] font-sans text-[11px]">
+              <kbd className="ml-auto rounded-sm border border-line-2 border-b-2 bg-surface px-[5px] font-mono text-xs">
                 ⌘K
               </kbd>
             )}

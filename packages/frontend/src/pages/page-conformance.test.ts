@@ -284,12 +284,12 @@ const ALLOW: Record<string, string[]> = {
     'src/pages/WidgetsPage.tsx',
   ],
   'field-class': [
+    'src/pages/AssetsPage.tsx',
     'src/editor/FlowSettingsDialog.tsx',
     'src/editor/VersionHistoryDialog.tsx',
     'src/pages/EvalsPage.tsx',
     'src/pages/FlowsPage.tsx',
     'src/pages/RunDetailPage.tsx',
-    'src/pages/RunsPage.tsx',
     'src/pages/SettingsPage.tsx',
     'src/pages/TemplatesPage.tsx',
   ],

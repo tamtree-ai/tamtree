@@ -15,9 +15,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button, Input, Label, PageHeader, Table, Td, Th, Tr } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, EmptyState, FilterButton, FilterRow, Input, Label, ListToolbar, PageHeader, Table, Td, Th, Tr, ViewToggle, fieldClass } from '../components/ui';
 import { Dropzone, type StagedFile } from '../components/upload/Dropzone';
 import { formatTimestamp } from '../lib/format';
+import { useListView } from '../lib/list-view';
 import { useSession } from '../lib/session';
 import { cn } from '../lib/utils';
 import {
@@ -41,9 +42,6 @@ const PAGE_SIZE = 24;
 /** What the upload copy has always promised. Enforced by the dropzone since
  *  P11.1 rather than only being written on the label. */
 const MAX_ASSET_BYTES = 500 * 1024 * 1024;
-
-const SELECT_CLASS =
-  'rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] text-sm text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand';
 
 const KIND_GLYPH: Record<string, string> = {
   image: '🖼️',
@@ -93,8 +91,9 @@ export function AssetsPage() {
 
   const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
   const [offset, setOffset] = useState(0);
-  const [view, setView] = useState<'grid' | 'table'>('grid');
+  const [view, setView] = useListView('assets');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
 
   const query = useMemo(() => toQuery(filters, offset), [filters, offset]);
@@ -112,6 +111,10 @@ export function AssetsPage() {
 
   const items = assets.data?.items ?? [];
   const selected = items.find((a) => a.id === selectedId) ?? null;
+
+  /** Only what the revealed row holds — the search box is on the toolbar. */
+  const activeFilters = [filters.kind, filters.source, filters.tags, filters.after, filters.before]
+    .filter(Boolean).length;
 
   return (
     <div className="flex h-full">
@@ -135,7 +138,19 @@ export function AssetsPage() {
           />
         )}
 
-        <FilterBar filters={filters} onChange={patchFilter} view={view} onView={setView} />
+        <FilterBar
+          filters={filters}
+          onChange={patchFilter}
+          view={view}
+          onView={setView}
+          open={filtersOpen}
+          onToggleOpen={() => setFiltersOpen((open) => !open)}
+          activeCount={activeFilters}
+          onClear={() => {
+            setFilters(EMPTY_FILTERS);
+            setOffset(0);
+          }}
+        />
 
         {assets.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
         {assets.isError && (
@@ -144,24 +159,51 @@ export function AssetsPage() {
           </p>
         )}
 
-        {assets.data && items.length === 0 && (
-          <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-line-2 bg-surface px-6 py-16 text-center">
-            <p className="text-sm text-ink-2">No assets yet.</p>
-            <p className="mt-1 text-xs text-ink-3">
-              {canWrite
-                ? 'Upload brand files, or let a workflow save its output here.'
-                : 'Once files are uploaded or a workflow saves output, they’ll appear here.'}
-            </p>
-            {canWrite && (
-              <Button className="mt-4" variant="secondary" onClick={() => setUploadOpen(true)}>
-                Upload your first file
-              </Button>
-            )}
-          </div>
-        )}
+        {assets.data &&
+          items.length === 0 &&
+          /* The page had one empty state for both cases, so "your search matched
+             nothing" and "you have no assets" offered the same advice — upload
+             your first file — which is wrong advice for the first. */
+          (activeFilters > 0 || filters.q ? (
+            <EmptyState
+              className="mt-6"
+              variant="results"
+              title={filters.q ? `No assets match “${filters.q}”.` : 'No assets match these filters.'}
+              detail="Try a different search, kind, or date range."
+              action={
+                <Button
+                  className="mt-4"
+                  variant="secondary"
+                  onClick={() => {
+                    setFilters(EMPTY_FILTERS);
+                    setOffset(0);
+                  }}
+                >
+                  Clear filters
+                </Button>
+              }
+            />
+          ) : (
+            <EmptyState
+              className="mt-6"
+              title="No assets yet."
+              detail={
+                canWrite
+                  ? 'Upload brand files, or let a workflow save its output here.'
+                  : 'Once files are uploaded or a workflow saves output, they’ll appear here.'
+              }
+              action={
+                canWrite && (
+                  <Button className="mt-4" variant="secondary" onClick={() => setUploadOpen(true)}>
+                    Upload your first file
+                  </Button>
+                )
+              }
+            />
+          ))}
 
         {items.length > 0 &&
-          (view === 'grid' ? (
+          (view === 'cards' ? (
             <div className="mt-6 grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-4">
               {items.map((asset) => (
                 <AssetCard
@@ -216,33 +258,66 @@ export function AssetsPage() {
   );
 }
 
+/**
+ * Search and the view toggle stay on the toolbar; the other five filters hide
+ * behind the `Filters` disclosure. Five controls in one row was the whole
+ * width of the page before a single asset appeared — and four of the five are
+ * usually untouched, which is exactly what a disclosure with a count is for.
+ */
 function FilterBar({
   filters,
   onChange,
   view,
   onView,
+  open,
+  onToggleOpen,
+  activeCount,
+  onClear,
 }: {
   filters: FilterState;
   onChange: (patch: Partial<FilterState>) => void;
-  view: 'grid' | 'table';
-  onView: (view: 'grid' | 'table') => void;
+  view: 'cards' | 'table';
+  onView: (view: 'cards' | 'table') => void;
+  open: boolean;
+  onToggleOpen: () => void;
+  activeCount: number;
+  onClear: () => void;
 }) {
   return (
-    <div className="mt-6 flex flex-wrap items-end gap-3">
-      <div className="flex min-w-[12rem] flex-1 flex-col gap-1.5">
-        <Label htmlFor="asset-q">Search</Label>
-        <Input
-          id="asset-q"
-          placeholder="Search by name…"
-          value={filters.q}
-          onChange={(event) => onChange({ q: event.target.value })}
-        />
-      </div>
+    <>
+      <ListToolbar
+        className="mt-6"
+        search={{
+          value: filters.q,
+          onChange: (value) => onChange({ q: value }),
+          placeholder: 'Search by name…',
+          label: 'Search assets',
+        }}
+        trailing={
+          <>
+            <FilterButton
+              open={open}
+              onToggle={onToggleOpen}
+              count={activeCount}
+              controls="asset-filters"
+            />
+            <ViewToggle
+              value={view}
+              onChange={onView}
+              options={CARD_TABLE_VIEW_OPTIONS}
+              withLabels
+              aria-label="Assets view"
+            />
+          </>
+        }
+      />
+
+      <FilterRow id="asset-filters" open={open} onClear={activeCount > 0 ? onClear : undefined}>
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="asset-kind">Kind</Label>
         <select
           id="asset-kind"
-          className={SELECT_CLASS}
+          className={fieldClass}
           value={filters.kind}
           onChange={(event) => onChange({ kind: event.target.value })}
         >
@@ -258,7 +333,7 @@ function FilterBar({
         <Label htmlFor="asset-source">Source</Label>
         <select
           id="asset-source"
-          className={SELECT_CLASS}
+          className={fieldClass}
           value={filters.source}
           onChange={(event) => onChange({ source: event.target.value as '' | AssetSource })}
         >
@@ -271,6 +346,7 @@ function FilterBar({
         <Label htmlFor="asset-tags">Tags</Label>
         <Input
           id="asset-tags"
+          className="max-w-[12rem]"
           placeholder="e.g. brand, hero"
           value={filters.tags}
           onChange={(event) => onChange({ tags: event.target.value })}
@@ -294,23 +370,8 @@ function FilterBar({
           onChange={(event) => onChange({ before: event.target.value })}
         />
       </div>
-      <div className="ml-auto inline-flex overflow-hidden rounded-btn border border-line-2">
-        {(['grid', 'table'] as const).map((mode) => (
-          <button
-            key={mode}
-            type="button"
-            aria-pressed={view === mode}
-            onClick={() => onView(mode)}
-            className={cn(
-              'px-3 py-[7px] text-sm font-semibold capitalize',
-              view === mode ? 'bg-brand-soft text-brand-ink' : 'bg-surface text-ink-2 hover:bg-surface-2',
-            )}
-          >
-            {mode}
-          </button>
-        ))}
-      </div>
-    </div>
+      </FilterRow>
+    </>
   );
 }
 

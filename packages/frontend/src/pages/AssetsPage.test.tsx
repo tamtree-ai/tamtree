@@ -116,6 +116,9 @@ describe('AssetsPage', () => {
     const fetchMock = stubApi([asset({})]);
     mount();
     await screen.findByText('logo.png');
+    // Kind is behind the Filters disclosure now — five filters across the full
+    // width of the page, four of them usually untouched, is what it is for.
+    fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
     fireEvent.change(screen.getByLabelText('Kind'), { target: { value: 'audio' } });
 
     const call = await vi.waitFor(() => {
@@ -138,7 +141,9 @@ describe('AssetsPage', () => {
     stubApi([asset({})]);
     mount();
     await screen.findByText('logo.png');
-    fireEvent.click(screen.getByRole('button', { name: 'table' }));
+    // The shared `ViewToggle` renders radios, not buttons, and the values are
+    // the same cards/table pair every other listing uses.
+    fireEvent.click(screen.getByRole('radio', { name: /Table/ }));
     expect(screen.getByRole('table')).toBeTruthy();
     expect(within(screen.getByRole('table')).getByText('Uploaded')).toBeTruthy();
   });

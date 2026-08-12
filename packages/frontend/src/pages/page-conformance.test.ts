@@ -222,7 +222,6 @@ const STRUCTURAL: Record<string, { files: string[]; offends: (src: string) => bo
 const ALLOW: Record<string, string[]> = {
   'raw-table': [
     'src/components/skills/SkillDiff.tsx',
-    'src/pages/ExtensionsPage.tsx',
     'src/trust/TrustTimeline.tsx',
   ],
   'bare-label': [
@@ -295,11 +294,9 @@ const ALLOW: Record<string, string[]> = {
     'src/pages/TemplatesPage.tsx',
   ],
   'arbitrary-type': [
-    'src/pages/ExtensionsPage.tsx',
     'src/pages/TemplatesPage.tsx',
   ],
   'arbitrary-radius': [
-    'src/pages/ExtensionsPage.tsx',
   ],
   'raw-hex': [
     'src/components/auth/AuthLayout.tsx',
@@ -307,7 +304,6 @@ const ALLOW: Record<string, string[]> = {
     'src/pages/WidgetsPage.tsx',
   ],
   'deep-ui-import': [
-    'src/pages/ExtensionsPage.tsx',
   ],
   /* Empty and staying that way: the five private forks of the detail frame are
      gone, and this is what keeps a sixth from appearing. */

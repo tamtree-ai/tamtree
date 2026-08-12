@@ -33,17 +33,30 @@
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 
-import { Input, PageHeader, Textarea } from '../components/ui';
-import { Badge } from '../components/ui/badge';
-import { Button } from '../components/ui/button';
-import { Identifier } from '../components/ui/identifier';
-import { Label } from '../components/ui/label';
-import { StatusDot } from '../components/ui/meta-bar';
-import { Notice } from '../components/ui/notice';
-import { Section } from '../components/ui/section';
-import { Skeleton } from '../components/ui/skeleton';
-import { Switch } from '../components/ui/switch';
-import { TabCount, Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
+import {
+  Badge,
+  Button,
+  Identifier,
+  Input,
+  Label,
+  Notice,
+  PageHeader,
+  Section,
+  Skeleton,
+  StatusDot,
+  Switch,
+  TabCount,
+  Table,
+  TableFrame,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  Td,
+  Textarea,
+  Th,
+  Tr,
+} from '../components/ui';
 import { ApiError } from '../lib/api';
 import { listExtensions, type Extension, type ExtensionTier } from '../lib/extensions';
 import { formatTimestamp } from '../lib/format';
@@ -127,20 +140,20 @@ function PluginRow({
   busy: boolean;
 }) {
   return (
-    <tr className="border-b border-line last:border-b-0">
-      <td className="px-4.5 py-3 font-medium text-ink">{plugin.name}</td>
-      <td className="px-4.5 py-3 text-ink-2">v{plugin.version}</td>
-      <td className="px-4.5 py-3 text-ink-2">{plugin.kinds.join(', ')}</td>
-      <td className="px-4.5 py-3 text-ink-2">{plugin.node_count}</td>
-      <td className="px-4.5 py-3">
+    <Tr>
+      <Td className="font-medium text-ink">{plugin.name}</Td>
+      <Td>v{plugin.version}</Td>
+      <Td>{plugin.kinds.join(', ')}</Td>
+      <Td>{plugin.node_count}</Td>
+      <Td>
         <Switch
           checked={plugin.enabled}
           disabled={busy}
           onCheckedChange={onToggle}
           aria-label={`${plugin.enabled ? 'Disable' : 'Enable'} ${plugin.name}`}
         />
-      </td>
-    </tr>
+      </Td>
+    </Tr>
   );
 }
 
@@ -190,27 +203,29 @@ function NodesSection({
           Couldn&apos;t update that plugin — refresh and try again.
         </p>
       )}
-      <table className="w-full text-left text-[13.5px]">
-        <thead>
-          <tr className="border-b border-line text-[12px] uppercase tracking-wide text-ink-3">
-            <th className="px-4.5 py-2.5 font-semibold">Plugin</th>
-            <th className="px-4.5 py-2.5 font-semibold">Version</th>
-            <th className="px-4.5 py-2.5 font-semibold">Kinds</th>
-            <th className="px-4.5 py-2.5 font-semibold">Steps</th>
-            <th className="px-4.5 py-2.5 font-semibold">Enabled</th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((plugin) => (
-            <PluginRow
-              key={plugin.name}
-              plugin={plugin}
-              busy={toggle.isPending}
-              onToggle={(enabled) => toggle.mutate({ name: plugin.name, enabled })}
-            />
-          ))}
-        </tbody>
-      </table>
+      <TableFrame label="Installed node plugins">
+        <Table>
+          <thead>
+            <tr>
+              <Th>Plugin</Th>
+              <Th>Version</Th>
+              <Th>Kinds</Th>
+              <Th>Steps</Th>
+              <Th>Enabled</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((plugin) => (
+              <PluginRow
+                key={plugin.name}
+                plugin={plugin}
+                busy={toggle.isPending}
+                onToggle={(enabled) => toggle.mutate({ name: plugin.name, enabled })}
+              />
+            ))}
+          </tbody>
+        </Table>
+      </TableFrame>
     </Section>
   );
 }
@@ -223,46 +238,44 @@ function ExtensionRow({ extension }: { extension: Extension }) {
   // to an em dash for declarative ones (which have neither).
   const detail = capabilitySummary(extension.capabilities) ?? extension.plugin ?? '—';
   return (
-    <tr className="border-b border-line last:border-b-0">
-      <td className="px-4.5 py-3 font-medium text-ink">{extension.manifest.display_name}</td>
+    <Tr>
+      <Td className="font-medium text-ink">{extension.manifest.display_name}</Td>
       {/* An undeclared implementation's whole manifest — version included —
           is synthesized, not measured (`declared: false`); showing "v1" next
           to it would read as a real, author-set number. */}
-      <td className="px-4.5 py-3 text-ink-2">
-        {extension.declared ? `v${extension.manifest.version}` : '—'}
-      </td>
-      <td className="px-4.5 py-3">
+      <Td>{extension.declared ? `v${extension.manifest.version}` : '—'}</Td>
+      <Td>
         <Badge tone={extension.tier === 'code' ? 'neutral' : 'brand'}>
           {extension.tier === 'code' ? 'Code' : 'Declarative'}
         </Badge>
-      </td>
-      <td className="max-w-xs truncate px-4.5 py-3 text-ink-3">
-        {extension.manifest.description || '—'}
-      </td>
-      <td className="px-4.5 py-3 text-ink-2">{detail}</td>
-    </tr>
+      </Td>
+      <Td className="max-w-xs truncate text-ink-3">{extension.manifest.description || '—'}</Td>
+      <Td>{detail}</Td>
+    </Tr>
   );
 }
 
 function FamilySection({ family, items }: { family: string; items: Extension[] }) {
   return (
     <Section title={installedFamilyLabel(family)} count={`· ${items.length}`} density="page">
-      <table className="w-full text-left text-[13.5px]">
-        <thead>
-          <tr className="border-b border-line text-[12px] uppercase tracking-wide text-ink-3">
-            <th className="px-4.5 py-2.5 font-semibold">Name</th>
-            <th className="px-4.5 py-2.5 font-semibold">Version</th>
-            <th className="px-4.5 py-2.5 font-semibold">Tier</th>
-            <th className="px-4.5 py-2.5 font-semibold">Summary</th>
-            <th className="px-4.5 py-2.5 font-semibold">Detail</th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((extension) => (
-            <ExtensionRow key={`${extension.family}:${extension.name}`} extension={extension} />
-          ))}
-        </tbody>
-      </table>
+      <TableFrame label={`${installedFamilyLabel(family)} extensions`}>
+        <Table>
+          <thead>
+            <tr>
+              <Th>Name</Th>
+              <Th>Version</Th>
+              <Th>Tier</Th>
+              <Th>Summary</Th>
+              <Th>Detail</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((extension) => (
+              <ExtensionRow key={`${extension.family}:${extension.name}`} extension={extension} />
+            ))}
+          </tbody>
+        </Table>
+      </TableFrame>
     </Section>
   );
 }
@@ -295,7 +308,7 @@ function RequirementList({ requirements }: { requirements: string[] }) {
   return (
     <ul className="divide-y divide-line">
       {requirements.map((line) => (
-        <li key={line} className="px-4.5 py-2.5 font-mono text-[13px] text-ink">
+        <li key={line} className="px-4.5 py-2.5 font-mono text-sm text-ink">
           {line}
         </li>
       ))}
@@ -330,10 +343,10 @@ function CurrentRevisionSection({ pluginSet }: { pluginSet: PluginSet }) {
       {current ? (
         <>
           <div className="border-b border-line px-4.5 py-3">
-            <p className="text-[12.5px] text-ink-3">
+            <p className="text-xs text-ink-3">
               <RevisionMeta revision={current} />
             </p>
-            {current.note && <p className="mt-1 text-[13px] text-ink-2">{current.note}</p>}
+            {current.note && <p className="mt-1 text-sm text-ink-2">{current.note}</p>}
           </div>
           <RequirementList requirements={current.requirements} />
         </>
@@ -395,37 +408,37 @@ function RolloutSection({ rollout }: { rollout: UseQueryResult<Rollout> }) {
           </p>
         </div>
       ) : (
-        <table className="w-full text-left text-[13.5px]">
-          <thead>
-            <tr className="border-b border-line text-[12px] uppercase tracking-wide text-ink-3">
-              <th className="px-4.5 py-2.5 font-semibold">Component</th>
-              <th className="px-4.5 py-2.5 font-semibold">Running</th>
-              <th className="px-4.5 py-2.5 font-semibold">Set hash</th>
-              <th className="px-4.5 py-2.5 font-semibold">Booted</th>
-            </tr>
-          </thead>
-          <tbody>
-            {components.map((component) => (
-              <tr key={component.component} className="border-b border-line last:border-b-0">
-                <td className="px-4.5 py-3 font-medium text-ink">{component.component}</td>
-                <td className="px-4.5 py-3">
-                  <StatusDot
-                    tone={component.converged ? 'good' : 'warn'}
-                    label={component.converged ? 'Declared set' : 'An older set'}
-                  />
-                </td>
-                <td className="px-4.5 py-3 font-mono text-[12.5px] text-ink-3">
-                  {component.set_hash ? shortHash(component.set_hash) : '—'}
-                </td>
-                <td className="px-4.5 py-3 text-ink-2">
-                  {component.booted_at ? formatTimestamp(component.booted_at) : '—'}
-                </td>
+        <TableFrame label="What each component is running">
+          <Table>
+            <thead>
+              <tr>
+                <Th>Component</Th>
+                <Th>Running</Th>
+                <Th>Set hash</Th>
+                <Th>Booted</Th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {components.map((component) => (
+                <Tr key={component.component}>
+                  <Td className="font-medium text-ink">{component.component}</Td>
+                  <Td>
+                    <StatusDot
+                      tone={component.converged ? 'good' : 'warn'}
+                      label={component.converged ? 'Declared set' : 'An older set'}
+                    />
+                  </Td>
+                  <Td className="font-mono text-ink-3">
+                    {component.set_hash ? shortHash(component.set_hash) : '—'}
+                  </Td>
+                  <Td>{component.booted_at ? formatTimestamp(component.booted_at) : '—'}</Td>
+                </Tr>
+              ))}
+            </tbody>
+          </Table>
+        </TableFrame>
       )}
-      <p className="border-t border-line px-4.5 py-2.5 text-[12px] text-ink-3">
+      <p className="border-t border-line px-4.5 py-2.5 text-xs text-ink-3">
         Target hash <span className="font-mono">{shortHash(desiredHash)}</span>
       </p>
     </Section>
@@ -515,7 +528,7 @@ function DeclareRevisionForm({
           placeholder={'acme-tamtree-confluence==1.2.0\nacme-tamtree-jira==0.4.1'}
           className="font-mono"
         />
-        <p className="text-[12px] text-ink-3">
+        <p className="text-xs text-ink-3">
           One pinned pip requirement per line. This replaces the whole declared set rather than
           adding to it, so the current lines start out filled in — delete one to drop that
           distribution from the next image. An empty box declares no third-party plugins.
@@ -551,7 +564,7 @@ function DeclareRevisionForm({
       )}
 
       <div className="flex items-center justify-between gap-4">
-        <p className="text-[12px] text-ink-3">
+        <p className="text-xs text-ink-3">
           {canDeclare
             ? 'Recorded against your account in the workspace audit trail.'
             : 'Only a workspace owner can declare a revision. You can read the set and its rollout here.'}
@@ -576,13 +589,13 @@ function HistorySection({ history }: { history: PluginSetRevision[] }) {
       <ul className="divide-y divide-line">
         {history.map((revision) => (
           <li key={revision.revision} className="px-4.5 py-3">
-            <p className="text-[12.5px] text-ink-3">
+            <p className="text-xs text-ink-3">
               <RevisionMeta revision={revision} />
             </p>
-            <p className="mt-1 text-[13px] text-ink-2">
+            <p className="mt-1 text-sm text-ink-2">
               {revision.note || <span className="text-ink-3">No note.</span>}
             </p>
-            <p className="mt-1 text-[12px] text-ink-3">
+            <p className="mt-1 text-xs text-ink-3">
               {revision.requirements.length === 1
                 ? '1 pinned line'
                 : `${revision.requirements.length} pinned lines`}{' '}
@@ -712,7 +725,7 @@ function CommandLine({ command }: { command: string }) {
   };
   return (
     <div className="flex items-center gap-2">
-      <pre className="min-w-0 flex-1 overflow-x-auto rounded-[8px] bg-surface-2 px-2.5 py-1.5 text-[12px] leading-relaxed text-ink">
+      <pre className="min-w-0 flex-1 overflow-x-auto rounded-btn bg-surface-2 px-2.5 py-1.5 text-xs leading-relaxed text-ink">
         <code>{command}</code>
       </pre>
       <Button variant="ghost" size="sm" onClick={copy} aria-label={`Copy: ${command}`}>
@@ -728,7 +741,7 @@ function ScaffoldFamilyRow({ item }: { item: ScaffoldFamily }) {
   return (
     <li className="px-4.5 py-3.5">
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-        <span className="text-[13.5px] font-medium text-ink">{familyLabel(item.family)}</span>
+        <span className="text-sm font-medium text-ink">{familyLabel(item.family)}</span>
         <Identifier>{item.family}</Identifier>
         <span className="ml-auto flex items-center gap-1.5">
           {/* The badge set *is* the matrix row: a tier with no badge is one
@@ -744,7 +757,7 @@ function ScaffoldFamilyRow({ item }: { item: ScaffoldFamily }) {
       <div className="mt-2.5 flex flex-col gap-2">
         {accepted.map((tier) => (
           <div key={tier.tier} className="flex flex-col gap-1">
-            <span className="text-[11.5px] font-semibold uppercase tracking-wide text-ink-3">
+            <span className="text-xs font-semibold uppercase tracking-wide text-ink-3">
               {TIER_LABEL[tier.tier]}
             </span>
             {tier.command ? (
@@ -755,7 +768,7 @@ function ScaffoldFamilyRow({ item }: { item: ScaffoldFamily }) {
               // (H6) and still has no §17.10 resource schema — so the reason is
               // shown rather than the badge quietly dropped or a command that
               // would fail printed in its place.
-              <p className="text-[12.5px] text-ink-3">{tier.unavailable}</p>
+              <p className="text-xs text-ink-3">{tier.unavailable}</p>
             )}
           </div>
         ))}
@@ -776,9 +789,9 @@ function DevelopTab({ scaffolds }: { scaffolds: UseQueryResult<ScaffoldFamilyPag
           <div className="px-4.5 py-3.5">
             <dt className="flex items-center gap-2">
               <Badge tone="brand">Declarative</Badge>
-              <span className="text-[13.5px] font-medium text-ink">YAML, no Python</span>
+              <span className="text-sm font-medium text-ink">YAML, no Python</span>
             </dt>
-            <dd className="mt-1.5 text-[13px] text-ink-2">
+            <dd className="mt-1.5 text-sm text-ink-2">
               A spec the core runtime interprets, shipped inside a template package and installed
               through the ordinary template-import pipeline. No tenant code executes, so it is the
               one authoring path that works on Tamtree Cloud.
@@ -787,9 +800,9 @@ function DevelopTab({ scaffolds }: { scaffolds: UseQueryResult<ScaffoldFamilyPag
           <div className="px-4.5 py-3.5">
             <dt className="flex items-center gap-2">
               <Badge tone="neutral">Code</Badge>
-              <span className="text-[13.5px] font-medium text-ink">A Python class behind an SDK Protocol</span>
+              <span className="text-sm font-medium text-ink">A Python class behind an SDK Protocol</span>
             </dt>
-            <dd className="mt-1.5 text-[13px] text-ink-2">
+            <dd className="mt-1.5 text-sm text-ink-2">
               Discovered through entry points at boot and run in-process. Self-host or a verified
               image only (SEC-G1): code enters a deployment at image-build time, not from this
               page — on a self-host instance, declare the distribution on the Declared tab, then
@@ -834,8 +847,8 @@ function DevelopTab({ scaffolds }: { scaffolds: UseQueryResult<ScaffoldFamilyPag
         <ul className="divide-y divide-line">
           {DOCS.map((doc) => (
             <li key={doc.path} className="px-4.5 py-3.5">
-              <p className="text-[13.5px] font-medium text-ink">{doc.title}</p>
-              <p className="mt-1 text-[13px] text-ink-2">{doc.blurb}</p>
+              <p className="text-sm font-medium text-ink">{doc.title}</p>
+              <p className="mt-1 text-sm text-ink-2">{doc.blurb}</p>
               <p className="mt-1">
                 <Identifier>{doc.path}</Identifier>
               </p>

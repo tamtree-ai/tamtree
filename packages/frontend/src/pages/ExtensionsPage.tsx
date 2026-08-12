@@ -1,28 +1,54 @@
 /**
- * /extensions (B2+B3, §17.8) — one home for everything that extends this
+ * /extensions (B2-B4, §17.8) — one home for everything that extends this
  * instance, replacing `/plugins`'s single-family node table.
  *
  * The page **shows and declares; it never installs** (SEC-G1 puts code entry
- * into a deployment at image-build time, outside the running service). Code
- * nodes keep their own section sourced from `/api/plugins`, because
- * `workspace_plugins` (migration 0012) is the only family with a real
- * enable/disable record — every other family, *including declarative nodes*
- * (which have no such record), comes from B1's all-families
- * `GET /api/extensions` and shows its tier as a badge instead of a switch
- * (the tier field exists precisely so the UI can show provenance without
- * branching on vendor, D-G2).
+ * into a deployment at image-build time, outside the running service).
+ *
+ * - **Installed** (B3) — what this build actually loaded. Code nodes keep their
+ *   own section sourced from `/api/plugins`, because `workspace_plugins`
+ *   (migration 0012) is the only family with a real enable/disable record;
+ *   every other family, *including declarative nodes* (which have no such
+ *   record), comes from B1's all-families `GET /api/extensions` and shows its
+ *   tier as a badge instead of a switch (the tier field exists precisely so the
+ *   UI can show provenance without branching on vendor, D-G2).
+ * - **Declared** (B4) — the desired plugin set and its rollout, over
+ *   `/api/admin/plugin-set`. Self-host only: the hosted profile refuses that
+ *   whole surface, and the tab is **hidden** rather than rendered-then-errored.
+ *   Declaring a revision is not installing it (D-H8); the form says so, and
+ *   that sentence is normative, not copy polish.
  */
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { Boxes } from 'lucide-react';
+import { useState } from 'react';
 
 import { Badge } from '../components/ui/badge';
+import { Button } from '../components/ui/button';
+import { fieldClass } from '../components/ui/input';
+import { Label } from '../components/ui/label';
+import { StatusDot } from '../components/ui/meta-bar';
+import { Notice } from '../components/ui/notice';
 import { Section } from '../components/ui/section';
 import { Skeleton } from '../components/ui/skeleton';
 import { Switch } from '../components/ui/switch';
+import { TabCount, Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { usePageHeader } from '../layouts/AppShell';
+import { ApiError } from '../lib/api';
 import { listExtensions, type Extension } from '../lib/extensions';
+import { formatTimestamp } from '../lib/format';
 import { listPlugins, patchPlugin, type Plugin } from '../lib/plugins';
+import {
+  declarePluginSet,
+  getPluginSet,
+  getPluginSetRollout,
+  isHostedRefusal,
+  isRoleRefusal,
+  type PluginSet,
+  type PluginSetRevision,
+  type Rollout,
+} from '../lib/pluginSet';
+import { useSession } from '../lib/session';
 
 const FAMILY_LABEL: Record<string, string> = {
   // Code nodes are excluded from this grouping (they have their own section,
@@ -46,6 +72,11 @@ const FAMILY_LABEL: Record<string, string> = {
 
 function familyLabel(family: string): string {
   return FAMILY_LABEL[family] ?? family;
+}
+
+function errorMessage(cause: unknown, fallback: string): string {
+  if (cause instanceof ApiError && cause.status !== 500) return cause.message;
+  return fallback;
 }
 
 /** The one or two family-specific facts the manifest doesn't carry — native
@@ -214,9 +245,381 @@ function FamilySection({ family, items }: { family: string; items: Extension[] }
   );
 }
 
+/* ---------------------------------------------------------------- Declared */
+
+/** Enough of a sha256 to compare two by eye; the full value is in the title. */
+function shortHash(hash: string): string {
+  return hash.slice(0, 12);
+}
+
+/** Requirement lines are typed one-per-line. Blanks are dropped here; the
+ *  server normalizes and sorts what survives. */
+function parseRequirementLines(text: string): string[] {
+  return text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+}
+
+function RequirementList({ requirements }: { requirements: string[] }) {
+  if (requirements.length === 0) {
+    return (
+      <p className="px-4.5 py-4 text-sm text-ink-2">
+        No third-party distributions are declared — an empty set is a desired state like any
+        other, not a missing answer.
+      </p>
+    );
+  }
+  return (
+    <ul className="divide-y divide-hairline">
+      {requirements.map((line) => (
+        <li key={line} className="px-4.5 py-2.5 font-mono text-[13px] text-ink">
+          {line}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function RevisionMeta({ revision }: { revision: PluginSetRevision }) {
+  return (
+    <>
+      Revision {revision.revision} · {formatTimestamp(revision.created_at)} ·{' '}
+      <span className="font-mono">{revision.created_by}</span>
+    </>
+  );
+}
+
+function CurrentRevisionSection({ pluginSet }: { pluginSet: PluginSet }) {
+  const current = pluginSet.current;
+  return (
+    <Section
+      title="Declared plugin set"
+      description="The pinned requirement lines this instance is meant to be built from. Recorded here; installed only by an image build."
+      count={current ? `· ${current.requirements.length}` : undefined}
+      density="page"
+      footnote={
+        <>
+          Set hash <span className="font-mono">{shortHash(pluginSet.set_hash)}</span> — what a
+          component reports at boot so the rollout below can compare.
+        </>
+      }
+    >
+      {current ? (
+        <>
+          <div className="border-b border-hairline px-4.5 py-3">
+            <p className="text-[12.5px] text-ink-3">
+              <RevisionMeta revision={current} />
+            </p>
+            {current.note && <p className="mt-1 text-[13px] text-ink-2">{current.note}</p>}
+          </div>
+          <RequirementList requirements={current.requirements} />
+        </>
+      ) : (
+        <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
+          <p className="text-sm text-ink-2">No plugin set has been declared.</p>
+          <p className="mt-1 max-w-md text-xs text-ink-3">
+            Nothing has been written yet, so there is no desired state to compare a running
+            component against. Declaring one below does not change what is running.
+          </p>
+        </div>
+      )}
+    </Section>
+  );
+}
+
+function RolloutSection({ rollout }: { rollout: UseQueryResult<Rollout> }) {
+  if (rollout.isPending) {
+    return (
+      <Section title="Rollout" density="page">
+        <div className="flex flex-col gap-2 p-4">
+          <Skeleton className="h-8 w-full" />
+          <Skeleton className="h-8 w-full" />
+        </div>
+      </Section>
+    );
+  }
+  if (rollout.isError) {
+    return (
+      <Section title="Rollout" density="page">
+        <p className="p-4 text-sm text-critical-ink">
+          Couldn&apos;t load the rollout — refresh to try again.
+        </p>
+      </Section>
+    );
+  }
+  const { components, converged, desired_set_hash: desiredHash } = rollout.data;
+  return (
+    <Section
+      title="Rollout"
+      description="Which components have booted an image built from the declared set. Report-only — a component whose hash differs keeps serving."
+      density="page"
+      actions={
+        <StatusDot
+          tone={converged ? 'good' : 'warning'}
+          label={converged ? 'Every component converged' : 'Not converged'}
+        />
+      }
+    >
+      {components.length === 0 ? (
+        // The server reports `converged: false` here deliberately: nothing has
+        // confirmed anything, and "no evidence of divergence" is not
+        // convergence. Say that, rather than showing an empty green table.
+        <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
+          <p className="text-sm text-ink-2">No component has reported its plugin set.</p>
+          <p className="mt-1 max-w-md text-xs text-ink-3">
+            Nothing has confirmed what it is running, so this instance counts as not converged —
+            not as converged with nothing to check. Components report at boot.
+          </p>
+        </div>
+      ) : (
+        <table className="w-full text-left text-[13.5px]">
+          <thead>
+            <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
+              <th className="px-4.5 py-2.5 font-semibold">Component</th>
+              <th className="px-4.5 py-2.5 font-semibold">Running</th>
+              <th className="px-4.5 py-2.5 font-semibold">Set hash</th>
+              <th className="px-4.5 py-2.5 font-semibold">Booted</th>
+            </tr>
+          </thead>
+          <tbody>
+            {components.map((component) => (
+              <tr key={component.component} className="border-b border-hairline last:border-b-0">
+                <td className="px-4.5 py-3 font-medium text-ink">{component.component}</td>
+                <td className="px-4.5 py-3">
+                  <StatusDot
+                    tone={component.converged ? 'good' : 'warning'}
+                    label={component.converged ? 'Declared set' : 'An older set'}
+                  />
+                </td>
+                <td className="px-4.5 py-3 font-mono text-[12.5px] text-ink-3">
+                  {component.set_hash ? shortHash(component.set_hash) : '—'}
+                </td>
+                <td className="px-4.5 py-3 text-ink-2">
+                  {component.booted_at ? formatTimestamp(component.booted_at) : '—'}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <p className="border-t border-hairline px-4.5 py-2.5 text-[12px] text-ink-3">
+        Target hash <span className="font-mono">{shortHash(desiredHash)}</span>
+      </p>
+    </Section>
+  );
+}
+
+function DeclareRevisionForm({
+  current,
+  canDeclare,
+  onDeclared,
+}: {
+  current: PluginSetRevision | null;
+  canDeclare: boolean;
+  onDeclared: (revision: PluginSetRevision) => void;
+}) {
+  const queryClient = useQueryClient();
+  // A revision is the **whole** desired set, not a delta — so the box starts
+  // from the current lines. An operator adding one plugin to an empty box
+  // would otherwise un-declare everything else without being told.
+  const [requirements, setRequirements] = useState(() =>
+    (current?.requirements ?? []).join('\n'),
+  );
+  const [note, setNote] = useState('');
+
+  const declare = useMutation({
+    mutationFn: () =>
+      declarePluginSet({ requirements: parseRequirementLines(requirements), note: note.trim() }),
+    onSuccess: (revision) => {
+      // Re-seed from the server's normalized, sorted lines rather than leaving
+      // the operator's raw typing in the box — the next revision starts from
+      // what was actually stored.
+      setRequirements(revision.requirements.join('\n'));
+      setNote('');
+      // Prefix match: invalidates the plugin set and its rollout together.
+      void queryClient.invalidateQueries({ queryKey: ['plugin-set'] });
+      onDeclared(revision);
+    },
+  });
+
+  return (
+    <form
+      className="flex flex-col gap-4 p-4.5"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (canDeclare && !declare.isPending) declare.mutate();
+      }}
+    >
+      {/* Normative (B4): the form must state that writing a revision changes
+          nothing until an image is built from it. A UI that implies
+          "saved = installed" misrepresents D-H8, which is the property that
+          makes exposing this API safe to show at all. Not a tooltip. */}
+      <Notice tone="info" title="Declaring is not installing">
+        <p>Writing a revision changes nothing until an operator builds an image from it.</p>
+        <p className="mt-1.5">
+          A revision only records pinned lines in a table. Code enters this deployment at
+          image-build time, outside the running service: an operator runs{' '}
+          <code className="font-mono">tamtree plugins export-requirements</code>, builds a new
+          image from these lines and redeploys. Until then every component keeps running what it
+          booted with.
+        </p>
+      </Notice>
+
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="plugin-set-requirements">Pinned requirements</Label>
+        <textarea
+          id="plugin-set-requirements"
+          rows={6}
+          value={requirements}
+          disabled={!canDeclare}
+          onChange={(event) => setRequirements(event.target.value)}
+          placeholder={'acme-tamtree-confluence==1.2.0\nacme-tamtree-jira==0.4.1'}
+          className={`${fieldClass} font-mono text-[13px]`}
+        />
+        <p className="text-[12px] text-ink-3">
+          One pinned pip requirement per line. This replaces the whole declared set rather than
+          adding to it, so the current lines start out filled in — delete one to drop that
+          distribution from the next image. An empty box declares no third-party plugins.
+        </p>
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="plugin-set-note">Note</Label>
+        <input
+          id="plugin-set-note"
+          type="text"
+          value={note}
+          disabled={!canDeclare}
+          onChange={(event) => setNote(event.target.value)}
+          placeholder="Why this changed — one line, for the history."
+          className={fieldClass}
+        />
+      </div>
+
+      {declare.isError && (
+        <p className="text-sm text-critical-ink">
+          {errorMessage(declare.error, "Couldn't record that revision — try again.")}
+        </p>
+      )}
+
+      <div className="flex items-center justify-between gap-4">
+        <p className="text-[12px] text-ink-3">
+          {canDeclare
+            ? 'Recorded against your account in the workspace audit trail.'
+            : 'Only a workspace owner can declare a revision. You can read the set and its rollout here.'}
+        </p>
+        <Button type="submit" disabled={!canDeclare} loading={declare.isPending}>
+          {declare.isPending ? 'Recording…' : 'Record revision'}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function HistorySection({ history }: { history: PluginSetRevision[] }) {
+  if (history.length === 0) return null;
+  return (
+    <Section
+      title="History"
+      count={`· ${history.length}`}
+      description="Earlier revisions, newest first."
+      density="page"
+    >
+      <ul className="divide-y divide-hairline">
+        {history.map((revision) => (
+          <li key={revision.revision} className="px-4.5 py-3">
+            <p className="text-[12.5px] text-ink-3">
+              <RevisionMeta revision={revision} />
+            </p>
+            <p className="mt-1 text-[13px] text-ink-2">
+              {revision.note || <span className="text-ink-3">No note.</span>}
+            </p>
+            <p className="mt-1 text-[12px] text-ink-3">
+              {revision.requirements.length === 1
+                ? '1 pinned line'
+                : `${revision.requirements.length} pinned lines`}{' '}
+              · <span className="font-mono">{shortHash(revision.set_hash)}</span>
+            </p>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
+function DeclaredTab({
+  pluginSet,
+  rollout,
+  canDeclare,
+}: {
+  pluginSet: UseQueryResult<PluginSet>;
+  rollout: UseQueryResult<Rollout>;
+  canDeclare: boolean;
+}) {
+  const [declared, setDeclared] = useState<PluginSetRevision | null>(null);
+
+  if (pluginSet.isPending) {
+    return (
+      <div className="flex flex-col gap-2">
+        <Skeleton className="h-8 w-full" />
+        <Skeleton className="h-24 w-full" />
+      </div>
+    );
+  }
+  if (pluginSet.isError) {
+    // A hosted refusal never reaches here — the tab isn't rendered at all in
+    // that case. A role refusal is a fact about this account, so it gets its
+    // own line rather than the generic "refresh to try again".
+    return isRoleRefusal(pluginSet.error) ? (
+      <p className="text-sm text-ink-2">
+        Only an admin or owner can see the declared plugin set for this instance.
+      </p>
+    ) : (
+      <p className="text-sm text-critical-ink">
+        Couldn&apos;t load the declared plugin set — refresh to try again.
+      </p>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-6">
+      <CurrentRevisionSection pluginSet={pluginSet.data} />
+      <RolloutSection rollout={rollout} />
+      <Section
+        title="Declare a revision"
+        description="Append a new desired state. This is a record, not an install."
+        density="page"
+      >
+        {declared && (
+          <div className="border-b border-hairline p-4.5">
+            <Notice
+              tone="success"
+              title={`Revision ${declared.revision} recorded — nothing is installed yet`}
+            >
+              The pinned lines are stored. An operator still has to build an image from them and
+              redeploy before any of this code runs; the rollout above will show each component
+              picking it up.
+            </Notice>
+          </div>
+        )}
+        <DeclareRevisionForm
+          current={pluginSet.data.current}
+          canDeclare={canDeclare}
+          onDeclared={setDeclared}
+        />
+      </Section>
+      <HistorySection history={pluginSet.data.history} />
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------- Page */
+
 export function ExtensionsPage() {
   usePageHeader({ title: 'Extensions', icon: Boxes });
   const queryClient = useQueryClient();
+  const [tab, setTab] = useState('installed');
 
   const plugins = useQuery({ queryKey: ['plugins'], queryFn: listPlugins });
   const toggle = useMutation({
@@ -242,6 +645,36 @@ export function ExtensionsPage() {
     queryFn: () => listExtensions(),
   });
 
+  // Fetched eagerly on mount, not on first click, because its **response** is
+  // what decides whether the tab exists: nothing in the frontend exposes the
+  // hosted/self-host profile ahead of time, so a `403 not_available` is the
+  // signal (see `lib/pluginSet.ts`). `retry: false` because a refusal is a
+  // settled answer, not a flake — retrying it only delays the decision.
+  const pluginSet = useQuery({
+    queryKey: ['plugin-set'],
+    queryFn: getPluginSet,
+    retry: false,
+  });
+
+  // The tab is withheld until that first response has settled rather than shown
+  // optimistically and pulled: a hosted operator must never get as far as
+  // clicking a tab that then errors ("hidden rather than rendered-then-errored").
+  const declaredVisible = !pluginSet.isPending && !isHostedRefusal(pluginSet.error);
+
+  const rollout = useQuery({
+    queryKey: ['plugin-set', 'rollout'],
+    queryFn: getPluginSetRollout,
+    retry: false,
+    enabled: declaredVisible,
+  });
+
+  // `POST /api/admin/plugin-set` is owner-only in `STUDIO_AUTHZ_MATRIX`, while
+  // the GET is admin — so an admin can legitimately read this tab and not
+  // write to it. Disabling the form beats a 403 on submit; the server is still
+  // the boundary.
+  const session = useSession();
+  const canDeclare = session.data?.role === 'owner';
+
   const families = new Map<string, Extension[]>();
   for (const item of extensions.data?.items ?? []) {
     if (item.family === 'nodes' && item.tier === 'code') continue;
@@ -251,6 +684,11 @@ export function ExtensionsPage() {
   }
   const familyKeys = [...families.keys()].sort((a, b) => familyLabel(a).localeCompare(familyLabel(b)));
 
+  const installedCount =
+    (plugins.data?.items.length ?? 0) +
+    [...families.values()].reduce((total, group) => total + group.length, 0);
+  const declaredCount = pluginSet.data?.current?.requirements.length ?? 0;
+
   return (
     <div className="p-8">
       <p className="max-w-2xl text-sm text-ink-3">
@@ -258,24 +696,45 @@ export function ExtensionsPage() {
         Tamtree can load. This page shows what&apos;s installed; it never installs anything itself.
       </p>
 
-      <div className="mt-6 flex flex-col gap-6">
-        <NodesSection plugins={plugins} toggle={toggle} />
+      <Tabs className="mt-5" value={tab} onValueChange={setTab}>
+        <TabsList aria-label="Extensions view" variant="underline">
+          <TabsTrigger value="installed">
+            Installed <TabCount count={installedCount} active={tab === 'installed'} />
+          </TabsTrigger>
+          {declaredVisible && (
+            <TabsTrigger value="declared">
+              Declared <TabCount count={declaredCount} active={tab === 'declared'} />
+            </TabsTrigger>
+          )}
+        </TabsList>
 
-        {extensions.isLoading && (
-          <div className="flex flex-col gap-2">
-            <Skeleton className="h-8 w-full" />
-            <Skeleton className="h-24 w-full" />
+        <TabsContent value="installed" className="mt-6">
+          <div className="flex flex-col gap-6">
+            <NodesSection plugins={plugins} toggle={toggle} />
+
+            {extensions.isLoading && (
+              <div className="flex flex-col gap-2">
+                <Skeleton className="h-8 w-full" />
+                <Skeleton className="h-24 w-full" />
+              </div>
+            )}
+            {extensions.isError && (
+              <p className="text-sm text-critical-ink">
+                Couldn&apos;t load your extensions — refresh to try again.
+              </p>
+            )}
+            {familyKeys.map((family) => (
+              <FamilySection key={family} family={family} items={families.get(family)!} />
+            ))}
           </div>
+        </TabsContent>
+
+        {declaredVisible && (
+          <TabsContent value="declared" className="mt-6">
+            <DeclaredTab pluginSet={pluginSet} rollout={rollout} canDeclare={canDeclare} />
+          </TabsContent>
         )}
-        {extensions.isError && (
-          <p className="text-sm text-critical-ink">
-            Couldn&apos;t load your extensions — refresh to try again.
-          </p>
-        )}
-        {familyKeys.map((family) => (
-          <FamilySection key={family} family={family} items={families.get(family)!} />
-        ))}
-      </div>
+      </Tabs>
     </div>
   );
 }

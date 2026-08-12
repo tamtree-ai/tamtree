@@ -75,7 +75,17 @@ describe('foundations pages are dev-only', () => {
     // Reuse an existing dist/ when there is one so the common case is fast;
     // build on demand otherwise.
     if (!existsSync(DIST)) {
-      execFileSync('npx', ['vite', 'build'], { cwd: ROOT, stdio: 'ignore' });
+      // NODE_ENV must be forced. Vitest sets it to `test`, Vite reads that as
+      // the user's intent and leaves `isProduction` false, and the on-demand
+      // build then emits a *dev* bundle in which every dev-only page is
+      // present — a false leak that fails this test whenever dist/ happens to
+      // be absent. The check was silently order-dependent on a stale dist/
+      // built by some earlier `pnpm build`.
+      execFileSync('npx', ['vite', 'build'], {
+        cwd: ROOT,
+        stdio: 'ignore',
+        env: { ...process.env, NODE_ENV: 'production' },
+      });
     }
     const bundles = readdirSync(DIST).filter((f) => f.endsWith('.js') || f.endsWith('.css'));
     expect(bundles.length, 'no production bundle to check').toBeGreaterThan(0);

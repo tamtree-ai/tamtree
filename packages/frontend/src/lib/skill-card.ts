@@ -92,12 +92,21 @@ export function provenanceLabel(source: SkillSource | null): string | null {
   }
 }
 
-/** "attached to 3 agents" / "not attached to any agent yet". The caller never
- *  guesses a plural, and a zero is spelled out rather than rendered as "0
- *  agents", which reads like a measurement of nothing. */
+/**
+ * "attached to 3 published agents" / "not attached to a published agent yet".
+ * The caller never guesses a plural, and a zero is spelled out rather than
+ * rendered as "0 agents", which reads like a measurement of nothing.
+ *
+ * issues-manual #6: "published" is load-bearing, not decoration — the count
+ * behind this label (`attached_agents`, `skills_api.py`'s `_ATTACHED_AGENTS_SQL`)
+ * only counts an agent whose *active/published* version pins the skill. A
+ * crew member with an inline skill reference, a pipeline node, or a draft
+ * agent version all use the skill and none of them are in this number — the
+ * word here is what stops that gap from reading as "nothing else uses this".
+ */
 export function attachmentLabel(count: number): string {
-  if (count <= 0) return 'not attached yet';
-  return `attached to ${count} agent${count === 1 ? '' : 's'}`;
+  if (count <= 0) return 'not attached to a published agent yet';
+  return `attached to ${count} published agent${count === 1 ? '' : 's'}`;
 }
 
 /** The card border tone. A blocked skill is a real problem; one still being

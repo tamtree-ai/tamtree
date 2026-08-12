@@ -5,19 +5,28 @@ import type { ChatItem } from '../run';
 import { ChatMessageList } from './ChatBubbles';
 
 const ITEMS: ChatItem[] = [
-  { id: 'u1', type: 'user', content: 'Ship the order' },
-  { id: 't1', type: 'think', iteration: 1, summary: 'Checking the order status' },
-  { id: 'a1', type: 'act', iteration: 1, actType: 'tool', target: 'todo_write' },
+  { id: 'u1', seq: 1, type: 'user', content: 'Ship the order' },
+  { id: 't1', seq: 2, type: 'think', iteration: 1, summary: 'Checking the order status' },
+  { id: 'a1', seq: 3, type: 'act', iteration: 1, actType: 'tool', target: 'todo_write' },
   {
     id: 'o1',
+    seq: 4,
     type: 'observe',
     iteration: 1,
     // R2-F-010: this is what `_observe_summary` produces for a non-string
     // tool result — the exact shape that used to render raw in the panel.
     summary: '{"todos":[{"id":1,"text":"Check inventory","done":false}]}',
   },
-  { id: 'g1', type: 'guardrail', rule: 'Refund promises', action: 'flag', detail: null, iteration: 1 },
-  { id: 'a2', type: 'assistant', content: 'Your order has shipped.' },
+  {
+    id: 'g1',
+    seq: 5,
+    type: 'guardrail',
+    rule: 'Refund promises',
+    action: 'flag',
+    detail: null,
+    iteration: 1,
+  },
+  { id: 'a2', seq: 6, type: 'assistant', content: 'Your order has shipped.' },
 ];
 
 describe('ChatMessageList trace collapse (R2-F-010)', () => {
@@ -49,14 +58,14 @@ describe('ChatMessageList trace collapse (R2-F-010)', () => {
   });
 
   it('shows no toggle at all when the transcript has no trace steps', () => {
-    render(<ChatMessageList items={[{ id: 'u1', type: 'user', content: 'Hi' }]} />);
+    render(<ChatMessageList items={[{ id: 'u1', seq: 1, type: 'user', content: 'Hi' }]} />);
     expect(screen.queryByRole('button', { name: /Show trace/ })).not.toBeInTheDocument();
   });
 
   it('uses singular copy for exactly one hidden step', () => {
     render(
       <ChatMessageList
-        items={[{ id: 't1', type: 'think', iteration: 1, summary: 'Thinking' }]}
+        items={[{ id: 't1', seq: 1, type: 'think', iteration: 1, summary: 'Thinking' }]}
       />,
     );
     expect(screen.getByRole('button', { name: 'Show trace (1 step)' })).toBeInTheDocument();

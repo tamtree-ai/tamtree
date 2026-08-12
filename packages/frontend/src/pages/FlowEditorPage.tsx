@@ -43,6 +43,7 @@ import { api, ApiError, runTriggerErrorMessage } from '../lib/api';
 import { parseFlowIssues } from '../lib/flow-issues';
 import {
   activateFlow,
+  cancelRun,
   createFlow,
   deactivateFlow,
   getFlow,
@@ -327,6 +328,14 @@ export function FlowEditorPage() {
     },
   });
 
+  // P0: the canvas's own Stop, for the test run it just started — same
+  // endpoint the run detail page uses. The stream (`onRunEvent` below)
+  // carries the eventual `cancelled` status back through `applyRunEvent`;
+  // this call only requests it.
+  const cancelTestRun = useMutation({
+    mutationFn: () => cancelRun(progress!.runId),
+  });
+
   const flow = flowQuery.data;
   const editorDefinition = useMemo((): FlowDefinition | null => {
     if (!flow?.definition) return null;
@@ -474,6 +483,16 @@ export function FlowEditorPage() {
           </span>
         ))}
         {progress && <RunChip progress={progress} />}
+        {progress?.status === 'running' && (
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={cancelTestRun.isPending}
+            onClick={() => cancelTestRun.mutate()}
+          >
+            {cancelTestRun.isPending ? 'Stopping…' : 'Stop'}
+          </Button>
+        )}
         {progress?.error && (
           <span className="truncate text-[12.5px] text-critical-ink">{progress.error}</span>
         )}

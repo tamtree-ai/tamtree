@@ -19,6 +19,7 @@ import { TrustStatusBadge } from '../components/TrustStatusBadge';
 import { AttentionQueue, type AttentionItem } from '../components/ui/attention-queue';
 import { Button } from '../components/ui/button';
 import { fieldClass } from '../components/ui/input';
+import { SortableTh } from '../components/ui/sortable-th';
 import { relativeTime } from '../editor/trigger-health';
 import {
   listFlows,
@@ -29,6 +30,7 @@ import {
 } from '../lib/flows';
 import { formatDuration, formatTimestamp, formatUsd, runDurationMs } from '../lib/format';
 import { parseRunFailure } from '../lib/run-errors';
+import { useSort } from '../lib/sort';
 
 const MOVING = new Set(['queued', 'running']);
 
@@ -113,6 +115,18 @@ export function RunsPage() {
   const items: StudioRun[] = runs.data?.pages.flatMap((page) => page.items) ?? [];
   const filtered =
     Boolean(flowId) || Boolean(effectiveStatus) || Boolean(trustStatus) || since !== 30;
+
+  // Client-side, over whatever's loaded so far (§7): the list is cursor-paginated
+  // newest-first from the server, so a true full-dataset sort by cost/duration
+  // would need a server-side order param and a per-column keyset cursor. This
+  // covers the actual gap — "no sort control at all" — without that redesign;
+  // "Older" keeps appending into whatever sort is active.
+  const { sort, sorted, toggleSort } = useSort(items, {
+    started: (run) => new Date(run.created_at).getTime(),
+    steps: (run) => run.step_count,
+    duration: (run) => runDurationMs(run) ?? -1,
+    cost: (run) => run.total_cost_usd,
+  });
 
   // A failing trigger creates no run, so it never shows in the list below — this
   // strip is how the owner learns a workflow stopped triggering. Narrowed to the
@@ -266,14 +280,26 @@ export function RunsPage() {
                 <th className="px-4.5 py-2.5 font-semibold">Status</th>
                 <th className="px-4.5 py-2.5 font-semibold">Checks</th>
                 <th className="px-4.5 py-2.5 font-semibold">Started by</th>
-                <th className="px-4.5 py-2.5 font-semibold">Started</th>
-                <th className="px-4.5 py-2.5 text-right font-semibold">Steps</th>
-                <th className="px-4.5 py-2.5 text-right font-semibold">Duration</th>
-                <th className="px-4.5 py-2.5 text-right font-semibold">Cost</th>
+                <SortableTh label="Started" sortKey="started" sort={sort} onSort={toggleSort} />
+                <SortableTh
+                  label="Steps"
+                  sortKey="steps"
+                  sort={sort}
+                  onSort={toggleSort}
+                  align="right"
+                />
+                <SortableTh
+                  label="Duration"
+                  sortKey="duration"
+                  sort={sort}
+                  onSort={toggleSort}
+                  align="right"
+                />
+                <SortableTh label="Cost" sortKey="cost" sort={sort} onSort={toggleSort} align="right" />
               </tr>
             </thead>
             <tbody>
-              {items.map((run) => (
+              {sorted.map((run) => (
                 <tr
                   key={run.id}
                   className="cursor-pointer border-b border-hairline last:border-b-0 hover:bg-surface-2"

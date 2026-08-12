@@ -130,6 +130,21 @@ describe('toolPickerAdapter browse groups', () => {
     expect(mockListTools).toHaveBeenCalledTimes(1);
   });
 
+  it('explains a pending-review server instead of just its tool count, and links to its approval page', async () => {
+    mockListMcpServers.mockResolvedValue({
+      items: [server({ id: 'm3', name: 'Notion', status: 'pending_review', tool_count: 5 })],
+    });
+    mockListTools.mockResolvedValue({ items: [], total: 0 });
+
+    const groups = await toolPickerAdapter().groups!().queryFn();
+    expect(groups[0]).toMatchObject({
+      id: 'm3',
+      detail: 'Some tools pending approval',
+      status: { label: 'Review changes', tone: 'warning' },
+      statusHref: '/tools/servers/m3',
+    });
+  });
+
   it('sorts connected servers before ones that need attention', async () => {
     mockListMcpServers.mockResolvedValue({
       items: [

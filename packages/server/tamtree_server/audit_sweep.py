@@ -70,6 +70,9 @@ HANDLER_OWNED: frozenset[tuple[str, str]] = frozenset(
         # and how, in the same transaction as the signal. A generic
         # `run.create` row beside it would say less and count twice.
         ("POST", "/api/runs/{run_id}/human"),
+        # The handler records `run.cancel` itself, once the workflow handle
+        # accepts the request — a generic `run.update` row would say less.
+        ("POST", "/api/runs/{run_id}/cancel"),
         ("POST", "/api/flows/{flow_id}/versions/{version}/rollback"),
         ("POST", "/api/keys"),
         # OB2-T11: the connector handlers record the endpoint host and the
@@ -109,6 +112,7 @@ ACTION_OVERRIDES: dict[tuple[str, str], tuple[str, str]] = {
     ("POST", "/api/flows/{flow_id}/versions/{version}/rollback"): ("flow.rollback", "flow"),
     ("POST", "/api/keys"): ("api_key.create", "api_key"),
     ("POST", "/api/privacy/erase/{end_user_id}"): ("privacy.erase", "end_user"),
+    ("POST", "/api/runs/{run_id}/cancel"): ("run.cancel", "run"),
     ("POST", "/api/runs/{run_id}/human"): ("run.approval", "run"),
     ("POST", "/api/workspaces/invites"): ("invite.create", "invite"),
     ("POST", "/api/workspaces/members"): ("member.add", "member"),

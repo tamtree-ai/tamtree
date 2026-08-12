@@ -22,7 +22,7 @@ spec:
     plugins:
       - name: tamtree-nodes-delivery-preprocess
         contracts:
-          plugin: "^1.0"
+          plugin: "^0.1"
     mcp:
       - slot: delivery-ops
         description: >-

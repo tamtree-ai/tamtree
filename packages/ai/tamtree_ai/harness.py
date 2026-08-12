@@ -642,9 +642,10 @@ def run_pipeline(flow_id: str, input: dict[str, Any] | None = None) -> str:
     """Run a saved pipeline flow as a tool and return its result (P4.10c
     pipeline-as-tool). Hand a deterministic sub-procedure — an ETL, a lookup,
     a fixed transform — to a pipeline instead of doing it step by step
-    yourself. `flow_id` is the pipeline to run; `input` is passed to its
-    trigger. The engine runs the pipeline as a child of this run and resumes
-    you with its output."""
+    yourself. `flow_id` MUST be the UUID of a published pipeline flow in this
+    workspace (never a business id like a shipment/order/ticket number).
+    `input` is passed to its trigger. The engine runs the pipeline as a child
+    of this run and resumes you with its output."""
     result = interrupt({"kind": "pipeline_call", "flow_id": flow_id, "input": input})
     return json.dumps(result)
 

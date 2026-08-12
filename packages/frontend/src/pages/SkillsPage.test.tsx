@@ -200,7 +200,7 @@ describe('SkillsPage', () => {
     mount();
 
     expect(await screen.findByText(/added in the last 30 days/)).toBeInTheDocument();
-    expect(screen.getByText('2 attachments across your agents')).toBeInTheDocument();
+    expect(screen.getByText('2 attachments across your published agents')).toBeInTheDocument();
     expect(screen.getByText('Blocked until the content is fixed and re-checked')).toBeInTheDocument();
     expect(screen.getByText('1 with a newer version upstream')).toBeInTheDocument();
   });

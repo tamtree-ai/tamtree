@@ -1,6 +1,18 @@
-# Eval cases derived from ground_truth.csv (unique shipments).
-# Noise cases exercise the preprocess plugin without an LLM.
-# Exception cases are scored when the crew path is wired to a model slot.
+# Eval cases derived from ground_truth.csv — all 10 notebook shipments
+# (SHP-001..SHP-010), so this suite covers the full test-case set the
+# notebook validated, not a subset.
+#
+# Noise cases exercise the preprocess plugin without an LLM and are scored
+# in full here (route + is_exception + resolution).
+#
+# Exception cases are only scored on the deterministic preprocess routing
+# (route/status: handoff to the crew happened). The crew's actual decision —
+# resolution, tone, escalated — is NOT scored here: doing that requires a
+# live model slot and a live delivery-ops MCP connection, which this suite
+# does not have. See demo/test-cases.md for the notebook's validated
+# resolution/tone/escalation per shipment to check by hand against the
+# widget, and changes/2026-08-08-regression-test/run-05-shipping-assistant/
+# (agent-orchestrator repo) for why full-crew eval scoring isn't wired up yet.
 name: delivery-exception
 version: 1.0.0
 flow: exception-intake
@@ -88,6 +100,140 @@ cases:
           package_size: MEDIUM
           attempt_number: 1
           is_duplicate_scan: true
+    expect:
+      route: exception
+      status: needs_crew
+
+  - id: shp-002-vip-multi-attempt
+    description: VIP 2nd attempt, no-answer, plus a duplicate scan → handoff (RESCHEDULE + escalate)
+    input:
+      shipment_id: SHP-002
+      rows:
+        - shipment_id: SHP-002
+          timestamp: "2026-03-05T11:05:00"
+          status_code: ATTEMPTED
+          status_description: Nobody home rang bell twice no answer left notice on door
+          customer_id: CUST-001
+          delivery_address: "140 Birch Lane, Westdale, 10003"
+          package_type: STANDARD
+          package_size: MEDIUM
+          attempt_number: 1
+          is_duplicate_scan: false
+        - shipment_id: SHP-002
+          timestamp: "2026-03-05T11:07:00"
+          status_code: ATTEMPTED
+          status_description: Nobody home rang bell twice no answer left notice on door
+          customer_id: CUST-001
+          delivery_address: "140 Birch Lane, Westdale, 10003"
+          package_type: STANDARD
+          package_size: MEDIUM
+          attempt_number: 1
+          is_duplicate_scan: true
+        - shipment_id: SHP-002
+          timestamp: "2026-03-06T11:15:00"
+          status_code: ATTEMPTED
+          status_description: Came back next day still nobody home left 2nd notice
+          customer_id: CUST-001
+          delivery_address: "140 Birch Lane, Westdale, 10003"
+          package_type: STANDARD
+          package_size: MEDIUM
+          attempt_number: 2
+          is_duplicate_scan: false
+    expect:
+      route: exception
+      status: needs_crew
+
+  - id: shp-003-address-not-found
+    description: Address not found, standard customer → handoff (RESCHEDULE)
+    input:
+      shipment_id: SHP-003
+      rows:
+        - shipment_id: SHP-003
+          timestamp: "2026-03-05T09:45:00"
+          status_code: ADDRESS_ISSUE
+          status_description: cant find building 999 on this street asked around nobody knows it
+          customer_id: CUST-005
+          delivery_address: "999 Oak Avenue, Riverside, 10002"
+          package_type: STANDARD
+          package_size: SMALL
+          attempt_number: 1
+          is_duplicate_scan: false
+    expect:
+      route: exception
+      status: needs_crew
+
+  - id: shp-004-damaged-fragile-vip
+    description: Damaged fragile package, VIP escalation → handoff (REPLACE + escalate)
+    input:
+      shipment_id: SHP-004
+      rows:
+        - shipment_id: SHP-004
+          timestamp: "2026-03-05T08:30:00"
+          status_code: DAMAGED
+          status_description: Box crushed on one side contents might be damaged visible dent
+          customer_id: CUST-008
+          delivery_address: "12 Pine Road, Northgate, 10004"
+          package_type: FRAGILE
+          package_size: LARGE
+          attempt_number: 1
+          is_duplicate_scan: false
+    expect:
+      route: exception
+      status: needs_crew
+
+  - id: shp-005-third-attempt-locker-full
+    description: 3rd failed attempt, only nearby locker is FULL → mandatory escalation
+    input:
+      shipment_id: SHP-005
+      rows:
+        - shipment_id: SHP-005
+          timestamp: "2026-03-05T13:15:00"
+          status_code: ATTEMPTED
+          status_description: 3rd try customer still not available building has no buzzer system
+          customer_id: CUST-011
+          delivery_address: "88 Elm Boulevard, Westdale, 10003"
+          package_type: STANDARD
+          package_size: MEDIUM
+          attempt_number: 3
+          is_duplicate_scan: false
+    expect:
+      route: exception
+      status: needs_crew
+
+  - id: shp-008-discretionary-escalation
+    description: Standard customer, high exception history → discretionary escalation
+    input:
+      shipment_id: SHP-008
+      rows:
+        - shipment_id: SHP-008
+          timestamp: "2026-03-05T13:45:00"
+          status_code: ATTEMPTED
+          status_description: Went to address again customer not in neighbor said they work late
+          customer_id: CUST-011
+          delivery_address: "88 Elm Boulevard, Westdale, 10003"
+          package_type: STANDARD
+          package_size: SMALL
+          attempt_number: 2
+          is_duplicate_scan: false
+    expect:
+      route: exception
+      status: needs_crew
+
+  - id: shp-009-severely-damaged-perishable
+    description: Leaking/spoiled perishable, premium customer → handoff (REPLACE + escalate)
+    input:
+      shipment_id: SHP-009
+      rows:
+        - shipment_id: SHP-009
+          timestamp: "2026-03-05T09:20:00"
+          status_code: DAMAGED
+          status_description: Package is leaking some liquid from bottom smells like food item spoiled maybe
+          customer_id: CUST-006
+          delivery_address: "22 Maple Drive, Greenfield, 10001"
+          package_type: PERISHABLE
+          package_size: MEDIUM
+          attempt_number: 1
+          is_duplicate_scan: false
     expect:
       route: exception
       status: needs_crew

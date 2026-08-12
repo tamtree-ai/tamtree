@@ -5,11 +5,14 @@
  * Two things this page is here to prove, neither of which the catalogue can:
  *
  * 1. **The shared frame constants hold.** It imports `DETAIL_PAGE_FRAME_STICKY`,
- *    `DETAIL_PAGE_WRAPPER`, `DETAIL_GRID_COLUMNS`, `DETAIL_COLUMN` and
+ *    `DETAIL_PAGE_WRAPPER`, `DETAIL_GRID`, `DETAIL_COLUMN` and
  *    `DETAIL_RAIL_SCROLLING` rather than re-typing them — and it is
  *    `DETAIL_COLUMN`'s first consumer anywhere in the app. Every detail page so
  *    far declared private copies instead, which is how four copies of the grid
- *    string ended up in the tree.
+ *    string ended up in the tree. It is also `DETAIL_GRID`'s first consumer:
+ *    the grid used to be an inline style, which is why it had no responsive
+ *    collapse and why forking it was the only way to want one. Narrow the
+ *    window and the columns stack now.
  * 2. **The gaps it found are closed.** This page was built to make the missing
  *    primitives visible as gaps, and it did: there was no `Textarea`, no
  *    `Field`/`Hint`, no `Checkbox`, and no container for `Choice`, so the
@@ -49,7 +52,7 @@ import {
   Combobox,
   ConfirmDialog,
   DETAIL_COLUMN,
-  DETAIL_GRID_COLUMNS,
+  DETAIL_GRID,
   DETAIL_PAGE_FRAME_STICKY,
   DETAIL_PAGE_WRAPPER,
   DETAIL_RAIL_SCROLLING,
@@ -276,7 +279,7 @@ export function SampleFormPage() {
         {scaffold}
         <div className={DETAIL_PAGE_WRAPPER}>
           <Skeleton className="h-9 w-72" />
-          <div className="grid gap-6" style={{ gridTemplateColumns: DETAIL_GRID_COLUMNS }}>
+          <div className={DETAIL_GRID}>
             <div className={DETAIL_COLUMN}>
               {Array.from({ length: 4 }, (_, i) => (
                 <Skeleton key={i} className="h-44 w-full" />
@@ -357,7 +360,7 @@ export function SampleFormPage() {
           }
         />
 
-        <div className="grid gap-6" style={{ gridTemplateColumns: DETAIL_GRID_COLUMNS }}>
+        <div className={DETAIL_GRID}>
           <div className={DETAIL_COLUMN}>
             <Notice tone="warn" title="Two tools could not be loaded">
               The catalogue is reachable but two entries failed to resolve, so the tool

@@ -24,6 +24,7 @@ import {
   Skeleton,
   Sparkline,
   StatTile,
+  TagList,
   Td,
   TdTitle,
   Tr,
@@ -100,6 +101,9 @@ export function SampleCard({ record }: { record: SampleRecord }) {
           {recordChips(record).map((chip) => (
             <CountChip key={chip.label} count={chip.count} label={chip.label} tone={chip.tone} />
           ))}
+          {/* The fourteen-tag record is the reason `TagList` takes a `max`.
+              Three and a `+11` is a tag row; fourteen chips is the card. */}
+          <TagList tags={record.tags} max={3} />
         </>
       }
       footer={
@@ -137,6 +141,13 @@ export function SampleRow({ record }: { record: SampleRecord }) {
         <span className="block max-w-xs truncate text-ink-3">
           {record.description || <span className="italic">No description yet</span>}
         </span>
+      </Td>
+      <Td>
+        {record.tags.length === 0 ? (
+          <span className="text-ink-3">—</span>
+        ) : (
+          <TagList tags={record.tags} max={2} />
+        )}
       </Td>
       <Td>{record.status}</Td>
       <Td>{record.model ?? '—'}</Td>

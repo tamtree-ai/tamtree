@@ -41,6 +41,17 @@ export interface FilterChipProps {
   options?: FilterChipOption[];
   /** Dropdown chip: the currently selected option's value, if any. */
   selected?: string;
+  /**
+   * The value that counts as *not filtered*.
+   *
+   * A dropdown chip lit brand means "you changed this". That reading breaks on
+   * a control with no neutral position: Sort always has a value, so the Sort
+   * chip was permanently `bg-brand-soft` — the loudest element in the toolbar,
+   * sitting next to genuinely inactive filters, styled as though it were the
+   * one thing you had touched. Naming the resting value fixes the reading
+   * without inventing a "no sort" option nobody wants.
+   */
+  defaultValue?: string;
   onSelect?: (value: string) => void;
   className?: string;
 }
@@ -51,11 +62,12 @@ export function FilterChip({
   onClick,
   options,
   selected,
+  defaultValue,
   onSelect,
   className,
 }: FilterChipProps) {
   if (options) {
-    const isActive = selected !== undefined;
+    const isActive = selected !== undefined && selected !== defaultValue;
     return (
       <Menu>
         <MenuTrigger asChild>

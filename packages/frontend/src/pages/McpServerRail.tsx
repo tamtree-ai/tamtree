@@ -110,6 +110,7 @@ export function McpServerRail({
             {hasCalls && (
               <div className="mt-2">
                 <Sparkline
+                  className="w-full"
                   values={rollupItem.calls_by_day}
                   ariaLabel={`${rollupItem.calls} call${rollupItem.calls === 1 ? '' : 's'} over the last ${windowDays} days`}
                   formatValue={(v) => `${v} call${v === 1 ? '' : 's'}`}

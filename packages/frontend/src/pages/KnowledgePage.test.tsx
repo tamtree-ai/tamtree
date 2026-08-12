@@ -235,7 +235,7 @@ describe('KnowledgePage', () => {
     fireEvent.change(await screen.findByLabelText('Search knowledge bases'), {
       target: { value: 'nothing matches this' },
     });
-    expect(await screen.findByText('No knowledge bases match these filters.')).toBeTruthy();
+    expect(await screen.findByText('No knowledge bases match “nothing matches this”.')).toBeTruthy();
     // Never the same words as the empty workspace.
     expect(screen.queryByText('No knowledge bases yet.')).toBeNull();
 

@@ -444,7 +444,7 @@ describe('ToolsPage', () => {
     mount();
     await screen.findByText('CRM tools');
     fireEvent.change(screen.getByLabelText('Search servers'), { target: { value: 'nothing matches this' } });
-    expect(await screen.findByText('No servers match these filters.')).toBeTruthy();
+    expect(await screen.findByText('No servers match “nothing matches this”.')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(await screen.findByText('CRM tools')).toBeTruthy();

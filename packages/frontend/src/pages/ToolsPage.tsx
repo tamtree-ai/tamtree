@@ -27,10 +27,11 @@ import {
   RefreshCw,
   ShieldAlert,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { AttentionQueue, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, FilterChip, FilterChipGroup, Identifier, IdentityTile, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, ToolRiskIndicator, Tr, type AttentionItem, ViewToggle, useToast } from '../components/ui';
+import { AttentionQueue, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterChipGroup, FilterRow, Identifier, IdentityTile, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, ToolRiskIndicator, Tr, type AttentionItem, ViewToggle, useToast } from '../components/ui';
+import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { ConnectMcpServerDrawer } from '../components/create/ConnectMcpServerDrawer';
 import { relativeTime } from '../lib/format';
@@ -90,6 +91,11 @@ const AUTH_OPTIONS: { value: AuthFilter; label: string }[] = [
 ];
 
 type SortKey = 'name' | 'synced' | 'used';
+
+/** Sort always has a value; `defaultValue` keeps the chip from reading as an
+ *  active filter beside chips that genuinely are not. */
+const DEFAULT_SORT: SortKey = 'name';
+const PAGE_SIZE = 24;
 
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: 'name', label: 'Name' },
@@ -505,30 +511,6 @@ function ServersStatStrip({
   );
 }
 
-function ServerCardSkeleton() {
-  return (
-    <div
-      aria-hidden
-      className="flex min-h-[128px] flex-col gap-3 rounded border border-line bg-surface p-4"
-    >
-      <div className="flex items-start gap-3">
-        <Skeleton className="h-10 w-10 shrink-0 rounded-md" />
-        <div className="min-w-0 flex-1 space-y-1.5 pt-0.5">
-          <Skeleton className="h-3.5 w-2/3" />
-          <Skeleton className="h-3 w-full" />
-        </div>
-      </div>
-      <div className="flex gap-1.5">
-        <Skeleton className="h-5 w-16 rounded-full" />
-        <Skeleton className="h-5 w-14 rounded-full" />
-      </div>
-      <div className="mt-auto flex items-center justify-between gap-2">
-        <Skeleton className="h-3 w-32" />
-      </div>
-    </div>
-  );
-}
-
 const LOADING_CARD_COUNT = 6;
 
 export function ToolsPage() {
@@ -547,8 +529,10 @@ export function ToolsPage() {
   const [auth, setAuth] = useState<AuthFilter>('');
   const [toolsRisk, setToolsRisk] = useState<ToolRiskFilter>('all');
   const [tab, setTab] = useState<TabKey>('servers');
-  const [sort, setSort] = useState<SortKey>('name');
+  const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
   const [view, setView] = useListView('mcp-servers');
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [page, setPage] = useState(1);
   const [attentionOnly, setAttentionOnly] = useState(false);
   const [selectedTool, setSelectedTool] = useState<Tool | null>(null);
   const [disconnecting, setDisconnecting] = useState<McpServer | null>(null);
@@ -613,23 +597,35 @@ export function ToolsPage() {
 
   const needle = search.trim().toLowerCase();
 
-  const visibleServers = useMemo(() => {
-    const filtered = allServers.filter(
-      (server) =>
+  const {
+    visible: visibleServers,
+    pageRows: serverRows,
+    page: currentPage,
+    pageCount,
+    total,
+  } = useListPipeline(allServers, {
+    id: (server) => server.id,
+    match: useCallback(
+      (server: McpServer) =>
         matchesServerSearch(server, needle) &&
         matchesStatus(server, status) &&
         matchesAuth(server, auth) &&
         matchesServerTab(server, rollupById.get(server.id), tab) &&
         (!attentionOnly || serverAttentionItem(server, rollupById.get(server.id)) !== null),
-    );
-    const pinnedServers = filtered
-      .filter((s) => pinned.has(s.id))
-      .sort((a, b) => compareServers(a, b, sort, rollupById));
-    const restServers = filtered
-      .filter((s) => !pinned.has(s.id))
-      .sort((a, b) => compareServers(a, b, sort, rollupById));
-    return [...pinnedServers, ...restServers];
-  }, [allServers, needle, status, auth, tab, attentionOnly, sort, rollupById, pinned]);
+      [needle, status, auth, tab, attentionOnly, rollupById],
+    ),
+    compare: useCallback(
+      (a: McpServer, b: McpServer) => compareServers(a, b, sort, rollupById),
+      [sort, rollupById],
+    ),
+    pinned,
+    page,
+    pageSize: PAGE_SIZE,
+  });
+
+  /* Only what the revealed row holds. `attentionOnly` is its own visible line
+     of text below the queue, and the risk group belongs to the tools tab. */
+  const activeFilters = (status ? 1 : 0) + (auth ? 1 : 0);
 
   const visibleTools = useMemo(
     () => allTools.filter((tool) => matchesToolSearch(tool, needle) && matchesToolRisk(tool, toolsRisk)),
@@ -663,6 +659,7 @@ export function ToolsPage() {
     setToolsRisk('all');
     setTab('servers');
     setAttentionOnly(false);
+    setPage(1);
   }
 
   const totals = rollup.data?.totals;
@@ -685,7 +682,7 @@ export function ToolsPage() {
           <ServersStatStrip totals={undefined} rollupFailed={false} />
           <CardGrid className="mt-6">
             {Array.from({ length: LOADING_CARD_COUNT }).map((_, index) => (
-              <ServerCardSkeleton key={index} />
+              <EntityCardSkeleton key={index} />
             ))}
           </CardGrid>
         </>
@@ -706,56 +703,89 @@ export function ToolsPage() {
               className="mt-6"
               search={{
                 value: search,
-                onChange: setSearch,
+                onChange: (value) => {
+                  setSearch(value);
+                  setPage(1);
+                },
                 placeholder: tab === 'all' ? 'Search tools…' : 'Search servers…',
                 label: tab === 'all' ? 'Search tools' : 'Search servers',
               }}
               trailing={
                 tab === 'all' ? undefined : (
                   <>
+                    <FilterButton
+                      open={filtersOpen}
+                      onToggle={() => setFiltersOpen((open) => !open)}
+                      count={activeFilters}
+                      controls="server-filters"
+                    />
                     <ViewToggle
                       value={view}
                       onChange={setView}
                       options={CARD_TABLE_VIEW_OPTIONS}
+                      withLabels
                       aria-label="Servers view"
                     />
                     <FilterChip
                       label={`Sort: ${SORT_OPTIONS.find((o) => o.value === sort)?.label}`}
                       options={SORT_OPTIONS}
                       selected={sort}
+                      defaultValue={DEFAULT_SORT}
                       onSelect={(value) => setSort(value as SortKey)}
                     />
                   </>
                 )
               }
             >
-              {tab === 'all' ? (
+              {/* The tools tab's risk group is a `FilterChipGroup`, not a
+                  disclosure: four mutually exclusive values with no hidden
+                  state, and it is the only control that tab has. */}
+              {tab === 'all' && (
                 <FilterChipGroup
                   aria-label="Risk level"
                   items={TOOL_RISK_FILTERS.map((entry) => ({ value: entry.key, label: entry.label }))}
                   value={toolsRisk}
                   onChange={setToolsRisk}
                 />
-              ) : (
-                <>
-                  <FilterChip
-                    label="Status"
-                    options={STATUS_OPTIONS}
-                    selected={status || undefined}
-                    onSelect={(value) => setStatus(value as StatusFilter)}
-                  />
-                  <FilterChip
-                    label="Auth"
-                    options={AUTH_OPTIONS}
-                    selected={auth || undefined}
-                    onSelect={(value) => setAuth(value as AuthFilter)}
-                  />
-                </>
               )}
             </ListToolbar>
           )}
 
-          <Tabs className="mt-3" value={tab} onValueChange={(value) => setTab(value as TabKey)}>
+          {tab !== 'all' && (
+            <FilterRow
+              id="server-filters"
+              open={filtersOpen}
+              onClear={activeFilters > 0 ? clearFilters : undefined}
+            >
+              <FilterChip
+                label="Status"
+                options={STATUS_OPTIONS}
+                selected={status || undefined}
+                onSelect={(value) => {
+                  setStatus(value as StatusFilter);
+                  setPage(1);
+                }}
+              />
+              <FilterChip
+                label="Auth"
+                options={AUTH_OPTIONS}
+                selected={auth || undefined}
+                onSelect={(value) => {
+                  setAuth(value as AuthFilter);
+                  setPage(1);
+                }}
+              />
+            </FilterRow>
+          )}
+
+          <Tabs
+            className="mt-3"
+            value={tab}
+            onValueChange={(value) => {
+              setTab(value as TabKey);
+              setPage(1);
+            }}
+          >
             <TabsList aria-label="Tools view" variant="underline">
               {TABS.map((entry) => (
                 <TabsTrigger key={entry.key} value={entry.key}>
@@ -826,7 +856,8 @@ export function ToolsPage() {
             (visibleServers.length === 0 ? (
               <EmptyState
                 className="mt-6"
-                title="No servers match these filters."
+                variant="results"
+                title={needle ? `No servers match “${search.trim()}”.` : 'No servers match these filters.'}
                 detail="Try a different search, tab, or filter."
                 action={
                   <Button className="mt-4" variant="secondary" onClick={clearFilters}>
@@ -836,7 +867,7 @@ export function ToolsPage() {
               />
             ) : view === 'cards' ? (
               <CardGrid className="mt-4">
-                {visibleServers.map((server) => (
+                {serverRows.map((server) => (
                   <ServerCard
                     key={server.id}
                     server={server}
@@ -854,7 +885,7 @@ export function ToolsPage() {
               </CardGrid>
             ) : (
               <ServersTable
-                servers={visibleServers}
+                servers={serverRows}
                 pinned={pinned}
                 onTogglePin={togglePin}
                 onSync={(id) => sync.mutate(id)}
@@ -864,6 +895,17 @@ export function ToolsPage() {
                 approvingId={approve.isPending ? approve.variables : undefined}
               />
             ))}
+
+          {tab !== 'all' && !isEmptyWorkspace && visibleServers.length > 0 && (
+            <Pagination
+              className="mt-6"
+              page={currentPage}
+              pageCount={pageCount}
+              onPageChange={setPage}
+              total={total}
+              pageSize={PAGE_SIZE}
+            />
+          )}
 
           {tab === 'all' && (
             <AllToolsTable

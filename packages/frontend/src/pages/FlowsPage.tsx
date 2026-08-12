@@ -22,12 +22,13 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { GitBranch, LayoutGrid, MoreVertical, Pin, Plus, Table2 } from 'lucide-react';
+import { GitBranch, MoreVertical, Pin, Plus } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { FlowInitialTile } from '../components/flows/FlowInitialTile';
-import { Badge, Button, CardGrid, CountChip, EmptyState, EntityCard, FilterChip, Identifier, Input, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Modal, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, ViewToggle, fieldClass } from '../components/ui';
+import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, fieldClass, FilterChip, Identifier, Input, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Modal, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, ViewToggle } from '../components/ui';
+import { useListView } from '../lib/list-view';
 import { newNodeInstance } from '../editor/convert';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
 import { useNow } from '../hooks/useNow';
@@ -191,32 +192,6 @@ const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: 'updated', label: 'Recently updated' },
   { value: 'used', label: 'Most run' },
   { value: 'spend', label: 'Highest spend' },
-];
-
-type ViewMode = 'cards' | 'table';
-
-const VIEW_KEY = 'tamtree.flows.view';
-
-function storedView(): ViewMode {
-  try {
-    const value = localStorage.getItem(VIEW_KEY);
-    return value === 'cards' || value === 'table' ? value : 'cards';
-  } catch {
-    return 'cards';
-  }
-}
-
-function persistView(view: ViewMode) {
-  try {
-    localStorage.setItem(VIEW_KEY, view);
-  } catch {
-    // storage unavailable: the choice still applies for this page view
-  }
-}
-
-const VIEW_OPTIONS: { value: ViewMode; label: string; icon: typeof LayoutGrid }[] = [
-  { value: 'cards', label: 'Cards', icon: LayoutGrid },
-  { value: 'table', label: 'Table', icon: Table2 },
 ];
 
 const TRIGGER_TYPE = 'tamtree.manual_trigger';
@@ -829,7 +804,7 @@ export function FlowsPage() {
   const [tagFilter, setTagFilter] = useState('');
   const [tab, setTab] = useState<TabKey>('all');
   const [sort, setSort] = useState<SortKey>('name');
-  const [view, setView] = useState<ViewMode>(storedView);
+  const [view, setView] = useListView('flows');
   const { pinned, toggle: togglePin, prune: prunePinned } = usePinned('flows');
 
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['flows'] });
@@ -1040,11 +1015,8 @@ export function FlowsPage() {
               <>
                 <ViewToggle
                   value={view}
-                  onChange={(value) => {
-                    setView(value);
-                    persistView(value);
-                  }}
-                  options={VIEW_OPTIONS}
+                  onChange={setView}
+                  options={CARD_TABLE_VIEW_OPTIONS}
                   aria-label="Workflows view"
                 />
                 <FilterChip

@@ -17,12 +17,13 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BookOpen, LayoutGrid, MoreVertical, Pin, Plus, Table2, X } from 'lucide-react';
+import { BookOpen, MoreVertical, Pin, Plus, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { NewKnowledgeBaseWizard } from '../components/knowledge/NewKnowledgeBaseWizard';
-import { Button, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, FilterChip, IdentityTile, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, FilterChip, IdentityTile, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { useListView } from '../lib/list-view';
 import { usePageHeader } from '../layouts/AppShell';
 import { formatTimestamp } from '../lib/format';
 import {
@@ -41,32 +42,6 @@ import {
 } from '../lib/knowledge-card';
 import { usePinned } from '../lib/pinned';
 import { cn } from '../lib/utils';
-
-type ViewMode = 'cards' | 'table';
-
-const VIEW_KEY = 'tamtree.knowledge.view';
-
-function storedView(): ViewMode {
-  try {
-    const value = localStorage.getItem(VIEW_KEY);
-    return value === 'cards' || value === 'table' ? value : 'cards';
-  } catch {
-    return 'cards';
-  }
-}
-
-function persistView(view: ViewMode) {
-  try {
-    localStorage.setItem(VIEW_KEY, view);
-  } catch {
-    // storage unavailable: the choice still applies for this page view
-  }
-}
-
-const VIEW_OPTIONS: { value: ViewMode; label: string; icon: typeof LayoutGrid }[] = [
-  { value: 'cards', label: 'Cards', icon: LayoutGrid },
-  { value: 'table', label: 'Table', icon: Table2 },
-];
 
 type TabKey = 'all' | 'working' | 'attention' | 'stale';
 
@@ -113,7 +88,7 @@ export function KnowledgePage() {
   const [sync, setSync] = useState('');
   const [sort, setSort] = useState<SortKey>('name');
   const [tab, setTab] = useState<TabKey>('all');
-  const [view, setView] = useState<ViewMode>(storedView);
+  const [view, setView] = useListView('knowledge');
   const [confirming, setConfirming] = useState<KnowledgeBase | null>(null);
   const { pinned, toggle: togglePin, prune } = usePinned('knowledge');
 
@@ -220,11 +195,6 @@ export function KnowledgePage() {
     // resetting it would be a surprising no-op.
   };
 
-  const changeView = (next: ViewMode) => {
-    setView(next);
-    persistView(next);
-  };
-
   return (
     <div className="p-8">
       <p className="max-w-2xl text-sm text-ink-3">
@@ -273,8 +243,8 @@ export function KnowledgePage() {
           <>
             <ViewToggle
               value={view}
-              onChange={(next) => changeView(next as ViewMode)}
-              options={VIEW_OPTIONS}
+              onChange={setView}
+              options={CARD_TABLE_VIEW_OPTIONS}
               aria-label="Knowledge view"
             />
             <FilterChip

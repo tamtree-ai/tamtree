@@ -25,7 +25,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, LayoutGrid, MoreVertical, Pin, Plus, ShieldCheck, Sparkles, Table2 } from 'lucide-react';
+import { Download, MoreVertical, Pin, Plus, ShieldCheck, Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
@@ -33,7 +33,8 @@ import { NewSkillDialog } from '../components/skills/NewSkillDialog';
 import { SkillImportDialog } from '../components/skills/SkillImportDialog';
 import { SkillStatusBadge, UpdateAvailableChip } from '../components/skills/SkillStatusBadge';
 import { useUpstreamSweep } from '../components/skills/useUpstreamSweep';
-import { Button, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, FilterChip, Identifier, IdentityTile, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, FilterChip, Identifier, IdentityTile, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { useListView } from '../lib/list-view';
 import { usePageHeader } from '../layouts/AppShell';
 import { ApiError } from '../lib/api';
 import { formatTimestamp } from '../lib/format';
@@ -51,32 +52,6 @@ import {
 } from '../lib/skill-card';
 import { deleteSkill, listSkills, type Skill } from '../lib/skills';
 import { cn } from '../lib/utils';
-
-type ViewMode = 'cards' | 'table';
-
-const VIEW_KEY = 'tamtree.skills.view';
-
-function storedView(): ViewMode {
-  try {
-    const value = localStorage.getItem(VIEW_KEY);
-    return value === 'cards' || value === 'table' ? value : 'cards';
-  } catch {
-    return 'cards';
-  }
-}
-
-function persistView(view: ViewMode) {
-  try {
-    localStorage.setItem(VIEW_KEY, view);
-  } catch {
-    // storage unavailable: the choice still applies for this page view
-  }
-}
-
-const VIEW_OPTIONS: { value: ViewMode; label: string; icon: typeof LayoutGrid }[] = [
-  { value: 'cards', label: 'Cards', icon: LayoutGrid },
-  { value: 'table', label: 'Table', icon: Table2 },
-];
 
 /** How often the list re-checks while a scan is outstanding. */
 const SCAN_POLL_MS = 5000;
@@ -483,7 +458,7 @@ export function SkillsPage() {
   const [source, setSource] = useState<SourceFilter>('all');
   const [tab, setTab] = useState<TabKey>('all');
   const [sort, setSort] = useState<SortKey>('name');
-  const [view, setView] = useState<ViewMode>(storedView);
+  const [view, setView] = useListView('skills');
   const [confirming, setConfirming] = useState<Skill | null>(null);
   const { pinned, toggle: togglePin, prune: prunePinned } = usePinned('skills');
 
@@ -640,11 +615,8 @@ export function SkillsPage() {
               <>
                 <ViewToggle
                   value={view}
-                  onChange={(value) => {
-                    setView(value);
-                    persistView(value);
-                  }}
-                  options={VIEW_OPTIONS}
+                  onChange={setView}
+                  options={CARD_TABLE_VIEW_OPTIONS}
                   aria-label="Skills view"
                 />
                 <FilterChip

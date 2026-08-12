@@ -21,19 +21,18 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   Clock,
-  LayoutGrid,
   MoreVertical,
   Pin,
   Plus,
   RefreshCw,
   ShieldAlert,
-  Table2,
   Wrench,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { AttentionQueue, Button, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, FilterChip, FilterChipGroup, Identifier, IdentityTile, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, ToolRiskIndicator, Tr, ViewToggle, type AttentionItem, useToast } from '../components/ui';
+import { AttentionQueue, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, FilterChip, FilterChipGroup, Identifier, IdentityTile, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, ToolRiskIndicator, Tr, type AttentionItem, ViewToggle, useToast } from '../components/ui';
+import { useListView } from '../lib/list-view';
 import { ConnectMcpServerDrawer } from '../components/create/ConnectMcpServerDrawer';
 import { usePageHeader } from '../layouts/AppShell';
 import { relativeTime } from '../lib/format';
@@ -61,32 +60,6 @@ import {
 } from '../lib/tools';
 import { cn } from '../lib/utils';
 import { ToolDetailDrawer } from './ToolDetailDrawer';
-
-type ViewMode = 'cards' | 'table';
-
-const VIEW_KEY = 'tamtree.mcp-servers.view';
-
-function storedView(): ViewMode {
-  try {
-    const value = localStorage.getItem(VIEW_KEY);
-    return value === 'cards' || value === 'table' ? value : 'cards';
-  } catch {
-    return 'cards';
-  }
-}
-
-function persistView(view: ViewMode) {
-  try {
-    localStorage.setItem(VIEW_KEY, view);
-  } catch {
-    // storage unavailable: the choice still applies for this page view
-  }
-}
-
-const VIEW_OPTIONS: { value: ViewMode; label: string; icon: typeof LayoutGrid }[] = [
-  { value: 'cards', label: 'Cards', icon: LayoutGrid },
-  { value: 'table', label: 'Table', icon: Table2 },
-];
 
 const nf = new Intl.NumberFormat('en-US');
 
@@ -577,7 +550,7 @@ export function ToolsPage() {
   const [toolsRisk, setToolsRisk] = useState<ToolRiskFilter>('all');
   const [tab, setTab] = useState<TabKey>('servers');
   const [sort, setSort] = useState<SortKey>('name');
-  const [view, setView] = useState<ViewMode>(storedView);
+  const [view, setView] = useListView('mcp-servers');
   const [attentionOnly, setAttentionOnly] = useState(false);
   const [selectedTool, setSelectedTool] = useState<Tool | null>(null);
   const [disconnecting, setDisconnecting] = useState<McpServer | null>(null);
@@ -749,11 +722,8 @@ export function ToolsPage() {
                   <>
                     <ViewToggle
                       value={view}
-                      onChange={(value) => {
-                        setView(value);
-                        persistView(value);
-                      }}
-                      options={VIEW_OPTIONS}
+                      onChange={setView}
+                      options={CARD_TABLE_VIEW_OPTIONS}
                       aria-label="Servers view"
                     />
                     <FilterChip

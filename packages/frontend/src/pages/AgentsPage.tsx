@@ -20,12 +20,13 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bot, LayoutGrid, MoreVertical, Pin, Plus, Table2, X } from 'lucide-react';
+import { Bot, MoreVertical, Pin, Plus, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { AgentInitialTile } from '../components/agents/AgentInitialTile';
-import { Button, CardGrid, CountChip, EmptyState, EntityCard, FilterChip, Identifier, Input, Label, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, ModelChip, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, TdTitle, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, FilterChip, Identifier, Input, Label, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, ModelChip, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, TdTitle, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { useListView } from '../lib/list-view';
 import { agentAttentionTone, agentCapabilityChips } from '../lib/agent-card';
 import { getAgentsRollup, type AgentRollupEntry, type AgentRollupTotals } from '../lib/agent-rollup';
 import { type Agent, createAgent, deleteAgent, listAgents } from '../lib/agents';
@@ -34,32 +35,6 @@ import { listModelProfiles, type ModelProfile } from '../lib/models';
 import { usePageHeader } from '../layouts/AppShell';
 import { usePinned } from '../lib/pinned';
 import { cn } from '../lib/utils';
-
-type ViewMode = 'cards' | 'table';
-
-const VIEW_KEY = 'tamtree.agents.view';
-
-function storedView(): ViewMode {
-  try {
-    const value = localStorage.getItem(VIEW_KEY);
-    return value === 'cards' || value === 'table' ? value : 'cards';
-  } catch {
-    return 'cards';
-  }
-}
-
-function persistView(view: ViewMode) {
-  try {
-    localStorage.setItem(VIEW_KEY, view);
-  } catch {
-    // storage unavailable: the choice still applies for this page view
-  }
-}
-
-const VIEW_OPTIONS: { value: ViewMode; label: string; icon: typeof LayoutGrid }[] = [
-  { value: 'cards', label: 'Cards', icon: LayoutGrid },
-  { value: 'table', label: 'Table', icon: Table2 },
-];
 
 const EMPTY_FORM = { name: '', instructions: '' };
 
@@ -489,7 +464,7 @@ export function AgentsPage() {
   const [capability, setCapability] = useState<CapabilityFilter>('all');
   const [tab, setTab] = useState<TabKey>('all');
   const [sort, setSort] = useState<SortKey>('name');
-  const [view, setView] = useState<ViewMode>(storedView);
+  const [view, setView] = useListView('agents');
   const { pinned, toggle: togglePin, prune: prunePinned } = usePinned('agents');
 
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['agents'] });
@@ -740,11 +715,8 @@ export function AgentsPage() {
               <>
                 <ViewToggle
                   value={view}
-                  onChange={(value) => {
-                    setView(value);
-                    persistView(value);
-                  }}
-                  options={VIEW_OPTIONS}
+                  onChange={setView}
+                  options={CARD_TABLE_VIEW_OPTIONS}
                   aria-label="Agents view"
                 />
                 <FilterChip

@@ -21,6 +21,11 @@ function selectTab(name: RegExp) {
 }
 
 /** Radix DropdownMenu opens on pointerdown; a trailing click toggles it shut. */
+/** Status and Source live behind the Filters disclosure now. */
+function openFilters() {
+  fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
+}
+
 function openMenu(trigger: HTMLElement) {
   fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
 }
@@ -222,6 +227,7 @@ describe('SkillsPage', () => {
     mount();
     await screen.findByText('ready-one');
 
+    openFilters();
     openMenu(screen.getByRole('button', { name: /Status/ }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Quarantined' }));
 
@@ -236,6 +242,7 @@ describe('SkillsPage', () => {
     mount();
     await screen.findByText('from-repo');
 
+    openFilters();
     openMenu(screen.getByRole('button', { name: /Source/ }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'From Git' }));
 
@@ -269,7 +276,7 @@ describe('SkillsPage', () => {
     mount();
     await screen.findByText('refund-policy');
     fireEvent.change(screen.getByLabelText('Search skills'), { target: { value: 'zzz' } });
-    expect(screen.getByText('No skills match these filters.')).toBeInTheDocument();
+    expect(screen.getByText('No skills match “zzz”.')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(await screen.findByText('refund-policy')).toBeInTheDocument();

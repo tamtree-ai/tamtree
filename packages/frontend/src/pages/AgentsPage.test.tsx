@@ -22,6 +22,12 @@ function selectTab(name: RegExp) {
 // Menu) opens on pointerdown, not click — and a trailing click on the same
 // trigger toggles it shut again, so fire pointerdown only (filter-chip.test.tsx
 // precedent).
+/** The Model and Capabilities chips live behind the Filters disclosure now —
+ *  press it before reaching for either. */
+function openFilters() {
+  fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
+}
+
 function openMenu(trigger: HTMLElement) {
   fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
 }
@@ -342,6 +348,7 @@ describe('AgentsPage', () => {
     mount();
     await screen.findByText('Tooled');
 
+    openFilters();
     openMenu(screen.getByRole('button', { name: /Capabilities/ }));
     fireEvent.click(await screen.findByText('Has tools'));
 
@@ -359,6 +366,7 @@ describe('AgentsPage', () => {
     mount();
     await screen.findByText('Sonnet Agent');
 
+    openFilters();
     openMenu(screen.getByRole('button', { name: /^Model/ }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Workspace default' }));
 
@@ -372,12 +380,59 @@ describe('AgentsPage', () => {
     await screen.findByText('Support Lead');
 
     fireEvent.change(screen.getByLabelText('Search agents'), { target: { value: 'no-such-agent' } });
-    expect(await screen.findByText('No agents match these filters.')).toBeTruthy();
+    expect(await screen.findByText('No agents match “no-such-agent”.')).toBeTruthy();
     expect(screen.queryByText('No agents yet.')).toBeNull(); // distinct copy, not the empty-workspace state
 
     fireEvent.click(screen.getByText('Clear filters'));
     expect(await screen.findByText('Support Lead')).toBeTruthy();
     expect(screen.getByLabelText('Search agents')).toHaveValue('');
+  });
+
+  it('pages a long roster, and keeps the list visible when a filter shrinks it under you', async () => {
+    // 30 agents over a 24-row page: two pages, and page 2 holds six.
+    stubApi({
+      items: Array.from({ length: 30 }, (_, i) =>
+        agent({ id: String(i + 1), name: `Agent ${String(i + 1).padStart(2, '0')}` }),
+      ),
+    });
+    mount();
+    await screen.findByText('Agent 01');
+
+    expect(screen.getByText('Showing 1–24 of 30')).toBeTruthy();
+    expect(screen.queryByText('Agent 25')).toBeNull(); // page 1 stops at 24
+
+    fireEvent.click(screen.getByRole('button', { name: 'Page 2' }));
+    expect(await screen.findByText('Agent 25')).toBeTruthy();
+    expect(screen.queryByText('Agent 01')).toBeNull();
+
+    // The defect `listPipeline` exists to prevent: searching down to one match
+    // while standing on page 2 used to render an empty panel over a non-empty
+    // list. The clamped page comes back from the pipeline, so it cannot.
+    fireEvent.change(screen.getByLabelText('Search agents'), { target: { value: 'Agent 03' } });
+    expect(await screen.findByText('Agent 03')).toBeTruthy();
+  });
+
+  it('badges the Filters button with how many revealed filters are active', async () => {
+    stubApi({
+      items: [
+        agent({ name: 'Tooled', tool_ids: ['t1'] }),
+        agent({ id: '2', name: 'Bare', tool_ids: [] }),
+      ],
+    });
+    mount();
+    await screen.findByText('Tooled');
+
+    const filters = screen.getByRole('button', { name: /Filters/ });
+    expect(filters.getAttribute('aria-expanded')).toBe('false');
+    expect(filters.textContent).toBe('Filters'); // no badge at rest
+
+    openFilters();
+    expect(filters.getAttribute('aria-expanded')).toBe('true');
+    openMenu(screen.getByRole('button', { name: /Capabilities/ }));
+    fireEvent.click(await screen.findByText('Has tools'));
+
+    // The count is why a hidden active filter can't look like an empty result.
+    expect(screen.getByRole('button', { name: /Filters/ }).textContent).toBe('Filters1');
   });
 
   it('sorts by name, then by most used', async () => {
@@ -566,6 +621,7 @@ describe('AgentsPage', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Pin Bare' }));
       await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Unpin Bare' })).toBeTruthy());
 
+      openFilters();
       openMenu(screen.getByRole('button', { name: /Capabilities/ }));
       fireEvent.click(await screen.findByText('Has tools'));
 

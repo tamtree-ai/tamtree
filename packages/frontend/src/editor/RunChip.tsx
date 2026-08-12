@@ -20,6 +20,9 @@ const CHIP: Record<RunProgress['status'], string> = {
   running: 'bg-running-soft text-running-ink',
   succeeded: 'bg-good-soft text-good-ink',
   failed: 'bg-danger-soft text-danger-ink',
+  // Neutral, not danger: a stopped run is not a fault — see `run.ts`'s
+  // `run_complete` reducer.
+  cancelled: 'bg-surface-2 text-ink-2',
 };
 
 export interface RunChipProps {

@@ -405,8 +405,8 @@ function SkillsStatStrip({ skills, loading }: { skills: Skill[]; loading: boolea
           loading
             ? pendingDetail
             : attachments === 0
-              ? 'No agent has attached a skill yet'
-              : `${nf.format(attachments)} attachment${attachments === 1 ? '' : 's'} across your agents`
+              ? 'No published agent has attached a skill yet'
+              : `${nf.format(attachments)} attachment${attachments === 1 ? '' : 's'} across your published agents`
         }
       />
       <StatTile

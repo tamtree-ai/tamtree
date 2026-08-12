@@ -505,6 +505,19 @@ export const listIndexingRuns = (kbId: string) =>
   api<{ items: IndexingRun[] }>(`/api/knowledge-bases/${kbId}/indexing-runs`);
 
 /**
+ * What the built-in pipeline can actually parse (`parse_blocks`, P3.1).
+ *
+ * **Word is deliberately absent** — the pre-wizard copy advertised
+ * "PDF/Word/MD/text" while no phase ever specified a `.docx` parser. A dropzone
+ * that accepts a file the pipeline cannot read produces a document that fails
+ * at ingest, which is a worse experience than not offering it. Shared between
+ * every place a document dropzone appears, so the two never drift apart.
+ */
+export const DOCUMENT_UPLOAD_ACCEPT = '.pdf,.md,.markdown,.txt,.html,.htm,.json,.jsonl,.csv';
+export const DOCUMENT_UPLOAD_ACCEPT_HINT = 'PDF, Markdown, text, HTML, JSON or CSV. Up to 25 MB each.';
+export const MAX_DOCUMENT_UPLOAD_BYTES = 25 * 1024 * 1024;
+
+/**
  * A `File` as an upload document (P11.1).
  *
  * Base64 through `FileReader` rather than a multipart POST, because that is the

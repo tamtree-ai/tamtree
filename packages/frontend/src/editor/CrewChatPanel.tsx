@@ -21,7 +21,14 @@ import {
   ChatMessageList,
   UsageFooter,
 } from './chat/ChatBubbles';
-import { applyRunEvent, idleChatProgress, newRunProgress, type ChatItem, type RunProgress } from './run';
+import {
+  applyRunEvent,
+  idleChatProgress,
+  newRunProgress,
+  nextChatSeq,
+  type ChatItem,
+  type RunProgress,
+} from './run';
 
 export interface CrewChatPanelProps {
   flowId: string;
@@ -32,8 +39,8 @@ export interface CrewChatPanelProps {
   publishedVersion?: number;
 }
 
-function optimisticUserMessage(content: string): ChatItem {
-  return { id: `optimistic-${Date.now()}`, type: 'user', content };
+function optimisticUserMessage(content: string, seq: number): ChatItem {
+  return { id: `optimistic-${Date.now()}`, seq, type: 'user', content };
 }
 
 export function CrewChatPanel({ flowId, focusSignal, publishedVersion }: CrewChatPanelProps) {
@@ -91,8 +98,9 @@ export function CrewChatPanel({ flowId, focusSignal, publishedVersion }: CrewCha
       try {
         const cid = await ensureConversation();
         if (body.content?.trim()) {
-          const userItem = optimisticUserMessage(body.content.trim());
+          const content = body.content.trim();
           setProgress((current) => {
+            const userItem = optimisticUserMessage(content, nextChatSeq(current?.messages ?? []));
             if (current) {
               return { ...current, messages: [...current.messages, userItem] };
             }

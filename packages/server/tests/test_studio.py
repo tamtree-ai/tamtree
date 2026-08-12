@@ -1536,6 +1536,93 @@ async def test_runs_list_rejects_bad_params(api: httpx.AsyncClient) -> None:
     assert (await api.get("/api/runs?cursor=not-a-uuid")).status_code == 422
 
 
+# -- run cancel (P0: a person can now stop a run) ---------------------------------
+
+APPROVAL_DEFINITION: dict[str, Any] = {
+    "flow_type": "pipeline",
+    "nodes": [
+        {"id": "start", "type": "tamtree.manual_trigger", "position": [0.0, 0.0]},
+        {
+            "id": "gate",
+            "type": "tamtree.approval",
+            "position": [1.0, 0.0],
+            "params": {"title": "Send it?"},
+        },
+    ],
+    "connections": [{"from_node": "start", "to_node": "gate"}],
+    "nodes_in_order": ["start", "gate"],
+}
+
+
+async def _wait_status(api: httpx.AsyncClient, run_id: str, status: str) -> dict[str, Any]:
+    for _ in range(200):
+        run: dict[str, Any] = (await api.get(f"/api/runs/{run_id}")).json()
+        if run["status"] == status:
+            return run
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"run {run_id} never reached {status}")
+
+
+async def _parked_run(api: httpx.AsyncClient, name: str) -> dict[str, Any]:
+    flow = await api.post(
+        "/api/flows", json={"name": name, "definition": APPROVAL_DEFINITION}, headers=CSRF
+    )
+    assert flow.status_code == 201, flow.text
+    started = (await api.post(f"/api/flows/{flow.json()['id']}/test-run", headers=CSRF)).json()
+    return await _wait_status(api, started["id"], "awaiting_human")
+
+
+async def test_cancelling_a_parked_run_finishes_it_cancelled(api: httpx.AsyncClient) -> None:
+    """The engine has modelled `cancelled` since P4.9 (budget kill-switch, a
+    gate's own timeout) — this endpoint is the first thing that lets a
+    person actually ask for it, exercised here through the same
+    `_run_approval` cancel-then-finalize path Temporal's cancellation
+    delivers into."""
+    run = await _parked_run(api, "gated")
+
+    resp = await api.post(f"/api/runs/{run['id']}/cancel", headers=CSRF)
+    assert resp.status_code == 202, resp.text
+
+    finished = await _wait_terminal(api, run["id"])
+    assert finished["status"] == "cancelled"
+
+
+async def test_cancel_is_audited(api: httpx.AsyncClient, admin_engine: AsyncEngine) -> None:
+    run = await _parked_run(api, "gated 2")
+    resp = await api.post(f"/api/runs/{run['id']}/cancel", headers=CSRF)
+    assert resp.status_code == 202
+
+    async with admin_engine.begin() as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT target_type, target_id FROM audit_log"
+                    " WHERE action = 'run.cancel' AND target_id = :id"
+                ),
+                {"id": run["id"]},
+            )
+        ).one()
+    assert row.target_type == "run"
+    assert str(row.target_id) == run["id"]
+
+
+async def test_cancelling_a_finished_run_is_409(api: httpx.AsyncClient) -> None:
+    """A run cannot be stopped twice, and finishing first is not a race to
+    treat as a no-op — the caller asked to stop something that is already
+    over, and should be told so."""
+    flow = await _create_flow(api)
+    run = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    await _wait_terminal(api, run["id"])
+
+    resp = await api.post(f"/api/runs/{run['id']}/cancel", headers=CSRF)
+    assert resp.status_code == 409
+
+
+async def test_cancelling_an_unknown_run_is_404(api: httpx.AsyncClient) -> None:
+    resp = await api.post(f"/api/runs/{uuid.uuid4()}/cancel", headers=CSRF)
+    assert resp.status_code == 404
+
+
 # -- SSE stream -------------------------------------------------------------------
 
 

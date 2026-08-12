@@ -239,6 +239,31 @@ describe('KnowledgeDetailPage', () => {
     expect(body).toEqual({ source_kind: 'url', url: 'https://example.com/new.md' });
   });
 
+  it('adds an uploaded file through the form (issues-manual #3)', async () => {
+    // The wizard's Dropzone never covered this page — a KB created without an
+    // initial upload, or a second batch added later, had no file input at all.
+    const fetchMock = stubApi([kb({ document_count: 0, chunk_count: 0 })], []);
+    mount();
+    await openAddDocument();
+    const file = new File(['hello'], 'note.txt', { type: 'text/plain' });
+    fireEvent.change(await screen.findByLabelText('Choose documents'), {
+      target: { files: [file] },
+    });
+    await screen.findByText('note.txt');
+    fireEvent.click(screen.getByText('Add document'));
+
+    const post = await vi.waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([u, init]) =>
+          String(u).endsWith('/documents') && (init as RequestInit)?.method === 'POST',
+      );
+      if (!call) throw new Error('no POST yet');
+      return call;
+    });
+    const body = JSON.parse(String((post[1] as RequestInit).body));
+    expect(body).toMatchObject({ source_kind: 'upload', filename: 'note.txt' });
+  });
+
   it('saves retrieval settings as a PATCH', async () => {
     const fetchMock = stubApi([kb({})], []);
     mount();

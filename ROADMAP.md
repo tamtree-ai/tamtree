@@ -549,6 +549,31 @@ failures confirmed pre-existing on a clean `main`: 2 × `test_qdrant_plugin_boot
 and 7 frontend tests across AgentDetailPage/KnowledgeDetailPage/
 AgentConfigDrawer.
 
+**2026-08-10 — pipeline-as-tool died on a hallucinated `flow_id`
+(`fix/pipeline-tool-flow-id`).** Found while authoring the
+delivery-exception example package: the lead agent called
+`run_pipeline(flow_id="SHP-006")` — a shipment id — and the run failed as
+`platform.unexpected`. `PostgresFlowProvider` binds the model's `flow_id`
+straight against the `uuid` columns `flows.id` / `flow_versions.flow_id`, so
+asyncpg raised `DataError` before anything could classify it, and the boundary
+did what §6.14 says it must with an unclassified escape. The designed behavior
+was already there and unreachable: `prepare_pipeline_call` turns an
+unresolvable flow into a `PipelineCallPlan(error=…)` the crew hands back to the
+agent (P4.10c, "never a failed run"). Fix is one canonicalizing guard in the
+adapter — `resolve_published` → `None`, `load` → `LookupError`, both before any
+SQL — plus a new §6.14 invariant that model-supplied identifiers are validated
+at the adapter rather than classified at the boundary. `InMemoryFlowProvider`
+never had the fault (dict lookup), so this is the Postgres adapter finally
+meeting the `FlowProvider` protocol, not new behavior. Also hardened the
+`run_pipeline` docstring to say `flow_id` is a published flow's UUID; note the
+canvas already injects the real id into agent instructions
+(`editor/conversion.ts`), so hand-authored agent YAML is the path that has no
+guard.
+Accept: `packages/server/tests/test_flowprovider.py` (12, DB-free — the fixture
+engine fails the test if any SQL is issued); gates green.
+Loose ends: the same class of fault exists wherever else free-text ids reach
+`uuid` columns — not audited beyond the flow provider.
+
 **2026-08-03 — `make kernel-smoke` was red: the API could no longer boot
 without its plugins (§20.1).** `knowledge_api.py` imported `STRATEGIES`,
 `PREP_MODES` and the crawl bounds from `tamtree_nodes` at module level to build

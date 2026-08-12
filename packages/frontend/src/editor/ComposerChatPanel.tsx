@@ -35,6 +35,7 @@ import {
   applyRunEvent,
   idleChatProgress,
   newRunProgress,
+  nextChatSeq,
   type ChatItem,
   type ComposerResult,
   type RunProgress,
@@ -234,21 +235,28 @@ export function ComposerChatPanel({
     if (result.status === 'applied' && result.definition) {
       onApplyEditRef.current(result.definition);
     }
-    const closing: ChatItem[] = [
-      { id: `composer-summary-${key}`, type: 'assistant', content: summaryMessage(result) },
-    ];
-    if (result.openItems.length > 0) {
-      closing.push({
-        id: `composer-open-items-${key}`,
-        type: 'open_items',
-        // Resolved against the definition this turn produced, falling back to
-        // the canvas draft when the turn changed nothing.
-        items: locateOpenItems(result.openItems, result.definition ?? getDraftRef.current()),
-      });
-    }
-    setProgress((current) =>
-      current ? { ...current, messages: [...current.messages, ...closing] } : current,
-    );
+    setProgress((current) => {
+      if (!current) return current;
+      const closing: ChatItem[] = [
+        {
+          id: `composer-summary-${key}`,
+          seq: nextChatSeq(current.messages),
+          type: 'assistant',
+          content: summaryMessage(result),
+        },
+      ];
+      if (result.openItems.length > 0) {
+        closing.push({
+          id: `composer-open-items-${key}`,
+          seq: nextChatSeq([...current.messages, ...closing]),
+          type: 'open_items',
+          // Resolved against the definition this turn produced, falling back to
+          // the canvas draft when the turn changed nothing.
+          items: locateOpenItems(result.openItems, result.definition ?? getDraftRef.current()),
+        });
+      }
+      return { ...current, messages: [...current.messages, ...closing] };
+    });
   }, [result, resultRunId]);
 
   useEffect(() => {
@@ -268,8 +276,13 @@ export function ComposerChatPanel({
       setPending(true);
       setError(null);
 
-      const userItem: ChatItem = { id: `optimistic-${Date.now()}`, type: 'user', content };
       const priorMessages = progress?.messages ?? [];
+      const userItem: ChatItem = {
+        id: `optimistic-${Date.now()}`,
+        seq: nextChatSeq(priorMessages),
+        type: 'user',
+        content,
+      };
       setProgress((current) => ({
         ...(current ?? idleChatProgress()),
         chatStatus: 'running',

@@ -30,6 +30,7 @@ import { FlowInitialTile } from '../components/flows/FlowInitialTile';
 import { Badge, Button, CardGrid, CountChip, EmptyState, EntityCard, FilterChip, Identifier, Input, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Modal, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, ViewToggle, fieldClass } from '../components/ui';
 import { newNodeInstance } from '../editor/convert';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
+import { useNow } from '../hooks/useNow';
 import { usePageHeader } from '../layouts/AppShell';
 import { api, ApiError } from '../lib/api';
 import { flowChips, flowStatus, flowTypeLabel } from '../lib/flow-card';
@@ -733,6 +734,7 @@ function FlowsTable({
   removingId: string | undefined;
 }) {
   const navigate = useNavigate();
+  const now = useNow();
   return (
     <TableFrame className="mt-4">
       <Table>
@@ -770,7 +772,7 @@ function FlowsTable({
                 <Td>
                   <Badge tone={status.tone}>{status.label}</Badge>
                 </Td>
-                <Td className="text-ink-2">{relativeTime(flow.updated_at)}</Td>
+                <Td className="text-ink-2">{relativeTime(flow.updated_at, now)}</Td>
                 <Td numeric onClick={(event) => event.stopPropagation()}>
                   <FlowActionsMenu
                     flow={flow}

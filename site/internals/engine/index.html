@@ -14,7 +14,7 @@
         <link rel="prev" href="../data-model/">
       
       
-        <link rel="next" href="../frontend/">
+        <link rel="next" href="../temporal/">
       
       
         
@@ -1781,6 +1781,62 @@
   
   
     <li class="md-nav__item">
+      <a href="../change-surfaces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Where a change goes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adding-a-node/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Adding a node type
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../data-model/" class="md-nav__link">
         
   
@@ -1949,6 +2005,34 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../temporal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Temporal seam
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -2792,7 +2876,9 @@
 read <a href="../repo-map/">Repository map</a>'s entry for <code>packages/engine</code>. This page
 is the orientation; <a href="../../architecture/">Architecture</a> §6 is the normative
 spec — the pseudocode, the failure matrix, and the activity catalog live
-there, and this page doesn't repeat them.</em></p>
+there, and this page doesn't repeat them. For the Temporal wiring itself —
+namespaces, queues, workflow ids, worker boot — see
+<a href="../temporal/">Temporal seam</a>.</em></p>
 <h2 id="two-checkpoints-two-scopes">Two checkpoints, two scopes<a class="headerlink" href="#two-checkpoints-two-scopes" title="Permanent link">&para;</a></h2>
 <p>The engine runs on two durability mechanisms with different jobs, and
 confusing them is the most common way to get this package wrong:</p>
@@ -2892,6 +2978,9 @@ for a poller that never comes.</p>
 <ul>
 <li><a href="../../architecture/">Architecture</a> §6 — the normative pseudocode, activity
   catalog, and the full dual-checkpoint failure matrix.</li>
+<li><a href="../temporal/">Temporal seam</a> — client/worker boot, the namespace and queue
+  map, workflow ids and who starts them, Schedules, and the rules replayed
+  workflow code has to obey.</li>
 <li><a href="../data-model/">Data model</a> — the <code>threads</code> schema carve-out this page's
   checkpointer section depends on.</li>
 <li><a href="https://github.com/tamtree/tamtree/blob/main/packages/engine/README.md"><code>packages/engine/README.md</code></a>

@@ -4,6 +4,11 @@ Nodes are the building blocks of a pipeline; tools are what agents call. Both ar
 authored against the SDK and ship either in-tree or as a **plugin package** (see
 [Extension contracts](../package/extension-contracts.md)).
 
+*This page is for building **on** Tamtree — a node you ship and other people
+install. Adding one to the built-in set a stock instance offers is a different
+job with a different checklist: see
+[Adding a node type](../internals/adding-a-node.md).*
+
 ## A node in two styles
 
 - **Programmatic** — a Python class implementing `execute(ctx) -> outputs`. This

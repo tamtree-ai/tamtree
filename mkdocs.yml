@@ -101,8 +101,11 @@ nav:
       - Contributing: contributing.md
       - Repository map: internals/repo-map.md
       - Architecture: architecture.md
+      - Where a change goes: internals/change-surfaces.md
+      - Adding a node type: internals/adding-a-node.md
       - Data model: internals/data-model.md
       - Engine internals: internals/engine.md
+      - Temporal seam: internals/temporal.md
       - Frontend: internals/frontend.md
       - Gates and boundaries: internals/gates-and-boundaries.md
       - Releasing: internals/releasing.md

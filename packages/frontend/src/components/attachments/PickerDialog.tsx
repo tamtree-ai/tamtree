@@ -73,6 +73,12 @@ export interface PickerGroup {
    *  actually work at the bottom. */
   status?: { tone: StatusTone; label: string };
   /**
+   * Where to go to resolve `status` — e.g. a pending-review server's approval
+   * page. Rendered as a same-row "Review →" link (new tab, so the in-progress
+   * pick isn't lost) instead of folding that action into expand/collapse.
+   */
+  statusHref?: string;
+  /**
    * Task 7.10: attachable item count, for the header's select-all math and its
    * "N of M added" label. Best-known count — an adapter without an exact
    * approved-only count can pass its catalog total; once a group's contents
@@ -465,6 +471,16 @@ export function PickerDialog({
                         />
                       )}
                     </button>
+                    {group.statusHref && (
+                      <a
+                        href={group.statusHref}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="shrink-0 whitespace-nowrap text-sm font-medium text-brand hover:underline"
+                      >
+                        Review →
+                      </a>
+                    )}
                   </div>
                   {expanded === group.id && adapter.groupContents && (
                     <div className="pb-2 pl-6">

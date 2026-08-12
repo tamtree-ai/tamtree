@@ -59,4 +59,24 @@ describe('applyWidgetEvent', () => {
     const after = applyWidgetEvent(start, { event: 'act', act_type: 'tool', target: 'search' });
     expect(after).toBe(start);
   });
+
+  it('sorts by the wire seq, not arrival order, after an out-of-order frame (issues-manual #5)', () => {
+    // §17.4's `seq` is assigned by the worker as each event is produced; SSE
+    // can still hand the reducer two frames in the wrong order on a
+    // reconnect/retry. `seq` 3 arrives here before `seq` 2 — the true order
+    // was 1, 2, 3 — and plain array-append has no way to correct for that.
+    let state = initialChatState();
+    state = applyWidgetEvent(state, { event: 'human_message', content: 'first', seq: 1 });
+    state = applyWidgetEvent(state, { event: 'human_message', content: 'third', seq: 3 });
+    state = applyWidgetEvent(state, { event: 'human_message', content: 'second', seq: 2 });
+    expect(state.messages.map((m) => m.content)).toEqual(['first', 'second', 'third']);
+  });
+
+  it('does not let a token bubble (always seq 0) sort ahead of everything else', () => {
+    let state = initialChatState();
+    state = applyWidgetEvent(state, { event: 'human_message', content: 'hi', seq: 1 });
+    state = applyWidgetEvent(state, { event: 'token', delta: 'Hello' });
+    expect(state.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
+    expect(state.messages[1].content).toBe('Hello');
+  });
 });

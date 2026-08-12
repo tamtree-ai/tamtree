@@ -73,6 +73,7 @@ export { Skeleton } from './skeleton';
 export { SlidePanel } from './slide-panel';
 export type { SlidePanelProps } from './slide-panel';
 export { Slider } from './slider';
+export { SortableTh } from './sortable-th';
 export { Sparkline } from './sparkline';
 export type { SparklineProps } from './sparkline';
 export { StatStrip } from './stat-strip';

@@ -30,6 +30,9 @@ import { useNavigate } from 'react-router';
 
 import { listExtensions } from '../../lib/extensions';
 import {
+  DOCUMENT_UPLOAD_ACCEPT,
+  DOCUMENT_UPLOAD_ACCEPT_HINT,
+  MAX_DOCUMENT_UPLOAD_BYTES,
   type DocumentCreate,
   createDocument,
   createKnowledgeBase,
@@ -40,19 +43,6 @@ import { Button, Input, Label, useToast } from '../ui';
 import { Dropzone, type StagedFile } from '../upload/Dropzone';
 import { EmbeddingProfileSelect, WORKSPACE_DEFAULT } from './EmbeddingProfileSelect';
 import { StoragePicker, type StorageChoice } from './StoragePicker';
-
-/**
- * What the built-in pipeline can actually parse (`parse_blocks`, P3.1).
- *
- * **Word is deliberately absent**, and P11.1 called this out: the pre-wizard
- * copy advertised "PDF/Word/MD/text" while no phase ever specified a `.docx`
- * parser. A dropzone that accepts a file the pipeline cannot read produces a
- * document that fails at ingest, which is a worse experience than not offering
- * it.
- */
-const ACCEPT = '.pdf,.md,.markdown,.txt,.html,.htm,.json,.jsonl,.csv';
-const ACCEPT_HINT = 'PDF, Markdown, text, HTML, JSON or CSV. Up to 25 MB each.';
-const MAX_DOCUMENT_BYTES = 25 * 1024 * 1024;
 
 /** The two options that are not extensions, because they resolve no source. */
 type IntrinsicKind = 'upload' | 'text';
@@ -258,9 +248,9 @@ export function NewKnowledgeBaseWizard({ onClose }: { onClose: () => void }) {
               <Dropzone
                 staged={files}
                 onAdd={(next) => setFiles((prev) => [...prev, ...next])}
-                accept={ACCEPT}
-                maxBytes={MAX_DOCUMENT_BYTES}
-                hint={ACCEPT_HINT}
+                accept={DOCUMENT_UPLOAD_ACCEPT}
+                maxBytes={MAX_DOCUMENT_UPLOAD_BYTES}
+                hint={DOCUMENT_UPLOAD_ACCEPT_HINT}
                 label="Choose documents"
               />
             )}

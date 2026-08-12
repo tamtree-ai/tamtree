@@ -11175,6 +11175,39 @@
         "title": "RunOut",
         "type": "object"
       },
+      "RunOutputOut": {
+        "description": "The run's own assembled output (`runs.output_ref`) \u2014 the explicit\n`respond_to_webhook` step if the flow has one, else the last step that\nwrote a doc. `None`/empty ports on a run with no such step (still\ncorrect: not every flow produces one).",
+        "properties": {
+          "output_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Ref"
+          },
+          "ports": {
+            "additionalProperties": {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "title": "Ports",
+            "type": "object"
+          }
+        },
+        "required": [
+          "output_ref",
+          "ports"
+        ],
+        "title": "RunOutputOut",
+        "type": "object"
+      },
       "RunPage": {
         "properties": {
           "items": {
@@ -12277,6 +12310,17 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "output_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Ref"
           },
           "started_at": {
             "anyOf": [

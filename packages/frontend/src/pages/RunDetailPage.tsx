@@ -14,7 +14,7 @@
 
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
-import { ExternalLink, GitBranch, Gauge } from 'lucide-react';
+import { CircleStop, ExternalLink, Gauge, GitBranch } from 'lucide-react';
 import { Link, useParams } from 'react-router';
 
 import { AgentTracePanel, hasAgentTrace } from '../components/runs/AgentTracePanel';
@@ -42,9 +42,11 @@ import { ApiError, api } from '../lib/api';
 import { listEvalSuites, seedCaseFromRun } from '../lib/evals';
 import { listRunTraceLinks } from '../lib/observability';
 import {
+  cancelRun,
   getNodeOutput,
   getRun,
   getRunEvents,
+  getRunOutput,
   getRunSteps,
   postRunDecision,
   type RunEventOut,
@@ -559,6 +561,53 @@ function StepInspector({
   );
 }
 
+/**
+ * The run's own output — what "Finished, no output" used to mean before
+ * `runs.output_ref` was assembled: a succeeded run whose result is not
+ * obvious from the step list (the last step's output, or an explicit
+ * respond-to-webhook step) now has a place to show it, once instead of
+ * per-step. Silent for a run with nothing to point at — not every flow
+ * shape produces one, and that is a legitimate state, not a bug.
+ */
+function RunOutputSection({ runId, ready }: { runId: string; ready: boolean }) {
+  const output = useQuery({
+    queryKey: ['run-output', runId],
+    queryFn: () => getRunOutput(runId),
+    enabled: ready,
+  });
+  if (!ready) return null;
+  if (output.isLoading) return null;
+  const ports = output.data ? Object.entries(output.data.ports) : [];
+  if (output.isError || ports.length === 0) return null;
+
+  return (
+    <div className="mt-6 rounded border border-line bg-surface">
+      <div className="flex items-center justify-between border-b border-line px-6 py-4">
+        <h2 className="text-base font-[650] text-ink">Output</h2>
+        <span className="text-sm text-ink-3">what this run produced</span>
+      </div>
+      <div className="p-4.5">
+        {ports.map(([port, portItems]) => (
+          <div key={port} className={port === 'main' && ports.length === 1 ? '' : 'mt-2'}>
+            {!(port === 'main' && ports.length === 1) && (
+              <p className="text-sm font-semibold text-ink-2">
+                {port} → {portItems.length} item{portItems.length === 1 ? '' : 's'}
+              </p>
+            )}
+            <pre className="mt-1 overflow-x-auto rounded bg-surface-2 p-2 font-mono text-xs leading-relaxed text-ink">
+              {JSON.stringify(
+                portItems.map((item) => item.json),
+                null,
+                2,
+              )}
+            </pre>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function RunDetailPage() {
   /* The shell owns the header; `back` is what turns its title into the
      ← Runs link, which is why this page renders no in-page one. */
@@ -591,6 +640,19 @@ export function RunDetailPage() {
   useEffect(() => {
     if (terminal) void refetchSteps();
   }, [terminal, refetchSteps]);
+
+  // P0: a person can stop a run — the engine already modelled `cancelled`,
+  // this is what lets someone actually ask for it. Fire-and-poll, not
+  // fire-and-forget: cancelling is a request, so the badge only flips once
+  // the run's own status says so.
+  const [confirmingStop, setConfirmingStop] = useState(false);
+  const cancel = useMutation({
+    mutationFn: () => cancelRun(id),
+    onSettled: () => {
+      setConfirmingStop(false);
+      void refetchRun();
+    },
+  });
 
   // OB-T6: one fetch per run, sliced per step in the panel. Pre-feature runs
   // and runs with no agent steps simply come back empty — never an error.
@@ -715,6 +777,40 @@ export function RunDetailPage() {
         title={run.flow_name}
         actions={
           <>
+            {/* P0: a runaway or simply wrong run can now be stopped — only
+                while it is still live; a terminal run has nothing left to ask
+                Temporal to cancel. */}
+            {!terminal &&
+              (confirmingStop ? (
+                <span className="flex items-center gap-1.5 rounded-md border border-danger-ink/25 bg-danger-soft px-2 py-1">
+                  <span className="text-sm text-danger-ink">Stop this run?</span>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    disabled={cancel.isPending}
+                    onClick={() => cancel.mutate()}
+                  >
+                    {cancel.isPending ? 'Stopping…' : 'Stop'}
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => setConfirmingStop(false)}>
+                    Cancel
+                  </Button>
+                </span>
+              ) : (
+                <Button
+                  variant="danger"
+                  size="sm"
+                  icon={<CircleStop className="h-4 w-4" aria-hidden />}
+                  onClick={() => setConfirmingStop(true)}
+                >
+                  Stop run
+                </Button>
+              ))}
+            {cancel.isError && (
+              <span className="text-sm text-danger-ink">
+                {cancel.error instanceof Error ? cancel.error.message : 'Couldn’t stop this run.'}
+              </span>
+            )}
             {/* OB2-T14: only the platforms this workspace actually exports to,
                 and only where the vendor's trace page can be addressed — the
                 server answers with an empty list otherwise, and nothing
@@ -782,6 +878,8 @@ export function RunDetailPage() {
           inputItems={Number.isFinite(failedItems) ? failedItems : undefined}
         />
       )}
+
+      <RunOutputSection runId={run.id} ready={run.status === 'succeeded'} />
 
       {steps.length > 0 && (
         <div className="mt-6 rounded border border-line bg-surface">

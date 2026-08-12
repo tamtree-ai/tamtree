@@ -289,16 +289,16 @@ export function SkillDetailPage() {
             <SkillProvenanceWidget skill={skill} />
             <RailWidget icon={Users} label="In use">
               {skill.attached_agents === 0 ? (
-                <RailEmpty>No agent has attached this skill yet</RailEmpty>
+                <RailEmpty>No published agent has attached this skill yet</RailEmpty>
               ) : (
                 <>
-                  <RailStat label="Agents using it" value={skill.attached_agents} />
+                  <RailStat label="Published agents using it" value={skill.attached_agents} />
                   <p className="mt-2 text-sm text-ink-3">
                     Attachments are managed on each{' '}
                     <Link to="/agents" className="text-brand hover:underline">
                       agent’s page
                     </Link>
-                    .
+                    . Crew members with an inline reference to this skill aren’t counted here.
                   </p>
                 </>
               )}

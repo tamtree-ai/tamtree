@@ -16,7 +16,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { RunFailureChip } from '../components/runs/RunFailureBanner';
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
-import { AttentionQueue, Button, Table, TableFrame, Td, Th, Tr, fieldClass, type AttentionItem } from '../components/ui';
+import { AttentionQueue, Button, SortableTh, Table, TableFrame, Td, Th, Tr, fieldClass, type AttentionItem } from '../components/ui';
 import { relativeTime } from '../editor/trigger-health';
 import {
   listFlows,
@@ -27,6 +27,7 @@ import {
 } from '../lib/flows';
 import { formatDuration, formatTimestamp, formatUsd, runDurationMs } from '../lib/format';
 import { parseRunFailure } from '../lib/run-errors';
+import { useSort } from '../lib/sort';
 
 const MOVING = new Set(['queued', 'running']);
 
@@ -111,6 +112,18 @@ export function RunsPage() {
   const items: StudioRun[] = runs.data?.pages.flatMap((page) => page.items) ?? [];
   const filtered =
     Boolean(flowId) || Boolean(effectiveStatus) || Boolean(trustStatus) || since !== 30;
+
+  // Client-side, over whatever's loaded so far (§7): the list is cursor-paginated
+  // newest-first from the server, so a true full-dataset sort by cost/duration
+  // would need a server-side order param and a per-column keyset cursor. This
+  // covers the actual gap — "no sort control at all" — without that redesign;
+  // "Older" keeps appending into whatever sort is active.
+  const { sort, sorted, toggleSort } = useSort(items, {
+    started: (run) => new Date(run.created_at).getTime(),
+    steps: (run) => run.step_count,
+    duration: (run) => runDurationMs(run) ?? -1,
+    cost: (run) => run.total_cost_usd,
+  });
 
   // A failing trigger creates no run, so it never shows in the list below — this
   // strip is how the owner learns a workflow stopped triggering. Narrowed to the
@@ -264,14 +277,14 @@ export function RunsPage() {
                 <Th>Status</Th>
                 <Th>Checks</Th>
                 <Th>Started by</Th>
-                <Th>Started</Th>
-                <Th numeric>Steps</Th>
-                <Th numeric>Duration</Th>
-                <Th numeric>Cost</Th>
+                <SortableTh label="Started" sortKey="started" sort={sort} onSort={toggleSort} />
+                <SortableTh label="Steps" sortKey="steps" sort={sort} onSort={toggleSort} numeric />
+                <SortableTh label="Duration" sortKey="duration" sort={sort} onSort={toggleSort} numeric />
+                <SortableTh label="Cost" sortKey="cost" sort={sort} onSort={toggleSort} numeric />
               </Tr>
             </thead>
             <tbody>
-              {items.map((run) => (
+              {sorted.map((run) => (
                 <Tr key={run.id} interactive 
                   onClick={() => void navigate(`/runs/${run.id}`)}
                 >

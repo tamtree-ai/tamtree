@@ -99,6 +99,7 @@ from tamtree_server.v1 import (
     _check_skill_attachments,
     _page_query,
     _run_out,
+    cancel_run,
     check_budget,
     check_compute_entitlements,
     check_concurrency,
@@ -448,6 +449,10 @@ class StudioRunOut(RunOut):
     # traceback per row is not triage, and the list is not where anyone reads
     # one.
     error_details: ErrorDetailsOut | None = None
+    # Run-level output assembly (was deferred, never built — see runstore's
+    # `transition_run`). Studio-only, same reasoning as `trust_status`/
+    # `trace_id`: the /v1 `RunOut` contract is frozen.
+    output_ref: str | None = None
 
 
 class StudioRunPage(BaseModel):
@@ -459,6 +464,16 @@ class NodeOutputOut(BaseModel):
     """One node's persisted output: §17.1 items grouped by output port."""
 
     node_id: str
+    output_ref: str | None
+    ports: dict[str, list[dict[str, Any]]]
+
+
+class RunOutputOut(BaseModel):
+    """The run's own assembled output (`runs.output_ref`) — the explicit
+    `respond_to_webhook` step if the flow has one, else the last step that
+    wrote a doc. `None`/empty ports on a run with no such step (still
+    correct: not every flow produces one)."""
+
     output_ref: str | None
     ports: dict[str, list[dict[str, Any]]]
 
@@ -526,7 +541,7 @@ async def _fetch_flow(conn: AsyncConnection, workspace_id: str, flow_id: str) ->
 _STUDIO_RUN_SELECT = (
     "SELECT r.id, r.flow_id, r.flow_version, r.status, r.error, r.trigger_type,"
     " r.created_at, r.started_at, r.completed_at, r.tokens_in, r.tokens_out,"
-    " r.total_cost_usd, r.trust_status, f.name AS flow_name,"
+    " r.total_cost_usd, r.trust_status, r.output_ref, f.name AS flow_name,"
     " (SELECT count(*) FROM run_steps s WHERE s.run_id = r.id) AS step_count"
     " FROM runs r JOIN flows f ON f.id = r.flow_id"
 )
@@ -543,6 +558,7 @@ def _studio_run_out(row: Any) -> StudioRunOut:
         total_cost_usd=float(row.total_cost_usd or 0),
         trust_status=str(row.trust_status),
         trace_id=run_trace_id_hex(str(row.id)),
+        output_ref=str(row.output_ref) if row.output_ref else None,
     )
 
 
@@ -2310,6 +2326,29 @@ async def get_node_output(
     return NodeOutputOut(node_id=node_id, output_ref=row.output_ref, ports=ports)
 
 
+@studio_flows_router.get("/runs/{run_id}/output")
+async def get_run_output(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> RunOutputOut:
+    """The run detail's Output section: the run's own assembled output
+    (`runs.output_ref`, populated on a `succeeded` terminal transition)."""
+    if deps.object_store is None:
+        raise ApiError(500, "internal", "object store is unavailable")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = (
+            await conn.execute(
+                text("SELECT output_ref FROM runs WHERE id = :run AND workspace_id = :ws"),
+                {"run": run_id, "ws": ctx.workspace_id},
+            )
+        ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"run {run_id} not found")
+    ports: dict[str, list[dict[str, Any]]] = {}
+    if row.output_ref:
+        payload = await deps.object_store.get_json(str(row.output_ref))
+        if isinstance(payload, dict):
+            ports = payload
+    return RunOutputOut(output_ref=row.output_ref, ports=ports)
+
+
 # -- SSE ------------------------------------------------------------------------
 
 
@@ -2359,6 +2398,14 @@ async def studio_post_run_decision(
     session context rides along so the audit row names the person who
     approved — the route is HANDLER_OWNED, so the sweep leaves it alone."""
     return await post_run_decision(run_id, body, _studio_deps(deps, ctx.workspace_id), ctx)
+
+
+@studio_flows_router.post("/runs/{run_id}/cancel", status_code=202)
+async def studio_cancel_run(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> MessageAccepted:
+    """The run detail's Stop button — see `cancel_run` (v1.py) for the
+    mechanism. The session context rides along for the audit row, same as
+    `/human`; the route is HANDLER_OWNED so the sweep leaves it alone."""
+    return await cancel_run(run_id, _studio_deps(deps, ctx.workspace_id), ctx)
 
 
 @studio_flows_router.post("/conversations/{conversation_id}/message", status_code=202)

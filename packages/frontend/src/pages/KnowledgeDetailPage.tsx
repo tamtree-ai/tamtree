@@ -46,6 +46,7 @@ import {
   distanceMetricLabel,
   documentLabel,
   documentStatusLabel,
+  fileToDocument,
   listDocuments,
   listIndexingRuns,
   listKnowledgeBases,
@@ -65,6 +66,9 @@ import {
   CHUNK_STRATEGY_HINT,
   CHUNK_STRATEGY_LABEL,
   DISTANCE_METRICS,
+  DOCUMENT_UPLOAD_ACCEPT,
+  DOCUMENT_UPLOAD_ACCEPT_HINT,
+  MAX_DOCUMENT_UPLOAD_BYTES,
   NEIGHBOR_RADII,
   NEIGHBOR_RADIUS_LABEL,
   RETRIEVER_MODES,
@@ -89,6 +93,7 @@ import {
 } from '../lib/knowledge';
 import { formatDuration, formatTimestamp } from '../lib/format';
 import { cn } from '../lib/utils';
+import { Dropzone, type StagedFile } from '../components/upload/Dropzone';
 
 const EMPTY_DOC = {
   url: '',
@@ -980,6 +985,7 @@ function DocumentProvenance({ doc, run }: { doc: KbDocument; run: IndexingRun | 
  * which are kept as filters is the whole difference.
  */
 function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void }) {
+  const { toast } = useToast();
   const [form, setForm] = useState(EMPTY_DOC);
   const [preview, setPreview] = useState<DocumentPreview | null>(null);
   const [picks, setPicks] = useState<Record<string, FieldPick>>({});
@@ -987,6 +993,11 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
     config: {},
     credentials: {},
   });
+  // Landed here, right after creating the base, with no way to actually put a
+  // file into it (the wizard's own Dropzone doesn't cover this page) — see
+  // issues-manual #3. Mirrors the wizard's staged-files-then-batch-create path.
+  const [files, setFiles] = useState<StagedFile[]>([]);
+  const pendingFiles = files.filter((entry) => entry.status === 'pending');
 
   // P7.1 (D-K8): the source registers only where an operator allowed a folder,
   // so its presence in the inventory *is* the capability check — there is no
@@ -1096,25 +1107,46 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
   const embedKeys = chosen('embed');
 
   const addDoc = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
+      // Uploaded files take a batch path — each staged file is its own
+      // document, same as the create-knowledge-base wizard — while every
+      // other source still resolves to the single document `payload()` builds.
+      if (pendingFiles.length > 0) {
+        const docs = await Promise.all(pendingFiles.map((entry) => fileToDocument(entry.file)));
+        let failed = 0;
+        for (const document of docs) {
+          try {
+            await createDocument(kbId, document);
+          } catch {
+            failed += 1;
+          }
+        }
+        return { queued: docs.length - failed, failed };
+      }
       const body = payload();
-      return createDocument(
+      await createDocument(
         kbId,
         embedKeys.length > 0
           ? { ...body, field_map: { embed: embedKeys, metadata: chosen('metadata') } }
           : body,
       );
+      return { queued: 1, failed: 0 };
     },
-    onSuccess: () => {
+    onSuccess: ({ queued, failed }) => {
       setForm(EMPTY_DOC);
       setPreview(null);
       setPicks({});
       setExtensionConfig({ config: {}, credentials: {} });
+      setFiles([]);
+      if (failed > 0) {
+        toast(`Added ${queued} document${queued === 1 ? '' : 's'}, but ${failed} failed.`, 'error');
+      }
       onAdded();
     },
   });
 
   const canAdd =
+    pendingFiles.length > 0 ||
     selectedSource !== null ||
     form.url.trim() !== '' ||
     form.text.trim() !== '' ||
@@ -1131,6 +1163,18 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
         addDoc.mutate();
       }}
     >
+      <div className="flex flex-col gap-1.5">
+        <Label>Upload files</Label>
+        <Dropzone
+          staged={files}
+          onAdd={(next) => setFiles((prev) => [...prev, ...next])}
+          accept={DOCUMENT_UPLOAD_ACCEPT}
+          maxBytes={MAX_DOCUMENT_UPLOAD_BYTES}
+          hint={DOCUMENT_UPLOAD_ACCEPT_HINT}
+          label="Choose documents"
+        />
+      </div>
+
       {extensionSources.length > 0 && (
         // P7.2 (D-K9): the declarative tier's payoff, visible. The picker lists
         // whatever is installed and the form below is rendered from that

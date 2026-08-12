@@ -1782,6 +1782,53 @@ async def post_run_decision(
     return MessageAccepted(run_id=run_id)
 
 
+async def cancel_run(run_id: str, deps: DepsDep, context: V1AuthDep) -> MessageAccepted:
+    """A person asking a run to stop (P0 gap: the engine has modelled
+    `cancelled` since P4.9 — the budget kill-switch, an approval gate's own
+    timeout — but nothing let a *person* ask for it; a runaway or simply
+    wrong run had no way to be killed).
+
+    Requests Temporal's own workflow cancellation; the workflow's T2.1
+    catch-all (`PipelineWorkflow`/`CrewWorkflow`'s outer `except
+    CancelledError`) finalizes the run row once cancellation is delivered —
+    this call does not wait for that, the same async contract `/human`
+    already has. Studio-only (no `/v1` route): an operator action, same
+    surface as reading a step's output.
+    """
+    if deps.temporal is None:
+        raise ApiError(500, "internal", "temporal is unavailable")
+    audit_ctx = _audit_ctx(deps, context)
+    async with _tx(deps) as conn:
+        row = (
+            await conn.execute(text("SELECT id, status FROM runs WHERE id = :id"), {"id": run_id})
+        ).first()
+        if row is None:  # RLS already scoped the read to this workspace
+            raise ApiError(404, "not_found", f"run {run_id} not found")
+        if row.status in TERMINAL_STATUSES:
+            raise ApiError(
+                409, "conflict", f"run {run_id} has already finished (status {row.status})"
+            )
+        try:
+            await deps.temporal.get_workflow_handle(f"run-{run_id}").cancel()
+        except RPCError as error:
+            if error.status != RPCStatusCode.NOT_FOUND:
+                raise
+            # Same stale-pointer shape `/human` handles: the row says live but
+            # the execution is gone — tell the caller instead of a silent no-op.
+            raise ApiError(
+                409, "conflict", f"run {run_id}'s execution is no longer running"
+            ) from error
+        await record_audit(
+            conn,
+            audit_ctx,
+            action="run.cancel",
+            target_type="run",
+            target_id=run_id,
+            metadata={},
+        )
+    return MessageAccepted(run_id=run_id)
+
+
 @router.get("/openapi.json", include_in_schema=False)
 async def openapi_v1(request: Request) -> JSONResponse:
     """The §11.1 committed-snapshot schema: `/v1` paths only."""

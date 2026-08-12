@@ -95,8 +95,14 @@ export function toolPickerAdapter(attachedServerIds: Array<string | null> = []):
         const groups: PickerGroup[] = sorted.map((server) => ({
           id: server.id,
           label: server.name,
-          detail: countLabel(server.tool_count),
+          // Approved-only picker: a `pending_review` server has at least one
+          // drifted tool the approved-only fetch will silently omit, so the
+          // plain tool count can read higher than what actually shows up
+          // once expanded — say why instead of just the raw total.
+          detail:
+            server.status === 'pending_review' ? 'Some tools pending approval' : countLabel(server.tool_count),
           status: SERVER_STATUS[server.status],
+          statusHref: server.status === 'pending_review' ? `/tools/servers/${server.id}` : undefined,
           total: server.tool_count,
           attachedCount: attachedCounts.get(server.id) ?? 0,
         }));

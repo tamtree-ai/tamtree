@@ -118,6 +118,107 @@ async def test_step_writes_upsert_on_run_and_node(
     assert [tuple(row) for row in rows] == [("succeeded", "ref-1", 12)]
 
 
+async def test_succeeded_transition_assembles_output_ref_from_last_step(
+    store: PostgresRunStore, seeded_run: tuple[str, str], admin_engine: AsyncEngine
+) -> None:
+    """Run-level output assembly (was deferred, never built): with no
+    `respond_to_webhook` step, `runs.output_ref` falls back to the last step
+    that actually wrote a doc — not simply the last step recorded."""
+    ws_id, run_id = seeded_run
+    await store.transition_run(ws_id, run_id, "running")
+    await store.record_step(
+        StepRecord(
+            run_id=run_id,
+            workspace_id=ws_id,
+            node_id="n1",
+            node_type="tamtree.set",
+            step_index=0,
+            status="succeeded",
+            output_ref="ref-1",
+        )
+    )
+    await store.record_step(
+        StepRecord(
+            run_id=run_id,
+            workspace_id=ws_id,
+            node_id="n2",
+            node_type="tamtree.condition",
+            step_index=1,
+            status="succeeded",
+        )
+    )
+
+    returned = await store.transition_run(ws_id, run_id, "succeeded")
+
+    assert returned == "ref-1"
+    row = await _run_row(admin_engine, run_id)
+    assert row["output_ref"] == "ref-1"
+
+
+async def test_succeeded_transition_prefers_the_authored_respond_step(
+    store: PostgresRunStore, seeded_run: tuple[str, str], admin_engine: AsyncEngine
+) -> None:
+    """§WS2: an explicit `respond_to_webhook` step wins over whatever ran
+    after it — mirrors `webhook.py`'s own precedence for the sync-respond
+    path, now applied to every run rather than just that one caller."""
+    ws_id, run_id = seeded_run
+    await store.transition_run(ws_id, run_id, "running")
+    await store.record_step(
+        StepRecord(
+            run_id=run_id,
+            workspace_id=ws_id,
+            node_id="respond",
+            node_type="tamtree.respond_to_webhook",
+            step_index=0,
+            status="succeeded",
+            output_ref="ref-authored",
+        )
+    )
+    await store.record_step(
+        StepRecord(
+            run_id=run_id,
+            workspace_id=ws_id,
+            node_id="n2",
+            node_type="tamtree.set",
+            step_index=1,
+            status="succeeded",
+            output_ref="ref-later",
+        )
+    )
+
+    returned = await store.transition_run(ws_id, run_id, "succeeded")
+
+    assert returned == "ref-authored"
+    row = await _run_row(admin_engine, run_id)
+    assert row["output_ref"] == "ref-authored"
+
+
+async def test_failed_transition_leaves_output_ref_null(
+    store: PostgresRunStore, seeded_run: tuple[str, str], admin_engine: AsyncEngine
+) -> None:
+    """Only a `succeeded` run gets an assembled output — a failed run's last
+    step is not "the result", and a stale ref there would read as one."""
+    ws_id, run_id = seeded_run
+    await store.transition_run(ws_id, run_id, "running")
+    await store.record_step(
+        StepRecord(
+            run_id=run_id,
+            workspace_id=ws_id,
+            node_id="n1",
+            node_type="tamtree.set",
+            step_index=0,
+            status="succeeded",
+            output_ref="ref-1",
+        )
+    )
+
+    returned = await store.transition_run(ws_id, run_id, "failed", error={"message": "boom"})
+
+    assert returned is None
+    row = await _run_row(admin_engine, run_id)
+    assert row["output_ref"] is None
+
+
 async def test_wrong_workspace_context_sees_no_run(
     store: PostgresRunStore, seeded_run: tuple[str, str]
 ) -> None:

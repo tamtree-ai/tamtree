@@ -38,6 +38,8 @@ export interface ExtensionManifest {
   display_name: string;
   description: string;
   icon: string | null;
+  /** D-H1: author-declared; a change without a bump is refused on write. */
+  version: number;
   tier: ExtensionTier;
   /** "Built-in" | "Bring your own" — UI sectioning, from the manifest rather
    *  than a hardcoded list of vendors per section. */
@@ -115,8 +117,12 @@ export function loadParamOptions(
   );
 }
 
-export function listExtensions(family: ExtensionFamily | string): Promise<ExtensionPage> {
-  return api<ExtensionPage>(`/api/extensions?family=${encodeURIComponent(family)}`);
+/** B1: `family` omitted returns the union across every addressable family
+ *  (an inventory view) — the per-family shape is unchanged either way. */
+export function listExtensions(family?: ExtensionFamily | string): Promise<ExtensionPage> {
+  return api<ExtensionPage>(
+    family === undefined ? '/api/extensions' : `/api/extensions?family=${encodeURIComponent(family)}`,
+  );
 }
 
 /** Validate a candidate connection before it is saved. Only offered when the

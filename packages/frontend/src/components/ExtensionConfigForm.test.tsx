@@ -21,6 +21,7 @@ function manifest(overrides: Partial<ExtensionManifest> = {}): ExtensionManifest
     display_name: 'AcmeVector',
     description: "Acme's hosted vector store.",
     icon: null,
+    version: 1,
     tier: 'code',
     group_label: 'Bring your own',
     badges: [],

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -164,5 +164,38 @@ describe('App', () => {
     }
     expect(screen.getByText('Ada')).toBeInTheDocument();
     expect(screen.getByText("Ada's workspace")).toBeInTheDocument();
+  });
+
+  it('redirects /plugins to /extensions (B2 — linked from docs, bookmarked by operators)', async () => {
+    const user = {
+      id: 'u1',
+      email: 'ada@example.com',
+      name: 'Ada',
+      workspace_id: 'ws1',
+      workspace_name: "Ada's workspace",
+      role: 'owner',
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        const body = url.includes('/api/auth/workspaces')
+          ? { items: [], current_workspace_id: 'ws1' }
+          : url.includes('/api/plugins') || url.includes('/api/extensions')
+            ? { items: [] }
+            : user;
+        return new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+    renderAt('/plugins');
+    await waitFor(() => {
+      expect(screen.getByRole('link', { name: 'Extensions' })).toHaveAttribute(
+        'aria-current',
+        'page',
+      );
+    });
   });
 });

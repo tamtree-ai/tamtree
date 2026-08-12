@@ -23,6 +23,7 @@ import { BudgetsPage } from './pages/BudgetsPage';
 import { CredentialsPage } from './pages/CredentialsPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { EvalsPage } from './pages/EvalsPage';
+import { ExtensionsPage } from './pages/ExtensionsPage';
 import { FeedbackPage } from './pages/FeedbackPage';
 import { FlowEditorPage } from './pages/FlowEditorPage';
 import { FlowsPage } from './pages/FlowsPage';
@@ -34,7 +35,6 @@ import { MemoriesPage } from './pages/MemoriesPage';
 import { ModelsPage } from './pages/ModelsPage';
 import { ObservabilityPage } from './pages/ObservabilityPage';
 import { PersonasPage } from './pages/PersonasPage';
-import { PluginsPage } from './pages/PluginsPage';
 import { Placeholder } from './pages/Placeholder';
 import { PolicyDetailPage } from './pages/PolicyDetailPage';
 import { PolicyDetailRedirect } from './pages/PolicyDetailRedirect';
@@ -69,7 +69,10 @@ export function App() {
           <Route path="/agents/:id" element={<AgentDetailPage />} />
           <Route path="/tools" element={<ToolsPage />} />
           <Route path="/tools/servers/:id" element={<McpServerDetailPage />} />
-          <Route path="/plugins" element={<PluginsPage />} />
+          <Route path="/extensions" element={<ExtensionsPage />} />
+          {/* Linked from docs and bookmarked by operators (TC-D1-style permanent
+              redirect, same shape as /policies -> /trust below). */}
+          <Route path="/plugins" element={<Navigate to="/extensions" replace />} />
           <Route path="/models" element={<ModelsPage />} />
           <Route path="/routing" element={<RoutingPage />} />
           <Route path="/skills" element={<SkillsPage />} />

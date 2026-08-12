@@ -60,6 +60,8 @@ export { PageHeader } from './page-header';
 export type { PageHeaderProps } from './page-header';
 export { Pager } from './pager';
 export type { PagerProps } from './pager';
+export { Pagination } from './pagination';
+export type { PaginationProps } from './pagination';
 export { ParamTable } from './param-table';
 export { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from './popover';
 export { RailEmpty, RailStat, RailWidget } from './rail-widget';

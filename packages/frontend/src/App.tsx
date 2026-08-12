@@ -36,6 +36,8 @@ import { ObservabilityPage } from './pages/ObservabilityPage';
 import { PersonasPage } from './pages/PersonasPage';
 import { PluginsPage } from './pages/PluginsPage';
 import { FoundationsPage } from './pages/foundations/FoundationsPage';
+import { SampleFormPage } from './pages/foundations/samples/SampleFormPage';
+import { SampleListPage } from './pages/foundations/samples/SampleListPage';
 import { Placeholder } from './pages/Placeholder';
 import { PolicyDetailPage } from './pages/PolicyDetailPage';
 import { PolicyDetailRedirect } from './pages/PolicyDetailRedirect';
@@ -103,6 +105,15 @@ export function App() {
               foundations-dev-only.test.tsx. */}
           {import.meta.env.DEV && (
             <Route path="/foundations" element={<FoundationsPage />} />
+          )}
+          {/* The sample pages, same guard. Each gets its own block rather than
+              sharing one: `foundations-dev-only.test.ts` matches the guard and
+              the route opener as one string, per route. */}
+          {import.meta.env.DEV && (
+            <Route path="/foundations/list" element={<SampleListPage />} />
+          )}
+          {import.meta.env.DEV && (
+            <Route path="/foundations/form" element={<SampleFormPage />} />
           )}
           <Route path="*" element={<Placeholder title="Not found" lands="a valid route" />} />
         </Route>

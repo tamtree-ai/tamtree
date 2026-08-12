@@ -1,15 +1,15 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useState, type ReactNode } from 'react';
+
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui';
-import { PageHeaderContext } from '../layouts/AppShell';
 
 import acmeTickets from '../components/__fixtures__/acme-tickets.extension.json';
 import type { DocumentPreview, KbDocument, KnowledgeBase } from '../lib/knowledge';
 import { KnowledgeDetailPage } from './KnowledgeDetailPage';
+import { HeaderHarness } from '../test/header-harness';
 
 const KB_ID = '01980000-0000-7000-8000-000000000001';
 
@@ -132,19 +132,6 @@ function stubApi(
   });
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
-}
-
-// P11.2: the page hands its title and back link to the shell via
-// `usePageHeader`, so a bare mount renders neither — mirror just enough of
-// `AppShell`'s header, as AgentsPage.test.tsx does.
-function HeaderHarness({ children }: { children: ReactNode }) {
-  const [header, setHeader] = useState<{ title: string } | null>(null);
-  return (
-    <PageHeaderContext.Provider value={setHeader}>
-      <header>{header && <h1>{header.title}</h1>}</header>
-      {children}
-    </PageHeaderContext.Provider>
-  );
 }
 
 /** Radix DropdownMenu opens on pointerdown, not click. */

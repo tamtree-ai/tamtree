@@ -1,30 +1,15 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { useState, type ReactNode } from 'react';
+
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui';
-import { PageHeaderContext } from '../layouts/AppShell';
+
 import type { AgentRollup, AgentRollupEntry } from '../lib/agent-rollup';
 import type { Agent } from '../lib/agents';
 import { AgentsPage } from './AgentsPage';
-
-// Same harness as TrustPage.test.tsx: AgentsPage hands its title + "New
-// agent" action to the shell header via `usePageHeader`, so a bare mount of
-// the page renders neither — mirror just enough of `AppShell`'s header.
-function HeaderHarness({ children }: { children: ReactNode }) {
-  const [header, setHeader] = useState<{ title: string; action?: ReactNode } | null>(null);
-  return (
-    <PageHeaderContext.Provider value={setHeader}>
-      <header>
-        {header && <h1>{header.title}</h1>}
-        {header?.action}
-      </header>
-      {children}
-    </PageHeaderContext.Provider>
-  );
-}
+import { HeaderHarness } from '../test/header-harness';
 
 // Radix Tabs (task 6.1) switches on mousedown, not click.
 function selectTab(name: RegExp) {

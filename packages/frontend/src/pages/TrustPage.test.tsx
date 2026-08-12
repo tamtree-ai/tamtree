@@ -1,29 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useState, type ReactNode } from 'react';
+
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui';
-import { PageHeaderContext } from '../layouts/AppShell';
-import { TrustPage } from './TrustPage';
 
-// B1: the page no longer renders its own `<h1>`/action — it hands them to
-// the shell header via `usePageHeader`. This mirrors just enough of
-// `AppShell`'s header (not the whole shell, which needs session/workspace
-// data this test doesn't stub) to exercise that contract.
-function HeaderHarness({ children }: { children: ReactNode }) {
-  const [header, setHeader] = useState<{ title: string; action?: ReactNode } | null>(null);
-  return (
-    <PageHeaderContext.Provider value={setHeader}>
-      <header>
-        {header && <h1>{header.title}</h1>}
-        {header?.action}
-      </header>
-      {children}
-    </PageHeaderContext.Provider>
-  );
-}
+import { TrustPage } from './TrustPage';
+import { HeaderHarness } from '../test/header-harness';
 
 function json(body: unknown) {
   return Promise.resolve(

@@ -1,29 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useState, type ReactNode } from 'react';
+
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui';
-import { PageHeaderContext } from '../layouts/AppShell';
+
 import type { KnowledgeBase } from '../lib/knowledge';
 import { KnowledgePage } from './KnowledgePage';
-
-// P11.1: the page hands its title and its "New knowledge base" action to the
-// shell header via `usePageHeader`, so a bare mount renders neither — mirror
-// just enough of `AppShell`'s header, as AgentsPage.test.tsx does.
-function HeaderHarness({ children }: { children: ReactNode }) {
-  const [header, setHeader] = useState<{ title: string; action?: ReactNode } | null>(null);
-  return (
-    <PageHeaderContext.Provider value={setHeader}>
-      <header>
-        {header && <h1>{header.title}</h1>}
-        {header?.action}
-      </header>
-      {children}
-    </PageHeaderContext.Provider>
-  );
-}
+import { HeaderHarness } from '../test/header-harness';
 
 /** Radix Tabs switches on mousedown, not click. */
 function selectTab(name: RegExp) {

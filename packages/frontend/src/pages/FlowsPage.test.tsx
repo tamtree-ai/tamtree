@@ -1,32 +1,16 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useState, type ReactNode } from 'react';
+
 import { MemoryRouter } from 'react-router';
+import { HeaderHarness } from '../test/header-harness';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { NodeManifest, PortSpec } from '../editor/types';
-import { PageHeaderContext } from '../layouts/AppShell';
 import {
   crewStarterDefinition,
   pipelineStarterDefinition,
   starterDefinitionFor,
 } from './FlowsPage';
-
-// Same harness as AgentsPage.test.tsx: FlowsPage hands its title + "New
-// workflow" action to the shell header via `usePageHeader`, so a bare mount
-// of the page renders neither — mirror just enough of `AppShell`'s header.
-function HeaderHarness({ children }: { children: ReactNode }) {
-  const [header, setHeader] = useState<{ title: string; action?: ReactNode } | null>(null);
-  return (
-    <PageHeaderContext.Provider value={setHeader}>
-      <header>
-        {header && <h1>{header.title}</h1>}
-        {header?.action}
-      </header>
-      {children}
-    </PageHeaderContext.Provider>
-  );
-}
 
 function port(name: string, type: PortSpec['type']): PortSpec {
   return { name, type, required: false, max_connections: null };

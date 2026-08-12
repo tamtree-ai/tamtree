@@ -1,13 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useState, type ReactNode } from 'react';
+
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui';
-import { PageHeaderContext } from '../layouts/AppShell';
+
 import type { Skill, SkillSource, SkillVersionSummary } from '../lib/skills';
 import { SkillDetailPage } from './SkillDetailPage';
+import { HeaderHarness } from '../test/header-harness';
 
 const SKILL_ID = '01980000-0000-7000-8000-000000000001';
 
@@ -65,16 +66,6 @@ const version = (overrides: Partial<SkillVersionSummary> = {}): SkillVersionSumm
   is_active: true,
   ...overrides,
 });
-
-function HeaderHarness({ children }: { children: ReactNode }) {
-  const [header, setHeader] = useState<{ title: string } | null>(null);
-  return (
-    <PageHeaderContext.Provider value={setHeader}>
-      <header>{header && <span>{header.title}</span>}</header>
-      {children}
-    </PageHeaderContext.Provider>
-  );
-}
 
 function openMenu(trigger: HTMLElement) {
   fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });

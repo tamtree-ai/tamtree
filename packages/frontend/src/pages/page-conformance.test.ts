@@ -338,7 +338,6 @@ const ALLOW: Record<string, string[]> = {
     'src/pages/EvalsPage.tsx',
     'src/pages/FlowEditorPage.tsx',
     'src/pages/PolicyDetailPage.tsx',
-    'src/pages/RunDetailPage.tsx',
     'src/pages/RunsPage.tsx',
     'src/pages/SettingsPage.tsx',
     'src/pages/TemplatesPage.tsx',

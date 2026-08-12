@@ -8,7 +8,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Button, Input, Table, TableFrame, Td, Th, Tr } from '../components/ui';
+import { Button, Input, PageHeader, Table, TableFrame, Td, Th, Tr } from '../components/ui';
 import { formatTimestamp } from '../lib/format';
 import {
   deleteMemory,
@@ -50,15 +50,10 @@ export function MemoriesPage() {
 
   return (
     <div className="p-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold text-ink">Memory</h1>
-          <p className="mt-1 text-sm text-ink-3">
-            The durable facts your agents remember about the people they talk to. Inspect,
-            correct, or remove what&apos;s stored.
-          </p>
-        </div>
-      </div>
+      <PageHeader
+        title="Memory"
+        lede="The durable facts your agents remember about the people they talk to. Inspect, correct, or remove what&rsquo;s stored — nothing here is written by hand."
+      />
 
       <div className="mt-6 flex flex-wrap items-center gap-2">
         <Input

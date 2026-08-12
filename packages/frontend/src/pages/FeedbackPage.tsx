@@ -6,17 +6,15 @@
  */
 
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { MessageSquareHeart } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button, fieldClass } from '../components/ui';
+import { Button, PageHeader, fieldClass } from '../components/ui';
 import { getOnlineConfig, putOnlineConfig } from '../lib/evals';
 import { listFeedback, type FeedbackItem } from '../lib/feedback';
 import { listFlows } from '../lib/flows';
 import { formatTimestamp } from '../lib/format';
 import { cn } from '../lib/utils';
-import { usePageHeader } from '../layouts/AppShell';
 
 const TABS = [
   { key: 'all', label: 'All feedback' },
@@ -109,7 +107,6 @@ function OnlineQualityCard() {
 }
 
 export function FeedbackPage() {
-  usePageHeader({ title: 'Feedback', icon: MessageSquareHeart });
   const [tab, setTab] = useState<TabKey>('all');
   const feedback = useQuery({ queryKey: ['feedback'], queryFn: () => listFeedback({ limit: 200 }) });
   const flows = useQuery({ queryKey: ['flows'], queryFn: () => listFlows() });
@@ -125,10 +122,10 @@ export function FeedbackPage() {
 
   return (
     <div className="p-8">
-      <p className="mt-1 max-w-2xl text-sm text-ink-3">
-        What real users think of your agents’ answers. Bad answers become test cases automatically —
-        so the same mistake can’t ship again.
-      </p>
+      <PageHeader
+        title="Feedback"
+        lede="What real users think of your agents’ answers. Bad answers become test cases automatically — so the same mistake can’t ship again."
+      />
 
       <div className="mt-6 grid gap-4 sm:grid-cols-4">
         <Stat k="Responses rated" v={String(all.length)} d="most recent first" />

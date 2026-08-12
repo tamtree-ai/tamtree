@@ -84,6 +84,18 @@ function runsRequest(fetchMock: ReturnType<typeof stubApi>): URL {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('RunsPage', () => {
+  /* The header flip, at runtime. The source rule in `page-conformance.test.ts`
+     says this page renders its own `PageHeader` and never calls `usePageHeader`;
+     this says what that buys — the shell bar is left showing a breadcrumb, so
+     there is exactly one `<h1>` on screen rather than two saying the same thing. */
+  it('renders exactly one <h1> — the shell bar keeps its breadcrumb', async () => {
+    stubApi({ runs: [run({})] });
+    mount();
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+  });
+
+
   it('lists runs with workflow name, status, trigger, steps, and duration', async () => {
     stubApi({
       runs: [

@@ -9,7 +9,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 
-import { Button, Input, Label, LogBlock, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Table, TableFrame, Td, Th, Tr } from '../components/ui';
+import { Button, Input, Label, LogBlock, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Table, TableFrame, Td, Th, Tr } from '../components/ui';
 import { listFlows } from '../lib/flows';
 import { cn } from '../lib/utils';
 import {
@@ -118,20 +118,17 @@ export function WidgetsPage() {
 
   return (
     <div className="p-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold text-ink">Widgets</h1>
-          <p className="mt-1 text-sm text-ink-3">
-            Embed a crew as a chat widget on your website. Paste the snippet once — edits here go
-            live without re-pasting.
-          </p>
-        </div>
-        {!editing && (
-          <Button onClick={() => open('new')} disabled={crewFlows.length === 0}>
-            New widget
-          </Button>
-        )}
-      </div>
+      <PageHeader
+        title="Widgets"
+        lede="Embed a crew as a chat widget on your website. Paste the snippet once — edits here go live without re-pasting."
+        actions={
+          !editing && (
+            <Button onClick={() => open('new')} disabled={crewFlows.length === 0}>
+              New widget
+            </Button>
+          )
+        }
+      />
 
       {widgets.isError && (
         <p className="mt-6 text-sm text-danger-ink">

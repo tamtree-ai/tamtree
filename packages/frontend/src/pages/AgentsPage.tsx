@@ -20,19 +20,18 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bot, MoreVertical, Pin, Plus, X } from 'lucide-react';
+import { MoreVertical, Pin, Plus, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { AgentInitialTile } from '../components/agents/AgentInitialTile';
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, FilterChip, Identifier, Input, Label, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, ModelChip, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, TdTitle, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, FilterChip, Identifier, Input, Label, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, ModelChip, PageHeader, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, TdTitle, Th, Tr, ViewToggle, useToast } from '../components/ui';
 import { useListView } from '../lib/list-view';
 import { agentAttentionTone, agentCapabilityChips } from '../lib/agent-card';
 import { getAgentsRollup, type AgentRollupEntry, type AgentRollupTotals } from '../lib/agent-rollup';
 import { type Agent, createAgent, deleteAgent, listAgents } from '../lib/agents';
 import { formatTimestamp } from '../lib/format';
 import { listModelProfiles, type ModelProfile } from '../lib/models';
-import { usePageHeader } from '../layouts/AppShell';
 import { usePinned } from '../lib/pinned';
 import { cn } from '../lib/utils';
 
@@ -496,19 +495,6 @@ export function AgentsPage() {
 
   const canSave = form.name.trim() !== '';
 
-  const headerAction = useMemo(
-    () => (
-      <Button
-        onClick={() => setAdding((open) => !open)}
-        icon={adding ? <X className="h-4 w-4" aria-hidden /> : <Plus className="h-4 w-4" aria-hidden />}
-      >
-        {adding ? 'Cancel' : 'New agent'}
-      </Button>
-    ),
-    [adding],
-  );
-  usePageHeader({ title: 'Agents', icon: Bot, action: headerAction });
-
   const allAgents = useMemo(() => agents.data?.items ?? [], [agents.data]);
 
   // Task 7.4: a pin surviving the agent it points to is harmless (it just
@@ -614,10 +600,18 @@ export function AgentsPage() {
 
   return (
     <div className="p-8">
-      <p className="max-w-2xl text-sm text-ink-3">
-        Your reusable AI teammates — a job description, a model, and the tools and knowledge each
-        may use. Build one once and reference it from any crew.
-      </p>
+      <PageHeader
+        title="Agents"
+        lede="Your reusable AI teammates — a job description, a model, and the tools and knowledge each may use. Build one once and reference it from any crew."
+        actions={
+          <Button
+            onClick={() => setAdding((open) => !open)}
+            icon={adding ? <X className="h-4 w-4" aria-hidden /> : <Plus className="h-4 w-4" aria-hidden />}
+          >
+            {adding ? 'Cancel' : 'New agent'}
+          </Button>
+        }
+      />
 
       {adding && (
         <form

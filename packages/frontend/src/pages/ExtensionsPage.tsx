@@ -31,9 +31,9 @@
  */
 
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
-import { Boxes } from 'lucide-react';
 import { useRef, useState } from 'react';
 
+import { PageHeader } from '../components/ui';
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
 import { Identifier } from '../components/ui/identifier';
@@ -45,7 +45,6 @@ import { Section } from '../components/ui/section';
 import { Skeleton } from '../components/ui/skeleton';
 import { Switch } from '../components/ui/switch';
 import { TabCount, Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
-import { usePageHeader } from '../layouts/AppShell';
 import { ApiError } from '../lib/api';
 import { listExtensions, type Extension, type ExtensionTier } from '../lib/extensions';
 import { formatTimestamp } from '../lib/format';
@@ -854,7 +853,6 @@ function DevelopTab({ scaffolds }: { scaffolds: UseQueryResult<ScaffoldFamilyPag
 /* -------------------------------------------------------------------- Page */
 
 export function ExtensionsPage() {
-  usePageHeader({ title: 'Extensions', icon: Boxes });
   const queryClient = useQueryClient();
   const [tab, setTab] = useState('installed');
 
@@ -960,10 +958,10 @@ export function ExtensionsPage() {
 
   return (
     <div className="p-8">
-      <p className="max-w-2xl text-sm text-ink-3">
-        Everything that extends this instance — nodes, tools, guardrails, and every other family
-        Tamtree can load. This page shows what&apos;s installed; it never installs anything itself.
-      </p>
+      <PageHeader
+        title="Extensions"
+        lede="Everything that extends this instance — nodes, tools, guardrails, and every other family Tamtree can load. This page shows what&rsquo;s installed; it never installs anything itself."
+      />
 
       <Tabs className="mt-5" value={tab} onValueChange={setTab}>
         <TabsList aria-label="Extensions view" variant="underline">

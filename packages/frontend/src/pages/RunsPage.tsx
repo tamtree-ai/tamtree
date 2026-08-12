@@ -16,7 +16,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { RunFailureChip } from '../components/runs/RunFailureBanner';
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
-import { AttentionQueue, Button, SortableTh, Table, TableFrame, Td, Th, Tr, fieldClass, type AttentionItem } from '../components/ui';
+import { AttentionQueue, Button, PageHeader, SortableTh, Table, TableFrame, Td, Th, Tr, fieldClass, type AttentionItem } from '../components/ui';
 import { relativeTime } from '../editor/trigger-health';
 import {
   listFlows,
@@ -152,20 +152,17 @@ export function RunsPage() {
 
   return (
     <div className="p-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold text-ink">Runs</h1>
-          <p className="mt-1 text-sm text-ink-3">
-            Every time a workflow does its job, it shows up here — click any run to see what
-            happened, step by step.
-          </p>
-        </div>
-        {filtered && (
-          <Link to="/runs" className="text-sm font-medium text-brand-ink hover:underline">
-            Clear filters
-          </Link>
-        )}
-      </div>
+      <PageHeader
+        title="Runs"
+        lede="Every time a workflow does its job, it shows up here — click any run to see what happened, step by step."
+        actions={
+          filtered && (
+            <Link to="/runs" className="text-sm font-medium text-brand-ink hover:underline">
+              Clear filters
+            </Link>
+          )
+        }
+      />
 
       <div className="mt-5 flex flex-wrap items-center gap-2" data-testid="run-filters">
         <select

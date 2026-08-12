@@ -7,16 +7,15 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, LayoutTemplate } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button, Input, Modal, fieldClass } from '../components/ui';
+import { Button, Input, Modal, PageHeader, fieldClass } from '../components/ui';
 import { ApiError } from '../lib/api';
 import { listCredentials } from '../lib/credentials';
 import { relativeTime } from '../lib/format';
 import { listModelProfiles } from '../lib/models';
-import { usePageHeader } from '../layouts/AppShell';
 import {
   fileToBase64,
   getInstall,
@@ -602,7 +601,6 @@ function InstalledPackages({
 }
 
 export function TemplatesPage() {
-  usePageHeader({ title: 'Templates', icon: LayoutTemplate });
   const gallery = useQuery({ queryKey: ['template-gallery'], queryFn: listGallery });
   const [picking, setPicking] = useState(false);
   const [source, setSource] = useState<TemplateSource | null>(null);
@@ -610,15 +608,11 @@ export function TemplatesPage() {
 
   return (
     <div className="p-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <p className="mt-1 text-sm text-ink-3">
-            Ready-made setups — install one, connect your own credentials and models, then make
-            it yours. Everything arrives as drafts.
-          </p>
-        </div>
-        <Button onClick={() => setPicking(true)}>Import from file or URL</Button>
-      </div>
+      <PageHeader
+        title="Templates"
+        lede="Ready-made setups — install one, connect your own credentials and models, then make it yours. Everything arrives as drafts."
+        actions={<Button onClick={() => setPicking(true)}>Import from file or URL</Button>}
+      />
 
       <InstalledPackages highlightInstallId={highlightInstallId} />
 

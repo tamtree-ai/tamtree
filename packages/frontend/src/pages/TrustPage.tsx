@@ -6,11 +6,10 @@
  * activity → your rules → activity log → wider protections → change history.
  */
 
-import { Plus, ShieldCheck } from 'lucide-react';
-import { useCallback, useMemo, useState } from 'react';
+import { Plus } from 'lucide-react';
+import { useCallback, useState } from 'react';
 
-import { Button } from '../components/ui';
-import { usePageHeader } from '../layouts/AppShell';
+import { Button, PageHeader } from '../components/ui';
 import { ActivityFeed } from '../trust/ActivityFeed';
 import { AiSummary } from '../trust/AiSummary';
 import { ChangeHistory } from '../trust/ChangeHistory';
@@ -37,20 +36,6 @@ export function TrustPage() {
     setWizardOpen(true);
   }, []);
 
-  // B1: the shell header owns the page's one `<h1>` plus the "Add a rule"
-  // action, so it isn't duplicated as an in-page title. `action` must stay
-  // referentially stable across renders (usePageHeader's contract), hence
-  // useMemo/useCallback.
-  const headerAction = useMemo(
-    () => (
-      <Button onClick={() => openWizard()} icon={<Plus className="h-4 w-4" aria-hidden />}>
-        Add a rule
-      </Button>
-    ),
-    [openWizard],
-  );
-  usePageHeader({ title: 'Trust', icon: ShieldCheck, action: headerAction });
-
   // U1: one shared time window for the whole page. `RecentActivity`'s range
   // switch drives `RuleGroups`'s "stepped in" counts and `ActivityFeed`'s
   // default window too, so the numbers on screen can't disagree about what
@@ -68,6 +53,18 @@ export function TrustPage() {
 
   return (
     <div className="p-8">
+      {/* B1: the page owns its own `<h1>` and its primary. A hub, not a
+          listing — the shell bar keeps its breadcrumb like everywhere else. */}
+      <PageHeader
+        title="Trust"
+        lede="The rules that check what your agents do before anyone sees it — what they blocked, what they let through, and what changed this week."
+        actions={
+          <Button onClick={() => openWizard()} icon={<Plus className="h-4 w-4" aria-hidden />}>
+            Add a rule
+          </Button>
+        }
+      />
+
       <AddRuleWizard isOpen={wizardOpen} onClose={() => setWizardOpen(false)} initialKind={wizardKind} />
 
       <SetupBanner />

@@ -22,17 +22,16 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { GitBranch, MoreVertical, Pin, Plus } from 'lucide-react';
+import { MoreVertical, Pin, Plus } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { FlowInitialTile } from '../components/flows/FlowInitialTile';
-import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, fieldClass, FilterChip, Identifier, Input, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Modal, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, ViewToggle } from '../components/ui';
+import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, fieldClass, FilterChip, Identifier, Input, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Modal, PageHeader, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, ViewToggle } from '../components/ui';
 import { useListView } from '../lib/list-view';
 import { newNodeInstance } from '../editor/convert';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
 import { useNow } from '../hooks/useNow';
-import { usePageHeader } from '../layouts/AppShell';
 import { api, ApiError } from '../lib/api';
 import { flowChips, flowStatus, flowTypeLabel } from '../lib/flow-card';
 import {
@@ -851,20 +850,6 @@ export function FlowsPage() {
 
   // D1: create stays a modal — the header action always reads "New workflow"
   // with a `Plus` icon (no `Plus`/`X` toggle, since nothing inline opens).
-  const headerAction = useMemo(
-    () => (
-      <Button
-        onClick={openDialog}
-        disabled={create.isPending || !manifestsQuery.data}
-        icon={<Plus className="h-4 w-4" aria-hidden />}
-      >
-        New workflow
-      </Button>
-    ),
-    [create.isPending, manifestsQuery.data],
-  );
-  usePageHeader({ title: 'Workflows', icon: GitBranch, action: headerAction });
-
   const allFlows = useMemo(() => flows.data?.items ?? [], [flows.data]);
 
   // A pin surviving the flow it points to is harmless (it just never
@@ -955,9 +940,19 @@ export function FlowsPage() {
 
   return (
     <div className="p-8">
-      <p className="max-w-2xl text-sm text-ink-3">
-        Build a pipeline or crew on the canvas, test it, then publish it.
-      </p>
+      <PageHeader
+        title="Workflows"
+        lede="Build a pipeline or crew on the canvas, test it, then publish it. A workflow wires your agents together into one repeatable run."
+        actions={
+          <Button
+            onClick={openDialog}
+            disabled={create.isPending || !manifestsQuery.data}
+            icon={<Plus className="h-4 w-4" aria-hidden />}
+          >
+            New workflow
+          </Button>
+        }
+      />
 
       {exportError && <p className="mt-4 text-sm text-danger-ink">{exportError}</p>}
 

@@ -68,6 +68,18 @@ function mount() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('AssetsPage', () => {
+  /* The header flip, at runtime. The source rule in `page-conformance.test.ts`
+     says this page renders its own `PageHeader` and never calls `usePageHeader`;
+     this says what that buys — the shell bar is left showing a breadcrumb, so
+     there is exactly one `<h1>` on screen rather than two saying the same thing. */
+  it('renders exactly one <h1> — the shell bar keeps its breadcrumb', async () => {
+    stubApi([asset({})]);
+    mount();
+    await screen.findByText('logo.png');
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+  });
+
+
   it('lists assets with kind and size', async () => {
     stubApi([asset({}), asset({ id: 'a2', name: 'song.mp3', kind: 'audio', mime_type: 'audio/mpeg', size_bytes: 2_000_000 })]);
     mount();

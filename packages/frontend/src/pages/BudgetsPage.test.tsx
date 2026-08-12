@@ -83,6 +83,18 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('BudgetsPage', () => {
+  /* The header flip, at runtime. The source rule in `page-conformance.test.ts`
+     says this page renders its own `PageHeader` and never calls `usePageHeader`;
+     this says what that buys — the shell bar is left showing a breadcrumb, so
+     there is exactly one `<h1>` on screen rather than two saying the same thing. */
+  it('renders exactly one <h1> — the shell bar keeps its breadcrumb', async () => {
+    stubApi(summary());
+    mount();
+    await screen.findByRole('heading', { name: 'Spent this month' });
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+  });
+
+
   it('shows month-to-date usage and the spend meter', async () => {
     stubApi(summary());
     mount();

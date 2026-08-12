@@ -7,12 +7,11 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, Plus, Waypoints, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Plus, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
-import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui';
+import { Button, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui';
 import { listModelProfiles } from '../lib/models';
-import { usePageHeader } from '../layouts/AppShell';
 import {
   MODEL_TIERS,
   MODEL_TIER_HINT,
@@ -24,7 +23,6 @@ import {
 } from '../lib/routing';
 
 export function RoutingPage() {
-  usePageHeader({ title: 'Routing', icon: Waypoints });
   const queryClient = useQueryClient();
   const rules = useQuery({ queryKey: ['routing-rules'], queryFn: listRoutingRules });
   const models = useQuery({ queryKey: ['models'], queryFn: listModelProfiles });
@@ -39,12 +37,10 @@ export function RoutingPage() {
 
   return (
     <div className="p-8">
-      <div>
-        <p className="mt-1 text-sm text-ink-3">
-          Group your models into three tiers. Agents and workflow steps pick a tier instead of a
-          single model — a tier tries its models in order, moving to the next if one fails.
-        </p>
-      </div>
+      <PageHeader
+        title="Routing"
+        lede="Group your models into three tiers. Agents and workflow steps pick a tier instead of a single model — a tier tries its models in order, moving to the next if one fails."
+      />
 
       {(rules.isLoading || models.isLoading) && (
         <p className="mt-6 text-sm text-ink-3">Loading…</p>

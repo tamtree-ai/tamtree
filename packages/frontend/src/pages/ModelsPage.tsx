@@ -9,7 +9,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Button, Switch, Table, TableFrame, Td, Th, Tr } from '../components/ui';
+import { Button, PageHeader, Switch, Table, TableFrame, Td, Th, Tr } from '../components/ui';
 import {
   EMPTY_MODEL_PROFILE_FORM,
   ModelProfileFields,
@@ -86,18 +86,15 @@ export function ModelsPage() {
 
   return (
     <div className="p-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold text-ink">Models</h1>
-          <p className="mt-1 text-sm text-ink-3">
-            The AI models your workflows and agents can use. Keys are stored encrypted and
-            never shown again.
-          </p>
-        </div>
-        <Button onClick={() => (adding || isEditing ? closeForm() : setAdding(true))}>
-          {adding || isEditing ? 'Cancel' : 'Add model'}
-        </Button>
-      </div>
+      <PageHeader
+        title="Models"
+        lede="The AI models your workflows and agents can use. Add a provider key once and every agent can pick from it — keys are stored encrypted and never shown again."
+        actions={
+          <Button onClick={() => (adding || isEditing ? closeForm() : setAdding(true))}>
+            {adding || isEditing ? 'Cancel' : 'Add model'}
+          </Button>
+        }
+      />
 
       {(adding || isEditing) && (
         <div className="mt-6 rounded border border-line bg-surface p-5">

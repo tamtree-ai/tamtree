@@ -25,7 +25,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, MoreVertical, Pin, Plus, ShieldCheck, Sparkles } from 'lucide-react';
+import { Download, MoreVertical, Pin, Plus, ShieldCheck } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
@@ -33,9 +33,8 @@ import { NewSkillDialog } from '../components/skills/NewSkillDialog';
 import { SkillImportDialog } from '../components/skills/SkillImportDialog';
 import { SkillStatusBadge, UpdateAvailableChip } from '../components/skills/SkillStatusBadge';
 import { useUpstreamSweep } from '../components/skills/useUpstreamSweep';
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, FilterChip, Identifier, IdentityTile, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, FilterChip, Identifier, IdentityTile, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, PageHeader, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
 import { useListView } from '../lib/list-view';
-import { usePageHeader } from '../layouts/AppShell';
 import { ApiError } from '../lib/api';
 import { formatTimestamp } from '../lib/format';
 import { usePinned } from '../lib/pinned';
@@ -473,25 +472,6 @@ export function SkillsPage() {
     },
   });
 
-  const headerAction = useMemo(
-    () => (
-      <div className="flex items-center gap-2">
-        <Button
-          variant="ghost"
-          onClick={() => setImporting(true)}
-          icon={<Download className="h-4 w-4" aria-hidden />}
-        >
-          Import
-        </Button>
-        <Button onClick={() => setAdding(true)} icon={<Plus className="h-4 w-4" aria-hidden />}>
-          New skill
-        </Button>
-      </div>
-    ),
-    [],
-  );
-  usePageHeader({ title: 'Skills', icon: Sparkles, action: headerAction });
-
   const allSkills = useMemo(() => skills.data?.items ?? [], [skills.data]);
 
   // One pass over the git-imported skills, on load only (T12) — see the hook.
@@ -553,10 +533,24 @@ export function SkillsPage() {
 
   return (
     <div className="p-8">
-      <p className="max-w-2xl text-sm text-ink-3">
-        Reusable instructions your agents can attach — a SKILL.md document saying what to do and
-        when to do it. Write one here, generate one, or import one from a repository.
-      </p>
+      <PageHeader
+        title="Skills"
+        lede="Reusable instructions your agents can attach — a SKILL.md document saying what to do and when to do it. Write one here, generate one, or import one from a repository."
+        actions={
+          <>
+            <Button
+              variant="ghost"
+              onClick={() => setImporting(true)}
+              icon={<Download className="h-4 w-4" aria-hidden />}
+            >
+              Import
+            </Button>
+            <Button onClick={() => setAdding(true)} icon={<Plus className="h-4 w-4" aria-hidden />}>
+              New skill
+            </Button>
+          </>
+        }
+      />
 
       <Notice
         className="mt-6"

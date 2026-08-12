@@ -53,7 +53,6 @@ import {
   useEffect,
   useRef,
   useState,
-  type ReactNode,
 } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 
@@ -190,19 +189,26 @@ function crumbFor(pathname: string): string {
 }
 
 /**
- * Lets a route replace the shell header's breadcrumb with a real `<h1>` plus
- * a page-specific action (e.g. "Add a rule"), instead of duplicating both as
- * an in-page title. Opt-in per page — pages that don't call `usePageHeader`
- * keep today's breadcrumb + own `<h1>` unchanged. `action` must be a stable
- * reference (wrap it in `useMemo`/`useCallback`): the effect below re-fires
- * whenever it changes identity, and a fresh node on every render would loop.
+ * Turns the shell header's breadcrumb into a **detail page's back link**.
+ *
+ * It used to do more: a page could hand the shell a title *and* a primary
+ * action, and 21 of them did. Both came back in — a page's primary action is
+ * not app chrome, and up there it shared a row with the global search and the
+ * theme switch, which belong to every page equally. Every listing now renders
+ * its own in-page `PageHeader` (the `/foundations/list` benchmark), and the
+ * `listing-shell-header` rule in `pages/page-conformance.test.ts` keeps it
+ * that way.
+ *
+ * So the remaining callers are detail pages, which set `back` and get the
+ * "← Agents" link the header renders in place of the crumb. There is no
+ * `action` any more, and with it went the `useMemo` every caller needed to
+ * satisfy its stable-reference contract.
  */
 interface PageHeaderState {
   title: string;
   /** Same icon as the page's own sidebar nav entry (e.g. `ShieldCheck` for
    * Trust) — ties the shell's title back to the nav item it came from. */
   icon?: LucideIcon;
-  action?: ReactNode;
   /** Task 7.9 follow-up: a detail page (e.g. `/agents/:id`) that already has
    *  its own in-page `<h1>` (the record's name) sets this instead of letting
    *  the shell title double as one — turns the shell title into a "← back"
@@ -219,7 +225,7 @@ export function usePageHeader(state: PageHeaderState) {
   useEffect(() => {
     setPageHeader(state);
     return () => setPageHeader(null);
-  }, [setPageHeader, state.title, state.icon, state.action, state.back]);
+  }, [setPageHeader, state.title, state.icon, state.back]);
 }
 
 /**
@@ -650,7 +656,6 @@ export function AppShell() {
             </span>
           )}
           <span className="flex-1" />
-          {pageHeader?.action}
           <span className="flex h-8 w-[300px] items-center gap-2.5 rounded-md border border-line-2 bg-nested px-3 text-sm font-medium text-ink-3">
             <Search className="h-4 w-4" aria-hidden />
             Search flows, agents, runs…

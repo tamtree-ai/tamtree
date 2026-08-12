@@ -26,15 +26,13 @@ import {
   Plus,
   RefreshCw,
   ShieldAlert,
-  Wrench,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { AttentionQueue, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, FilterChip, FilterChipGroup, Identifier, IdentityTile, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, ToolRiskIndicator, Tr, type AttentionItem, ViewToggle, useToast } from '../components/ui';
+import { AttentionQueue, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, FilterChip, FilterChipGroup, Identifier, IdentityTile, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, ToolRiskIndicator, Tr, type AttentionItem, ViewToggle, useToast } from '../components/ui';
 import { useListView } from '../lib/list-view';
 import { ConnectMcpServerDrawer } from '../components/create/ConnectMcpServerDrawer';
-import { usePageHeader } from '../layouts/AppShell';
 import { relativeTime } from '../lib/format';
 import {
   authTypeLabel,
@@ -556,16 +554,6 @@ export function ToolsPage() {
   const [disconnecting, setDisconnecting] = useState<McpServer | null>(null);
   const { pinned, toggle: togglePin, prune: prunePinned } = usePinned('mcp-servers');
 
-  const headerAction = useMemo(
-    () => (
-      <Button onClick={() => setConnecting(true)} icon={<Plus className="h-4 w-4" aria-hidden />}>
-        Connect MCP server
-      </Button>
-    ),
-    [],
-  );
-  usePageHeader({ title: 'Tools & MCP', icon: Wrench, action: headerAction });
-
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['mcp-servers'] });
     void queryClient.invalidateQueries({ queryKey: ['mcp-servers-rollup'] });
@@ -682,10 +670,15 @@ export function ToolsPage() {
 
   return (
     <div className="p-8">
-      <p className="max-w-2xl text-sm text-ink-3">
-        MCP servers give your agents new abilities — search a CRM, send a message, look something
-        up. Connect one and its tools become available to attach on any agent.
-      </p>
+      <PageHeader
+        title="Tools & MCP"
+        lede="MCP servers give your agents new abilities — search a CRM, send a message, look something up. Connect one and its tools become available to attach on any agent."
+        actions={
+          <Button onClick={() => setConnecting(true)} icon={<Plus className="h-4 w-4" aria-hidden />}>
+            Connect MCP server
+          </Button>
+        }
+      />
 
       {servers.isLoading && (
         <>

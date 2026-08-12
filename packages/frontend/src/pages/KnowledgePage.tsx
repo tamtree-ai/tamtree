@@ -17,14 +17,13 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BookOpen, MoreVertical, Pin, Plus, X } from 'lucide-react';
+import { MoreVertical, Pin, Plus, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { NewKnowledgeBaseWizard } from '../components/knowledge/NewKnowledgeBaseWizard';
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, FilterChip, IdentityTile, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, FilterChip, IdentityTile, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
 import { useListView } from '../lib/list-view';
-import { usePageHeader } from '../layouts/AppShell';
 import { formatTimestamp } from '../lib/format';
 import {
   type KnowledgeBase,
@@ -91,25 +90,6 @@ export function KnowledgePage() {
   const [view, setView] = useListView('knowledge');
   const [confirming, setConfirming] = useState<KnowledgeBase | null>(null);
   const { pinned, toggle: togglePin, prune } = usePinned('knowledge');
-
-  const headerAction = useMemo(
-    () => (
-      <Button
-        onClick={() => setAdding((open) => !open)}
-        icon={
-          adding ? (
-            <X className="h-4 w-4" aria-hidden />
-          ) : (
-            <Plus className="h-4 w-4" aria-hidden />
-          )
-        }
-      >
-        {adding ? 'Cancel' : 'New knowledge base'}
-      </Button>
-    ),
-    [adding],
-  );
-  usePageHeader({ title: 'Knowledge', icon: BookOpen, action: headerAction });
 
   const items = useMemo(() => kbs.data?.items ?? [], [kbs.data]);
 
@@ -197,10 +177,24 @@ export function KnowledgePage() {
 
   return (
     <div className="p-8">
-      <p className="max-w-2xl text-sm text-ink-3">
-        Collections your agents can search. Add documents once and every agent you attach the base
-        to can answer from them — nothing else can see the content.
-      </p>
+      <PageHeader
+        title="Knowledge"
+        lede="Collections your agents can search. Add documents once and every agent you attach the base to can answer from them — nothing else can see the content."
+        actions={
+          <Button
+            onClick={() => setAdding((open) => !open)}
+            icon={
+              adding ? (
+                <X className="h-4 w-4" aria-hidden />
+              ) : (
+                <Plus className="h-4 w-4" aria-hidden />
+              )
+            }
+          >
+            {adding ? 'Cancel' : 'New knowledge base'}
+          </Button>
+        }
+      />
 
       {adding && <NewKnowledgeBaseWizard onClose={() => setAdding(false)} />}
 

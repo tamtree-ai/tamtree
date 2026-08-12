@@ -702,6 +702,18 @@ function mountFlowsPage() {
 }
 
 describe('FlowsPage page frame', () => {
+  /* The header flip, at runtime. The source rule in `page-conformance.test.ts`
+     says this page renders its own `PageHeader` and never calls `usePageHeader`;
+     this says what that buys — the shell bar is left showing a breadcrumb, so
+     there is exactly one `<h1>` on screen rather than two saying the same thing. */
+  it('renders exactly one <h1> — the shell bar keeps its breadcrumb', async () => {
+    stubListingApi({ flows: [flow({ id: 'f1', name: 'Support triage' })] });
+    await mountFlowsPage();
+    await screen.findByText('Support triage');
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+  });
+
+
   it('hands its title to the shell header, not a second h1', async () => {
     stubListingApi({ flows: [flow({ id: 'f1', name: 'Support triage' })] });
     await mountFlowsPage();

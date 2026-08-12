@@ -7,11 +7,10 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Lightbulb } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button } from '../components/ui';
+import { Button, PageHeader } from '../components/ui';
 import { ApiError } from '../lib/api';
 import {
   applyProposal,
@@ -21,7 +20,6 @@ import {
 } from '../lib/proposals';
 import { formatTimestamp } from '../lib/format';
 import { cn } from '../lib/utils';
-import { usePageHeader } from '../layouts/AppShell';
 
 const TABS = [
   { key: 'open', label: 'Open' },
@@ -173,7 +171,6 @@ function ProposalCard({ proposal }: { proposal: ChangeProposal }) {
 }
 
 export function ProposalsPage() {
-  usePageHeader({ title: 'Suggested fixes', icon: Lightbulb });
   const [tab, setTab] = useState<TabKey>('open');
   const proposals = useQuery({
     queryKey: ['change-proposals', tab],
@@ -183,10 +180,10 @@ export function ProposalsPage() {
 
   return (
     <div className="p-8">
-      <p className="mt-1 text-sm text-ink-3">
-        Instruction changes suggested from real runs. Applying edits the workflow’s draft — nothing
-        goes live until the workflow is published, and publishing runs its eval gate.
-      </p>
+      <PageHeader
+        title="Suggested fixes"
+        lede="Instruction changes suggested from real runs. Applying one edits the workflow’s draft — nothing goes live until the workflow is published, and publishing runs its eval gate."
+      />
 
       <div className="mt-5 flex items-center gap-1.5">
         {TABS.map((entry) => (

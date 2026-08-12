@@ -15,7 +15,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button, Input, Label, Table, Td, Th, Tr } from '../components/ui';
+import { Button, Input, Label, PageHeader, Table, Td, Th, Tr } from '../components/ui';
 import { Dropzone, type StagedFile } from '../components/upload/Dropzone';
 import { formatTimestamp } from '../lib/format';
 import { useSession } from '../lib/session';
@@ -116,20 +116,17 @@ export function AssetsPage() {
   return (
     <div className="flex h-full">
       <div className="min-w-0 flex-1 overflow-y-auto p-8">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h1 className="text-xl font-semibold text-ink">Assets</h1>
-            <p className="mt-1 text-sm text-ink-3">
-              Your workspace’s library of images, audio, video, and brand files — uploaded here or
-              saved by your workflows.
-            </p>
-          </div>
-          {canWrite && (
-            <Button onClick={() => setUploadOpen((open) => !open)}>
-              {uploadOpen ? 'Close' : 'Upload files'}
-            </Button>
-          )}
-        </div>
+        <PageHeader
+          title="Assets"
+          lede="Your workspace’s library of images, audio, video, and brand files — uploaded here or saved by your workflows."
+          actions={
+            canWrite && (
+              <Button onClick={() => setUploadOpen((open) => !open)}>
+                {uploadOpen ? 'Close' : 'Upload files'}
+              </Button>
+            )
+          }
+        />
 
         {canWrite && uploadOpen && (
           <UploadPanel

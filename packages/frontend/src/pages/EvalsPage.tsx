@@ -7,11 +7,10 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ListChecks } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button, Modal, fieldClass } from '../components/ui';
+import { Button, Modal, PageHeader, fieldClass } from '../components/ui';
 import {
   createEvalCase,
   createEvalSuite,
@@ -32,7 +31,6 @@ import { listFlows, listGates, removeGate, upsertGate, type StudioFlow } from '.
 import { formatTimestamp } from '../lib/format';
 import { listModelProfiles } from '../lib/models';
 import { cn } from '../lib/utils';
-import { usePageHeader } from '../layouts/AppShell';
 
 const RUN_POLL_MS = 1500;
 const TERMINAL_EVAL_RUN = new Set(['succeeded', 'failed']);
@@ -619,7 +617,6 @@ function SuiteSettings({ suite }: { suite: EvalSuite }) {
 // -- page ---------------------------------------------------------------------
 
 export function EvalsPage() {
-  usePageHeader({ title: 'Evaluations', icon: ListChecks });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
 
@@ -629,15 +626,11 @@ export function EvalsPage() {
 
   return (
     <div className="p-8">
-      <div className="flex items-start justify-between">
-        <div>
-          <p className="mt-1 max-w-2xl text-sm text-ink-3">
-            Test conversations that keep your agents honest. Before a new version can go live it
-            must pass its checks — like tests for software, but written in plain language.
-          </p>
-        </div>
-        <Button onClick={() => setCreating(true)}>+ New suite</Button>
-      </div>
+      <PageHeader
+        title="Evaluations"
+        lede="Test conversations that keep your agents honest. Before a new version can go live it must pass its checks — like tests for software, but written in plain language."
+        actions={<Button onClick={() => setCreating(true)}>New suite</Button>}
+      />
 
       {items.length === 0 && !suites.isLoading && (
         <div className="mt-8 rounded border border-dashed border-line-2 bg-surface p-10 text-center">

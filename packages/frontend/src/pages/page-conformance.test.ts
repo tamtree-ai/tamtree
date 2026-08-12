@@ -34,11 +34,18 @@
  * So: **the allowlist only ever shrinks.** A wave's definition of done is N
  * fewer lines in it. Two entries are permanent and say so in place.
  *
- * The rules here are textual. The **structural** ones — a listing renders its
- * own `PageHeader` and never calls `usePageHeader`; a detail page always sets
- * `back`; a `StickyActionBar` holds no Save — land with the waves that make
- * them true, so they can go in with an empty allowlist rather than a seeded
- * one. A rule that starts out allowed everywhere teaches nothing.
+ * Two kinds of rule live here. The **textual** ones match a token anywhere in
+ * the scanned tree and carry the seeded allowlist. The **structural** ones are
+ * scoped to a named list of pages and express a shape rather than a token —
+ * they land with the wave that makes them true, so each goes in with an
+ * **empty** allowlist. A rule that starts out allowed everywhere teaches
+ * nothing.
+ *
+ * `listing-shell-header` is the first, and it is the wave it came from: every
+ * listing renders its own `PageHeader` and none calls `usePageHeader`. It has
+ * a second enforcement behind it that costs nothing — `PageHeaderState` no
+ * longer has an `action` field at all, so the shell bar cannot hold a page's
+ * primary even if someone wants it to.
  *
  * `components/ui/` is never scanned. The primitives are where the raw markup is
  * supposed to live — that is the whole point of IA9, and a rule that forbade it
@@ -75,6 +82,61 @@ const RULES: Record<string, RegExp> = {
   'private-frame': /^const DETAIL_[A-Z_]+\s*=/m,
   'inline-grid-cols': /gridTemplateColumns/,
   'loading-text': />\s*Loading[….]/,
+};
+
+/**
+ * Every page the `/foundations/list` benchmark governs, by route.
+ *
+ * Named rather than globbed: `src/pages/*.tsx` also holds detail pages, drawers
+ * and section components, and a rule that cannot tell a listing from a drawer
+ * either fires on the drawer or is written so loosely it fires on nothing. A
+ * new listing is one line here, and a listing missing from this list is the one
+ * failure mode — which the "names a file that is not scanned" assertion below
+ * catches when a page is renamed, not when one is forgotten.
+ *
+ * `TrustPage` is a hub, not a collection — no records, no filter axis. It is in
+ * this list because the header rule applies to it identically: its title and
+ * its "Add a rule" primary belong to the page, not to the app chrome.
+ */
+const LISTING_PAGES = [
+  'src/pages/AgentsPage.tsx',
+  'src/pages/AssetsPage.tsx',
+  'src/pages/BudgetsPage.tsx',
+  'src/pages/CredentialsPage.tsx',
+  'src/pages/EvalsPage.tsx',
+  'src/pages/ExtensionsPage.tsx',
+  'src/pages/FeedbackPage.tsx',
+  'src/pages/FlowsPage.tsx',
+  'src/pages/KnowledgePage.tsx',
+  'src/pages/MemoriesPage.tsx',
+  'src/pages/ModelsPage.tsx',
+  'src/pages/ObservabilityPage.tsx',
+  'src/pages/PersonasPage.tsx',
+  'src/pages/ProposalsPage.tsx',
+  'src/pages/RoutingPage.tsx',
+  'src/pages/RunsPage.tsx',
+  'src/pages/SkillsPage.tsx',
+  'src/pages/TemplatesPage.tsx',
+  'src/pages/ToolsPage.tsx',
+  'src/pages/TrustPage.tsx',
+  'src/pages/WidgetsPage.tsx',
+];
+
+/**
+ * A rule about a page's shape rather than a token in it, scoped to the pages it
+ * governs. Each lands with the wave that makes it true and an **empty**
+ * allowlist, so it never has to ratchet down.
+ */
+const STRUCTURAL: Record<string, { files: string[]; offends: (src: string) => boolean }> = {
+  /* A listing owns its header: an in-page `PageHeader` with the title, the lede
+     and the one primary, and no `usePageHeader` handing any of that up to the
+     shell bar. Both halves matter — a page that renders the hero *and* still
+     calls the hook gets two `<h1>`s, one from `page-header.tsx` and one from
+     `AppShell`, silently. */
+  'listing-shell-header': {
+    files: LISTING_PAGES,
+    offends: (src) => !/<PageHeader[\s/>]/.test(src) || /usePageHeader\(/.test(src),
+  },
 };
 
 /**
@@ -226,6 +288,9 @@ const ALLOW: Record<string, string[]> = {
     'src/pages/PolicyDetailPage.tsx',
     'src/pages/SkillDetailPage.tsx',
   ],
+  /* Structural rules land with the wave that makes them true, so this stays
+     empty — there is nothing to ratchet down. */
+  'listing-shell-header': [],
   'loading-text': [
     'src/components/knowledge/KnowledgeGraph.tsx',
     'src/components/runs/AgentTracePanel.tsx',
@@ -267,11 +332,15 @@ const FILES = globSync('src/{pages,layouts,trust,editor,components}/**/*.tsx')
   .sort();
 
 function offenders(rule: string): string[] {
+  const structural = STRUCTURAL[rule];
+  if (structural) {
+    return structural.files.filter((file) => structural.offends(readFileSync(file, 'utf8')));
+  }
   const pattern = RULES[rule];
   return FILES.filter((file) => pattern.test(readFileSync(file, 'utf8')));
 }
 
-const RULE_IDS = Object.keys(RULES);
+const RULE_IDS = [...Object.keys(RULES), ...Object.keys(STRUCTURAL)];
 
 describe('page conformance', () => {
   it('scans a plausible number of files', () => {
@@ -293,6 +362,15 @@ describe('page conformance', () => {
   });
 
   it('allowlist names no rule that does not exist', () => {
-    expect(Object.keys(ALLOW).filter((rule) => !(rule in RULES))).toEqual([]);
+    const known = new Set(RULE_IDS);
+    expect(Object.keys(ALLOW).filter((rule) => !known.has(rule))).toEqual([]);
+  });
+
+  /* A structural rule is only as good as its file list. Rename a page without
+     renaming it here and the rule quietly stops covering it — which reads as a
+     pass, the worst way for a guard to fail. */
+  it.each(Object.keys(STRUCTURAL))('%s: names only files the scan sees', (rule) => {
+    const scanned = new Set(FILES);
+    expect(STRUCTURAL[rule].files.filter((file) => !scanned.has(file))).toEqual([]);
   });
 });

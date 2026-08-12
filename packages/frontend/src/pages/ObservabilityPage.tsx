@@ -17,7 +17,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 
-import { Button, Input, Label, LogBlock, Switch, Table, Td, Th, Tr } from '../components/ui';
+import { Button, Input, Label, LogBlock, PageHeader, Switch, Table, Td, Th, Tr } from '../components/ui';
 import { useSession } from '../lib/session';
 import { ObservabilityConnectors } from './ObservabilityConnectors';
 import {
@@ -123,12 +123,10 @@ export function ObservabilityPage() {
 
   return (
     <div className="p-8">
-      <div>
-        <h1 className="text-xl font-semibold text-ink">Observability</h1>
-        <p className="mt-1 text-sm text-ink-3">
-          What this workspace records about its runs, and where that goes.
-        </p>
-      </div>
+      <PageHeader
+        title="Observability"
+        lede="What this workspace records about its runs, and where that goes. Point it at your own tracing backend and every run shows up there too."
+      />
 
       <div className="mt-6 grid max-w-4xl gap-4">
         <Card

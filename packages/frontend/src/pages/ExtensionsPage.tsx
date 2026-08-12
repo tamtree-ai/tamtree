@@ -380,7 +380,7 @@ function RolloutSection({ rollout }: { rollout: UseQueryResult<Rollout> }) {
       density="page"
       actions={
         <StatusDot
-          tone={converged ? 'good' : 'warning'}
+          tone={converged ? 'good' : 'warn'}
           label={converged ? 'Every component converged' : 'Not converged'}
         />
       }
@@ -412,7 +412,7 @@ function RolloutSection({ rollout }: { rollout: UseQueryResult<Rollout> }) {
                 <td className="px-4.5 py-3 font-medium text-ink">{component.component}</td>
                 <td className="px-4.5 py-3">
                   <StatusDot
-                    tone={component.converged ? 'good' : 'warning'}
+                    tone={component.converged ? 'good' : 'warn'}
                     label={component.converged ? 'Declared set' : 'An older set'}
                   />
                 </td>

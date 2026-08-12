@@ -11,7 +11,7 @@ import { ChevronDown } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button, Input, Modal, PageHeader, fieldClass } from '../components/ui';
+import { Button, Checkbox, Field, Input, Modal, PageHeader, fieldClass } from '../components/ui';
 import { ApiError } from '../lib/api';
 import { listCredentials } from '../lib/credentials';
 import { relativeTime } from '../lib/format';
@@ -223,14 +223,12 @@ function ImportWizard({
             </p>
           )}
           {needsAcknowledgement && (
-            <label className="mr-auto flex items-center gap-2 text-sm text-ink-2">
-              <input
-                type="checkbox"
-                checked={acknowledged}
-                onChange={(event) => setAcknowledged(event.target.checked)}
-              />
-              I understand what this package can do
-            </label>
+            <Checkbox
+              className="mr-auto"
+              label="I understand what this package can do"
+              checked={acknowledged}
+              onChange={(event) => setAcknowledged(event.target.checked)}
+            />
           )}
           <Button variant="ghost" size="sm" onClick={onClose}>
             Cancel
@@ -286,37 +284,46 @@ function ImportWizard({
                     (credential) => credential.type === slot.type,
                   );
                   return (
-                    <div key={slot.slot} className="mt-2">
-                      <label
-                        htmlFor={`cred-${slot.slot}`}
-                        className="text-sm text-ink-2"
-                      >
-                        {slot.slot} <span className="text-ink-3">({slot.type})</span>
-                      </label>
-                      <select
-                        id={`cred-${slot.slot}`}
-                        className={`${fieldClass} mt-1`}
-                        value={credentialMap[slot.slot] ?? ''}
-                        onChange={(event) =>
-                          setCredentialMap((current) => ({
-                            ...current,
-                            [slot.slot]: event.target.value,
-                          }))
-                        }
-                      >
-                        <option value="">Choose a credential…</option>
-                        {matching.map((credential) => (
-                          <option key={credential.id} value={credential.id}>
-                            {credential.name}
-                          </option>
-                        ))}
-                      </select>
-                      {matching.length === 0 && (
-                        <p className="mt-1 text-sm text-warn-ink">
-                          No {slot.type} credential yet — add one under Credentials first.
-                        </p>
+                    <Field
+                      key={slot.slot}
+                      className="mt-2"
+                      htmlFor={`cred-${slot.slot}`}
+                      label={
+                        <>
+                          {slot.slot} <span className="text-ink-3">({slot.type})</span>
+                        </>
+                      }
+                      hint={
+                        matching.length === 0
+                          ? `No ${slot.type} credential yet — add one under Credentials first.`
+                          : undefined
+                      }
+                    >
+                      {/* A native `<select>`, which is what `fieldClass` is
+                          exported for. Radix `Select` is the richer control but
+                          it is not a drop-in for every one of these — see the
+                          class's own docstring. */}
+                      {(field) => (
+                        <select
+                          {...field}
+                          className={fieldClass}
+                          value={credentialMap[slot.slot] ?? ''}
+                          onChange={(event) =>
+                            setCredentialMap((current) => ({
+                              ...current,
+                              [slot.slot]: event.target.value,
+                            }))
+                          }
+                        >
+                          <option value="">Choose a credential…</option>
+                          {matching.map((credential) => (
+                            <option key={credential.id} value={credential.id}>
+                              {credential.name}
+                            </option>
+                          ))}
+                        </select>
                       )}
-                    </div>
+                    </Field>
                   );
                 })}
               </div>
@@ -326,29 +333,37 @@ function ImportWizard({
               <div>
                 <p className="text-sm font-semibold text-ink">Choose models</p>
                 {report.models.map((slot) => (
-                  <div key={slot.slot} className="mt-2">
-                    <label htmlFor={`model-${slot.slot}`} className="text-sm text-ink-2">
-                      {slot.slot} <span className="text-ink-3">({slot.capability})</span>
-                    </label>
-                    <select
-                      id={`model-${slot.slot}`}
-                      className={`${fieldClass} mt-1`}
-                      value={modelMap[slot.slot] ?? ''}
-                      onChange={(event) =>
-                        setModelMap((current) => ({
-                          ...current,
-                          [slot.slot]: event.target.value,
-                        }))
-                      }
-                    >
-                      <option value="">Choose a model profile…</option>
-                      {(profiles.data?.items ?? []).map((profile) => (
-                        <option key={profile.id} value={profile.id}>
-                          {profile.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  <Field
+                    key={slot.slot}
+                    className="mt-2"
+                    htmlFor={`model-${slot.slot}`}
+                    label={
+                      <>
+                        {slot.slot} <span className="text-ink-3">({slot.capability})</span>
+                      </>
+                    }
+                  >
+                    {(field) => (
+                      <select
+                        {...field}
+                        className={fieldClass}
+                        value={modelMap[slot.slot] ?? ''}
+                        onChange={(event) =>
+                          setModelMap((current) => ({
+                            ...current,
+                            [slot.slot]: event.target.value,
+                          }))
+                        }
+                      >
+                        <option value="">Choose a model profile…</option>
+                        {(profiles.data?.items ?? []).map((profile) => (
+                          <option key={profile.id} value={profile.id}>
+                            {profile.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </Field>
                 ))}
               </div>
             )}
@@ -419,17 +434,16 @@ function ImportSourceDialog({
             if (url.trim()) onPick({ url: url.trim() });
           }}
         >
-          <div className="flex flex-1 flex-col gap-1.5">
-            <label htmlFor="template-url" className="text-sm font-medium text-ink-2">
-              Or import from a URL
-            </label>
-            <Input
-              id="template-url"
-              placeholder="https://example.com/support-crew-template.zip"
-              value={url}
-              onChange={(event) => setUrl(event.target.value)}
-            />
-          </div>
+          <Field className="flex-1" htmlFor="template-url" label="Or import from a URL">
+            {(field) => (
+              <Input
+                {...field}
+                placeholder="https://example.com/support-crew-template.zip"
+                value={url}
+                onChange={(event) => setUrl(event.target.value)}
+              />
+            )}
+          </Field>
           <Button type="submit" variant="ghost" disabled={!url.trim()}>
             Fetch
           </Button>

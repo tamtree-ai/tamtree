@@ -16,7 +16,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { RunFailureChip } from '../components/runs/RunFailureBanner';
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
-import { AttentionQueue, Button, PageHeader, SortableTh, Table, TableFrame, Td, Th, Tr, fieldClass, type AttentionItem } from '../components/ui';
+import { AttentionQueue, Button, Checkbox, PageHeader, SortableTh, Table, TableFrame, Td, Th, Tr, fieldClass, type AttentionItem } from '../components/ui';
 import { relativeTime } from '../editor/trigger-health';
 import {
   listFlows,
@@ -215,14 +215,11 @@ export function RunsPage() {
             </option>
           ))}
         </select>
-        <label className="flex items-center gap-1.5 text-sm text-ink-2">
-          <input
-            type="checkbox"
-            checked={failuresOnly}
-            onChange={(event) => setParam('failures', event.target.checked ? '1' : null)}
-          />
-          Only runs that failed
-        </label>
+        <Checkbox
+          label="Only runs that failed"
+          checked={failuresOnly}
+          onChange={(event) => setParam('failures', event.target.checked ? '1' : null)}
+        />
       </div>
 
       <AttentionQueue

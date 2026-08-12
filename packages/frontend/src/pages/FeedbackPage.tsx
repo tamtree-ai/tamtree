@@ -9,7 +9,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button, PageHeader, fieldClass } from '../components/ui';
+import { Button, Input, Label, PageHeader } from '../components/ui';
 import { getOnlineConfig, putOnlineConfig } from '../lib/evals';
 import { listFeedback, type FeedbackItem } from '../lib/feedback';
 import { listFlows } from '../lib/flows';
@@ -62,30 +62,34 @@ function OnlineQualityCard() {
           score a version published with, you get an alert.
         </p>
         <div className="flex items-center gap-2">
-          <label className="w-44 shrink-0 text-sm text-ink-2" htmlFor="sample-pct">
+          {/* A row rather than a stacked `Field`: the control has a trailing
+              unit ("% · 0 turns it off") that only reads next to it. `Label`
+              and `Input` are still the primitives — what a `Field` would add
+              here is a column direction this row does not want. */}
+          <Label variant="row" className="w-44 shrink-0" htmlFor="sample-pct">
             Grade this share of runs
-          </label>
-          <input
+          </Label>
+          <Input
             id="sample-pct"
             type="number"
             min={0}
             max={100}
-            className={cn(fieldClass, 'w-20')}
+            className="w-20"
             value={sampleValue}
             onChange={(event) => setSamplePct(event.target.value)}
           />
           <span className="text-sm text-ink-3">% · 0 turns it off</span>
         </div>
         <div className="flex items-center gap-2">
-          <label className="w-44 shrink-0 text-sm text-ink-2" htmlFor="drift-pct">
+          <Label variant="row" className="w-44 shrink-0" htmlFor="drift-pct">
             Alert when quality drops
-          </label>
-          <input
+          </Label>
+          <Input
             id="drift-pct"
             type="number"
             min={1}
             max={100}
-            className={cn(fieldClass, 'w-20')}
+            className="w-20"
             value={driftValue}
             onChange={(event) => setDriftPct(event.target.value)}
           />

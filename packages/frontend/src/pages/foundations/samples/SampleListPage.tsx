@@ -195,13 +195,18 @@ export function SampleListPage() {
         >
           <p className="max-w-[70ch] text-sm leading-[1.6] text-ink-2">
             The listing benchmark composed from the shared library and pointed at 237
-            records of deliberately hostile fixture data — a 90-character name, a null
-            description, a fourteen-chip row, a six-figure run count, zero-run records
-            and one of every status tone. If a layout gives way, it gives way here first.
+            records of deliberately hostile fixture data — a 90-character name, an
+            unbroken 70-character token, a null description, a six-figure run count,
+            zero-run records and one of every status tone. If a layout gives way, it
+            gives way here first.
           </p>
           <StageNote>
             The four list states are a switch rather than a code path, because three of
-            them are otherwise only reachable by breaking something.
+            them are otherwise only reachable by breaking something. Note what is{' '}
+            <em>not</em> here: the fixtures carry up to fourteen tags per record and the
+            card shows none of them, because outside <code className="font-mono text-xs">TagInput</code>{' '}
+            the library has no way to render a tag. That absence is a finding, not an
+            oversight in this page.
           </StageNote>
           <div className="mt-4">
             <FilterChipGroup

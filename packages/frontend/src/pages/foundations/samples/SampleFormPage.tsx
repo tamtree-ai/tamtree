@@ -18,7 +18,7 @@
  * Dev-only; see `foundations-dev-only.test.ts`.
  */
 
-import { Activity, AlertTriangle, ClipboardList, Cpu, ShieldCheck, SquarePen, Trash2, Wrench } from 'lucide-react';
+import { Activity, AlertTriangle, ClipboardList, Cpu, MoreHorizontal, ShieldCheck, SquarePen, Trash2, Wrench } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
 import {
@@ -294,7 +294,7 @@ export function SampleFormPage() {
               </Button>
               <Menu>
                 <MenuTrigger aria-label={`More actions for ${form.name || 'this record'}`}>
-                  <SquarePen size={15} aria-hidden />
+                  <MoreHorizontal size={15} aria-hidden />
                 </MenuTrigger>
                 <MenuContent>
                   <MenuItem onSelect={() => {}}>Duplicate</MenuItem>

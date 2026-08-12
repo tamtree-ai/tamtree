@@ -212,12 +212,14 @@ const STRUCTURAL: Record<string, { files: string[]; offends: (src: string) => bo
 /**
  * Files already offending when this guard landed. **Only ever remove lines.**
  *
- * Two entries are permanent:
- *   - `layouts/AppShell.tsx` under `raw-hex` — `fill="#fff"` inside `TreeLogo`,
- *     white on the brand mark rather than a theme colour.
- *   - the native-`<select>` files under `field-class` — `fieldClass` is exported
- *     for exactly that and `Select` does not cover every case, so this rule
- *     does not reach zero.
+ * It was seeded at 141 file×rule entries, which *was* the retrofit's plan: each
+ * wave's definition of done was "N fewer lines here", and the second assertion
+ * per rule is what made that binding rather than aspirational.
+ *
+ * Two categories are permanent and say so in place: the `raw-hex` entries
+ * (below) and the native-`<select>` files under `field-class` — `fieldClass` is
+ * exported for exactly that case and `Select` does not cover every one, so that
+ * rule does not reach zero. Do not chase it there.
  */
 const ALLOW: Record<string, string[]> = {
   'raw-table': [
@@ -293,33 +295,36 @@ const ALLOW: Record<string, string[]> = {
     'src/pages/SettingsPage.tsx',
     'src/pages/TemplatesPage.tsx',
   ],
-  'arbitrary-type': [
-    'src/pages/TemplatesPage.tsx',
-  ],
-  'arbitrary-radius': [
-  ],
+  /* Empty and staying that way: the D7 scale is six steps and only six. */
+  'arbitrary-type': [],
+  'arbitrary-radius': [],
+  /* All three are permanent, and all three are the same kind of thing: a hex
+     that is not a theme colour.
+       - `AppShell` and `AuthLayout` — `fill`/`stroke="#fff"` inside the brand
+         mark. White on the logo, which does not follow the theme.
+       - `WidgetsPage` — `DEFAULT_ACCENT`, the starting value of a colour the
+         *customer* picks for their embedded widget. It is data with a hex
+         shape, not a token, and it ships to someone else's website. */
   'raw-hex': [
     'src/components/auth/AuthLayout.tsx',
     'src/layouts/AppShell.tsx',
     'src/pages/WidgetsPage.tsx',
   ],
-  'deep-ui-import': [
-  ],
+  /* Empty: the barrel is the only door into `components/ui`. */
+  'deep-ui-import': [],
   /* Empty and staying that way: the five private forks of the detail frame are
      gone, and this is what keeps a sixth from appearing. */
   'private-frame': [],
-  'inline-grid-cols': [
-    'src/pages/KnowledgeDetailPage.tsx',
-  ],
+  /* Empty: `DETAIL_GRID` is a class, and no page inlines its columns. */
+  'inline-grid-cols': [],
   /* Structural rules land with the wave that makes them true, so this stays
      empty — there is nothing to ratchet down. */
   'listing-shell-header': [],
-  /* The one entry, and the reason the rule lands now rather than after W8:
-     four pages moved Save into the hero in this wave, and a rule that waits for
-     the fifth leaves those four unprotected for four more waves. W8 takes
-     `KnowledgeDetailPage` (2220 lines, its own wave), and the ratchet will fail
-     until the same commit deletes this line. */
-  'no-save-in-bar': ['src/pages/KnowledgeDetailPage.tsx'],
+  /* Empty. It landed with one entry — `KnowledgeDetailPage`, whose own wave was
+     four waves out — and the ratchet failed by name until that wave deleted the
+     line. Which is the whole design working, on the one case it was written
+     for. */
+  'no-save-in-bar': [],
   'detail-shell-header': [],
   'loading-text': [
     'src/components/knowledge/KnowledgeGraph.tsx',

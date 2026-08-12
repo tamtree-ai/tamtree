@@ -458,9 +458,6 @@ export function FlowEditorPage() {
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center gap-3 border-b border-line bg-surface px-4 py-2">
-        <Link to="/flows" className="text-sm font-medium text-ink-3 hover:text-ink">
-          ← Workflows
-        </Link>
         <EditableFlowName name={flow!.name} onRename={(name) => renameFlow.mutate(name)} />
         <span
           className={

@@ -11,7 +11,7 @@ import { ChevronDown } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button, Checkbox, Field, Input, Modal, PageHeader, fieldClass } from '../components/ui';
+import { Button, Checkbox, Field, Input, Modal, PageHeader, TableSkeleton, fieldClass } from '../components/ui';
 import { ApiError } from '../lib/api';
 import { listCredentials } from '../lib/credentials';
 import { relativeTime } from '../lib/format';
@@ -478,7 +478,7 @@ function InstallResourceRow({ resource }: { resource: TemplateInstallResource })
   const label = resource.exists ? (resource.display_name ?? resource.slug) : resource.slug;
   const linkTo = resource.exists ? KIND_LINK[resource.kind]?.(resource.resource_id) : undefined;
   return (
-    <li className="flex items-center gap-2 py-1 text-[12.5px]">
+    <li className="flex items-center gap-2 py-1 text-xs">
       <span className="w-28 shrink-0 text-ink-3">{resource.kind}</span>
       {linkTo ? (
         <Link
@@ -491,7 +491,7 @@ function InstallResourceRow({ resource }: { resource: TemplateInstallResource })
         <span className={resource.exists ? 'text-ink-2' : 'text-ink-3 line-through'}>{label}</span>
       )}
       {!resource.exists && (
-        <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-[11px] text-ink-3">
+        <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-xs text-ink-3">
           deleted
         </span>
       )}
@@ -522,20 +522,20 @@ function InstallRow({
         aria-expanded={expanded}
         className="flex w-full items-center gap-3 px-4.5 py-3 text-left hover:bg-surface-2"
       >
-        <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-ink">
+        <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
           {install.package_name}{' '}
           <span className="font-normal text-ink-3">v{install.package_version}</span>
         </span>
-        <span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-[11.5px] text-ink-2">
+        <span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-xs text-ink-2">
           {sourceBadgeLabel(install.source_kind)}
         </span>
-        <span className="w-20 shrink-0 text-right text-[12px] text-ink-3">
+        <span className="w-20 shrink-0 text-right text-xs text-ink-3">
           {relativeTime(install.created_at)}
         </span>
-        <span className="w-28 shrink-0 truncate text-right text-[12px] text-ink-3">
+        <span className="w-28 shrink-0 truncate text-right text-xs text-ink-3">
           {install.imported_by_name ?? 'Unknown'}
         </span>
-        <span className="w-20 shrink-0 text-right text-[12px] tabular-nums text-ink-3">
+        <span className="w-20 shrink-0 text-right text-xs tabular-nums text-ink-3">
           {install.resource_count} {install.resource_count === 1 ? 'resource' : 'resources'}
         </span>
         <ChevronDown
@@ -545,9 +545,9 @@ function InstallRow({
       </button>
       {expanded && (
         <div className="border-t border-line bg-surface-2 px-4.5 py-3">
-          {detail.isLoading && <p className="text-[12.5px] text-ink-3">Loading…</p>}
+          {detail.isLoading && <TableSkeleton rows={2} columns={3} />}
           {detail.isError && (
-            <p className="text-[12.5px] text-danger-ink">
+            <p className="text-xs text-danger-ink">
               Couldn’t load this package’s resources.
             </p>
           )}
@@ -586,7 +586,7 @@ function InstalledPackages({
   if (installs.isError) {
     return (
       <div className="mb-8">
-        <h2 className="text-[14px] font-semibold text-ink">Installed packages</h2>
+        <h2 className="text-base font-semibold text-ink">Installed packages</h2>
         <p className="mt-3 text-sm text-danger-ink">Couldn’t load your installed packages.</p>
       </div>
     );
@@ -597,7 +597,7 @@ function InstalledPackages({
 
   return (
     <div className="mb-8">
-      <h2 className="text-[14px] font-semibold text-ink">Installed packages</h2>
+      <h2 className="text-base font-semibold text-ink">Installed packages</h2>
       <div className="mt-3 overflow-hidden rounded border border-line bg-surface">
         <ul>
           {items.map((install) => (

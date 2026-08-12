@@ -612,11 +612,13 @@ describe('KnowledgeDetailPage', () => {
     const fetchMock = stubApi([kb({})], []);
     mount();
 
-    // P11.2: the save bar does not exist until something is dirty — stronger
-    // than the disabled button it replaced, and the same intent: the page never
-    // offers to write back what is already stored.
+    // P11.2's intent is unchanged — the page never offers to write back what is
+    // already stored — but Save now lives in the sticky hero, so it is on screen
+    // from the first paint and being clean is what disables it. The *bar* still
+    // does not exist until something is dirty; it is the unsaved-changes notice.
     await screen.findByLabelText('Check for changes');
-    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(screen.queryByRole('region', { name: /Unsaved/ })).toBeNull();
 
     fireEvent.click(screen.getByLabelText('Check for changes'));
     fireEvent.click(await screen.findByText('Every 6 hours'));
@@ -1171,7 +1173,8 @@ describe('fed by workflow (P9.3)', () => {
     await waitFor(() =>
       expect((screen.getByLabelText('Results per search') as HTMLInputElement).value).toBe('5'),
     );
-    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    // Discarding puts the form back to stored, so Save goes inert again.
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   });
 
   it('refuses to save a value the endpoint would reject', async () => {

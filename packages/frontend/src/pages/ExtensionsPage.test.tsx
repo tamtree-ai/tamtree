@@ -497,9 +497,24 @@ describe('ExtensionsPage — Declared tab', () => {
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/rollout'))).toBe(false);
   });
 
-  it('keeps the tab for a role refusal, which is a fact about the caller, not the instance', async () => {
+  it('hides the tab entirely for a below-admin account — a role refusal on GET happens before the hosted check, so it looks identical on hosted and self-host', async () => {
     stubDeclared({
       role: 'member',
+      refusal: {
+        status: 403,
+        code: 'forbidden',
+        message: 'This action requires the admin role',
+      },
+    });
+    mount();
+
+    await screen.findByRole('tab', { name: /Installed/ });
+    expect(screen.queryByRole('tab', { name: /Declared/ })).not.toBeInTheDocument();
+  });
+
+  it('keeps the tab and explains itself if an admin/owner session still gets a role refusal (e.g. a stale role in cache)', async () => {
+    stubDeclared({
+      role: 'admin',
       refusal: {
         status: 403,
         code: 'forbidden',
@@ -764,21 +779,21 @@ describe('ExtensionsPage — Develop tab', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('links both authoring documents and names their path in the repo', async () => {
+  it('names both authoring documents by their path in the repo, not a live link', async () => {
     stubDevelop();
     mount();
     await openDevelop();
 
-    const nodes = await screen.findByRole('link', { name: 'Authoring nodes & tools' });
-    expect(nodes).toHaveAttribute('href', 'https://tamtree.dev/docs/extend/authoring-nodes/');
+    expect(await screen.findByText('Authoring nodes & tools')).toBeInTheDocument();
     expect(screen.getByText('docs/extend/authoring-nodes.md')).toBeInTheDocument();
 
-    const declarative = screen.getByRole('link', { name: 'Declarative extensions (YAML)' });
-    expect(declarative).toHaveAttribute(
-      'href',
-      'https://tamtree.dev/docs/package/declarative-extensions/',
-    );
+    expect(screen.getByText('Declarative extensions (YAML)')).toBeInTheDocument();
     expect(screen.getByText('docs/package/declarative-extensions.md')).toBeInTheDocument();
+
+    expect(screen.queryByRole('link', { name: 'Authoring nodes & tools' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('link', { name: 'Declarative extensions (YAML)' }),
+    ).not.toBeInTheDocument();
   });
 
   it('says so when the matrix cannot be loaded, rather than falling back to one', async () => {

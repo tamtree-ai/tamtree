@@ -146,9 +146,15 @@ def declarative_gap(family: str, group: str) -> str | None:
     """Why a matrix-allowed declarative pair still has no scaffold, or `None`."""
     if group in _DECLARATIVE_RESOURCE_GROUPS:
         return None
+    # The "only X" list is read off `_DECLARATIVE_RESOURCE_GROUPS` itself, not
+    # retyped — a second group added there without updating a hardcoded name
+    # here is exactly the kind of drift this whole module exists to prevent.
+    scaffoldable = ", ".join(
+        f"`{name}`" for name, g in sorted(FAMILIES.items()) if g in _DECLARATIVE_RESOURCE_GROUPS
+    )
     return (
         f"family {family!r} supports the declarative tier, but no resource schema "
-        "ships for it yet — only `knowledge_sources` can be scaffolded declaratively "
+        f"ships for it yet — only {scaffoldable} can be scaffolded declaratively "
         "today. Track §17.10 for the rest."
     )
 

@@ -32,7 +32,7 @@
 
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { Boxes } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
@@ -451,6 +451,16 @@ function DeclareRevisionForm({
     (current?.requirements ?? []).join('\n'),
   );
   const [note, setNote] = useState('');
+  // The box is seeded once, on mount — but `pluginSet` is a plain react-query
+  // read that can refetch in the background (window focus, another tab) while
+  // this form sits open. If a second operator declares a revision in the
+  // meantime, this form is now seeded from a stale one; submitting it would
+  // silently discard whatever they just recorded, which is exactly the harm
+  // the whole-set prefill above exists to prevent, just from a different
+  // direction. `baseline` pins the hash this form was actually seeded from,
+  // independent of `current` re-rendering with fresher data.
+  const baseline = useRef(current?.set_hash ?? null);
+  const stale = current?.set_hash !== undefined && current.set_hash !== baseline.current;
 
   const declare = useMutation({
     mutationFn: () =>
@@ -461,18 +471,24 @@ function DeclareRevisionForm({
       // what was actually stored.
       setRequirements(revision.requirements.join('\n'));
       setNote('');
+      baseline.current = revision.set_hash;
       // Prefix match: invalidates the plugin set and its rollout together.
       void queryClient.invalidateQueries({ queryKey: ['plugin-set'] });
       onDeclared(revision);
     },
   });
 
+  const reloadCurrent = () => {
+    setRequirements((current?.requirements ?? []).join('\n'));
+    baseline.current = current?.set_hash ?? null;
+  };
+
   return (
     <form
       className="flex flex-col gap-4 p-4.5"
       onSubmit={(event) => {
         event.preventDefault();
-        if (canDeclare && !declare.isPending) declare.mutate();
+        if (canDeclare && !declare.isPending && !stale) declare.mutate();
       }}
     >
       {/* Normative (B4): the form must state that writing a revision changes
@@ -521,6 +537,17 @@ function DeclareRevisionForm({
         />
       </div>
 
+      {stale && (
+        <p className="text-sm text-warning-ink">
+          Someone declared a newer revision while this form was open. Recording now would
+          overwrite it.{' '}
+          <button type="button" className="underline" onClick={reloadCurrent}>
+            Reload the current lines
+          </button>{' '}
+          before recording.
+        </p>
+      )}
+
       {declare.isError && (
         <p className="text-sm text-critical-ink">
           {errorMessage(declare.error, "Couldn't record that revision — try again.")}
@@ -533,7 +560,7 @@ function DeclareRevisionForm({
             ? 'Recorded against your account in the workspace audit trail.'
             : 'Only a workspace owner can declare a revision. You can read the set and its rollout here.'}
         </p>
-        <Button type="submit" disabled={!canDeclare} loading={declare.isPending}>
+        <Button type="submit" disabled={!canDeclare || stale} loading={declare.isPending}>
           {declare.isPending ? 'Recording…' : 'Record revision'}
         </Button>
       </div>
@@ -640,29 +667,25 @@ function DeclaredTab({
 
 /* ---------------------------------------------------------------- Develop */
 
-/** Where the two documents this tab points at are published.
+/** Where the two documents this tab points at live.
  *
- *  One shipped precedent exists for "where the docs are" — `AppShell.tsx`'s Help
- *  link — and this follows it rather than inventing a second answer. The path
- *  segments are mkdocs' own (`mkdocs.yml` nav, `use_directory_urls`), so
- *  `docs/extend/authoring-nodes.md` publishes at `extend/authoring-nodes/`.
- *  The repo-relative path is rendered beside each link too: nothing in this app
- *  serves `docs/`, so an operator on an air-gapped instance — or reading a fork —
- *  still gets an exact, checkable pointer rather than only a link. */
-const DOCS_BASE = 'https://tamtree.dev/docs';
-
-const DOCS: { title: string; blurb: string; path: string; href: string }[] = [
+ *  Plain repo-relative paths, deliberately not links: `tamtree.dev` — the one
+ *  domain this app has ever pointed at for docs (`AppShell.tsx`'s Help link) —
+ *  is unregistered (`README.md`'s own domain-availability table: "RDAP 404",
+ *  "available"), and `mkdocs.yml` has no `site_url`, so there is no live base
+ *  this app can honestly link to. An exact, checkable repo path beats a link
+ *  that may 404 — and it works for an operator on an air-gapped instance or
+ *  reading a fork, where a hosted-docs link never would anyway. */
+const DOCS: { title: string; blurb: string; path: string }[] = [
   {
     title: 'Authoring nodes & tools',
     blurb: 'The code tier end to end: the SDK Protocols, the manifest, entry points, contract tests.',
     path: 'docs/extend/authoring-nodes.md',
-    href: `${DOCS_BASE}/extend/authoring-nodes/`,
   },
   {
     title: 'Declarative extensions (YAML)',
     blurb: 'The declarative tier: the resource schema, how it ships in a template package, what it can express.',
     path: 'docs/package/declarative-extensions.md',
-    href: `${DOCS_BASE}/package/declarative-extensions/`,
   },
 ];
 
@@ -772,8 +795,9 @@ function DevelopTab({ scaffolds }: { scaffolds: UseQueryResult<ScaffoldFamilyPag
             </dt>
             <dd className="mt-1.5 text-[13px] text-ink-2">
               Discovered through entry points at boot and run in-process. Self-host or a verified
-              image only (SEC-G1): code enters a deployment at image-build time, not from this page
-              — declare the distribution on the Declared tab, then build an image from it.
+              image only (SEC-G1): code enters a deployment at image-build time, not from this
+              page — on a self-host instance, declare the distribution on the Declared tab, then
+              build an image from it.
             </dd>
           </div>
         </dl>
@@ -814,14 +838,7 @@ function DevelopTab({ scaffolds }: { scaffolds: UseQueryResult<ScaffoldFamilyPag
         <ul className="divide-y divide-hairline">
           {DOCS.map((doc) => (
             <li key={doc.path} className="px-4.5 py-3.5">
-              <a
-                href={doc.href}
-                target="_blank"
-                rel="noreferrer"
-                className="text-[13.5px] font-medium text-brand-ink hover:underline"
-              >
-                {doc.title}
-              </a>
+              <p className="text-[13.5px] font-medium text-ink">{doc.title}</p>
               <p className="mt-1 text-[13px] text-ink-2">{doc.blurb}</p>
               <p className="mt-1">
                 <Identifier>{doc.path}</Identifier>
@@ -876,10 +893,23 @@ export function ExtensionsPage() {
     retry: false,
   });
 
+  // `GET /api/admin/plugin-set` is admin-gated server-side, and that role check
+  // runs *before* the hosted-profile refusal — so a viewer/editor account gets
+  // `403 forbidden` on every profile, hosted included, never `not_available`.
+  // A plain `!isHostedRefusal` read of that response can't tell "you personally
+  // lack admin" from "this instance doesn't have this surface at all", and on
+  // hosted the honest answer is always the latter regardless of role. Below
+  // admin, hide unconditionally rather than guess; only an admin/owner account
+  // actually reaches `_refuse_on_hosted()` server-side, so only for them is
+  // `not_available` a reliable signal.
+  const session = useSession();
+  const isAdminOrOwner = session.data?.role === 'admin' || session.data?.role === 'owner';
+
   // The tab is withheld until that first response has settled rather than shown
   // optimistically and pulled: a hosted operator must never get as far as
   // clicking a tab that then errors ("hidden rather than rendered-then-errored").
-  const declaredVisible = !pluginSet.isPending && !isHostedRefusal(pluginSet.error);
+  const declaredVisible =
+    isAdminOrOwner && !pluginSet.isPending && !isHostedRefusal(pluginSet.error);
 
   const rollout = useQuery({
     queryKey: ['plugin-set', 'rollout'],
@@ -892,7 +922,6 @@ export function ExtensionsPage() {
   // the GET is admin — so an admin can legitimately read this tab and not
   // write to it. Disabling the form beats a 403 on submit; the server is still
   // the boundary.
-  const session = useSession();
   const canDeclare = session.data?.role === 'owner';
 
   // Static reference content, fetched only once the tab is opened: it is a
@@ -922,7 +951,12 @@ export function ExtensionsPage() {
   const installedCount =
     (plugins.data?.items.length ?? 0) +
     [...families.values()].reduce((total, group) => total + group.length, 0);
-  const declaredCount = pluginSet.data?.current?.requirements.length ?? 0;
+  // `undefined` rather than a fabricated `0` when the fetch hasn't actually
+  // succeeded — a `0` beside "Declared" reads as "nothing declared", not
+  // "still loading" or "couldn't load", and this tab only ever renders once
+  // `pluginSet` has settled at all (`declaredVisible`), so a failed fetch here
+  // is a real possibility, not just the pending state.
+  const declaredCount = pluginSet.data ? pluginSet.data.current?.requirements.length ?? 0 : undefined;
 
   return (
     <div className="p-8">
@@ -938,7 +972,10 @@ export function ExtensionsPage() {
           </TabsTrigger>
           {declaredVisible && (
             <TabsTrigger value="declared">
-              Declared <TabCount count={declaredCount} active={tab === 'declared'} />
+              Declared
+              {declaredCount !== undefined && (
+                <TabCount count={declaredCount} active={tab === 'declared'} />
+              )}
             </TabsTrigger>
           )}
           {/* No count: this tab is reference material, not an inventory of

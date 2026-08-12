@@ -218,6 +218,15 @@
     0 2px 6px -2px rgba(16, 21, 34, 0.1);
   --shadow-bar: 0 -6px 20px -10px rgba(16, 21, 34, 0.24);
 
+  /* Relief. A button is the one thing in Meridian you *press*, so it is the one
+     thing that spends an inset: a lit top edge and a shaded bottom one, drawn
+     only while the pointer is on it. --emboss-hi/-lo are the neutral pair, for
+     buttons that sit on --surface; filled buttons carry a warm pair of their
+     own, because a white highlight on orange is not the value a white highlight
+     on a panel is. */
+  --emboss-hi: rgba(255, 255, 255, 0.75);
+  --emboss-lo: rgba(15, 23, 42, 0.09);
+
   /* Material for the two translucent surfaces in the system: the top bar and
      the sticky save bar. Not a general-purpose treatment — dialogs and popovers
      sit on opaque --popover with --shadow-pop. */
@@ -337,6 +346,12 @@
     --shadow-pop: 0 8px 24px -6px rgba(0, 0, 0, 0.55),
       0 2px 6px -2px rgba(0, 0, 0, 0.4);
     --shadow-bar: 0 -6px 20px -10px rgba(0, 0, 0, 0.6);
+
+    /* Dark inverts the weighting: the lit edge is nearly gone and the shade
+       does the work, because relief on a dark surface reads as depth, not as
+       polish. */
+    --emboss-hi: rgba(255, 255, 255, 0.055);
+    --emboss-lo: rgba(0, 0, 0, 0.34);
   }
 }
 
@@ -434,6 +449,12 @@
   --shadow-pop: 0 8px 24px -6px rgba(0, 0, 0, 0.55),
     0 2px 6px -2px rgba(0, 0, 0, 0.4);
   --shadow-bar: 0 -6px 20px -10px rgba(0, 0, 0, 0.6);
+
+  /* Dark inverts the weighting: the lit edge is nearly gone and the shade
+     does the work, because relief on a dark surface reads as depth, not as
+     polish. */
+  --emboss-hi: rgba(255, 255, 255, 0.055);
+  --emboss-lo: rgba(0, 0, 0, 0.34);
 }
 
 @theme inline {
@@ -558,13 +579,105 @@
   --spacing-s8: var(--s8);
 }
 
-/* The only two shadows in the system. A panel has none — if something here
-   grows a third, the question to ask is whether that thing really floats. */
+/* The only two resting shadows in the system. A panel has none — if something
+   here grows a third, the question to ask is whether that thing really floats.
+   Buttons are the one exception below, and only mid-press: they are flat at
+   rest like everything else. */
 @utility shadow-pop {
   box-shadow: var(--shadow-pop);
 }
 @utility shadow-bar {
   box-shadow: var(--shadow-bar);
+}
+
+/* ── Button relief ──────────────────────────────────────────────────────────
+   The whole treatment lives in :hover/:active — at rest a button is as flat as
+   a panel, and hairline-first is still the rule. Pressed, it gets a 1px raise,
+   a glow held close to the edge, a lit top edge and a shaded bottom one,
+   then that same emboss inverted on the way down.
+
+   Geometry lives here once, so a press feels identical across all five
+   variants; the five --btn-* colours are the only thing a variant sets. This is
+   deliberately plain CSS rather than @utility: it has to outrank the utility
+   layer, and hover/active/focus-visible have to resolve in *source* order
+   rather than in Tailwind's variant order, so a focused button can never lose
+   its ring to a hover glow.
+
+   The raise is 1px where this pattern normally takes 2. These are 34px buttons
+   sitting in toolbars at 6px gaps; at 2px the eye reads a row breaking
+   alignment rather than a button lifting.
+
+   Every inset is blurred and pulled back in by a negative spread rather than
+   drawn as a hairline. A crisp 1px highlight on an 8px radius reads as a seam
+   where it meets the corner; graded over 4px it reads as a lit edge. The
+   alphas are deliberately low — the target is a surface that looks slightly
+   curved under the light, not a bevelled one. */
+.btn-emboss:hover:not(:disabled) {
+  transform: translateY(var(--btn-raise, 0));
+  box-shadow:
+    0 0 16px var(--btn-glow, transparent),
+    0 4px 12px var(--btn-lift, transparent),
+    inset 0 2px 4px -3px var(--btn-hi, transparent),
+    inset 0 -6px 12px -8px var(--btn-lo, transparent);
+}
+.btn-emboss:active:not(:disabled) {
+  transform: none;
+  box-shadow: inset 0 4px 10px -5px var(--btn-press, transparent);
+}
+.btn-emboss:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 16px var(--btn-glow, transparent),
+    0 0 0 3px var(--brand-ring);
+}
+/* Space-bar activation is :active and :focus-visible at once, and it should
+   look pressed *and* focused rather than picking one. Last, so it wins both. */
+.btn-emboss:focus-visible:active:not(:disabled) {
+  box-shadow:
+    inset 0 4px 10px -5px var(--btn-press, transparent),
+    0 0 0 3px var(--brand-ring);
+}
+
+/* Filled. The highlight and the shade are the fill's own colour lit and
+   darkened, not the page's, and both hold in dark where the fill goes lighter
+   but stays warm. */
+.btn-emboss-brand {
+  --btn-raise: -1px;
+  --btn-glow: color-mix(in srgb, var(--brand-ring) 55%, transparent);
+  --btn-lift: color-mix(in srgb, var(--brand-solid) 30%, transparent);
+  --btn-hi: rgba(255, 255, 255, 0.32);
+  --btn-lo: rgba(88, 28, 0, 0.32);
+  --btn-press: rgba(88, 28, 0, 0.4);
+}
+
+/* Outlined on --surface: the lift and the emboss, no glow. Nothing on this
+   page should compete with the one primary. */
+.btn-emboss-neutral {
+  --btn-raise: -1px;
+  --btn-lift: var(--emboss-lo);
+  --btn-hi: var(--emboss-hi);
+  --btn-lo: var(--emboss-lo);
+  --btn-press: var(--emboss-lo);
+}
+
+/* Danger is the exception that earns a glow, because here the colour *is* the
+   warning and the hover is the last moment to notice it. */
+.btn-emboss-danger {
+  --btn-raise: -1px;
+  --btn-glow: color-mix(in srgb, var(--danger) 15%, transparent);
+  --btn-lift: var(--emboss-lo);
+  --btn-hi: var(--emboss-hi);
+  --btn-lo: var(--emboss-lo);
+  --btn-press: var(--emboss-lo);
+}
+
+/* Ghost and icon get the emboss and nothing else — no raise, no glow. They
+   live in toolbars and table rows, where a lifting button is a row that stops
+   lining up. */
+.btn-emboss-quiet {
+  --btn-hi: var(--emboss-hi);
+  --btn-lo: var(--emboss-lo);
+  --btn-press: var(--emboss-lo);
 }
 
 /* Collapses every transition/animation to effectively-instant for anyone who's
@@ -575,6 +688,12 @@
   *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+  }
+
+  /* Zeroed durations still let a transform land — it just lands instantly.
+     The emboss and the glow stay; only the movement goes. */
+  .btn-emboss:hover:not(:disabled) {
+    transform: none;
   }
 }
 
@@ -603,6 +722,24 @@ body {
 }
 ::-webkit-scrollbar-thumb:hover {
   background-color: var(--ink-3);
+}
+
+/* Pointer cursor on anything pressable. Tailwind v4's preflight dropped v3's
+   `button { cursor: pointer }` and the UA default is the arrow, so every button
+   in the app was reading as inert. This belongs here rather than as a class on
+   <Button>: most of the hundred-odd buttons are hand-rolled, and the only
+   version of this rule that stays true is one nobody has to remember.
+
+   In @layer base deliberately — a utility must still be able to win, because
+   `cursor-not-allowed` on a button that is blocked without being :disabled is a
+   real pattern here (EnforcementPicker, NodePalette). The :disabled carve-out
+   just avoids fighting the `disabled:cursor-not-allowed` those components
+   already set. */
+@layer base {
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']) {
+    cursor: pointer;
+  }
 }
 
 /* Focus ring. Form controls additionally draw --brand-ring as a 3px box-shadow;

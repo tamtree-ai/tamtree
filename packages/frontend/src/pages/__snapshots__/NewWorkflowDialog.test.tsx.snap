@@ -293,13 +293,13 @@ exports[`NewWorkflowDialog > renders the crew selection 1`] = `
         class="ml-auto"
       />
       <button
-        class="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-btn border border-transparent text-sm font-[560] transition-[background-color,border-color,color] duration-[110ms] ease-[cubic-bezier(0.2,0.6,0.3,1)] disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-ring)] h-7 px-2.5 text-ink-2 hover:bg-surface-2 hover:text-ink"
+        class="btn-emboss inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-btn border border-transparent text-sm font-[560] transition-[background-color,border-color,color,box-shadow,transform] duration-[110ms] ease-[cubic-bezier(0.2,0.6,0.3,1)] disabled:pointer-events-none disabled:opacity-45 h-7 px-2.5 btn-emboss-quiet text-ink-2 hover:bg-surface-2 hover:text-ink"
         type="button"
       >
         Cancel
       </button>
       <button
-        class="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-btn border border-transparent text-sm font-[560] transition-[background-color,border-color,color] duration-[110ms] ease-[cubic-bezier(0.2,0.6,0.3,1)] disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-ring)] h-7 px-2.5 bg-brand-solid text-ink-inv hover:bg-brand-hover active:bg-brand-press"
+        class="btn-emboss inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-btn border border-transparent text-sm font-[560] transition-[background-color,border-color,color,box-shadow,transform] duration-[110ms] ease-[cubic-bezier(0.2,0.6,0.3,1)] disabled:pointer-events-none disabled:opacity-45 h-7 px-2.5 btn-emboss-brand bg-brand-solid text-ink-inv hover:bg-brand-hover active:bg-brand-press"
         type="submit"
       >
         Create & open canvas
@@ -602,13 +602,13 @@ exports[`NewWorkflowDialog > renders the pipeline selection 1`] = `
         class="ml-auto"
       />
       <button
-        class="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-btn border border-transparent text-sm font-[560] transition-[background-color,border-color,color] duration-[110ms] ease-[cubic-bezier(0.2,0.6,0.3,1)] disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-ring)] h-7 px-2.5 text-ink-2 hover:bg-surface-2 hover:text-ink"
+        class="btn-emboss inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-btn border border-transparent text-sm font-[560] transition-[background-color,border-color,color,box-shadow,transform] duration-[110ms] ease-[cubic-bezier(0.2,0.6,0.3,1)] disabled:pointer-events-none disabled:opacity-45 h-7 px-2.5 btn-emboss-quiet text-ink-2 hover:bg-surface-2 hover:text-ink"
         type="button"
       >
         Cancel
       </button>
       <button
-        class="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-btn border border-transparent text-sm font-[560] transition-[background-color,border-color,color] duration-[110ms] ease-[cubic-bezier(0.2,0.6,0.3,1)] disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-ring)] h-7 px-2.5 bg-brand-solid text-ink-inv hover:bg-brand-hover active:bg-brand-press"
+        class="btn-emboss inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-btn border border-transparent text-sm font-[560] transition-[background-color,border-color,color,box-shadow,transform] duration-[110ms] ease-[cubic-bezier(0.2,0.6,0.3,1)] disabled:pointer-events-none disabled:opacity-45 h-7 px-2.5 btn-emboss-brand bg-brand-solid text-ink-inv hover:bg-brand-hover active:bg-brand-press"
         type="submit"
       >
         Create & open canvas

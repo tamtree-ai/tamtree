@@ -14,7 +14,7 @@
         <link rel="prev" href="../internals/repo-map/">
       
       
-        <link rel="next" href="../internals/data-model/">
+        <link rel="next" href="../internals/change-surfaces/">
       
       
         
@@ -2963,6 +2963,62 @@
   
   
     <li class="md-nav__item">
+      <a href="../internals/change-surfaces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Where a change goes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/adding-a-node/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Adding a node type
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../internals/data-model/" class="md-nav__link">
         
   
@@ -2999,6 +3055,34 @@
     
   
     Engine internals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/temporal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Temporal seam
   
 
     
@@ -5610,6 +5694,7 @@ visual editor → <code>{{ }}</code> expressions → code nodes (sandboxed Pytho
 <li><strong>Item payloads never pass through Temporal history</strong> (2 MB gRPC payload limit; history bloat). Activities persist node outputs to <code>run_steps</code> (+ object store for large payloads) and return a small <code>StepResult{step_id, status, output_ref, items_count, tokens, cost_usd}</code>. The next activity loads its inputs by ref. Workflow code only branches on <code>StepResult</code> fields.</li>
 <li>Run status transitions: <code>queued → running → (awaiting_human ↔ running) → succeeded | failed | cancelled</code>. Only the worker writes transitions (single writer); the API reads.</li>
 <li>Editor "test run" executes the <strong>draft</strong> definition (snapshotted into the run's <code>input_ref</code> so the run stays replayable); triggers and the public API always execute the <strong>published</strong> version (<code>flows.active_version_id</code>).</li>
+<li>A test run may carry a <strong>trigger payload</strong> (<code>{"input": {…}}</code> on <code>POST /api/flows/{id}/test-run</code>, the same one-object shape <code>/v1 …/run</code> takes), staged under <code>trigger_input_key(ws, run_id)</code> and injected as the trigger node's items exactly as a triggered run's payload is — so <code>{{ $json[…] }}</code> resolves in the editor. It is <strong>run state</strong>: staged per run, never written into the draft definition, and gone when the editor closes. Sample data that belongs to the flow is <code>pinned_data</code> instead (saved with the draft, stripped at publish). With no payload the trigger emits its single empty item, unchanged.</li>
 </ul>
 <h3 id="63-pipelineworkflow-normative-pseudocode">6.3 <code>PipelineWorkflow</code> (normative pseudocode)<a class="headerlink" href="#63-pipelineworkflow-normative-pseudocode" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><span class="nd">@workflow</span><span class="o">.</span><span class="n">defn</span>
@@ -5832,7 +5917,9 @@ visual editor → <code>{{ }}</code> expressions → code nodes (sandboxed Pytho
 <li><strong>Allowed AST nodes:</strong> constants, names (whitelist above), attribute access <strong>on wrapper objects only</strong>, subscripts, unary/binary arithmetic (<code>+ - * / // % **</code>), comparisons, boolean ops, conditional expressions (<code>a if c else b</code>), calls to whitelisted functions/methods.</li>
 <li><strong>Whitelisted functions:</strong> <code>len min max sum abs round sorted str int float bool list dict</code>. <strong>Whitelisted methods:</strong> str: <code>upper lower strip split join replace startswith endswith title</code>; dict: <code>get keys values items</code>; list: <code>index count</code>.</li>
 <li><strong>Forbidden (must raise <code>ExpressionError</code>):</strong> any dunder access, <code>import</code>, lambdas, comprehensions, assignment/walrus, f-strings inside expressions, attribute access reaching Python internals, names outside the whitelist. Implementation: parse with <code>ast.parse(mode="eval")</code>, walk and reject unknown node types <strong>by allowlist</strong> (never blocklist), evaluate over wrapper objects that expose only safe views.</li>
-<li><strong>Errors:</strong> evaluation failure → node error <code>{code: "EXPR_ERROR", expression, message}</code>; missing keys resolve to <code>None</code> (not an error) to keep authoring forgiving.</li>
+<li><strong>Errors:</strong> evaluation failure → node error <code>{code: "EXPR_ERROR", expression, field, message, hint}</code>; missing keys resolve to <code>None</code> (not an error) to keep authoring forgiving.</li>
+<li><strong>Error messages are addressed to the flow author, not to a Python programmer (normative).</strong> The forgiving missing-key rule above is exactly what makes this necessary: an absent field resolves to <code>None</code> quietly and surfaces one step <em>later</em> in the path, as an operation on nothing. The evaluator therefore never lets an interpreter message through — <code>'NoneType' object is not subscriptable</code> names no parameter, no expression and no next move. Every message instead names the <strong>sub-expression that was empty</strong> (not the one that raised), rendered back in the author's own <code>$</code> syntax: <code>$json['data'] is empty (null), so ['items'] cannot be read from it</code>. <code>field</code> is the parameter that held it, pathed into container params (<code>fields.oops</code>, <code>headers.0</code>); <code>hint</code> is the next move when there is an obvious one. Applies to subscripts, attribute access, arithmetic, comparisons and calls alike.</li>
+<li><strong>An expression failure is <code>workflow.invalid_expression</code> (§6 taxonomy), never <code>platform.unexpected</code>.</strong> The node executor attaches the classified <code>RunError</code> itself rather than leaving the activity boundary to guess, because an unclassified fault is sanitized as <em>ours</em> — which would tell the author "your workflow is not the cause" about a mistake in their own parameter, and replace the one sentence that says which one with a support reference. It is also <strong>non-retryable</strong>: re-evaluating the same inputs is deterministic, so retries only delay the failure and bury it under <code>RETRY_STATE_MAXIMUM_ATTEMPTS_REACHED</code>.</li>
 </ul>
 <h3 id="68-human-in-the-loop">6.8 Human-in-the-loop<a class="headerlink" href="#68-human-in-the-loop" title="Permanent link">&para;</a></h3>
 <p>LangGraph <code>interrupt()</code> = the in-graph suspend point (mid-reasoning questions, tool-approval gates before side-effecting calls, edit-state). Temporal Signal + parked workflow = the durable wait. Guardrail <code>escalate_to_human</code> reuses the same path. Approval payloads carry <code>kind: "input" | "approval"</code>, the pending tool call (if any), and are rendered by the chat panel / API as <code>awaiting_human</code>.</p>
@@ -6132,7 +6219,7 @@ visual editor → <code>{{ }}</code> expressions → code nodes (sandboxed Pytho
 <p>Six features fetch user-supplied URLs from inside the deployment (HTTP Request node, declarative connectors, MCP client, <code>url</code> KnowledgeSource, template import-from-URL, webhook test-fire). Without an egress policy any of them can read cloud metadata (<code>169.254.169.254</code>), Redis, or Temporal.</p>
 <ul>
 <li><strong>SEC-C1 — One <code>SafeHttpClient</code> for all user-supplied URLs</strong> (lives in <code>packages/sdk</code>, replaces raw <code>httpx</code> at the <code>ctx.http()</code> seam (§17.3) so the OCP rules carry it everywhere). Pipeline per request: scheme must be <code>http/https</code> → resolve DNS → reject if any resolved IP is loopback, RFC1918, link-local (<code>169.254.0.0/16</code>, <code>fe80::/10</code>), CGNAT (<code>100.64.0.0/10</code>), ULA (<code>fc00::/7</code>), multicast, or unspecified → <strong>connect to the vetted IP directly</strong> (pin the resolution; defeats DNS rebinding) → re-run the full check on every redirect hop (max 5) → enforce per-request timeout (default 30 s) and max response size (default 25 MB, streamed check). Config: <code>TAMTREE_EGRESS_BLOCK_PRIVATE</code> — default <code>true</code> when <code>TAMTREE_ENV=prod</code>, <code>false</code> in dev/Compose (self-hosters legitimately call private services; the SaaS must not).</li>
-<li><strong>The one user-URL egress that cannot pass through this client is <code>git</code></strong> — a subprocess makes the request, not <code>httpx</code> — so the skills <code>git</code> source carries the equivalents itself (<code>tamtree_sdk.git_auth</code>, <code>CONTRACTS_VERSION</code> 1.25.0): <code>https://</code> remotes only; a URL carrying its own <code>token@</code> refused rather than redacted; a <strong>stored credential sent only to an allowlisted host</strong> (<code>TAMTREE_SKILL_CREDENTIAL_HOSTS</code>, defaulting to github.com/gitlab.com/bitbucket.org — without it an editor could read any <code>basic_auth</code> secret in the workspace by importing from a host they run, against a credentials API that deliberately never returns <code>data</code>); the <code>Authorization</code> header <strong>scoped to the repository's own origin</strong> (<code>http.https://host/.extraHeader</code>) so a cross-host redirect cannot replay it; and the secret reaching git through <code>GIT_CONFIG_COUNT</code>/<code>KEY_n</code>/<code>VALUE_n</code> in the subprocess <strong>environment</strong>, never argv, where <code>/proc/*/cmdline</code> is world-readable. Residual and accepted: same-user <code>/proc/&lt;pid&gt;/environ</code>, the tradeoff <code>actions/checkout</code> makes. Git older than 2.31 ignores those variables instead of erroring, so a credentialed fetch on such an instance is <strong>refused</strong>, never silently degraded to an anonymous one.
+<li><strong>The one user-URL egress that cannot pass through this client is <code>git</code></strong> — a subprocess makes the request, not <code>httpx</code> — so the skills <code>git</code> source carries the equivalents itself (<code>tamtree_sdk.git_auth</code>, <code>CONTRACTS_VERSION</code> 1.25.0): <code>https://</code> remotes only; a URL carrying its own <code>token@</code> refused rather than redacted; a <strong>stored credential sent only to an allowlisted host</strong> (<code>TAMTREE_SKILL_CREDENTIAL_HOSTS</code>, defaulting to github.com/gitlab.com/bitbucket.org — without it an editor could read any <code>basic_auth</code> secret in the workspace by importing from a host they run, against a credentials API that deliberately never returns <code>data</code>); a binding accepted <strong>only for a <code>basic_auth</code> credential and only on the <code>git</code> source</strong>, checked server-side before the secret is decrypted — git over https <em>is</em> basic auth and the env builder types nothing, so any other type carrying <code>username</code>/<code>password</code> (<code>postgres</code>) would otherwise have its plaintext sent to the repository host; the <code>Authorization</code> header <strong>scoped to the repository's own origin</strong> (<code>http.https://host/.extraHeader</code>) so a cross-host redirect cannot replay it; and the secret reaching git through <code>GIT_CONFIG_COUNT</code>/<code>KEY_n</code>/<code>VALUE_n</code> in the subprocess <strong>environment</strong>, never argv, where <code>/proc/*/cmdline</code> is world-readable. Residual and accepted: same-user <code>/proc/&lt;pid&gt;/environ</code>, the tradeoff <code>actions/checkout</code> makes. Git older than 2.31 ignores those variables instead of erroring, so a credentialed fetch on such an instance is <strong>refused</strong>, never silently degraded to an anonymous one.
   <em>Accept:</em> table-driven test: <code>http://169.254.169.254/</code>, <code>http://localhost:6379</code>, decimal-IP (<code>http://2130706433/</code>), and a rebinding double-resolve mock all rejected in prod mode; redirect from public → private host rejected at the hop.</li>
 <li><strong>SEC-C2 — Tool egress allowlists enforced at the client.</strong> <code>tools.egress_allowlist</code> (§10.2) is evaluated inside <code>SafeHttpClient</code> as case-insensitive host-suffix match on the <strong>resolved request host per hop</strong> — never as a substring match on the URL string.
   <em>Accept:</em> <code>evil.com/?u=api.slack.com</code> blocked for an allowlist of <code>api.slack.com</code>; redirect from an allowed host to a non-allowed host blocked.</li>

@@ -70,7 +70,9 @@ detailed on [Gates and boundaries](gates-and-boundaries.md).
   — the Temporal-based durable execution kernel: workflow/activity
   definitions for flows and crews, graph/expression evaluation, and the
   `RuntimeContext` seam the server implements against. See
-  [Engine internals](engine.md) for how it actually runs a flow.
+  [Engine internals](engine.md) for how it actually runs a flow, and
+  [Temporal seam](temporal.md) for the namespaces, queues, workflow ids and
+  worker boot underneath it.
 - **[`ai`](https://github.com/tamtree/tamtree/blob/main/packages/ai/README.md)**
   — the optional LLM/agent layer: model routing, the deepagents crew harness,
   skills, memory, RAG, MCP client, the Composer. Kept out of `engine`'s and
@@ -127,6 +129,10 @@ follows.
 
 ## See also
 
+- [Where a change goes](change-surfaces.md) — which package a feature belongs
+  in, as the fourteen extension families and the core surfaces beside them.
+- [Adding a node type](adding-a-node.md) — one change followed through every
+  layer above: manifest, registration, frontend, generated reference, gates.
 - [Gates and boundaries](gates-and-boundaries.md) — what actually enforces
   the shape drawn above.
 - [Data model](data-model.md) — the table-ownership map, which assigns each

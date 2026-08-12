@@ -1894,6 +1894,62 @@
   
   
     <li class="md-nav__item">
+      <a href="../change-surfaces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Where a change goes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adding-a-node/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Adding a node type
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../data-model/" class="md-nav__link">
         
   
@@ -1930,6 +1986,34 @@
     
   
     Engine internals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../temporal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Temporal seam
   
 
     
@@ -2830,7 +2914,9 @@ detailed on <a href="../gates-and-boundaries/">Gates and boundaries</a>.</p>
   — the Temporal-based durable execution kernel: workflow/activity
   definitions for flows and crews, graph/expression evaluation, and the
   <code>RuntimeContext</code> seam the server implements against. See
-  <a href="../engine/">Engine internals</a> for how it actually runs a flow.</li>
+  <a href="../engine/">Engine internals</a> for how it actually runs a flow, and
+  <a href="../temporal/">Temporal seam</a> for the namespaces, queues, workflow ids and
+  worker boot underneath it.</li>
 <li><strong><a href="https://github.com/tamtree/tamtree/blob/main/packages/ai/README.md"><code>ai</code></a></strong>
   — the optional LLM/agent layer: model routing, the deepagents crew harness,
   skills, memory, RAG, MCP client, the Composer. Kept out of <code>engine</code>'s and
@@ -2884,6 +2970,10 @@ anything in <code>plugins/*</code>. See <code>plugins/README.md</code> for the r
 follows.</p>
 <h2 id="see-also">See also<a class="headerlink" href="#see-also" title="Permanent link">&para;</a></h2>
 <ul>
+<li><a href="../change-surfaces/">Where a change goes</a> — which package a feature belongs
+  in, as the fourteen extension families and the core surfaces beside them.</li>
+<li><a href="../adding-a-node/">Adding a node type</a> — one change followed through every
+  layer above: manifest, registration, frontend, generated reference, gates.</li>
 <li><a href="../gates-and-boundaries/">Gates and boundaries</a> — what actually enforces
   the shape drawn above.</li>
 <li><a href="../data-model/">Data model</a> — the table-ownership map, which assigns each

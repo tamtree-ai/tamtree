@@ -4,7 +4,9 @@
 read [Repository map](repo-map.md)'s entry for `packages/engine`. This page
 is the orientation; [Architecture](../architecture.md) §6 is the normative
 spec — the pseudocode, the failure matrix, and the activity catalog live
-there, and this page doesn't repeat them.*
+there, and this page doesn't repeat them. For the Temporal wiring itself —
+namespaces, queues, workflow ids, worker boot — see
+[Temporal seam](temporal.md).*
 
 ## Two checkpoints, two scopes
 
@@ -102,6 +104,9 @@ for a poller that never comes.
 
 - [Architecture](../architecture.md) §6 — the normative pseudocode, activity
   catalog, and the full dual-checkpoint failure matrix.
+- [Temporal seam](temporal.md) — client/worker boot, the namespace and queue
+  map, workflow ids and who starts them, Schedules, and the rules replayed
+  workflow code has to obey.
 - [Data model](data-model.md) — the `threads` schema carve-out this page's
   checkpointer section depends on.
 - [`packages/engine/README.md`](https://github.com/tamtree/tamtree/blob/main/packages/engine/README.md)

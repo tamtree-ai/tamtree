@@ -69,7 +69,11 @@ the mechanically-enforced rules (coverage gates, import boundaries, license
 policy) — is in
 **[CONTRIBUTING.md](https://github.com/tamtree/tamtree/blob/main/CONTRIBUTING.md)**
 at the repo root; releases are in [Releasing](internals/releasing.md).
-See also [Authoring nodes & tools](extend/authoring-nodes.md),
+See also [Where a change goes](internals/change-surfaces.md) — which of the
+fourteen extension families or core surfaces your feature belongs in — and
+[Adding a node type](internals/adding-a-node.md), one of them walked end to end
+as the closest thing here to a "your first contribution" guide.
+[Authoring nodes & tools](extend/authoring-nodes.md) covers the plugin path,
 [Packaging](package/index.md), and [Architecture](architecture.md), whose
 [reader's map](architecture.md#readers-map) points at the rest of
 `internals/`.

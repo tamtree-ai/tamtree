@@ -9,7 +9,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Button } from '../components/ui/button';
+import { Button, Switch, Table, TableFrame, Td, Th, Tr } from '../components/ui';
 import {
   EMPTY_MODEL_PROFILE_FORM,
   ModelProfileFields,
@@ -17,7 +17,6 @@ import {
   modelProfileFormCanSave,
   modelProfileFormFromProfile,
 } from '../components/create/ModelProfileFields';
-import { Switch } from '../components/ui/switch';
 import { providerLabel } from '../lib/model-providers';
 import {
   createModelProfile,
@@ -89,7 +88,7 @@ export function ModelsPage() {
     <div className="p-8">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="font-display text-xl font-semibold text-ink">Models</h1>
+          <h1 className="text-xl font-semibold text-ink">Models</h1>
           <p className="mt-1 text-sm text-ink-3">
             The AI models your workflows and agents can use. Keys are stored encrypted and
             never shown again.
@@ -101,7 +100,7 @@ export function ModelsPage() {
       </div>
 
       {(adding || isEditing) && (
-        <div className="mt-6 rounded border border-hairline bg-surface p-5 shadow-card">
+        <div className="mt-6 rounded border border-line bg-surface p-5">
           <ModelProfileFields
             formId={FORM_ID}
             form={form}
@@ -120,63 +119,63 @@ export function ModelsPage() {
 
       {profiles.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
       {profiles.isError && (
-        <p className="mt-6 text-sm text-critical-ink">
+        <p className="mt-6 text-sm text-danger-ink">
           Couldn’t load your models — refresh to try again.
         </p>
       )}
 
       {profiles.data && profiles.data.items.length === 0 && !adding && (
-        <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-hairline-2 bg-surface px-6 py-16 text-center">
+        <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-line-2 bg-surface px-6 py-16 text-center">
           <p className="text-sm text-ink-2">No models yet.</p>
           <p className="mt-1 text-xs text-ink-3">
             Add a model so your workflows and agents have something to think with.
           </p>
-          <Button className="mt-4" variant="soft" onClick={() => setAdding(true)}>
+          <Button className="mt-4" variant="secondary" onClick={() => setAdding(true)}>
             Add your first model
           </Button>
         </div>
       )}
 
       {profiles.data && profiles.data.items.length > 0 && (
-        <div className="mt-6 overflow-hidden rounded border border-hairline bg-surface shadow-card">
-          <table className="w-full text-left text-[13.5px]">
+        <TableFrame className="mt-6">
+          <Table>
             <thead>
-              <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
-                <th className="px-4.5 py-2.5 font-semibold">Name</th>
-                <th className="px-4.5 py-2.5 font-semibold">Model</th>
-                <th className="px-4.5 py-2.5 font-semibold">For</th>
-                <th className="px-4.5 py-2.5 font-semibold">Key</th>
-                <th className="px-4.5 py-2.5 font-semibold">Default</th>
-                <th className="px-4.5 py-2.5 font-semibold">Connection</th>
-                <th className="px-4.5 py-2.5" />
-              </tr>
+              <Tr>
+                <Th>Name</Th>
+                <Th>Model</Th>
+                <Th>For</Th>
+                <Th>Key</Th>
+                <Th>Default</Th>
+                <Th>Connection</Th>
+                <Th aria-label="Actions" />
+              </Tr>
             </thead>
             <tbody>
               {profiles.data.items.map((profile: ModelProfile) => {
                 const result = testResults[profile.id];
                 return (
-                  <tr key={profile.id} className="border-b border-hairline last:border-b-0">
-                    <td className="px-4.5 py-3 font-medium text-ink">{profile.name}</td>
-                    <td className="px-4.5 py-3 text-ink-2">
+                  <Tr key={profile.id}>
+                    <Td className="font-medium text-ink">{profile.name}</Td>
+                    <Td className="text-ink-2">
                       {providerLabel(profile.provider)} · {profile.model}
-                    </td>
-                    <td className="px-4.5 py-3">
-                      <span className="rounded-full bg-neutral-soft px-2 py-0.5 text-[12px] font-semibold text-ink-2">
+                    </Td>
+                    <Td>
+                      <span className="rounded-full bg-neutral-soft px-2 py-0.5 text-xs font-semibold text-ink-2">
                         {modalityLabel(profile.modality)}
                       </span>
-                    </td>
-                    <td className="px-4.5 py-3">
+                    </Td>
+                    <Td>
                       {profile.has_credential ? (
-                        <span className="rounded-full bg-good-soft px-2 py-0.5 text-[12px] font-semibold text-good-ink">
+                        <span className="rounded-full bg-good-soft px-2 py-0.5 text-xs font-semibold text-good-ink">
                           Key saved
                         </span>
                       ) : (
-                        <span className="rounded-full bg-neutral-soft px-2 py-0.5 text-[12px] font-semibold text-ink-2">
+                        <span className="rounded-full bg-neutral-soft px-2 py-0.5 text-xs font-semibold text-ink-2">
                           No key
                         </span>
                       )}
-                    </td>
-                    <td className="px-4.5 py-3">
+                    </Td>
+                    <Td>
                       <Switch
                         checked={profile.is_default}
                         aria-label={`Use ${profile.name} by default`}
@@ -184,11 +183,11 @@ export function ModelsPage() {
                           setDefault.mutate({ id: profile.id, isDefault: checked })
                         }
                       />
-                    </td>
-                    <td className="px-4.5 py-3">
+                    </Td>
+                    <Td>
                       <div className="flex items-center gap-2">
                         <Button
-                          variant="soft"
+                          variant="secondary"
                           size="sm"
                           disabled={test.isPending}
                           onClick={() => test.mutate(profile.id)}
@@ -199,8 +198,8 @@ export function ModelsPage() {
                           <span
                             className={
                               result.ok
-                                ? 'text-[12px] text-good-ink'
-                                : 'text-[12px] text-critical-ink'
+                                ? 'text-xs text-good-ink'
+                                : 'text-xs text-danger-ink'
                             }
                           >
                             {result.ok
@@ -216,8 +215,8 @@ export function ModelsPage() {
                           </span>
                         )}
                       </div>
-                    </td>
-                    <td className="px-4.5 py-3 text-right">
+                    </Td>
+                    <Td className="text-right">
                       <div className="flex items-center justify-end gap-1">
                         <Button variant="ghost" size="sm" onClick={() => editProfile(profile)}>
                           Edit
@@ -231,13 +230,13 @@ export function ModelsPage() {
                           Remove
                         </Button>
                       </div>
-                    </td>
-                  </tr>
+                    </Td>
+                  </Tr>
                 );
               })}
             </tbody>
-          </table>
-        </div>
+          </Table>
+        </TableFrame>
       )}
     </div>
   );

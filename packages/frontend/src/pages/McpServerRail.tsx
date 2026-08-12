@@ -10,9 +10,7 @@
 import { Activity, Cable, Users, Wrench } from 'lucide-react';
 import { Link } from 'react-router';
 
-import { RailEmpty, RailStat, RailWidget } from '../components/ui/rail-widget';
-import { Skeleton } from '../components/ui/skeleton';
-import { Sparkline } from '../components/ui/sparkline';
+import { RailEmpty, RailStat, RailWidget, Skeleton, Sparkline } from '../components/ui';
 import type { McpServerRollupItem } from '../lib/mcp-rollup';
 import { authTypeLabel } from '../lib/mcp-server-card';
 import { relativeTime } from '../lib/format';
@@ -60,7 +58,7 @@ export function McpServerRail({
           value={server.last_sync_at ? relativeTime(server.last_sync_at) : 'Never'}
         />
         {server.last_error && (
-          <RailStat label="Last error" value={<span className="text-critical-ink">{server.last_error}</span>} />
+          <RailStat label="Last error" value={<span className="text-danger-ink">{server.last_error}</span>} />
         )}
       </RailWidget>
 
@@ -81,7 +79,7 @@ export function McpServerRail({
         {usageLoading ? (
           <Skeleton className="h-12 rounded" />
         ) : usageError ? (
-          <p className="text-[12px] text-critical-ink">Couldn’t load usage.</p>
+          <p className="text-sm text-danger-ink">Couldn’t load usage.</p>
         ) : usage.length === 0 ? (
           <RailEmpty>Not used by any agent yet</RailEmpty>
         ) : (
@@ -90,7 +88,7 @@ export function McpServerRail({
               <Link
                 key={agent.agent_id}
                 to={`/agents/${agent.agent_id}`}
-                className="flex items-center gap-2 border-t border-hairline py-1.5 text-[13px] text-ink first:border-0 hover:text-brand"
+                className="flex items-center gap-2 border-t border-line py-1.5 text-sm text-ink first:border-0 hover:text-brand"
               >
                 <span className="min-w-0 truncate">{agent.name}</span>
               </Link>
@@ -103,7 +101,7 @@ export function McpServerRail({
         {rollupLoading && !rollupItem ? (
           <Skeleton className="h-16 rounded" />
         ) : rollupError && !rollupItem ? (
-          <p className="text-[12px] text-critical-ink">Couldn’t load activity.</p>
+          <p className="text-sm text-danger-ink">Couldn’t load activity.</p>
         ) : !rollupItem || rollupItem.calls === 0 ? (
           <RailEmpty>No calls in the last {windowDays} days</RailEmpty>
         ) : (

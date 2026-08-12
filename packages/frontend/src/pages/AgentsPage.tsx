@@ -25,25 +25,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { AgentInitialTile } from '../components/agents/AgentInitialTile';
-import { Button } from '../components/ui/button';
-import { CardGrid } from '../components/ui/card-grid';
-import { CountChip } from '../components/ui/count-chip';
-import { EmptyState } from '../components/ui/empty-state';
-import { EntityCard } from '../components/ui/entity-card';
-import { FilterChip } from '../components/ui/filter-chip';
-import { Identifier } from '../components/ui/identifier';
-import { Input } from '../components/ui/input';
-import { Label } from '../components/ui/label';
-import { ListToolbar } from '../components/ui/list-toolbar';
-import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../components/ui/menu';
-import { ModelChip } from '../components/ui/model-chip';
-import { Skeleton } from '../components/ui/skeleton';
-import { Sparkline } from '../components/ui/sparkline';
-import { StatStrip } from '../components/ui/stat-strip';
-import { StatTile } from '../components/ui/stat-tile';
-import { TabCount, Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
-import { useToast } from '../components/ui/toast';
-import { ViewToggle } from '../components/ui/view-toggle';
+import { Button, CardGrid, CountChip, EmptyState, EntityCard, FilterChip, Identifier, Input, Label, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, ModelChip, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, TdTitle, Th, Tr, ViewToggle, useToast } from '../components/ui';
 import { agentAttentionTone, agentCapabilityChips } from '../lib/agent-card';
 import { getAgentsRollup, type AgentRollupEntry, type AgentRollupTotals } from '../lib/agent-rollup';
 import { type Agent, createAgent, deleteAgent, listAgents } from '../lib/agents';
@@ -134,7 +116,7 @@ function matchesCapability(agent: Agent, capability: CapabilityFilter): boolean 
     case 'persona':
       return Boolean(agent.persona_name);
     case 'review':
-      return agentAttentionTone(agent) === 'warning';
+      return agentAttentionTone(agent) === 'warn';
   }
 }
 
@@ -191,7 +173,7 @@ function AgentActionsMenu({
           aria-label={`Actions for ${agent.name}`}
           className={
             triggerClassName ??
-            'rounded-[8px] bg-surface p-1.5 text-ink-3 shadow-card hover:bg-hover hover:text-ink'
+            'rounded-btn bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink'
           }
         >
           <MoreVertical size={15} aria-hidden />
@@ -239,7 +221,7 @@ function PinToggle({
         onToggle();
       }}
       className={cn(
-        'rounded-[8px] bg-surface p-1.5 shadow-card transition-opacity hover:bg-hover',
+        'rounded-btn bg-surface p-1.5 transition-opacity hover:bg-hover',
         pinned
           ? 'text-brand opacity-100'
           : 'text-ink-3 opacity-0 hover:text-ink group-hover:opacity-100 group-focus-within:opacity-100',
@@ -286,7 +268,7 @@ function AgentCard({
           {agentCapabilityChips(agent, entry?.referenced_by_flows).map((chip) => (
             <CountChip key={chip.label} count={chip.count} label={chip.label} tone={chip.tone} />
           ))}
-          {tone === 'warning' && <CountChip count="!" label="needs review" tone="warning" />}
+          {tone === 'warn' && <CountChip count="!" label="needs review" tone="warn" />}
         </>
       }
       footer={
@@ -343,26 +325,26 @@ function AgentsTable({
 }) {
   const navigate = useNavigate();
   return (
-    <div className="mt-4 overflow-hidden rounded border border-hairline bg-surface shadow-card">
-      <table className="w-full text-left text-[13.5px]">
+    <TableFrame className="mt-4">
+      <Table>
         <thead>
-          <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
-            <th className="px-4.5 py-2.5 font-semibold">Name</th>
-            <th className="px-4.5 py-2.5 font-semibold">Description</th>
-            <th className="px-4.5 py-2.5 font-semibold">Model</th>
-            <th className="px-4.5 py-2.5 font-semibold">Version</th>
-            <th className="px-4.5 py-2.5 font-semibold">Updated</th>
-            <th className="px-4.5 py-2.5" />
-          </tr>
+          <Tr>
+            <Th>Name</Th>
+            <Th>Description</Th>
+            <Th>Model</Th>
+            <Th>Version</Th>
+            <Th>Updated</Th>
+            <Th aria-label="Actions" />
+          </Tr>
         </thead>
         <tbody>
           {agents.map((agent) => (
-            <tr
+            <Tr
               key={agent.id}
-              className="cursor-pointer border-b border-hairline last:border-b-0 hover:bg-surface-2"
+              interactive
               onClick={() => navigate(`/agents/${agent.id}`)}
             >
-              <td className="px-4.5 py-3 font-medium text-ink">
+              <TdTitle tone={agentAttentionTone(agent) === 'warn' ? 'warn' : undefined}>
                 <div className="flex items-center gap-2.5">
                   <AgentInitialTile agent={agent} size="sm" />
                   <span className="truncate">{agent.name}</span>
@@ -373,17 +355,17 @@ function AgentsTable({
                     </>
                   )}
                 </div>
-              </td>
-              <td className="max-w-xs truncate px-4.5 py-3 text-ink-3">{agent.description}</td>
-              <td className="px-4.5 py-3 text-ink-2">
+              </TdTitle>
+              <Td className="max-w-xs truncate text-ink-3">{agent.description}</Td>
+              <Td className="text-ink-2">
                 <ModelChip
                   provider={modelProfiles?.find((p) => p.id === agent.model_profile_id)?.provider}
                   model={agent.model_profile_name}
                 />
-              </td>
-              <td className="px-4.5 py-3 text-ink-2">v{agent.version}</td>
-              <td className="px-4.5 py-3 text-ink-2">{formatTimestamp(agent.updated_at)}</td>
-              <td className="px-4.5 py-3 text-right" onClick={(event) => event.stopPropagation()}>
+              </Td>
+              <Td className="text-ink-2">v{agent.version}</Td>
+              <Td className="text-ink-2">{formatTimestamp(agent.updated_at)}</Td>
+              <Td numeric onClick={(event) => event.stopPropagation()}>
                 <AgentActionsMenu
                   agent={agent}
                   pinned={pinned.has(agent.id)}
@@ -391,14 +373,14 @@ function AgentsTable({
                   onTogglePin={() => onTogglePin(agent.id)}
                   onRemove={() => onRemove(agent.id)}
                   removing={removingId === agent.id}
-                  triggerClassName="rounded-[8px] p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+                  triggerClassName="rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
                 />
-              </td>
-            </tr>
+              </Td>
+            </Tr>
           ))}
         </tbody>
-      </table>
-    </div>
+      </Table>
+    </TableFrame>
   );
 }
 
@@ -466,10 +448,10 @@ function AgentCardSkeleton() {
   return (
     <div
       aria-hidden
-      className="flex min-h-[128px] flex-col gap-3 rounded border border-hairline bg-surface p-4 shadow-card"
+      className="flex min-h-[128px] flex-col gap-3 rounded border border-line bg-surface p-4"
     >
       <div className="flex items-start gap-3">
-        <Skeleton className="h-10 w-10 shrink-0 rounded-[10px]" />
+        <Skeleton className="h-10 w-10 shrink-0 rounded-md" />
         <div className="min-w-0 flex-1 space-y-1.5 pt-0.5">
           <Skeleton className="h-3.5 w-2/3" />
           <Skeleton className="h-3 w-full" />
@@ -664,7 +646,7 @@ export function AgentsPage() {
 
       {adding && (
         <form
-          className="mt-6 rounded border border-hairline bg-surface p-5 shadow-card"
+          className="mt-6 rounded border border-line bg-surface p-5"
           onSubmit={(event) => {
             event.preventDefault();
             create.mutate();
@@ -689,14 +671,14 @@ export function AgentsPage() {
                 value={form.instructions}
                 onChange={(event) => setForm({ ...form, instructions: event.target.value })}
                 className={cn(
-                  'w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink',
+                  'w-full rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] text-sm text-ink',
                   'placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
                 )}
               />
             </div>
           </div>
           {create.isError && (
-            <p className="mt-3 text-sm text-critical-ink">
+            <p className="mt-3 text-sm text-danger-ink">
               {create.error instanceof Error ? create.error.message : 'Something went wrong.'}
             </p>
           )}
@@ -719,7 +701,7 @@ export function AgentsPage() {
         </>
       )}
       {agents.isError && (
-        <p className="mt-6 text-sm text-critical-ink">
+        <p className="mt-6 text-sm text-danger-ink">
           Couldn’t load your agents — refresh to try again.
         </p>
       )}
@@ -731,7 +713,7 @@ export function AgentsPage() {
           detail="An agent is a reusable job description — build one once, then reference it from any crew or workflow."
           action={
             <div className="mt-4 flex flex-col items-center gap-2">
-              <Button variant="soft" onClick={() => setAdding(true)}>
+              <Button variant="secondary" onClick={() => setAdding(true)}>
                 Create your first agent
               </Button>
               <Link to="/templates" className="text-xs text-ink-3 underline hover:text-ink-2">
@@ -804,7 +786,7 @@ export function AgentsPage() {
               title="No agents match these filters."
               detail="Try a different search, tab, or filter."
               action={
-                <Button className="mt-4" variant="soft" onClick={clearFilters}>
+                <Button className="mt-4" variant="secondary" onClick={clearFilters}>
                   Clear filters
                 </Button>
               }

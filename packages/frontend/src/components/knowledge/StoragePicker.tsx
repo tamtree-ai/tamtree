@@ -13,10 +13,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { ExtensionConfigForm, type ExtensionConfigValue } from '../ExtensionConfigForm';
-import { Button } from '../ui/button';
-import { Input } from '../ui/input';
-import { Label } from '../ui/label';
+import { ExtensionConfigForm, type ExtensionConfigValue } from './ExtensionConfigForm';
+import { Button, Input, Label } from '../ui';
 import { listExtensions } from '../../lib/extensions';
 import type { Extension } from '../../lib/extensions';
 import {
@@ -99,7 +97,7 @@ export function StoragePicker({
     <div className="flex flex-col gap-3">
       {grouped(items).map(([group, groupItems]) => (
         <div key={group} className="flex flex-col gap-1.5">
-          <p className="text-[10.5px] font-semibold tracking-[.08em] text-ink-3 uppercase">
+          <p className="text-xs font-semibold tracking-[.08em] text-ink-3 uppercase">
             {group}
           </p>
           {groupItems.map((extension) => {
@@ -118,15 +116,15 @@ export function StoragePicker({
                     'flex flex-col items-start gap-0.5 rounded border p-3 text-left',
                     selected
                       ? 'border-brand bg-surface'
-                      : 'border-hairline-2 bg-canvas hover:border-hairline-1',
+                      : 'border-line-2 bg-nested hover:border-line-strong',
                   )}
                 >
-                  <span className="flex items-center gap-2 text-[13px] font-medium text-ink">
+                  <span className="flex items-center gap-2 text-sm font-medium text-ink">
                     {extension.manifest.icon && <span aria-hidden>{extension.manifest.icon}</span>}
                     {extension.manifest.display_name || extension.name}
                   </span>
                   {extension.manifest.description && (
-                    <span className="text-[11px] text-ink-3">
+                    <span className="text-xs text-ink-3">
                       {extension.manifest.description}
                     </span>
                   )}
@@ -134,7 +132,7 @@ export function StoragePicker({
                     {storeBadges(extension).map((badge) => (
                       <span
                         key={badge}
-                        className="rounded-full border border-hairline-2 px-2 py-0.5 text-[10.5px] text-ink-3"
+                        className="rounded-full border border-line-2 px-2 py-0.5 text-xs text-ink-3"
                       >
                         {badge}
                       </span>
@@ -154,10 +152,10 @@ export function StoragePicker({
                       })
                     }
                     className={cn(
-                      'ml-4 rounded border px-3 py-2 text-left text-[12px]',
+                      'ml-4 rounded border px-3 py-2 text-left text-sm',
                       value.vector_store_connection_id === row.id
                         ? 'border-brand bg-surface text-ink'
-                        : 'border-hairline-2 bg-canvas text-ink-2 hover:border-hairline-1',
+                        : 'border-line-2 bg-nested text-ink-2 hover:border-line-strong',
                     )}
                   >
                     {row.name}
@@ -170,7 +168,7 @@ export function StoragePicker({
                 {extension.manifest.params.length > 0 && configuring?.name !== extension.name && (
                   <button
                     type="button"
-                    className="ml-4 w-fit text-[12px] text-brand underline-offset-2 hover:underline"
+                    className="ml-4 w-fit text-sm text-brand underline-offset-2 hover:underline"
                     onClick={() => setConfiguring(extension)}
                   >
                     Connect your own
@@ -178,7 +176,7 @@ export function StoragePicker({
                 )}
 
                 {configuring?.name === extension.name && (
-                  <div className="ml-4 flex flex-col gap-3 rounded border border-hairline-2 bg-surface p-3">
+                  <div className="ml-4 flex flex-col gap-3 rounded border border-line-2 bg-surface p-3">
                     <div className="flex flex-col gap-1.5">
                       <Label htmlFor={`${idPrefix}-connection-name`}>Name</Label>
                       <Input
@@ -194,7 +192,7 @@ export function StoragePicker({
                       onChange={setDraft}
                     />
                     {save.isError && (
-                      <p className="text-xs text-critical-ink">
+                      <p className="text-xs text-danger-ink">
                         {save.error instanceof Error ? save.error.message : 'Could not save it.'}
                       </p>
                     )}
@@ -210,7 +208,7 @@ export function StoragePicker({
                       <Button
                         type="button"
                         size="sm"
-                        variant="soft"
+                        variant="secondary"
                         onClick={() => setConfiguring(null)}
                       >
                         Cancel

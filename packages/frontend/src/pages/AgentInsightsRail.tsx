@@ -13,9 +13,7 @@ import { Activity, Coins, Cpu, Workflow } from 'lucide-react';
 import { Link } from 'react-router';
 
 import { AGENT_SECTION_ANCHORS, revealAgentAnchor } from '../components/attachments/agent-anchors';
-import { ModelChip } from '../components/ui/model-chip';
-import { RailEmpty, RailStat, RailWidget } from '../components/ui/rail-widget';
-import { Skeleton } from '../components/ui/skeleton';
+import { ModelChip, RailEmpty, RailStat, RailWidget, Skeleton } from '../components/ui';
 import type { Agent, AgentInsights } from '../lib/agents';
 import type { ModelProfile } from '../lib/models';
 
@@ -61,7 +59,7 @@ export function AgentInsightsRail({
   modelProfiles,
 }: AgentInsightsRailProps) {
   if (isError) {
-    return <p className="text-[13px] text-ink-3">Couldn’t load this agent’s activity.</p>;
+    return <p className="text-sm text-ink-3">Couldn’t load this agent’s activity.</p>;
   }
   if (isLoading || !insights) {
     return (
@@ -165,7 +163,7 @@ export function AgentInsightsRail({
               <Link
                 key={flow.flow_id}
                 to={`/flows/${flow.flow_id}/edit`}
-                className="flex items-center justify-between gap-2 border-t border-hairline py-1.5 text-[13px] text-ink first:border-0 hover:text-brand"
+                className="flex items-center justify-between gap-2 border-t border-line py-1.5 text-sm text-ink first:border-0 hover:text-brand"
               >
                 <span className="min-w-0 truncate">{flow.name}</span>
                 <span className="shrink-0 text-ink-3 tabular-nums">{nf.format(flow.runs)}</span>

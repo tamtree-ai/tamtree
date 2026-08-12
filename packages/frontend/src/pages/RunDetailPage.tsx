@@ -14,16 +14,27 @@
 
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
+import { ExternalLink, GitBranch, Gauge } from 'lucide-react';
 import { Link, useParams } from 'react-router';
 
-import { AgentTracePanel, hasAgentTrace } from '../components/AgentTracePanel';
-import { RunFailureBanner } from '../components/RunFailureBanner';
-import { RunStatusBadge, startedByLabel } from '../components/RunStatusBadge';
-import { TrustStatusBadge } from '../components/TrustStatusBadge';
-import { RunTimeline } from '../components/RunTimeline';
-import { Button } from '../components/ui/button';
-import { fieldClass } from '../components/ui/input';
-import { Modal } from '../components/ui/modal';
+import { AgentTracePanel, hasAgentTrace } from '../components/runs/AgentTracePanel';
+import { RunFailureBanner } from '../components/runs/RunFailureBanner';
+import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
+import { TrustStatusBadge } from '../trust/TrustStatusBadge';
+import { RunTimeline } from '../components/runs/RunTimeline';
+import {
+  Button,
+  DETAIL_PAGE_FRAME,
+  DETAIL_PAGE_WRAPPER,
+  LogBlock,
+  MetaBar,
+  Modal,
+  PageHeader,
+  StatStrip,
+  buttonClass,
+  fieldClass,
+} from '../components/ui';
+import { usePageHeader } from '../layouts/AppShell';
 import { KIND_TILE, tileFor } from '../editor/tiles';
 import type { NodeManifest } from '../editor/types';
 import { useRunStream } from '../hooks/useRunStream';
@@ -94,7 +105,7 @@ export function autoPickStep(steps: StepOut[]): StepOut | null {
 function StepFailureNotice({ error }: { error: Record<string, unknown> | null }) {
   const failure = parseStepFailure(error);
   return (
-    <div className="mb-3 rounded bg-critical-soft px-3 py-2 text-[12.5px] text-critical-ink">
+    <div className="mb-3 rounded bg-danger-soft px-3 py-2 text-sm text-danger-ink">
       {failure.field && (
         <p className="mb-0.5 font-semibold">
           Problem with the “{failure.field}” setting on this step
@@ -102,9 +113,9 @@ function StepFailureNotice({ error }: { error: Record<string, unknown> | null })
       )}
       <p>{failure.message}</p>
       {failure.expression && (
-        <pre className="mt-1.5 overflow-x-auto rounded bg-surface-2 px-2 py-1 font-mono text-[11.5px] text-ink">
+        <LogBlock wrap className="mt-1.5">
           {`{{ ${failure.expression.trim()} }}`}
-        </pre>
+        </LogBlock>
       )}
       {failure.hint && <p className="mt-1.5 text-ink-2">{failure.hint}</p>}
     </div>
@@ -174,13 +185,13 @@ function AddToSuiteDialog({
     >
       <div className="space-y-3">
         {add.isSuccess ? (
-          <p className="text-[13px] text-ink-2">
+          <p className="text-sm text-ink-2">
             Saved — this run is now a test case in <span className="font-semibold">{savedTo}</span>
             . Attach the suite as a publish gate to guard against regressions.
           </p>
         ) : (
           <>
-            <label className="block text-[12.5px] font-semibold text-ink-2" htmlFor="case-suite">
+            <label className="block text-sm font-semibold text-ink-2" htmlFor="case-suite">
               Which suite should test it?
             </label>
             <select
@@ -197,12 +208,12 @@ function AddToSuiteDialog({
               ))}
             </select>
             {items.length === 0 && !suites.isLoading && (
-              <p className="text-[12.5px] text-ink-3">
+              <p className="text-sm text-ink-3">
                 No eval suites yet — create one on the Evaluations page first.
               </p>
             )}
             {add.isError && (
-              <p className="text-[12.5px] text-critical-ink">
+              <p className="text-sm text-danger-ink">
                 {add.error instanceof Error ? add.error.message : 'Couldn’t save the case.'}
               </p>
             )}
@@ -254,7 +265,7 @@ function SuggestFixDialog({
     >
       <div className="space-y-3">
         {suggest.isSuccess ? (
-          <p className="text-[13px] text-ink-2">
+          <p className="text-sm text-ink-2">
             Suggestion saved. Review and apply it under{' '}
             <Link to="/proposals" className="font-semibold text-brand-ink hover:underline">
               Suggested fixes
@@ -265,7 +276,7 @@ function SuggestFixDialog({
           <>
             <div>
               <label
-                className="mb-1.5 block text-[12.5px] font-semibold text-ink-2"
+                className="mb-1.5 block text-sm font-semibold text-ink-2"
                 htmlFor="fix-proposed"
               >
                 What should {target.label} say instead?
@@ -280,7 +291,7 @@ function SuggestFixDialog({
             </div>
             <div>
               <label
-                className="mb-1.5 block text-[12.5px] font-semibold text-ink-2"
+                className="mb-1.5 block text-sm font-semibold text-ink-2"
                 htmlFor="fix-why"
               >
                 Why? <span className="font-normal text-ink-3">(optional)</span>
@@ -295,7 +306,7 @@ function SuggestFixDialog({
               />
             </div>
             {suggest.isError && (
-              <p className="text-[12.5px] text-critical-ink">
+              <p className="text-sm text-danger-ink">
                 {suggest.error instanceof Error
                   ? suggest.error.message
                   : 'Couldn’t save the suggestion.'}
@@ -367,14 +378,14 @@ function ApprovalBanner({
   const raced = decide.error instanceof ApiError && decide.error.status === 409;
 
   return (
-    <div className="mt-6 rounded border border-warning-ink/25 bg-warning-soft p-4.5">
+    <div className="mt-6 rounded border border-warn-ink/25 bg-warn-soft p-4.5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-[14.5px] font-[650] text-warning-ink">{pending.title}</h2>
-          <p className="mt-1 text-[12.5px] text-ink-2">
+          <h2 className="text-base font-[650] text-warn-ink">{pending.title}</h2>
+          <p className="mt-1 text-sm text-ink-2">
             {pending.message || 'This run is waiting for you before it goes any further.'}
           </p>
-          <p className="mt-1 font-mono text-[11.5px] text-ink-3">{pending.nodeId}</p>
+          <p className="mt-1 font-mono text-xs text-ink-3">{pending.nodeId}</p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <Button
@@ -398,7 +409,7 @@ function ApprovalBanner({
         onChange={(event) => setNote(event.target.value)}
       />
       {decide.isError && (
-        <p className="mt-2 text-[12.5px] text-critical-ink">
+        <p className="mt-2 text-sm text-danger-ink">
           {raced
             ? 'Someone already answered this — refreshing.'
             : decide.error instanceof Error
@@ -412,10 +423,10 @@ function ApprovalBanner({
 
 function Stat({ k, v, d }: { k: string; v: string; d: string }) {
   return (
-    <div className="rounded border border-hairline bg-surface p-4 shadow-card">
-      <div className="text-[12px] font-semibold uppercase tracking-wide text-ink-3">{k}</div>
+    <div className="rounded border border-line bg-surface p-4">
+      <div className="text-xs font-semibold uppercase tracking-wide text-ink-3">{k}</div>
       <div className="mt-1 text-lg font-semibold text-ink">{v}</div>
-      <div className="mt-0.5 text-[12.5px] text-ink-3">{d}</div>
+      <div className="mt-0.5 text-sm text-ink-3">{d}</div>
     </div>
   );
 }
@@ -428,7 +439,7 @@ function StepUsage({ step }: { step: StepOut }) {
   const tokens = step.tokens_in + step.tokens_out;
   if (tokens === 0 && step.cost_usd === 0 && !step.model) return null;
   return (
-    <span className="mt-1 flex flex-wrap items-center gap-1.5 text-[11.5px] text-ink-3">
+    <span className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-ink-3">
       {step.model && (
         <span className="rounded bg-surface-2 px-1.5 py-0.5 font-mono">{step.model}</span>
       )}
@@ -465,9 +476,9 @@ function StepInspector({
   const fixTarget = proposalTarget(step);
 
   return (
-    <div className="rounded border border-hairline bg-surface shadow-card">
-      <div className="flex items-center justify-between border-b border-hairline px-4.5 py-3">
-        <h2 className="text-[14.5px] font-[650] text-ink">
+    <div className="rounded border border-line bg-surface">
+      <div className="flex items-center justify-between border-b border-line px-6 py-3">
+        <h2 className="text-base font-[650] text-ink">
           Step {index + 1} · {displayName}
         </h2>
         <RunStatusBadge status={step.status} />
@@ -475,36 +486,36 @@ function StepInspector({
       <div className="p-4.5">
         {step.status === 'failed' && <StepFailureNotice error={step.error} />}
         {!finished && (
-          <p className="text-[12.5px] text-ink-3">Waiting for this step to finish…</p>
+          <p className="text-sm text-ink-3">Waiting for this step to finish…</p>
         )}
         {finished && (
           <>
-            <p className="text-[12px] font-semibold uppercase tracking-wide text-ink-3">
+            <p className="text-xs font-semibold uppercase tracking-wide text-ink-3">
               What came back
             </p>
-            {output.isLoading && <p className="mt-2 text-[12.5px] text-ink-3">Loading output…</p>}
+            {output.isLoading && <p className="mt-2 text-sm text-ink-3">Loading output…</p>}
             {output.isError && (
-              <p className="mt-2 text-[12.5px] text-critical-ink">
+              <p className="mt-2 text-sm text-danger-ink">
                 Couldn’t load this step’s output.
               </p>
             )}
             {output.data && ports.length === 0 && (
-              <p className="mt-2 text-[12.5px] text-ink-3">
+              <p className="mt-2 text-sm text-ink-3">
                 This step produced no output items.
               </p>
             )}
             {ports.map(([port, portItems]) => (
               <div key={port} className="mt-2">
-                <p className="text-[12px] font-semibold text-ink-2">
+                <p className="text-sm font-semibold text-ink-2">
                   {port} → {portItems.length} item{portItems.length === 1 ? '' : 's'}
                 </p>
-                <pre className="mt-1 overflow-x-auto rounded bg-surface-2 p-2 font-mono text-[11.5px] leading-relaxed text-ink">
+                <LogBlock className="mt-1">
                   {JSON.stringify(
                     portItems.map((item) => item.json),
                     null,
                     2,
                   )}
-                </pre>
+                </LogBlock>
               </div>
             ))}
           </>
@@ -518,7 +529,7 @@ function StepInspector({
           />
         )}
         {finished && (
-          <div className="mt-3 flex items-center gap-2 border-t border-hairline pt-3">
+          <div className="mt-3 flex items-center gap-2 border-t border-line pt-3">
             <Button variant="ghost" size="sm" onClick={() => setAction('case')}>
               Add to eval suite
             </Button>
@@ -527,13 +538,13 @@ function StepInspector({
                 Suggest a fix
               </Button>
             )}
-            <span className="ml-auto text-[12px] text-ink-3">
+            <span className="ml-auto text-sm text-ink-3">
               {formatDuration(step.duration_ms)}
             </span>
           </div>
         )}
         {!finished && (
-          <div className="mt-3 text-right text-[12px] text-ink-3">
+          <div className="mt-3 text-right text-sm text-ink-3">
             {formatDuration(step.duration_ms)}
           </div>
         )}
@@ -549,6 +560,9 @@ function StepInspector({
 }
 
 export function RunDetailPage() {
+  /* The shell owns the header; `back` is what turns its title into the
+     ← Runs link, which is why this page renders no in-page one. */
+  usePageHeader({ title: 'Run Details', icon: Gauge, back: '/runs' });
   const { id = '' } = useParams();
   const [picked, setPicked] = useState<string | null>(null);
   // Flips on any stream error, and never back: once we have fallen back to
@@ -644,7 +658,7 @@ export function RunDetailPage() {
   }
   if (runQuery.isError || !runQuery.data) {
     return (
-      <div className="p-8 text-sm text-critical-ink">
+      <div className="p-8 text-sm text-danger-ink">
         Couldn’t load this run — it may belong to another workspace.
       </div>
     );
@@ -679,50 +693,56 @@ export function RunDetailPage() {
           : 'all steps finished';
 
   return (
-    <div className="p-8">
-      <Link to="/runs" className="text-[13px] font-medium text-ink-3 hover:text-ink">
-        ← Runs
-      </Link>
-      <div className="mt-2 flex items-start justify-between">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="font-display text-xl font-semibold text-ink">{run.flow_name}</h1>
-            <RunStatusBadge status={run.status} />
-            {/* OB2-T8: what the checks did to this run, next to how it ended —
-                the two are independent, and a blocked run that still succeeded
-                is exactly the case a single badge would misreport. */}
-            <TrustStatusBadge status={run.trust_status} />
-          </div>
-          <p className="mt-1 text-sm text-ink-3">
-            Started by {startedByLabel(run)} · {formatTimestamp(run.created_at)} ·{' '}
-            <span className="font-mono text-[12.5px]">run_{run.id.slice(0, 8)}</span>
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          {/* OB2-T14: only the platforms this workspace actually exports to,
-              and only where the vendor's trace page can be addressed — the
-              server answers with an empty list otherwise, and nothing renders. */}
-          {traceLinks.map((link) => (
-            <a
-              key={link.connector_id}
-              href={link.url}
-              target="_blank"
-              rel="noreferrer noopener"
-              className="rounded border border-hairline bg-surface px-3 py-1.5 text-[13px] font-semibold text-ink-2 hover:bg-surface-2"
+    <div className={DETAIL_PAGE_FRAME}>
+      <div className={DETAIL_PAGE_WRAPPER}>
+      <PageHeader
+        eyebrow={
+          <MetaBar
+            items={[
+              <RunStatusBadge key="status" status={run.status} />,
+              /* OB2-T8: what the checks did to this run, next to how it ended —
+                 the two are independent, and a blocked run that still succeeded
+                 is exactly the case a single badge would misreport. */
+              <TrustStatusBadge key="trust" status={run.trust_status} />,
+              `Started by ${startedByLabel(run)}`,
+              formatTimestamp(run.created_at),
+              <span key="id" className="font-mono">
+                run_{run.id.slice(0, 8)}
+              </span>,
+            ]}
+          />
+        }
+        title={run.flow_name}
+        actions={
+          <>
+            {/* OB2-T14: only the platforms this workspace actually exports to,
+                and only where the vendor's trace page can be addressed — the
+                server answers with an empty list otherwise, and nothing
+                renders. */}
+            {traceLinks.map((link) => (
+              <a
+                key={link.connector_id}
+                href={link.url}
+                target="_blank"
+                rel="noreferrer noopener"
+                className={buttonClass({ variant: 'ghost' })}
+              >
+                <ExternalLink className="h-4 w-4" aria-hidden />
+                Open in {link.name}
+              </a>
+            ))}
+            <Link
+              to={`/flows/${run.flow_id}/edit`}
+              className={buttonClass({ variant: 'secondary' })}
             >
-              Open in {link.name}
-            </a>
-          ))}
-          <Link
-            to={`/flows/${run.flow_id}/edit`}
-            className="rounded border border-hairline bg-surface px-3 py-1.5 text-[13px] font-semibold text-ink-2 hover:bg-surface-2"
-          >
-            Open workflow
-          </Link>
-        </div>
-      </div>
+              <GitBranch className="h-4 w-4" aria-hidden />
+              Open workflow
+            </Link>
+          </>
+        }
+      />
 
-      <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <StatStrip>
         <Stat k="Progress" v={`${steps.length} step${steps.length === 1 ? '' : 's'}`} d={progressDetail} />
         <Stat
           k="Duration"
@@ -735,7 +755,7 @@ export function RunDetailPage() {
           d={usage.tokens > 0 ? `${formatTokens(usage.tokens)} tokens` : 'no model calls'}
         />
         <Stat k="Version" v={run.flow_version === 0 ? 'Draft' : `v${run.flow_version}`} d="what this run executed" />
-      </div>
+      </StatStrip>
 
       {pending && (
         <ApprovalBanner
@@ -764,10 +784,10 @@ export function RunDetailPage() {
       )}
 
       {steps.length > 0 && (
-        <div className="mt-6 rounded border border-hairline bg-surface shadow-card">
-          <div className="flex items-center justify-between border-b border-hairline px-4.5 py-3">
-            <h2 className="text-[14.5px] font-[650] text-ink">Where the time went</h2>
-            <span className="text-[12px] text-ink-3">each bar is one step, to scale</span>
+        <div className="mt-6 rounded border border-line bg-surface">
+          <div className="flex items-center justify-between border-b border-line px-6 py-3">
+            <h2 className="text-base font-[650] text-ink">Where the time went</h2>
+            <span className="text-sm text-ink-3">each bar is one step, to scale</span>
           </div>
           <RunTimeline
             steps={steps}
@@ -783,10 +803,10 @@ export function RunDetailPage() {
           has no step to hang off. Without this the agent's whole story would
           be unreachable for exactly the runs it was written for. */}
       {steps.length === 0 && traceEvents.length > 0 && (
-        <div className="mt-6 rounded border border-hairline bg-surface shadow-card">
-          <div className="flex items-center justify-between border-b border-hairline px-4.5 py-3">
-            <h2 className="text-[14.5px] font-[650] text-ink">What the agent did</h2>
-            <span className="text-[12px] text-ink-3">this run worked as one agent, not steps</span>
+        <div className="mt-6 rounded border border-line bg-surface">
+          <div className="flex items-center justify-between border-b border-line px-6 py-3">
+            <h2 className="text-base font-[650] text-ink">What the agent did</h2>
+            <span className="text-sm text-ink-3">this run worked as one agent, not steps</span>
           </div>
           <div className="p-4.5">
             <AgentTracePanel
@@ -801,13 +821,13 @@ export function RunDetailPage() {
       )}
 
       <div className="mt-6 grid items-start gap-4 lg:grid-cols-[1.1fr_0.9fr]">
-        <div className="rounded border border-hairline bg-surface shadow-card">
-          <div className="flex items-center justify-between border-b border-hairline px-4.5 py-3">
-            <h2 className="text-[14.5px] font-[650] text-ink">What happened, step by step</h2>
-            <span className="text-[12px] text-ink-3">click a step for its output</span>
+        <div className="rounded border border-line bg-surface">
+          <div className="flex items-center justify-between border-b border-line px-6 py-3">
+            <h2 className="text-base font-[650] text-ink">What happened, step by step</h2>
+            <span className="text-sm text-ink-3">click a step for its output</span>
           </div>
           {steps.length === 0 && (
-            <p className="px-4.5 py-6 text-[12.5px] text-ink-3">
+            <p className="px-6 py-6 text-sm text-ink-3">
               {!terminal
                 ? 'Waiting for the first step…'
                 : traceEvents.length > 0
@@ -828,29 +848,29 @@ export function RunDetailPage() {
                   type="button"
                   onClick={() => step.node_id && setPicked(step.node_id)}
                   className={cn(
-                    'flex w-full items-center gap-3 border-b border-hairline px-4.5 py-3 text-left last:border-b-0 hover:bg-surface-2',
+                    'flex w-full items-center gap-3 border-b border-line px-6 py-3 text-left last:border-b-0 hover:bg-surface-2',
                     isSelected && 'bg-surface-2',
                   )}
                 >
                   <span
                     className={cn(
-                      'flex size-7 shrink-0 items-center justify-center rounded text-[13px]',
+                      'flex size-7 shrink-0 items-center justify-center rounded text-sm',
                       tile.className,
                     )}
                   >
                     {tile.glyph}
                   </span>
                   <span className="min-w-0 grow">
-                    <span className="block text-[13.5px] font-medium text-ink">
+                    <span className="block text-sm font-medium text-ink">
                       {index + 1} · {manifest?.display_name ?? step.node_type}
                     </span>
-                    <span className="block truncate font-mono text-[12px] text-ink-3">
+                    <span className="block truncate font-mono text-sm text-ink-3">
                       {step.node_id ?? '—'}
                     </span>
                     <StepUsage step={step} />
                   </span>
                   <span className="flex shrink-0 items-center gap-2.5">
-                    <span className="tabular-nums text-[12px] text-ink-3">
+                    <span className="tabular-nums text-sm text-ink-3">
                       {formatDuration(step.duration_ms)}
                     </span>
                     <RunStatusBadge status={step.status} />
@@ -871,10 +891,11 @@ export function RunDetailPage() {
             traceLoading={traceQuery.isLoading}
           />
         ) : (
-          <div className="rounded border border-dashed border-hairline-2 bg-surface p-6 text-center text-[12.5px] text-ink-3">
+          <div className="rounded border border-dashed border-line-2 bg-surface p-6 text-center text-sm text-ink-3">
             Select a step to see its output.
           </div>
         )}
+      </div>
       </div>
     </div>
   );

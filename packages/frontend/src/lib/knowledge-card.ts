@@ -12,13 +12,13 @@
 
 import type { KnowledgeBase } from './knowledge';
 
-export type AttentionTone = 'neutral' | 'warning';
+export type AttentionTone = 'neutral' | 'warn';
 
 /** A base earns a warning border only for something *true and actionable*: a
  *  document that failed to index. "Empty" is not a problem — it is a base
  *  someone made a minute ago. */
 export function kbAttentionTone(kb: Pick<KnowledgeBase, 'error_document_count'>): AttentionTone {
-  return kb.error_document_count > 0 ? 'warning' : 'neutral';
+  return kb.error_document_count > 0 ? 'warn' : 'neutral';
 }
 
 export interface CountChipSpec {

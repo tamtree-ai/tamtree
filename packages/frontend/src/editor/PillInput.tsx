@@ -33,13 +33,13 @@ interface PillInputProps {
 }
 
 const PILL_BASE =
-  'inline-block align-baseline select-none rounded-[6px] border px-[7px] text-[12px] mx-[1px] max-w-[240px] overflow-hidden text-ellipsis whitespace-nowrap';
+  'inline-block align-baseline select-none rounded-sm border px-[7px] text-sm mx-[1px] max-w-[240px] overflow-hidden text-ellipsis whitespace-nowrap';
 const REF_PILL = cn(PILL_BASE, 'bg-brand-soft text-brand-ink border-brand-soft-2 font-semibold');
 const REF_PILL_UNKNOWN = cn(
   PILL_BASE,
-  'bg-warning-soft text-warning-ink border-warning font-semibold',
+  'bg-warn-soft text-warn-ink border-warn font-semibold',
 );
-const EXPR_PILL = cn(PILL_BASE, 'bg-neutral-soft text-ink-2 border-hairline-2 font-mono');
+const EXPR_PILL = cn(PILL_BASE, 'bg-neutral-soft text-ink-2 border-line-2 font-mono');
 
 /** The inner text of a `{{ … }}` expr chip, braces stripped and trimmed. */
 function exprInner(raw: string): string {

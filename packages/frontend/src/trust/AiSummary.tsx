@@ -25,12 +25,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Sparkles, Wand2 } from 'lucide-react';
 import { useState } from 'react';
 
-import { Button } from '../components/ui/button';
-import { Card } from '../components/ui/card';
-import { Modal } from '../components/ui/modal';
-import { Notice } from '../components/ui/notice';
-import { Skeleton } from '../components/ui/skeleton';
-import { useToast } from '../components/ui/toast';
+import { Button, Card, Modal, Notice, Skeleton, useToast } from '../components/ui';
 import { useAskDrawer } from '../layouts/AppShell';
 import { ApiError } from '../lib/api';
 import { relativeTime } from '../lib/format';
@@ -83,7 +78,7 @@ function askChipsFor(detectorErrors: number): string[] {
 const FRESHNESS_DOT: Record<SummaryFreshness, string> = {
   match: 'bg-good',
   log_moved: 'bg-ink-3',
-  material: 'bg-warning',
+  material: 'bg-warn',
 };
 
 /** A `GuardrailSummary` with every field a generated one always carries —
@@ -141,7 +136,7 @@ export function AiSummary({ days, windowLabel }: AiSummaryProps) {
   if (stats.isError || guardrails.isError || policies.isError) {
     return (
       <section>
-        <p className="text-sm text-critical-ink">Couldn’t load the summary — refresh to try again.</p>
+        <p className="text-sm text-danger-ink">Couldn’t load the summary — refresh to try again.</p>
       </section>
     );
   }
@@ -204,13 +199,13 @@ export function AiSummary({ days, windowLabel }: AiSummaryProps) {
   return (
     <section>
       <Card className="relative overflow-hidden p-[18px] pt-5">
-        <div className="absolute inset-x-0 top-0 h-0.5 bg-brand-gradient" aria-hidden="true" />
-        <div className="flex items-center gap-1.5 text-[11.5px] font-semibold uppercase tracking-wide text-ink-3">
+        <div className="absolute inset-x-0 top-0 h-0.5 bg-brand" aria-hidden="true" />
+        <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-ink-3">
           <Sparkles className="h-3.5 w-3.5" />
           Summary
           {hasJudge && (
             <Button
-              variant="soft"
+              variant="secondary"
               size="sm"
               className="ml-auto"
               icon={<Wand2 className="h-3.5 w-3.5" aria-hidden />}
@@ -221,14 +216,14 @@ export function AiSummary({ days, windowLabel }: AiSummaryProps) {
             </Button>
           )}
         </div>
-        <div className="mt-2.5 text-[13.5px] leading-relaxed text-ink-2">
+        <div className="mt-2.5 text-sm leading-relaxed text-ink-2">
           {showingAi && generated ? <SummaryText text={generated.summary} /> : <p>{mechanical}</p>}
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={openAsk}
-            className="inline-flex items-center gap-1.5 rounded-full bg-brand-soft px-3 py-1 text-[12px] font-semibold text-brand-ink"
+            className="inline-flex items-center gap-1.5 rounded-full bg-brand-soft px-3 py-1 text-sm font-semibold text-brand-ink"
           >
             <Sparkles className="h-3 w-3" aria-hidden />
             Ask about this
@@ -238,7 +233,7 @@ export function AiSummary({ days, windowLabel }: AiSummaryProps) {
               key={label}
               type="button"
               onClick={openAsk}
-              className="rounded-full border border-hairline-2 bg-surface px-3 py-1 text-[12px] font-medium text-ink-2 transition-colors hover:border-transparent hover:bg-brand-soft hover:text-brand-ink"
+              className="rounded-full border border-line-2 bg-surface px-3 py-1 text-sm font-medium text-ink-2 transition-colors hover:border-transparent hover:bg-brand-soft hover:text-brand-ink"
             >
               {label}
             </button>
@@ -246,7 +241,7 @@ export function AiSummary({ days, windowLabel }: AiSummaryProps) {
         </div>
         {showingAi && freshness === 'material' && (
           <Notice
-            tone="warning"
+            tone="warn"
             title="This summary is out of date"
             className="mt-3"
             actions={
@@ -263,7 +258,7 @@ export function AiSummary({ days, windowLabel }: AiSummaryProps) {
                 )}
                 <button
                   type="button"
-                  className="text-[12.5px] font-semibold text-ink-2 underline underline-offset-2"
+                  className="text-sm font-semibold text-ink-2 underline underline-offset-2"
                   onClick={() => setShowMechanical(true)}
                 >
                   Show the counted summary instead
@@ -275,7 +270,7 @@ export function AiSummary({ days, windowLabel }: AiSummaryProps) {
             things that are no longer true. The counts above it are always current.
           </Notice>
         )}
-        <div className="mt-3 flex items-center gap-1.5 text-[11.5px] text-ink-3">
+        <div className="mt-3 flex items-center gap-1.5 text-xs text-ink-3">
           <span
             className={`h-1.5 w-1.5 rounded-full ${showingAi && freshness ? FRESHNESS_DOT[freshness] : 'bg-good'}`}
             aria-hidden="true"
@@ -357,7 +352,7 @@ function SummaryText({ text }: { text: string }) {
 function AiSummarySkeleton() {
   return (
     <Card className="relative overflow-hidden p-[18px] pt-5">
-      <div className="absolute inset-x-0 top-0 h-0.5 bg-brand-gradient" aria-hidden="true" />
+      <div className="absolute inset-x-0 top-0 h-0.5 bg-brand" aria-hidden="true" />
       <Skeleton className="h-3 w-16" />
       <Skeleton className="mt-3 h-3.5 w-[92%]" />
       <Skeleton className="mt-2.5 h-3.5 w-[78%]" />

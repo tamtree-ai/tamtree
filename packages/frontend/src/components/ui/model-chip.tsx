@@ -61,7 +61,10 @@ export function ModelChip({ provider, model, className }: ModelChipProps) {
       <span
         aria-hidden
         className={cn(
-          'flex h-4 w-6 shrink-0 items-center justify-center rounded-[4px] text-[9px] font-bold tracking-tight',
+          // 9px is below Meridian's 11px floor, kept deliberately: this is a
+          // provider glyph in a 16px tile — an identifier like a favicon, not
+          // text to read. The model name beside it carries the meaning.
+          'flex h-4 w-6 shrink-0 items-center justify-center rounded-sm text-[9px] font-bold tracking-tight',
           mark.bg,
           mark.text,
         )}

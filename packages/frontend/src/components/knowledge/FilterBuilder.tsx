@@ -18,10 +18,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { listMetadataKeys, type FilterValue } from '../../lib/knowledge';
-import { Button } from '../ui/button';
-import { Combobox } from '../ui/combobox';
-import { Input } from '../ui/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
+import { Button, Combobox, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui';
 
 export type FilterMap = Record<string, FilterValue>;
 
@@ -210,7 +207,7 @@ export function FilterBuilder({
       <div className="flex items-center gap-3">
         <Button
           type="button"
-          variant="soft"
+          variant="secondary"
           size="sm"
           onClick={() => {
             setNextId(nextId + 1);
@@ -220,7 +217,7 @@ export function FilterBuilder({
           Add filter
         </Button>
         {rows.length > 0 && (
-          <span className="text-[11px] text-ink-3">
+          <span className="text-xs text-ink-3">
             Documents match when the field equals this value.
           </span>
         )}

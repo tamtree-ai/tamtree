@@ -14,8 +14,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
-import { Button } from '../../components/ui/button';
-import { Modal } from '../../components/ui/modal';
+import { Button, Modal } from '../../components/ui';
 import { guardedClose } from '../../lib/guarded-close';
 import { createPolicy, type PolicyEnforcement } from '../../lib/policies';
 import { upsertGuardrail } from '../../lib/guardrails';
@@ -276,17 +275,17 @@ export function AddRuleWizard({ isOpen, onClose, initialKind }: AddRuleWizardPro
               aria-current={index === stepIndex ? 'step' : undefined}
               className={cn(
                 'h-1.5 flex-1 rounded-full',
-                index <= stepIndex ? 'bg-brand' : 'bg-hairline-2',
+                index <= stepIndex ? 'bg-brand' : 'bg-line-2',
               )}
             />
           ))}
         </ol>
       )}
-      <p className="mb-4 text-[12.5px] font-medium text-ink-3">
+      <p className="mb-4 text-sm font-medium text-ink-3">
         {totalSteps ? `Step ${stepIndex + 1} of ${totalSteps}` : 'Add a rule'} — {STEP_LABEL[step]}
       </p>
       {(savePolicy.isError || saveChecks.isError) && (
-        <p className="mb-4 text-[12.5px] text-critical-ink">
+        <p className="mb-4 text-sm text-danger-ink">
           {(savePolicy.error ?? saveChecks.error) instanceof Error
             ? (savePolicy.error ?? saveChecks.error)?.message
             : 'Something went wrong.'}

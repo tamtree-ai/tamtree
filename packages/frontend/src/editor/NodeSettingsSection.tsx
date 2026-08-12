@@ -20,8 +20,7 @@
  */
 
 import { SelectControl } from '../components/fields/paramFields';
-import { Label } from '../components/ui/label';
-import { Switch } from '../components/ui/switch';
+import { Label, Switch } from '../components/ui';
 import { CONTROL_CLASS } from './controls';
 import type { NodeSettings, ParamField } from './types';
 
@@ -53,7 +52,7 @@ export function NodeSettingsSection({ settings, onChange }: NodeSettingsSectionP
       <div className="flex items-start justify-between gap-3">
         <span className="min-w-0">
           <Label htmlFor="node-retry">Retry if it fails</Label>
-          <span className="mt-0.5 block text-[12px] text-ink-3">
+          <span className="mt-0.5 block text-sm text-ink-3">
             Worth turning on for anything that calls someone else’s API.
           </span>
         </span>
@@ -95,7 +94,7 @@ export function NodeSettingsSection({ settings, onChange }: NodeSettingsSectionP
           value={settings.on_error}
           onChange={(value) => onChange({ on_error: value as NodeSettings['on_error'] })}
         />
-        <p className="text-[12px] text-ink-3">{ON_ERROR_HINT[settings.on_error]}</p>
+        <p className="text-sm text-ink-3">{ON_ERROR_HINT[settings.on_error]}</p>
       </div>
 
       <div className="flex flex-col gap-1.5">
@@ -117,9 +116,9 @@ export function NodeSettingsSection({ settings, onChange }: NodeSettingsSectionP
             }}
             className={`${CONTROL_CLASS} w-24`}
           />
-          <span className="text-[12px] text-ink-3">seconds</span>
+          <span className="text-sm text-ink-3">seconds</span>
         </div>
-        <p className="text-[12px] text-ink-3">Leave it empty to let the step take as long as it needs.</p>
+        <p className="text-sm text-ink-3">Leave it empty to let the step take as long as it needs.</p>
       </div>
     </div>
   );

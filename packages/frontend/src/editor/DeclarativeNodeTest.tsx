@@ -56,7 +56,7 @@ export function DeclarativeNodeTest({ nodeType, params, credentialId }: Declarat
 
   return (
     <div className="flex flex-col gap-2">
-      <hr className="border-hairline" />
+      <hr className="border-line" />
       <button
         type="button"
         disabled={running}
@@ -72,7 +72,7 @@ export function DeclarativeNodeTest({ nodeType, params, credentialId }: Declarat
       {result && (
         <p
           role="status"
-          className={cn('text-[12px]', result.ok ? 'text-success-ink' : 'text-critical-ink')}
+          className={cn('text-sm', result.ok ? 'text-success-ink' : 'text-danger-ink')}
         >
           {result.ok ? 'Request succeeded.' : 'Request failed.'} {result.detail}
         </p>
@@ -80,12 +80,12 @@ export function DeclarativeNodeTest({ nodeType, params, credentialId }: Declarat
       {result?.sample_records && result.sample_records.length > 0 && (
         // The records, not just a tick: `record_path` is the thing a declarative
         // author gets wrong first, and it is invisible from a status code.
-        <details className="text-[12px]">
+        <details className="text-sm">
           <summary className="cursor-pointer font-semibold text-ink-2">
             {result.record_count_on_page} record
             {result.record_count_on_page === 1 ? '' : 's'} on the first page
           </summary>
-          <pre className="mt-1.5 max-h-64 overflow-auto rounded bg-surface-2 p-2 text-[11px]">
+          <pre className="mt-1.5 max-h-64 overflow-auto rounded bg-surface-2 p-2 text-xs">
             {JSON.stringify(result.sample_records, null, 2)}
           </pre>
         </details>

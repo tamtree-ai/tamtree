@@ -28,7 +28,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { listExtensions } from '../../lib/extensions';
 import { listModelProfilesByModality } from '../../lib/models';
-import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '../ui/select';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '../ui';
 
 /** The empty value: "whatever the workspace default is". A real choice, and the
  *  one every knowledge base starts with, so it is an item rather than a
@@ -110,7 +110,7 @@ export function EmbeddingProfileSelect({
             {remote.map((option) => (
               <SelectItem key={option.value} value={option.value}>
                 {option.label}
-                <span className="ml-2 text-[11px] text-ink-3">{option.hint}</span>
+                <span className="ml-2 text-xs text-ink-3">{option.hint}</span>
               </SelectItem>
             ))}
           </SelectGroup>
@@ -122,7 +122,7 @@ export function EmbeddingProfileSelect({
               <SelectItem key={option.value} value={option.value}>
                 {option.label}
                 {option.hint && (
-                  <span className="ml-2 text-[11px] text-ink-3">{option.hint}</span>
+                  <span className="ml-2 text-xs text-ink-3">{option.hint}</span>
                 )}
               </SelectItem>
             ))}

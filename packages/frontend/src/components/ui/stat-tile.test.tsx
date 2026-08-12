@@ -12,7 +12,7 @@ describe('StatTile', () => {
 
   it.each([
     ['up', 'text-good-ink', 'increase'],
-    ['down', 'text-critical-ink', 'decrease'],
+    ['down', 'text-danger-ink', 'decrease'],
     ['flat', 'text-ink-3', 'no change'],
   ] as const)('renders a %s delta with its tone class and screen-reader word', (direction, toneClass, word) => {
     render(

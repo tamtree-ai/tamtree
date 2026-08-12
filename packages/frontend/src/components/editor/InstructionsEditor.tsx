@@ -41,7 +41,7 @@ import {
   normalizeMarkdown,
   roundTripMarkdown,
 } from './instructions-markdown';
-import { Label } from '../ui/label';
+import { Label } from '../ui';
 import { cn } from '../../lib/utils';
 
 export interface InstructionsEditorProps {
@@ -97,7 +97,7 @@ export function InstructionsEditor({
         'aria-multiline': 'true',
         'aria-label': label,
         class: cn(
-          'tiptap-instructions w-full px-[11px] py-[7px] text-[13px] leading-relaxed text-ink',
+          'tiptap-instructions w-full px-[11px] py-[7px] text-sm leading-relaxed text-ink',
           'focus-visible:outline-none',
         ),
         style: `min-height:${minHeight}px`,
@@ -170,13 +170,13 @@ export function InstructionsEditor({
           aria-pressed={raw}
           aria-label="Raw markdown"
           onClick={() => setRaw((m) => !m)}
-          className="flex items-center gap-0.5 rounded-[7px] border border-hairline-2 bg-surface-2 p-0.5"
+          className="flex items-center gap-0.5 rounded-sm border border-line-2 bg-surface-2 p-0.5"
         >
           <span
             aria-hidden
             className={cn(
-              'rounded-[5px] px-2 py-[3px] text-[11px]',
-              raw ? 'text-ink-3' : 'bg-surface font-semibold text-ink shadow-card',
+              'rounded-sm px-2 py-[3px] text-xs',
+              raw ? 'text-ink-3' : 'bg-surface font-semibold text-ink',
             )}
           >
             WYSIWYG
@@ -184,7 +184,7 @@ export function InstructionsEditor({
           <span
             aria-hidden
             className={cn(
-              'rounded-[5px] px-2 py-[3px] text-[11px]',
+              'rounded-sm px-2 py-[3px] text-xs',
               raw ? 'bg-brand-soft font-semibold text-brand-ink' : 'text-ink-3',
             )}
           >
@@ -194,7 +194,7 @@ export function InstructionsEditor({
       </div>
 
       {lossy && (
-        <div className="rounded-[8px] border border-hairline bg-surface-2 px-3 py-2.5 text-[12px] text-ink-2">
+        <div className="rounded-btn border border-line bg-surface-2 px-3 py-2.5 text-sm text-ink-2">
           This text uses formatting the visual editor would change — edit it as markdown, or{' '}
           <button
             type="button"
@@ -207,7 +207,7 @@ export function InstructionsEditor({
         </div>
       )}
 
-      <div className="rounded-[8px] border border-hairline-2 bg-surface focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-brand">
+      <div className="rounded-btn border border-line-2 bg-surface focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-brand">
         {raw && (
           <textarea
             ref={rawRef}
@@ -216,7 +216,7 @@ export function InstructionsEditor({
             value={value}
             onChange={(event) => onChange(event.target.value)}
             style={{ minHeight }}
-            className="w-full resize-y bg-transparent px-[11px] py-[7px] font-mono text-[12px] leading-relaxed text-ink focus-visible:outline-none"
+            className="w-full resize-y bg-transparent px-[11px] py-[7px] font-mono text-sm leading-relaxed text-ink focus-visible:outline-none"
           />
         )}
         {/* Hidden rather than unmounted: tearing the ProseMirror view down and
@@ -229,7 +229,7 @@ export function InstructionsEditor({
             {editor?.isEmpty && (
               <p
                 aria-hidden
-                className="pointer-events-none absolute px-[11px] py-[7px] text-[13px] leading-relaxed text-ink-3"
+                className="pointer-events-none absolute px-[11px] py-[7px] text-sm leading-relaxed text-ink-3"
               >
                 {placeholder}
               </p>
@@ -247,7 +247,7 @@ export function InstructionsEditor({
 function Toolbar({ editor }: { editor: Editor | null }) {
   if (!editor) return null;
   return (
-    <div className="flex flex-wrap items-center gap-0.5 border-b border-hairline px-1.5 py-1">
+    <div className="flex flex-wrap items-center gap-0.5 border-b border-line px-1.5 py-1">
       <ToolbarButton
         label="Bold"
         icon={<Bold size={14} />}
@@ -334,7 +334,7 @@ function ToolbarButton({
       title={label}
       onClick={onClick}
       className={cn(
-        'flex size-7 items-center justify-center rounded-[6px]',
+        'flex size-7 items-center justify-center rounded-sm',
         active ? 'bg-brand-soft text-brand-ink' : 'text-ink-3 hover:bg-hover hover:text-ink',
       )}
     >
@@ -344,5 +344,5 @@ function ToolbarButton({
 }
 
 function ToolbarSeparator() {
-  return <span aria-hidden className="mx-1 h-4 w-px bg-hairline-2" />;
+  return <span aria-hidden className="mx-1 h-4 w-px bg-line-2" />;
 }

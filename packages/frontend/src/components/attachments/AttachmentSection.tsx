@@ -11,10 +11,7 @@
 import { ChevronDown, Plug, Plus, Trash2, type LucideIcon } from 'lucide-react';
 import { Fragment, useState } from 'react';
 
-import { Button } from '../ui/button';
-import { IconChip } from '../ui/icon-chip';
-import { RowAddButton, RowList } from '../ui/row-list';
-import { Section } from '../ui/section';
+import { Button, IconChip, RowAddButton, RowList, Section } from '../ui';
 import { AttachmentRow } from './AttachmentRow';
 import { BUILT_IN_ITEM_GROUP, type AttachmentItem } from './attachment-items';
 import { cn } from '../../lib/utils';
@@ -133,7 +130,7 @@ function AttachmentGroupHeader({
   return (
     <div
       className={cn(
-        'flex items-center gap-3 border-b border-hairline last:border-0',
+        'flex items-center gap-3 border-b border-line last:border-0',
         compact ? 'py-2.5' : 'px-4 py-3',
       )}
     >
@@ -152,8 +149,8 @@ function AttachmentGroupHeader({
         />
         <IconChip icon={Plug} tone="brand" size={30} />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[14px] font-medium text-ink">{group.label}</span>
-          <span className="block truncate text-[12px] text-ink-3">
+          <span className="block truncate text-base font-medium text-ink">{group.label}</span>
+          <span className="block truncate text-sm text-ink-3">
             {count} {count === 1 ? 'tool' : 'tools'} attached
           </span>
         </span>
@@ -175,7 +172,7 @@ function AttachmentGroupHeader({
           onClick={onRemoveAll}
           aria-label={`Remove all ${group.label} tools`}
           title="Remove all tools from this server"
-          className="shrink-0 rounded p-1.5 text-ink-3 hover:bg-critical-soft hover:text-critical-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+          className="shrink-0 rounded p-1.5 text-ink-3 hover:bg-danger-soft hover:text-danger-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
         >
           <Trash2 className="h-4 w-4" />
         </button>
@@ -260,7 +257,7 @@ export function AttachmentSection({
         footnote={footnote}
       >
         {items.length === 0 ? (
-          <p className="px-4 py-3 text-[13px] text-ink-3">{empty}</p>
+          <p className="px-4 py-3 text-sm text-ink-3">{empty}</p>
         ) : (
           <RowList>{rows}</RowList>
         )}
@@ -272,7 +269,7 @@ export function AttachmentSection({
   return (
     <Section title={title} icon={headingIcon} description={hint} anchorId={anchorId} density="compact">
       <div className="-mt-1 mb-2 flex items-center justify-between gap-3">
-        <span className="text-[12px] text-ink-3">
+        <span className="text-sm text-ink-3">
           {items.length === 0 ? 'Nothing attached' : `${items.length} attached`}
         </span>
         <Button variant="ghost" size="sm" onClick={onAdd} icon={<Plus className="h-3.5 w-3.5" />}>
@@ -280,11 +277,11 @@ export function AttachmentSection({
         </Button>
       </div>
       {items.length === 0 ? (
-        <p className="text-[13px] text-ink-3">{empty}</p>
+        <p className="text-sm text-ink-3">{empty}</p>
       ) : (
         <div className="flex flex-col">{rows}</div>
       )}
-      {footnote && <div className="mt-3 text-[12px] text-ink-3">{footnote}</div>}
+      {footnote && <div className="mt-3 text-sm text-ink-3">{footnote}</div>}
     </Section>
   );
 }

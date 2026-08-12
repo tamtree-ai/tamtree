@@ -61,8 +61,8 @@ export function niceStep(rawMax: number): number {
  */
 const OUTCOME_SEGMENTS: { key: 'redacted' | 'blocked' | 'to_human'; label: string; color: string }[] = [
   { key: 'redacted', label: 'redacted', color: 'var(--running)' },
-  { key: 'blocked', label: 'blocked or pulled back', color: 'var(--critical)' },
-  { key: 'to_human', label: 'sent to a human', color: 'var(--warning)' },
+  { key: 'blocked', label: 'blocked or pulled back', color: 'var(--danger)' },
+  { key: 'to_human', label: 'sent to a human', color: 'var(--warn)' },
 ];
 
 function bucketLabel(iso: string, bucket: 'hour' | 'day'): string {
@@ -125,7 +125,7 @@ export function TrustTimeline({ points, bucket, onSelectBucket }: TrustTimelineP
                     x2={W - PAD_R}
                     y1={gy}
                     y2={gy}
-                    stroke={i === 0 ? 'var(--hairline-2)' : 'var(--grid)'}
+                    stroke={i === 0 ? 'var(--line-2)' : 'var(--grid)'}
                   />
                   <text x={PAD_L - 8} y={gy + 3.5} textAnchor="end">
                     {value}
@@ -186,7 +186,7 @@ export function TrustTimeline({ points, bucket, onSelectBucket }: TrustTimelineP
                 {point.stepped_in > 0 ? (
                   outcomeRects
                 ) : (
-                  <rect x={x0} y={baseline - 3} width={barWidth} height={3} rx={1.5} fill="var(--hairline-2)" />
+                  <rect x={x0} y={baseline - 3} width={barWidth} height={3} rx={1.5} fill="var(--line-2)" />
                 )}
                 {point.errored > 0 && (
                   <rect
@@ -194,7 +194,7 @@ export function TrustTimeline({ points, bucket, onSelectBucket }: TrustTimelineP
                     y={baseline - erroredHeight}
                     width={barWidth}
                     height={erroredHeight}
-                    fill="var(--serious)"
+                    fill="var(--danger)"
                     opacity={0.55}
                   />
                 )}
@@ -229,25 +229,25 @@ export function TrustTimeline({ points, bucket, onSelectBucket }: TrustTimelineP
         </svg>
       </div>
 
-      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] text-ink-3">
+      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-3">
         {OUTCOME_SEGMENTS.map(({ key, label, color }) => (
           <span key={key} className="flex items-center gap-1.5">
-            <span aria-hidden className="inline-block size-2 rounded-[3px]" style={{ background: color }} />
+            <span aria-hidden className="inline-block size-2 rounded-sm" style={{ background: color }} />
             {label}
           </span>
         ))}
         <span className="flex items-center gap-1.5">
           <span
             aria-hidden
-            className="inline-block size-2 rounded-[3px]"
-            style={{ background: 'var(--serious)', opacity: 0.55 }}
+            className="inline-block size-2 rounded-sm"
+            style={{ background: 'var(--danger)', opacity: 0.55 }}
           />
           couldn’t run
         </span>
       </div>
 
       {allZero && (
-        <p className="mt-2 text-[12px] text-ink-3">No checks stepped in during this window.</p>
+        <p className="mt-2 text-sm text-ink-3">No checks stepped in during this window.</p>
       )}
 
       <table className="sr-only">

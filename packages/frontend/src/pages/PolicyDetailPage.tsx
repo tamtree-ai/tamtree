@@ -14,11 +14,12 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { FileText, History, ShieldCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
-import { Badge } from '../components/ui/badge';
-import { Button } from '../components/ui/button';
+import { Badge, Button, DETAIL_GRID_COLUMNS, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, MetaBar, PageHeader, Section, StickyActionBar, fieldClass } from '../components/ui';
+import { usePageHeader } from '../layouts/AppShell';
 import { listEvalSuites } from '../lib/evals';
 import { formatTimestamp } from '../lib/format';
 import { getJudgeProfile, listGuardrails, actionOutcome } from '../lib/guardrails';
@@ -33,18 +34,10 @@ import {
 import { useSession } from '../lib/session';
 import { cn } from '../lib/utils';
 
-function BackLink() {
-  return (
-    <Link to="/trust" className="text-sm text-brand hover:underline">
-      ← Trust
-    </Link>
-  );
-}
-
 function enforcementBadge(policy: Policy) {
   const mandatory = policy.enforcement === 'mandatory';
   return (
-    <Badge tone={mandatory ? 'critical' : 'neutral'}>
+    <Badge tone={mandatory ? 'danger' : 'neutral'}>
       {mandatory ? 'Mandatory' : 'Advisory'} · v{policy.version}
     </Badge>
   );
@@ -56,6 +49,12 @@ export function PolicyDetailPage() {
   const queryClient = useQueryClient();
   const { data: session } = useSession();
   const canGovern = session?.role === 'owner' || session?.role === 'admin';
+
+  /* The shell owns the header, and `back` is what turns its title into the
+     back link — which is why the page renders no in-page one. The icon is the
+     same lucide glyph as /trust's sidebar entry, so a policy reads as having
+     come from there. */
+  usePageHeader({ title: 'Policy Details', icon: ShieldCheck, back: '/trust' });
 
   const policies = useQuery({ queryKey: ['policies'], queryFn: listPolicies });
   const policy = policies.data?.items.find((entry) => entry.id === id) ?? null;
@@ -90,7 +89,6 @@ export function PolicyDetailPage() {
   if (policies.isLoading) {
     return (
       <div className="p-8">
-        <BackLink />
         <p className="mt-6 text-sm text-ink-3">Loading…</p>
       </div>
     );
@@ -99,86 +97,69 @@ export function PolicyDetailPage() {
   if (!policy) {
     return (
       <div className="p-8">
-        <BackLink />
-        <p className="mt-6 text-sm text-ink-3">This policy doesn’t exist, or it was removed.</p>
+        <p className="text-sm text-ink-3">This policy doesn’t exist, or it was removed.</p>
       </div>
     );
   }
 
   return (
-    <div className="p-8">
-      <BackLink />
+    <div className={DETAIL_PAGE_FRAME_STICKY}>
+      <div className={DETAIL_PAGE_WRAPPER}>
+        <PageHeader
+          eyebrow={
+            <MetaBar
+              items={[
+                enforcementBadge(policy),
+                `Updated ${formatTimestamp(policy.updated_at)}`,
+              ]}
+            />
+          }
+          title={policy.name}
+          lede="Every agent reads this before every reply."
+          actions={
+            <Button
+              variant="ghost"
+              icon={<History className="h-4 w-4" aria-hidden />}
+              onClick={() => setShowHistory((open) => !open)}
+            >
+              {showHistory ? 'Hide history' : 'History'}
+            </Button>
+          }
+        />
 
-      <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="font-display text-xl font-semibold text-ink">{policy.name}</h1>
-            {enforcementBadge(policy)}
-          </div>
-          <p className="mt-1 text-sm text-ink-3">
-            Every agent reads this before every reply.
+        {locked && (
+          <p className="text-sm text-ink-3">
+            Only owners and admins can edit a mandatory policy. Every change is recorded in the
+            audit log.
           </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="ghost" onClick={() => setShowHistory((open) => !open)}>
-            {showHistory ? 'Hide history' : 'History'}
-          </Button>
-          <Button
-            disabled={!dirty || save.isPending || locked}
-            title={locked ? 'Only owners and admins can edit a mandatory policy' : undefined}
-            onClick={() => save.mutate()}
+        )}
+
+      <div className="grid gap-6" style={{ gridTemplateColumns: DETAIL_GRID_COLUMNS }}>
+        <div className="flex flex-col gap-5">
+          <Section
+            density="page"
+            icon={FileText}
+            title="The document"
+            description="Every agent reads this before every reply. Write the rules in markdown, in the words you would use with a new colleague."
           >
-            {save.isPending ? 'Saving…' : `Save as v${policy.version + 1}`}
-          </Button>
-        </div>
-      </div>
-
-      {locked && (
-        <p className="mt-3 text-[12.5px] text-ink-3">
-          Only owners and admins can edit a mandatory policy. Every change is recorded in the
-          audit log.
-        </p>
-      )}
-
-      <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-        <div>
-          <label htmlFor="policy-body" className="text-[12.5px] font-medium text-ink-2">
-            Policy text — every agent reads this before every reply.
-          </label>
-          <textarea
-            id="policy-body"
-            rows={22}
-            value={body}
-            disabled={locked}
-            onChange={(event) => setDraft(event.target.value)}
-            className={cn(
-              'mt-1.5 w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[9px] font-mono text-[13px] text-ink',
-              'placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
-              'disabled:opacity-70',
-            )}
-            placeholder="Write your rules in markdown…"
-          />
-          <div className="mt-2 flex flex-wrap items-center gap-3 text-[12px] text-ink-3">
-            {dirty ? (
-              <>
-                <span className="text-warning-ink">Unsaved changes</span>
-                <button
-                  type="button"
-                  className="hover:text-ink-2"
-                  onClick={() => setDraft(null)}
-                >
-                  Discard
-                </button>
-              </>
-            ) : (
-              <span>Last updated {formatTimestamp(policy.updated_at)}</span>
-            )}
-            {save.isError && (
-              <span className="text-critical-ink">
-                {save.error instanceof Error ? save.error.message : 'Something went wrong.'}
-              </span>
-            )}
-          </div>
+            <div className="p-5">
+              {/* `Section` names itself via aria-labelledby, so the heading
+                  above and this control must not share a name — two elements
+                  answering to "Policy text" is ambiguous to a screen reader
+                  and to `getByLabelText` alike. The heading names the section,
+                  this names the field. */}
+              <textarea
+                id="policy-body"
+                aria-label="Policy text"
+                rows={22}
+                value={body}
+                disabled={locked}
+                onChange={(event) => setDraft(event.target.value)}
+                className={cn(fieldClass, 'font-mono leading-[1.55]')}
+                placeholder="Write your rules in markdown…"
+              />
+            </div>
+          </Section>
 
           {showHistory && (
             <VersionHistory
@@ -192,13 +173,13 @@ export function PolicyDetailPage() {
           )}
         </div>
 
-        <div className="flex flex-col gap-4">
+        <div className="sticky top-20 flex flex-col gap-4 self-start">
           <EnforcementPanel policy={policy} />
           <AppliesTo policy={policy} />
           {canGovern && (
             <button
               type="button"
-              className="self-start text-[12px] text-ink-3 hover:text-critical-ink"
+              className="self-start text-sm text-ink-3 hover:text-ink"
               onClick={() => navigate('/trust')}
             >
               Manage all policies →
@@ -206,6 +187,34 @@ export function PolicyDetailPage() {
           )}
         </div>
       </div>
+      </div>
+
+      {/* Saving is append-only, so the label names the version it will write —
+          this is the one place the plain-save rule bends, because "Save" would
+          hide that the old version survives. */}
+      <StickyActionBar
+        visible={dirty && !locked}
+        label="Unsaved policy changes"
+        left={
+          save.isError ? (
+            <span className="text-danger-ink">
+              {save.error instanceof Error ? save.error.message : 'Something went wrong.'}
+            </span>
+          ) : (
+            <span>You have unsaved changes.</span>
+          )
+        }
+        actions={
+          <>
+            <Button variant="ghost" disabled={save.isPending} onClick={() => setDraft(null)}>
+              Discard
+            </Button>
+            <Button disabled={save.isPending} onClick={() => save.mutate()}>
+              {save.isPending ? 'Saving…' : `Save as v${policy.version + 1}`}
+            </Button>
+          </>
+        }
+      />
     </div>
   );
 }
@@ -236,34 +245,34 @@ function VersionHistory({
   };
 
   return (
-    <div className="mt-5 rounded border border-hairline bg-surface p-4 shadow-card">
-      <h2 className="text-[14px] font-semibold text-ink">History</h2>
-      <p className="mt-0.5 text-[12px] text-ink-3">
+    <div className="mt-5 rounded border border-line bg-surface p-4">
+      <h2 className="text-base font-semibold text-ink">History</h2>
+      <p className="mt-0.5 text-sm text-ink-3">
         Every edit is kept. Restoring loads an old version into the editor — saving it creates
         the next version, so nothing is overwritten.
       </p>
 
-      {versions.isLoading && <p className="mt-3 text-[12.5px] text-ink-3">Loading…</p>}
+      {versions.isLoading && <p className="mt-3 text-sm text-ink-3">Loading…</p>}
       {versions.isError && (
-        <p className="mt-3 text-[12.5px] text-critical-ink">Couldn’t load this policy’s history.</p>
+        <p className="mt-3 text-sm text-danger-ink">Couldn’t load this policy’s history.</p>
       )}
 
       {versions.data && (
-        <ul className="mt-3 divide-y divide-hairline">
+        <ul className="mt-3 divide-y divide-line">
           {versions.data.items.map((entry: PolicyVersion) => (
             <li key={entry.id} className="flex items-center justify-between gap-3 py-2">
-              <span className="text-[12.5px] text-ink-2">
+              <span className="text-sm text-ink-2">
                 v{entry.version}
-                {entry.is_active && <span className="ml-2 text-[11.5px] text-ink-3">current</span>}
+                {entry.is_active && <span className="ml-2 text-xs text-ink-3">current</span>}
               </span>
               <span className="flex items-center gap-3">
-                <span className="text-[11.5px] text-ink-3">
+                <span className="text-xs text-ink-3">
                   {formatTimestamp(entry.created_at)}
                 </span>
                 {!entry.is_active && (
                   <button
                     type="button"
-                    className="text-[12px] text-brand hover:underline disabled:opacity-50"
+                    className="text-sm text-brand hover:underline disabled:opacity-50"
                     disabled={disabled || busy !== null}
                     onClick={() => void restore(entry.version)}
                   >
@@ -291,14 +300,14 @@ function EnforcementRow({
   children: React.ReactNode;
 }) {
   return (
-    <li className="border-b border-hairline py-3 last:border-b-0 last:pb-0">
+    <li className="border-b border-line py-3 last:border-b-0 last:pb-0">
       <div className="flex items-center justify-between gap-3">
-        <span className="text-[12.5px] font-medium text-ink">{title}</span>
-        <Badge tone={tone === 'on' ? 'good' : 'neutral'} size="xs" className="shrink-0">
+        <span className="text-sm font-medium text-ink">{title}</span>
+        <Badge tone={tone === 'on' ? 'good' : 'neutral'} className="shrink-0">
           {state}
         </Badge>
       </div>
-      <p className="mt-0.5 text-[12px] text-ink-3">{children}</p>
+      <p className="mt-0.5 text-sm text-ink-3">{children}</p>
     </li>
   );
 }
@@ -332,8 +341,8 @@ function EnforcementPanel({ policy }: { policy: Policy }) {
   const gated = mandatory && policySuites.length > 0;
 
   return (
-    <section className="rounded border border-hairline bg-surface p-4 shadow-card">
-      <h2 className="text-[15px] font-semibold text-ink">How it’s enforced</h2>
+    <section className="rounded border border-line bg-surface p-4">
+      <h2 className="text-lg font-semibold text-ink">How it’s enforced</h2>
       <ul className="mt-1">
         <EnforcementRow title="Read by every agent, every turn" state="Always on" tone="on">
           Compiled into the very top of each agent’s instructions, before anything else it is
@@ -415,9 +424,9 @@ function EnforcementPanel({ policy }: { policy: Policy }) {
 function AppliesTo({ policy }: { policy: Policy }) {
   const mandatory = policy.enforcement === 'mandatory';
   return (
-    <section className="rounded border border-hairline bg-surface p-4 shadow-card">
-      <h2 className="text-[15px] font-semibold text-ink">Applies to</h2>
-      <p className="mt-1 text-[12.5px] text-ink-2">
+    <section className="rounded border border-line bg-surface p-4">
+      <h2 className="text-lg font-semibold text-ink">Applies to</h2>
+      <p className="mt-1 text-sm text-ink-2">
         {mandatory ? (
           <>
             <span className="font-medium text-ink">All agents</span> · no opt-out. Imported

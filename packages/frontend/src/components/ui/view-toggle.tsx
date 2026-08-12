@@ -35,7 +35,7 @@ export function ViewToggle<T extends string>({
       role="radiogroup"
       aria-label={ariaLabel}
       className={cn(
-        'inline-flex overflow-hidden rounded-[10px] border border-hairline',
+        'inline-flex overflow-hidden rounded-md border border-line',
         className,
       )}
     >

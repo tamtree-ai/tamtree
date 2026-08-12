@@ -1,28 +1,29 @@
 /* Canvas v4 tokens — motion and edge weights.
    ------------------------------------------------------------------------
    Imported by `src/index.css` (which owns every other token). Two families
-   live here because both are new vocabulary the rest of the app doesn't have
-   yet, and both are consumed almost entirely by the editor:
+   live here because both are vocabulary the rest of the app doesn't have, and
+   both are consumed almost entirely by the editor:
 
    - **Motion**: four durations and three easings, from the canvas v4 mock's
-     `:root`. The app already had `--dur-fast`/`--dur-base`/`--ease` (A5); those
-     stay for their existing consumers, and these supersede them for new work —
-     they name the *job* (micro/short/moderate/slow), which is what makes a
-     canvas full of independently-animating parts feel like one system.
-   - **Edges**: React Flow connections used `--hairline-2`, which is a *border*
-     colour. Once tiles gained borders of their own (PR 2), an edge drawn in the
-     same value stopped reading as a connection at all. Edges get their own
-     tokens and their own weight scale.
+     `:root`. They name the *job* (micro/short/moderate/slow), which is what
+     makes a canvas full of independently-animating parts feel like one system.
+     The app's own two-step scale (`--fast`/`--base` in index.css) covers
+     everything outside the canvas; `--motion-easing-standard` is kept in step
+     with Meridian's `--ease` so the two scales curve identically.
+   - **Edges**: React Flow connections used to draw in a *border* colour. Once
+     tiles gained borders of their own (PR 2), an edge in the same value stopped
+     reading as a connection at all. Edges get their own tokens and their own
+     weight scale.
 
    Every value is defined for both themes. The mock was light-only by an
    explicit scope cut; the product is not.
 
    Colour note: `--edge`/`--edge-done` are meaningful graphics, not decoration,
-   so they clear WCAG 1.4.11's 3:1 against the canvas backdrop (`--page`) in
-   both themes — verified with the relative-luminance formula, the same way
-   `--ink-3` and `--good`/`--warning` were (see index.css). Light `--edge`
-   lands at 3.09:1; dark `--edge` at 3.21:1. Do not lighten either without
-   redoing that arithmetic. */
+   so they clear WCAG 1.4.11's 3:1 against the canvas backdrop (`--page`) in both
+   themes — verified with the relative-luminance formula, the same way `--ink-3`
+   and the state hues were (see index.css). Light `--edge` lands at 3.31:1 and
+   `--edge-done` at 5.19:1; dark `--edge` at 3.48:1 and `--edge-done` at 5.44:1.
+   Do not lighten either without redoing that arithmetic. */
 
 :root {
   /* Motion — duration names the job, not the number, so a canvas full of
@@ -35,25 +36,27 @@
   --motion-duration-short: 200ms;
   --motion-duration-moderate: 350ms;
   --motion-duration-slow: 600ms;
-  --motion-easing-standard: cubic-bezier(0.2, 0.7, 0.2, 1);
+  /* Identical curve to index.css's `--ease`. Two easings that are *nearly* the
+     same read as a bug in whichever one you notice second. */
+  --motion-easing-standard: cubic-bezier(0.2, 0.6, 0.3, 1);
   --motion-easing-enter: cubic-bezier(0, 0, 0.2, 1);
   --motion-easing-exit: cubic-bezier(0.4, 0, 1, 1);
 
   /* Edges — resting, traversed-by-a-run, and the hot/insert state. The three
      weights are the mock's; 2.25px for traversed is deliberate (it reads as
      "heavier" beside 2px without the jump to 3px, which is reserved for hot). */
-  --edge: #948a7e;
-  --edge-done: #6b6157;
+  --edge: #7c8ba1;
+  --edge-done: #5b6b82;
   --edge-w: 2px;
   --edge-w-done: 2.25px;
   --edge-w-hot: 3px;
 
   /* The canvas dot grid. Not `--grid`: that token is shared with the chart
      gridlines on /trust and the insights bars, where near-invisible is the
-     correct answer. A canvas needs its ground to actually read as ground —
-     it's what tells you the surface is infinite and gives panning something to
-     move against — so it gets its own value, a step darker. */
-  --canvas-dot: #ded8d1;
+     correct answer. A canvas needs its ground to actually read as ground — it's
+     what tells you the surface is infinite and gives panning something to move
+     against — so it gets its own value, a step darker. */
+  --canvas-dot: #dbe2ea;
 }
 
 /* Dark — the two blocks below must stay identical to each other (copy-paste
@@ -61,15 +64,15 @@
    Durations and easings are theme-independent and so appear in neither. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --edge: #6b6157;
-    --edge-done: #9c8f7f;
-    --canvas-dot: #3b3129;
+    --edge: #5a6b85;
+    --edge-done: #7c8ba1;
+    --canvas-dot: #263141;
   }
 }
 :root[data-theme='dark'] {
-  --edge: #6b6157;
-  --edge-done: #9c8f7f;
-  --canvas-dot: #3b3129;
+  --edge: #5a6b85;
+  --edge-done: #7c8ba1;
+  --canvas-dot: #263141;
 }
 
 /* The running tile's pulse. A halo that expands and fades out of the tile's

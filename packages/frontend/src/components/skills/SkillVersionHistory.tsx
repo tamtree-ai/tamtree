@@ -17,12 +17,7 @@ import { useState } from 'react';
 
 import { SkillStatusBadge } from './SkillStatusBadge';
 import type { SkillEditor } from './useSkillEditor';
-import { Badge } from '../ui/badge';
-import { ConfirmDialog } from '../ui/confirm-dialog';
-import { RailEmpty, RailWidget } from '../ui/rail-widget';
-import { Skeleton } from '../ui/skeleton';
-import { SlidePanel } from '../ui/slide-panel';
-import { useToast } from '../ui/toast';
+import { Badge, ConfirmDialog, RailEmpty, RailWidget, Skeleton, SlidePanel, useToast } from '../ui';
 import { relativeTime } from '../../lib/format';
 import { getSkillVersion, listSkillVersions, type SkillVersionSummary } from '../../lib/skills';
 
@@ -33,14 +28,14 @@ function VersionRow({ item, onClick }: { item: SkillVersionSummary; onClick: () 
     <button
       type="button"
       onClick={onClick}
-      className="flex w-full items-center justify-between gap-2 border-t border-hairline py-1.5 text-left text-[13px] text-ink first:border-0 hover:text-brand"
+      className="flex w-full items-center justify-between gap-2 border-t border-line py-1.5 text-left text-sm text-ink first:border-0 hover:text-brand"
     >
       <span className="min-w-0 truncate">
         v{item.version} · {relativeTime(item.created_at)}
       </span>
       <span className="flex shrink-0 items-center gap-1.5">
-        {item.is_active && <Badge tone="brand" size="xs">Active</Badge>}
-        <SkillStatusBadge status={item.scan_status} size="xs" />
+        {item.is_active && <Badge tone="brand">Active</Badge>}
+        <SkillStatusBadge status={item.scan_status} />
       </span>
     </button>
   );
@@ -85,7 +80,7 @@ export function SkillVersionHistoryWidget({
         {versions.isLoading ? (
           <Skeleton className="h-4 w-full" />
         ) : versions.isError ? (
-          <p className="text-[13px] text-ink-3">Couldn’t load version history.</p>
+          <p className="text-sm text-ink-3">Couldn’t load version history.</p>
         ) : items.length === 0 ? (
           <RailEmpty>No versions yet</RailEmpty>
         ) : (
@@ -157,7 +152,7 @@ function SkillVersionDetailPanel({
           type="button"
           onClick={() => setConfirming(true)}
           disabled={!detail.data}
-          className="text-[14px] font-bold text-brand hover:underline disabled:opacity-50"
+          className="text-base font-bold text-brand hover:underline disabled:opacity-50"
         >
           Restore this version
         </button>
@@ -170,11 +165,11 @@ function SkillVersionDetailPanel({
           <Skeleton className="h-24 w-full" />
         </div>
       ) : (
-        <div className="flex flex-col gap-4 text-[13px]">
+        <div className="flex flex-col gap-4 text-sm">
           <div className="flex items-center gap-2">
-            <SkillStatusBadge status={detail.data.scan_status} size="xs" />
+            <SkillStatusBadge status={detail.data.scan_status} />
             {detail.data.is_active && (
-              <Badge tone="brand" size="xs">
+              <Badge tone="brand">
                 Active
               </Badge>
             )}
@@ -183,7 +178,7 @@ function SkillVersionDetailPanel({
             <span className="text-xs font-semibold tracking-[0.06em] text-ink-3 uppercase">
               SKILL.md
             </span>
-            <pre className="overflow-x-auto rounded border border-hairline bg-nested px-3 py-2.5 font-mono text-[12px] whitespace-pre-wrap text-ink-2">
+            <pre className="overflow-x-auto rounded border border-line bg-nested px-3 py-2.5 font-mono text-sm whitespace-pre-wrap text-ink-2">
               {detail.data.content_md}
             </pre>
           </div>

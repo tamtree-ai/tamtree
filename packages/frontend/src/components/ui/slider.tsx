@@ -1,7 +1,7 @@
 /**
  * Slider — shadcn-style wrapper over Radix Slider, matching the field recipe the
  * Select and Switch primitives already use (hairline track, brand fill, the
- * brand-glow focus ring).
+ * brand-ring focus ring).
  *
  * The design system's first slider, added for the P1.1 "Keywords <-> Meaning"
  * control and reused by the retrieval settings card, the RAG node inspector
@@ -31,13 +31,13 @@ export const Slider = forwardRef<
     )}
     {...props}
   >
-    <SliderPrimitive.Track className="relative h-1.5 w-full grow overflow-hidden rounded-full bg-hairline-2">
+    <SliderPrimitive.Track className="relative h-1.5 w-full grow overflow-hidden rounded-full bg-line-2">
       <SliderPrimitive.Range className="absolute h-full bg-brand" />
     </SliderPrimitive.Track>
     <SliderPrimitive.Thumb
       className={cn(
-        'block size-4 rounded-full border border-hairline-2 bg-surface shadow-card transition-shadow',
-        'focus-visible:shadow-[0_0_0_3px_var(--brand-glow)] focus-visible:outline-none',
+        'block size-4 rounded-full border border-line-2 bg-surface transition-shadow',
+        'focus-visible:shadow-[0_0_0_3px_var(--brand-ring)] focus-visible:outline-none',
         'disabled:pointer-events-none',
       )}
     />

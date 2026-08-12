@@ -14,20 +14,19 @@
 
 import { useState } from 'react';
 
-import { Label } from './ui/label';
-import { Switch } from './ui/switch';
-import { CONTROL_CLASS, toText } from '../editor/controls';
-import type { CredentialRequirement, ParamField } from '../editor/types';
-import type { Extension, ProbeResult } from '../lib/extensions';
-import { probeExtension } from '../lib/extensions';
-import { cn } from '../lib/utils';
+import { Label, Switch } from '../ui';
+import { CONTROL_CLASS, toText } from '../../editor/controls';
+import type { CredentialRequirement, ParamField } from '../../editor/types';
+import type { Extension, ProbeResult } from '../../lib/extensions';
+import { probeExtension } from '../../lib/extensions';
+import { cn } from '../../lib/utils';
 import {
   CredentialControl,
   JsonControl,
   type LoadOptionsContext,
   SelectControl,
   isFieldVisible,
-} from './fields/paramFields';
+} from '../fields/paramFields';
 
 export interface ExtensionConfigValue {
   config: Record<string, unknown>;
@@ -98,7 +97,7 @@ function ParamControl({
         {(field.options ?? []).map((option) => (
           <label
             key={option.value}
-            className="flex cursor-pointer items-center gap-2 text-[13px] text-ink"
+            className="flex cursor-pointer items-center gap-2 text-sm text-ink"
           >
             <input
               type="checkbox"
@@ -175,22 +174,22 @@ export function ExtensionConfigForm({ extension, value, onChange, readOnlyProbe 
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-1">
         <div className="flex items-center gap-2">
-          <span className="text-[14px] font-semibold text-ink">{manifest.display_name}</span>
+          <span className="text-base font-semibold text-ink">{manifest.display_name}</span>
           {/* Tier is provenance, never a behavioural branch (§17.8). */}
-          <span className="rounded-[5px] border border-hairline-2 px-1.5 py-px text-[11px] text-ink-3">
+          <span className="rounded-sm border border-line-2 px-1.5 py-px text-xs text-ink-3">
             {manifest.tier === 'declarative' ? 'No-code' : 'Plugin'}
           </span>
           {manifest.badges.map((badge) => (
             <span
               key={badge}
-              className="rounded-[5px] bg-surface-2 px-1.5 py-px text-[11px] text-ink-3"
+              className="rounded-sm bg-surface-2 px-1.5 py-px text-xs text-ink-3"
             >
               {badge}
             </span>
           ))}
         </div>
         {manifest.description && (
-          <p className="text-[12px] text-ink-3">{manifest.description}</p>
+          <p className="text-sm text-ink-3">{manifest.description}</p>
         )}
       </div>
 
@@ -200,7 +199,7 @@ export function ExtensionConfigForm({ extension, value, onChange, readOnlyProbe 
           <div key={field.name} className="flex flex-col gap-1.5">
             <Label>
               {field.label}
-              {field.required && <span className="ml-0.5 text-critical-ink">*</span>}
+              {field.required && <span className="ml-0.5 text-danger-ink">*</span>}
             </Label>
             <ParamControl
               field={field}
@@ -213,7 +212,7 @@ export function ExtensionConfigForm({ extension, value, onChange, readOnlyProbe 
                 credentialId: Object.values(value.credentials)[0] ?? null,
               }}
             />
-            {field.description && <p className="text-[12px] text-ink-3">{field.description}</p>}
+            {field.description && <p className="text-sm text-ink-3">{field.description}</p>}
           </div>
         ))}
 
@@ -221,7 +220,7 @@ export function ExtensionConfigForm({ extension, value, onChange, readOnlyProbe 
         <div key={requirement.type} className="flex flex-col gap-1.5">
           <Label>
             {requirement.type}
-            {(requirement.required ?? true) && <span className="ml-0.5 text-critical-ink">*</span>}
+            {(requirement.required ?? true) && <span className="ml-0.5 text-danger-ink">*</span>}
           </Label>
           <CredentialControl
             value={value.credentials[requirement.type] ?? ''}
@@ -249,8 +248,8 @@ export function ExtensionConfigForm({ extension, value, onChange, readOnlyProbe 
             <p
               role="status"
               className={cn(
-                'text-[12px]',
-                probe.ok ? 'text-success-ink' : 'text-critical-ink',
+                'text-sm',
+                probe.ok ? 'text-success-ink' : 'text-danger-ink',
               )}
             >
               {probe.ok ? 'Connected.' : 'Could not connect.'} {probe.detail}
@@ -260,12 +259,12 @@ export function ExtensionConfigForm({ extension, value, onChange, readOnlyProbe 
             // The declarative tier's inner loop (H4). "Connected." tells an
             // author nothing about whether `record_path` found the right thing;
             // the records do. Code-tier probes send none and this stays absent.
-            <details className="text-[12px]">
+            <details className="text-sm">
               <summary className="cursor-pointer font-semibold text-ink-2">
                 {probe.record_count_on_page} record
                 {probe.record_count_on_page === 1 ? '' : 's'} on the first page
               </summary>
-              <pre className="mt-1.5 max-h-64 overflow-auto rounded bg-surface-2 p-2 text-[11px]">
+              <pre className="mt-1.5 max-h-64 overflow-auto rounded bg-surface-2 p-2 text-xs">
                 {JSON.stringify(probe.sample_records, null, 2)}
               </pre>
             </details>
@@ -278,7 +277,7 @@ export function ExtensionConfigForm({ extension, value, onChange, readOnlyProbe 
           href={manifest.docs_url}
           target="_blank"
           rel="noreferrer"
-          className="self-start text-[12px] font-semibold text-brand hover:underline"
+          className="self-start text-sm font-semibold text-brand hover:underline"
         >
           Setup guide
         </a>

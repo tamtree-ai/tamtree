@@ -16,17 +16,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectLabel,
-  SelectSeparator,
-  SelectTrigger,
-  SelectValue,
-} from '../components/ui/select';
-import { ModelChip } from '../components/ui/model-chip';
+import { ModelChip, Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from '../components/ui';
 import { cn } from '../lib/utils';
 import { listModelProfiles } from '../lib/models';
 import { listRoutingRules, MODEL_TIER_HINT, MODEL_TIER_LABEL, MODEL_TIERS } from '../lib/routing';
@@ -102,7 +92,7 @@ export function ModelPickerControl({
     return (
       <div className="flex flex-col gap-1.5">
         <input
-          className={cn(CONTROL_CLASS, 'font-mono text-[12px]')}
+          className={cn(CONTROL_CLASS, 'font-mono text-sm')}
           aria-label="Model expression"
           spellCheck={false}
           value={profileText}
@@ -111,7 +101,7 @@ export function ModelPickerControl({
         />
         <button
           type="button"
-          className="self-start text-[12px] font-semibold text-brand hover:underline"
+          className="self-start text-sm font-semibold text-brand hover:underline"
           onClick={() => {
             setFxMode(false);
             onChange('model_profile', '');
@@ -129,7 +119,7 @@ export function ModelPickerControl({
   if (profiles.isError) {
     return (
       <input
-        className={cn(CONTROL_CLASS, 'font-mono text-[12px]')}
+        className={cn(CONTROL_CLASS, 'font-mono text-sm')}
         aria-label="Model"
         spellCheck={false}
         value={profileText}
@@ -155,7 +145,7 @@ export function ModelPickerControl({
       <Select value={selected} onValueChange={onValueChange} disabled={profiles.isLoading}>
         <SelectTrigger
           aria-label="Model"
-          className={cn(unknownProfile && 'text-critical-ink')}
+          className={cn(unknownProfile && 'text-danger-ink')}
         >
           <SelectValue placeholder={profiles.isLoading ? 'Loading models…' : 'Choose a model'} />
         </SelectTrigger>
@@ -197,7 +187,7 @@ export function ModelPickerControl({
             {unknownProfile && (
               <SelectItem
                 value={`profile:${profileText}`}
-                className="text-critical-ink"
+                className="text-danger-ink"
                 hint="unknown — pick another"
               >
                 {profileText}
@@ -205,16 +195,16 @@ export function ModelPickerControl({
             )}
           </SelectGroup>
           <SelectSeparator />
-          <SelectItem value={FX_VALUE} className="font-mono text-[12px] text-ink-2">
+          <SelectItem value={FX_VALUE} className="font-mono text-sm text-ink-2">
             ƒx Choose model from step data…
           </SelectItem>
         </SelectContent>
       </Select>
       {unknownProfile && (
-        <p className="text-[12px] text-critical-ink">Unknown model profile — pick another.</p>
+        <p className="text-sm text-danger-ink">Unknown model profile — pick another.</p>
       )}
       {!profiles.isLoading && items.length === 0 && (
-        <p className="text-[12px] text-ink-3">
+        <p className="text-sm text-ink-3">
           <Link to="/models" className="font-semibold text-brand hover:underline">
             Add a model profile →
           </Link>

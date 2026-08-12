@@ -12,7 +12,7 @@
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popover';
+import { Popover, PopoverContent, PopoverTrigger } from '../components/ui';
 import { getNodeOutput, listTriggerHealth } from '../lib/flows';
 import type { PinnedData } from './types';
 
@@ -187,28 +187,28 @@ export function InsertDataMenu({
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="inline-flex items-center gap-1 rounded-[6px] border border-hairline-2 bg-surface px-[8px] py-[3px] text-[12px] text-ink-2 hover:bg-surface-2"
+          className="inline-flex items-center gap-1 rounded-sm border border-line-2 bg-surface px-[8px] py-[3px] text-sm text-ink-2 hover:bg-surface-2"
         >
-          <span aria-hidden className="text-[13px] leading-none">
+          <span aria-hidden className="text-sm leading-none">
             ＋
           </span>
           Insert data
         </button>
       </PopoverTrigger>
       <PopoverContent aria-label="Insert data">
-        <div className="border-b border-hairline px-3 py-2">
-          <p className="text-[12.5px] font-semibold text-ink">Insert data</p>
-          <p className="text-[11.5px] text-ink-3">{subtitle}</p>
+        <div className="border-b border-line px-3 py-2">
+          <p className="text-sm font-semibold text-ink">Insert data</p>
+          <p className="text-xs text-ink-3">{subtitle}</p>
         </div>
         <div className="max-h-[280px] overflow-y-auto py-1">
           {resolved.length === 0 ? (
-            <p className="px-3 py-3 text-[12px] text-ink-3">
+            <p className="px-3 py-3 text-sm text-ink-3">
               Connect a step before this one to insert its data.
             </p>
           ) : (
             resolved.map((step) => (
               <div key={step.id} className="py-1">
-                <p className="flex items-center gap-1 px-3 py-1 text-[10.5px] font-semibold tracking-[.06em] text-ink-3 uppercase">
+                <p className="flex items-center gap-1 px-3 py-1 text-xs font-semibold tracking-[.06em] text-ink-3 uppercase">
                   {step.name}
                   {step.pinned && (
                     <span className="text-brand" title="From pinned data">
@@ -217,15 +217,15 @@ export function InsertDataMenu({
                   )}
                 </p>
                 {step.fields === 'loading' ? (
-                  <p className="px-3 py-1 text-[12px] text-ink-3">Loading…</p>
+                  <p className="px-3 py-1 text-sm text-ink-3">Loading…</p>
                 ) : step.fields === 'unavailable' ? (
-                  <p className="px-3 py-1 text-[12px] text-ink-3">
+                  <p className="px-3 py-1 text-sm text-ink-3">
                     {step.isTrigger
                       ? 'Nothing has come through this trigger yet. Describe its fields on the trigger, or let it run once.'
                       : "Run a test to see this step's fields."}
                   </p>
                 ) : step.fields.length === 0 ? (
-                  <p className="px-3 py-1 text-[12px] text-ink-3">
+                  <p className="px-3 py-1 text-sm text-ink-3">
                     No fields in this step&apos;s output.
                   </p>
                 ) : (
@@ -239,9 +239,9 @@ export function InsertDataMenu({
                       }}
                       className="flex w-full items-baseline gap-2 px-3 py-[5px] text-left hover:bg-surface-2"
                     >
-                      <span className="text-[12.5px] font-medium text-ink">{field.key}</span>
+                      <span className="text-sm font-medium text-ink">{field.key}</span>
                       <span
-                        className="ml-auto truncate font-mono text-[11px] text-ink-3"
+                        className="ml-auto truncate font-mono text-xs text-ink-3"
                         title={field.sample}
                       >
                         {truncate(field.sample)}

@@ -16,6 +16,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 
 import { cn } from '../../lib/utils';
+import { statusEdge, type EdgeTone } from './status-edge';
 
 export interface EntityCardProps {
   /** The whole card navigates here (via the title's stretched `<Link>`). */
@@ -38,18 +39,21 @@ export interface EntityCardProps {
    *  the caller controls (e.g. a pin toggle that stays visible once pinned,
    *  unlike `actions`, which is always hover/focus-only). */
   pin?: ReactNode;
-  /** Border treatment only (TC-D9: never the sole signal — the caller still
-   *  surfaces the reason via a chip, badge or the identity tile). Tokenises
-   *  the mock's yellow/red card border. */
-  tone?: 'neutral' | 'warning' | 'critical';
+  /**
+   * The card's status, drawn as a 3px left edge (Meridian rule 05).
+   *
+   * An edge rather than a tinted border, which is what this used to be: a
+   * whole border in warn or danger makes the *card* look like the problem, and
+   * at three-across it turns a grid into a colour field. The edge puts the
+   * signal on one axis so forty records can be scanned down it, and leaves the
+   * border doing its one job of saying where the card ends.
+   *
+   * Never the sole signal (TC-D9) — the caller still surfaces the reason in a
+   * chip, badge or the identity tile.
+   */
+  tone?: EdgeTone;
   className?: string;
 }
-
-const TONE_BORDER: Record<NonNullable<EntityCardProps['tone']>, string> = {
-  neutral: 'border-hairline hover:border-hairline-2',
-  warning: 'border-warning-ink/35 hover:border-warning-ink/50',
-  critical: 'border-critical-ink/35 hover:border-critical-ink/50',
-};
 
 export function EntityCard({
   to,
@@ -68,8 +72,11 @@ export function EntityCard({
   return (
     <div
       className={cn(
-        'group relative flex min-h-[128px] flex-col gap-3 rounded border bg-surface p-4 shadow-card transition',
-        TONE_BORDER[tone],
+        'group relative flex min-h-[128px] flex-col gap-3 rounded border border-line bg-surface',
+        // The extra 3px of left padding is the edge's width, so the content
+        // column still starts 16px from the card's inside face.
+        'py-4 pr-4 pl-[19px] transition-colors hover:border-line-strong',
+        statusEdge(tone),
         className,
       )}
     >
@@ -79,14 +86,14 @@ export function EntityCard({
           <div className="flex items-center gap-2">
             <Link
               to={to}
-              className="truncate text-[14px] font-medium text-ink after:absolute after:inset-0 hover:underline"
+              className="truncate text-base font-medium text-ink after:absolute after:inset-0 hover:underline"
             >
               {title}
             </Link>
             {badge}
           </div>
           {description && (
-            <div className="mt-0.5 line-clamp-2 text-[12px] text-ink-3">{description}</div>
+            <div className="mt-0.5 line-clamp-2 text-xs text-ink-3">{description}</div>
           )}
         </div>
       </div>
@@ -96,7 +103,7 @@ export function EntityCard({
       {metrics}
 
       {footer && (
-        <div className="mt-auto flex items-center justify-between gap-2 text-[12px] text-ink-3">
+        <div className="mt-auto flex items-center justify-between gap-2 text-xs text-ink-3">
           {footer}
         </div>
       )}

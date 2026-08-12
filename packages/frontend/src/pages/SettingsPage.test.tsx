@@ -148,7 +148,8 @@ afterEach(() => {
 describe('SettingsPage', () => {
   it('shows an admin-only empty state for non-admins', async () => {
     mount('editor');
-    expect(await screen.findByText('Workspace settings are admin-only.')).toBeTruthy();
+    // Now an EmptyState title, which takes no trailing period.
+    expect(await screen.findByText('Workspace settings are admin-only')).toBeTruthy();
     expect(screen.queryByRole('tab', { name: 'Members' })).toBeNull();
   });
 

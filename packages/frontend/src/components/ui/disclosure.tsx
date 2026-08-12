@@ -39,7 +39,7 @@ export function Disclosure({
   return (
     <details
       open={defaultOpen}
-      className={cn('group rounded border border-hairline-2 bg-surface', className)}
+      className={cn('group rounded border border-line-2 bg-surface', className)}
     >
       <summary
         className={cn(
@@ -50,9 +50,9 @@ export function Disclosure({
       >
         {icon && <IconChip icon={icon} tone="neutral" size={32} />}
         <span className="min-w-0 flex-1">
-          <span className="block text-[14px] font-semibold text-ink">{title}</span>
+          <span className="block text-base font-semibold text-ink">{title}</span>
           {description && (
-            <span className="mt-0.5 block text-[12px] text-ink-3">{description}</span>
+            <span className="mt-0.5 block text-xs text-ink-3">{description}</span>
           )}
         </span>
         <ChevronDown
@@ -60,7 +60,7 @@ export function Disclosure({
           className="size-4 shrink-0 text-ink-3 transition-transform group-open:rotate-180"
         />
       </summary>
-      <div className="border-t border-hairline px-4 py-4">{children}</div>
+      <div className="border-t border-line px-4 py-4">{children}</div>
     </details>
   );
 }

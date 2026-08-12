@@ -15,7 +15,7 @@ function renderQueue(items: AttentionItem[]) {
 
 const item = (overrides: Partial<AttentionItem> = {}): AttentionItem => ({
   id: 'item-1',
-  tone: 'critical',
+  tone: 'danger',
   icon: AlertTriangle,
   title: 'Order feed',
   meta: 'the endpoint could not be reached',
@@ -45,12 +45,12 @@ describe('AttentionQueue', () => {
 
   it('lets rows carry different tones in the same list', () => {
     renderQueue([
-      item({ id: 'a', tone: 'critical', title: 'Errored server' }),
-      item({ id: 'b', tone: 'warning', title: 'Never synced' }),
+      item({ id: 'a', tone: 'danger', title: 'Errored server' }),
+      item({ id: 'b', tone: 'warn', title: 'Never synced' }),
       item({ id: 'c', tone: 'neutral', title: 'Stale 30d+' }),
     ]);
-    expect(screen.getByText('Errored server').className).toContain('text-critical-ink');
-    expect(screen.getByText('Never synced').className).toContain('text-warning-ink');
+    expect(screen.getByText('Errored server').className).toContain('text-danger-ink');
+    expect(screen.getByText('Never synced').className).toContain('text-warn-ink');
     expect(screen.getByText('Stale 30d+').className).toContain('text-ink');
   });
 });

@@ -15,18 +15,9 @@ import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
-import { Label } from '../components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '../components/ui/select';
+import { Disclosure, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Switch } from '../components/ui';
 import { FilterBuilder, type FilterMap } from '../components/knowledge/FilterBuilder';
 import { listKnowledgeBases } from '../lib/knowledge';
-import { Slider } from '../components/ui/slider';
-import { Switch } from '../components/ui/switch';
 import { cn } from '../lib/utils';
 import { CodeEditor, type CodeLanguage } from './CodeEditor';
 import { CodeGenSection, useCodeGen } from './CodeGenSection';
@@ -57,7 +48,6 @@ import { ModelPickerControl } from './ModelPickerControl';
 import type { UpstreamRef } from './InsertDataMenu';
 import { tileFor } from './tiles';
 import { TONE_DOT, healthBadge } from './trigger-health';
-import { Disclosure } from '../components/ui/disclosure';
 import { NodeIcon } from './node-icons';
 import { NodeSettingsSection } from './NodeSettingsSection';
 import { groupParams } from './param-groups';
@@ -155,7 +145,7 @@ function FieldControl(props: FieldControlProps) {
             return (
               <label
                 key={option.value}
-                className="flex cursor-pointer items-center gap-2 text-[13px] text-ink"
+                className="flex cursor-pointer items-center gap-2 text-sm text-ink"
               >
                 <input
                   type="checkbox"
@@ -242,7 +232,7 @@ function CredentialSlotRow({
     <div className="flex flex-col gap-1.5">
       <Label>
         {label}
-        {(requirement.required ?? true) && <span className="ml-0.5 text-critical-ink">*</span>}
+        {(requirement.required ?? true) && <span className="ml-0.5 text-danger-ink">*</span>}
       </Label>
       <CredentialControl
         value={value}
@@ -286,7 +276,7 @@ function AssetPickerRow({
           ))}
         </SelectContent>
       </Select>
-      <p className="text-[12px] text-ink-3">
+      <p className="text-sm text-ink-3">
         {items.length === 0 && 'Nothing in your library yet. '}
         <Link to="/assets" className="font-semibold text-brand hover:underline">
           Open the Asset Library →
@@ -315,7 +305,7 @@ function KnowledgeTargetNotice({ nodeType, kbId }: { nodeType: string; kbId: str
   const writes = nodeType === 'tamtree.knowledge_upsert';
 
   return (
-    <p className="rounded-[8px] bg-surface-2 px-3 py-2 text-[12px] text-ink-2">
+    <p className="rounded-btn bg-surface-2 px-3 py-2 text-sm text-ink-2">
       {!kbId ? (
         writes
           ? 'Choose a knowledge base — it decides how the text is split and which embedding model is used.'
@@ -388,7 +378,7 @@ function InputDataControl({
   return (
     <div className="flex flex-col gap-2">
       {rows.length === 0 && (
-        <p className="text-[12px] text-ink-3">
+        <p className="text-sm text-ink-3">
           No inputs yet — add one to pass a named value into your code as{' '}
           <code className="font-mono text-ink-2">inputs</code>.
         </p>
@@ -401,7 +391,7 @@ function InputDataControl({
               <input
                 aria-label={`Input name ${index + 1}`}
                 placeholder="name"
-                className={cn(CONTROL_CLASS, 'font-mono text-[12px]', 'w-2/5')}
+                className={cn(CONTROL_CLASS, 'font-mono text-sm', 'w-2/5')}
                 value={row.key}
                 spellCheck={false}
                 onChange={(event) => patchLocal(index, { key: event.target.value })}
@@ -410,7 +400,7 @@ function InputDataControl({
               <input
                 aria-label={`Input value ${index + 1}`}
                 placeholder="value or {{ expression }}"
-                className={cn(CONTROL_CLASS, 'font-mono text-[12px]', 'flex-1')}
+                className={cn(CONTROL_CLASS, 'font-mono text-sm', 'flex-1')}
                 value={row.value}
                 spellCheck={false}
                 onChange={(event) => patchLocal(index, { value: event.target.value })}
@@ -419,14 +409,14 @@ function InputDataControl({
               <button
                 type="button"
                 aria-label={`Remove input ${index + 1}`}
-                className="shrink-0 rounded-[6px] border border-hairline-2 px-2 py-[7px] text-[12px] text-ink-3 hover:bg-surface-2"
+                className="shrink-0 rounded-sm border border-line-2 px-2 py-[7px] text-sm text-ink-3 hover:bg-surface-2"
                 onClick={() => commit(rows.filter((_, i) => i !== index))}
               >
                 ✕
               </button>
             </div>
             {isDuplicate && (
-              <p className="text-[12px] text-critical-ink">Two inputs can’t share a name.</p>
+              <p className="text-sm text-danger-ink">Two inputs can’t share a name.</p>
             )}
           </div>
         );
@@ -434,13 +424,13 @@ function InputDataControl({
       <div className="flex items-center justify-between">
         <button
           type="button"
-          className="self-start rounded-[8px] border border-hairline-2 px-2.5 py-1 text-[12px] font-semibold text-ink-2 hover:bg-surface-2"
+          className="self-start rounded-btn border border-line-2 px-2.5 py-1 text-sm font-semibold text-ink-2 hover:bg-surface-2"
           onClick={() => commit([...rows, { key: '', value: '' }])}
         >
           + Add input
         </button>
         {upstreamNames.length > 0 && (
-          <p className="text-[12px] text-ink-3">
+          <p className="text-sm text-ink-3">
             Pull with <code className="font-mono text-ink-2">{'{{ }}'}</code> from{' '}
             {upstreamNames.join(' · ')}
           </p>
@@ -546,7 +536,7 @@ function PackagesControl({
       </div>
 
       {rows.length === 0 && (
-        <p className="text-[12px] text-ink-3">
+        <p className="text-sm text-ink-3">
           No packages yet — add one to import a public PyPI or npm library.
         </p>
       )}
@@ -560,7 +550,7 @@ function PackagesControl({
               <input
                 aria-label={`Package name ${index + 1}`}
                 placeholder="package name"
-                className={cn(CONTROL_CLASS, 'font-mono text-[12px]', 'flex-1')}
+                className={cn(CONTROL_CLASS, 'font-mono text-sm', 'flex-1')}
                 value={row.name}
                 spellCheck={false}
                 onChange={(event) =>
@@ -570,7 +560,7 @@ function PackagesControl({
               <input
                 aria-label={`Package version ${index + 1}`}
                 placeholder="latest"
-                className={cn(CONTROL_CLASS, 'font-mono text-[12px]', 'w-24')}
+                className={cn(CONTROL_CLASS, 'font-mono text-sm', 'w-24')}
                 value={row.version}
                 spellCheck={false}
                 onChange={(event) =>
@@ -582,7 +572,7 @@ function PackagesControl({
               <button
                 type="button"
                 aria-label={`Remove package ${index + 1}`}
-                className="shrink-0 rounded-[6px] border border-hairline-2 px-2 py-[7px] text-[12px] text-ink-3 hover:bg-surface-2"
+                className="shrink-0 rounded-sm border border-line-2 px-2 py-[7px] text-sm text-ink-3 hover:bg-surface-2"
                 onClick={() => commit(rows.filter((_, i) => i !== index))}
               >
                 ✕
@@ -591,11 +581,11 @@ function PackagesControl({
             {row.name && (
               <div className="flex items-center gap-2 pl-0.5">
                 {resolved && !row.version && (
-                  <span className="text-[11px] text-ink-3">locked to {resolved}</span>
+                  <span className="text-xs text-ink-3">locked to {resolved}</span>
                 )}
                 <button
                   type="button"
-                  className="text-[11px] font-semibold text-brand-ink hover:underline"
+                  className="text-xs font-semibold text-brand-ink hover:underline"
                   onClick={() => {
                     void navigator.clipboard?.writeText(snippet);
                     setCopied(row.name);
@@ -604,7 +594,7 @@ function PackagesControl({
                 >
                   {copied === row.name ? 'Copied' : 'Copy import'}
                 </button>
-                <code className="truncate font-mono text-[11px] text-ink-3">{snippet}</code>
+                <code className="truncate font-mono text-xs text-ink-3">{snippet}</code>
               </div>
             )}
           </div>
@@ -613,16 +603,16 @@ function PackagesControl({
 
       <button
         type="button"
-        className="self-start rounded-[8px] border border-hairline-2 px-2.5 py-1 text-[12px] font-semibold text-ink-2 hover:bg-surface-2"
+        className="self-start rounded-btn border border-line-2 px-2.5 py-1 text-sm font-semibold text-ink-2 hover:bg-surface-2"
         onClick={() => commit([...rows, { name: '', version: '' }])}
       >
         + Add package
       </button>
 
       {status?.status === 'failed' && status.error && (
-        <p className="text-[12px] text-critical-ink">{status.error}</p>
+        <p className="text-sm text-danger-ink">{status.error}</p>
       )}
-      {field.description && <p className="text-[12px] text-ink-3">{field.description}</p>}
+      {field.description && <p className="text-sm text-ink-3">{field.description}</p>}
     </div>
   );
 }
@@ -633,9 +623,9 @@ function PackageStatusChip({ status }: { status: PackageSet['status'] }) {
   return (
     <span
       className={cn(
-        'rounded-[6px] px-1.5 py-[2px] text-[11px] font-semibold',
+        'rounded-sm px-1.5 py-[2px] text-xs font-semibold',
         status === 'ready' && 'bg-positive-soft text-positive-ink',
-        status === 'failed' && 'bg-critical-soft text-critical-ink',
+        status === 'failed' && 'bg-danger-soft text-danger-ink',
         status === 'resolving' && 'bg-surface-2 text-ink-3',
       )}
     >
@@ -672,7 +662,7 @@ function NetworkControl({
       {level === 'allowlist' && (
         <div className="flex flex-col gap-2 pt-1">
           {rows.length === 0 && (
-            <p className="text-[12px] text-ink-3">
+            <p className="text-sm text-ink-3">
               No websites yet — your code can’t reach anything until you add one.
             </p>
           )}
@@ -681,7 +671,7 @@ function NetworkControl({
               <input
                 aria-label={`Allowed website ${index + 1}`}
                 placeholder="api.example.com"
-                className={cn(CONTROL_CLASS, 'font-mono text-[12px]', 'flex-1')}
+                className={cn(CONTROL_CLASS, 'font-mono text-sm', 'flex-1')}
                 value={host}
                 spellCheck={false}
                 onChange={(event) =>
@@ -691,7 +681,7 @@ function NetworkControl({
               <button
                 type="button"
                 aria-label={`Remove website ${index + 1}`}
-                className="shrink-0 rounded-[6px] border border-hairline-2 px-2 py-[7px] text-[12px] text-ink-3 hover:bg-surface-2"
+                className="shrink-0 rounded-sm border border-line-2 px-2 py-[7px] text-sm text-ink-3 hover:bg-surface-2"
                 onClick={() => commit(rows.filter((_, i) => i !== index))}
               >
                 ✕
@@ -700,25 +690,25 @@ function NetworkControl({
           ))}
           <button
             type="button"
-            className="self-start rounded-[8px] border border-hairline-2 px-2.5 py-1 text-[12px] font-semibold text-ink-2 hover:bg-surface-2"
+            className="self-start rounded-btn border border-line-2 px-2.5 py-1 text-sm font-semibold text-ink-2 hover:bg-surface-2"
             onClick={() => commit([...rows, ''])}
           >
             + Add website
           </button>
-          <p className="text-[12px] text-ink-3">
+          <p className="text-sm text-ink-3">
             Subdomains are included. In Python this is a best-effort check; in JavaScript the
             runtime enforces it.
           </p>
         </div>
       )}
       {level === 'full' && (
-        <p className="text-[12px] text-warning-ink">
+        <p className="text-sm text-warn-ink">
           Your code can reach any address this server can, including internal ones. Prefer listing
           just the websites you need.
         </p>
       )}
       {level !== 'full' && field.description && (
-        <p className="text-[12px] text-ink-3">{field.description}</p>
+        <p className="text-sm text-ink-3">{field.description}</p>
       )}
     </div>
   );
@@ -732,7 +722,7 @@ interface ExpressionControlProps extends FieldControlProps {
  *  names you can pull data from with `{{ }}`. Real completion lands later; this
  *  gives the hint the demo shows ("From Tidy order data: total · customer"). */
 function ExpressionControl({ value, upstreamNames, onChange, multiline }: ExpressionControlProps) {
-  const mono = 'font-mono text-[12px]';
+  const mono = 'font-mono text-sm';
   return (
     <div>
       {multiline ? (
@@ -751,7 +741,7 @@ function ExpressionControl({ value, upstreamNames, onChange, multiline }: Expres
         />
       )}
       {upstreamNames.length > 0 && (
-        <p className="mt-1.5 text-[12px] text-ink-3">
+        <p className="mt-1.5 text-sm text-ink-3">
           Insert data with <code className="font-mono text-ink-2">{'{{ }}'}</code> from{' '}
           {upstreamNames.join(' · ')}
         </p>
@@ -785,7 +775,7 @@ function ModelPickerRow({
         hasTier={hasTier}
         onChange={onChange}
       />
-      <p className="text-[12px] text-ink-3">
+      <p className="text-sm text-ink-3">
         {hasTier
           ? 'Smart routing picks the best model for the tier and falls back automatically. Picking a specific model pins it.'
           : (field.description ?? 'Blank uses the workspace default.')}
@@ -830,7 +820,7 @@ function AlphaSliderRow({
               onInput(null);
               onCommit();
             }}
-            className="text-[11px] font-semibold text-brand hover:underline"
+            className="text-xs font-semibold text-brand hover:underline"
           >
             Use the knowledge base&rsquo;s balance
           </button>
@@ -848,7 +838,7 @@ function AlphaSliderRow({
         // the same bargain the text fields strike on blur (P10.22).
         onValueCommit={onCommit}
       />
-      <div className="flex justify-between text-[11px] text-ink-3">
+      <div className="flex justify-between text-xs text-ink-3">
         <span>Keywords</span>
         <span>
           {alpha === null
@@ -857,7 +847,7 @@ function AlphaSliderRow({
         </span>
         <span>Meaning</span>
       </div>
-      {field.description && <p className="text-[12px] text-ink-3">{field.description}</p>}
+      {field.description && <p className="text-sm text-ink-3">{field.description}</p>}
     </div>
   );
 }
@@ -897,7 +887,7 @@ function FiltersRow({
         <button
           type="button"
           onClick={() => onChange('filters', asExpression ? {} : '')}
-          className="text-[11px] font-semibold text-brand hover:underline"
+          className="text-xs font-semibold text-brand hover:underline"
         >
           {asExpression ? 'Use the filter builder' : 'Use an expression'}
         </button>
@@ -916,7 +906,7 @@ function FiltersRow({
           idPrefix="node-filter"
         />
       )}
-      {field.description && <p className="text-[12px] text-ink-3">{field.description}</p>}
+      {field.description && <p className="text-sm text-ink-3">{field.description}</p>}
     </div>
   );
 }
@@ -931,10 +921,10 @@ function FxToggle({ pressed, onToggle }: { pressed: boolean; onToggle: () => voi
       title="Edit as expression"
       onClick={onToggle}
       className={cn(
-        'rounded-[6px] border px-[7px] py-[1px] font-mono text-[11px] font-semibold',
+        'rounded-sm border px-[7px] py-[1px] font-mono text-xs font-semibold',
         pressed
           ? 'border-brand-soft-2 bg-brand-soft text-brand-ink'
-          : 'border-hairline-2 text-ink-3 hover:bg-surface-2',
+          : 'border-line-2 text-ink-3 hover:bg-surface-2',
       )}
     >
       ƒx
@@ -950,7 +940,7 @@ function FieldRow(props: FieldControlProps) {
   const [fxMode, setFxMode] = useState(false);
   if (field.type === 'notice') {
     return (
-      <div className="flex gap-2 rounded-[8px] border border-hairline bg-surface-2 px-3 py-2.5 text-[13px] text-ink-2">
+      <div className="flex gap-2 rounded-btn border border-line bg-surface-2 px-3 py-2.5 text-sm text-ink-2">
         <span aria-hidden>💡</span>
         <div>{field.description ?? field.label}</div>
       </div>
@@ -989,7 +979,7 @@ function FieldRow(props: FieldControlProps) {
         <div>
           <Label>{field.label}</Label>
           {field.description && (
-            <p className="mt-0.5 text-[12px] text-ink-3">{field.description}</p>
+            <p className="mt-0.5 text-sm text-ink-3">{field.description}</p>
           )}
         </div>
         <div className="pt-0.5">{control}</div>
@@ -1000,7 +990,7 @@ function FieldRow(props: FieldControlProps) {
   const label = (
     <Label>
       {field.label}
-      {field.required && <span className="ml-0.5 text-critical-ink">*</span>}
+      {field.required && <span className="ml-0.5 text-danger-ink">*</span>}
     </Label>
   );
   // CN7/T4.2: generation sits on the code field's own header, next to what it
@@ -1012,10 +1002,10 @@ function FieldRow(props: FieldControlProps) {
       <button
         type="button"
         onClick={props.codeOnGenerate}
-        className="flex items-center gap-1 rounded-[6px] px-1.5 py-[3px] text-[12px] font-semibold text-brand-ink hover:bg-brand-soft"
+        className="flex items-center gap-1 rounded-sm px-1.5 py-[3px] text-sm font-semibold text-brand-ink hover:bg-brand-soft"
       >
         ✦ Generate with AI
-        <span className="rounded-[4px] bg-brand-soft px-1 text-[9px] font-bold tracking-wide uppercase">
+        <span className="rounded-sm bg-brand-soft px-1 text-xs font-bold tracking-wide uppercase">
           Beta
         </span>
       </button>
@@ -1035,7 +1025,7 @@ function FieldRow(props: FieldControlProps) {
       )}
       {control}
       {field.description && field.type !== 'code' && field.type !== 'string' && (
-        <p className="text-[12px] text-ink-3">{field.description}</p>
+        <p className="text-sm text-ink-3">{field.description}</p>
       )}
     </div>
   );
@@ -1049,14 +1039,14 @@ function TriggerActivity({ health }: { health: TriggerHealth }) {
   const badge = healthBadge(health);
   return (
     <section className="flex flex-col gap-2">
-      <hr className="border-hairline" />
-      <h3 className="text-[12px] font-[650] text-ink-2">Trigger activity</h3>
-      <p className="flex items-center gap-2 text-[13px] text-ink">
+      <hr className="border-line" />
+      <h3 className="text-sm font-[650] text-ink-2">Trigger activity</h3>
+      <p className="flex items-center gap-2 text-sm text-ink">
         <span aria-hidden className={cn('size-2 shrink-0 rounded-full', TONE_DOT[badge.tone])} />
         <span className="font-[650]">{badge.label}</span>
       </p>
-      <p className="text-[12px] text-ink-2">{badge.tooltip}</p>
-      <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-[12px]">
+      <p className="text-sm text-ink-2">{badge.tooltip}</p>
+      <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-sm">
         <dt className="text-ink-3">Runs started</dt>
         <dd className="text-ink-2">{health.fired_count}</dd>
         {health.filtered_count > 0 && (
@@ -1085,18 +1075,18 @@ function TriggerActivity({ health }: { health: TriggerHealth }) {
  */
 function LastRunLine({ state }: { state?: NodeRunState }) {
   if (!state || state.status === 'idle') {
-    return <p className="mt-1 text-[11px] text-ink-3">Hasn’t run yet</p>;
+    return <p className="mt-1 text-xs text-ink-3">Hasn’t run yet</p>;
   }
   const tone =
     state.status === 'failed'
-      ? 'text-critical-ink'
+      ? 'text-danger-ink'
       : state.status === 'running'
         ? 'text-running-ink'
         : 'text-good-ink';
   const verb =
     state.status === 'running' ? 'Running' : state.status === 'failed' ? 'Failed' : 'Succeeded';
   return (
-    <p className={cn('mt-1 truncate text-[11px] font-medium', tone)}>
+    <p className={cn('mt-1 truncate text-xs font-medium', tone)}>
       {verb}
       {state.durationMs != null && ` · ${formatElapsed(state.durationMs)}`}
       {state.error && ` · ${state.error}`}
@@ -1206,7 +1196,7 @@ export function ParamPanel({
   );
   if (!instance || !manifest) {
     return (
-      <aside className="flex h-full w-full items-center justify-center border-l border-hairline bg-surface p-6 text-center text-[13px] text-ink-3">
+      <aside className="flex h-full w-full items-center justify-center border-l border-line bg-surface p-6 text-center text-sm text-ink-3">
         Select a step to configure it.
       </aside>
     );
@@ -1312,7 +1302,7 @@ export function ParamPanel({
                   upstreamNames={upstreamNames}
                 />
                 {field.description && (
-                  <p className="text-[12px] text-ink-3">{field.description}</p>
+                  <p className="text-sm text-ink-3">{field.description}</p>
                 )}
               </div>
             ) : (
@@ -1342,15 +1332,15 @@ export function ParamPanel({
             );
 
   return (
-    <aside className="flex h-full w-full flex-col border-l border-hairline bg-surface">
+    <aside className="flex h-full w-full flex-col border-l border-line bg-surface">
       {/* Header: what this step is, which one it is, and how it last did.
           "Run from here" moved to the persistent footer — it is an action on
           the step, and actions live together at the bottom where they stay
           reachable however far the fields scroll. */}
-      <header className="flex items-start gap-2.5 border-b border-hairline px-4 py-3">
+      <header className="flex items-start gap-2.5 border-b border-line px-4 py-3">
         <span
           className={cn(
-            'flex size-8 shrink-0 items-center justify-center rounded-[8px]',
+            'flex size-8 shrink-0 items-center justify-center rounded-btn',
             tile.className,
           )}
           aria-hidden
@@ -1359,25 +1349,25 @@ export function ParamPanel({
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
-            <span className="truncate text-[14px] font-[650] text-ink">
+            <span className="truncate text-base font-[650] text-ink">
               {manifest.display_name}
             </span>
             <span
               className={cn(
-                'shrink-0 rounded-full px-1.5 py-px text-[10px] font-semibold',
+                'shrink-0 rounded-full px-1.5 py-px text-xs font-semibold',
                 tile.className,
               )}
             >
               {manifest.category}
             </span>
           </div>
-          <div className="truncate font-mono text-[11px] text-ink-3">{instance.id}</div>
+          <div className="truncate font-mono text-xs text-ink-3">{instance.id}</div>
           <LastRunLine state={runState} />
         </div>
       </header>
 
       {readOnly && (
-        <p className="border-b border-hairline bg-surface-2 px-4 py-2 text-[12px] text-ink-3">
+        <p className="border-b border-line bg-surface-2 px-4 py-2 text-sm text-ink-3">
           The Composer is editing this flow — your changes are paused.
         </p>
       )}
@@ -1397,7 +1387,7 @@ export function ParamPanel({
             onChange={(credentialId) => onCredentialChange?.(requirement.type, credentialId)}
           />
         ))}
-        {slots.length > 0 && visible.length > 0 && <hr className="border-hairline" />}
+        {slots.length > 0 && visible.length > 0 && <hr className="border-line" />}
         {isKnowledgeBoundNode && (
           <KnowledgeTargetNotice
             nodeType={manifest.name}
@@ -1409,7 +1399,7 @@ export function ParamPanel({
             state must not swallow the Advanced section — it did, and a whole
             class of node lost access to its settings. */}
         {visible.length === 0 && slots.length === 0 && !hasAdvanced ? (
-          <p className="text-[13px] text-ink-3">This step has nothing to configure.</p>
+          <p className="text-sm text-ink-3">This step has nothing to configure.</p>
         ) : (
           <>
             {setup.map(renderField)}
@@ -1421,8 +1411,8 @@ export function ParamPanel({
                 <div className="flex flex-col gap-4 px-4 pb-4">
                   {advanced.map(renderField)}
                   {onSettingsChange && (
-                    <div className="flex flex-col gap-3 border-t border-hairline pt-4">
-                      <h4 className="text-[12px] font-semibold tracking-[0.04em] text-ink-3 uppercase">
+                    <div className="flex flex-col gap-3 border-t border-line pt-4">
+                      <h4 className="text-xs font-semibold tracking-[0.04em] text-ink-3 uppercase">
                         Error handling &amp; retries
                       </h4>
                       <NodeSettingsSection
@@ -1463,7 +1453,7 @@ export function ParamPanel({
           which one you had scrolled to. A footer outside the scrolling body
           fixes the answer at "down there, always". */}
       {(onRunFrom || onDuplicate || onDelete) && (
-        <footer className="flex items-center gap-2 border-t border-hairline bg-surface-2 px-4 py-2.5">
+        <footer className="flex items-center gap-2 border-t border-line bg-surface-2 px-4 py-2.5">
           {onRunFrom && (
             <button
               type="button"
@@ -1475,7 +1465,7 @@ export function ParamPanel({
                     'Earlier steps need pinned outputs before this step can run on its own')
                   : 'Run only this step and everything after it'
               }
-              className="rounded-[8px] border border-hairline-2 bg-surface px-2.5 py-1 text-[12px] font-semibold text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-btn border border-line-2 bg-surface px-2.5 py-1 text-sm font-semibold text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-50"
             >
               ▶ Run from here
             </button>
@@ -1487,7 +1477,7 @@ export function ParamPanel({
               onClick={onDuplicate}
               disabled={readOnly}
               title="Add a copy of this step"
-              className="rounded-[8px] px-2.5 py-1 text-[12px] font-medium text-ink-2 hover:bg-surface disabled:opacity-50"
+              className="rounded-btn px-2.5 py-1 text-sm font-medium text-ink-2 hover:bg-surface disabled:opacity-50"
             >
               Duplicate
             </button>
@@ -1498,7 +1488,7 @@ export function ParamPanel({
               onClick={onDelete}
               disabled={readOnly}
               title="Remove this step from the workflow"
-              className="rounded-[8px] px-2.5 py-1 text-[12px] font-medium text-critical-ink hover:bg-critical-soft disabled:opacity-50"
+              className="rounded-btn px-2.5 py-1 text-sm font-medium text-danger-ink hover:bg-danger-soft disabled:opacity-50"
             >
               Delete
             </button>

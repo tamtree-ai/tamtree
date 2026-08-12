@@ -13,13 +13,7 @@ import { useQuery } from '@tanstack/react-query';
 import { listFlows, type StudioFlow } from '../lib/flows';
 import { cn } from '../lib/utils';
 import { CONTROL_CLASS } from './controls';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '../components/ui/select';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui';
 
 /** The runtime resolves `flow_id` against published pipelines only, same as
  *  `resolve_published` for crews — this is exactly what the loop can run. */
@@ -67,7 +61,7 @@ export function LoopBodyReferenceControl({
         </p>
       )}
       {dangling && (
-        <p className="text-xs text-critical-ink">
+        <p className="text-xs text-danger-ink">
           This loop points at a flow that no longer exists ({selectedId}). Pick another.
         </p>
       )}

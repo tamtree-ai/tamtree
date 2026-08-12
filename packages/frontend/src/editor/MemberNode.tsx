@@ -19,7 +19,7 @@ const tile = KIND_TILE.ai_sub;
 function CountChip({ count, label }: { count: number; label: string }) {
   if (count <= 0) return null;
   return (
-    <span className="rounded-full bg-neutral-soft px-1.5 py-0.5 text-[10px] font-semibold text-ink-2">
+    <span className="rounded-full bg-neutral-soft px-1.5 py-0.5 text-xs font-semibold text-ink-2">
       {count} {count === 1 ? label : `${label}s`}
     </span>
   );
@@ -31,8 +31,8 @@ export const MemberNode = memo(function MemberNode({ data, selected }: NodeProps
   return (
     <div
       className={cn(
-        'relative w-[180px] rounded-[12px] border-[1.5px] border-hairline-2 bg-surface text-[12.5px] shadow-card',
-        selected && 'border-brand shadow-card-lg ring-[3px] ring-brand-soft-2',
+        'relative w-[180px] rounded-md border-[1.5px] border-line-2 bg-surface text-sm',
+        selected && 'border-brand shadow-pop ring-[3px] ring-brand-soft-2',
       )}
     >
       <Handle
@@ -43,14 +43,14 @@ export const MemberNode = memo(function MemberNode({ data, selected }: NodeProps
           width: 10,
           height: 10,
           background: 'var(--surface)',
-          border: '2px solid var(--hairline-2)',
+          border: '2px solid var(--line-2)',
         }}
       />
       <div className="flex items-center gap-2 px-[11px] py-[9px]">
         <span
           aria-hidden
           className={cn(
-            'flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[7px] text-[13px]',
+            'flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-sm text-sm',
             tile.className,
           )}
         >
@@ -60,16 +60,16 @@ export const MemberNode = memo(function MemberNode({ data, selected }: NodeProps
           <span className="block truncate leading-[1.25] font-[650] text-ink">
             {name || 'Unnamed member'}
           </span>
-          <span className="block text-[11px] text-ink-3">Crew member</span>
+          <span className="block text-xs text-ink-3">Crew member</span>
         </span>
       </div>
       {description && (
-        <div className="border-t border-hairline px-[11px] py-[6px] text-[11px] leading-[1.35] text-ink-2">
+        <div className="border-t border-line px-[11px] py-[6px] text-xs leading-[1.35] text-ink-2">
           <span className="line-clamp-2">{description}</span>
         </div>
       )}
       {(toolCount > 0 || skillCount > 0) && (
-        <div className="flex flex-wrap items-center gap-1.5 border-t border-hairline px-[11px] py-[7px]">
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-line px-[11px] py-[7px]">
           <CountChip count={toolCount} label="tool" />
           <CountChip count={skillCount} label="skill" />
         </div>

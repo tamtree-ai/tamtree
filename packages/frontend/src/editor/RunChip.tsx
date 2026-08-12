@@ -19,7 +19,7 @@ import type { RunProgress } from './run';
 const CHIP: Record<RunProgress['status'], string> = {
   running: 'bg-running-soft text-running-ink',
   succeeded: 'bg-good-soft text-good-ink',
-  failed: 'bg-critical-soft text-critical-ink',
+  failed: 'bg-danger-soft text-danger-ink',
 };
 
 export interface RunChipProps {
@@ -45,7 +45,7 @@ export function RunChip({ progress }: RunChipProps) {
   return (
     <span
       role="status"
-      className={`rounded-full px-2 py-0.5 text-[12px] font-semibold tabular-nums ${CHIP[progress.status]}`}
+      className={`rounded-full px-2 py-0.5 text-sm font-semibold tabular-nums ${CHIP[progress.status]}`}
     >
       {summary.label}
     </span>

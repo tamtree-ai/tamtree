@@ -22,7 +22,7 @@ export interface StatTileProps {
 
 const DELTA_TONE: Record<'up' | 'down' | 'flat', string> = {
   up: 'text-good-ink',
-  down: 'text-critical-ink',
+  down: 'text-danger-ink',
   flat: 'text-ink-3',
 };
 
@@ -34,13 +34,13 @@ const DELTA_WORD: Record<'up' | 'down' | 'flat', string> = {
 
 export function StatTile({ label, value, detail, tone, delta }: StatTileProps) {
   return (
-    <div className="flex flex-col rounded border border-hairline bg-surface p-4 shadow-card">
+    <div className="flex flex-col rounded border border-line bg-surface p-4">
       <div className="flex h-[18px] items-center justify-between gap-2">
-        <span className="whitespace-nowrap text-[12px] font-medium text-ink-3">{label}</span>
+        <span className="whitespace-nowrap text-xs font-medium text-ink-3">{label}</span>
         {delta && (
           <span
             className={cn(
-              'whitespace-nowrap text-[12px] font-medium tabular-nums',
+              'whitespace-nowrap text-xs font-medium tabular-nums',
               DELTA_TONE[delta.direction],
             )}
           >
@@ -51,13 +51,15 @@ export function StatTile({ label, value, detail, tone, delta }: StatTileProps) {
       </div>
       <div
         className={cn(
-          'font-display mt-1.5 text-[26px] font-semibold leading-none tabular-nums',
-          tone === 'alert' ? 'text-warning-ink' : tone === 'muted' ? 'text-ink-3' : 'text-ink',
+          // 26px is Meridian's own `.tile .value`, not a scale step — the tile
+          // figure sits deliberately between --t-title (20) and --t-display (28).
+          'mt-1.5 text-[26px] font-[640] leading-none tracking-[-0.02em] tabular-nums',
+          tone === 'alert' ? 'text-warn-ink' : tone === 'muted' ? 'text-ink-3' : 'text-ink',
         )}
       >
         {value}
       </div>
-      <div className="mt-auto pt-2.5 text-[12.5px] text-ink-2">{detail}</div>
+      <div className="mt-auto pt-2.5 text-sm text-ink-2">{detail}</div>
     </div>
   );
 }

@@ -26,10 +26,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { Badge, type BadgeTone } from '../components/ui/badge';
-import { Card } from '../components/ui/card';
-import { Pager } from '../components/ui/pager';
-import { Skeleton } from '../components/ui/skeleton';
+import { Badge, Card, Pager, Skeleton, type BadgeTone } from '../components/ui';
 import { relativeTime } from '../lib/format';
 import { detectorCopy } from '../lib/guardrails';
 import { useSession } from '../lib/session';
@@ -62,10 +59,10 @@ function verb(entry: AuditEntry): string {
 }
 
 function tone(entry: AuditEntry): BadgeTone {
-  if (entry.outcome === 'denied') return 'critical';
+  if (entry.outcome === 'denied') return 'danger';
   if (entry.action === 'policy.create') return 'good';
-  if (entry.action === 'policy.delete') return 'critical';
-  if (entry.action === 'policy.downgrade' || entry.action === 'guardrail.disable') return 'warning';
+  if (entry.action === 'policy.delete') return 'danger';
+  if (entry.action === 'policy.downgrade' || entry.action === 'guardrail.disable') return 'warn';
   return 'neutral';
 }
 
@@ -95,8 +92,8 @@ export function ChangeHistory() {
   if (!canGovern) {
     return (
       <Card as="section" className="p-4">
-        <h2 className="text-[15px] font-semibold text-ink">Change history</h2>
-        <p className="mt-1 text-[12.5px] text-ink-3">Only workspace admins can see this.</p>
+        <h2 className="text-lg font-semibold text-ink">Change history</h2>
+        <p className="mt-1 text-sm text-ink-3">Only workspace admins can see this.</p>
       </Card>
     );
   }
@@ -110,13 +107,13 @@ export function ChangeHistory() {
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((was) => !was)}
-        className="w-full p-4 text-left text-[15px] font-semibold text-ink"
+        className="w-full p-4 text-left text-lg font-semibold text-ink"
       >
         Change history
       </button>
       {open && (
-        <div className="border-t border-hairline p-4">
-          <p className="text-[12.5px] text-ink-3">
+        <div className="border-t border-line p-4">
+          <p className="text-sm text-ink-3">
             Only changes to a mandatory policy are recorded here — editing an advisory policy
             isn’t audited. The most recent 200 changes,{' '}
             <Link to="/settings" className="text-brand hover:underline">
@@ -133,27 +130,27 @@ export function ChangeHistory() {
             </div>
           )}
           {audit.isError && (
-            <p className="mt-3 text-[12.5px] text-critical-ink">
+            <p className="mt-3 text-sm text-danger-ink">
               Couldn’t load the change history — refresh to try again.
             </p>
           )}
           {audit.data && entries.length === 0 && (
-            <p className="mt-3 text-[12.5px] text-ink-3">No changes in the selected range.</p>
+            <p className="mt-3 text-sm text-ink-3">No changes in the selected range.</p>
           )}
 
           {entries.length > 0 && (
             <>
-              <ul className="mt-3 divide-y divide-hairline">
+              <ul className="mt-3 divide-y divide-line">
                 {entries.map((entry) => (
-                  <li key={entry.id} className="flex flex-wrap items-center gap-2 py-2 text-[12.5px]">
+                  <li key={entry.id} className="flex flex-wrap items-center gap-2 py-2 text-sm">
                     <span className="text-ink-2">
                       {entry.actor_name || entry.actor_role || 'Someone'}
                     </span>
-                    <Badge tone={tone(entry)} size="xs">
+                    <Badge tone={tone(entry)}>
                       {verb(entry)}
                     </Badge>
                     <span className="text-ink">{targetName(entry)}</span>
-                    <span className="ml-auto shrink-0 text-[11.5px] text-ink-3">
+                    <span className="ml-auto shrink-0 text-xs text-ink-3">
                       {relativeTime(entry.created_at)}
                     </span>
                   </li>

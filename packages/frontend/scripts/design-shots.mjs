@@ -64,10 +64,21 @@ for (const colorScheme of ['light', 'dark']) {
   if (colorScheme === 'dark') {
     await page.click('button[title="Switch to light theme"]');
     const forced = await page.getAttribute('html', 'data-theme');
-    const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-    const pass = forced === 'light' && bg === 'rgb(246, 244, 242)';
+    // Read --page off the element the override is *stamped on* rather than
+    // comparing against a literal: the assertion is "the forced light theme
+    // won over the OS", not "the palette is still this exact hex", and a
+    // hardcoded value turns every future palette change into a false failure.
+    const { bg, expected } = await page.evaluate(() => ({
+      bg: getComputedStyle(document.body).backgroundColor,
+      expected: getComputedStyle(document.documentElement).getPropertyValue('--page').trim(),
+    }));
+    const hex = (rgb) => {
+      const [r, g, b] = rgb.match(/\d+/g).map(Number);
+      return '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('');
+    };
+    const pass = forced === 'light' && hex(bg) === expected.toLowerCase();
     console.log(
-      `  forced-theme override: data-theme=${forced} body=${bg} ${pass ? 'PASS' : 'FAIL'}`,
+      `  forced-theme override: data-theme=${forced} body=${bg} (--page ${expected}) ${pass ? 'PASS' : 'FAIL'}`,
     );
     if (!pass) failures += 1;
     await shoot(page, 'app-dashboard-forced-light');

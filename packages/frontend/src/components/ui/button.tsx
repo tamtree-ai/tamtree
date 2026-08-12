@@ -3,38 +3,58 @@ import { type ButtonHTMLAttributes, forwardRef, type ReactNode } from 'react';
 
 import { cn } from '../../lib/utils';
 
-/* Design-system button vocabulary (P2.1b, amended by 07-VERDICT-RESOLUTION §3.2):
-   flat primary, bordered ghost/secondary, brand-soft, outline danger, plus icon
-   + pill. 14px/bold, 12px radius (8px at sm), 38px default height with opt-in
-   44px `lg` for hero CTAs. `size` is listed before `variant` so the self-sizing
-   icon/pill variants win over the md padding through tailwind-merge. */
+/* Meridian's button vocabulary: primary, secondary, ghost, danger, icon.
+   34px tall on --r-btn (8px, one step softer than everything else in the
+   small-radius family — a button is the thing you press, and it is the only
+   one that wanted the extra roundness), 13px at weight 560.
+
+   Two variants were retired with the v3.0 migration: `pill`, which had no call
+   sites, and `soft`, whose 37 uses were almost all empty-state CTAs. Meridian's
+   own empty states pair a primary with a secondary, so those became secondary —
+   a brand-tinted third emphasis level would have competed with the primary it
+   sits beside, and "one primary per page" only holds if there is one thing that
+   looks like one.
+
+   `size` is listed before `variant` so the self-sizing `icon` variant wins over
+   the default padding through tailwind-merge. */
 const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[12px] text-[14px] font-bold transition-all duration-[250ms] disabled:pointer-events-none disabled:opacity-65 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-glow)]',
+  'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-btn border border-transparent text-sm font-[560] transition-[background-color,border-color,color] duration-[110ms] ease-[cubic-bezier(0.2,0.6,0.3,1)] disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-ring)]',
   {
     variants: {
       size: {
-        md: 'min-h-[38px] px-5 py-2',
-        sm: 'min-h-8 px-3 py-1 text-[13px] rounded-[8px]',
-        lg: 'min-h-11 px-6 py-2.5',
+        md: 'h-[34px] px-3',
+        sm: 'h-7 px-2.5',
+        lg: 'h-10 px-4 text-base',
       },
       variant: {
-        primary: 'bg-brand text-white shadow-card hover:bg-brand-hover',
-        ghost:
-          'border border-hairline-2 bg-surface text-ink-2 hover:bg-hover hover:text-ink',
-        // `secondary` is the design-system name for `ghost` — same classes, so
-        // new code can reach for the DS vocabulary without a restyle.
+        primary: 'bg-brand-solid text-ink-inv hover:bg-brand-hover active:bg-brand-press',
         secondary:
-          'border border-hairline-2 bg-surface text-ink-2 hover:bg-hover hover:text-ink',
-        soft: 'bg-brand-soft text-brand-ink hover:bg-brand-soft-2',
+          'border-line-2 bg-surface text-ink hover:border-line-strong hover:bg-surface-2',
+        ghost: 'text-ink-2 hover:bg-surface-2 hover:text-ink',
         danger:
-          'border border-hairline-2 bg-transparent text-critical-ink hover:bg-critical-soft hover:border-critical',
-        icon: 'h-10 w-10 min-h-10 p-0 rounded-[8px] text-ink-2 hover:bg-hover hover:text-ink',
-        pill: 'rounded-full bg-nested border border-hairline-2 px-5 py-2 text-[13px] text-ink-2 hover:bg-hover hover:text-ink',
+          'border-line-2 bg-surface text-danger-ink hover:border-danger hover:bg-danger-soft',
+        icon: 'h-[34px] w-[34px] p-0 text-ink-2 hover:bg-surface-2 hover:text-ink',
       },
     },
     defaultVariants: { variant: 'primary', size: 'md' },
   },
 );
+
+/**
+ * The button recipe as a class string, for anchors that should *look* like a
+ * button without becoming one.
+ *
+ * A destination is a link: middle-click, copy-link-address, open-in-new-tab and
+ * the `link` role all come from a real `<a href>` and none of them survive an
+ * `onClick` that calls `window.open`. Reach for this whenever the thing being
+ * pressed navigates somewhere, and for `<Button>` whenever it acts.
+ */
+export function buttonClass(
+  opts: VariantProps<typeof buttonVariants> = {},
+  className?: string,
+): string {
+  return cn(buttonVariants(opts), className);
+}
 
 export interface ButtonProps
   extends ButtonHTMLAttributes<HTMLButtonElement>,
@@ -43,7 +63,15 @@ export interface ButtonProps
   loading?: boolean;
   /** Stretch to the container width. */
   fullWidth?: boolean;
-  /** Leading icon (the sole child for the `icon` variant). */
+  /**
+   * Leading icon (the sole child for the `icon` variant).
+   *
+   * Meridian rule 06 — buttons carry an icon. It is what makes a toolbar
+   * scannable without reading it, and what survives a label translated into a
+   * language that runs 40% longer. The prop stays optional because a few
+   * genuine exceptions exist (Cancel in a dialog, a bare "Save"), but the
+   * default answer is yes.
+   */
   icon?: ReactNode;
 }
 
@@ -61,10 +89,10 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
       {loading ? (
         <span
           className={cn(
-            'size-[18px] animate-spin rounded-full border-2',
+            'size-4 animate-spin rounded-full border-2',
             variant == null || variant === 'primary'
               ? 'border-white/30 border-t-white'
-              : 'border-hairline-2 border-t-ink-2',
+              : 'border-line-2 border-t-ink-2',
           )}
           aria-hidden
         />

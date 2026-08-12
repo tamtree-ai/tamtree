@@ -10,8 +10,7 @@
 
 import { useState } from 'react';
 
-import { Button } from '../components/ui/button';
-import { Modal } from '../components/ui/modal';
+import { Button, Modal } from '../components/ui';
 import { parseTestInput, sampleFromSchema } from './test-input';
 
 export function TestInputDialog({
@@ -55,23 +54,23 @@ export function TestInputDialog({
           aria-label="Test input payload"
           rows={8}
           spellCheck={false}
-          className="w-full rounded-[10px] border border-hairline-2 bg-nested px-4 py-2.5 font-mono text-[13px] text-ink placeholder:text-ink-3 transition-all focus:border-brand focus:bg-surface focus:shadow-[0_0_0_3px_var(--brand-glow)] focus:outline-none"
+          className="w-full rounded-sm border border-line-2 bg-surface px-2.5 py-[7px] font-mono text-sm text-ink placeholder:text-ink-3 transition-[border-color,box-shadow] hover:border-line-strong focus:border-brand focus:shadow-[0_0_0_3px_var(--brand-ring)] focus:outline-none"
           placeholder={sampleFromSchema(schema)}
           value={text}
           onChange={(event) => setText(event.target.value)}
         />
-        {!parsed.ok && <p className="text-[12px] text-warning-ink">{parsed.problem}</p>}
-        <p className="text-[12px] leading-snug text-ink-3">
+        {!parsed.ok && <p className="text-sm text-warn-ink">{parsed.problem}</p>}
+        <p className="text-sm leading-snug text-ink-3">
           Steps read it with <code className="font-mono">{"{{ $json['field'] }}"}</code>. It is used
           for this run only — it isn’t saved with the workflow, and a real trigger sends its own.
         </p>
         {fields.length > 0 && (
-          <p className="text-[12px] leading-snug text-ink-3">
+          <p className="text-sm leading-snug text-ink-3">
             This trigger says it sends: <span className="font-mono">{fields.join(', ')}</span>.
           </p>
         )}
         {text.trim() === '' && (
-          <p className="text-[12px] leading-snug text-ink-3">
+          <p className="text-sm leading-snug text-ink-3">
             Leave it empty to run with no payload.
           </p>
         )}

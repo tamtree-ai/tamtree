@@ -13,13 +13,7 @@ import { useQuery } from '@tanstack/react-query';
 import { listAgents } from '../lib/agents';
 import { cn } from '../lib/utils';
 import { CONTROL_CLASS } from './controls';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '../components/ui/select';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui';
 
 export function AgentReferenceControl({
   value,

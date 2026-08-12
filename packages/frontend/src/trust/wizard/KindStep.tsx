@@ -41,14 +41,14 @@ export function KindStep({
             aria-checked={selected}
             onClick={() => onChange(choice.value)}
             className={cn(
-              'rounded-[12px] border p-4 text-left transition-colors',
-              selected ? 'border-brand bg-brand-soft' : 'border-hairline-2 bg-surface hover:bg-hover',
+              'rounded-md border p-4 text-left transition-colors',
+              selected ? 'border-brand bg-brand-soft' : 'border-line-2 bg-surface hover:bg-hover',
             )}
           >
-            <span className="flex items-center gap-1.5 text-[15px] font-semibold text-ink">
+            <span className="flex items-center gap-1.5 text-lg font-semibold text-ink">
               <choice.icon aria-hidden size={17} strokeWidth={2} /> {choice.title}
             </span>
-            <span className="mt-1.5 block text-[12.5px] text-ink-3">{choice.blurb}</span>
+            <span className="mt-1.5 block text-sm text-ink-3">{choice.blurb}</span>
           </button>
         );
       })}

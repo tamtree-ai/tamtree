@@ -10,7 +10,7 @@
 
 import { agentAttentionTone } from '../../lib/agent-card';
 import type { Agent } from '../../lib/agents';
-import { IdentityTile } from '../ui/identity-tile';
+import { IdentityTile } from '../ui';
 
 export function AgentInitialTile({
   agent,
@@ -26,7 +26,7 @@ export function AgentInitialTile({
     <IdentityTile
       id={agent.id}
       label={agent.name}
-      tone={tone === 'warning' ? 'warning' : undefined}
+      tone={tone === 'warn' ? 'warn' : undefined}
       size={size}
       className={className}
     />

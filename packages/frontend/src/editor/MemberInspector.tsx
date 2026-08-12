@@ -37,15 +37,7 @@ import { PickerDialog, type PickerOption } from '../components/attachments/Picke
 import { toolPickerAdapter } from '../components/attachments/tool-picker';
 import { useAttachedTools } from '../components/attachments/useAttachedTools';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
-import { Button } from '../components/ui/button';
-import { Label } from '../components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '../components/ui/select';
+import { Button, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui';
 import { listTools } from '../lib/tools';
 import { cn } from '../lib/utils';
 import { AgentReferenceControl, useAgentName } from './AgentReferenceControl';
@@ -121,7 +113,7 @@ function Field({
 }
 
 function Note({ children }: { children: React.ReactNode }) {
-  return <p className="text-[12px] text-ink-3">{children}</p>;
+  return <p className="text-sm text-ink-3">{children}</p>;
 }
 
 export function MemberInspector({
@@ -188,13 +180,13 @@ export function MemberInspector({
       className={cn('flex min-h-0 flex-col gap-4 overflow-y-auto p-4', readOnly && 'opacity-60')}
     >
       {readOnly && (
-        <p className="-mx-4 -mt-4 border-b border-hairline bg-surface-2 px-4 py-2 text-[12px] text-ink-3">
+        <p className="-mx-4 -mt-4 border-b border-line bg-surface-2 px-4 py-2 text-sm text-ink-3">
           The Composer is editing this flow — your changes are paused.
         </p>
       )}
       <div>
-        <div className="text-[13.5px] font-[650] text-ink">Crew member</div>
-        <p className="mt-0.5 text-[12px] text-ink-3">
+        <div className="text-sm font-[650] text-ink">Crew member</div>
+        <p className="mt-0.5 text-sm text-ink-3">
           A delegate subagent the lead can hand work to.
         </p>
       </div>
@@ -265,7 +257,7 @@ export function MemberInspector({
             <Note>This member's tools are managed as JSON.</Note>
             {switching ? (
               <div className="flex flex-col gap-2">
-                <p className="text-[12.5px] text-ink-2">
+                <p className="text-sm text-ink-2">
                   Manage this member's tools with the picker?
                   {droppedOnSwitch > 0 &&
                     ` ${droppedOnSwitch} of them ${
@@ -296,7 +288,7 @@ export function MemberInspector({
         ) : null}
         {!legacyTools && (
           <div className="flex items-center justify-between gap-3">
-            <span className="text-[12px] text-ink-3">
+            <span className="text-sm text-ink-3">
               {toolRows.length === 0 ? 'Nothing attached' : `${toolRows.length} attached`}
             </span>
             <Button
@@ -310,7 +302,7 @@ export function MemberInspector({
           </div>
         )}
         {toolRows.length === 0 ? (
-          <p className="text-[12.5px] text-ink-3">
+          <p className="text-sm text-ink-3">
             No tools yet — this member can only read and write text.
           </p>
         ) : (
@@ -398,10 +390,10 @@ export function MemberInspector({
         <Note>This member also follows the crew's policies.</Note>
       </div>
 
-      <div className="mt-auto border-t border-hairline pt-4">
+      <div className="mt-auto border-t border-line pt-4">
         {confirming ? (
           <div className="flex flex-col gap-2">
-            <p className="text-[12.5px] text-ink-2">Remove this member from the crew?</p>
+            <p className="text-sm text-ink-2">Remove this member from the crew?</p>
             <div className="flex gap-2">
               <Button variant="danger" size="sm" onClick={onRemove}>
                 Remove member

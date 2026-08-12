@@ -14,10 +14,7 @@ import { MoreHorizontal, RefreshCw, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { Button } from '../components/ui/button';
-import { ConfirmDialog } from '../components/ui/confirm-dialog';
-import { Menu, MenuContent, MenuItem, MenuTrigger } from '../components/ui/menu';
-import { useToast } from '../components/ui/toast';
+import { Button, ConfirmDialog, Menu, MenuContent, MenuItem, MenuTrigger, useToast } from '../components/ui';
 import {
   approveMcpServer,
   deleteMcpServer,
@@ -98,7 +95,7 @@ export function McpServerHeaderActions({
       </Button>
       {(server.status === 'pending_review' || needsReviewCount > 0) && (
         <Button
-          variant="soft"
+          variant="secondary"
           onClick={() => approve.mutate()}
           disabled={approve.isPending}
           icon={<ShieldCheck className="h-4 w-4" aria-hidden />}
@@ -111,7 +108,7 @@ export function McpServerHeaderActions({
           <button
             type="button"
             aria-label={`More actions for ${server.name}`}
-            className="rounded-[8px] bg-surface p-1.5 text-ink-3 shadow-card hover:bg-hover hover:text-ink"
+            className="rounded-btn bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
           >
             <MoreHorizontal size={15} aria-hidden />
           </button>
@@ -140,7 +137,7 @@ export function McpServerHeaderActions({
         requireTypedConfirmation={usage.length > 0 ? server.name : undefined}
       >
         {usage.length > 0 && (
-          <ul className="list-disc pl-5 text-[13px] text-ink-2">
+          <ul className="list-disc pl-5 text-sm text-ink-2">
             {usage.map((agent) => (
               <li key={agent.agent_id}>{agent.name}</li>
             ))}

@@ -36,10 +36,7 @@ import {
   fileToDocument,
 } from '../../lib/knowledge';
 import { cn } from '../../lib/utils';
-import { Button } from '../ui/button';
-import { Input } from '../ui/input';
-import { Label } from '../ui/label';
-import { useToast } from '../ui/toast';
+import { Button, Input, Label, useToast } from '../ui';
 import { Dropzone, type StagedFile } from '../upload/Dropzone';
 import { EmbeddingProfileSelect, WORKSPACE_DEFAULT } from './EmbeddingProfileSelect';
 import { StoragePicker, type StorageChoice } from './StoragePicker';
@@ -209,15 +206,15 @@ export function NewKnowledgeBaseWizard({ onClose }: { onClose: () => void }) {
   const canCreate = effectiveName.trim() !== '' && kind !== null && !create.isPending;
 
   return (
-    <div className="mt-6 rounded border border-hairline bg-surface p-5 shadow-card">
+    <div className="mt-6 rounded border border-line bg-surface p-5">
       {!selected ? (
         <>
-          <h2 className="text-[13px] font-semibold text-ink">What’s going in?</h2>
+          <h2 className="text-sm font-semibold text-ink">What’s going in?</h2>
           <p className="mt-0.5 text-xs text-ink-3">
             Pick where the content comes from. You can add more later.
           </p>
           {sources.isError && (
-            <p className="mt-3 text-xs text-critical-ink">
+            <p className="mt-3 text-xs text-danger-ink">
               Couldn’t load the installed sources — upload and paste still work.
             </p>
           )}
@@ -227,13 +224,13 @@ export function NewKnowledgeBaseWizard({ onClose }: { onClose: () => void }) {
                 key={tile.kind}
                 type="button"
                 onClick={() => pick(tile.kind)}
-                className="flex flex-col items-start gap-1 rounded border border-hairline-2 bg-canvas p-4 text-left hover:border-brand hover:bg-hover"
+                className="flex flex-col items-start gap-1 rounded border border-line-2 bg-nested p-4 text-left hover:border-brand hover:bg-hover"
               >
-                <span className="flex items-center gap-2 text-[13px] font-medium text-ink">
+                <span className="flex items-center gap-2 text-sm font-medium text-ink">
                   <TileIcon kind={tile.kind} />
                   {tile.title}
                 </span>
-                <span className="line-clamp-2 text-[11.5px] text-ink-3">{tile.description}</span>
+                <span className="line-clamp-2 text-xs text-ink-3">{tile.description}</span>
               </button>
             ))}
           </div>
@@ -246,10 +243,10 @@ export function NewKnowledgeBaseWizard({ onClose }: { onClose: () => void }) {
       ) : (
         <>
           <div className="flex items-baseline justify-between gap-3">
-            <h2 className="text-[13px] font-semibold text-ink">{selected.title}</h2>
+            <h2 className="text-sm font-semibold text-ink">{selected.title}</h2>
             <button
               type="button"
-              className="text-[11.5px] text-brand hover:underline"
+              className="text-xs text-brand hover:underline"
               onClick={() => setKind(null)}
             >
               Choose something else
@@ -278,7 +275,7 @@ export function NewKnowledgeBaseWizard({ onClose }: { onClose: () => void }) {
                   onChange={(event) => setText(event.target.value)}
                   placeholder="Paste the text your agents should be able to answer from."
                   className={cn(
-                    'w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink',
+                    'w-full rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] text-sm text-ink',
                     'placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
                   )}
                 />
@@ -298,7 +295,7 @@ export function NewKnowledgeBaseWizard({ onClose }: { onClose: () => void }) {
             )}
 
             {!selected.intrinsic && selected.kind !== 'url' && selected.kind !== 'crawl' && (
-              <p className="text-[11.5px] text-ink-3">
+              <p className="text-xs text-ink-3">
                 You’ll set this source up on the knowledge base’s own page, where it can ask for
                 exactly what it needs.
               </p>
@@ -320,7 +317,7 @@ export function NewKnowledgeBaseWizard({ onClose }: { onClose: () => void }) {
 
           <button
             type="button"
-            className="mt-4 text-[11.5px] text-brand hover:underline"
+            className="mt-4 text-xs text-brand hover:underline"
             onClick={() => setTuning((open) => !open)}
             aria-expanded={tuning}
           >
@@ -328,7 +325,7 @@ export function NewKnowledgeBaseWizard({ onClose }: { onClose: () => void }) {
           </button>
 
           {tuning && (
-            <div className="mt-3 grid gap-4 rounded border border-hairline-2 bg-canvas p-4">
+            <div className="mt-3 grid gap-4 rounded border border-line-2 bg-nested p-4">
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="wizard-embed">Embedding model</Label>
                 <EmbeddingProfileSelect
@@ -341,14 +338,14 @@ export function NewKnowledgeBaseWizard({ onClose }: { onClose: () => void }) {
                 <Label>Where the vectors live</Label>
                 <StoragePicker value={storage} onChange={setStorage} idPrefix="wizard" />
               </div>
-              <p className="text-[11px] text-ink-3">
+              <p className="text-xs text-ink-3">
                 Everything else — how documents are split, how often they’re re-read, retrieval
                 tuning — is on the knowledge base’s own page.
               </p>
             </div>
           )}
 
-          <p className="mt-4 text-[11px] text-ink-3">
+          <p className="mt-4 text-xs text-ink-3">
             Only agents you attach it to can see this content.
           </p>
 

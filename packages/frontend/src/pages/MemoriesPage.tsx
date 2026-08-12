@@ -8,8 +8,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Button } from '../components/ui/button';
-import { Input } from '../components/ui/input';
+import { Button, Input, Table, TableFrame, Td, Th, Tr } from '../components/ui';
 import { formatTimestamp } from '../lib/format';
 import {
   deleteMemory,
@@ -53,7 +52,7 @@ export function MemoriesPage() {
     <div className="p-8">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="font-display text-xl font-semibold text-ink">Memory</h1>
+          <h1 className="text-xl font-semibold text-ink">Memory</h1>
           <p className="mt-1 text-sm text-ink-3">
             The durable facts your agents remember about the people they talk to. Inspect,
             correct, or remove what&apos;s stored.
@@ -89,13 +88,13 @@ export function MemoriesPage() {
 
       {memories.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
       {memories.isError && (
-        <p className="mt-6 text-sm text-critical-ink">
+        <p className="mt-6 text-sm text-danger-ink">
           Couldn’t load memory — refresh to try again.
         </p>
       )}
 
       {memories.data && items.length === 0 && (
-        <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-hairline-2 bg-surface px-6 py-16 text-center">
+        <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-line-2 bg-surface px-6 py-16 text-center">
           <p className="text-sm text-ink-2">
             {hasFilters ? 'No memory matches those filters.' : 'No memory stored yet.'}
           </p>
@@ -106,27 +105,27 @@ export function MemoriesPage() {
       )}
 
       {memories.data && items.length > 0 && (
-        <div className="mt-6 overflow-hidden rounded border border-hairline bg-surface shadow-card">
-          <table className="w-full text-left text-[13.5px]">
+        <TableFrame className="mt-6">
+          <Table>
             <thead>
-              <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
-                <th className="px-4.5 py-2.5 font-semibold">Scope</th>
-                <th className="px-4.5 py-2.5 font-semibold">Fact</th>
-                <th className="px-4.5 py-2.5 font-semibold">Recall</th>
-                <th className="px-4.5 py-2.5 font-semibold">Updated</th>
-                <th className="px-4.5 py-2.5" />
-              </tr>
+              <Tr>
+                <Th>Scope</Th>
+                <Th>Fact</Th>
+                <Th>Recall</Th>
+                <Th>Updated</Th>
+                <Th aria-label="Actions" />
+              </Tr>
             </thead>
             <tbody>
               {items.map((memory: Memory) => (
-                <tr key={memory.id} className="border-b border-hairline last:border-b-0 align-top">
-                  <td className="px-4.5 py-3">
+                <Tr key={memory.id} className="align-top">
+                  <Td>
                     <div className="font-medium text-ink">{memoryScopeLabel(memory.scope)}</div>
                     <div className="mt-0.5 max-w-[10rem] truncate text-xs text-ink-3">
                       {memory.scope_key}
                     </div>
-                  </td>
-                  <td className="px-4.5 py-3 text-ink-2">
+                  </Td>
+                  <Td className="text-ink-2">
                     {editing?.id === memory.id ? (
                       <div className="flex flex-col gap-2">
                         <textarea
@@ -137,12 +136,12 @@ export function MemoriesPage() {
                             setEditing({ id: memory.id, text: event.target.value })
                           }
                           className={cn(
-                            'w-full min-w-[16rem] rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink',
+                            'w-full min-w-[16rem] rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] text-sm text-ink',
                             'placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
                           )}
                         />
                         {save.isError && (
-                          <p className="text-xs text-critical-ink">Couldn’t save — try again.</p>
+                          <p className="text-xs text-danger-ink">Couldn’t save — try again.</p>
                         )}
                         <div className="flex gap-2">
                           <Button
@@ -162,13 +161,13 @@ export function MemoriesPage() {
                     ) : (
                       <span className="block max-w-[32rem]">{memory.text}</span>
                     )}
-                  </td>
-                  <td className="px-4.5 py-3">
+                  </Td>
+                  <Td>
                     <span
                       className={cn(
-                        'inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium',
+                        'inline-flex rounded-full px-2 py-0.5 text-xs font-medium',
                         memory.has_embedding
-                          ? 'bg-serious-soft text-serious-ink'
+                          ? 'bg-danger-soft text-danger-ink'
                           : 'bg-neutral-soft text-ink-3',
                       )}
                       title={
@@ -179,9 +178,9 @@ export function MemoriesPage() {
                     >
                       {memory.has_embedding ? 'Recall-able' : 'Text only'}
                     </span>
-                  </td>
-                  <td className="px-4.5 py-3 text-ink-2">{formatTimestamp(memory.updated_at)}</td>
-                  <td className="px-4.5 py-3 text-right whitespace-nowrap">
+                  </Td>
+                  <Td className="text-ink-2">{formatTimestamp(memory.updated_at)}</Td>
+                  <Td className="text-right whitespace-nowrap">
                     {editing?.id !== memory.id && (
                       <Button
                         variant="ghost"
@@ -199,12 +198,12 @@ export function MemoriesPage() {
                     >
                       Remove
                     </Button>
-                  </td>
-                </tr>
+                  </Td>
+                </Tr>
               ))}
             </tbody>
-          </table>
-        </div>
+          </Table>
+        </TableFrame>
       )}
     </div>
   );

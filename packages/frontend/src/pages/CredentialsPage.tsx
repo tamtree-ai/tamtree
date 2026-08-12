@@ -8,19 +8,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { ApiError } from '../lib/api';
-import { Button } from '../components/ui/button';
-import { ConfirmDialog } from '../components/ui/confirm-dialog';
-import { Input } from '../components/ui/input';
-import { Label } from '../components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '../components/ui/select';
-import { SlidePanel } from '../components/ui/slide-panel';
-import { useToast } from '../components/ui/toast';
+import { Button, ConfirmDialog, Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SlidePanel, Table, TableFrame, Td, Th, Tr, useToast } from '../components/ui';
 import {
   createCredential,
   deleteCredential,
@@ -150,7 +138,7 @@ export function CredentialsPage() {
     <div className="p-8">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="font-display text-xl font-semibold text-ink">Credentials</h1>
+          <h1 className="text-xl font-semibold text-ink">Credentials</h1>
           <p className="mt-1 text-sm text-ink-3">
             Connected accounts and API keys. Stored encrypted — never shown again after saving.
           </p>
@@ -212,7 +200,7 @@ export function CredentialsPage() {
                   </SelectContent>
                 </Select>
                 {selectedType.description && (
-                  <p className="text-[12px] text-ink-3">{selectedType.description}</p>
+                  <p className="text-sm text-ink-3">{selectedType.description}</p>
                 )}
               </div>
               {selectedType.fields.map((field) => (
@@ -231,7 +219,7 @@ export function CredentialsPage() {
               ))}
             </div>
             {create.isError && (
-              <p className="mt-3 text-sm text-critical-ink">
+              <p className="mt-3 text-sm text-danger-ink">
                 {create.error instanceof Error ? create.error.message : 'Something went wrong.'}
               </p>
             )}
@@ -245,35 +233,35 @@ export function CredentialsPage() {
         <p className="mt-6 text-sm text-ink-3">Loading…</p>
       )}
       {(credentials.isError || types.isError) && (
-        <p className="mt-6 text-sm text-critical-ink">
+        <p className="mt-6 text-sm text-danger-ink">
           Couldn&apos;t load your credentials — refresh to try again.
         </p>
       )}
 
       {credentials.data && credentials.data.items.length === 0 && !adding && (
-        <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-hairline-2 bg-surface px-6 py-16 text-center">
+        <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-line-2 bg-surface px-6 py-16 text-center">
           <p className="text-sm text-ink-2">No credentials yet.</p>
           <p className="mt-1 text-xs text-ink-3">
             Add one so your workflows can sign in to the services they work with.
           </p>
-          <Button className="mt-4" variant="soft" onClick={() => setAdding(true)}>
+          <Button className="mt-4" variant="secondary" onClick={() => setAdding(true)}>
             Add your first credential
           </Button>
         </div>
       )}
 
       {credentials.data && credentials.data.items.length > 0 && (
-        <div className="mt-8 overflow-hidden rounded border border-hairline bg-surface shadow-card">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-hairline bg-surface-2 text-ink-3">
-              <tr>
-                <th className="px-4 py-3 font-medium">Name</th>
-                <th className="px-4 py-3 font-medium">Type</th>
-                <th className="px-4 py-3 font-medium">Secret</th>
-                <th className="px-4 py-3 font-medium">Status</th>
-                <th className="px-4 py-3 font-medium">Health</th>
-                <th className="px-4 py-3" />
-              </tr>
+        <TableFrame className="mt-8">
+          <Table>
+            <thead>
+              <Tr>
+                <Th>Name</Th>
+                <Th>Type</Th>
+                <Th>Secret</Th>
+                <Th>Status</Th>
+                <Th>Health</Th>
+                <Th aria-label="Actions" />
+              </Tr>
             </thead>
             <tbody>
               {credentials.data.items.map((row) => {
@@ -282,26 +270,26 @@ export function CredentialsPage() {
                   row.type === 'oauth2' &&
                   (row.oauth_status === 'pending' || row.oauth_status === 'expired');
                 return (
-                  <tr
+                  <Tr
                     key={row.id}
                     id={`credential-row-${row.id}`}
                     className={cn(
-                      'border-b border-hairline last:border-0',
+                      'border-b border-line last:border-0',
                       row.id === highlightId && 'bg-brand/10',
                     )}
                   >
-                    <td className="px-4 py-3 font-medium text-ink">{row.name}</td>
-                    <td className="px-4 py-3 text-ink-2">{row.type}</td>
-                    <td className="px-4 py-3 text-ink-2">
+                    <Td className="text-ink">{row.name}</Td>
+                    <Td className="text-ink-2">{row.type}</Td>
+                    <Td className="text-ink-2">
                       {row.has_secret ? 'Saved' : 'Missing'}
-                    </td>
-                    <td className="px-4 py-3 text-ink-2">
+                    </Td>
+                    <Td className="text-ink-2">
                       {row.type === 'oauth2' ? oauthStatusLabel(row.oauth_status) : '—'}
-                    </td>
-                    <td className="px-4 py-3 text-ink-2">
+                    </Td>
+                    <Td className="text-ink-2">
                       {probe ? (probe.ok ? 'Working' : probe.message) : '—'}
-                    </td>
-                    <td className="px-4 py-3 text-right">
+                    </Td>
+                    <Td numeric>
                       <div className="flex justify-end gap-2">
                         {needsOAuth && (
                           <Button
@@ -339,13 +327,13 @@ export function CredentialsPage() {
                           Remove
                         </Button>
                       </div>
-                    </td>
-                  </tr>
+                    </Td>
+                  </Tr>
                 );
               })}
             </tbody>
-          </table>
-        </div>
+          </Table>
+        </TableFrame>
       )}
 
       <SlidePanel
@@ -413,7 +401,7 @@ export function CredentialsPage() {
               ))}
             </div>
             {rotate.isError && (
-              <p className="mt-3 text-sm text-critical-ink">
+              <p className="mt-3 text-sm text-danger-ink">
                 {rotate.error instanceof Error ? rotate.error.message : 'Something went wrong.'}
               </p>
             )}

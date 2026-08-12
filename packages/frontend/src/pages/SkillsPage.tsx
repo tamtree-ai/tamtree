@@ -33,24 +33,7 @@ import { NewSkillDialog } from '../components/skills/NewSkillDialog';
 import { SkillImportDialog } from '../components/skills/SkillImportDialog';
 import { SkillStatusBadge, UpdateAvailableChip } from '../components/skills/SkillStatusBadge';
 import { useUpstreamSweep } from '../components/skills/useUpstreamSweep';
-import { Button } from '../components/ui/button';
-import { CardGrid } from '../components/ui/card-grid';
-import { ConfirmDialog } from '../components/ui/confirm-dialog';
-import { CountChip } from '../components/ui/count-chip';
-import { EmptyState } from '../components/ui/empty-state';
-import { EntityCard } from '../components/ui/entity-card';
-import { FilterChip } from '../components/ui/filter-chip';
-import { Identifier } from '../components/ui/identifier';
-import { IdentityTile } from '../components/ui/identity-tile';
-import { ListToolbar } from '../components/ui/list-toolbar';
-import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../components/ui/menu';
-import { Notice } from '../components/ui/notice';
-import { Skeleton } from '../components/ui/skeleton';
-import { StatStrip } from '../components/ui/stat-strip';
-import { StatTile } from '../components/ui/stat-tile';
-import { TabCount, Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
-import { useToast } from '../components/ui/toast';
-import { ViewToggle } from '../components/ui/view-toggle';
+import { Button, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, FilterChip, Identifier, IdentityTile, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
 import { usePageHeader } from '../layouts/AppShell';
 import { ApiError } from '../lib/api';
 import { formatTimestamp } from '../lib/format';
@@ -188,7 +171,7 @@ function SkillActionsMenu({
           aria-label={`Actions for ${skill.name}`}
           className={
             triggerClassName ??
-            'rounded-[8px] bg-surface p-1.5 text-ink-3 shadow-card hover:bg-hover hover:text-ink'
+            'rounded-btn bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink'
           }
         >
           <MoreVertical size={15} aria-hidden />
@@ -226,7 +209,7 @@ function PinToggle({
         onToggle();
       }}
       className={cn(
-        'rounded-[8px] bg-surface p-1.5 shadow-card transition-opacity hover:bg-hover',
+        'rounded-btn bg-surface p-1.5 transition-opacity hover:bg-hover',
         pinned
           ? 'text-brand opacity-100'
           : 'text-ink-3 opacity-0 hover:text-ink group-hover:opacity-100 group-focus-within:opacity-100',
@@ -266,7 +249,7 @@ function SkillCard({
         <IdentityTile
           id={skill.id}
           label={skill.name}
-          tone={tone === 'neutral' ? undefined : 'warning'}
+          tone={tone === 'neutral' ? undefined : 'warn'}
         />
       }
       title={skill.name}
@@ -277,16 +260,16 @@ function SkillCard({
       description={skill.description}
       chips={
         <>
-          <SkillStatusBadge status={skill.scan_status} size="xs" />
-          {hasUpdateAvailable(skill) && <UpdateAvailableChip size="xs" />}
+          <SkillStatusBadge status={skill.scan_status} />
+          {hasUpdateAvailable(skill) && <UpdateAvailableChip />}
           {blocking > 0 ? (
             <CountChip
               count={blocking}
               label={blocking === 1 ? 'problem found' : 'problems found'}
-              tone="warning"
+              tone="warn"
             />
           ) : (
-            cautions > 0 && <CountChip count={cautions} label="to look at" tone="warning" />
+            cautions > 0 && <CountChip count={cautions} label="to look at" tone="warn" />
           )}
         </>
       }
@@ -326,27 +309,25 @@ function SkillsTable({
 }) {
   const navigate = useNavigate();
   return (
-    <div className="mt-4 overflow-hidden rounded border border-hairline bg-surface shadow-card">
-      <table className="w-full text-left text-[13.5px]">
+    <TableFrame className="mt-4">
+      <Table>
         <thead>
-          <tr className="border-b border-hairline text-[12px] tracking-wide text-ink-3 uppercase">
-            <th className="px-4.5 py-2.5 font-semibold">Name</th>
-            <th className="px-4.5 py-2.5 font-semibold">Description</th>
-            <th className="px-4.5 py-2.5 font-semibold">Source</th>
-            <th className="px-4.5 py-2.5 font-semibold">Safety</th>
-            <th className="px-4.5 py-2.5 font-semibold">Version</th>
-            <th className="px-4.5 py-2.5 font-semibold">Updated</th>
-            <th className="px-4.5 py-2.5" />
-          </tr>
+          <Tr>
+            <Th>Name</Th>
+            <Th>Description</Th>
+            <Th>Source</Th>
+            <Th>Safety</Th>
+            <Th>Version</Th>
+            <Th>Updated</Th>
+            <Th aria-label="Actions" />
+          </Tr>
         </thead>
         <tbody>
           {skills.map((skill) => (
-            <tr
-              key={skill.id}
-              className="cursor-pointer border-b border-hairline last:border-b-0 hover:bg-surface-2"
+            <Tr key={skill.id} interactive 
               onClick={() => navigate(`/skills/${skill.id}`)}
             >
-              <td className="px-4.5 py-3 font-medium text-ink">
+              <Td className="font-medium text-ink">
                 <div className="flex items-center gap-2.5">
                   <IdentityTile id={skill.id} label={skill.name} size="sm" />
                   <span className="truncate">{skill.name}</span>
@@ -362,20 +343,20 @@ function SkillsTable({
                     </>
                   )}
                 </div>
-              </td>
-              <td className="max-w-xs truncate px-4.5 py-3 text-ink-3">{skill.description}</td>
-              <td className="px-4.5 py-3 text-ink-2">
+              </Td>
+              <Td className="max-w-xs truncate text-ink-3">{skill.description}</Td>
+              <Td className="text-ink-2">
                 {provenanceLabel(skill.source) ?? 'Written here'}
-              </td>
-              <td className="px-4.5 py-3">
+              </Td>
+              <Td>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <SkillStatusBadge status={skill.scan_status} size="xs" />
-                  {hasUpdateAvailable(skill) && <UpdateAvailableChip size="xs" />}
+                  <SkillStatusBadge status={skill.scan_status} />
+                  {hasUpdateAvailable(skill) && <UpdateAvailableChip />}
                 </div>
-              </td>
-              <td className="px-4.5 py-3 text-ink-2">v{skill.version}</td>
-              <td className="px-4.5 py-3 text-ink-2">{formatTimestamp(skill.updated_at)}</td>
-              <td className="px-4.5 py-3 text-right" onClick={(event) => event.stopPropagation()}>
+              </Td>
+              <Td className="text-ink-2">v{skill.version}</Td>
+              <Td className="text-ink-2">{formatTimestamp(skill.updated_at)}</Td>
+              <Td numeric onClick={(event) => event.stopPropagation()}>
                 <SkillActionsMenu
                   skill={skill}
                   pinned={pinned.has(skill.id)}
@@ -383,14 +364,14 @@ function SkillsTable({
                   onTogglePin={() => onTogglePin(skill.id)}
                   onRemove={() => onRemove(skill)}
                   removing={removingId === skill.id}
-                  triggerClassName="rounded-[8px] p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+                  triggerClassName="rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
                 />
-              </td>
-            </tr>
+              </Td>
+            </Tr>
           ))}
         </tbody>
-      </table>
-    </div>
+      </Table>
+    </TableFrame>
   );
 }
 
@@ -459,10 +440,10 @@ function SkillCardSkeleton() {
   return (
     <div
       aria-hidden
-      className="flex min-h-[128px] flex-col gap-3 rounded border border-hairline bg-surface p-4 shadow-card"
+      className="flex min-h-[128px] flex-col gap-3 rounded border border-line bg-surface p-4"
     >
       <div className="flex items-start gap-3">
-        <Skeleton className="h-10 w-10 shrink-0 rounded-[10px]" />
+        <Skeleton className="h-10 w-10 shrink-0 rounded-md" />
         <div className="min-w-0 flex-1 space-y-1.5 pt-0.5">
           <Skeleton className="h-3.5 w-2/3" />
           <Skeleton className="h-3 w-full" />
@@ -623,7 +604,7 @@ export function SkillsPage() {
         </>
       )}
       {skills.isError && (
-        <p className="mt-6 text-sm text-critical-ink">
+        <p className="mt-6 text-sm text-danger-ink">
           Couldn’t load your skills — refresh to try again.
         </p>
       )}
@@ -635,7 +616,7 @@ export function SkillsPage() {
           detail="A skill is a reusable procedure you write once — a refund policy, a house style, a checklist — and attach to any agent that needs it."
           action={
             <div className="mt-4 flex flex-col items-center gap-2">
-              <Button variant="soft" onClick={() => setAdding(true)}>
+              <Button variant="secondary" onClick={() => setAdding(true)}>
                 Create your first skill
               </Button>
             </div>
@@ -705,7 +686,7 @@ export function SkillsPage() {
               title="No skills match these filters."
               detail="Try a different search, tab, or filter."
               action={
-                <Button className="mt-4" variant="soft" onClick={clearFilters}>
+                <Button className="mt-4" variant="secondary" onClick={clearFilters}>
                   Clear filters
                 </Button>
               }

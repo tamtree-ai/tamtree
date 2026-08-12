@@ -15,19 +15,8 @@ import { Info, KeyRound, Settings2, Wrench } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 
-import { Button } from '../components/ui/button';
+import { Button, ConfirmDialog, Disclosure, Identifier, IdentityTile, MetaBar, Notice, PageHeader, Section, Skeleton, StatusDot, StickyActionBar, type StatusTone, useToast } from '../components/ui';
 import { CredentialControl } from '../components/fields/paramFields';
-import { ConfirmDialog } from '../components/ui/confirm-dialog';
-import { Disclosure } from '../components/ui/disclosure';
-import { Identifier } from '../components/ui/identifier';
-import { MetaBar, StatusDot, type StatusTone } from '../components/ui/meta-bar';
-import { Notice } from '../components/ui/notice';
-import { PageHeader } from '../components/ui/page-header';
-import { Section } from '../components/ui/section';
-import { Skeleton } from '../components/ui/skeleton';
-import { StickyActionBar } from '../components/ui/sticky-action-bar';
-import { IdentityTile } from '../components/ui/identity-tile';
-import { useToast } from '../components/ui/toast';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { oauthAuthorizeUrl } from '../lib/credentials';
 import { relativeTime } from '../lib/format';
@@ -93,7 +82,7 @@ function DescriptionLede({
         }}
         placeholder="What this server is for"
         aria-label="Description"
-        className="w-full max-w-[640px] rounded border border-hairline bg-surface px-2 py-1 text-lg text-ink-2 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+        className="w-full max-w-[640px] rounded border border-line bg-surface px-2 py-1 text-lg text-ink-2 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
       />
     );
   }
@@ -112,8 +101,8 @@ function DescriptionLede({
 function Fact({ label, value }: { label: React.ReactNode; value: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-1">
-      <span className="text-[12px] text-ink-3">{label}</span>
-      <span className="text-[13px] text-ink">{value}</span>
+      <span className="text-sm text-ink-3">{label}</span>
+      <span className="text-sm text-ink">{value}</span>
     </div>
   );
 }
@@ -126,8 +115,8 @@ const DETAIL_GRID_COLUMNS = 'minmax(0, 760px) minmax(320px, 1fr)';
 
 function statusTone(status: string): StatusTone {
   if (status === 'healthy') return 'good';
-  if (status === 'error') return 'critical';
-  if (status === 'pending_review') return 'warning';
+  if (status === 'error') return 'danger';
+  if (status === 'pending_review') return 'warn';
   return 'neutral';
 }
 
@@ -293,7 +282,7 @@ export function McpServerDetailPage() {
   if (serverQuery.isError) {
     return (
       <div className="p-8">
-        <p className="text-sm text-critical-ink">Couldn’t load this server.</p>
+        <p className="text-sm text-danger-ink">Couldn’t load this server.</p>
         <Button variant="ghost" className="mt-3" onClick={() => void serverQuery.refetch()}>
           Retry
         </Button>
@@ -341,7 +330,7 @@ export function McpServerDetailPage() {
 
         {(server.status === 'pending_review' || changedCount > 0) && (
           <Notice
-            tone="warning"
+            tone="warn"
             title={
               toolsQuery.data
                 ? `${changedCount} tool${changedCount === 1 ? '' : 's'} changed and need your review.`
@@ -365,7 +354,7 @@ export function McpServerDetailPage() {
 
         {server.auth_status === 'unlinked' && (
           <Notice
-            tone="warning"
+            tone="warn"
             title="This server lost its credential and is making unauthenticated calls."
             actions={
               <Button
@@ -403,7 +392,7 @@ export function McpServerDetailPage() {
                         Manage in Credentials
                       </Link>
                     ) : server.auth_status === 'unlinked' ? (
-                      <span className="text-critical-ink">Lost its credential — see Authentication.</span>
+                      <span className="text-danger-ink">Lost its credential — see Authentication.</span>
                     ) : (
                       'No credential — this server is public.'
                     )
@@ -414,7 +403,7 @@ export function McpServerDetailPage() {
                   value={server.last_sync_at ? relativeTime(server.last_sync_at) : 'Never synced'}
                 />
                 {server.last_error && (
-                  <Fact label="Last error" value={<span className="text-critical-ink">{server.last_error}</span>} />
+                  <Fact label="Last error" value={<span className="text-danger-ink">{server.last_error}</span>} />
                 )}
               </div>
             </Section>
@@ -437,7 +426,7 @@ export function McpServerDetailPage() {
                           View credential
                         </Link>
                       ) : server.auth_status === 'unlinked' ? (
-                        <span className="text-critical-ink">Lost its credential</span>
+                        <span className="text-danger-ink">Lost its credential</span>
                       ) : (
                         "This server doesn't use a credential."
                       )
@@ -454,8 +443,8 @@ export function McpServerDetailPage() {
                   </Button>
                 )}
                 {canGovern && (
-                  <div className="flex flex-col gap-1.5 border-t border-hairline pt-4">
-                    <span className="text-[12px] text-ink-3">
+                  <div className="flex flex-col gap-1.5 border-t border-line pt-4">
+                    <span className="text-sm text-ink-3">
                       {server.credential_id ? 'Relink' : 'Link'} a credential
                     </span>
                     <CredentialControl
@@ -518,7 +507,7 @@ export function McpServerDetailPage() {
         visible={dirty}
         left={
           save.isError ? (
-            <span className="text-critical-ink">
+            <span className="text-danger-ink">
               {save.error instanceof Error ? save.error.message : 'Save failed.'}
             </span>
           ) : (
@@ -578,29 +567,29 @@ export function McpServerDetailPage() {
         {bulkCandidates && (
           <div className="flex flex-col gap-2">
             {bulkRunning && (
-              <p className="text-[12px] text-ink-3">
+              <p className="text-sm text-ink-3">
                 Marking {bulkProgress.done} of {bulkProgress.total}…
               </p>
             )}
             {!bulkRunning && bulkFailed.length > 0 && (
-              <p className="text-[12px] text-critical-ink">
+              <p className="text-sm text-danger-ink">
                 {bulkFailed.length} tool{bulkFailed.length === 1 ? '' : 's'} didn’t apply — check below, then retry.
               </p>
             )}
-            <ul className="max-h-64 overflow-y-auto rounded border border-hairline">
+            <ul className="max-h-64 overflow-y-auto rounded border border-line">
               {bulkCandidates.map((tool) => {
                 const failedNow = bulkFailed.some((f) => f.id === tool.id);
                 return (
                   <li
                     key={tool.id}
                     className={cn(
-                      'flex flex-col gap-0.5 border-b border-hairline px-3 py-2 last:border-0',
-                      failedNow && 'bg-critical-soft/40',
+                      'flex flex-col gap-0.5 border-b border-line px-3 py-2 last:border-0',
+                      failedNow && 'bg-danger-soft/40',
                     )}
                   >
-                    <span className="font-mono text-[12px] text-ink">{tool.name}</span>
-                    {tool.description && <span className="text-[11px] text-ink-3">{tool.description}</span>}
-                    {failedNow && <span className="text-[11px] text-critical-ink">Didn’t apply.</span>}
+                    <span className="font-mono text-sm text-ink">{tool.name}</span>
+                    {tool.description && <span className="text-xs text-ink-3">{tool.description}</span>}
+                    {failedNow && <span className="text-xs text-danger-ink">Didn’t apply.</span>}
                   </li>
                 );
               })}

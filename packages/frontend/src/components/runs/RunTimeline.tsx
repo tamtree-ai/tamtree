@@ -20,16 +20,16 @@
  * duration nobody recorded.
  */
 
-import type { StepOut } from '../lib/flows';
-import { formatDuration } from '../lib/format';
-import { cn } from '../lib/utils';
+import type { StepOut } from '../../lib/flows';
+import { formatDuration } from '../../lib/format';
+import { cn } from '../../lib/utils';
 
 /** Reserved status tokens — the same vocabulary `RunStatusBadge` speaks. */
 const BAR_COLOR: Record<string, string> = {
   succeeded: 'var(--good-ink)',
-  failed: 'var(--critical-ink)',
+  failed: 'var(--danger-ink)',
   running: 'var(--running-ink)',
-  awaiting_human: 'var(--warning-ink)',
+  awaiting_human: 'var(--warn-ink)',
   cancelled: 'var(--ink-3)',
   skipped: 'var(--ink-3)',
   queued: 'var(--ink-3)',
@@ -94,7 +94,7 @@ export function RunTimeline({ steps, label, selectedNodeId, onSelect }: Props) {
   const rows = timelineRows(steps, label);
 
   return (
-    <div className="px-4.5 py-3" data-testid="run-timeline">
+    <div className="px-6 py-3" data-testid="run-timeline">
       {rows.map((row, index) => {
         const { step } = row;
         const isSelected = step.node_id != null && step.node_id === selectedNodeId;
@@ -111,7 +111,7 @@ export function RunTimeline({ steps, label, selectedNodeId, onSelect }: Props) {
               isSelected && 'bg-surface-2',
             )}
           >
-            <span className="w-28 shrink-0 truncate text-[12px] text-ink-2">{row.label}</span>
+            <span className="w-28 shrink-0 truncate text-sm text-ink-2">{row.label}</span>
             <span className="relative h-2.5 grow rounded-full bg-neutral-soft">
               {row.placed ? (
                 <span
@@ -130,7 +130,7 @@ export function RunTimeline({ steps, label, selectedNodeId, onSelect }: Props) {
                 />
               )}
             </span>
-            <span className="w-14 shrink-0 text-right tabular-nums text-[12px] text-ink-3">
+            <span className="w-14 shrink-0 text-right tabular-nums text-sm text-ink-3">
               {duration}
             </span>
           </button>

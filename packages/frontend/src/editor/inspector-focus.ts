@@ -28,7 +28,7 @@ export const FACET_FLASH_MS = 1200;
 
 /** The class that draws the flash ring (`tamtree.css` utility set). */
 export const FACET_FLASH_CLASS = 'ring-[3px]';
-const FACET_FLASH_CLASSES = [FACET_FLASH_CLASS, 'ring-brand-soft-2', 'rounded-[10px]'];
+const FACET_FLASH_CLASSES = [FACET_FLASH_CLASS, 'ring-brand-soft-2', 'rounded-md'];
 
 /** Per-element flash timers, so re-activating a facet restarts its flash rather
  *  than letting the first activation's timeout strip the class mid-flash. */

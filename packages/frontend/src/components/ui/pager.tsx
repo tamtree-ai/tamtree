@@ -21,7 +21,7 @@ export interface PagerProps {
 
 export function Pager({ onPrev, onNext, hasPrev, hasNext, loading }: PagerProps) {
   return (
-    <div className="flex items-center justify-end gap-1.5 border-t border-hairline px-4 py-2.5">
+    <div className="flex items-center justify-end gap-1.5 border-t border-line px-4 py-2.5">
       <Button variant="ghost" size="sm" onClick={onPrev} disabled={!hasPrev || loading}>
         <ChevronLeft className="h-3.5 w-3.5" aria-hidden />
         Prev

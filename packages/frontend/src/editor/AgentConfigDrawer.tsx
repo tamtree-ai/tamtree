@@ -23,8 +23,7 @@ import { AgentConfigSections } from '../components/attachments/AgentConfigSectio
 import { revealAgentAnchor, type AgentFacet } from '../components/attachments/agent-anchors';
 import { useAgentEditor } from '../components/attachments/useAgentEditor';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
-import { SlidePanel } from '../components/ui/slide-panel';
-import { Button } from '../components/ui/button';
+import { Button, SlidePanel } from '../components/ui';
 import { guardedClose } from '../lib/guarded-close';
 import { facetAnchorId } from './agent-config-drawer';
 
@@ -74,7 +73,7 @@ export function AgentConfigDrawer({ agentId, facet, onClose }: AgentConfigDrawer
       footer={
         <div className="flex w-full items-center justify-end gap-3">
           {save.isError && (
-            <span className="mr-auto text-sm text-critical-ink">
+            <span className="mr-auto text-sm text-danger-ink">
               {save.error instanceof Error ? save.error.message : 'Save failed.'}
             </span>
           )}
@@ -96,7 +95,7 @@ export function AgentConfigDrawer({ agentId, facet, onClose }: AgentConfigDrawer
     >
       <div ref={body}>
         {agentQuery.isError ? (
-          <p className="text-sm text-critical-ink">Couldn’t load this agent.</p>
+          <p className="text-sm text-danger-ink">Couldn’t load this agent.</p>
         ) : !form ? (
           <p className="text-sm text-ink-3">Loading…</p>
         ) : (

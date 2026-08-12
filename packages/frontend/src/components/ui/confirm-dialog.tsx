@@ -58,7 +58,7 @@ export function ConfirmDialog({
         {children}
         {requireTypedConfirmation && (
           <div className="flex flex-col gap-1.5">
-            <label htmlFor={inputId} className="text-[13px] text-ink-2">
+            <label htmlFor={inputId} className="text-sm text-ink-2">
               Type <span className="font-semibold text-ink">{requireTypedConfirmation}</span> to
               confirm
             </label>
@@ -67,11 +67,11 @@ export function ConfirmDialog({
               autoFocus
               value={typed}
               onChange={(e) => setTyped(e.target.value)}
-              className="rounded border border-hairline bg-surface px-3 py-2 text-[13px] text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+              className="rounded border border-line bg-surface px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
             />
           </div>
         )}
-        {error && <p className="text-[13px] text-critical-ink">{error}</p>}
+        {error && <p className="text-sm text-danger-ink">{error}</p>}
         <div className="flex justify-end gap-3 pt-1">
           <Button variant="ghost" onClick={onClose} disabled={isConfirming}>
             {cancelLabel}

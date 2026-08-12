@@ -4,7 +4,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { Link, MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ToastProvider } from '../components/ui/toast';
+import { ToastProvider } from '../components/ui';
 import { LeaveGuardContext, PageHeaderContext } from '../layouts/AppShell';
 import type { McpServerRollup, McpServerRollupItem } from '../lib/mcp-rollup';
 import type { McpServer, McpServerUsageAgent, Tool } from '../lib/tools';

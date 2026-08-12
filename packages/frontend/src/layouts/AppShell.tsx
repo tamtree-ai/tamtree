@@ -30,6 +30,7 @@ import {
   MessageCircle,
   MessageSquareHeart,
   Moon,
+  Palette,
   Plus,
   Search,
   Settings,
@@ -64,10 +65,7 @@ import {
   useWorkspaces,
 } from '../lib/session';
 import { useTheme } from '../lib/theme';
-import { Button } from '../components/ui/button';
-import { fieldClass } from '../components/ui/input';
-import { Modal } from '../components/ui/modal';
-import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popover';
+import { Button, Modal, Popover, PopoverContent, PopoverTrigger, fieldClass } from '../components/ui';
 
 const ROLE_LABEL: Record<string, string> = {
   owner: 'Owner',
@@ -138,14 +136,11 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
 /* The demo shell's tree logo, re-branded to the burnt-orange gradient (D8). */
 function TreeLogo() {
   return (
-    <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden>
-      <defs>
-        <linearGradient id="tt-logo" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#db5210" />
-          <stop offset="1" stopColor="#f47a3e" />
-        </linearGradient>
-      </defs>
-      <rect width="30" height="30" rx="8" fill="url(#tt-logo)" />
+    <svg width="30" height="30" viewBox="0 0 30 30" className="text-brand" aria-hidden>
+      {/* Flat --brand, not a gradient: rule 01 — colour is meaning, and the
+          mark is identity, not decoration. `currentColor` so the one place
+          that sets the hue is the class on the element above. */}
+      <rect width="30" height="30" rx="8" fill="currentColor" />
       <path
         d="M15 5.5c-3.6 0-6.2 2.7-6.2 5.8 0 2.2 1.3 3.9 3.1 4.9-.4 1.5-1.2 2.7-2.5 3.8 2-.2 3.6-.9 4.8-2 .3 0 .5.1.8.1 3.6 0 6.2-2.7 6.2-5.9S18.6 5.5 15 5.5z"
         fill="#fff"
@@ -277,13 +272,21 @@ function SidebarLink({ item }: { item: NavItem }) {
       to={item.to}
       aria-current={isActive ? 'page' : undefined}
       className={cn(
-        'flex items-center gap-2.5 rounded-sm px-2.5 py-2 text-[14px] font-medium text-ink-2',
-        'hover:bg-surface-2 hover:text-ink',
-        isActive && 'bg-brand-soft font-semibold text-brand-ink hover:bg-brand-soft',
+        'relative flex items-center gap-2.5 rounded-sm px-3 py-[7px] text-sm font-medium text-ink-2',
+        'transition-[background-color,color] hover:bg-surface-2 hover:text-ink',
+        // The active item takes a brand wash, brand text, a brand icon *and* a
+        // 2px edge in the rail's own padding. The wash alone is easy to lose
+        // against a scrolled list of twenty destinations; the edge is what you
+        // actually find your place by.
+        isActive &&
+          'bg-brand-soft font-semibold text-brand hover:bg-brand-soft ' +
+            'before:absolute before:inset-y-1.5 before:-left-2 before:w-0.5 ' +
+            'before:rounded-r-sm before:bg-brand before:content-[""]',
       )}
     >
       <Icon
-        className={cn('h-4 w-4 shrink-0', isActive ? 'opacity-100' : 'opacity-75')}
+        className={cn('h-4 w-4 shrink-0', isActive ? 'text-brand' : 'text-ink-3')}
+        strokeWidth={1.6}
         aria-hidden
       />
       {item.label}
@@ -329,7 +332,7 @@ function CreateWorkspaceDialog({ onClose }: { onClose: () => void }) {
     >
       <form className="space-y-4" onSubmit={submit}>
         <div className="flex flex-col gap-1.5">
-          <label htmlFor="new-workspace-name" className="text-[13px] font-medium text-ink">
+          <label htmlFor="new-workspace-name" className="text-sm font-medium text-ink">
             Name
           </label>
           <input
@@ -341,7 +344,7 @@ function CreateWorkspaceDialog({ onClose }: { onClose: () => void }) {
             onChange={(event) => setName(event.target.value)}
           />
         </div>
-        {error && <p className="text-[13px] text-critical-ink">{error}</p>}
+        {error && <p className="text-sm text-danger-ink">{error}</p>}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>
             Cancel
@@ -421,10 +424,10 @@ export function WorkspaceSwitcher() {
         >
           <TreeLogo />
           <span className="min-w-0 flex-1">
-            <span className="block text-[16px] font-bold tracking-[-.01em] text-ink">
+            <span className="block text-lg font-bold tracking-[-.01em] text-ink">
               Tamtree
             </span>
-            <span className="-mt-0.5 block truncate text-[11.5px] text-ink-3">
+            <span className="-mt-0.5 block truncate text-xs text-ink-3">
               {user?.workspace_name}
             </span>
           </span>
@@ -434,10 +437,10 @@ export function WorkspaceSwitcher() {
       <PopoverContent align="start" className="w-[248px] p-1.5">
         <div className="flex items-center gap-2 rounded-sm px-2.5 py-2">
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[13px] font-semibold text-ink">
+            <span className="block truncate text-sm font-semibold text-ink">
               {user?.workspace_name}
             </span>
-            <span className="block text-[11.5px] text-ink-3">{roleLabel(user?.role)}</span>
+            <span className="block text-xs text-ink-3">{roleLabel(user?.role)}</span>
           </span>
           <Check className="h-4 w-4 shrink-0 text-brand-ink" aria-hidden />
         </div>
@@ -450,21 +453,21 @@ export function WorkspaceSwitcher() {
             className="flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left hover:bg-surface-2 disabled:opacity-60"
           >
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-[13px] font-medium text-ink">{w.name}</span>
-              <span className="block text-[11.5px] text-ink-3">{roleLabel(w.role)}</span>
+              <span className="block truncate text-sm font-medium text-ink">{w.name}</span>
+              <span className="block text-xs text-ink-3">{roleLabel(w.role)}</span>
             </span>
             {pendingId === w.id && (
               <Loader2 className="h-4 w-4 shrink-0 animate-spin text-ink-3" aria-hidden />
             )}
           </button>
         ))}
-        {error && <p className="px-2.5 py-1.5 text-[12px] text-critical-ink">{error}</p>}
-        <div className="my-1 border-t border-hairline" />
+        {error && <p className="px-2.5 py-1.5 text-sm text-danger-ink">{error}</p>}
+        <div className="my-1 border-t border-line" />
         <button
           type="button"
           disabled={leaving}
           onClick={() => void onLeave()}
-          className="flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left text-[13px] text-ink-2 hover:bg-surface-2 disabled:opacity-60"
+          className="flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left text-sm text-ink-2 hover:bg-surface-2 disabled:opacity-60"
         >
           <LogOut className="h-4 w-4 shrink-0" aria-hidden />
           {leaving ? 'Leaving…' : 'Leave workspace'}
@@ -476,7 +479,7 @@ export function WorkspaceSwitcher() {
               setOpen(false);
               setCreateOpen(true);
             }}
-            className="flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left text-[13px] text-ink-2 hover:bg-surface-2"
+            className="flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left text-sm text-ink-2 hover:bg-surface-2"
           >
             <Plus className="h-4 w-4 shrink-0" aria-hidden />
             Create workspace
@@ -489,7 +492,7 @@ export function WorkspaceSwitcher() {
               setOpen(false);
               navigate('/settings');
             }}
-            className="flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left text-[13px] text-ink-2 hover:bg-surface-2"
+            className="flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left text-sm text-ink-2 hover:bg-surface-2"
           >
             <Settings className="h-4 w-4 shrink-0" aria-hidden />
             Workspace settings
@@ -530,7 +533,7 @@ export function AppShell() {
        * jump straight past the sidebar's ~20 links to the page content. */}
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-[8px] focus:bg-surface focus:px-3 focus:py-2 focus:text-[13px] focus:font-semibold focus:text-ink focus:shadow-card-lg focus:outline-2 focus:outline-brand"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-btn focus:bg-surface focus:px-3 focus:py-2 focus:text-sm focus:font-semibold focus:text-ink focus:shadow-pop focus:outline-2 focus:outline-brand"
       >
         Skip to main content
       </a>
@@ -538,12 +541,12 @@ export function AppShell() {
        * absolutely-positioned descendants (Tailwind's `sr-only` is one). A
        * static aside leaves them anchored to #root (`position: relative` in
        * index.css), where its own overflow-y-auto can't clip them. */}
-      <aside className="relative flex w-(--sidebar-w) shrink-0 flex-col overflow-y-auto border-r border-hairline bg-surface px-3 pt-[18px] pb-6">
+      <aside className="relative flex w-(--rail-w) shrink-0 flex-col overflow-y-auto border-r border-line bg-surface px-2.5 pt-3.5 pb-5">
         <WorkspaceSwitcher />
         <nav className="flex-1" aria-label="Primary">
           {NAV_GROUPS.map((group) => (
             <div key={group.label} className="mt-3.5">
-              <div className="px-2.5 pb-1.5 text-[11px] font-semibold tracking-[.08em] text-ink-3 uppercase">
+              <div className="px-3 pb-2 text-xs font-bold tracking-[0.14em] text-ink-3 uppercase">
                 {group.label}
               </div>
               <div className="space-y-0.5">
@@ -554,7 +557,7 @@ export function AppShell() {
             </div>
           ))}
         </nav>
-        <div className="mt-auto border-t border-hairline pt-3.5">
+        <div className="mt-auto border-t border-line pt-3.5">
           <SidebarLink item={{ to: '/budgets', label: 'Budgets', icon: Wallet }} />
           {/* Not admin-gated: a viewer may read what this workspace records
               about its runs, they just cannot change it (OB-T8). */}
@@ -571,15 +574,21 @@ export function AppShell() {
               }}
             />
           )}
+          {/* Meridian's reference page. Same static `import.meta.env.DEV`
+              guard as its route in App.tsx, so neither the link nor the page
+              exists in a production build. */}
+          {import.meta.env.DEV && (
+            <SidebarLink item={{ to: '/foundations', label: 'Foundations', icon: Palette }} />
+          )}
           <div className="flex items-center gap-2.5 px-2.5 pt-2.5">
-            <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-brand-gradient text-[12.5px] font-bold text-white">
+            <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-brand text-sm font-bold text-white">
               {user ? initialsOf(user.name, user.email) : ''}
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-[13px] font-semibold text-ink">
+              <span className="block truncate text-sm font-semibold text-ink">
                 {user?.name || user?.email}
               </span>
-              <span className="block text-[11.5px] text-ink-3 capitalize">{user?.role}</span>
+              <span className="block text-xs text-ink-3 capitalize">{user?.role}</span>
             </span>
             <button
               type="button"
@@ -597,12 +606,12 @@ export function AppShell() {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-(--header-h) shrink-0 items-center gap-3.5 border-b border-hairline bg-surface px-8">
+        <header className="flex h-(--bar-h) shrink-0 items-center gap-3.5 border-b border-line bg-surface px-6">
           {pageHeader?.back ? (
             <Link
               to={pageHeader.back}
               onClick={(e) => leaveGuardRef.current?.(e)}
-              className="flex items-center gap-2 font-display text-[19px] font-bold text-ink hover:text-brand-ink"
+              className="flex items-center gap-2 text-xl font-[620] tracking-[-0.01em] text-ink hover:text-brand-ink"
             >
               <ArrowLeft className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
               {pageHeader.icon && (
@@ -611,20 +620,20 @@ export function AppShell() {
               {pageHeader.title}
             </Link>
           ) : pageHeader ? (
-            <h1 className="flex items-center gap-2 font-display text-[19px] font-bold text-ink">
+            <h1 className="flex items-center gap-2 text-xl font-[620] tracking-[-0.01em] text-ink">
               {pageHeader.icon && (
                 <pageHeader.icon className="h-[18px] w-[18px] shrink-0 text-brand-ink" aria-hidden />
               )}
               {pageHeader.title}
             </h1>
           ) : (
-            <span className="text-[13px] text-ink-3">
+            <span className="text-sm text-ink-3">
               <b className="font-semibold text-ink">{crumbFor(location.pathname)}</b>
             </span>
           )}
           <span className="flex-1" />
           {pageHeader?.action}
-          <span className="flex w-[300px] items-center gap-2 rounded-[10px] border border-hairline-2 bg-nested px-3 py-1.5 text-[13px] text-ink-3">
+          <span className="flex h-8 w-[300px] items-center gap-2.5 rounded-md border border-line-2 bg-nested px-3 text-sm font-medium text-ink-3">
             <Search className="h-4 w-4" aria-hidden />
             Search flows, agents, runs…
             {/* The search behind this chip was never wired, so the ⌘K hint is
@@ -633,7 +642,7 @@ export function AppShell() {
                 hint comes off there rather than pointing at the wrong thing.
                 It goes back the moment this search becomes real. */}
             {!isEditorRoute(location.pathname) && (
-              <kbd className="ml-auto rounded-[4px] border border-hairline-2 bg-surface px-[5px] font-sans text-[11px]">
+              <kbd className="ml-auto rounded-sm border border-line-2 border-b-2 bg-surface px-[5px] font-mono text-xs">
                 ⌘K
               </kbd>
             )}
@@ -641,7 +650,7 @@ export function AppShell() {
           <button
             type="button"
             title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            className="rounded-[8px] border border-hairline-2 bg-surface p-[6px] text-ink-2 hover:bg-surface-2"
+            className="rounded-btn border border-line-2 bg-surface p-[6px] text-ink-2 hover:bg-surface-2"
             onClick={toggle}
           >
             <ThemeIcon className="h-4 w-4" aria-hidden />
@@ -651,7 +660,7 @@ export function AppShell() {
             href="https://tamtree.dev/docs"
             target="_blank"
             rel="noreferrer"
-            className="flex items-center gap-[7px] rounded-[8px] border border-hairline-2 bg-surface px-2.5 py-[5px] text-[12.5px] font-semibold text-ink hover:bg-surface-2"
+            className="flex items-center gap-[7px] rounded-btn border border-line-2 bg-surface px-2.5 py-[5px] text-sm font-semibold text-ink hover:bg-surface-2"
           >
             <CircleHelp className="h-4 w-4" aria-hidden />
             Help

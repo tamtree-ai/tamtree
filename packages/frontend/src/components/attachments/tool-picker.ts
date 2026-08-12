@@ -9,7 +9,7 @@
  * of an agent that already has them, via the D-AI4 summaries.
  */
 
-import type { StatusTone } from '../ui/meta-bar';
+import type { StatusTone } from '../ui';
 import type { PickerAdapter, PickerGroup, PickerResult } from './PickerDialog';
 import { toolBadge, toolSource } from './attachment-items';
 import { listMcpServers, listTools, type Tool } from '../../lib/tools';
@@ -21,8 +21,8 @@ export const TOOL_PICKER_LIMIT = 50;
  *  not just the absence of one. */
 const SERVER_STATUS: Record<string, { label: string; tone: StatusTone }> = {
   healthy: { label: 'Connected', tone: 'good' },
-  error: { label: 'Not connecting', tone: 'critical' },
-  pending_review: { label: 'Review changes', tone: 'warning' },
+  error: { label: 'Not connecting', tone: 'danger' },
+  pending_review: { label: 'Review changes', tone: 'warn' },
 };
 
 /** Connected servers first, so a long list doesn't bury the ones that work

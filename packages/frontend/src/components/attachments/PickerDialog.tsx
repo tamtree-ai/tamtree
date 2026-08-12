@@ -22,9 +22,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { Button } from '../ui/button';
-import { Modal } from '../ui/modal';
-import { StatusDot, type StatusTone } from '../ui/meta-bar';
+import { Button, Modal, StatusDot, type StatusTone } from '../ui';
 import { AttachmentBadgeChip } from './AttachmentRow';
 import type { AttachmentBadge } from './attachment-items';
 import { cn } from '../../lib/utils';
@@ -350,7 +348,7 @@ export function PickerDialog({
       bodyClassName="px-6 py-5"
       footer={
         <div className="flex w-full items-center justify-between gap-3">
-          <div className="text-[12px] text-ink-3">{footerLeft}</div>
+          <div className="text-sm text-ink-3">{footerLeft}</div>
           <div className="flex items-center gap-3">
             <Button variant="ghost" onClick={onClose}>
               Cancel
@@ -376,7 +374,7 @@ export function PickerDialog({
           onChange={(event) => setQuery(event.target.value)}
           placeholder={`Search ${plural}…`}
           aria-label={`Search ${plural}`}
-          className="w-full rounded-[8px] border border-hairline-2 bg-surface py-2 pr-3 pl-9 text-[13px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+          className="w-full rounded-btn border border-line-2 bg-surface py-2 pr-3 pl-9 text-sm text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
         />
       </label>
 
@@ -387,7 +385,7 @@ export function PickerDialog({
         role="group"
         aria-label={`Available ${plural}`}
       >
-        {isLoading && <p className="py-6 text-center text-[13px] text-ink-3">Looking…</p>}
+        {isLoading && <p className="py-6 text-center text-sm text-ink-3">Looking…</p>}
 
         {!isLoading && searching && (
           <OptionList
@@ -403,7 +401,7 @@ export function PickerDialog({
         {!isLoading && !searching && groupsQuery && (
           <div className="flex flex-col">
             {(groups.data ?? []).length === 0 && (
-              <p className="py-6 text-center text-[13px] text-ink-3">
+              <p className="py-6 text-center text-sm text-ink-3">
                 Nothing to add yet — connect a source to get started.
               </p>
             )}
@@ -416,7 +414,7 @@ export function PickerDialog({
               const isIndeterminate = !isChecked && attachedInGroup > 0;
               const isFetchingGroup = fetchingGroups.has(group.id);
               return (
-                <div key={group.id} className="border-b border-hairline last:border-0">
+                <div key={group.id} className="border-b border-line last:border-0">
                   <div className="flex items-center gap-2 py-2.5">
                     {adapter.groupContents && (
                       <input
@@ -445,25 +443,25 @@ export function PickerDialog({
                       ) : (
                         <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
                       )}
-                      <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
                         {group.label}
                       </span>
                       {group.detail && (
-                        <span className="shrink-0 text-[12px] text-ink-3">{group.detail}</span>
+                        <span className="shrink-0 text-sm text-ink-3">{group.detail}</span>
                       )}
                       {effectiveTotal !== undefined && (
-                        <span className="shrink-0 text-[12px] text-ink-3">
+                        <span className="shrink-0 text-sm text-ink-3">
                           {attachedInGroup} of {effectiveTotal} added
                         </span>
                       )}
                       {isFetchingGroup && (
-                        <span className="shrink-0 text-[12px] text-ink-3">Adding…</span>
+                        <span className="shrink-0 text-sm text-ink-3">Adding…</span>
                       )}
                       {group.status && (
                         <StatusDot
                           tone={group.status.tone}
                           label={group.status.label}
-                          className="shrink-0 text-[12px] font-normal"
+                          className="shrink-0 text-sm font-normal"
                         />
                       )}
                     </button>
@@ -501,7 +499,7 @@ export function PickerDialog({
       </div>
 
       {activeResult && activeResult.total > activeResult.options.length && (
-        <p className="mt-2 text-[12px] text-ink-3">
+        <p className="mt-2 text-sm text-ink-3">
           Showing the first {activeResult.options.length} of {activeResult.total} — keep typing to
           narrow.
         </p>
@@ -543,7 +541,7 @@ function PickerGroupContents({
     setGroupTotal((current) => (current[groupId] === total ? current : { ...current, [groupId]: total }));
   }, [contents.data, groupId, setGroupTotal]);
   if (contents.isLoading) {
-    return <p className="py-3 text-[13px] text-ink-3">Looking…</p>;
+    return <p className="py-3 text-sm text-ink-3">Looking…</p>;
   }
   return (
     <>
@@ -556,7 +554,7 @@ function PickerGroupContents({
         empty={`No ${plural} here.`}
       />
       {contents.data && contents.data.total > contents.data.options.length && (
-        <p className="mt-1 text-[12px] text-ink-3">
+        <p className="mt-1 text-sm text-ink-3">
           Showing the first {contents.data.options.length} of {contents.data.total} — search to
           narrow.
         </p>
@@ -581,7 +579,7 @@ function OptionList({
   empty: string;
 }) {
   if (options.length === 0) {
-    return <p className="py-6 text-center text-[13px] text-ink-3">{empty}</p>;
+    return <p className="py-6 text-center text-sm text-ink-3">{empty}</p>;
   }
   // Already-attached and disabled rows can't be bulk-picked — "all" means all
   // of what's actually selectable on this page.
@@ -594,10 +592,10 @@ function OptionList({
   return (
     <div className="flex flex-col">
       {onToggleAll && selectable.length > 1 && (
-        <div className="flex items-center justify-end border-b border-hairline py-1.5">
+        <div className="flex items-center justify-end border-b border-line py-1.5">
           <button
             type="button"
-            className="text-[12px] font-semibold text-brand hover:underline"
+            className="text-sm font-semibold text-brand hover:underline"
             onClick={() => onToggleAll(selectable, !allStaged)}
           >
             {allStaged ? 'Clear all' : `Select all ${selectable.length}`}
@@ -612,7 +610,7 @@ function OptionList({
           <label
             key={option.id}
             className={cn(
-              'flex items-center gap-3 border-b border-hairline py-2 last:border-0',
+              'flex items-center gap-3 border-b border-line py-2 last:border-0',
               disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
             )}
           >
@@ -625,11 +623,11 @@ function OptionList({
               onChange={() => onToggle(option)}
             />
             <span className="min-w-0 flex-1">
-              <span data-picker-option-name className="block truncate text-[13px] text-ink">
+              <span data-picker-option-name className="block truncate text-sm text-ink">
                 {option.name}
               </span>
               {(option.detail || reason) && (
-                <span className="block truncate text-[12px] text-ink-3">
+                <span className="block truncate text-sm text-ink-3">
                   {[reason, option.detail].filter(Boolean).join(' · ')}
                 </span>
               )}

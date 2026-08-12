@@ -19,10 +19,7 @@ import { useState } from 'react';
 
 import { SkillDiff } from './SkillDiff';
 import { importSkillUpdate, previewSkillUpdate } from '../../lib/skills';
-import { Button } from '../ui/button';
-import { Modal } from '../ui/modal';
-import { Notice } from '../ui/notice';
-import { Skeleton } from '../ui/skeleton';
+import { Button, Modal, Notice, Skeleton } from '../ui';
 
 export function SkillUpdateReview({
   skillId,
@@ -121,7 +118,7 @@ export function SkillUpdateReview({
               alert without creating a version.
             </Notice>
           ) : (
-            <Notice tone="warning" title="Importing creates a new version, and re-runs the check">
+            <Notice tone="warn" title="Importing creates a new version, and re-runs the check">
               Upstream content is treated as untrusted every time it arrives, so the new version is
               scanned before any agent can attach it — and it can be blocked. Agents keep the
               version they already pinned until you attach the new one.
@@ -129,7 +126,7 @@ export function SkillUpdateReview({
           )}
           <SkillDiff before={preview.data.current_md} after={preview.data.upstream_md} />
           {preview.data.upstream_commit && (
-            <p className="text-[12px] text-ink-3">
+            <p className="text-sm text-ink-3">
               Upstream commit{' '}
               <code className="font-mono">{preview.data.upstream_commit.slice(0, 10)}</code>
             </p>

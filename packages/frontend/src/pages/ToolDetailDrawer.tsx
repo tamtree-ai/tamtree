@@ -8,24 +8,20 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 
-import { Button } from '../components/ui/button';
-import { Input } from '../components/ui/input';
-import { ParamTable } from '../components/ui/param-table';
-import { SlidePanel } from '../components/ui/slide-panel';
-import { Switch } from '../components/ui/switch';
+import { Button, Input, ParamTable, SlidePanel, Switch } from '../components/ui';
 import { comesFrom } from '../lib/tool-display';
 import { readSchemaProps } from '../lib/tool-schema';
 import { setToolRisk, testTool, type Tool, type ToolTestResult } from '../lib/tools';
 
-function Pill({ tone, children }: { tone: 'good' | 'warning' | 'critical' | 'neutral'; children: React.ReactNode }) {
+function Pill({ tone, children }: { tone: 'good' | 'warn' | 'danger' | 'neutral'; children: React.ReactNode }) {
   const cls = {
     good: 'bg-good-soft text-good-ink',
-    warning: 'bg-warning-soft text-warning-ink',
-    critical: 'bg-critical-soft text-critical-ink',
+    warn: 'bg-warn-soft text-warn-ink',
+    danger: 'bg-danger-soft text-danger-ink',
     neutral: 'bg-neutral-soft text-ink-2',
   }[tone];
   return (
-    <span className={`rounded-full px-2 py-0.5 text-[12px] font-semibold ${cls}`}>{children}</span>
+    <span className={`rounded-full px-2 py-0.5 text-sm font-semibold ${cls}`}>{children}</span>
   );
 }
 
@@ -122,37 +118,37 @@ export function ToolDetailDrawer({
       <div className="flex flex-wrap items-center gap-2">
         <Pill tone="neutral">{comesFrom(tool)}</Pill>
         {tool.side_effecting ? (
-          <Pill tone="warning">Needs approval</Pill>
+          <Pill tone="warn">Needs approval</Pill>
         ) : (
           <Pill tone="neutral">Read-only</Pill>
         )}
         {!approved && (
-          <Pill tone={tool.review_status === 'suspended' ? 'critical' : 'warning'}>
+          <Pill tone={tool.review_status === 'suspended' ? 'danger' : 'warn'}>
             {tool.review_status === 'suspended' ? 'Suspended' : 'Review changes'}
           </Pill>
         )}
       </div>
       <p className="mt-3 text-sm text-ink-2">{tool.description || 'No description provided.'}</p>
 
-      <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[13px]">
+      <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
         <dt className="text-ink-3">Kind</dt>
         <dd className="font-mono text-ink-2">{tool.kind}</dd>
         {tool.endpoint && (
           <>
             <dt className="text-ink-3">Endpoint</dt>
-            <dd className="truncate font-mono text-[12px] text-ink-2">{tool.endpoint}</dd>
+            <dd className="truncate font-mono text-sm text-ink-2">{tool.endpoint}</dd>
           </>
         )}
         {tool.entrypoint && (
           <>
             <dt className="text-ink-3">Entrypoint</dt>
-            <dd className="font-mono text-[12px] text-ink-2">{tool.entrypoint}</dd>
+            <dd className="font-mono text-sm text-ink-2">{tool.entrypoint}</dd>
           </>
         )}
         {tool.egress_allowlist.length > 0 && (
           <>
             <dt className="text-ink-3">Egress</dt>
-            <dd className="font-mono text-[12px] text-ink-2">
+            <dd className="font-mono text-sm text-ink-2">
               {tool.egress_allowlist.join(', ')}
             </dd>
           </>
@@ -161,7 +157,7 @@ export function ToolDetailDrawer({
 
       {/* Parameters */}
       <section className="mt-6">
-        <h3 className="text-[12px] font-semibold uppercase tracking-wide text-ink-3">Parameters</h3>
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-3">Parameters</h3>
         <div className="mt-2">
           <ParamTable schema={tool.input_schema} />
         </div>
@@ -169,16 +165,16 @@ export function ToolDetailDrawer({
 
       {/* Governance (admins only) */}
       {canGovern && (
-        <section className="mt-6 rounded border border-hairline bg-surface-2 p-4">
+        <section className="mt-6 rounded border border-line bg-surface-2 p-4">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <h3 className="text-[13px] font-semibold text-ink">Risk level</h3>
-              <p className="mt-0.5 text-[12px] text-ink-3">
+              <h3 className="text-sm font-semibold text-ink">Risk level</h3>
+              <p className="mt-0.5 text-sm text-ink-3">
                 Anything that sends, spends or deletes should need approval — agents pause in the
                 Inbox before running it.
               </p>
             </div>
-            <label className="flex shrink-0 items-center gap-2 text-[12px] text-ink-2">
+            <label className="flex shrink-0 items-center gap-2 text-sm text-ink-2">
               {tool.side_effecting ? 'Needs approval' : 'Read-only'}
               <Switch
                 checked={tool.side_effecting}
@@ -188,7 +184,7 @@ export function ToolDetailDrawer({
             </label>
           </div>
           {risk.isError && (
-            <p className="mt-2 text-[12px] text-critical-ink">
+            <p className="mt-2 text-sm text-danger-ink">
               Couldn’t change the risk level — you may not have permission.
             </p>
           )}
@@ -197,23 +193,23 @@ export function ToolDetailDrawer({
 
       {/* Inspector */}
       <section className="mt-6">
-        <h3 className="text-[12px] font-semibold uppercase tracking-wide text-ink-3">
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-3">
           Test this tool
         </h3>
         {!approved ? (
-          <p className="mt-2 text-[13px] text-ink-3">
+          <p className="mt-2 text-sm text-ink-3">
             This tool is waiting for review. Approve it before testing.
           </p>
         ) : (
           <>
             <div className="mt-2 flex items-center justify-between">
-              <p className="text-[12px] text-ink-3">
+              <p className="text-sm text-ink-3">
                 Runs once, right now, as you — results aren’t saved.
               </p>
               {props.length > 0 && (
                 <button
                   type="button"
-                  className="text-[12px] font-medium text-ink-3 hover:text-ink-2"
+                  className="text-sm font-medium text-ink-3 hover:text-ink-2"
                   onClick={() => setJsonMode((m) => !m)}
                 >
                   {jsonMode ? 'Use form' : 'Edit as JSON'}
@@ -223,7 +219,7 @@ export function ToolDetailDrawer({
 
             {jsonMode ? (
               <textarea
-                className="mt-2 h-28 w-full rounded border border-hairline bg-surface px-3 py-2 font-mono text-[12px] text-ink outline-none focus:border-brand"
+                className="mt-2 h-28 w-full rounded border border-line bg-surface px-3 py-2 font-mono text-sm text-ink outline-none focus:border-brand"
                 value={rawJson}
                 onChange={(event) => setRawJson(event.target.value)}
                 spellCheck={false}
@@ -232,9 +228,9 @@ export function ToolDetailDrawer({
               <div className="mt-2 flex flex-col gap-2.5">
                 {props.map((prop) => (
                   <div key={prop.name} className="flex flex-col gap-1">
-                    <label className="text-[12px] text-ink-2" htmlFor={`arg-${prop.name}`}>
+                    <label className="text-sm text-ink-2" htmlFor={`arg-${prop.name}`}>
                       <code className="font-mono">{prop.name}</code>
-                      {prop.required && <span className="text-critical-ink"> *</span>}
+                      {prop.required && <span className="text-danger-ink"> *</span>}
                     </label>
                     {prop.type === 'boolean' ? (
                       <Switch
@@ -259,11 +255,11 @@ export function ToolDetailDrawer({
             )}
 
             {parseError && (
-              <p className="mt-2 text-[12px] text-critical-ink">That isn’t valid JSON.</p>
+              <p className="mt-2 text-sm text-danger-ink">That isn’t valid JSON.</p>
             )}
 
             {tool.side_effecting && (
-              <label className="mt-3 flex items-start gap-2 rounded border border-warning-soft bg-warning-soft/40 px-3 py-2 text-[12px] text-warning-ink">
+              <label className="mt-3 flex items-start gap-2 rounded border border-warn-soft bg-warn-soft/40 px-3 py-2 text-sm text-warn-ink">
                 <input
                   type="checkbox"
                   className="mt-0.5"
@@ -279,7 +275,7 @@ export function ToolDetailDrawer({
 
             <Button
               className="mt-3"
-              variant="soft"
+              variant="secondary"
               disabled={runDisabled}
               onClick={() => {
                 const input = buildInput();
@@ -292,19 +288,19 @@ export function ToolDetailDrawer({
             </Button>
 
             {run.isError && (
-              <p className="mt-2 text-[12px] text-critical-ink">
+              <p className="mt-2 text-sm text-danger-ink">
                 Couldn’t run the tool — {run.error instanceof Error ? run.error.message : 'try again.'}
               </p>
             )}
 
             {result && (
-              <div className="mt-3 rounded border border-hairline bg-surface-2">
-                <div className="flex items-center gap-2 border-b border-hairline px-3 py-2">
-                  {result.ok ? <Pill tone="good">Success</Pill> : <Pill tone="critical">Error</Pill>}
-                  <span className="text-[12px] text-ink-3">{result.duration_ms} ms</span>
+              <div className="mt-3 rounded border border-line bg-surface-2">
+                <div className="flex items-center gap-2 border-b border-line px-3 py-2">
+                  {result.ok ? <Pill tone="good">Success</Pill> : <Pill tone="danger">Error</Pill>}
+                  <span className="text-sm text-ink-3">{result.duration_ms} ms</span>
                   {result.deduplicated && <Pill tone="neutral">deduplicated</Pill>}
                 </div>
-                <pre className="max-h-64 overflow-auto px-3 py-2 font-mono text-[12px] text-ink-2">
+                <pre className="max-h-64 overflow-auto px-3 py-2 font-mono text-sm text-ink-2">
                   {result.ok
                     ? JSON.stringify(result.output, null, 2)
                     : (result.error ?? 'Unknown error')}

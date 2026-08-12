@@ -11,23 +11,23 @@ import type { ReactNode } from 'react';
 
 import { cn } from '../../lib/utils';
 
-export type StatusTone = 'good' | 'warning' | 'critical' | 'neutral' | 'running';
+export type StatusTone = 'good' | 'warn' | 'danger' | 'neutral' | 'running';
 
 /* The halo is `0 0 0 3px <tone>-soft`, so the dot reads at a glance without
    growing. Tone never travels alone (TC-D9) — `label` is the load-bearing
    signal and is always rendered. */
 const DOT_TONE: Record<StatusTone, string> = {
   good: 'bg-good shadow-[0_0_0_3px_var(--good-soft)]',
-  warning: 'bg-warning shadow-[0_0_0_3px_var(--warning-soft)]',
-  critical: 'bg-critical shadow-[0_0_0_3px_var(--critical-soft)]',
+  warn: 'bg-warn shadow-[0_0_0_3px_var(--warn-soft)]',
+  danger: 'bg-danger shadow-[0_0_0_3px_var(--danger-soft)]',
   neutral: 'bg-ink-3 shadow-[0_0_0_3px_var(--neutral-soft)]',
   running: 'bg-running shadow-[0_0_0_3px_var(--running-soft)]',
 };
 
 const LABEL_TONE: Record<StatusTone, string> = {
   good: 'text-good-ink',
-  warning: 'text-warning-ink',
-  critical: 'text-critical-ink',
+  warn: 'text-warn-ink',
+  danger: 'text-danger-ink',
   neutral: 'text-ink-3',
   running: 'text-running-ink',
 };

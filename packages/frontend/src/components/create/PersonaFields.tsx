@@ -7,8 +7,7 @@
  * used for its own create `Modal`.
  */
 
-import { Input } from '../ui/input';
-import { Label } from '../ui/label';
+import { Input, Label } from '../ui';
 import { cn } from '../../lib/utils';
 
 export interface PersonaFormState {
@@ -63,13 +62,13 @@ export function PersonaFields({
             value={form.contentMd}
             onChange={(event) => onChange({ ...form, contentMd: event.target.value })}
             className={cn(
-              'w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink',
+              'w-full rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] text-sm text-ink',
               'placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
             )}
           />
         </div>
       </div>
-      {error && <p className="mt-3 text-sm text-critical-ink">{error}</p>}
+      {error && <p className="mt-3 text-sm text-danger-ink">{error}</p>}
     </form>
   );
 }

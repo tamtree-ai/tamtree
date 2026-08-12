@@ -45,8 +45,7 @@ import {
   fetchKnowledgeGraph,
 } from '../../lib/knowledge';
 import { cn } from '../../lib/utils';
-import { Button } from '../ui/button';
-import { Input } from '../ui/input';
+import { Button, Input } from '../ui';
 import { layoutGraph, radiusFor } from './graph-layout';
 
 /** What the canvas asks for. Matches the endpoint's own default, stated here so
@@ -86,7 +85,7 @@ function EntityNode({ data }: { data: EntityNodeData }) {
           truncated to fit a dot is not a name. */}
       <span
         className={cn(
-          'whitespace-nowrap text-[10px] leading-tight text-ink-2',
+          'whitespace-nowrap text-xs leading-tight text-ink-2',
           muted && !selected && !adjacent && 'opacity-40',
         )}
         style={{ marginLeft: '-50%', marginRight: '-50%', textAlign: 'center' }}
@@ -228,7 +227,7 @@ function EntityPanel({
     return <p className="p-4 text-xs text-ink-3">Loading…</p>;
   }
   if (detail.isError || !detail.data) {
-    return <p className="p-4 text-xs text-critical-ink">Couldn’t load this topic.</p>;
+    return <p className="p-4 text-xs text-danger-ink">Couldn’t load this topic.</p>;
   }
 
   const { entity, related, chunks } = detail.data;
@@ -236,8 +235,8 @@ function EntityPanel({
     <div className="flex h-full flex-col overflow-y-auto p-4">
       <div className="flex items-start justify-between gap-2">
         <div>
-          <h4 className="text-[13px] font-semibold text-ink">{entity.name}</h4>
-          <p className="text-[11px] text-ink-3">
+          <h4 className="text-sm font-semibold text-ink">{entity.name}</h4>
+          <p className="text-xs text-ink-3">
             {entityTypeLabel(entity.type)} · mentioned in {entity.chunk_count}{' '}
             {entity.chunk_count === 1 ? 'piece' : 'pieces'}
           </p>
@@ -245,7 +244,7 @@ function EntityPanel({
         <button
           type="button"
           aria-label="Close topic"
-          className="text-[11px] text-ink-3 hover:text-ink"
+          className="text-xs text-ink-3 hover:text-ink"
           onClick={onClose}
         >
           Close
@@ -253,7 +252,7 @@ function EntityPanel({
       </div>
 
       {entity.description && (
-        <p className="mt-2 text-[12px] text-ink-2">{entity.description}</p>
+        <p className="mt-2 text-sm text-ink-2">{entity.description}</p>
       )}
 
       <Button
@@ -267,14 +266,14 @@ function EntityPanel({
 
       {related.length > 0 && (
         <div className="mt-4">
-          <h5 className="text-[11px] font-semibold tracking-wide text-ink-3 uppercase">
+          <h5 className="text-xs font-semibold tracking-wide text-ink-3 uppercase">
             Connected to
           </h5>
           <ul className="mt-1 flex flex-wrap gap-1">
             {related.map((name) => (
               <li
                 key={name}
-                className="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] text-ink-2"
+                className="rounded-full bg-surface-2 px-2 py-0.5 text-xs text-ink-2"
               >
                 {name}
               </li>
@@ -284,21 +283,21 @@ function EntityPanel({
       )}
 
       <div className="mt-4">
-        <h5 className="text-[11px] font-semibold tracking-wide text-ink-3 uppercase">
+        <h5 className="text-xs font-semibold tracking-wide text-ink-3 uppercase">
           Where it appears
         </h5>
         {chunks.length === 0 ? (
-          <p className="mt-1 text-[11px] text-ink-3">
+          <p className="mt-1 text-xs text-ink-3">
             Nothing left mentions it — re-index to tidy the graph.
           </p>
         ) : (
           <ul className="mt-1 grid gap-2">
             {chunks.map((chunk) => (
-              <li key={chunk.chunk_id} className="rounded border border-hairline-2 p-2">
-                <p className="text-[11px] font-medium text-ink-2">
+              <li key={chunk.chunk_id} className="rounded border border-line-2 p-2">
+                <p className="text-xs font-medium text-ink-2">
                   {chunk.document_title || 'Untitled document'}
                 </p>
-                <p className="mt-0.5 line-clamp-3 text-[11.5px] text-ink-3">{chunk.text}</p>
+                <p className="mt-0.5 line-clamp-3 text-xs text-ink-3">{chunk.text}</p>
               </li>
             ))}
           </ul>
@@ -379,7 +378,7 @@ export function KnowledgeGraph({
     return <p className="text-xs text-ink-3">Loading the graph…</p>;
   }
   if (graph.isError) {
-    return <p className="text-xs text-critical-ink">Couldn’t load the graph.</p>;
+    return <p className="text-xs text-danger-ink">Couldn’t load the graph.</p>;
   }
   if (all.length === 0) {
     return (
@@ -405,16 +404,16 @@ export function KnowledgeGraph({
             className="w-56"
           />
           {matches.length > 0 && (
-            <ul className="absolute z-10 mt-1 w-56 overflow-hidden rounded border border-hairline bg-surface shadow-sm">
+            <ul className="absolute z-10 mt-1 w-56 overflow-hidden rounded border border-line bg-surface shadow-sm">
               {matches.map((entity) => (
                 <li key={entity.id}>
                   <button
                     type="button"
-                    className="flex w-full items-baseline justify-between gap-2 px-2 py-1 text-left text-[12px] text-ink hover:bg-nested"
+                    className="flex w-full items-baseline justify-between gap-2 px-2 py-1 text-left text-sm text-ink hover:bg-nested"
                     onClick={() => jumpTo(entity)}
                   >
                     <span className="truncate">{entity.name}</span>
-                    <span className="shrink-0 text-[10.5px] text-ink-3">
+                    <span className="shrink-0 text-xs text-ink-3">
                       {entityTypeLabel(entity.type)}
                     </span>
                   </button>
@@ -431,10 +430,10 @@ export function KnowledgeGraph({
             type="button"
             aria-pressed={types.has(type)}
             className={cn(
-              'rounded-full border px-2 py-0.5 text-[11px]',
+              'rounded-full border px-2 py-0.5 text-xs',
               types.has(type)
                 ? 'border-brand bg-brand-soft text-brand-ink'
-                : 'border-hairline-2 text-ink-2 hover:text-ink',
+                : 'border-line-2 text-ink-2 hover:text-ink',
             )}
             onClick={() => toggleType(type)}
           >
@@ -443,7 +442,7 @@ export function KnowledgeGraph({
         ))}
       </div>
 
-      <p className="mt-2 text-[11px] text-ink-3">
+      <p className="mt-2 text-xs text-ink-3">
         {total > all.length
           ? `Showing the ${all.length} most connected topics of ${total}.`
           : `${all.length} ${all.length === 1 ? 'topic' : 'topics'}.`}{' '}
@@ -468,7 +467,7 @@ export function KnowledgeGraph({
       </p>
 
       <div className="mt-2 grid gap-3 lg:grid-cols-[1fr_18rem]">
-        <div className="h-[26rem] rounded border border-hairline-2 bg-canvas">
+        <div className="h-[26rem] rounded border border-line-2 bg-nested">
           <ReactFlowProvider>
             <GraphCanvas
               entities={entities}
@@ -479,7 +478,7 @@ export function KnowledgeGraph({
             />
           </ReactFlowProvider>
         </div>
-        <div className="rounded border border-hairline-2 bg-canvas lg:h-[26rem]">
+        <div className="rounded border border-line-2 bg-nested lg:h-[26rem]">
           {selectedId ? (
             <EntityPanel
               kbId={kb.id}
@@ -488,7 +487,7 @@ export function KnowledgeGraph({
               onAsk={(name) => onAsk?.(name)}
             />
           ) : (
-            <p className="p-4 text-[11.5px] text-ink-3">
+            <p className="p-4 text-xs text-ink-3">
               Pick a topic to see what it connects to and where it appears.
             </p>
           )}

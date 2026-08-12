@@ -1,7 +1,7 @@
 /**
  * Popover — a thin shadcn-style wrapper over Radix Popover (do not hand-roll
  * overlays; see planning/frontend-design-alignment.md). The content rides the warm
- * `--shadow-lg` token and hairline border so it matches the Select popover.
+ * `--shadow-pop` token and hairline border so it matches the Select popover.
  */
 
 import * as PopoverPrimitive from '@radix-ui/react-popover';
@@ -23,7 +23,7 @@ export const PopoverContent = forwardRef<
       align={align}
       sideOffset={sideOffset}
       className={cn(
-        'z-50 w-[300px] overflow-hidden rounded-[8px] border border-hairline-2 bg-popover text-ink shadow-card-lg',
+        'z-50 w-[300px] overflow-hidden rounded-btn border border-line-2 bg-popover text-ink shadow-pop',
         className,
       )}
       {...props}

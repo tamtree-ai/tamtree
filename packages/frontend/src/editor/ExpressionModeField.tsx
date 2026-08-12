@@ -94,7 +94,7 @@ export function ExpressionModeField({
         <textarea
           ref={textareaRef}
           rows={2}
-          className={cn(CONTROL_CLASS, 'font-mono text-[12px] leading-relaxed')}
+          className={cn(CONTROL_CLASS, 'font-mono text-sm leading-relaxed')}
           aria-label={ariaLabel}
           spellCheck={false}
           value={text}
@@ -119,7 +119,7 @@ export function ExpressionModeField({
         />
       </div>
       {fxMode && upstreamNames.length > 0 && (
-        <p className="text-[12px] text-ink-3">
+        <p className="text-sm text-ink-3">
           Insert data with <code className="font-mono text-ink-2">{'{{ }}'}</code> from{' '}
           {upstreamNames.join(' · ')}
         </p>

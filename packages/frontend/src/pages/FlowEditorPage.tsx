@@ -9,9 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 
-import { Button } from '../components/ui/button';
-import { Modal } from '../components/ui/modal';
-import { useToast } from '../components/ui/toast';
+import { Button, Modal, useToast } from '../components/ui';
 import { FlowCanvas } from '../editor/FlowCanvas';
 import { FlowSettingsDialog } from '../editor/FlowSettingsDialog';
 import { GateStatusBanner } from '../editor/GateStatusBanner';
@@ -79,7 +77,7 @@ function EditableFlowName({
         type="button"
         aria-label="Rename workflow"
         title="Rename"
-        className="max-w-[280px] truncate rounded px-1 text-[14px] font-[650] text-ink hover:bg-surface-2"
+        className="max-w-[280px] truncate rounded px-1 text-base font-[650] text-ink hover:bg-surface-2"
         onClick={() => setEditing(true)}
       >
         {name}
@@ -110,7 +108,7 @@ function EditableFlowName({
           setEditing(false);
         }
       }}
-      className="max-w-[280px] rounded border border-hairline-2 bg-surface px-1.5 py-0.5 text-[14px] font-[650] text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+      className="max-w-[280px] rounded border border-line-2 bg-surface px-1.5 py-0.5 text-base font-[650] text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
     />
   );
 }
@@ -417,7 +415,7 @@ export function FlowEditorPage() {
   }
   if (flowQuery.isError || manifestsQuery.isError || !editorDefinition) {
     return (
-      <div className="flex h-full items-center justify-center text-critical-ink">
+      <div className="flex h-full items-center justify-center text-danger-ink">
         Couldn’t load this workflow — refresh to try again.
       </div>
     );
@@ -449,43 +447,43 @@ export function FlowEditorPage() {
     refusal instanceof Error && refusalIssues.length === 0 ? refusal.message : null;
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center gap-3 border-b border-hairline bg-surface px-4 py-2">
-        <Link to="/flows" className="text-[13px] font-medium text-ink-3 hover:text-ink">
+      <div className="flex items-center gap-3 border-b border-line bg-surface px-4 py-2">
+        <Link to="/flows" className="text-sm font-medium text-ink-3 hover:text-ink">
           ← Workflows
         </Link>
         <EditableFlowName name={flow!.name} onRename={(name) => renameFlow.mutate(name)} />
         <span
           className={
             flow!.flow_type === 'crew'
-              ? 'rounded-full bg-brand-soft px-2 py-0.5 text-[12px] font-semibold text-brand-ink'
-              : 'rounded-full bg-running-soft px-2 py-0.5 text-[12px] font-semibold text-running-ink'
+              ? 'rounded-full bg-brand-soft px-2 py-0.5 text-sm font-semibold text-brand-ink'
+              : 'rounded-full bg-running-soft px-2 py-0.5 text-sm font-semibold text-running-ink'
           }
         >
           {flow!.flow_type === 'crew' ? 'AI crew' : 'Step-by-step'}
         </span>
         {flow!.flow_type === 'crew' && (
-          <span className="hidden text-[12px] text-ink-3 sm:inline">
+          <span className="hidden text-sm text-ink-3 sm:inline">
             Runs through conversations — test it in the chat panel.
           </span>
         )}
         {flowLevelLint.map((issue) => (
-          <span key={issue.message} className="truncate text-[12.5px] font-medium text-warning-ink">
+          <span key={issue.message} className="truncate text-sm font-medium text-warn-ink">
             ⚠ {issue.message}
           </span>
         ))}
         {progress && <RunChip progress={progress} />}
         {progress?.error && (
-          <span className="truncate text-[12.5px] text-critical-ink">{progress.error}</span>
+          <span className="truncate text-sm text-danger-ink">{progress.error}</span>
         )}
         {run.isError && (
-          <span className="truncate text-[12.5px] text-critical-ink">
+          <span className="truncate text-sm text-danger-ink">
             {runTriggerErrorMessage(run.error)}
           </span>
         )}
         {progress && progress.status !== 'running' && (
           <Link
             to={`/runs/${progress.runId}`}
-            className="text-[12.5px] font-medium text-brand-ink hover:underline"
+            className="text-sm font-medium text-brand-ink hover:underline"
           >
             View details
           </Link>
@@ -535,7 +533,7 @@ export function FlowEditorPage() {
       {isManagedByCode && (
         <div
           role="alert"
-          className="flex items-center gap-2 border-b border-hairline bg-warning-soft px-4 py-2 text-[12.5px] font-medium text-warning-ink"
+          className="flex items-center gap-2 border-b border-line bg-warn-soft px-4 py-2 text-sm font-medium text-warn-ink"
         >
           <span aria-hidden>⚠</span>
           <span>

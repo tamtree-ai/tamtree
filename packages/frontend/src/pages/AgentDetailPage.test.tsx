@@ -5,7 +5,7 @@ import { Link, MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AGENT_SECTION_ANCHORS } from '../components/attachments/agent-anchors';
-import { ToastProvider } from '../components/ui/toast';
+import { ToastProvider } from '../components/ui';
 import { LeaveGuardContext, PageHeaderContext } from '../layouts/AppShell';
 import type { Agent, AgentInsights, AgentUsageFlow } from '../lib/agents';
 import { AgentDetailPage } from './AgentDetailPage';

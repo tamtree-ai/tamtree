@@ -16,15 +16,7 @@
 import { useQuery } from '@tanstack/react-query';
 
 import { listModelProfilesByModality } from '../../lib/models';
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectLabel,
-  SelectTrigger,
-  SelectValue,
-} from '../ui/select';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '../ui';
 
 /** Radix cannot hold `''` as an item value. Never stored: the API reads `''` as
  *  "the workspace default". */

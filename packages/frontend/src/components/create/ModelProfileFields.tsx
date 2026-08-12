@@ -5,9 +5,7 @@
  * didn't open from).
  */
 
-import { Input } from '../ui/input';
-import { Label } from '../ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
+import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui';
 import { PROVIDERS, providerFor } from '../../lib/model-providers';
 import {
   MODALITIES,
@@ -191,7 +189,7 @@ export function ModelProfileFields({
               ))}
             </SelectContent>
           </Select>
-          <p className="text-[11px] text-ink-3">
+          <p className="text-xs text-ink-3">
             {MODALITY_HINT[form.modality as Modality] ?? ''}
           </p>
         </div>
@@ -275,7 +273,7 @@ export function ModelProfileFields({
           environment). Enable model access for the model in your Bedrock console first.
         </p>
       )}
-      {error && <p className="mt-3 text-sm text-critical-ink">{error}</p>}
+      {error && <p className="mt-3 text-sm text-danger-ink">{error}</p>}
     </form>
   );
 }

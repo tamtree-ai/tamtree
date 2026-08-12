@@ -18,8 +18,7 @@ import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 
-import { Card } from '../components/ui/card';
-import { IconChip } from '../components/ui/icon-chip';
+import { Card, IconChip } from '../components/ui';
 import { getCodeEgressPolicy } from '../lib/codeEgress';
 import { listEvalSuites } from '../lib/evals';
 import { CODE_EGRESS_ICON, QUALITY_GATES_ICON } from '../lib/icons';
@@ -41,8 +40,8 @@ export function WiderProtections() {
 
   return (
     <section>
-      <h2 className="text-[15px] font-semibold text-ink">Wider protections</h2>
-      <p className="mt-0.5 text-[12.5px] text-ink-3">
+      <h2 className="text-lg font-semibold text-ink">Wider protections</h2>
+      <p className="mt-0.5 text-sm text-ink-3">
         Safeguards that live outside guardrails and policies, but still shape what your AI can do.
       </p>
 
@@ -84,13 +83,13 @@ function ProtectionRow({
   children: ReactNode;
 }) {
   return (
-    <div className="flex items-start gap-3 border-b border-hairline p-4 last:border-b-0">
+    <div className="flex items-start gap-3 border-b border-line p-4 last:border-b-0">
       <IconChip icon={icon} />
       <div className="min-w-0 flex-1">
-        <div className="text-[13.5px] font-medium text-ink">{title}</div>
-        <p className="mt-1 text-[12.5px] text-ink-3">{children}</p>
+        <div className="text-sm font-medium text-ink">{title}</div>
+        <p className="mt-1 text-sm text-ink-3">{children}</p>
       </div>
-      <Link to={href} className="shrink-0 text-[12.5px] text-brand hover:underline">
+      <Link to={href} className="shrink-0 text-sm text-brand hover:underline">
         {linkLabel} →
       </Link>
     </div>

@@ -66,7 +66,7 @@ describe('toolPickerAdapter search', () => {
       id: 't1',
       name: 'Issue refunds',
       detail: 'Refund a charge. · via Stripe',
-      badge: { label: '✋ Approval required', tone: 'warning' },
+      badge: { label: '✋ Approval required', tone: 'warn' },
     });
   });
 
@@ -99,7 +99,7 @@ describe('toolPickerAdapter browse groups', () => {
         id: 'm2',
         label: 'GitHub',
         detail: '1 tool',
-        status: { label: 'Not connecting', tone: 'critical' },
+        status: { label: 'Not connecting', tone: 'danger' },
         total: 1,
         attachedCount: 0,
       },

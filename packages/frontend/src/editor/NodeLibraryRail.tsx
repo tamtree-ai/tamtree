@@ -165,7 +165,7 @@ export function NodeLibraryRail({
       /* Docked chrome: shares the toolbar's border, no gap, no shadow, no
          rounding. `overflow-hidden` is what makes the collapse a clean
          max-height transition rather than a jumping reflow. */
-      className="shrink-0 overflow-hidden border-b border-hairline bg-surface transition-[max-height] duration-short ease-standard"
+      className="shrink-0 overflow-hidden border-b border-line bg-surface transition-[max-height] duration-short ease-standard"
       style={{ maxHeight: open ? 168 : 37 }}
     >
       <div className="flex items-center gap-3 px-4 pt-2">
@@ -173,12 +173,12 @@ export function NodeLibraryRail({
           type="button"
           onClick={toggle}
           aria-expanded={open}
-          className="flex shrink-0 items-center gap-1.5 text-[13px] font-[650] text-ink hover:text-brand-ink"
+          className="flex shrink-0 items-center gap-1.5 text-sm font-[650] text-ink hover:text-brand-ink"
         >
           <span
             aria-hidden
             className={cn(
-              'inline-block text-[10px] text-ink-3 transition-transform duration-short ease-standard',
+              'inline-block text-xs text-ink-3 transition-transform duration-short ease-standard',
               open && 'rotate-90',
             )}
           >
@@ -186,14 +186,14 @@ export function NodeLibraryRail({
           </span>
           Node library
         </button>
-        <span className="min-w-0 flex-1 truncate text-[12px] text-ink-3">{subtitle}</span>
+        <span className="min-w-0 flex-1 truncate text-sm text-ink-3">{subtitle}</span>
         <input
           type="search"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder="Search steps…"
           aria-label="Search steps"
-          className="w-44 shrink-0 rounded-[8px] border border-hairline-2 bg-surface px-2.5 py-1 text-[12.5px] text-ink placeholder:text-ink-3"
+          className="w-44 shrink-0 rounded-btn border border-line-2 bg-surface px-2.5 py-1 text-sm text-ink placeholder:text-ink-3"
         />
       </div>
 
@@ -220,7 +220,7 @@ export function NodeLibraryRail({
                 setTab(entry.key);
               }}
               className={cn(
-                'rounded-full px-2.5 py-[3px] text-[11.5px] font-semibold transition-colors duration-micro ease-standard',
+                'rounded-full px-2.5 py-[3px] text-xs font-semibold transition-colors duration-micro ease-standard',
                 tab === entry.key
                   ? 'bg-brand text-white'
                   : entry.brand
@@ -248,7 +248,7 @@ export function NodeLibraryRail({
             type="button"
             aria-label="Scroll left"
             onClick={() => scrollStrip(-1)}
-            className="absolute left-1 top-1/2 z-[2] hidden size-6 -translate-y-1/2 items-center justify-center rounded-full border border-hairline bg-surface text-[11px] text-ink-2 shadow-card hover:text-ink group-hover/rail:flex md:flex"
+            className="absolute left-1 top-1/2 z-[2] hidden size-6 -translate-y-1/2 items-center justify-center rounded-full border border-line bg-surface text-xs text-ink-2 hover:text-ink group-hover/rail:flex md:flex"
           >
             ‹
           </button>
@@ -256,7 +256,7 @@ export function NodeLibraryRail({
             type="button"
             aria-label="Scroll right"
             onClick={() => scrollStrip(1)}
-            className="absolute right-1 top-1/2 z-[2] hidden size-6 -translate-y-1/2 items-center justify-center rounded-full border border-hairline bg-surface text-[11px] text-ink-2 shadow-card hover:text-ink group-hover/rail:flex md:flex"
+            className="absolute right-1 top-1/2 z-[2] hidden size-6 -translate-y-1/2 items-center justify-center rounded-full border border-line bg-surface text-xs text-ink-2 hover:text-ink group-hover/rail:flex md:flex"
           >
             ›
           </button>
@@ -267,7 +267,7 @@ export function NodeLibraryRail({
             className="flex items-stretch gap-1 overflow-x-auto px-9 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
             {groups.length === 0 && (
-              <p className="px-1 py-4 text-[12.5px] text-ink-3">
+              <p className="px-1 py-4 text-sm text-ink-3">
                 No steps match “{query.trim()}”.{' '}
                 <button
                   type="button"
@@ -287,7 +287,7 @@ export function NodeLibraryRail({
                   <span
                     aria-hidden
                     className={cn(
-                      'ml-1 mr-1.5 flex w-[14px] shrink-0 items-center justify-center border-l border-hairline-2 pl-0.5 text-[9px] font-bold tracking-[.08em] uppercase',
+                      'ml-1 mr-1.5 flex w-[14px] shrink-0 items-center justify-center border-l border-line-2 pl-0.5 text-xs font-bold tracking-[.08em] uppercase',
                       group.key === AGENTIC ? 'text-brand-ink' : 'text-ink-3',
                     )}
                     style={{ writingMode: 'vertical-rl' }}
@@ -316,12 +316,12 @@ export function NodeLibraryRail({
                 type="button"
                 onClick={onBrowseAll}
                 title="Browse the whole library"
-                className="ml-2 flex w-[74px] shrink-0 flex-col items-center gap-1 rounded-[10px] border border-dashed border-hairline-2 px-1 py-1.5 text-ink-3 hover:border-brand hover:text-brand-ink"
+                className="ml-2 flex w-[74px] shrink-0 flex-col items-center gap-1 rounded-md border border-dashed border-line-2 px-1 py-1.5 text-ink-3 hover:border-brand hover:text-brand-ink"
               >
-                <span className="flex size-[34px] items-center justify-center rounded-[9px] text-[16px]">
+                <span className="flex size-[34px] items-center justify-center rounded-btn text-lg">
                   ⋯
                 </span>
-                <span className="w-full truncate text-center text-[10.5px] font-semibold">More</span>
+                <span className="w-full truncate text-center text-xs font-semibold">More</span>
               </button>
             )}
           </div>
@@ -355,12 +355,12 @@ function RailTile({
       onDragStart={(event) => onDragStart(event, manifest)}
       onMouseEnter={() => onHover(manifest)}
       onFocus={() => onHover(manifest)}
-      className="group flex w-[74px] shrink-0 cursor-grab flex-col items-center gap-1 rounded-[10px] px-1 py-1.5 hover:bg-surface-2"
+      className="group flex w-[74px] shrink-0 cursor-grab flex-col items-center gap-1 rounded-md px-1 py-1.5 hover:bg-surface-2"
     >
       <span
         aria-hidden
         className={cn(
-          'relative flex size-[34px] items-center justify-center rounded-[9px]',
+          'relative flex size-[34px] items-center justify-center rounded-btn',
           tile.className,
         )}
       >
@@ -368,10 +368,10 @@ function RailTile({
         {/* The ✦ mark: the agentic surface stays visible where it is mixed in
             with everything else, not only inside its own tab. */}
         {agenticMark && isAgentic(manifest.name) && (
-          <span className="absolute -right-1 -top-1 text-[9px] leading-none text-brand">✦</span>
+          <span className="absolute -right-1 -top-1 text-xs leading-none text-brand">✦</span>
         )}
       </span>
-      <span className="w-full truncate text-center text-[10.5px] font-semibold text-ink-2 group-hover:text-ink">
+      <span className="w-full truncate text-center text-xs font-semibold text-ink-2 group-hover:text-ink">
         {manifest.display_name}
       </span>
     </button>

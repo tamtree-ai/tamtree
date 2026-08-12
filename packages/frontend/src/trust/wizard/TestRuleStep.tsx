@@ -8,17 +8,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Badge, type BadgeTone } from '../../components/ui/badge';
-import { fieldClass } from '../../components/ui/input';
-import { Button } from '../../components/ui/button';
-import { Label } from '../../components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '../../components/ui/select';
+import { Badge, Button, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, fieldClass, type BadgeTone } from '../../components/ui';
 import { ApiError } from '../../lib/api';
 import { actionOutcome, putJudgeProfile } from '../../lib/guardrails';
 import { listModelProfiles } from '../../lib/models';
@@ -86,20 +76,20 @@ export function TestRuleStep({
         >
           Run test
         </Button>
-        <p className="text-[12px] text-ink-3">Optional — you can save without testing.</p>
+        <p className="text-sm text-ink-3">Optional — you can save without testing.</p>
       </div>
 
       {test.isSuccess && <ResultCard result={test.data} />}
 
       {needsJudge && (
-        <div className="rounded bg-serious-soft px-3.5 py-3">
-          <p className="text-[13px] font-medium text-ink">Set up a judge model to test this rule.</p>
-          <p className="mt-0.5 text-[12.5px] text-ink-2">
+        <div className="rounded bg-danger-soft px-3.5 py-3">
+          <p className="text-sm font-medium text-ink">Set up a judge model to test this rule.</p>
+          <p className="mt-0.5 text-sm text-ink-2">
             You can still save the rule without testing it.
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-3">
             {profiles.length === 0 && !models.isLoading ? (
-              <span className="text-[12.5px] text-ink-3">Add a model profile in Settings first.</span>
+              <span className="text-sm text-ink-3">Add a model profile in Settings first.</span>
             ) : choosing ? (
               <Select onValueChange={(name) => setJudge.mutate(name)} disabled={setJudge.isPending}>
                 <SelectTrigger aria-label="Choose a judge model" className="w-[200px]">
@@ -126,7 +116,7 @@ export function TestRuleStep({
                 )}
                 <button
                   type="button"
-                  className="text-[12.5px] text-ink-2 hover:text-ink"
+                  className="text-sm text-ink-2 hover:text-ink"
                   onClick={() => setChoosing(true)}
                 >
                   Choose another →
@@ -138,7 +128,7 @@ export function TestRuleStep({
       )}
 
       {otherError && (
-        <p className="text-[12.5px] text-critical-ink">
+        <p className="text-sm text-danger-ink">
           {test.error instanceof Error ? test.error.message : 'Something went wrong.'}
         </p>
       )}
@@ -151,17 +141,17 @@ function ResultCard({ result }: { result: PolicyPreviewOut }) {
   // blocking (TC-D3: advisory violation -> allow, never blocks) — that's not
   // a bug, so it gets its own tone rather than reading as a clean pass.
   const advisoryNote = !result.violated && Boolean(result.reason);
-  const tone: BadgeTone = result.violated ? 'critical' : advisoryNote ? 'warning' : 'good';
+  const tone: BadgeTone = result.violated ? 'danger' : advisoryNote ? 'warn' : 'good';
 
   return (
-    <div className="rounded border border-hairline bg-surface-2 px-3.5 py-3">
+    <div className="rounded border border-line bg-surface-2 px-3.5 py-3">
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone={tone}>{actionOutcome(result.action)}</Badge>
-        <span className="text-[12px] text-ink-3">{Math.round(result.confidence * 100)}% confidence</span>
+        <span className="text-sm text-ink-3">{Math.round(result.confidence * 100)}% confidence</span>
       </div>
-      {result.reason && <p className="mt-1.5 text-[12.5px] text-ink-2">{result.reason}</p>}
+      {result.reason && <p className="mt-1.5 text-sm text-ink-2">{result.reason}</p>}
       {advisoryNote && (
-        <p className="mt-1.5 text-[12px] text-ink-3">
+        <p className="mt-1.5 text-sm text-ink-3">
           This rule is advisory, so the reply isn’t blocked — it’s a nudge, not a wall.
         </p>
       )}

@@ -15,11 +15,11 @@
 import { cn } from '../lib/utils';
 
 const BADGE: Record<string, { label: string; className: string }> = {
-  flagged: { label: 'Flagged', className: 'bg-warning-soft text-warning-ink' },
+  flagged: { label: 'Flagged', className: 'bg-warn-soft text-warn-ink' },
   redacted: { label: 'Redacted', className: 'bg-neutral-soft text-ink-2' },
   regenerated: { label: 'Regenerated', className: 'bg-neutral-soft text-ink-2' },
-  escalated: { label: 'Sent to a human', className: 'bg-warning-soft text-warning-ink' },
-  blocked: { label: 'Blocked', className: 'bg-critical-soft text-critical-ink' },
+  escalated: { label: 'Sent to a human', className: 'bg-warn-soft text-warn-ink' },
+  blocked: { label: 'Blocked', className: 'bg-danger-soft text-danger-ink' },
 };
 
 /** The label alone, for prose and for tests. Empty string for `clean`. */
@@ -31,7 +31,7 @@ export function TrustStatusBadge({ status }: { status: string }) {
   return (
     <span
       className={cn(
-        'inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[12px] font-semibold',
+        'inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-sm font-semibold',
         spec.className,
       )}
     >

@@ -42,20 +42,7 @@ import { SkillUpdateReview } from '../components/skills/SkillUpdateReview';
 import { SkillVersionHistoryWidget } from '../components/skills/SkillVersionHistory';
 import { useSkillEditor } from '../components/skills/useSkillEditor';
 import { InstructionsEditor } from '../components/editor/InstructionsEditor';
-import { Button } from '../components/ui/button';
-import { ConfirmDialog } from '../components/ui/confirm-dialog';
-import { IdentityTile } from '../components/ui/identity-tile';
-import { Input } from '../components/ui/input';
-import { Label } from '../components/ui/label';
-import { Menu, MenuContent, MenuItem, MenuTrigger } from '../components/ui/menu';
-import { MetaBar, StatusDot } from '../components/ui/meta-bar';
-import { Notice } from '../components/ui/notice';
-import { PageHeader } from '../components/ui/page-header';
-import { RailEmpty, RailStat, RailWidget } from '../components/ui/rail-widget';
-import { Section } from '../components/ui/section';
-import { Skeleton } from '../components/ui/skeleton';
-import { StickyActionBar } from '../components/ui/sticky-action-bar';
-import { useToast } from '../components/ui/toast';
+import { Button, ConfirmDialog, DETAIL_GRID_COLUMNS, DETAIL_PAGE_WRAPPER, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuTrigger, MetaBar, Notice, PageHeader, RailEmpty, RailStat, RailWidget, Section, Skeleton, StatusDot, StickyActionBar, useToast } from '../components/ui';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { ApiError } from '../lib/api';
 import { formatTimestamp } from '../lib/format';
@@ -70,15 +57,13 @@ import {
 import { checkSkillUpstream, deleteSkill, type Skill } from '../lib/skills';
 import { NAME_MAX_LENGTH } from '../lib/skillmd';
 
-const DETAIL_PAGE_WRAPPER = 'mx-auto flex max-w-[1280px] flex-col gap-6';
-const DETAIL_GRID_COLUMNS = 'minmax(0, 760px) minmax(320px, 1fr)';
 
 const BODY_PLACEHOLDER =
   'Write the procedure the agent should follow — the steps, the rules, the examples. Plain words beat clever prompting.';
 
 /** The hero's status dot tone. `pending` is not a problem, but it is not
  *  "fine" either — nothing can attach the skill yet. */
-const DOT_TONE = { clean: 'good', pending: 'warning', quarantined: 'critical' } as const;
+const DOT_TONE = { clean: 'good', pending: 'warn', quarantined: 'danger' } as const;
 
 export function SkillDetailPage() {
   const { id = '' } = useParams<{ id: string }>();
@@ -138,7 +123,7 @@ export function SkillDetailPage() {
   if (skillsQuery.isError) {
     return (
       <div className="p-8">
-        <p className="text-sm text-critical-ink">Couldn’t load this skill.</p>
+        <p className="text-sm text-danger-ink">Couldn’t load this skill.</p>
         <Button variant="ghost" className="mt-3" onClick={() => void skillsQuery.refetch()}>
           Retry
         </Button>
@@ -183,7 +168,7 @@ export function SkillDetailPage() {
                 `v${skill.version}`,
                 attachmentLabel(skill.attached_agents),
                 provenance,
-                hasUpdateAvailable(skill) ? <UpdateAvailableChip key="update" size="xs" /> : null,
+                hasUpdateAvailable(skill) ? <UpdateAvailableChip key="update" /> : null,
               ]}
             />
           }
@@ -192,7 +177,7 @@ export function SkillDetailPage() {
               <IdentityTile
                 id={skill.id}
                 label={draft.name || skill.name}
-                tone={skillAttentionTone(skill) === 'neutral' ? undefined : 'warning'}
+                tone={skillAttentionTone(skill) === 'neutral' ? undefined : 'warn'}
               />
               {draft.name || skill.name}
             </span>
@@ -210,7 +195,7 @@ export function SkillDetailPage() {
                 <button
                   type="button"
                   aria-label={`More actions for ${skill.name}`}
-                  className="rounded-[8px] p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+                  className="rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
                 >
                   <MoreHorizontal size={15} aria-hidden />
                 </button>
@@ -232,11 +217,11 @@ export function SkillDetailPage() {
 
         {hasUpdateAvailable(skill) && (
           <Notice
-            tone="warning"
+            tone="warn"
             icon={RefreshCw}
             title={`A newer version is available from ${repoLabel(skill.source?.repo_url)}`}
             actions={
-              <Button size="sm" variant="soft" onClick={() => setReviewingUpdate(true)}>
+              <Button size="sm" variant="secondary" onClick={() => setReviewingUpdate(true)}>
                 Review update
               </Button>
             }
@@ -308,7 +293,7 @@ export function SkillDetailPage() {
               ) : (
                 <>
                   <RailStat label="Agents using it" value={skill.attached_agents} />
-                  <p className="mt-2 text-[12px] text-ink-3">
+                  <p className="mt-2 text-sm text-ink-3">
                     Attachments are managed on each{' '}
                     <Link to="/agents" className="text-brand hover:underline">
                       agent’s page
@@ -331,7 +316,7 @@ export function SkillDetailPage() {
         visible={dirty}
         left={
           save.isError ? (
-            <span className="text-critical-ink">
+            <span className="text-danger-ink">
               {save.error instanceof Error ? save.error.message : 'Save failed.'}
             </span>
           ) : (
@@ -431,18 +416,18 @@ function SkillProvenanceWidget({ skill }: { skill: Skill }) {
         <RailStat label="Last checked" value={formatTimestamp(source.last_checked_at)} />
       )}
       {source.credential_bound && !source.credential_name && (
-        <p className="mt-2 text-[12px] text-critical-ink">
+        <p className="mt-2 text-sm text-danger-ink">
           The credential this was imported with has been deleted, so update checks can no longer
           reach the repository. Import the skill again with a current one.
         </p>
       )}
       {source.upstream_state === 'unknown' && (
-        <p className="mt-2 text-[12px] text-ink-3 italic">
+        <p className="mt-2 text-sm text-ink-3 italic">
           Imported before update tracking — re-import once to enable update alerts.
         </p>
       )}
       {hasUpdateAvailable(skill) && (
-        <p className="mt-2 text-[12px] text-ink-2">A newer version is available upstream.</p>
+        <p className="mt-2 text-sm text-ink-2">A newer version is available upstream.</p>
       )}
     </RailWidget>
   );

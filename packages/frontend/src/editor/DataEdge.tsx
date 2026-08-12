@@ -2,7 +2,7 @@
  * The connection between two steps.
  *
  * Until now edges were React Flow's default: a bezier hairline in
- * `--hairline-2`, no arrowhead, no label, and no idea a run was happening.
+ * `--line-2`, no arrowhead, no label, and no idea a run was happening.
  * Three things change.
  *
  * 1. **Orthogonal routing.** `getSmoothStepPath` instead of a bezier. A
@@ -194,7 +194,7 @@ export function DataEdge({
             {portLabel && (
               <span
                 className={cn(
-                  'block rounded-full border border-hairline-2 bg-surface px-2 py-[2px] text-[10.5px] font-[650] tracking-[0.01em] text-ink-2 shadow-card',
+                  'block rounded-full border border-line-2 bg-surface px-2 py-[2px] text-xs font-[650] tracking-[0.01em] text-ink-2',
                   'transition-opacity duration-micro ease-standard',
                   hot && 'opacity-0',
                 )}
@@ -221,7 +221,7 @@ export function DataEdge({
                 }}
                 className={cn(
                   'absolute left-1/2 top-1/2 flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center',
-                  'rounded-full border-2 border-page bg-brand text-[15px] font-semibold leading-none text-white shadow-card',
+                  'rounded-full border-2 border-page bg-brand text-lg font-semibold leading-none text-white',
                   'transition-[opacity,transform] duration-micro ease-enter',
                   /* Invisible *and* inert at rest: a 24px live target at every
                      edge midpoint would eat blank-canvas clicks (which is how

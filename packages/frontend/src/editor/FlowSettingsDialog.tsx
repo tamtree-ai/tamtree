@@ -14,9 +14,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Button } from '../components/ui/button';
-import { fieldClass } from '../components/ui/input';
-import { Modal } from '../components/ui/modal';
+import { Button, Modal, fieldClass } from '../components/ui';
 import { listFlows } from '../lib/flows';
 import { oppositeKind, type ConversionEligibility } from './conversion';
 import type { FlowSettings, VariableSpec } from './types';
@@ -90,7 +88,7 @@ export function FlowSettingsDialog({
       <div className="space-y-5">
         <div>
           <label
-            className="mb-1.5 block text-[12.5px] font-semibold text-ink-2"
+            className="mb-1.5 block text-sm font-semibold text-ink-2"
             htmlFor="error-flow"
           >
             If this flow fails
@@ -108,7 +106,7 @@ export function FlowSettingsDialog({
               </option>
             ))}
           </select>
-          <p className="mt-1 text-[12px] text-ink-3">
+          <p className="mt-1 text-sm text-ink-3">
             The chosen flow runs with the error details whenever a run of this flow fails. Add an
             Error Trigger node to it so it can read them.
           </p>
@@ -155,20 +153,20 @@ function VariablesSection({
     onChange(rows.map((row, i) => (i === index ? { ...row, ...patch } : row)));
 
   return (
-    <div className="border-t border-hairline pt-4">
-      <p className="mb-1 text-[12.5px] font-semibold text-ink-2">Variables</p>
-      <p className="mb-2.5 text-[12px] text-ink-3">
+    <div className="border-t border-line pt-4">
+      <p className="mb-1 text-sm font-semibold text-ink-2">Variables</p>
+      <p className="mb-2.5 text-sm text-ink-3">
         Values a run carries between steps. A <strong>Set Variable</strong> step updates one; any
         step reads it with <code>{"{{ $vars['name'] }}"}</code>. They last for one run.
       </p>
 
       {rows.length === 0 && (
-        <p className="mb-2.5 text-[12px] text-ink-3">This flow has no variables yet.</p>
+        <p className="mb-2.5 text-sm text-ink-3">This flow has no variables yet.</p>
       )}
 
       <div className="space-y-2">
         {rows.map((row, index) => (
-          <div key={index} className="rounded border border-hairline bg-surface-2 p-2.5">
+          <div key={index} className="rounded border border-line bg-surface-2 p-2.5">
             <div className="flex gap-2">
               <input
                 aria-label={`Variable ${index + 1} name`}
@@ -211,7 +209,7 @@ function VariablesSection({
               }
             />
             {problems[index] && (
-              <p className="mt-1 text-[12px] text-warning-ink">{problems[index]}</p>
+              <p className="mt-1 text-sm text-warn-ink">{problems[index]}</p>
             )}
           </div>
         ))}
@@ -261,12 +259,12 @@ function ConversionSection({ conversion }: { conversion: FlowConversion }) {
   const otherType = oppositeKind(flowType);
 
   return (
-    <div className="border-t border-hairline pt-4">
-      <p className="mb-1.5 text-[12.5px] font-semibold text-ink-2">Type</p>
+    <div className="border-t border-line pt-4">
+      <p className="mb-1.5 text-sm font-semibold text-ink-2">Type</p>
 
       {eligibility === 'trivial' ? (
-        <div className="rounded border border-hairline bg-surface-2 p-3">
-          <p className="text-[12.5px] leading-snug text-ink-2">
+        <div className="rounded border border-line bg-surface-2 p-3">
+          <p className="text-sm leading-snug text-ink-2">
             This {KIND_LABEL[flowType]} is still empty. You can switch it to{' '}
             {article(KIND_LABEL[otherType])} {KIND_LABEL[otherType]} and start fresh on the canvas.
           </p>
@@ -323,10 +321,10 @@ function ComposeCard({
   onCompose: () => void;
 }) {
   return (
-    <div className="rounded border border-hairline bg-surface-2 p-3">
-      <p className="text-[13px] font-semibold text-ink">{title}</p>
-      <p className="mt-1 text-[12.5px] leading-snug text-ink-3">{blurb}</p>
-      {!published && <p className="mt-1.5 text-[12px] text-warning-ink">{publishNote}</p>}
+    <div className="rounded border border-line bg-surface-2 p-3">
+      <p className="text-sm font-semibold text-ink">{title}</p>
+      <p className="mt-1 text-sm leading-snug text-ink-3">{blurb}</p>
+      {!published && <p className="mt-1.5 text-sm text-warn-ink">{publishNote}</p>}
       <Button
         variant="secondary"
         size="sm"

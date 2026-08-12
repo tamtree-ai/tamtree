@@ -9,7 +9,7 @@ import type { Agent } from './agents';
 export interface AgentCapabilityChip {
   count: number;
   label: string;
-  tone?: 'warning';
+  tone?: 'warn';
 }
 
 function plural(count: number, singular: string, pluralForm = `${singular}s`): string {
@@ -60,10 +60,10 @@ export function agentCapabilityChips(agent: Agent, referencedByFlows?: number): 
  * `attachment-items.ts`'s `toolBadge`/`skillBadge` (lines 60-72) — not
  * invented here.
  */
-export function agentAttentionTone(agent: Agent): 'neutral' | 'warning' {
+export function agentAttentionTone(agent: Agent): 'neutral' | 'warn' {
   const toolNeedsAttention = agent.tools.some(
     (t) => t.review_status === 'suspended' || t.review_status === 'pending_review',
   );
   const skillQuarantined = agent.skills.some((s) => s.scan_status === 'quarantined');
-  return toolNeedsAttention || skillQuarantined ? 'warning' : 'neutral';
+  return toolNeedsAttention || skillQuarantined ? 'warn' : 'neutral';
 }

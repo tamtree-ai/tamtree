@@ -16,10 +16,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 
-import { Button } from '../components/ui/button';
-import { Input } from '../components/ui/input';
-import { Label } from '../components/ui/label';
-import { Switch } from '../components/ui/switch';
+import { Button, Input, Label, Switch } from '../components/ui';
 import { ApiError } from '../lib/api';
 import { listCredentials } from '../lib/credentials';
 import {
@@ -112,19 +109,19 @@ export function ObservabilityConnectors({ capturePrompts }: { capturePrompts: bo
 
   return (
     <section
-      className="rounded border border-hairline bg-surface shadow-card"
+      className="rounded border border-line bg-surface"
       data-testid="workspace-connectors"
     >
-      <div className="border-b border-hairline px-4.5 py-3">
-        <h2 className="text-[14.5px] font-[650] text-ink">Your own platforms</h2>
-        <p className="mt-0.5 text-[12.5px] text-ink-3">
+      <div className="border-b border-line px-6 py-3">
+        <h2 className="text-base font-[650] text-ink">Your own platforms</h2>
+        <p className="mt-0.5 text-sm text-ink-3">
           Send this workspace’s traces to a platform you control, in addition to wherever your
           operator sends them. Changes take up to a minute to reach every server.
         </p>
       </div>
       <div className="p-4.5">
         {rows.length === 0 && !adding && (
-          <p className="text-[13px] text-ink-2">
+          <p className="text-sm text-ink-2">
             No platforms yet — add one to see this workspace’s runs in your own tooling.
           </p>
         )}
@@ -136,24 +133,24 @@ export function ObservabilityConnectors({ capturePrompts }: { capturePrompts: bo
               return (
                 <li
                   key={connector.id}
-                  className="rounded border border-hairline p-3"
+                  className="rounded border border-line p-3"
                   data-testid={`connector-${connector.id}`}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-[13.5px] font-semibold text-ink">
+                        <span className="text-sm font-semibold text-ink">
                           {connector.name}
                         </span>
-                        <span className="text-[12px] text-ink-3">
+                        <span className="text-sm text-ink-3">
                           {connector.preset_display_name}
                         </span>
                       </div>
                       {/* Host only: the server never sends the rest of the URL. */}
-                      <p className="mt-0.5 font-mono text-[12px] text-ink-2">
+                      <p className="mt-0.5 font-mono text-sm text-ink-2">
                         {connector.endpoint_host}
                       </p>
-                      <p className="mt-1 text-[12px] text-ink-3">
+                      <p className="mt-1 text-sm text-ink-3">
                         {rowHealth?.last_error
                           ? `Last export failed: ${rowHealth.last_error}`
                           : healthLine(rowHealth)}
@@ -162,7 +159,7 @@ export function ObservabilityConnectors({ capturePrompts }: { capturePrompts: bo
                     <div className="flex items-center gap-2">
                       <Label
                         htmlFor={`enabled-${connector.id}`}
-                        className="text-[12px] text-ink-3"
+                        className="text-sm text-ink-3"
                       >
                         Enabled
                       </Label>
@@ -176,7 +173,7 @@ export function ObservabilityConnectors({ capturePrompts }: { capturePrompts: bo
                     </div>
                   </div>
 
-                  <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-hairline pt-3">
+                  <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-line pt-3">
                     <div className="flex items-center gap-2">
                       <Switch
                         id={`content-${connector.id}`}
@@ -188,12 +185,12 @@ export function ObservabilityConnectors({ capturePrompts }: { capturePrompts: bo
                       />
                       <Label
                         htmlFor={`content-${connector.id}`}
-                        className="text-[12px] text-ink-3"
+                        className="text-sm text-ink-3"
                       >
                         Include prompt text
                       </Label>
                       {!capturePrompts && (
-                        <span className="text-[11.5px] text-ink-3">
+                        <span className="text-xs text-ink-3">
                           — turn on “Record prompts and replies” above first
                         </span>
                       )}
@@ -220,7 +217,7 @@ export function ObservabilityConnectors({ capturePrompts }: { capturePrompts: bo
                     </div>
                   </div>
                   {tested === connector.id && test.data && (
-                    <p className="mt-2 text-[12.5px] text-ink-2">
+                    <p className="mt-2 text-sm text-ink-2">
                       {connectorTestMessage(test.data)}
                     </p>
                   )}
@@ -230,7 +227,7 @@ export function ObservabilityConnectors({ capturePrompts }: { capturePrompts: bo
           </ul>
         )}
 
-        <div className="mt-4 border-t border-hairline pt-3">
+        <div className="mt-4 border-t border-line pt-3">
           {adding ? (
             <AddConnectorForm
               presets={Array.isArray(presets.data) ? presets.data : []}
@@ -307,7 +304,7 @@ function AddConnectorForm({
         <Label htmlFor="connector-preset">Platform</Label>
         <select
           id="connector-preset"
-          className="mt-1 w-full rounded border border-hairline bg-surface px-2 py-1.5 text-[13px] text-ink"
+          className="mt-1 w-full rounded border border-line bg-surface px-2 py-1.5 text-sm text-ink"
           value={presetName}
           onChange={(event) => choosePreset(event.target.value)}
         >
@@ -317,7 +314,7 @@ function AddConnectorForm({
             </option>
           ))}
         </select>
-        {preset && <p className="mt-1 text-[12px] text-ink-3">{preset.description}</p>}
+        {preset && <p className="mt-1 text-sm text-ink-3">{preset.description}</p>}
       </div>
 
       <div>
@@ -335,12 +332,12 @@ function AddConnectorForm({
         <Label htmlFor="connector-endpoint">Endpoint</Label>
         <Input
           id="connector-endpoint"
-          className="mt-1 font-mono text-[12px]"
+          className="mt-1 font-mono text-sm"
           value={endpoint}
           placeholder="https://collector.example.com:4318"
           onChange={(event) => setEndpoint(event.target.value)}
         />
-        <p className="mt-1 text-[12px] text-ink-3">
+        <p className="mt-1 text-sm text-ink-3">
           Must be reachable over https, and cannot point inside your own network.
         </p>
       </div>
@@ -349,7 +346,7 @@ function AddConnectorForm({
         <Label htmlFor="connector-credential">Credential</Label>
         <select
           id="connector-credential"
-          className="mt-1 w-full rounded border border-hairline bg-surface px-2 py-1.5 text-[13px] text-ink"
+          className="mt-1 w-full rounded border border-line bg-surface px-2 py-1.5 text-sm text-ink"
           value={credentialId}
           onChange={(event) => setCredentialId(event.target.value)}
         >
@@ -360,7 +357,7 @@ function AddConnectorForm({
             </option>
           ))}
         </select>
-        <p className="mt-1 text-[12px] text-ink-3">
+        <p className="mt-1 text-sm text-ink-3">
           {preset?.credential_type
             ? `Uses a “${preset.credential_type}” credential from Settings → Credentials.`
             : 'Optional.'}
@@ -382,7 +379,7 @@ function AddConnectorForm({
               setOptions((current) => ({ ...current, [option.name]: event.target.value }))
             }
           />
-          {option.help && <p className="mt-1 text-[12px] text-ink-3">{option.help}</p>}
+          {option.help && <p className="mt-1 text-sm text-ink-3">{option.help}</p>}
         </div>
       ))}
 
@@ -398,7 +395,7 @@ function AddConnectorForm({
           Cancel
         </Button>
         {create.isError && (
-          <span className="text-[12.5px] text-critical-ink">
+          <span className="text-sm text-danger-ink">
             {create.error instanceof Error ? create.error.message : 'Could not save.'}
           </span>
         )}

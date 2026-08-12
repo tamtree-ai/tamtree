@@ -14,7 +14,7 @@ import type { TriggerHealth } from '../lib/flows';
 
 /** Status colors are reserved for state (design system): good / warning /
  *  critical, plus a neutral for "nothing has happened yet". */
-export type HealthTone = 'idle' | 'good' | 'warning' | 'critical';
+export type HealthTone = 'idle' | 'good' | 'warn' | 'danger';
 
 export interface HealthBadge {
   tone: HealthTone;
@@ -26,10 +26,10 @@ export interface HealthBadge {
 
 const TONES: Record<string, HealthTone> = {
   ok: 'good',
-  skipped: 'warning',
-  filtered: 'warning',
-  refused: 'warning',
-  error: 'critical',
+  skipped: 'warn',
+  filtered: 'warn',
+  refused: 'warn',
+  error: 'danger',
 };
 
 const LABELS: Record<string, string> = {
@@ -109,6 +109,6 @@ export function healthBadge(health: TriggerHealth, now: Date = new Date()): Heal
 export const TONE_DOT: Record<HealthTone, string> = {
   idle: 'bg-ink-3',
   good: 'bg-good',
-  warning: 'bg-warning',
-  critical: 'bg-critical',
+  warn: 'bg-warn',
+  danger: 'bg-danger',
 };

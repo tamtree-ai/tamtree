@@ -10,9 +10,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { TrustTimeline } from '../components/TrustTimeline';
-import { Card } from '../components/ui/card';
-import { StatTile } from '../components/ui/stat-tile';
+import { TrustTimeline } from './TrustTimeline';
+import { Card, StatTile } from '../components/ui';
 import { cn } from '../lib/utils';
 import { RANGES, type RangeKey } from '../lib/trust';
 import {
@@ -73,9 +72,9 @@ export function RecentActivity({ range: controlledRange, onRangeChange, onSelect
   return (
     <section>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-[15px] font-semibold text-ink">Recent activity</h2>
+        <h2 className="text-lg font-semibold text-ink">Recent activity</h2>
         <div
-          className="flex overflow-hidden rounded-[10px] border border-hairline-2"
+          className="flex overflow-hidden rounded-md border border-line-2"
           role="group"
           aria-label="Time range"
         >
@@ -86,7 +85,7 @@ export function RecentActivity({ range: controlledRange, onRangeChange, onSelect
               aria-pressed={range === r.key}
               onClick={() => setRange(r.key)}
               className={cn(
-                'px-3 py-1.5 text-[12.5px] font-medium',
+                'px-3 py-1.5 text-sm font-medium',
                 range === r.key ? 'bg-brand-soft text-brand-ink' : 'text-ink-2 hover:bg-hover',
               )}
             >
@@ -97,7 +96,7 @@ export function RecentActivity({ range: controlledRange, onRangeChange, onSelect
       </div>
 
       {stats.isError && (
-        <p className="mt-4 text-sm text-critical-ink">
+        <p className="mt-4 text-sm text-danger-ink">
           Couldn’t load guardrail activity — refresh to try again.
         </p>
       )}

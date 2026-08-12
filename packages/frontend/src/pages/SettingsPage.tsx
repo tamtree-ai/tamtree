@@ -10,11 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { Button } from '../components/ui/button';
-import { fieldClass, Input } from '../components/ui/input';
-import { Label } from '../components/ui/label';
-import { Modal } from '../components/ui/modal';
-import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
+import { Button, EmptyState, Input, Label, Modal, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, fieldClass } from '../components/ui';
 import { ApiError } from '../lib/api';
 import {
   clearCodeEgressPolicy,
@@ -34,6 +30,8 @@ import {
   type KeyScope,
 } from '../lib/keys';
 import { useSession, useSessionActions } from '../lib/session';
+import { Lock, Settings } from 'lucide-react';
+import { usePageHeader } from '../layouts/AppShell';
 import {
   addMember,
   changeMemberRole,
@@ -100,10 +98,10 @@ function Section({
   children: React.ReactNode;
 }) {
   return (
-    <section className="rounded border border-hairline bg-surface p-5 shadow-card">
+    <section className="rounded border border-line bg-surface p-5">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h2 className="text-[15px] font-semibold text-ink">{title}</h2>
+          <h2 className="text-lg font-semibold text-ink">{title}</h2>
           {subtitle && <p className="mt-1 text-sm text-ink-3">{subtitle}</p>}
         </div>
         {action}
@@ -128,15 +126,15 @@ function SecretReveal({
   const [copied, setCopied] = useState(false);
   return (
     <div className="mt-4 rounded border border-good-ink/40 bg-good-soft/40 p-4">
-      <p className="text-[13px] font-semibold text-ink">{label}</p>
-      <p className="mt-0.5 text-[12.5px] text-ink-2">{hint}</p>
+      <p className="text-sm font-semibold text-ink">{label}</p>
+      <p className="mt-0.5 text-sm text-ink-2">{hint}</p>
       <div className="mt-2 flex items-center gap-2">
-        <code className="min-w-0 flex-1 truncate rounded border border-hairline-2 bg-surface px-2.5 py-1.5 font-mono text-[12.5px] text-ink">
+        <code className="min-w-0 flex-1 truncate rounded border border-line-2 bg-surface px-2.5 py-1.5 font-mono text-sm text-ink">
           {value}
         </code>
         <Button
           type="button"
-          variant="soft"
+          variant="secondary"
           size="sm"
           onClick={() => {
             void copyToClipboard(value).then(() => setCopied(true));
@@ -160,7 +158,7 @@ function RoleBadge({ role }: { role: Role }) {
         ? 'bg-running-soft text-running-ink'
         : 'bg-neutral-soft text-ink-2';
   return (
-    <span className={`rounded-full px-2 py-0.5 text-[12px] font-semibold ${tone}`}>
+    <span className={`rounded-full px-2 py-0.5 text-sm font-semibold ${tone}`}>
       {ROLE_LABELS[role]}
     </span>
   );
@@ -190,7 +188,7 @@ function WorkspaceTab() {
 
   if (workspace.isLoading) return <p className="text-sm text-ink-3">Loading…</p>;
   if (workspace.isError || !workspace.data)
-    return <p className="text-sm text-critical-ink">Couldn’t load the workspace.</p>;
+    return <p className="text-sm text-danger-ink">Couldn’t load the workspace.</p>;
 
   const canSave = name.trim() !== '' && name.trim() !== workspace.data.name;
 
@@ -215,7 +213,7 @@ function WorkspaceTab() {
           />
         </div>
         {save.isError && (
-          <p className="text-sm text-critical-ink">
+          <p className="text-sm text-danger-ink">
             {errorMessage(save.error, 'Could not rename the workspace.')}
           </p>
         )}
@@ -235,9 +233,9 @@ function WorkspaceTab() {
 function DeleteWorkspaceZone({ name }: { name: string }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="mt-8 max-w-md rounded border border-critical-ink/30 bg-critical-soft/40 p-4">
-      <div className="text-[13.5px] font-semibold text-ink">Delete this workspace</div>
-      <p className="mt-1 text-[12.5px] text-ink-3">
+    <div className="mt-8 max-w-md rounded border border-danger-ink/30 bg-danger-soft/40 p-4">
+      <div className="text-sm font-semibold text-ink">Delete this workspace</div>
+      <p className="mt-1 text-sm text-ink-3">
         Permanently deletes all flows, runs, credentials and history. There is no export and no
         undo.
       </p>
@@ -281,7 +279,7 @@ function DeleteWorkspaceDialog({ name, onClose }: { name: string; onClose: () =>
       maxWidth={480}
     >
       <form className="space-y-4" onSubmit={submit}>
-        <p className="text-[13px] text-ink-2">
+        <p className="text-sm text-ink-2">
           This deletes all flows, runs, credentials and history — no export, no undo. Type{' '}
           <b className="text-ink">{name}</b> to confirm.
         </p>
@@ -293,7 +291,7 @@ function DeleteWorkspaceDialog({ name, onClose }: { name: string; onClose: () =>
           aria-label="Type the workspace name to confirm"
           onChange={(event) => setConfirm(event.target.value)}
         />
-        {error && <p className="text-[13px] text-critical-ink">{error}</p>}
+        {error && <p className="text-sm text-danger-ink">{error}</p>}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>
             Cancel
@@ -362,27 +360,27 @@ function MembersList({ members, isOwner }: { members: Member[]; isOwner: boolean
   });
 
   return (
-    <div className="mt-4 overflow-hidden rounded border border-hairline">
-      <table className="w-full text-left text-[13.5px]">
+    <TableFrame className="mt-4">
+      <Table>
         <thead>
-          <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
-            <th className="px-4 py-2.5 font-semibold">Person</th>
-            <th className="px-4 py-2.5 font-semibold">Role</th>
-            <th className="px-4 py-2.5 font-semibold">Joined</th>
-            <th className="px-4 py-2.5" />
-          </tr>
+          <Tr>
+            <Th>Person</Th>
+            <Th>Role</Th>
+            <Th>Joined</Th>
+            <Th />
+          </Tr>
         </thead>
         <tbody>
           {members.map((member) => {
             const privileged = member.role === 'admin' || member.role === 'owner';
             const canManage = isOwner || !privileged;
             return (
-              <tr key={member.user_id} className="border-b border-hairline last:border-b-0">
-                <td className="px-4 py-3">
+              <Tr key={member.user_id}>
+                <Td>
                   <div className="font-medium text-ink">{member.name || member.email}</div>
-                  <div className="text-[12.5px] text-ink-3">{member.email}</div>
-                </td>
-                <td className="px-4 py-3">
+                  <div className="text-sm text-ink-3">{member.email}</div>
+                </Td>
+                <Td>
                   {canManage ? (
                     <div className="max-w-[140px]">
                       <RoleSelect
@@ -398,9 +396,9 @@ function MembersList({ members, isOwner }: { members: Member[]; isOwner: boolean
                   ) : (
                     <RoleBadge role={member.role} />
                   )}
-                </td>
-                <td className="px-4 py-3 text-ink-3">{relativeTime(member.created_at)}</td>
-                <td className="px-4 py-3 text-right">
+                </Td>
+                <Td>{relativeTime(member.created_at)}</Td>
+                <Td numeric>
                   {member.user_id === me?.id ? (
                     <Button
                       variant="ghost"
@@ -422,21 +420,21 @@ function MembersList({ members, isOwner }: { members: Member[]; isOwner: boolean
                       </Button>
                     )
                   )}
-                </td>
-              </tr>
+                </Td>
+              </Tr>
             );
           })}
         </tbody>
-      </table>
+      </Table>
       {(changeRole.isError || remove.isError || leave.isError) && (
-        <p className="border-t border-hairline px-4 py-2 text-[12.5px] text-critical-ink">
+        <p className="border-t border-line px-4 py-2 text-sm text-danger-ink">
           {errorMessage(
             changeRole.error ?? remove.error ?? leave.error,
             'That change wasn’t allowed.',
           )}
         </p>
       )}
-    </div>
+    </TableFrame>
   );
 }
 
@@ -488,7 +486,7 @@ function AddMemberForm({ isOwner }: { isOwner: boolean }) {
         Add member
       </Button>
       {add.isError && (
-        <p className="w-full text-[12.5px] text-critical-ink">
+        <p className="w-full text-sm text-danger-ink">
           {errorMessage(add.error, 'Could not add that member.')}
         </p>
       )}
@@ -567,7 +565,7 @@ function InvitesPanel({ isOwner }: { isOwner: boolean }) {
           Create invite
         </Button>
         {create.isError && (
-          <p className="w-full text-[12.5px] text-critical-ink">
+          <p className="w-full text-sm text-danger-ink">
             {errorMessage(create.error, 'Could not create the invite.')}
           </p>
         )}
@@ -583,18 +581,18 @@ function InvitesPanel({ isOwner }: { isOwner: boolean }) {
       )}
 
       <div className="mt-5">
-        <h3 className="text-[13px] font-semibold text-ink-2">Pending invites</h3>
+        <h3 className="text-sm font-semibold text-ink-2">Pending invites</h3>
         {invites.isLoading && <p className="mt-2 text-sm text-ink-3">Loading…</p>}
         {!invites.isLoading && pending.length === 0 && (
-          <p className="mt-2 text-[13px] text-ink-3">No pending invites.</p>
+          <p className="mt-2 text-sm text-ink-3">No pending invites.</p>
         )}
         {pending.length > 0 && (
-          <ul className="mt-2 divide-y divide-hairline rounded border border-hairline">
+          <ul className="mt-2 divide-y divide-line rounded border border-line">
             {pending.map((invite) => (
               <li key={invite.id} className="flex items-center justify-between gap-3 px-4 py-2.5">
                 <div>
-                  <span className="text-[13.5px] font-medium text-ink">{invite.email}</span>
-                  <span className="ml-2 text-[12.5px] text-ink-3">
+                  <span className="text-sm font-medium text-ink">{invite.email}</span>
+                  <span className="ml-2 text-sm text-ink-3">
                     {ROLE_LABELS[invite.role]} · {inviteStatus(invite)} · expires{' '}
                     {new Date(invite.expires_at).toLocaleDateString()}
                   </span>
@@ -627,12 +625,12 @@ function MembersTab({ isOwner }: { isOwner: boolean }) {
       >
         {members.isLoading && <p className="mt-4 text-sm text-ink-3">Loading…</p>}
         {members.isError && (
-          <p className="mt-4 text-sm text-critical-ink">Couldn’t load members.</p>
+          <p className="mt-4 text-sm text-danger-ink">Couldn’t load members.</p>
         )}
         {members.data && <MembersList members={members.data.items} isOwner={isOwner} />}
-        <div className="mt-6 border-t border-hairline pt-4">
-          <h3 className="text-[13px] font-semibold text-ink-2">Add an existing account</h3>
-          <p className="mt-0.5 text-[12.5px] text-ink-3">
+        <div className="mt-6 border-t border-line pt-4">
+          <h3 className="text-sm font-semibold text-ink-2">Add an existing account</h3>
+          <p className="mt-0.5 text-sm text-ink-3">
             Already has a Tamtree account on this instance? Add them straight away. Otherwise, send
             an invite link below.
           </p>
@@ -684,12 +682,12 @@ function CreateKeyForm({ onCreated }: { onCreated: (key: ApiKeyCreated) => void 
         />
       </div>
       <fieldset>
-        <legend className="text-[13px] font-semibold text-ink">What can this key do?</legend>
+        <legend className="text-sm font-semibold text-ink">What can this key do?</legend>
         <div className="mt-2 grid gap-2 sm:grid-cols-2">
           {KEY_SCOPES.map((scope) => (
             <label
               key={scope}
-              className="flex items-center gap-2.5 rounded border border-hairline px-3 py-2 text-[13px] text-ink"
+              className="flex items-center gap-2.5 rounded border border-line px-3 py-2 text-sm text-ink"
             >
               <input
                 type="checkbox"
@@ -699,14 +697,14 @@ function CreateKeyForm({ onCreated }: { onCreated: (key: ApiKeyCreated) => void 
               />
               <span>
                 <span className="font-medium">{SCOPE_LABELS[scope]}</span>{' '}
-                <code className="font-mono text-[12px] text-ink-3">{scope}</code>
+                <code className="font-mono text-sm text-ink-3">{scope}</code>
               </span>
             </label>
           ))}
         </div>
       </fieldset>
       {create.isError && (
-        <p className="text-[12.5px] text-critical-ink">
+        <p className="text-sm text-danger-ink">
           {errorMessage(create.error, 'Could not create the key.')}
         </p>
       )}
@@ -752,31 +750,31 @@ function KeysTab() {
       )}
 
       {keys.isLoading && <p className="mt-4 text-sm text-ink-3">Loading…</p>}
-      {keys.isError && <p className="mt-4 text-sm text-critical-ink">Couldn’t load keys.</p>}
+      {keys.isError && <p className="mt-4 text-sm text-danger-ink">Couldn’t load keys.</p>}
       {keys.data && keys.data.items.length === 0 && (
-        <p className="mt-4 text-[13px] text-ink-3">No API keys yet.</p>
+        <p className="mt-4 text-sm text-ink-3">No API keys yet.</p>
       )}
       {keys.data && keys.data.items.length > 0 && (
-        <ul className="mt-4 divide-y divide-hairline rounded border border-hairline">
+        <ul className="mt-4 divide-y divide-line rounded border border-line">
           {keys.data.items.map((key) => {
             const revoked = key.revoked_at !== null;
             return (
               <li key={key.id} className="flex items-center justify-between gap-3 px-4 py-3">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="text-[13.5px] font-medium text-ink">{key.name}</span>
-                    <code className="font-mono text-[12.5px] text-ink-3">{key.prefix}…</code>
+                    <span className="text-sm font-medium text-ink">{key.name}</span>
+                    <code className="font-mono text-sm text-ink-3">{key.prefix}…</code>
                     {revoked ? (
-                      <span className="rounded-full bg-neutral-soft px-2 py-0.5 text-[12px] font-semibold text-ink-2">
+                      <span className="rounded-full bg-neutral-soft px-2 py-0.5 text-sm font-semibold text-ink-2">
                         Revoked
                       </span>
                     ) : (
-                      <span className="rounded-full bg-good-soft px-2 py-0.5 text-[12px] font-semibold text-good-ink">
+                      <span className="rounded-full bg-good-soft px-2 py-0.5 text-sm font-semibold text-good-ink">
                         Active
                       </span>
                     )}
                   </div>
-                  <div className="mt-0.5 text-[12.5px] text-ink-3">{keyLine(key)}</div>
+                  <div className="mt-0.5 text-sm text-ink-3">{keyLine(key)}</div>
                 </div>
                 {!revoked && (
                   <Button
@@ -794,8 +792,8 @@ function KeysTab() {
         </ul>
       )}
 
-      <div className="mt-6 border-t border-hairline pt-4">
-        <h3 className="text-[13px] font-semibold text-ink-2">Create a key</h3>
+      <div className="mt-6 border-t border-line pt-4">
+        <h3 className="text-sm font-semibold text-ink-2">Create a key</h3>
         <CreateKeyForm onCreated={setCreated} />
       </div>
     </Section>
@@ -851,7 +849,7 @@ function CodeSecurityTab() {
 
   if (policy.isLoading) return <p className="text-sm text-ink-3">Loading…</p>;
   if (policy.isError || !policy.data)
-    return <p className="text-sm text-critical-ink">Couldn’t load the policy.</p>;
+    return <p className="text-sm text-danger-ink">Couldn’t load the policy.</p>;
 
   const restricted = policy.data.restricted;
 
@@ -862,10 +860,10 @@ function CodeSecurityTab() {
     >
       <div className="mt-4 max-w-xl space-y-5">
         <div
-          className={`rounded border px-3 py-2 text-[13px] ${
+          className={`rounded border px-3 py-2 text-sm ${
             restricted
-              ? 'border-hairline bg-surface-2 text-ink-2'
-              : 'border-warning bg-warning-soft text-ink-2'
+              ? 'border-line bg-surface-2 text-ink-2'
+              : 'border-warn bg-warn-soft text-ink-2'
           }`}
         >
           {restricted
@@ -884,8 +882,8 @@ function CodeSecurityTab() {
             }}
           />
           <span>
-            <span className="text-[13.5px] font-medium text-ink">Allow full internet access</span>
-            <span className="mt-0.5 block text-[12px] text-ink-3">
+            <span className="text-sm font-medium text-ink">Allow full internet access</span>
+            <span className="mt-0.5 block text-sm text-ink-3">
               When off, a step can only reach the websites you list below — the “Full access”
               option is refused when a flow is saved or run.
             </span>
@@ -903,16 +901,16 @@ function CodeSecurityTab() {
               setDirty(true);
             }}
             placeholder={'api.example.com\nhooks.slack.com'}
-            className={`${fieldClass} font-mono text-[13px]`}
+            className={`${fieldClass} font-mono text-sm`}
           />
-          <p className="text-[12px] text-ink-3">
+          <p className="text-sm text-ink-3">
             One host per line. A step’s allow-list may only use these (a subdomain of a listed
             domain counts). Leave empty to allow any host a step lists.
           </p>
         </div>
 
         {save.isError && (
-          <p className="text-sm text-critical-ink">
+          <p className="text-sm text-danger-ink">
             {errorMessage(save.error, 'Could not save the policy.')}
           </p>
         )}
@@ -976,56 +974,56 @@ function AuditTab() {
       subtitle="Every configuration change and approval in this workspace, newest first."
     >
       {first.isLoading && <p className="mt-4 text-sm text-ink-3">Loading…</p>}
-      {first.isError && <p className="mt-4 text-sm text-critical-ink">Couldn’t load the audit log.</p>}
+      {first.isError && <p className="mt-4 text-sm text-danger-ink">Couldn’t load the audit log.</p>}
       {first.data && entries.length === 0 && (
-        <p className="mt-4 text-[13px] text-ink-3">Nothing recorded yet.</p>
+        <p className="mt-4 text-sm text-ink-3">Nothing recorded yet.</p>
       )}
       {entries.length > 0 && (
-        <div className="mt-4 overflow-x-auto rounded border border-hairline">
-          <table className="w-full text-left text-[13px]">
+        <TableFrame className="mt-4">
+          <Table>
             <thead>
-              <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
-                <th className="px-4 py-2.5 font-semibold">Action</th>
-                <th className="px-4 py-2.5 font-semibold">Who</th>
-                <th className="px-4 py-2.5 font-semibold">Target</th>
-                <th className="px-4 py-2.5 font-semibold">Outcome</th>
-                <th className="px-4 py-2.5 font-semibold">When</th>
-              </tr>
+              <Tr>
+                <Th>Action</Th>
+                <Th>Who</Th>
+                <Th>Target</Th>
+                <Th>Outcome</Th>
+                <Th>When</Th>
+              </Tr>
             </thead>
             <tbody>
               {entries.map((entry) => (
-                <tr key={entry.id} className="border-b border-hairline last:border-b-0">
-                  <td className="px-4 py-2.5 font-mono text-[12.5px] text-ink">{entry.action}</td>
-                  <td className="px-4 py-2.5 text-ink-2">
+                <Tr key={entry.id}>
+                  <Td className="font-mono text-ink">{entry.action}</Td>
+                  <Td className="text-ink-2">
                     {entry.actor_name || entry.actor_user_id || 'System'}
                     {entry.actor_role && (
-                      <span className="ml-1 text-[12px] text-ink-3">({entry.actor_role})</span>
+                      <span className="ml-1 text-sm text-ink-3">({entry.actor_role})</span>
                     )}
-                  </td>
-                  <td className="px-4 py-2.5 text-ink-3">
+                  </Td>
+                  <Td>
                     {entry.target_type}
                     {entry.target_id ? ` · ${entry.target_id.slice(0, 8)}` : ''}
-                  </td>
-                  <td className="px-4 py-2.5">
+                  </Td>
+                  <Td>
                     <span
                       className={
                         entry.outcome === 'denied' || entry.outcome === 'error'
-                          ? 'text-critical-ink'
+                          ? 'text-danger-ink'
                           : 'text-ink-2'
                       }
                     >
                       {entry.outcome}
                     </span>
-                  </td>
-                  <td className="px-4 py-2.5 text-ink-3">{formatTimestamp(entry.created_at)}</td>
-                </tr>
+                  </Td>
+                  <Td>{formatTimestamp(entry.created_at)}</Td>
+                </Tr>
               ))}
             </tbody>
-          </table>
-        </div>
+          </Table>
+        </TableFrame>
       )}
       {moreError && (
-        <p className="mt-3 text-[12.5px] text-critical-ink">Couldn’t load more — try again.</p>
+        <p className="mt-3 text-sm text-danger-ink">Couldn’t load more — try again.</p>
       )}
       {before && (
         <div className="mt-4">
@@ -1043,13 +1041,11 @@ function AuditTab() {
 function AdminOnly() {
   return (
     <div className="p-8">
-      <h1 className="font-display text-xl font-semibold text-ink">Settings</h1>
-      <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-hairline-2 bg-surface px-6 py-16 text-center">
-        <p className="text-sm text-ink-2">Workspace settings are admin-only.</p>
-        <p className="mt-1 max-w-md text-[13px] text-ink-3">
-          Ask a workspace admin or owner to change members, API keys, or workspace details for you.
-        </p>
-      </div>
+      <EmptyState
+        icon={Lock}
+        title="Workspace settings are admin-only"
+        detail="Ask a workspace admin or owner to change members, API keys, or workspace details for you."
+      />
     </div>
   );
 }
@@ -1057,6 +1053,10 @@ function AdminOnly() {
 export function SettingsPage() {
   const { data: user, isLoading } = useSession();
   const [tab, setTab] = useState<TabId>('workspace');
+
+  /* Above the early returns, so it covers the admin-only branch too: both used
+     to print their own "Settings" heading under the shell's. */
+  usePageHeader({ title: 'Settings', icon: Settings });
 
   if (isLoading) return <p className="p-8 text-sm text-ink-3">Loading…</p>;
 
@@ -1068,12 +1068,9 @@ export function SettingsPage() {
 
   return (
     <div className="p-8">
-      <div>
-        <h1 className="font-display text-xl font-semibold text-ink">Settings</h1>
-        <p className="mt-1 text-sm text-ink-3">
-          Workspace, people and keys — the controls that keep everything safe and affordable.
-        </p>
-      </div>
+      <p className="text-sm text-ink-3">
+        Workspace, people and keys — the controls that keep everything safe and affordable.
+      </p>
 
       <Tabs className="mt-5" value={tab} onValueChange={(value) => setTab(value as TabId)}>
         <TabsList aria-label="Settings" variant="underline">

@@ -88,14 +88,20 @@ describe('EntityCard', () => {
 
   it('defaults to a neutral border', () => {
     const { container } = renderCard();
-    expect(container.querySelector('.group')?.className).toContain('border-hairline');
+    expect(container.querySelector('.group')?.className).toContain('border-line');
   });
 
-  it('tones the border warning or critical without that being the only signal', () => {
-    const { container: warning } = renderCard({ tone: 'warning' });
-    expect(warning.querySelector('.group')?.className).toContain('border-warning-ink/35');
-    const { container: critical } = renderCard({ tone: 'critical' });
-    expect(critical.querySelector('.group')?.className).toContain('border-critical-ink/35');
+  /* Meridian rule 05: status is a 3px left edge, not a tinted border. Tinting
+     the whole border made the *card* look like the problem, and at three-across
+     it turned a grid into a colour field. Still never the only signal — the
+     caller surfaces the reason in a chip, badge or the identity tile. */
+  it('carries status on the left edge, not the border', () => {
+    const { container: warn } = renderCard({ tone: 'warn' });
+    expect(warn.querySelector('.group')?.className).toContain('before:bg-warn');
+    const { container: danger } = renderCard({ tone: 'danger' });
+    expect(danger.querySelector('.group')?.className).toContain('before:bg-danger');
+    // The border stays neutral, doing its one job of saying where the card ends.
+    expect(danger.querySelector('.group')?.className).toContain('border-line');
   });
 
   it('renders `metrics` between `chips` and `footer`', () => {

@@ -26,7 +26,7 @@ import { listCredentials, oauthAuthorizeUrl } from '../../lib/credentials';
 import { loadParamOptions } from '../../lib/extensions';
 import { listKnowledgeBases } from '../../lib/knowledge';
 import { cn } from '../../lib/utils';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui';
 
 /** A field is visible unless a `display_options.show` clause excludes it: for
  *  each named sibling param, the current value must be one of the listed values.
@@ -234,7 +234,7 @@ export function SelectControl({
         // API, so the fix is nearly always "try again" rather than "correct the
         // manifest" — and an author who has just created a knowledge base in
         // another tab should not have to reselect the step to see it.
-        <p role="alert" className="flex items-center gap-1.5 text-[11px] text-critical-ink">
+        <p role="alert" className="flex items-center gap-1.5 text-xs text-danger-ink">
           Couldn&rsquo;t load {field.label.toLowerCase()} choices.
           <button
             type="button"
@@ -246,13 +246,13 @@ export function SelectControl({
         </p>
       ) : (
         failed && (
-          <p role="alert" className="text-[11px] text-critical-ink">
+          <p role="alert" className="text-xs text-danger-ink">
             {fromSpec.error instanceof Error ? fromSpec.error.message : 'Could not load choices.'}
           </p>
         )
       )}
       {skipped > 0 && (
-        <p className="text-[11px] text-ink-2">
+        <p className="text-xs text-ink-2">
           {skipped} result{skipped === 1 ? '' : 's'} skipped — no{' '}
           {field.load_options?.value_key}/{field.load_options?.label_key}.
         </p>
@@ -291,7 +291,7 @@ export function JsonControl({ field, value, onChange }: ControlProps) {
     <div className="flex flex-col gap-1">
       <textarea
         rows={field.type === 'collection' ? 5 : 4}
-        className={cn(CONTROL_CLASS, 'font-mono text-[12px] leading-relaxed')}
+        className={cn(CONTROL_CLASS, 'font-mono text-sm leading-relaxed')}
         value={text}
         spellCheck={false}
         onFocus={() => setFocused(true)}
@@ -311,7 +311,7 @@ export function JsonControl({ field, value, onChange }: ControlProps) {
         }}
       />
       {focused && !parsesAsJson && (
-        <p className="text-[11px] text-ink-3">Not valid JSON yet — saved as text until it is.</p>
+        <p className="text-xs text-ink-3">Not valid JSON yet — saved as text until it is.</p>
       )}
     </div>
   );
@@ -365,7 +365,7 @@ export function CredentialControl({
           {selected.oauth_status === 'expired' ? 'Reconnect account' : 'Connect account'}
         </button>
       )}
-      <p className="text-[12px] text-ink-3">
+      <p className="text-sm text-ink-3">
         {items.length === 0 && 'Nothing saved for this yet. '}
         <Link to="/credentials" className="font-semibold text-brand hover:underline">
           Create new…

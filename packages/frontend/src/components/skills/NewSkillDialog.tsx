@@ -37,18 +37,7 @@ import {
   type ParsedSkill,
 } from '../../lib/skillmd';
 import { InstructionsEditor } from '../editor/InstructionsEditor';
-import { Button } from '../ui/button';
-import { Input } from '../ui/input';
-import { Label } from '../ui/label';
-import { Modal } from '../ui/modal';
-import { Notice } from '../ui/notice';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '../ui/select';
+import { Button, Input, Label, Modal, Notice, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui';
 
 type Step = 'choose' | 'blank' | 'describe' | 'draft';
 
@@ -226,7 +215,7 @@ export function NewSkillDialog({
               />
             </div>
             {createBlank.isError && (
-              <p className="text-sm text-critical-ink">{errorMessage(createBlank.error)}</p>
+              <p className="text-sm text-danger-ink">{errorMessage(createBlank.error)}</p>
             )}
           </div>
         )}
@@ -241,7 +230,7 @@ export function NewSkillDialog({
                 value={prompt}
                 onChange={(event) => setPrompt(event.target.value)}
                 placeholder="A line or two — e.g. “How to answer a refund request for our EU store, including the 14-day window and what to do when it has passed.”"
-                className="w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] leading-relaxed text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+                className="w-full rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] text-sm leading-relaxed text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
               />
             </div>
             <div className="flex flex-col gap-1.5">
@@ -261,7 +250,7 @@ export function NewSkillDialog({
               </Select>
             </div>
             {generate.isPending && (
-              <p className="text-[13px] text-ink-3">The generator is writing your skill…</p>
+              <p className="text-sm text-ink-3">The generator is writing your skill…</p>
             )}
             {generate.isError && (
               <Notice
@@ -281,7 +270,7 @@ export function NewSkillDialog({
 
         {step === 'draft' && (
           <div className="flex flex-col gap-4">
-            <Notice tone="warning" title="AI-generated draft — review it, then save">
+            <Notice tone="warn" title="AI-generated draft — review it, then save">
               Nothing has been created yet. Read it, change anything you like, then “Save &
               re-check” to create the skill and run the safety check.
             </Notice>
@@ -311,7 +300,7 @@ export function NewSkillDialog({
               onChange={(markdown) => set('body', markdown)}
             />
             {saveDraft.isError && (
-              <p className="text-sm text-critical-ink">{errorMessage(saveDraft.error)}</p>
+              <p className="text-sm text-danger-ink">{errorMessage(saveDraft.error)}</p>
             )}
           </div>
         )}
@@ -403,13 +392,13 @@ function StartOption({
     <button
       type="button"
       onClick={onClick}
-      className="flex flex-col gap-1.5 rounded-[12px] border border-hairline-2 bg-surface p-4 text-left transition-colors hover:border-brand hover:bg-hover"
+      className="flex flex-col gap-1.5 rounded-md border border-line-2 bg-surface p-4 text-left transition-colors hover:border-brand hover:bg-hover"
     >
-      <span className="flex items-center gap-2 text-[14px] font-bold text-ink">
+      <span className="flex items-center gap-2 text-base font-bold text-ink">
         <span className="text-brand">{icon}</span>
         {title}
       </span>
-      <span className="text-[12.5px] leading-relaxed text-ink-3">{detail}</span>
+      <span className="text-sm leading-relaxed text-ink-3">{detail}</span>
     </button>
   );
 }

@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider, useMutation } from '@tanstack/react-q
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ToastProvider } from '../components/ui/toast';
+import { ToastProvider } from '../components/ui';
 import type { AgentUpdate, AgentVersionDetail, AgentVersionSummary } from '../lib/agents';
 import { updateAgent } from '../lib/agents';
 import { AgentVersionHistoryWidget } from './AgentVersionHistory';

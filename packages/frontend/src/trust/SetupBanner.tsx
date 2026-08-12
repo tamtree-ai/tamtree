@@ -10,14 +10,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
 
-import { Button } from '../components/ui/button';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '../components/ui/select';
+import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui';
 import { getJudgeProfile, putJudgeProfile } from '../lib/guardrails';
 import { listModelProfiles } from '../lib/models';
 
@@ -43,7 +36,7 @@ export function SetupBanner() {
   // set and this banner would be lying about it (U4).
   if (judge.isError) {
     return (
-      <div className="mt-6 rounded bg-critical-soft px-4 py-3.5 text-[12.5px] text-critical-ink">
+      <div className="mt-6 rounded bg-danger-soft px-4 py-3.5 text-sm text-danger-ink">
         Couldn’t check your AI reviewer setup — refresh to try again.
       </div>
     );
@@ -55,14 +48,14 @@ export function SetupBanner() {
   const defaultProfile = profiles.find((profile) => profile.is_default) ?? null;
 
   return (
-    <div className="mt-6 flex flex-wrap items-start justify-between gap-3 rounded bg-serious-soft px-4 py-3.5">
+    <div className="mt-6 flex flex-wrap items-start justify-between gap-3 rounded bg-danger-soft px-4 py-3.5">
       <div className="flex items-start gap-3">
-        <span aria-hidden className="mt-0.5 text-[16px] text-serious-ink">
+        <span aria-hidden className="mt-0.5 text-lg text-danger-ink">
           ▲
         </span>
         <div>
-          <p className="text-[13px] font-medium text-ink">Your AI reviewer isn’t set up yet.</p>
-          <p className="mt-0.5 text-[12.5px] text-ink-2">
+          <p className="text-sm font-medium text-ink">Your AI reviewer isn’t set up yet.</p>
+          <p className="mt-0.5 text-sm text-ink-2">
             Four deeper checks can’t run until you pick a model to review replies. The four
             instant checks are working.
           </p>
@@ -71,7 +64,7 @@ export function SetupBanner() {
 
       <div className="flex shrink-0 flex-wrap items-center gap-3">
         {profiles.length === 0 && !models.isLoading ? (
-          <Link to="/models" className="text-[12.5px] text-brand hover:underline">
+          <Link to="/models" className="text-sm text-brand hover:underline">
             Add a model profile →
           </Link>
         ) : choosing ? (
@@ -100,7 +93,7 @@ export function SetupBanner() {
             )}
             <button
               type="button"
-              className="text-[12.5px] text-ink-2 hover:text-ink"
+              className="text-sm text-ink-2 hover:text-ink"
               onClick={() => setChoosing(true)}
             >
               Choose another →
@@ -108,7 +101,7 @@ export function SetupBanner() {
           </>
         )}
         {save.isError && (
-          <span className="text-[12px] text-critical-ink">
+          <span className="text-sm text-danger-ink">
             {save.error instanceof Error ? save.error.message : 'Something went wrong.'}
           </span>
         )}

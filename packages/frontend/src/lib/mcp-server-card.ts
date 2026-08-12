@@ -15,7 +15,7 @@ function plural(count: number, singular: string, pluralForm = `${singular}s`): s
 export interface ServerCountChip {
   count: number;
   label: string;
-  tone?: 'warning';
+  tone?: 'warn';
 }
 
 /** Zero-suppressed, caller-owned pluralisation — mirrors `agentCapabilityChips`.
@@ -34,7 +34,7 @@ export function serverCountChips(
     chips.push({
       count: needsReview,
       label: needsReview === 1 ? 'needs review' : 'need review',
-      tone: 'warning',
+      tone: 'warn',
     });
   }
   return chips;
@@ -56,14 +56,14 @@ export function serverNeverSynced(server: McpServer): boolean {
   return server.last_sync_at === null || server.tool_count === 0;
 }
 
-export type ServerAttentionTone = 'neutral' | 'warning' | 'critical';
+export type ServerAttentionTone = 'neutral' | 'warn' | 'danger';
 
 /** Border tone for the card/table (TC-D9: border only, never the sole
  *  signal — callers still surface the reason via a chip or badge). */
 export function serverAttentionTone(server: McpServer): ServerAttentionTone {
-  if (server.status === 'error') return 'critical';
-  if (server.status === 'pending_review') return 'warning';
-  if (serverNeverSynced(server)) return 'warning';
+  if (server.status === 'error') return 'danger';
+  if (server.status === 'pending_review') return 'warn';
+  if (serverNeverSynced(server)) return 'warn';
   return 'neutral';
 }
 
@@ -99,7 +99,7 @@ export type ServerAttentionKind = 'review' | 'error' | 'never_synced' | 'stale';
 
 export interface ServerAttentionResult {
   kind: ServerAttentionKind;
-  tone: 'warning' | 'critical' | 'neutral';
+  tone: 'warn' | 'danger' | 'neutral';
   meta: string;
 }
 
@@ -116,15 +116,15 @@ export function serverAttentionItem(
   if (needsReview > 0) {
     return {
       kind: 'review',
-      tone: 'warning',
+      tone: 'warn',
       meta: `${needsReview} ${plural(needsReview, 'tool has', 'tools have')} changed`,
     };
   }
   if (server.status === 'error') {
-    return { kind: 'error', tone: 'critical', meta: server.last_error ?? 'Sync failed' };
+    return { kind: 'error', tone: 'danger', meta: server.last_error ?? 'Sync failed' };
   }
   if (serverNeverSynced(server)) {
-    return { kind: 'never_synced', tone: 'warning', meta: 'Never synced' };
+    return { kind: 'never_synced', tone: 'warn', meta: 'Never synced' };
   }
   if (serverIsStale(server)) {
     return { kind: 'stale', tone: 'neutral', meta: 'Not synced in 30 days' };

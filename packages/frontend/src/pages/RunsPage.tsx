@@ -13,12 +13,10 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { AlertTriangle } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
-import { RunFailureChip } from '../components/RunFailureBanner';
-import { RunStatusBadge, startedByLabel } from '../components/RunStatusBadge';
-import { TrustStatusBadge } from '../components/TrustStatusBadge';
-import { AttentionQueue, type AttentionItem } from '../components/ui/attention-queue';
-import { Button } from '../components/ui/button';
-import { fieldClass } from '../components/ui/input';
+import { RunFailureChip } from '../components/runs/RunFailureBanner';
+import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
+import { TrustStatusBadge } from '../trust/TrustStatusBadge';
+import { AttentionQueue, Button, Table, TableFrame, Td, Th, Tr, fieldClass, type AttentionItem } from '../components/ui';
 import { relativeTime } from '../editor/trigger-health';
 import {
   listFlows,
@@ -127,7 +125,7 @@ export function RunsPage() {
   );
   const attentionItems: AttentionItem[] = alerts.map((trigger) => ({
     id: trigger.trigger_id,
-    tone: 'critical',
+    tone: 'danger',
     icon: AlertTriangle,
     title: trigger.flow_name,
     meta: (
@@ -143,14 +141,14 @@ export function RunsPage() {
     <div className="p-8">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="font-display text-xl font-semibold text-ink">Runs</h1>
+          <h1 className="text-xl font-semibold text-ink">Runs</h1>
           <p className="mt-1 text-sm text-ink-3">
             Every time a workflow does its job, it shows up here — click any run to see what
             happened, step by step.
           </p>
         </div>
         {filtered && (
-          <Link to="/runs" className="text-[13px] font-medium text-brand-ink hover:underline">
+          <Link to="/runs" className="text-sm font-medium text-brand-ink hover:underline">
             Clear filters
           </Link>
         )}
@@ -207,7 +205,7 @@ export function RunsPage() {
             </option>
           ))}
         </select>
-        <label className="flex items-center gap-1.5 text-[13px] text-ink-2">
+        <label className="flex items-center gap-1.5 text-sm text-ink-2">
           <input
             type="checkbox"
             checked={failuresOnly}
@@ -226,20 +224,20 @@ export function RunsPage() {
 
       {runs.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
       {runs.isError && (
-        <p className="mt-6 text-sm text-critical-ink">
+        <p className="mt-6 text-sm text-danger-ink">
           Couldn’t load your runs — refresh to try again.
         </p>
       )}
 
       {runs.data && items.length === 0 && (
-        <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-hairline-2 bg-surface px-6 py-16 text-center">
+        <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-line-2 bg-surface px-6 py-16 text-center">
           {filtered ? (
             // "Nothing matched" is a different problem from "nothing exists",
             // and sending someone to build a workflow would be wrong advice.
             <>
               <p className="text-sm text-ink-2">No runs match these filters.</p>
               <p className="mt-1 text-xs text-ink-3">Try a wider time range, or clear them.</p>
-              <Button className="mt-4" variant="soft" onClick={() => void navigate('/runs')}>
+              <Button className="mt-4" variant="secondary" onClick={() => void navigate('/runs')}>
                 Clear filters
               </Button>
             </>
@@ -249,7 +247,7 @@ export function RunsPage() {
               <p className="mt-1 text-xs text-ink-3">
                 Open a workflow and press Test run — every execution lands here.
               </p>
-              <Button className="mt-4" variant="soft" onClick={() => void navigate('/flows')}>
+              <Button className="mt-4" variant="secondary" onClick={() => void navigate('/flows')}>
                 Go to workflows
               </Button>
             </>
@@ -258,34 +256,32 @@ export function RunsPage() {
       )}
 
       {items.length > 0 && (
-        <div className="mt-6 overflow-hidden rounded border border-hairline bg-surface shadow-card">
-          <table className="w-full text-left text-[13.5px]">
+        <TableFrame className="mt-6">
+          <Table>
             <thead>
-              <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
-                <th className="px-4.5 py-2.5 font-semibold">Workflow</th>
-                <th className="px-4.5 py-2.5 font-semibold">Status</th>
-                <th className="px-4.5 py-2.5 font-semibold">Checks</th>
-                <th className="px-4.5 py-2.5 font-semibold">Started by</th>
-                <th className="px-4.5 py-2.5 font-semibold">Started</th>
-                <th className="px-4.5 py-2.5 text-right font-semibold">Steps</th>
-                <th className="px-4.5 py-2.5 text-right font-semibold">Duration</th>
-                <th className="px-4.5 py-2.5 text-right font-semibold">Cost</th>
-              </tr>
+              <Tr>
+                <Th>Workflow</Th>
+                <Th>Status</Th>
+                <Th>Checks</Th>
+                <Th>Started by</Th>
+                <Th>Started</Th>
+                <Th numeric>Steps</Th>
+                <Th numeric>Duration</Th>
+                <Th numeric>Cost</Th>
+              </Tr>
             </thead>
             <tbody>
               {items.map((run) => (
-                <tr
-                  key={run.id}
-                  className="cursor-pointer border-b border-hairline last:border-b-0 hover:bg-surface-2"
+                <Tr key={run.id} interactive 
                   onClick={() => void navigate(`/runs/${run.id}`)}
                 >
-                  <td className="px-4.5 py-3">
+                  <Td>
                     <span className="font-medium text-ink">{run.flow_name}</span>
-                    <div className="font-mono text-[12px] text-ink-3">
+                    <div className="font-mono text-sm text-ink-3">
                       run_{run.id.slice(0, 8)}
                     </div>
-                  </td>
-                  <td className="px-4.5 py-3">
+                  </Td>
+                  <Td>
                     <span className="flex flex-wrap items-center gap-1.5">
                       <RunStatusBadge status={run.status} />
                       {/* T3.2: beside "Failed", one word of blame. A page of
@@ -293,31 +289,31 @@ export function RunsPage() {
                           platform had a bad day" without opening a single run. */}
                       {run.status === 'failed' && <FailureChip run={run} />}
                     </span>
-                  </td>
-                  <td className="px-4.5 py-3">
+                  </Td>
+                  <Td>
                     {/* Empty for a clean run: the column is here to make the
                         few runs the checks acted on findable, not to label
                         every row with the absence of an intervention. */}
                     <TrustStatusBadge status={run.trust_status} />
-                  </td>
-                  <td className="px-4.5 py-3 text-ink-2">{startedByLabel(run)}</td>
-                  <td className="px-4.5 py-3 text-ink-3">{formatTimestamp(run.created_at)}</td>
-                  <td className="px-4.5 py-3 text-right tabular-nums text-ink-2">
+                  </Td>
+                  <Td className="text-ink-2">{startedByLabel(run)}</Td>
+                  <Td className="text-ink-3">{formatTimestamp(run.created_at)}</Td>
+                  <Td className="text-right tabular-nums text-ink-2">
                     {run.step_count}
-                  </td>
-                  <td className="px-4.5 py-3 text-right tabular-nums text-ink-3">
+                  </Td>
+                  <Td className="text-right tabular-nums text-ink-3">
                     {formatDuration(runDurationMs(run))}
-                  </td>
-                  <td className="px-4.5 py-3 text-right tabular-nums text-ink-3">
+                  </Td>
+                  <Td className="text-right tabular-nums text-ink-3">
                     {/* The run row's own rollup, written when the run ended —
                         an unfinished run has not totalled anything yet. */}
                     {MOVING.has(run.status) ? '—' : formatUsd(run.total_cost_usd)}
-                  </td>
-                </tr>
+                  </Td>
+                </Tr>
               ))}
             </tbody>
-          </table>
-        </div>
+          </Table>
+        </TableFrame>
       )}
 
       {runs.hasNextPage && (

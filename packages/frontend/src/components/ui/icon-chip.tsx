@@ -20,8 +20,8 @@ import { cn } from '../../lib/utils';
 export type IconChipTone =
   | 'brand'
   | 'good'
-  | 'warning'
-  | 'critical'
+  | 'warn'
+  | 'danger'
   | 'neutral'
   | 'running'
   | 'off';
@@ -29,13 +29,13 @@ export type IconChipTone =
 const TONE_CLASSES: Record<IconChipTone, string> = {
   brand: 'bg-brand-soft text-brand-ink',
   good: 'bg-good-soft text-good-ink',
-  warning: 'bg-warning-soft text-warning-ink',
-  critical: 'bg-critical-soft text-critical-ink',
+  warn: 'bg-warn-soft text-warn-ink',
+  danger: 'bg-danger-soft text-danger-ink',
   neutral: 'bg-neutral-soft text-ink-2',
   running: 'bg-running-soft text-running-ink',
   // Retained as its own name (not an alias of `critical`) because callers say
   // "this check is off", not "this check is critical".
-  off: 'bg-critical-soft text-critical-ink',
+  off: 'bg-danger-soft text-danger-ink',
 };
 
 export interface IconChipProps {
@@ -50,7 +50,7 @@ export function IconChip({ icon: Icon, tone = 'brand', size = 34, className }: I
     <span
       aria-hidden
       className={cn(
-        'grid shrink-0 place-items-center rounded-[10px]',
+        'grid shrink-0 place-items-center rounded-md',
         TONE_CLASSES[tone],
         className,
       )}

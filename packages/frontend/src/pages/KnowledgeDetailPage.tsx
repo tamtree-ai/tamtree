@@ -24,7 +24,7 @@ import {
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
-import { SearchPlayground } from '../components/SearchPlayground';
+import { SearchPlayground } from '../components/knowledge/SearchPlayground';
 import { FilterBuilder, type FilterMap } from '../components/knowledge/FilterBuilder';
 import {
   EmbeddingProfileSelect,
@@ -33,32 +33,9 @@ import {
 import { GraphProfileSelect } from '../components/knowledge/GraphProfileSelect';
 import { KnowledgeGraph } from '../components/knowledge/KnowledgeGraph';
 import { RerankProfileSelect } from '../components/knowledge/RerankProfileSelect';
-import { Button } from '../components/ui/button';
-import { ConfirmDialog } from '../components/ui/confirm-dialog';
-import { Disclosure } from '../components/ui/disclosure';
-import { EmptyState } from '../components/ui/empty-state';
-import { IdentityTile } from '../components/ui/identity-tile';
-import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../components/ui/menu';
-import { MetaBar } from '../components/ui/meta-bar';
-import { PageHeader } from '../components/ui/page-header';
-import { RailEmpty, RailStat, RailWidget } from '../components/ui/rail-widget';
-import { Section } from '../components/ui/section';
-import { Skeleton } from '../components/ui/skeleton';
-import { StickyActionBar } from '../components/ui/sticky-action-bar';
-import { useToast } from '../components/ui/toast';
+import { Button, ConfirmDialog, Disclosure, EmptyState, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, MetaBar, PageHeader, RailEmpty, RailStat, RailWidget, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton, Slider, StickyActionBar, Table, TagInput, Td, Th, Tr, useToast } from '../components/ui';
 import { usePageHeader, useLeaveGuard } from '../layouts/AppShell';
-import { Input } from '../components/ui/input';
-import { Label } from '../components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '../components/ui/select';
-import { ExtensionConfigForm, type ExtensionConfigValue } from '../components/ExtensionConfigForm';
-import { Slider } from '../components/ui/slider';
-import { TagInput } from '../components/ui/tag-input';
+import { ExtensionConfigForm, type ExtensionConfigValue } from '../components/knowledge/ExtensionConfigForm';
 import { listExtensions } from '../lib/extensions';
 import { listVectorStoreConnections, storeLabel } from '../lib/vectorStores';
 import { StoragePicker, type StorageChoice } from '../components/knowledge/StoragePicker';
@@ -179,7 +156,7 @@ function splitSelectors(value: string): string[] {
 
 function statusClass(status: string): string {
   if (status === 'ready') return 'text-good-ink';
-  if (status === 'error') return 'text-critical-ink';
+  if (status === 'error') return 'text-danger-ink';
   if (status === 'ingesting') return 'text-running-ink';
   return 'text-ink-3';
 }
@@ -621,7 +598,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
               count={ingestActivityLabel(docs) ? <>· {ingestActivityLabel(docs)}</> : undefined}
             >
               {adding && (
-                <div className="border-b border-hairline-2 p-5">
+                <div className="border-b border-line-2 p-5">
                   <AddDocumentForm
                     kbId={kb.id}
                     onAdded={() => {
@@ -638,7 +615,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                     title="No documents yet."
                     detail="Add a file, a web page or anything else this deployment can read, and it will be indexed for retrieval."
                     action={
-                      <Button variant="soft" onClick={() => setAdding(true)}>
+                      <Button variant="secondary" onClick={() => setAdding(true)}>
                         Add documents
                       </Button>
                     }
@@ -647,21 +624,21 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
               )}
               {docs.length > 0 && (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-[13.5px]">
+                  <Table>
                     <thead>
-                      <tr className="border-b border-hairline text-[12px] tracking-wide text-ink-3 uppercase">
-                        <th className="px-4 py-2.5 font-semibold">Document</th>
-                        <th className="px-4 py-2.5 font-semibold">Tags</th>
-                        <th className="px-4 py-2.5 font-semibold">Status</th>
-                        <th className="px-4 py-2.5 font-semibold">Chunks</th>
-                        <th className="px-4 py-2.5" />
-                      </tr>
+                      <Tr>
+                        <Th>Document</Th>
+                        <Th>Tags</Th>
+                        <Th>Status</Th>
+                        <Th>Chunks</Th>
+                        <Th />
+                      </Tr>
                     </thead>
                     <tbody>
                       {orderDocuments(docs).map(({ doc, isChild }) => (
-                        <tr key={doc.id} className="border-b border-hairline last:border-b-0">
-                          <td
-                            className={cn('max-w-[16rem] px-4 py-3 text-ink', isChild && 'pl-9')}
+                        <Tr key={doc.id}>
+                          <Td
+                            className={cn('max-w-[16rem] text-ink', isChild && 'pl-9')}
                             title={doc.uri}
                           >
                             <span className="block truncate">
@@ -677,7 +654,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                                 title says what the document is, the uri says
                                 which file it came from. */}
                             {doc.title && doc.uri && doc.title !== doc.uri && (
-                              <span className="block truncate text-[11px] text-ink-3">
+                              <span className="block truncate text-xs text-ink-3">
                                 {doc.uri}
                               </span>
                             )}
@@ -685,23 +662,23 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                               doc={doc}
                               run={doc.run_id ? runById.get(doc.run_id) : undefined}
                             />
-                          </td>
-                          <td className="max-w-[12rem] px-4 py-3">
+                          </Td>
+                          <Td className="max-w-[12rem]">
                             <TagsCell
                               tags={doc.tags}
                               disabled={retag.isPending}
                               onChange={(tags) => retag.mutate({ docId: doc.id, tags })}
                             />
-                          </td>
-                          <td className={cn('px-4 py-3 font-medium', statusClass(doc.status))}>
+                          </Td>
+                          <Td className={cn('font-medium', statusClass(doc.status))}>
                             <DocumentStatusCell doc={doc} />
-                          </td>
-                          <td className="px-4 py-3 text-ink-2 tabular-nums">{doc.chunk_count}</td>
-                          <td className="px-4 py-3 text-right">
+                          </Td>
+                          <Td className="text-ink-2 tabular-nums">{doc.chunk_count}</Td>
+                          <Td numeric>
                             <Menu>
                               <MenuTrigger
                                 aria-label={`Actions for ${documentLabel(doc)}`}
-                                className="rounded-[8px] p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+                                className="rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
                               >
                                 <MoreHorizontal size={15} aria-hidden />
                               </MenuTrigger>
@@ -722,11 +699,11 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                                 </MenuItem>
                               </MenuContent>
                             </Menu>
-                          </td>
-                        </tr>
+                          </Td>
+                        </Tr>
                       ))}
                     </tbody>
-                  </table>
+                  </Table>
                 </div>
               )}
             </Section>
@@ -823,7 +800,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
         visible={dirty}
         left={
           save.isError ? (
-            <span className="text-critical-ink">Couldn’t save these settings.</span>
+            <span className="text-danger-ink">Couldn’t save these settings.</span>
           ) : (
             <span>Unsaved changes in {draftDirty.join(', ')}.</span>
           )
@@ -899,9 +876,9 @@ function IndexingRunsPanel({ runs, loading }: { runs: IndexingRun[]; loading: bo
   return (
     <section className="mt-5">
       <div className="flex items-baseline justify-between">
-        <h2 className="text-[13px] font-semibold text-ink">Fed by workflow</h2>
+        <h2 className="text-sm font-semibold text-ink">Fed by workflow</h2>
         {lastIndexed && (
-          <span className="text-[11px] text-ink-3">
+          <span className="text-xs text-ink-3">
             Last indexed {formatTimestamp(lastIndexed)}
           </span>
         )}
@@ -915,7 +892,7 @@ function IndexingRunsPanel({ runs, loading }: { runs: IndexingRun[]; loading: bo
             <Link
               key={flowId}
               to={`/flows/${flowId}`}
-              className="rounded-full bg-brand-soft-2 px-2.5 py-0.5 text-[11px] font-semibold text-brand-ink hover:underline"
+              className="rounded-full bg-brand-soft-2 px-2.5 py-0.5 text-xs font-semibold text-brand-ink hover:underline"
             >
               {name}
             </Link>
@@ -934,40 +911,40 @@ function IndexingRunsPanel({ runs, loading }: { runs: IndexingRun[]; loading: bo
       )}
 
       {runs.length > 0 && (
-        <table className="mt-2 w-full text-left text-[12.5px]">
+        <Table>
           <thead>
-            <tr className="border-b border-hairline text-[11px] uppercase tracking-wide text-ink-3">
-              <th className="py-1.5 pr-3 font-semibold">Run</th>
-              <th className="py-1.5 pr-3 font-semibold">Status</th>
-              <th className="py-1.5 pr-3 font-semibold">Took</th>
-              <th className="py-1.5 pr-3 font-semibold">Docs</th>
-              <th className="py-1.5 font-semibold">Chunks</th>
-            </tr>
+            <Tr>
+              <Th className="py-1.5 pr-3">Run</Th>
+              <Th className="py-1.5 pr-3">Status</Th>
+              <Th className="py-1.5 pr-3">Took</Th>
+              <Th className="py-1.5 pr-3">Docs</Th>
+              <Th className="py-1.5">Chunks</Th>
+            </Tr>
           </thead>
           <tbody>
             {runs.map((run) => (
-              <tr key={run.run_id} className="border-b border-hairline last:border-b-0">
-                <td className="py-2 pr-3">
+              <Tr key={run.run_id}>
+                <Td className="pr-3">
                   <Link to={`/runs/${run.run_id}`} className="text-brand hover:underline">
                     {run.started_at ? formatTimestamp(run.started_at) : 'not started'}
                   </Link>
-                </td>
-                <td className={cn('py-2 pr-3 font-medium', statusClass(run.status))}>
+                </Td>
+                <Td className={cn('py-2 pr-3 font-medium', statusClass(run.status))}>
                   {run.status}
-                </td>
-                <td className="py-2 pr-3 text-ink-2">
+                </Td>
+                <Td className="pr-3 text-ink-2">
                   {formatDuration(
                     run.started_at && run.finished_at
                       ? new Date(run.finished_at).getTime() - new Date(run.started_at).getTime()
                       : null,
                   )}
-                </td>
-                <td className="py-2 pr-3 text-ink-2">{run.documents}</td>
-                <td className="py-2 text-ink-2">{run.chunks}</td>
-              </tr>
+                </Td>
+                <Td className="pr-3 text-ink-2">{run.documents}</Td>
+                <Td className="text-ink-2">{run.chunks}</Td>
+              </Tr>
             ))}
           </tbody>
-        </table>
+        </Table>
       )}
     </section>
   );
@@ -983,7 +960,7 @@ function DocumentProvenance({ doc, run }: { doc: KbDocument; run: IndexingRun | 
   if (doc.source_kind !== 'workflow' || !doc.run_id) return null;
   const shortId = doc.run_id.slice(0, 8);
   return (
-    <span className="block truncate text-[11px] text-ink-3">
+    <span className="block truncate text-xs text-ink-3">
       via {run ? run.flow_name : 'a workflow'} ·{' '}
       <Link to={`/runs/${doc.run_id}`} className="text-brand hover:underline">
         run {shortId}
@@ -1148,7 +1125,7 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
 
   return (
     <form
-      className="mt-5 grid gap-3 rounded border border-hairline-2 bg-canvas p-4"
+      className="mt-5 grid gap-3 rounded border border-line-2 bg-nested p-4"
       onSubmit={(event) => {
         event.preventDefault();
         addDoc.mutate();
@@ -1181,7 +1158,7 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
             </SelectContent>
           </Select>
           {selectedSource !== null && (
-            <div className="mt-1 rounded border border-hairline-2 bg-surface p-3">
+            <div className="mt-1 rounded border border-line-2 bg-surface p-3">
               <ExtensionConfigForm
                 extension={selectedSource}
                 value={extensionConfig}
@@ -1206,8 +1183,8 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
         // P6.2: only once there is a link to apply them to. Shown inline rather
         // than behind the disclosure because "one page or the whole site" is the
         // choice that changes what gets created, and it is not an advanced one.
-        <div className="flex flex-col gap-2 rounded border border-hairline-2 bg-surface p-3">
-          <label className="flex items-center gap-2 text-[13px] text-ink">
+        <div className="flex flex-col gap-2 rounded border border-line-2 bg-surface p-3">
+          <label className="flex items-center gap-2 text-sm text-ink">
             <input
               type="checkbox"
               checked={form.crawl}
@@ -1228,11 +1205,11 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
                   value={form.maxPages}
                   onChange={(event) => edit({ maxPages: event.target.value })}
                 />
-                <p className="text-[11px] text-ink-3">
+                <p className="text-xs text-ink-3">
                   Each page becomes its own document, so you can see which ones worked.
                 </p>
               </div>
-              <label className="flex items-start gap-2 text-[13px] text-ink">
+              <label className="flex items-start gap-2 text-sm text-ink">
                 <input
                   type="checkbox"
                   className="mt-1"
@@ -1242,14 +1219,14 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
                 />
                 <span>
                   Use the site’s sitemap
-                  <span className="block text-[11px] text-ink-3">
+                  <span className="block text-xs text-ink-3">
                     Falls back to following links when there isn’t one.
                   </span>
                 </span>
               </label>
             </div>
           )}
-          <details className="text-[13px]">
+          <details className="text-sm">
             <summary className="cursor-pointer text-ink-2">Advanced</summary>
             <div className="mt-2 grid gap-3">
               <div className="flex flex-col gap-1.5">
@@ -1260,7 +1237,7 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
                   value={form.contentSelector}
                   onChange={(event) => edit({ contentSelector: event.target.value })}
                 />
-                <p className="text-[11px] text-ink-3">
+                <p className="text-xs text-ink-3">
                   A CSS selector, e.g. <code>main</code> or <code>#docs-content</code>. Leave
                   blank to read the whole page.
                 </p>
@@ -1273,7 +1250,7 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
                   value={form.excludeSelectors}
                   onChange={(event) => edit({ excludeSelectors: event.target.value })}
                 />
-                <p className="text-[11px] text-ink-3">
+                <p className="text-xs text-ink-3">
                   Keeps navigation and footers out of every chunk. Separate with commas.
                 </p>
               </div>
@@ -1294,7 +1271,7 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
             value={form.path}
             onChange={(event) => edit({ path: event.target.value })}
           />
-          <p className="text-[11px] text-ink-3">
+          <p className="text-xs text-ink-3">
             Every file in the folder becomes its own document, so you can see which ones worked.
           </p>
           {form.path.trim() !== '' && (
@@ -1306,7 +1283,7 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
                 value={form.glob}
                 onChange={(event) => edit({ glob: event.target.value })}
               />
-              <p className="text-[11px] text-ink-3">
+              <p className="text-xs text-ink-3">
                 Leave blank to index every text and PDF file in the folder.
               </p>
             </div>
@@ -1323,7 +1300,7 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
           value={form.text}
           onChange={(event) => edit({ text: event.target.value })}
           className={cn(
-            'w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink',
+            'w-full rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] text-sm text-ink',
             'placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
           )}
         />
@@ -1336,14 +1313,14 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
           value={form.filename}
           onChange={(event) => edit({ filename: event.target.value })}
         />
-        <p className="text-[11px] text-ink-3">
+        <p className="text-xs text-ink-3">
           Ending it <code>.csv</code> or <code>.json</code> lets you choose which fields to search
           on.
         </p>
       </div>
 
       {format !== null && preview === null && (
-        <div className="rounded border border-hairline-2 bg-surface p-3">
+        <div className="rounded border border-line-2 bg-surface p-3">
           <p className="text-xs text-ink-2">
             This looks like a {STRUCTURED_FORMAT_LABEL[format] ?? format} file. Choose which fields
             to search on, or add it as-is to index the whole file as text.
@@ -1351,7 +1328,7 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
           <div className="mt-2">
             <Button
               type="button"
-              variant="soft"
+              variant="secondary"
               size="sm"
               disabled={!canAdd || loadPreview.isPending}
               onClick={() => loadPreview.mutate()}
@@ -1360,7 +1337,7 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
             </Button>
           </div>
           {loadPreview.isError && (
-            <p className="mt-2 text-xs text-critical-ink">
+            <p className="mt-2 text-xs text-danger-ink">
               {loadPreview.error instanceof Error
                 ? loadPreview.error.message
                 : 'Could not read that file.'}
@@ -1372,7 +1349,7 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
       {preview !== null && <FieldPicker preview={preview} picks={picks} onChange={setPicks} />}
 
       {addDoc.isError && (
-        <p className="text-sm text-critical-ink">
+        <p className="text-sm text-danger-ink">
           {addDoc.error instanceof Error ? addDoc.error.message : 'Something went wrong.'}
         </p>
       )}
@@ -1426,53 +1403,53 @@ function FieldPicker({
   const searchable = preview.fields.filter((field) => picks[field.name]?.embed).length;
 
   return (
-    <div className="rounded border border-hairline-2 bg-surface p-3">
-      <p className="text-[13px] font-semibold text-ink">Fields</p>
-      <p className="mt-0.5 text-[11px] text-ink-3">
+    <div className="rounded border border-line-2 bg-surface p-3">
+      <p className="text-sm font-semibold text-ink">Fields</p>
+      <p className="mt-0.5 text-xs text-ink-3">
         About {preview.record_count_estimate.toLocaleString()} records. “Search on” fields are what
         questions are matched against; “Filter by” fields are kept so results can be narrowed.
       </p>
-      <table className="mt-2 w-full text-left text-[12.5px]">
+      <Table>
         <thead>
-          <tr className="border-b border-hairline text-[11px] uppercase tracking-wide text-ink-3">
-            <th className="py-1.5 pr-3 font-semibold">Field</th>
-            <th className="py-1.5 pr-3 font-semibold">Search on</th>
-            <th className="py-1.5 font-semibold">Filter by</th>
-          </tr>
+          <Tr>
+            <Th className="py-1.5 pr-3">Field</Th>
+            <Th className="py-1.5 pr-3">Search on</Th>
+            <Th className="py-1.5">Filter by</Th>
+          </Tr>
         </thead>
         <tbody>
           {preview.fields.map((field) => (
-            <tr key={field.name} className="border-b border-hairline last:border-b-0">
-              <td className="max-w-[14rem] py-2 pr-3">
+            <Tr key={field.name}>
+              <Td className="max-w-[14rem] pr-3">
                 <span className="block truncate text-ink">{field.name}</span>
                 {field.sample_values.length > 0 && (
-                  <span className="block truncate text-[11px] text-ink-3">
+                  <span className="block truncate text-xs text-ink-3">
                     {field.sample_values.join(' · ')}
                   </span>
                 )}
-              </td>
-              <td className="py-2 pr-3">
+              </Td>
+              <Td className="pr-3">
                 <input
                   type="checkbox"
                   aria-label={`Search on ${field.name}`}
                   checked={picks[field.name]?.embed ?? false}
                   onChange={() => toggle(field.name, 'embed')}
                 />
-              </td>
-              <td className="py-2">
+              </Td>
+              <Td>
                 <input
                   type="checkbox"
                   aria-label={`Filter by ${field.name}`}
                   checked={picks[field.name]?.metadata ?? false}
                   onChange={() => toggle(field.name, 'metadata')}
                 />
-              </td>
-            </tr>
+              </Td>
+            </Tr>
           ))}
         </tbody>
-      </table>
+      </Table>
       {searchable === 0 && (
-        <p className="mt-2 text-[11px] text-critical-ink">
+        <p className="mt-2 text-xs text-danger-ink">
           Choose at least one field to search on.
         </p>
       )}
@@ -1499,7 +1476,7 @@ function FilterableFields({ kbId }: { kbId: string }) {
   const names = (keys.data?.keys ?? []).map((key) => key.name);
   if (names.length === 0) return null;
   return (
-    <p className="text-[11px] text-ink-3">
+    <p className="text-xs text-ink-3">
       Fields in this knowledge base: {names.join(', ')}
     </p>
   );
@@ -1571,17 +1548,17 @@ function EmbeddingSettings({
           }
         />
         {kb.embed_model ? (
-          <p className="text-[11px] text-ink-3">
+          <p className="text-xs text-ink-3">
             Currently indexed with {kb.embed_model}
             {kb.embed_dim > 0 && ` · ${kb.embed_dim} dimensions`}
           </p>
         ) : (
           // `embed_dim` is 0 and `embed_model` empty until the first successful
           // ingest — which means "never indexed", not "misconfigured".
-          <p className="text-[11px] text-ink-3">Nothing indexed yet.</p>
+          <p className="text-xs text-ink-3">Nothing indexed yet.</p>
         )}
         {changed && kb.chunk_count > 0 && (
-          <p className="text-[11px] text-ink-2">
+          <p className="text-xs text-ink-2">
             Saving clears what is indexed. Use Re-index afterwards, or documents added before the
             change will not be findable.
           </p>
@@ -1598,7 +1575,7 @@ function EmbeddingSettings({
         {(draft.storage.vector_store !== kb.vector_store ||
           draft.storage.vector_store_connection_id !== kb.vector_store_connection_id) &&
           kb.chunk_count > 0 && (
-            <p className="text-[11px] text-ink-2">
+            <p className="text-xs text-ink-2">
               The existing vectors stay in the old store. Re-index after saving to move them.
             </p>
           )}
@@ -1643,7 +1620,7 @@ function SplitSettings({
             ))}
           </SelectContent>
         </Select>
-        <p className="text-[11px] text-ink-3">{CHUNK_STRATEGY_HINT[draft.chunk_strategy]}</p>
+        <p className="text-xs text-ink-3">{CHUNK_STRATEGY_HINT[draft.chunk_strategy]}</p>
       </div>
       {sizes && (
         <div className="grid gap-4 sm:grid-cols-2">
@@ -1668,7 +1645,7 @@ function SplitSettings({
               value={draft.chunk_overlap_pct}
               onChange={(event) => onChange({ chunk_overlap_pct: event.target.value })}
             />
-            <p className="text-[11px] text-ink-3">
+            <p className="text-xs text-ink-3">
               Repeats a little text between neighbouring pieces so an idea split down the middle
               is still findable from either side.
             </p>
@@ -1717,23 +1694,23 @@ function DocumentStatusCell({ doc }: { doc: KbDocument }) {
         <span
           className={cn(
             'block max-w-[14rem] truncate text-xs font-normal',
-            failure ? 'text-ink-3' : 'text-warning-ink',
+            failure ? 'text-ink-3' : 'text-warn-ink',
           )}
         >
           {failure || doc.warning}
         </span>
       )}
       {open && (
-        <div className="mt-1 w-full rounded border border-hairline-2 bg-surface p-2">
+        <div className="mt-1 w-full rounded border border-line-2 bg-surface p-2">
           {failure && (
-            <p className="whitespace-pre-wrap text-xs font-normal text-critical-ink">{failure}</p>
+            <p className="whitespace-pre-wrap text-xs font-normal text-danger-ink">{failure}</p>
           )}
           {/* P6.2: not an error — the document is ready and searchable, it just
               is not scoped the way it was set up. */}
           {doc.warning && (
             <p
               className={cn(
-                'whitespace-pre-wrap text-xs font-normal text-warning-ink',
+                'whitespace-pre-wrap text-xs font-normal text-warn-ink',
                 failure && 'mt-1.5',
               )}
             >
@@ -1786,12 +1763,12 @@ function SyncSettings({
             ))}
           </SelectContent>
         </Select>
-        <p className="text-[11px] text-ink-3">
+        <p className="text-xs text-ink-3">
           {draft.sync_frequency === 'manual'
             ? 'Documents are only re-read when you ask for it.'
             : 'Unchanged documents are left as they are, so a check costs nothing.'}
         </p>
-        <p className="text-[11px] text-ink-3">{lastSyncedLabel(kb.last_synced_at)}</p>
+        <p className="text-xs text-ink-3">{lastSyncedLabel(kb.last_synced_at)}</p>
       </div>
     </div>
   );
@@ -1845,7 +1822,7 @@ function PrepSettings({
 
   return (
     <div className="flex flex-col gap-4 p-5">
-      <label className="flex items-start gap-2 text-[13px] text-ink">
+      <label className="flex items-start gap-2 text-sm text-ink">
         <input
           type="checkbox"
           className="mt-1"
@@ -1855,7 +1832,7 @@ function PrepSettings({
         />
         <span>
           Redact sensitive data
-          <span className="block text-[11px] text-ink-3">
+          <span className="block text-xs text-ink-3">
             Removes emails, phone numbers, card numbers, keys and passwords before content is
             stored or sent to models.
           </span>
@@ -1890,7 +1867,7 @@ function PrepSettings({
               value={prep.prompt ?? ''}
               onChange={(event) => edit({ prompt: event.target.value })}
               className={cn(
-                'w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink',
+                'w-full rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] text-sm text-ink',
                 'placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
               )}
             />
@@ -1924,11 +1901,11 @@ function PrepSettings({
             value={prep.script ?? ''}
             onChange={(event) => edit({ script: event.target.value })}
             className={cn(
-              'w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] font-mono text-[12px] text-ink',
+              'w-full rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] font-mono text-sm text-ink',
               'placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
             )}
           />
-          <p className="text-[11px] text-ink-3">
+          <p className="text-xs text-ink-3">
             Runs in the same sandbox as the Code node, so it needs a dedicated instance on hosted
             plans. Your code gets one item with <code>text</code>, <code>metadata</code> and{' '}
             <code>mime</code>, and leaves one behind.
@@ -1966,7 +1943,7 @@ function GraphSettings({
 
   return (
     <div className="flex flex-col gap-4 p-5">
-      <label className="flex items-start gap-2 text-[13px] text-ink">
+      <label className="flex items-start gap-2 text-sm text-ink">
         <input
           type="checkbox"
           className="mt-1"
@@ -1976,7 +1953,7 @@ function GraphSettings({
         />
         <span>
           Build a knowledge graph
-          <span className="block text-[11px] text-ink-3">
+          <span className="block text-xs text-ink-3">
             Uses the model on every document — expect extra cost on large knowledge bases.
           </span>
         </span>
@@ -1994,7 +1971,7 @@ function GraphSettings({
       )}
 
       {needsReindex && (
-        <p className="text-[11px] text-ink-3">
+        <p className="text-xs text-ink-3">
           Re-index to build the graph for existing documents. New and changed documents are
           covered from now on.
         </p>
@@ -2059,7 +2036,7 @@ function RetrievalSettings({
             value={draft.retriever_top_k}
             onChange={(event) => onChange({ retriever_top_k: event.target.value })}
           />
-          {!kValid && <p className="text-[11px] text-critical-ink">Between 1 and 50.</p>}
+          {!kValid && <p className="text-xs text-danger-ink">Between 1 and 50.</p>}
         </div>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor={`ret-min-${kb.id}`}>Relevance floor</Label>
@@ -2072,12 +2049,12 @@ function RetrievalSettings({
             value={draft.retriever_min_score}
             onChange={(event) => onChange({ retriever_min_score: event.target.value })}
           />
-          <p className="text-[11px] text-ink-3">
+          <p className="text-xs text-ink-3">
             {draft.retriever_mode === 'hybrid'
               ? 'Blends ranks — scores are tiny (~0–0.03). Leave blank unless you know the scale.'
               : 'Drops results scoring below this. Leave blank for no floor.'}
           </p>
-          {!scoreValid && <p className="text-[11px] text-critical-ink">Zero or more.</p>}
+          {!scoreValid && <p className="text-xs text-danger-ink">Zero or more.</p>}
         </div>
       </div>
 
@@ -2093,7 +2070,7 @@ function RetrievalSettings({
             value={[draft.retriever_hybrid_alpha ?? 0.5]}
             onValueChange={([next]) => onChange({ retriever_hybrid_alpha: next })}
           />
-          <div className="flex justify-between text-[11px] text-ink-3">
+          <div className="flex justify-between text-xs text-ink-3">
             <span>Keywords</span>
             <span>
               {draft.retriever_hybrid_alpha === null
@@ -2122,7 +2099,7 @@ function RetrievalSettings({
             ))}
           </SelectContent>
         </Select>
-        <p className="text-[11px] text-ink-3">
+        <p className="text-xs text-ink-3">
           Sends the pieces next to each match along with it, so an answer split across a boundary
           still reads whole.
         </p>
@@ -2135,7 +2112,7 @@ function RetrievalSettings({
           value={draft.rerank_profile}
           onChange={(value) => onChange({ rerank_profile: value })}
         />
-        <p className="text-[11px] text-ink-3">
+        <p className="text-xs text-ink-3">
           A second pass that reads each result against the question and reorders them. More
           accurate, and one extra model call per search.
         </p>
@@ -2173,7 +2150,7 @@ function RetrievalSettings({
           </SelectContent>
         </Select>
         {metricChanged && kb.chunk_count > 0 && (
-          <p className="text-[11px] text-ink-3">
+          <p className="text-xs text-ink-3">
             Some storage fixes this when the knowledge base is created. If saving is refused,
             re-index to change it.
           </p>

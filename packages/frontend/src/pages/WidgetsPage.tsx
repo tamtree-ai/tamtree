@@ -9,17 +9,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 
-import { Button } from '../components/ui/button';
-import { Input } from '../components/ui/input';
-import { Label } from '../components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '../components/ui/select';
-import { Switch } from '../components/ui/switch';
+import { Button, Input, Label, LogBlock, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Table, TableFrame, Td, Th, Tr } from '../components/ui';
 import { listFlows } from '../lib/flows';
 import { cn } from '../lib/utils';
 import {
@@ -130,7 +120,7 @@ export function WidgetsPage() {
     <div className="p-8">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="font-display text-xl font-semibold text-ink">Widgets</h1>
+          <h1 className="text-xl font-semibold text-ink">Widgets</h1>
           <p className="mt-1 text-sm text-ink-3">
             Embed a crew as a chat widget on your website. Paste the snippet once — edits here go
             live without re-pasting.
@@ -144,7 +134,7 @@ export function WidgetsPage() {
       </div>
 
       {widgets.isError && (
-        <p className="mt-6 text-sm text-critical-ink">
+        <p className="mt-6 text-sm text-danger-ink">
           Couldn&apos;t load your widgets — refresh to try again.
         </p>
       )}
@@ -196,7 +186,7 @@ function WidgetList({
 
   if (noCrewFlows) {
     return (
-      <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-hairline-2 bg-surface px-6 py-16 text-center">
+      <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-line-2 bg-surface px-6 py-16 text-center">
         <p className="text-sm text-ink-2">You need a crew workflow first.</p>
         <p className="mt-1 text-xs text-ink-3">
           A chat widget runs on a crew. Build a crew workflow, then come back to embed it.
@@ -207,12 +197,12 @@ function WidgetList({
 
   if (widgets.length === 0) {
     return (
-      <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-hairline-2 bg-surface px-6 py-16 text-center">
+      <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-line-2 bg-surface px-6 py-16 text-center">
         <p className="text-sm text-ink-2">No widgets yet.</p>
         <p className="mt-1 text-xs text-ink-3">
           Create one to embed a crew as a chat widget on your site.
         </p>
-        <Button className="mt-4" variant="soft" onClick={() => onOpen('new')}>
+        <Button className="mt-4" variant="secondary" onClick={() => onOpen('new')}>
           Create your first widget
         </Button>
       </div>
@@ -220,38 +210,38 @@ function WidgetList({
   }
 
   return (
-    <div className="mt-8 overflow-hidden rounded border border-hairline bg-surface shadow-card">
-      <table className="w-full text-left text-sm">
-        <thead className="border-b border-hairline bg-surface-2 text-ink-3">
-          <tr>
-            <th className="px-4 py-3 font-medium">Name</th>
-            <th className="px-4 py-3 font-medium">Mode</th>
-            <th className="px-4 py-3 font-medium">Origins</th>
-            <th className="px-4 py-3 font-medium">Status</th>
-            <th className="px-4 py-3" />
-          </tr>
+    <TableFrame className="mt-8">
+      <Table>
+        <thead>
+          <Tr>
+            <Th>Name</Th>
+            <Th>Mode</Th>
+            <Th>Origins</Th>
+            <Th>Status</Th>
+            <Th aria-label="Actions" />
+          </Tr>
         </thead>
         <tbody>
           {widgets.map((widget) => (
-            <tr key={widget.id} className="border-b border-hairline last:border-0">
-              <td className="px-4 py-3 font-medium text-ink">{widget.name}</td>
-              <td className="px-4 py-3 text-ink-2">{widget.config.mode ?? 'bubble'}</td>
-              <td className="px-4 py-3 text-ink-2">
+            <Tr key={widget.id}>
+              <Td className="text-ink">{widget.name}</Td>
+              <Td className="text-ink-2">{widget.config.mode ?? 'bubble'}</Td>
+              <Td className="text-ink-2">
                 {widget.allowed_origins.includes('*')
                   ? 'Any'
                   : widget.allowed_origins.length || 'None'}
-              </td>
-              <td className="px-4 py-3 text-ink-2">{widget.is_active ? 'Active' : 'Paused'}</td>
-              <td className="px-4 py-3 text-right">
+              </Td>
+              <Td className="text-ink-2">{widget.is_active ? 'Active' : 'Paused'}</Td>
+              <Td numeric>
                 <Button variant="ghost" size="sm" onClick={() => onOpen(widget)}>
                   Edit &amp; embed
                 </Button>
-              </td>
-            </tr>
+              </Td>
+            </Tr>
           ))}
         </tbody>
-      </table>
-    </div>
+      </Table>
+    </TableFrame>
   );
 }
 
@@ -286,7 +276,7 @@ function WidgetEditor({
   return (
     <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[1fr_360px]">
       <form
-        className="rounded border border-hairline bg-surface p-5 shadow-card"
+        className="rounded border border-line bg-surface p-5"
         onSubmit={(event) => {
           event.preventDefault();
           if (canSave) onSave();
@@ -355,7 +345,7 @@ function WidgetEditor({
               <input
                 type="color"
                 aria-label="Accent color swatch"
-                className="h-9 w-10 shrink-0 cursor-pointer rounded border border-hairline-2 bg-surface"
+                className="h-9 w-10 shrink-0 cursor-pointer rounded border border-line-2 bg-surface"
                 value={form.config.accent ?? DEFAULT_ACCENT}
                 onChange={(event) => setConfig({ accent: event.target.value })}
               />
@@ -394,7 +384,7 @@ function WidgetEditor({
               value={form.config.greeting ?? ''}
               onChange={(event) => setConfig({ greeting: event.target.value })}
               className={cn(
-                'w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink',
+                'w-full rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] text-sm text-ink',
                 'placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
               )}
             />
@@ -410,11 +400,11 @@ function WidgetEditor({
                 setForm((prev) => ({ ...prev, allowed_origins: event.target.value }))
               }
               className={cn(
-                'w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] font-mono text-[12px] text-ink',
+                'w-full rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] font-mono text-sm text-ink',
                 'placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
               )}
             />
-            <p className="text-[12px] text-ink-3">
+            <p className="text-sm text-ink-3">
               One per line. Only these sites can embed the widget. Leave empty (or use{' '}
               <code>*</code>) to allow any.
             </p>
@@ -444,7 +434,7 @@ function WidgetEditor({
           </div>
         </div>
 
-        {error && <p className="mt-3 text-sm text-critical-ink">{error}</p>}
+        {error && <p className="mt-3 text-sm text-danger-ink">{error}</p>}
 
         <div className="mt-5 flex items-center justify-between">
           <div>
@@ -470,7 +460,7 @@ function WidgetEditor({
         {widget ? (
           <EmbedPanel widget={widget} form={form} />
         ) : (
-          <div className="rounded border border-dashed border-hairline-2 bg-surface p-5 text-center text-[12px] text-ink-3">
+          <div className="rounded border border-dashed border-line-2 bg-surface p-5 text-center text-sm text-ink-3">
             Create the widget to get its embed snippet.
           </div>
         )}
@@ -486,19 +476,19 @@ function WidgetPreview({ form }: { form: WidgetForm }) {
   const title = form.config.title || form.name || 'Chat';
   const greeting = form.config.greeting || 'Hi! How can I help?';
   return (
-    <div className="rounded border border-hairline bg-surface p-5 shadow-card">
-      <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-3">Preview</p>
-      <div className="mt-3 overflow-hidden rounded-[10px] border border-hairline">
+    <div className="rounded border border-line bg-surface p-5">
+      <p className="text-xs font-semibold uppercase tracking-wide text-ink-3">Preview</p>
+      <div className="mt-3 overflow-hidden rounded-md border border-line">
         <div className="px-4 py-3 text-sm font-semibold text-white" style={{ background: accent }}>
           {title}
         </div>
         <div className="bg-surface-2 px-4 py-5">
-          <div className="max-w-[80%] rounded-[10px] bg-surface px-3 py-2 text-[13px] text-ink shadow-sm">
+          <div className="max-w-[80%] rounded-md bg-surface px-3 py-2 text-sm text-ink shadow-sm">
             {greeting}
           </div>
         </div>
-        <div className="flex items-center gap-2 border-t border-hairline px-3 py-2">
-          <div className="flex-1 rounded-full bg-surface-2 px-3 py-1.5 text-[12px] text-ink-3">
+        <div className="flex items-center gap-2 border-t border-line px-3 py-2">
+          <div className="flex-1 rounded-full bg-surface-2 px-3 py-1.5 text-sm text-ink-3">
             {form.config.placeholder || 'Type a message…'}
           </div>
           <div
@@ -541,21 +531,21 @@ function EmbedPanel({ widget, form }: { widget: Widget; form: WidgetForm }) {
     variant === 'iframe' && !originsSet.includes('*') && !originsSet.includes(origin);
 
   return (
-    <div className="rounded border border-hairline bg-surface p-5 shadow-card">
+    <div className="rounded border border-line bg-surface p-5">
       <div className="flex items-center justify-between">
         <p className="text-sm font-semibold text-ink">Embed snippet</p>
         <Button variant="ghost" size="sm" onClick={copy}>
           {copied ? 'Copied' : 'Copy'}
         </Button>
       </div>
-      <div className="mt-3 inline-flex rounded-[8px] border border-hairline-2 p-0.5">
+      <div className="mt-3 inline-flex rounded-btn border border-line-2 p-0.5">
         {VARIANTS.map((option) => (
           <button
             key={option.value}
             type="button"
             onClick={() => setVariant(option.value)}
             className={cn(
-              'rounded-[6px] px-2.5 py-1 text-[12px] font-medium',
+              'rounded-sm px-2.5 py-1 text-sm font-medium',
               variant === option.value ? 'bg-brand-soft text-brand-ink' : 'text-ink-3',
             )}
           >
@@ -563,17 +553,17 @@ function EmbedPanel({ widget, form }: { widget: Widget; form: WidgetForm }) {
           </button>
         ))}
       </div>
-      <pre className="mt-3 overflow-x-auto rounded-[8px] bg-surface-2 p-3 text-[11.5px] leading-relaxed text-ink">
+      <LogBlock className="mt-3">
         <code>{snippet}</code>
-      </pre>
+      </LogBlock>
       {variant === 'iframe' && iframeNeedsHost && (
-        <p className="mt-2 text-[12px] text-ink-3">
+        <p className="mt-2 text-sm text-ink-3">
           The iframe is served from <code>{origin}</code> — add that origin (or <code>*</code>) to
           Allowed origins so it can connect.
         </p>
       )}
       {!widget.is_active && (
-        <p className="mt-2 text-[12px] text-critical-ink">
+        <p className="mt-2 text-sm text-danger-ink">
           This widget is paused — visitors can&apos;t connect until it&apos;s active.
         </p>
       )}

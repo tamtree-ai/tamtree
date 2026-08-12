@@ -1,0 +1,61 @@
+import { render, screen } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+
+import { Table, TableFrame, Td, TdTitle, Th, Tr } from './data-table';
+
+function table() {
+  return render(
+    <TableFrame>
+      <Table>
+        <thead>
+          <Tr>
+            <Th>Agent</Th>
+            <Th numeric>Runs</Th>
+          </Tr>
+        </thead>
+        <tbody>
+          <Tr interactive>
+            <TdTitle tone="danger">Invoice Reader</TdTitle>
+            <Td numeric>3,410</Td>
+          </Tr>
+        </tbody>
+      </Table>
+    </TableFrame>,
+  );
+}
+
+describe('DataTable', () => {
+  /* The bug this exists for: the status edge was first drawn as a `::before`
+     on the `<tr>`. A pseudo-element on a `display: table-row` box is laid out
+     as an *anonymous table-cell*, so every real cell shifted one column right
+     of its header — visible only in a browser, and invisible to a test that
+     just checks the classes are present. Counting cells catches it. */
+  it('draws the status edge without generating an extra column', () => {
+    const { container } = table();
+    expect(container.querySelectorAll('thead th')).toHaveLength(2);
+    expect(container.querySelectorAll('tbody td')).toHaveLength(2);
+    // The edge lives on the first cell, never on the row.
+    expect(container.querySelector('tbody tr')?.className).not.toContain('before:');
+    expect(screen.getByText('Invoice Reader').className).toContain('before:bg-danger');
+  });
+
+  it('pads the toned cell by the edge width so it stays on the header grid', () => {
+    table();
+    // 16px of cell padding + the 3px the edge occupies, so the text starts on
+    // the same grid as the untoned header above it.
+    expect(screen.getByText('Invoice Reader').className).toContain('pl-[19px]');
+  });
+
+  it('right-aligns and tabularises numeric cells', () => {
+    table();
+    expect(screen.getByText('3,410').className).toContain('tabular-nums');
+    expect(screen.getByText('Runs').className).toContain('text-right');
+  });
+
+  it('gives every header the micro-label treatment', () => {
+    table();
+    for (const h of ['Agent', 'Runs']) {
+      expect(screen.getByText(h).className).toContain('uppercase');
+    }
+  });
+});

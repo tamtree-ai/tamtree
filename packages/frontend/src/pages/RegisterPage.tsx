@@ -1,11 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
-import { AuthLayout } from '../components/AuthLayout';
-import { Button } from '../components/ui/button';
-import { Card } from '../components/ui/card';
-import { Input } from '../components/ui/input';
-import { Label } from '../components/ui/label';
+import { AuthLayout } from '../components/auth/AuthLayout';
+import { Button, Card, Input, Label } from '../components/ui';
 import { ApiError } from '../lib/api';
 import { useSessionActions } from '../lib/session';
 
@@ -45,16 +42,16 @@ export function RegisterPage() {
 
   return (
     <AuthLayout>
-      <h1 className="font-display text-[28px] font-bold tracking-[-.01em] text-ink">
+      <h1 className="text-2xl font-bold tracking-[-.01em] text-ink">
         {inviteToken ? 'Accept your invite' : 'Create your workspace'}
       </h1>
-      <p className="mt-[5px] mb-6 text-[12.5px] text-ink-3">
+      <p className="mt-[5px] mb-6 text-sm text-ink-3">
         {inviteToken
           ? 'Create your account to join the workspace you were invited to.'
           : 'One account, your own workspace — ready in seconds.'}
       </p>
       {inviteToken && (
-        <p className="mb-4 rounded-sm bg-brand-soft px-3 py-2 text-[13px] text-brand-ink">
+        <p className="mb-4 rounded-sm bg-brand-soft px-3 py-2 text-sm text-brand-ink">
           You’re joining an existing workspace — your account is added once you finish signing up.
         </p>
       )}
@@ -99,10 +96,10 @@ export function RegisterPage() {
               value={password}
               onChange={(event) => setPassword(event.target.value)}
             />
-            <p className="mt-[5px] text-[12.5px] text-ink-3">At least 10 characters.</p>
+            <p className="mt-[5px] text-sm text-ink-3">At least 10 characters.</p>
           </div>
           {error && (
-            <p className="rounded-sm bg-critical-soft px-3 py-2 text-[13px] text-critical-ink">
+            <p className="rounded-sm bg-danger-soft px-3 py-2 text-sm text-danger-ink">
               {error}
             </p>
           )}
@@ -111,7 +108,7 @@ export function RegisterPage() {
           </Button>
         </form>
       </Card>
-      <p className="mt-[18px] text-center text-[12.5px] text-ink-3">
+      <p className="mt-[18px] text-center text-sm text-ink-3">
         Already have an account?{' '}
         <Link to="/login" className="font-medium text-brand-ink hover:underline">
           Sign in

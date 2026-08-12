@@ -8,8 +8,7 @@
 
 import { StoragePicker } from '../knowledge/StoragePicker';
 import { EmbeddingProfileSelect, WORKSPACE_DEFAULT } from '../knowledge/EmbeddingProfileSelect';
-import { Input } from '../ui/input';
-import { Label } from '../ui/label';
+import { Input, Label } from '../ui';
 
 export interface KnowledgeBaseFormState {
   name: string;
@@ -78,7 +77,7 @@ export function KnowledgeBaseFields({
               onChange({ ...form, embedProfile: value === WORKSPACE_DEFAULT ? '' : value })
             }
           />
-          <p className="text-[11px] text-ink-3">
+          <p className="text-xs text-ink-3">
             Turns your documents into vectors. It cannot be changed later without re-indexing.
           </p>
         </div>
@@ -113,7 +112,7 @@ export function KnowledgeBaseFields({
           />
         </div>
       </div>
-      {error && <p className="mt-3 text-sm text-critical-ink">{error}</p>}
+      {error && <p className="mt-3 text-sm text-danger-ink">{error}</p>}
     </form>
   );
 }

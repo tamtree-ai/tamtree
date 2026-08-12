@@ -56,13 +56,13 @@ export function Modal({
         aria-modal
         aria-label={title}
         style={{ maxWidth }}
-        className="max-h-[90vh] w-full overflow-y-auto rounded-[20px] border border-hairline bg-surface shadow-card-lg animate-[slideUp_350ms_cubic-bezier(0.16,1,0.3,1)_forwards]"
+        className="max-h-[90vh] w-full overflow-y-auto rounded border border-line bg-surface shadow-pop animate-[slideUp_350ms_cubic-bezier(0.16,1,0.3,1)_forwards]"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-start justify-between px-8 pt-6">
           <div className="min-w-0">
-            <h2 className="text-[22px] font-bold text-ink">{title}</h2>
-            {description && <p className="mt-2 text-[13px] text-ink-3">{description}</p>}
+            <h2 className="text-xl font-[620] text-ink">{title}</h2>
+            {description && <p className="mt-2 text-sm text-ink-3">{description}</p>}
           </div>
           <button
             type="button"
@@ -75,7 +75,7 @@ export function Modal({
         </div>
         {children && <div className={cn('px-8 py-6', bodyClassName)}>{children}</div>}
         {footer && (
-          <div className="flex justify-end gap-3 border-t border-hairline px-8 py-5">{footer}</div>
+          <div className="flex justify-end gap-3 border-t border-line px-8 py-5">{footer}</div>
         )}
       </div>
     </div>

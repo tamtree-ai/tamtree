@@ -95,3 +95,151 @@ describe('edge tokens', () => {
     expect(indexCss).toContain('--color-edge-done: var(--edge-done);');
   });
 });
+
+/* ── index.css: the Meridian token layer ────────────────────────────────────
+   The migration off the warm-brown v2.0 palette was a hard rename with no
+   compatibility aliases (a deliberate call — an alias layer is how two
+   vocabularies end up shipping side by side for a year). These assert the
+   properties that make that safe: nothing defined in light and forgotten in
+   dark, the two dark blocks in lockstep, and none of the retired names quietly
+   reintroduced by a later edit.                                             */
+
+/** Custom-property names declared directly in `source`. */
+function declaredTokens(source: string): string[] {
+  return [...source.matchAll(/^\s*(--[a-z0-9-]+):/gm)].map((m) => m[1]);
+}
+
+/** Collapses whitespace so "identical" means the declarations, not the indent. */
+function normalise(source: string): string {
+  return source
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join('\n');
+}
+
+describe('meridian token layer', () => {
+  const lightRoot = block(indexCss, ':root {');
+  const forcedDark = block(indexCss, ":root[data-theme='dark']");
+  const mediaDark = block(block(indexCss, '@media (prefers-color-scheme: dark)'), ':root:not(');
+
+  /* Theme-independent families: type, space, radius, motion and shell metrics
+     have one value each by design, so their absence from the dark blocks is
+     correct rather than an oversight. Everything else is a colour and must be
+     answered in both themes. */
+  const THEME_INDEPENDENT =
+    /^--(font|t-|s[1-8]$|r$|r-|radius|gutter|rail-w|bar-h|panel-w|ease|fast|base|glass-blur|glass-bg|spacing)/;
+
+  it('answers every colour token in both dark blocks', () => {
+    const dark = new Set(declaredTokens(forcedDark));
+    const missing = declaredTokens(lightRoot).filter(
+      (name) => !THEME_INDEPENDENT.test(name) && !dark.has(name),
+    );
+    expect(missing, 'defined in light, forgotten in dark').toEqual([]);
+  });
+
+  /* The failure this catches is invisible until someone toggles the theme
+     switcher: the OS-preference block and the forced block drift, and only one
+     of the two routes into dark mode is correct. */
+  it('keeps the two dark blocks identical', () => {
+    expect(normalise(mediaDark)).toBe(normalise(forcedDark));
+  });
+
+  it('defines the six type steps and the four radii', () => {
+    for (const step of ['display', 'title', 'lead', 'body', 'sm', 'micro']) {
+      expect(lightRoot, `--t-${step}`).toContain(`--t-${step}:`);
+    }
+    for (const radius of ['--r-sm:', '--r-btn:', '--r:', '--r-lg:', '--r-pill:']) {
+      expect(lightRoot, radius).toContain(radius);
+    }
+  });
+
+  /* Meridian is hairline-first: structure is the 1px border, and shadow is
+     spent only on things that genuinely float. Two shadows is the budget — a
+     third is the signal that something flat has been given elevation to make it
+     stand out, which is what the border is for. */
+  it('ships exactly two shadow tokens', () => {
+    const shadows = declaredTokens(lightRoot).filter((name) => name.startsWith('--shadow'));
+    expect(shadows.sort()).toEqual(['--shadow-bar', '--shadow-pop']);
+  });
+
+  /* The retired v2.0 vocabulary. Each entry is a name the app used to draw
+     with; a hit here means a hard rename was partially undone, which is exactly
+     how the two palettes would start shipping together. */
+  /* NB: this list is the one place in the app where the retired spellings must
+     survive verbatim — it is the assertion. A find-and-replace across `src`
+     will happily rewrite them into the new names and quietly invert every
+     check, so keep this array out of any future codemod. */
+  it.each([
+    '--hairline',
+    '--critical',
+    '--warning',
+    '--serious',
+    '--brand-gradient',
+    '--brand-glow',
+    '--shadow-md',
+    '--shadow-lg',
+    '--elev-',
+    '--font-display',
+    '--dur-fast',
+    '--dur-base',
+    '--sidebar-w',
+    '--header-h',
+    '--text-3xl',
+  ])('has retired %s', (retired) => {
+    expect(indexCss).not.toContain(retired);
+  });
+});
+
+/* ── Nothing may reference a token that does not exist ──────────────────────
+   An undefined custom property fails *silently*: `var(--gone)` simply doesn't
+   apply, so the element keeps its inherited value and the page looks almost
+   right. The Meridian migration produced exactly this — a save bar offset by
+   `var(--sidebar-w)` after that token was renamed, an active tab reaching for
+   `--elev-1` after the elevation scale was deleted. Neither failed to compile
+   and neither failed a test.
+
+   So the whole of `src` is checked against the tokens actually declared, not
+   just index.css. This is the assertion that makes the hard rename safe.     */
+describe('token references resolve', () => {
+  /** Every `--name` declared across the two token files. */
+  const declared = new Set(
+    [...(css + indexCss).matchAll(/^\s*(--[a-z0-9-]+)\s*:/gm)].map((m) => m[1]),
+  );
+
+  /* Tailwind owns these namespaces — they are consumed as utilities
+     (`rounded-sm`, `text-xs`), and the `--color-*`/`--radius-*`/`--text-*`
+     entries in `@theme inline` are its inputs, not ours to resolve. */
+  const TAILWIND_OWNED = /^--(color|radius|text|font|spacing|transition|ease|tw)-/;
+  /* Set by a third party at runtime, so they are never declared by us. */
+  const THIRD_PARTY = /^--radix-/;
+
+  it('every var(--token) in src names a declared token', async () => {
+    const { globSync } = await import('node:fs');
+    const offenders: string[] = [];
+    for (const file of globSync('src/**/*.{ts,tsx,css}')) {
+      // Tests quote token names as expected *values* (card-grid.test.tsx
+      // asserts the `--min` its subject sets), so they are assertions about
+      // strings rather than references that have to resolve at paint time.
+      if (/\.test\.tsx?$/.test(file)) continue;
+      const source = read(file);
+      // A component may declare its own property inline (card-grid's `--min`);
+      // if the file sets it, the file may read it.
+      const local = new Set(
+        [...source.matchAll(/'(--[a-z0-9-]+)'\s*:|^\s*(--[a-z0-9-]+)\s*:/gm)].map(
+          (m) => m[1] ?? m[2],
+        ),
+      );
+      for (const [, name] of source.matchAll(/var\((--[a-z0-9-]+)/g)) {
+        // A trailing hyphen means the name was built from a template literal
+        // (`var(--code-${kind})`) or is a `*` wildcard in prose — either way
+        // there is no single token to check.
+        if (name.endsWith('-')) continue;
+        if (declared.has(name) || local.has(name)) continue;
+        if (TAILWIND_OWNED.test(name) || THIRD_PARTY.test(name)) continue;
+        offenders.push(`${file}: var(${name})`);
+      }
+    }
+    expect(offenders, 'reference a token that is not declared').toEqual([]);
+  });
+});

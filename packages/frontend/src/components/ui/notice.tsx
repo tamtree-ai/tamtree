@@ -13,27 +13,27 @@ import { cn } from '../../lib/utils';
  * Matches the mockup's `.notice`/`.n-*` classes 1:1
  * (`changes/2026-07-26-trust-experience-uplift/mockups/trust-redesign.html`).
  */
-export type NoticeTone = 'info' | 'success' | 'warning' | 'error';
+export type NoticeTone = 'info' | 'success' | 'warn' | 'error';
 
 const TONE_ICON: Record<NoticeTone, LucideIcon> = {
   info: Info,
   success: CheckCircle2,
-  warning: TriangleAlert,
+  warn: TriangleAlert,
   error: Ban,
 };
 
 const TONE_BOX: Record<NoticeTone, string> = {
   info: 'bg-running-soft border-[color-mix(in_srgb,var(--running)_22%,transparent)]',
   success: 'bg-good-soft border-[color-mix(in_srgb,var(--good)_22%,transparent)]',
-  warning: 'bg-warning-soft border-[color-mix(in_srgb,var(--warning)_34%,transparent)]',
-  error: 'bg-critical-soft border-[color-mix(in_srgb,var(--critical)_30%,transparent)]',
+  warn: 'bg-warn-soft border-[color-mix(in_srgb,var(--warn)_34%,transparent)]',
+  error: 'bg-danger-soft border-[color-mix(in_srgb,var(--danger)_30%,transparent)]',
 };
 
 const TONE_INK: Record<NoticeTone, string> = {
   info: 'text-running-ink',
   success: 'text-good-ink',
-  warning: 'text-warning-ink',
-  error: 'text-critical-ink',
+  warn: 'text-warn-ink',
+  error: 'text-danger-ink',
 };
 
 export interface NoticeProps {
@@ -53,13 +53,13 @@ export function Notice({ tone, title, children, icon, actions, className }: Noti
   const ink = TONE_INK[tone];
   return (
     <div
-      role={tone === 'error' || tone === 'warning' ? 'alert' : 'status'}
-      className={cn('flex gap-[11px] rounded-[11px] border px-[15px] py-[13px]', TONE_BOX[tone], className)}
+      role={tone === 'error' || tone === 'warn' ? 'alert' : 'status'}
+      className={cn('flex gap-[11px] rounded-md border px-[15px] py-[13px]', TONE_BOX[tone], className)}
     >
       <Icon aria-hidden size={20} strokeWidth={2} className={cn('mt-0.5 shrink-0', ink)} />
       <div className="min-w-0 flex-1">
-        <div className={cn('text-[13px] font-semibold', ink)}>{title}</div>
-        {children && <div className="mt-[3px] text-[12.5px] text-ink-2">{children}</div>}
+        <div className={cn('text-sm font-semibold', ink)}>{title}</div>
+        {children && <div className="mt-[3px] text-sm text-ink-2">{children}</div>}
         {actions && <div className="mt-[9px] flex flex-wrap items-center gap-3.5">{actions}</div>}
       </div>
     </div>

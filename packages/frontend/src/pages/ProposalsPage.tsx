@@ -7,10 +7,11 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Lightbulb } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button } from '../components/ui/button';
+import { Button } from '../components/ui';
 import { ApiError } from '../lib/api';
 import {
   applyProposal,
@@ -20,6 +21,7 @@ import {
 } from '../lib/proposals';
 import { formatTimestamp } from '../lib/format';
 import { cn } from '../lib/utils';
+import { usePageHeader } from '../layouts/AppShell';
 
 const TABS = [
   { key: 'open', label: 'Open' },
@@ -39,13 +41,13 @@ function targetLabel(proposal: ChangeProposal): string {
 function ValueBlock({ label, value, tone }: { label: string; value: string; tone: 'old' | 'new' }) {
   return (
     <div className="min-w-0">
-      <p className="text-[11.5px] font-semibold uppercase tracking-wide text-ink-3">{label}</p>
+      <p className="text-xs font-semibold uppercase tracking-wide text-ink-3">{label}</p>
       <p
         className={cn(
-          'mt-1 whitespace-pre-wrap rounded border px-2.5 py-2 text-[12.5px] leading-relaxed',
+          'mt-1 whitespace-pre-wrap rounded border px-2.5 py-2 text-sm leading-relaxed',
           tone === 'new'
             ? 'border-brand/30 bg-brand-soft/30 text-ink'
-            : 'border-hairline bg-surface-2 text-ink-2',
+            : 'border-line bg-surface-2 text-ink-2',
         )}
       >
         {value || <span className="text-ink-3">(empty)</span>}
@@ -84,11 +86,11 @@ function ProposalCard({ proposal }: { proposal: ChangeProposal }) {
   const open = proposal.status === 'open';
 
   return (
-    <div className="rounded border border-hairline bg-surface p-4.5 shadow-card">
+    <div className="rounded border border-line bg-surface p-4.5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-[13.5px] font-semibold text-ink">Rewrite {targetLabel(proposal)}</p>
-          <p className="mt-0.5 text-[12px] text-ink-3">
+          <p className="text-sm font-semibold text-ink">Rewrite {targetLabel(proposal)}</p>
+          <p className="mt-0.5 text-sm text-ink-3">
             Suggested {formatTimestamp(proposal.created_at)}
             {proposal.run_id && (
               <>
@@ -114,7 +116,7 @@ function ProposalCard({ proposal }: { proposal: ChangeProposal }) {
         </div>
         <span
           className={cn(
-            'shrink-0 rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold',
+            'shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold',
             proposal.status === 'open' && 'bg-brand-soft text-brand-ink',
             proposal.status === 'applied' && 'bg-good-soft text-good-ink',
             proposal.status === 'dismissed' && 'bg-surface-2 text-ink-3',
@@ -129,7 +131,7 @@ function ProposalCard({ proposal }: { proposal: ChangeProposal }) {
       </div>
 
       {proposal.rationale && (
-        <p className="mt-2.5 text-[12.5px] italic text-ink-2">“{proposal.rationale}”</p>
+        <p className="mt-2.5 text-sm italic text-ink-2">“{proposal.rationale}”</p>
       )}
 
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -137,12 +139,12 @@ function ProposalCard({ proposal }: { proposal: ChangeProposal }) {
         <ValueBlock label="Suggested" value={proposal.proposed_value} tone="new" />
       </div>
 
-      {notice && <p className="mt-3 text-[12.5px] text-ink-2">{notice}</p>}
+      {notice && <p className="mt-3 text-sm text-ink-2">{notice}</p>}
 
       {open && (
-        <div className="mt-3 flex items-center gap-2 border-t border-hairline pt-3">
+        <div className="mt-3 flex items-center gap-2 border-t border-line pt-3">
           {proposal.agent_id ? (
-            <p className="text-[12.5px] text-ink-3">
+            <p className="text-sm text-ink-3">
               These instructions live on a standalone agent — apply the wording on its page, then
               dismiss this suggestion.
             </p>
@@ -171,6 +173,7 @@ function ProposalCard({ proposal }: { proposal: ChangeProposal }) {
 }
 
 export function ProposalsPage() {
+  usePageHeader({ title: 'Suggested fixes', icon: Lightbulb });
   const [tab, setTab] = useState<TabKey>('open');
   const proposals = useQuery({
     queryKey: ['change-proposals', tab],
@@ -180,7 +183,6 @@ export function ProposalsPage() {
 
   return (
     <div className="p-8">
-      <h1 className="font-display text-xl font-semibold text-ink">Suggested fixes</h1>
       <p className="mt-1 text-sm text-ink-3">
         Instruction changes suggested from real runs. Applying edits the workflow’s draft — nothing
         goes live until the workflow is published, and publishing runs its eval gate.
@@ -193,10 +195,10 @@ export function ProposalsPage() {
             type="button"
             onClick={() => setTab(entry.key)}
             className={cn(
-              'rounded-full px-3 py-1 text-[12.5px] font-semibold transition-colors',
+              'rounded-full px-3 py-1 text-sm font-semibold transition-colors',
               tab === entry.key
                 ? 'bg-brand text-white'
-                : 'border border-hairline bg-surface text-ink-2 hover:bg-surface-2',
+                : 'border border-line bg-surface text-ink-2 hover:bg-surface-2',
             )}
           >
             {entry.label}
@@ -207,14 +209,14 @@ export function ProposalsPage() {
       <div className="mt-4 space-y-3">
         {proposals.isLoading && <p className="text-sm text-ink-3">Loading…</p>}
         {proposals.isError && (
-          <p className="text-sm text-critical-ink">Couldn’t load the suggestions.</p>
+          <p className="text-sm text-danger-ink">Couldn’t load the suggestions.</p>
         )}
         {!proposals.isLoading && !proposals.isError && items.length === 0 && (
-          <div className="rounded border border-dashed border-hairline-2 bg-surface p-8 text-center">
-            <p className="text-[13.5px] font-medium text-ink-2">
+          <div className="rounded border border-dashed border-line-2 bg-surface p-8 text-center">
+            <p className="text-sm font-medium text-ink-2">
               {tab === 'open' ? 'Nothing waiting for review.' : `No ${tab} suggestions.`}
             </p>
-            <p className="mt-1 text-[12.5px] text-ink-3">
+            <p className="mt-1 text-sm text-ink-3">
               Open any run, pick a step, and choose “Suggest a fix” to start one.
             </p>
           </div>

@@ -181,7 +181,7 @@ describe('PickerDialog browse mode', () => {
       groups: () =>
         Promise.resolve([
           { id: 'm1', label: 'GitHub', status: { tone: 'good', label: 'Connected' } },
-          { id: 'm2', label: 'Stripe', status: { tone: 'critical', label: 'Not connecting' } },
+          { id: 'm2', label: 'Stripe', status: { tone: 'danger', label: 'Not connecting' } },
         ]),
     });
     renderPicker(adapter);

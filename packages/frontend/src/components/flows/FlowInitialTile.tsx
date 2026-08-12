@@ -9,7 +9,7 @@
 
 import { flowAttentionTone } from '../../lib/flow-card';
 import type { StudioFlow } from '../../lib/flows';
-import { IdentityTile } from '../ui/identity-tile';
+import { IdentityTile } from '../ui';
 
 export function FlowInitialTile({
   flow,
@@ -25,7 +25,7 @@ export function FlowInitialTile({
     <IdentityTile
       id={flow.id}
       label={flow.name}
-      tone={tone === 'warning' ? 'warning' : undefined}
+      tone={tone === 'warn' ? 'warn' : undefined}
       size={size}
       className={className}
     />

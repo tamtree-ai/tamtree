@@ -68,7 +68,7 @@ const highlightStyle = HighlightStyle.define([
   { tag: [t.propertyName, t.attributeName], color: 'var(--ink)' },
   { tag: [t.variableName, t.name], color: 'var(--ink)' },
   { tag: [t.operator, t.punctuation, t.separator, t.bracket], color: 'var(--ink-2)' },
-  { tag: [t.invalid], color: 'var(--critical-ink)' },
+  { tag: [t.invalid], color: 'var(--danger-ink)' },
 ]);
 
 /** Editor chrome bound to tamtree tokens (surface / ink / brand / hairline). */
@@ -78,7 +78,7 @@ const theme = EditorView.theme({
     backgroundColor: 'var(--surface)',
     color: 'var(--ink)',
     borderRadius: '8px',
-    border: '1px solid var(--hairline-2)',
+    border: '1px solid var(--line-2)',
   },
   '&.cm-focused': {
     outline: '2px solid var(--brand)',
@@ -94,7 +94,7 @@ const theme = EditorView.theme({
     backgroundColor: 'var(--surface)',
     color: 'var(--ink-3)',
     border: 'none',
-    borderRight: '1px solid var(--hairline)',
+    borderRight: '1px solid var(--line)',
   },
   '.cm-activeLineGutter': { backgroundColor: 'var(--surface-2)', color: 'var(--ink-2)' },
   '.cm-activeLine': { backgroundColor: 'color-mix(in srgb, var(--surface-2) 55%, transparent)' },
@@ -112,7 +112,7 @@ const theme = EditorView.theme({
   '.cm-panel input': {
     backgroundColor: 'var(--surface)',
     color: 'var(--ink)',
-    border: '1px solid var(--hairline-2)',
+    border: '1px solid var(--line-2)',
   },
   '.cm-placeholder': { color: 'var(--ink-3)' },
 });

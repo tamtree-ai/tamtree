@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ToastProvider } from '../ui/toast';
+import { ToastProvider } from '../ui';
 import { NewKnowledgeBaseWizard, suggestName } from './NewKnowledgeBaseWizard';
 
 /** Deliberately fictional. The tiles must come from the inventory, so a test

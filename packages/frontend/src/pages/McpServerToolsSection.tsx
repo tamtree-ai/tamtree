@@ -14,15 +14,7 @@
 import { ChevronRight, Wrench } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
-import { Button } from '../components/ui/button';
-import { EmptyState } from '../components/ui/empty-state';
-import { FilterChipGroup } from '../components/ui/filter-chip';
-import { ListToolbar } from '../components/ui/list-toolbar';
-import { ParamTable } from '../components/ui/param-table';
-import { Section } from '../components/ui/section';
-import { Skeleton } from '../components/ui/skeleton';
-import { Switch } from '../components/ui/switch';
-import { ToolRiskIndicator } from '../components/ui/tool-risk-indicator';
+import { Button, EmptyState, FilterChipGroup, ListToolbar, ParamTable, Section, Skeleton, Switch, ToolRiskIndicator } from '../components/ui';
 import { declaresReadOnly, markReadOnlyLabel, otherSubgroupLabel, readOnlySubgroupLabel } from '../lib/tool-annotations';
 import type { Tool } from '../lib/tools';
 import { cn } from '../lib/utils';
@@ -68,26 +60,26 @@ function ToolRow({
   pending: boolean;
 }) {
   return (
-    <details className="group border-b border-hairline last:border-0">
+    <details className="group border-b border-line last:border-0">
       <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 hover:bg-hover [&::-webkit-details-marker]:hidden">
         <ChevronRight
           aria-hidden
           className="size-4 shrink-0 text-ink-3 transition-transform group-open:rotate-90"
         />
         <div className="min-w-0 flex-1">
-          <div className="truncate font-mono text-[13px] text-ink">{tool.name}</div>
-          <div className="truncate text-[12px] text-ink-3">{tool.description || 'No description'}</div>
+          <div className="truncate font-mono text-sm text-ink">{tool.name}</div>
+          <div className="truncate text-sm text-ink-3">{tool.description || 'No description'}</div>
         </div>
         <ToolRiskIndicator tool={tool} />
       </summary>
-      <div className="border-t border-hairline px-4 py-4">
+      <div className="border-t border-line px-4 py-4">
         <ParamTable schema={tool.input_schema} />
         <div className="mt-4 flex items-center justify-between gap-3">
           <Button variant="ghost" size="sm" onClick={() => onTest(tool)}>
             Test
           </Button>
           {canGovern && (
-            <label className="flex shrink-0 items-center gap-2 text-[12px] text-ink-2">
+            <label className="flex shrink-0 items-center gap-2 text-sm text-ink-2">
               Mark read-only
               <Switch
                 checked={!tool.side_effecting}
@@ -111,24 +103,24 @@ function GroupHeader({
   label: string;
   count: number;
   description?: string;
-  tone?: 'warning';
+  tone?: 'warn';
 }) {
   return (
     <div
       className={cn(
-        'flex flex-col gap-1 border-b border-hairline px-4 py-2.5',
-        tone === 'warning' ? 'bg-warning-soft/40' : 'bg-surface-2',
+        'flex flex-col gap-1 border-b border-line px-4 py-2.5',
+        tone === 'warn' ? 'bg-warn-soft/40' : 'bg-surface-2',
       )}
     >
       <span
         className={cn(
-          'text-[12px] font-semibold tracking-wide uppercase',
-          tone === 'warning' ? 'text-warning-ink' : 'text-ink-3',
+          'text-xs font-semibold tracking-wide uppercase',
+          tone === 'warn' ? 'text-warn-ink' : 'text-ink-3',
         )}
       >
         {label} · {count}
       </span>
-      {description && <p className="max-w-[560px] text-[12px] text-ink-2 normal-case">{description}</p>}
+      {description && <p className="max-w-[560px] text-sm text-ink-2 normal-case">{description}</p>}
     </div>
   );
 }
@@ -149,7 +141,7 @@ function ToolGroup({
   label: string;
   count: number;
   description?: string;
-  tone?: 'warning';
+  tone?: 'warn';
   tools: Tool[];
   canGovern: boolean;
   onTest: (tool: Tool) => void;
@@ -218,8 +210,8 @@ function AsksPersonGroup({
       />
       {readOnlyDeclared.length > 0 && (
         <>
-          <div className="flex items-center justify-between gap-3 border-b border-hairline px-4 py-1.5">
-            <span className="text-[11px] font-medium text-ink-3">{readOnlySubgroupLabel(readOnlyDeclared.length)}</span>
+          <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-1.5">
+            <span className="text-xs font-medium text-ink-3">{readOnlySubgroupLabel(readOnlyDeclared.length)}</span>
             {canGovern && onBulkMarkReadOnly && (
               <Button variant="ghost" size="sm" onClick={() => onBulkMarkReadOnly(readOnlyDeclared)}>
                 {markReadOnlyLabel(readOnlyDeclared.length)}
@@ -241,8 +233,8 @@ function AsksPersonGroup({
       {rest.length > 0 && (
         <>
           {readOnlyDeclared.length > 0 && (
-            <div className="border-b border-hairline px-4 py-1.5">
-              <span className="text-[11px] font-medium text-ink-3">{otherSubgroupLabel(rest.length)}</span>
+            <div className="border-b border-line px-4 py-1.5">
+              <span className="text-xs font-medium text-ink-3">{otherSubgroupLabel(rest.length)}</span>
             </div>
           )}
           {rest.map((tool) => (
@@ -366,7 +358,7 @@ export function McpServerToolsSection({
           </div>
         ) : error ? (
           <div className="p-5 pt-0">
-            <p className="text-sm text-critical-ink">Couldn’t load this server’s tools.</p>
+            <p className="text-sm text-danger-ink">Couldn’t load this server’s tools.</p>
             <Button variant="ghost" className="mt-3" onClick={onRetry}>
               Retry
             </Button>
@@ -385,7 +377,7 @@ export function McpServerToolsSection({
             action={
               <Button
                 className="mt-4"
-                variant="soft"
+                variant="secondary"
                 onClick={() => {
                   setSearch('');
                   setRisk('all');
@@ -396,7 +388,7 @@ export function McpServerToolsSection({
             }
           />
         ) : (
-          <div className="border-t border-hairline">
+          <div className="border-t border-line">
             <ToolGroup
               label="Read-only"
               count={readonlyTools.length}
@@ -418,7 +410,7 @@ export function McpServerToolsSection({
               id={CHANGED_GROUP_ANCHOR}
               label="Changed — paused"
               count={changedTools.length}
-              tone="warning"
+              tone="warn"
               tools={changedTools}
               canGovern={canGovern}
               onTest={onTest}

@@ -33,27 +33,8 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { AttentionQueue, type AttentionItem } from '../components/ui/attention-queue';
-import { Button } from '../components/ui/button';
-import { CardGrid } from '../components/ui/card-grid';
-import { ConfirmDialog } from '../components/ui/confirm-dialog';
+import { AttentionQueue, Button, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, FilterChip, FilterChipGroup, Identifier, IdentityTile, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, ToolRiskIndicator, Tr, ViewToggle, type AttentionItem, useToast } from '../components/ui';
 import { ConnectMcpServerDrawer } from '../components/create/ConnectMcpServerDrawer';
-import { CountChip } from '../components/ui/count-chip';
-import { EmptyState } from '../components/ui/empty-state';
-import { EntityCard } from '../components/ui/entity-card';
-import { FilterChip, FilterChipGroup } from '../components/ui/filter-chip';
-import { Identifier } from '../components/ui/identifier';
-import { IdentityTile } from '../components/ui/identity-tile';
-import { ListToolbar } from '../components/ui/list-toolbar';
-import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../components/ui/menu';
-import { Skeleton } from '../components/ui/skeleton';
-import { Sparkline } from '../components/ui/sparkline';
-import { StatStrip } from '../components/ui/stat-strip';
-import { StatTile } from '../components/ui/stat-tile';
-import { TabCount, Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
-import { ToolRiskIndicator } from '../components/ui/tool-risk-indicator';
-import { useToast } from '../components/ui/toast';
-import { ViewToggle } from '../components/ui/view-toggle';
 import { usePageHeader } from '../layouts/AppShell';
 import { relativeTime } from '../lib/format';
 import {
@@ -273,7 +254,7 @@ function ServerActionsMenu({
           aria-label={`Actions for ${server.name}`}
           className={
             triggerClassName ??
-            'rounded-[8px] bg-surface p-1.5 text-ink-3 shadow-card hover:bg-hover hover:text-ink'
+            'rounded-btn bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink'
           }
         >
           <MoreVertical size={15} aria-hidden />
@@ -319,7 +300,7 @@ function ServerPinToggle({
         onToggle();
       }}
       className={cn(
-        'rounded-[8px] bg-surface p-1.5 shadow-card transition-opacity hover:bg-hover',
+        'rounded-btn bg-surface p-1.5 transition-opacity hover:bg-hover',
         pinned
           ? 'text-brand opacity-100'
           : 'text-ink-3 opacity-0 hover:text-ink group-hover:opacity-100 group-focus-within:opacity-100',
@@ -335,10 +316,10 @@ function ConnectTile({ onClick }: { onClick: () => void }) {
     <button
       type="button"
       onClick={onClick}
-      className="flex min-h-[128px] flex-col items-center justify-center gap-1.5 rounded border border-dashed border-hairline-2 bg-surface p-4 text-center text-ink-3 transition hover:border-hairline hover:text-ink-2"
+      className="flex min-h-[128px] flex-col items-center justify-center gap-1.5 rounded border border-dashed border-line-2 bg-surface p-4 text-center text-ink-3 transition hover:border-line hover:text-ink-2"
     >
       <Plus className="h-5 w-5" aria-hidden />
-      <span className="text-[13px] font-medium">Connect another server</span>
+      <span className="text-sm font-medium">Connect another server</span>
     </button>
   );
 }
@@ -373,7 +354,7 @@ function ServerCard({
     <EntityCard
       to={`/tools/servers/${server.id}`}
       tone={tone}
-      leading={<IdentityTile id={server.id} label={server.name} tone={tone === 'warning' ? 'warning' : undefined} />}
+      leading={<IdentityTile id={server.id} label={server.name} tone={tone === 'warn' ? 'warn' : undefined} />}
       title={server.name}
       badge={<Identifier>{authTypeLabel(server.auth_type)}</Identifier>}
       // R2-F-012/R3-F-008: omit the slot rather than fill it with "No
@@ -397,7 +378,7 @@ function ServerCard({
                 formatValue={(v) => `${v} call${v === 1 ? '' : 's'}`}
               />
             </div>
-            <span className="shrink-0 tabular-nums text-[12px] text-ink-3">
+            <span className="shrink-0 tabular-nums text-sm text-ink-3">
               {item!.calls} call{item!.calls === 1 ? '' : 's'}
             </span>
           </div>
@@ -448,27 +429,25 @@ function ServersTable({
 }) {
   const navigate = useNavigate();
   return (
-    <div className="mt-4 overflow-hidden rounded border border-hairline bg-surface shadow-card">
-      <table className="w-full text-left text-[13.5px]">
+    <TableFrame className="mt-4">
+      <Table>
         <thead>
-          <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
-            <th className="px-4.5 py-2.5 font-semibold">Name</th>
-            <th className="px-4.5 py-2.5 font-semibold">Description</th>
-            <th className="px-4.5 py-2.5 font-semibold">Tools</th>
-            <th className="px-4.5 py-2.5 font-semibold">Status</th>
-            <th className="px-4.5 py-2.5 font-semibold">Last synced</th>
-            <th className="px-4.5 py-2.5" />
-          </tr>
+          <Tr>
+            <Th>Name</Th>
+            <Th>Description</Th>
+            <Th>Tools</Th>
+            <Th>Status</Th>
+            <Th>Last synced</Th>
+            <Th aria-label="Actions" />
+          </Tr>
         </thead>
         <tbody>
           {servers.map((server) => {
             return (
-              <tr
-                key={server.id}
-                className="cursor-pointer border-b border-hairline last:border-b-0 hover:bg-surface-2"
+              <Tr key={server.id} interactive 
                 onClick={() => navigate(`/tools/servers/${server.id}`)}
               >
-                <td className="px-4.5 py-3 font-medium text-ink">
+                <Td className="font-medium text-ink">
                   <div className="flex items-center gap-2.5">
                     <IdentityTile id={server.id} label={server.name} size="sm" />
                     <span className="truncate">{server.name}</span>
@@ -479,14 +458,14 @@ function ServersTable({
                       </>
                     )}
                   </div>
-                </td>
-                <td className="max-w-xs truncate px-4.5 py-3 text-ink-3">{server.description}</td>
-                <td className="px-4.5 py-3 text-ink-2 tabular-nums">{server.tool_count}</td>
-                <td className="px-4.5 py-3 text-ink-2">{serverStatusLabel(server.status)}</td>
-                <td className="px-4.5 py-3 text-ink-2">
+                </Td>
+                <Td className="max-w-xs truncate text-ink-3">{server.description}</Td>
+                <Td className="text-ink-2 tabular-nums">{server.tool_count}</Td>
+                <Td className="text-ink-2">{serverStatusLabel(server.status)}</Td>
+                <Td className="text-ink-2">
                   {server.last_sync_at ? relativeTime(server.last_sync_at) : 'Never'}
-                </td>
-                <td className="px-4.5 py-3 text-right" onClick={(event) => event.stopPropagation()}>
+                </Td>
+                <Td numeric onClick={(event) => event.stopPropagation()}>
                   <ServerActionsMenu
                     server={server}
                     pinned={pinned.has(server.id)}
@@ -497,15 +476,15 @@ function ServersTable({
                     onDisconnect={() => onDisconnect(server)}
                     syncing={syncingId === server.id}
                     approving={approvingId === server.id}
-                    triggerClassName="rounded-[8px] p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+                    triggerClassName="rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
                   />
-                </td>
-              </tr>
+                </Td>
+              </Tr>
             );
           })}
         </tbody>
-      </table>
-    </div>
+      </Table>
+    </TableFrame>
   );
 }
 
@@ -559,10 +538,10 @@ function ServerCardSkeleton() {
   return (
     <div
       aria-hidden
-      className="flex min-h-[128px] flex-col gap-3 rounded border border-hairline bg-surface p-4 shadow-card"
+      className="flex min-h-[128px] flex-col gap-3 rounded border border-line bg-surface p-4"
     >
       <div className="flex items-start gap-3">
-        <Skeleton className="h-10 w-10 shrink-0 rounded-[10px]" />
+        <Skeleton className="h-10 w-10 shrink-0 rounded-md" />
         <div className="min-w-0 flex-1 space-y-1.5 pt-0.5">
           <Skeleton className="h-3.5 w-2/3" />
           <Skeleton className="h-3 w-full" />
@@ -747,7 +726,7 @@ export function ToolsPage() {
       )}
 
       {servers.isError && (
-        <p className="mt-6 text-sm text-critical-ink">
+        <p className="mt-6 text-sm text-danger-ink">
           Couldn’t load your MCP servers — refresh to try again.
         </p>
       )}
@@ -830,7 +809,7 @@ export function ToolsPage() {
               detail="An MCP server brings in real actions your agents can take — search, send, update. Connect one to get started."
               action={
                 <div className="mt-4 flex flex-col items-center gap-2">
-                  <Button variant="soft" onClick={() => setConnecting(true)}>
+                  <Button variant="secondary" onClick={() => setConnecting(true)}>
                     Connect your first MCP server
                   </Button>
                   <a
@@ -841,7 +820,7 @@ export function ToolsPage() {
                   >
                     What is MCP?
                   </a>
-                  <p className="mt-2 text-[11px] text-ink-3">
+                  <p className="mt-2 text-xs text-ink-3">
                     A public server registry is coming later — for now, connect servers you already
                     trust.
                   </p>
@@ -861,7 +840,7 @@ export function ToolsPage() {
               {attentionOverflow > 0 && !attentionOnly && (
                 <button
                   type="button"
-                  className="mt-1.5 text-[12px] font-medium text-brand-ink hover:underline"
+                  className="mt-1.5 text-sm font-medium text-brand-ink hover:underline"
                   onClick={() => setAttentionOnly(true)}
                 >
                   +{attentionOverflow} more
@@ -870,7 +849,7 @@ export function ToolsPage() {
               {attentionOnly && (
                 <button
                   type="button"
-                  className="mt-1.5 text-[12px] font-medium text-ink-3 hover:underline"
+                  className="mt-1.5 text-sm font-medium text-ink-3 hover:underline"
                   onClick={() => setAttentionOnly(false)}
                 >
                   Showing only servers that need attention · Show all
@@ -887,7 +866,7 @@ export function ToolsPage() {
                 title="No servers match these filters."
                 detail="Try a different search, tab, or filter."
                 action={
-                  <Button className="mt-4" variant="soft" onClick={clearFilters}>
+                  <Button className="mt-4" variant="secondary" onClick={clearFilters}>
                     Clear filters
                   </Button>
                 }
@@ -984,7 +963,7 @@ function AllToolsTable({
   if (loading) return <p className="mt-6 text-sm text-ink-3">Loading…</p>;
   if (error) {
     return (
-      <p className="mt-6 text-sm text-critical-ink">Couldn’t load your tools — refresh to try again.</p>
+      <p className="mt-6 text-sm text-danger-ink">Couldn’t load your tools — refresh to try again.</p>
     );
   }
   if (tools.length === 0) {
@@ -997,38 +976,34 @@ function AllToolsTable({
     );
   }
   return (
-    <div className="mt-4 overflow-hidden rounded border border-hairline bg-surface shadow-card">
-      <table className="w-full text-left text-[13.5px]">
+    <TableFrame className="mt-4">
+      <Table>
         <thead>
-          <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
-            <th className="px-4.5 py-2.5 font-semibold">Tool</th>
-            <th className="px-4.5 py-2.5 font-semibold">Comes from</th>
-            <th className="px-4.5 py-2.5 font-semibold">Risk</th>
-          </tr>
+          <Tr>
+            <Th>Tool</Th>
+            <Th>Comes from</Th>
+            <Th>Risk</Th>
+          </Tr>
         </thead>
         <tbody>
           {tools.map((tool) => (
-            <tr
-              key={tool.id}
-              onClick={() => onSelect(tool)}
-              className="cursor-pointer border-b border-hairline last:border-b-0 hover:bg-surface-2"
-            >
-              <td className="px-4.5 py-3 align-top">
+            <Tr key={tool.id} interactive onClick={() => onSelect(tool)}>
+              <Td className="align-top">
                 <div className="font-medium text-ink">{tool.name}</div>
-                <div className="mt-0.5 text-[12px] text-ink-3">{tool.description || 'No description'}</div>
-              </td>
-              <td className="px-4.5 py-3 align-top">
-                <span className="whitespace-nowrap rounded-full bg-neutral-soft px-2 py-0.5 text-[12px] font-medium text-ink-2">
+                <div className="mt-0.5 text-sm text-ink-3">{tool.description || 'No description'}</div>
+              </Td>
+              <Td className="align-top">
+                <span className="whitespace-nowrap rounded-full bg-neutral-soft px-2 py-0.5 text-sm font-medium text-ink-2">
                   {comesFrom(tool)}
                 </span>
-              </td>
-              <td className="px-4.5 py-3 align-top">
+              </Td>
+              <Td className="align-top">
                 <ToolRiskIndicator tool={tool} />
-              </td>
-            </tr>
+              </Td>
+            </Tr>
           ))}
         </tbody>
-      </table>
-    </div>
+      </Table>
+    </TableFrame>
   );
 }

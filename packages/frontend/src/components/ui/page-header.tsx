@@ -5,7 +5,7 @@
  * Task 5.1 (C1). Every detail page in the app rolls its own header today; this
  * is the shape the mock prescribes and the one they should all converge on.
  *
- * Two deliberate departures from the mock (D-AI14): the title is `text-3xl`
+ * Two deliberate departures from the mock (D-AI14): the title is `text-2xl`
  * (32px), not the mock's 38px — the D7 type scale is normative and tops out
  * here — and the lede is `text-lg` (18px), because there is no 16px step and
  * adding one to fit a single paragraph is not justified.
@@ -52,7 +52,7 @@ export function PageHeader({
           </Link>
         )}
         {eyebrow && <div className="mb-3">{eyebrow}</div>}
-        <h1 className="font-display text-3xl leading-tight font-semibold tracking-tight text-ink">
+        <h1 className="text-2xl leading-tight font-semibold tracking-tight text-ink">
           {title}
         </h1>
         {lede && <p className="mt-3 max-w-[640px] text-lg text-ink-2">{lede}</p>}

@@ -9,8 +9,7 @@ import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { createPersona, type Persona } from '../../lib/personas';
-import { Button } from '../ui/button';
-import { SlidePanel } from '../ui/slide-panel';
+import { Button, SlidePanel } from '../ui';
 import { EMPTY_PERSONA_FORM, PersonaFields, personaFormCanSave } from './PersonaFields';
 
 const FORM_ID = 'new-persona-drawer-form';

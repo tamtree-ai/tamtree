@@ -32,17 +32,17 @@ export function UnusableJudgeBanner() {
   const matched = profiles.find((profile) => profile.name === profileName);
 
   return (
-    <div className="mt-6 flex items-start gap-3 rounded bg-serious-soft px-4 py-3.5">
-      <span aria-hidden className="mt-0.5 text-[16px] text-serious-ink">
+    <div className="mt-6 flex items-start gap-3 rounded bg-danger-soft px-4 py-3.5">
+      <span aria-hidden className="mt-0.5 text-lg text-danger-ink">
         ▲
       </span>
       <div>
-        <p className="text-[13px] font-medium text-ink">
+        <p className="text-sm font-medium text-ink">
           {matched
             ? `Your AI reviewer, "${profileName}", is a test model — it can’t actually review replies.`
             : `Your AI reviewer, "${profileName}", no longer exists.`}
         </p>
-        <p className="mt-0.5 text-[12.5px] text-ink-2">
+        <p className="mt-0.5 text-sm text-ink-2">
           The four deeper checks (prompt-trick review, inappropriate content, grounding, policy
           compliance) will report errors instead of real verdicts until you pick a working model.{' '}
           <Link to="/models" className="text-brand hover:underline">

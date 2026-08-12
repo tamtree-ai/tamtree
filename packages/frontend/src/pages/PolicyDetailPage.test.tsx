@@ -129,7 +129,9 @@ describe('PolicyDetailPage', () => {
     mount();
 
     const editor = await screen.findByLabelText(/Policy text/);
-    expect(screen.getByText('Save as v5')).toBeTruthy();
+    // The save bar is not a permanent fixture — it appears when there is
+    // something to save, so there is nothing to click until the form is dirty.
+    expect(screen.queryByText('Save as v5')).toBeNull();
 
     fireEvent.change(editor, { target: { value: 'Never invent discounts or dates.' } });
     fireEvent.click(screen.getByText('Save as v5'));
@@ -150,12 +152,14 @@ describe('PolicyDetailPage', () => {
     mount();
 
     await screen.findByLabelText(/Policy text/);
-    const save = screen.getByText('Save as v5').closest('button') as HTMLButtonElement;
-    expect(save.disabled).toBe(true);
+    // Nothing changed yet, so the bar — and with it the only way to save —
+    // is absent rather than present-and-disabled.
+    expect(screen.queryByText('Save as v5')).toBeNull();
 
     fireEvent.change(screen.getByLabelText(/Policy text/), { target: { value: 'changed' } });
+    const save = screen.getByText('Save as v5').closest('button') as HTMLButtonElement;
     expect(save.disabled).toBe(false);
-    expect(screen.getByText('Unsaved changes')).toBeTruthy();
+    expect(screen.getByText('You have unsaved changes.')).toBeTruthy();
   });
 
   it('lists the history and marks the live version', async () => {
@@ -182,7 +186,7 @@ describe('PolicyDetailPage', () => {
     await waitFor(() => expect(editor.value).toBe('the older wording'));
     // Nothing is written until the user saves — and saving moves history
     // forward rather than rewriting it.
-    expect(screen.getByText('Unsaved changes')).toBeTruthy();
+    expect(screen.getByText('You have unsaved changes.')).toBeTruthy();
     expect(screen.getByText('Save as v5')).toBeTruthy();
   });
 

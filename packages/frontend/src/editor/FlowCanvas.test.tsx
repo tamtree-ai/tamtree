@@ -4,7 +4,7 @@ import { StrictMode } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ToastProvider } from '../components/ui/toast';
+import { ToastProvider } from '../components/ui';
 import type { CanvasNode } from './convert';
 import { EditorSidePanel, FlowCanvas, isEditableTarget } from './FlowCanvas';
 import { applyRunEvent, newRunProgress, type RunProgress } from './run';
@@ -1638,7 +1638,7 @@ describe('the live run layer', () => {
     const fill = screen.getByRole('progressbar').firstElementChild as HTMLElement;
     // Two of two reported (one succeeded, one blamed) — but the bar's colour
     // is what says the run did not finish well.
-    expect(fill.className).toContain('bg-critical');
+    expect(fill.className).toContain('bg-danger');
     expect(screen.getByRole('progressbar').getAttribute('aria-valuetext')).toMatch(/^Run failed/);
   });
 

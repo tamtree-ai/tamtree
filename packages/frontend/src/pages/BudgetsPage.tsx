@@ -7,7 +7,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Button, Input, Label, PageHeader, Switch } from '../components/ui';
+import { Button, Input, Label, PageHeader, Switch, TableSkeleton } from '../components/ui';
 import {
   deleteBudget,
   getUsageSummary,
@@ -236,7 +236,7 @@ export function BudgetsPage() {
         lede="See what this workspace has spent on AI this month, and set a monthly cap so new runs pause when you reach it."
       />
 
-      {summary.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
+      {summary.isLoading && <TableSkeleton className="mt-6" rows={4} columns={3} />}
       {summary.isError && (
         <p className="mt-6 text-sm text-danger-ink">
           Couldn&apos;t load usage — refresh to try again.

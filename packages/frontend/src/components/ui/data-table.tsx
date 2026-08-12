@@ -197,3 +197,54 @@ export function RowActions({ children }: { children: ReactNode }) {
     </Td>
   );
 }
+
+/**
+ * A table-shaped loading state, for the listings whose result is a table.
+ *
+ * Nine pages rendered `<p>Loading…</p>` here — a single grey line where a table
+ * is about to be, so the page reflows the moment it arrives and, until then,
+ * says nothing about what is coming. `EntityCardSkeleton` already covers the
+ * card listings; this is its table half, and lives beside the table it stands
+ * in for so the two cannot drift.
+ *
+ * `aria-hidden`: a screen reader gets the busy state from the live region the
+ * page already has, and a grid of empty boxes read aloud is noise.
+ */
+export function TableSkeleton({
+  rows = 5,
+  columns = 4,
+  className,
+}: {
+  rows?: number;
+  columns?: number;
+  className?: string;
+}) {
+  return (
+    <div
+      aria-hidden
+      className={cn('overflow-hidden rounded border border-line bg-surface', className)}
+    >
+      <div className="flex gap-4 border-b border-line px-4 py-2.5">
+        {Array.from({ length: columns }, (_, column) => (
+          <div key={column} className="h-3 flex-1 animate-pulse rounded-sm bg-surface-2" />
+        ))}
+      </div>
+      {Array.from({ length: rows }, (_, row) => (
+        <div key={row} className="flex gap-4 border-b border-line px-4 py-3.5 last:border-b-0">
+          {Array.from({ length: columns }, (_, column) => (
+            <div
+              key={column}
+              // The first cell is the one the row is about, so it reads wider —
+              // a grid of identical bars looks like a loading spinner, not like
+              // the table it is standing in for.
+              className={cn(
+                'h-3.5 animate-pulse rounded-sm bg-surface-2',
+                column === 0 ? 'flex-[1.6]' : 'flex-1',
+              )}
+            />
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}

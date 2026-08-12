@@ -9,7 +9,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Button, PageHeader, Switch, Table, TableFrame, Td, Th, Tr } from '../components/ui';
+import { Button, PageHeader, Switch, Table, TableSkeleton, TableFrame, Td, Th, Tr } from '../components/ui';
 import {
   EMPTY_MODEL_PROFILE_FORM,
   ModelProfileFields,
@@ -114,7 +114,7 @@ export function ModelsPage() {
         </div>
       )}
 
-      {profiles.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
+      {profiles.isLoading && <TableSkeleton className="mt-6" columns={5} />}
       {profiles.isError && (
         <p className="mt-6 text-sm text-danger-ink">
           Couldn’t load your models — refresh to try again.

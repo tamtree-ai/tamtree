@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { RowActions, Table, TableFrame, Td, TdTitle, Th, Tr } from './data-table';
+import { RowActions, Table, TableFrame, TableSkeleton, Td, TdTitle, Th, Tr } from './data-table';
 
 function table() {
   return render(
@@ -88,5 +88,23 @@ describe('RowActions', () => {
 
     fireEvent.click(screen.getByText('Name'));
     expect(onRowClick).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('TableSkeleton', () => {
+  it('draws the shape of the table it stands in for', () => {
+    const { container } = render(<TableSkeleton rows={3} columns={5} />);
+    // A header strip plus one strip per row — the loading state has the height
+    // the table will have, which is what stops the page reflowing on arrival.
+    const strips = container.querySelectorAll('div.flex');
+    expect(strips).toHaveLength(4);
+    expect(strips[0]!.children).toHaveLength(5);
+  });
+
+  it('is hidden from assistive tech', () => {
+    // The busy state comes from the page's own live region; a grid of empty
+    // boxes read aloud is noise.
+    const { container } = render(<TableSkeleton />);
+    expect(container.firstElementChild?.getAttribute('aria-hidden')).toBe('true');
   });
 });

@@ -9,7 +9,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button, Input, Label, PageHeader } from '../components/ui';
+import { Button, Input, Label, PageHeader, TableSkeleton } from '../components/ui';
 import { getOnlineConfig, putOnlineConfig } from '../lib/evals';
 import { listFeedback, type FeedbackItem } from '../lib/feedback';
 import { listFlows } from '../lib/flows';
@@ -163,7 +163,7 @@ export function FeedbackPage() {
           </div>
 
           <div className="mt-3 rounded border border-line bg-surface">
-            {feedback.isLoading && <p className="px-6 py-6 text-sm text-ink-3">Loading…</p>}
+            {feedback.isLoading && <TableSkeleton className="border-0" rows={4} columns={4} />}
             {!feedback.isLoading && items.length === 0 && (
               <p className="px-6 py-6 text-sm text-ink-3">
                 Nothing here yet — ratings arrive through the API and chat widget.

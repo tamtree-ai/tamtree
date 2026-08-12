@@ -10,7 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, Plus, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
-import { Button, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui';
+import { Button, PageHeader, Select, TableSkeleton, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui';
 import { listModelProfiles } from '../lib/models';
 import {
   MODEL_TIERS,
@@ -42,9 +42,7 @@ export function RoutingPage() {
         lede="Group your models into three tiers. Agents and workflow steps pick a tier instead of a single model — a tier tries its models in order, moving to the next if one fails."
       />
 
-      {(rules.isLoading || models.isLoading) && (
-        <p className="mt-6 text-sm text-ink-3">Loading…</p>
-      )}
+      {(rules.isLoading || models.isLoading) && <TableSkeleton className="mt-6" rows={3} columns={2} />}
       {(rules.isError || models.isError) && (
         <p className="mt-6 text-sm text-danger-ink">
           Couldn’t load routing — refresh to try again.

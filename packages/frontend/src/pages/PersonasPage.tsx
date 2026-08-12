@@ -7,7 +7,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Button, PageHeader, Table, TableFrame, Td, Th, Tr } from '../components/ui';
+import { Button, PageHeader, Table, TableFrame, TableSkeleton, Td, Th, Tr } from '../components/ui';
 import { EMPTY_PERSONA_FORM, PersonaFields, personaFormCanSave } from '../components/create/PersonaFields';
 import { formatTimestamp } from '../lib/format';
 import {
@@ -82,7 +82,7 @@ export function PersonasPage() {
         </div>
       )}
 
-      {personas.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
+      {personas.isLoading && <TableSkeleton className="mt-6" columns={4} />}
       {personas.isError && (
         <p className="mt-6 text-sm text-danger-ink">
           Couldn’t load your personas — refresh to try again.

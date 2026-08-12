@@ -9,7 +9,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 
-import { Button, Input, Label, LogBlock, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Table, TableFrame, Td, Th, Tr } from '../components/ui';
+import { Button, Input, Label, LogBlock, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Table, TableFrame, TableSkeleton, Td, Th, Tr } from '../components/ui';
 import { listFlows } from '../lib/flows';
 import { cn } from '../lib/utils';
 import {
@@ -179,7 +179,7 @@ function WidgetList({
   noCrewFlows: boolean;
   onOpen: (target: Widget | 'new') => void;
 }) {
-  if (loading) return <p className="mt-6 text-sm text-ink-3">Loading…</p>;
+  if (loading) return <TableSkeleton className="mt-6" rows={3} columns={4} />;
 
   if (noCrewFlows) {
     return (

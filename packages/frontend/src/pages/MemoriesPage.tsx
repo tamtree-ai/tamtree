@@ -8,7 +8,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Button, Input, PageHeader, Table, TableFrame, Td, Th, Tr } from '../components/ui';
+import { Button, Input, PageHeader, Table, TableFrame, TableSkeleton, Td, Th, Tr } from '../components/ui';
 import { formatTimestamp } from '../lib/format';
 import {
   deleteMemory,
@@ -81,7 +81,7 @@ export function MemoriesPage() {
         )}
       </div>
 
-      {memories.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
+      {memories.isLoading && <TableSkeleton className="mt-6" columns={5} />}
       {memories.isError && (
         <p className="mt-6 text-sm text-danger-ink">
           Couldn’t load memory — refresh to try again.

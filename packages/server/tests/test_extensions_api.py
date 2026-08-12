@@ -388,12 +388,32 @@ async def test_family_omitted_returns_the_union_across_every_family(
 ) -> None:
     """An inventory view: nothing here is per-family, so omitting `family`
     must return every family at once, each item still carrying its own."""
-    items = _by_name((await api.get("/api/extensions")).json())
+    payload = (await api.get("/api/extensions")).json()
+    items = _by_name(payload)
     assert items["acmevector"]["family"] == "vector_stores"
     assert items["localonnx"]["family"] == "embedding_providers"
     # The reserved group is not addressable per-family (D9) and must not leak
-    # into the union either.
-    assert all(item["family"] != "model_providers" for item in items.values())
+    # into the union either. Asserted against the raw item list, not `_by_name`
+    # — that dict collapses same-name items from different families, which
+    # would silently hide a leaked reserved-group item sharing a name with
+    # something legitimate.
+    assert all(item["family"] != "model_providers" for item in payload["items"])
+
+
+async def test_family_omitted_keeps_same_named_items_from_different_families(
+    api: httpx.AsyncClient,
+) -> None:
+    """`llm` is a real built-in name under both `eval_judges` and `rerankers`
+    (`LlmJudge`, `LlmReranker`) — the union must keep both rather than one
+    clobbering the other, and the response must sort deterministically (by
+    `(tier, name, family)`) rather than falling back to dict-iteration order
+    over the `ENTRY_POINT_GROUPS` frozenset, which is not stable across
+    interpreter processes."""
+    payload = (await api.get("/api/extensions")).json()
+    llm_items = [item for item in payload["items"] if item["name"] == "llm"]
+    assert {item["family"] for item in llm_items} == {"eval_judges", "rerankers"}
+    families_in_order = [item["family"] for item in llm_items]
+    assert families_in_order == sorted(families_in_order)
 
 
 async def test_family_omitted_matches_the_per_family_responses(

@@ -29,7 +29,7 @@ function renderChip(kind = 'Agent', resourceId = 'agent-1') {
 
 describe('TemplateOriginChip', () => {
   it('renders the package name and version once the origin resolves', async () => {
-    stubOrigin(() =>
+    const fetchMock = stubOrigin(() =>
       json({
         install_id: 'install-1',
         package_name: 'support-crew',
@@ -38,17 +38,28 @@ describe('TemplateOriginChip', () => {
         imported_at: '2026-08-01T00:00:00Z',
       }),
     );
-    renderChip();
+    renderChip('Agent', 'agent-1');
 
     expect(await screen.findByText(/From template · support-crew v1.2.0/)).toBeTruthy();
     expect(screen.getByRole('link')).toHaveProperty('pathname', '/templates');
+    // A wrong `kind`/`resourceId` at a call site would still render green
+    // here unless the URL itself is checked — the 404 case is silent by
+    // design, so nothing else would catch it.
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/templates/origin/Agent/agent-1',
+      expect.anything(),
+    );
   });
 
   it('renders nothing when the resource has no recorded origin (404)', async () => {
     const fetchMock = stubOrigin(() => json({ error: { code: 'not_found', message: 'no origin' } }, 404));
-    const { container } = renderChip();
+    const { container } = renderChip('KnowledgeBase', 'kb-1');
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/templates/origin/KnowledgeBase/kb-1',
+      expect.anything(),
+    );
     await waitFor(() => expect(container.textContent).toBe(''));
     expect(screen.queryByRole('link')).toBeNull();
   });

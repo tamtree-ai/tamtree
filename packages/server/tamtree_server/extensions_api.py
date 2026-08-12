@@ -289,7 +289,11 @@ async def list_extensions(
     else:
         for name, group in _FAMILIES.items():
             items += await _family_extensions(deps, group, name, ctx, disabled=disabled)
-    return ExtensionPage(items=sorted(items, key=lambda item: (item.tier, item.name)))
+    # `family` breaks ties for the union case, where two families can share an
+    # extension name (e.g. `llm` under both `eval_judges` and `rerankers`) —
+    # without it, the tiebreak falls back to dict-iteration order over a
+    # frozenset, which is not stable across interpreter processes.
+    return ExtensionPage(items=sorted(items, key=lambda item: (item.tier, item.name, item.family)))
 
 
 async def _declarative_spec_or_none(deps: V1Deps, group: str, name: str, workspace_id: str) -> Any:

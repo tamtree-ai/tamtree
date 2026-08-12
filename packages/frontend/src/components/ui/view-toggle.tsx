@@ -5,11 +5,12 @@
  * of one, not a set of independent actions.
  *
  * `withLabels` writes the label beside the icon instead of hiding it in an
- * `aria-label`. Use it wherever the toggle sits in a row of *labelled* buttons —
- * a header action cluster — because two glyphs in a bordered box next to
- * "Filters" and "New record" read as two more icon buttons, and nothing says
- * they are one exclusive choice. In a toolbar of chips the icons alone are
- * enough, so that call site stays as it is.
+ * `aria-label`. Use it wherever the toggle sits beside other *labelled* controls
+ * — a "Filters" button, a "Sort: …" chip — because two bare glyphs in a bordered
+ * box read as two more icon buttons, and nothing says they are one exclusive
+ * choice. It is sized to that company: 28px, the height of a `size="sm"` button
+ * and of a `FilterChip`. Toolbars that already read as a row of icon buttons
+ * keep the icon-only default.
  */
 
 import type { LucideIcon } from 'lucide-react';
@@ -70,9 +71,9 @@ export function ViewToggle<T extends string>({
             onClick={() => onChange(option.value)}
             className={cn(
               'inline-flex items-center justify-center gap-1.5 transition-colors',
-              // Matches the 34px button height when it sits among buttons, and
-              // keeps the tighter 30px in a toolbar row of 28px chips.
-              withLabels ? 'h-[32px] px-2.5 text-sm font-[520]' : 'h-[30px] w-[34px]',
+              // 28px to match the sm buttons and chips it shares the toolbar
+              // with; 30px square for the icon-only variant.
+              withLabels ? 'h-7 px-2.5 text-sm font-[520]' : 'h-[30px] w-[34px]',
               active ? 'bg-brand-soft text-brand-ink' : 'text-ink-3 hover:text-ink-2',
             )}
           >

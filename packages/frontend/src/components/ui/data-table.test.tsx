@@ -1,7 +1,7 @@
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 
-import { Table, TableFrame, Td, TdTitle, Th, Tr } from './data-table';
+import { RowActions, Table, TableFrame, Td, TdTitle, Th, Tr } from './data-table';
 
 function table() {
   return render(
@@ -57,5 +57,36 @@ describe('DataTable', () => {
     for (const h of ['Agent', 'Runs']) {
       expect(screen.getByText(h).className).toContain('uppercase');
     }
+  });
+});
+
+/* RowActions exists for one line — stopPropagation. Without it, opening a
+   row's overflow menu also fires the interactive row's onClick and navigates
+   away from the row you were trying to act on. */
+describe('RowActions', () => {
+  it('stops a click in the actions cell from reaching the row', () => {
+    const onRowClick = vi.fn();
+    const onButtonClick = vi.fn();
+    render(
+      <Table>
+        <tbody>
+          <Tr interactive onClick={onRowClick}>
+            <Td>Name</Td>
+            <RowActions>
+              <button type="button" onClick={onButtonClick}>
+                Actions
+              </button>
+            </RowActions>
+          </Tr>
+        </tbody>
+      </Table>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+    expect(onButtonClick).toHaveBeenCalledTimes(1);
+    expect(onRowClick).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText('Name'));
+    expect(onRowClick).toHaveBeenCalledTimes(1);
   });
 });

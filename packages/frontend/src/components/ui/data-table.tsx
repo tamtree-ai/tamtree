@@ -181,3 +181,19 @@ export function TdTitle({
 }: TdHTMLAttributes<HTMLTableCellElement> & { tone?: EdgeTone }) {
   return <Td className={cn('font-[560] text-ink', className)} {...props} />;
 }
+
+/**
+ * The actions cell at the end of an interactive row.
+ *
+ * It exists for one line — `event.stopPropagation()`. Without it, opening the
+ * row's overflow menu also fires the `<Tr interactive>`'s `onClick` and
+ * navigates away from the row you were trying to act on. Twenty listing pages
+ * are about to write this cell; this is the one that already remembers.
+ */
+export function RowActions({ children }: { children: ReactNode }) {
+  return (
+    <Td numeric onClick={(event) => event.stopPropagation()}>
+      {children}
+    </Td>
+  );
+}

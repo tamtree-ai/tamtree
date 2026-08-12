@@ -24,6 +24,7 @@ import {
   KeyRound,
   LayoutTemplate,
   Lightbulb,
+  List,
   ListChecks,
   Loader2,
   LogOut,
@@ -36,6 +37,7 @@ import {
   Settings,
   ShieldCheck,
   Sparkles,
+  SquarePen,
   Sun,
   Theater,
   Wallet,
@@ -578,7 +580,20 @@ export function AppShell() {
               guard as its route in App.tsx, so neither the link nor the page
               exists in a production build. */}
           {import.meta.env.DEV && (
-            <SidebarLink item={{ to: '/foundations', label: 'Foundations', icon: Palette }} />
+            <SidebarLink
+              item={{
+                to: '/foundations',
+                label: 'Foundations',
+                icon: Palette,
+                excludes: ['/foundations/list', '/foundations/form'],
+              }}
+            />
+          )}
+          {import.meta.env.DEV && (
+            <SidebarLink item={{ to: '/foundations/list', label: 'Sample listing', icon: List }} />
+          )}
+          {import.meta.env.DEV && (
+            <SidebarLink item={{ to: '/foundations/form', label: 'Sample form', icon: SquarePen }} />
           )}
           <div className="flex items-center gap-2.5 px-2.5 pt-2.5">
             <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-brand text-sm font-bold text-white">

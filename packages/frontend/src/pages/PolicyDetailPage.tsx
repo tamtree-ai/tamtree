@@ -19,7 +19,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
 import { TemplateOriginChip } from '../components/TemplateOriginChip';
-import { Badge, Button, DETAIL_GRID_COLUMNS, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, MetaBar, PageHeader, Section, StickyActionBar, fieldClass } from '../components/ui';
+import { Badge, Button, DETAIL_GRID_COLUMNS, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, MetaBar, PageHeader, Section, StickyActionBar, Textarea } from '../components/ui';
 import { usePageHeader } from '../layouts/AppShell';
 import { listEvalSuites } from '../lib/evals';
 import { formatTimestamp } from '../lib/format';
@@ -33,7 +33,6 @@ import {
   type PolicyVersion,
 } from '../lib/policies';
 import { useSession } from '../lib/session';
-import { cn } from '../lib/utils';
 
 function enforcementBadge(policy: Policy) {
   const mandatory = policy.enforcement === 'mandatory';
@@ -152,14 +151,14 @@ export function PolicyDetailPage() {
                   answering to "Policy text" is ambiguous to a screen reader
                   and to `getByLabelText` alike. The heading names the section,
                   this names the field. */}
-              <textarea
+              <Textarea
                 id="policy-body"
                 aria-label="Policy text"
                 rows={22}
                 value={body}
                 disabled={locked}
                 onChange={(event) => setDraft(event.target.value)}
-                className={cn(fieldClass, 'font-mono leading-[1.55]')}
+                className="font-mono leading-[1.55]"
                 placeholder="Write your rules in markdown…"
               />
             </div>

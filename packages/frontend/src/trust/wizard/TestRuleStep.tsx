@@ -8,7 +8,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Badge, Button, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, fieldClass, type BadgeTone } from '../../components/ui';
+import { Badge, Button, Field, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea, type BadgeTone } from '../../components/ui';
 import { ApiError } from '../../lib/api';
 import { actionOutcome, putJudgeProfile } from '../../lib/guardrails';
 import { listModelProfiles } from '../../lib/models';
@@ -54,17 +54,17 @@ export function TestRuleStep({
 
   return (
     <div className="grid gap-4">
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor="wizard-sample-reply">Sample reply to test against</Label>
-        <textarea
-          id="wizard-sample-reply"
-          rows={4}
-          placeholder="Paste a reply your AI might send — we’ll check it against the rule you just wrote."
-          value={sampleReply}
-          onChange={(event) => onSampleReplyChange(event.target.value)}
-          className={fieldClass}
-        />
-      </div>
+      <Field htmlFor="wizard-sample-reply" label="Sample reply to test against">
+        {(field) => (
+          <Textarea
+            {...field}
+            rows={4}
+            placeholder="Paste a reply your AI might send — we’ll check it against the rule you just wrote."
+            value={sampleReply}
+            onChange={(event) => onSampleReplyChange(event.target.value)}
+          />
+        )}
+      </Field>
 
       <div className="flex items-center gap-3">
         <Button

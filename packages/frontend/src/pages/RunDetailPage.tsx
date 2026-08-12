@@ -26,11 +26,15 @@ import {
   Button,
   DETAIL_PAGE_FRAME,
   DETAIL_PAGE_WRAPPER,
+  Field,
+  Input,
+  Label,
   LogBlock,
   MetaBar,
   Modal,
   PageHeader,
   StatStrip,
+  Textarea,
   buttonClass,
   fieldClass,
 } from '../components/ui';
@@ -193,9 +197,7 @@ function AddToSuiteDialog({
           </p>
         ) : (
           <>
-            <label className="block text-sm font-semibold text-ink-2" htmlFor="case-suite">
-              Which suite should test it?
-            </label>
+            <Label htmlFor="case-suite">Which suite should test it?</Label>
             <select
               id="case-suite"
               className={fieldClass}
@@ -276,37 +278,34 @@ function SuggestFixDialog({
           </p>
         ) : (
           <>
-            <div>
-              <label
-                className="mb-1.5 block text-sm font-semibold text-ink-2"
-                htmlFor="fix-proposed"
-              >
-                What should {target.label} say instead?
-              </label>
-              <textarea
-                id="fix-proposed"
-                rows={6}
-                className={fieldClass}
-                value={proposed}
-                onChange={(event) => setProposed(event.target.value)}
-              />
-            </div>
-            <div>
-              <label
-                className="mb-1.5 block text-sm font-semibold text-ink-2"
-                htmlFor="fix-why"
-              >
-                Why? <span className="font-normal text-ink-3">(optional)</span>
-              </label>
-              <textarea
-                id="fix-why"
-                rows={2}
-                className={fieldClass}
-                placeholder="What went wrong in this run?"
-                value={why}
-                onChange={(event) => setWhy(event.target.value)}
-              />
-            </div>
+            <Field htmlFor="fix-proposed" label={`What should ${target.label} say instead?`}>
+              {(field) => (
+                <Textarea
+                  {...field}
+                  rows={6}
+                  value={proposed}
+                  onChange={(event) => setProposed(event.target.value)}
+                />
+              )}
+            </Field>
+            <Field
+              htmlFor="fix-why"
+              label={
+                <>
+                  Why? <span className="font-normal normal-case">(optional)</span>
+                </>
+              }
+            >
+              {(field) => (
+                <Textarea
+                  {...field}
+                  rows={2}
+                  placeholder="What went wrong in this run?"
+                  value={why}
+                  onChange={(event) => setWhy(event.target.value)}
+                />
+              )}
+            </Field>
             {suggest.isError && (
               <p className="text-sm text-danger-ink">
                 {suggest.error instanceof Error
@@ -403,8 +402,9 @@ function ApprovalBanner({
           </Button>
         </div>
       </div>
-      <input
-        className={cn(fieldClass, 'mt-3')}
+      <Input
+        className="mt-3"
+        aria-label="Note on this decision"
         placeholder="Add a note (optional) — it travels with the decision"
         value={note}
         disabled={decide.isPending}

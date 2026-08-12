@@ -12,7 +12,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 
-import { Button, Modal, fieldClass } from '../components/ui';
+import { Button, Label, Modal, fieldClass } from '../components/ui';
 import { ApiError } from '../lib/api';
 import {
   getFlowVersion,
@@ -283,9 +283,7 @@ export function VersionHistoryDialog({
           ) : (
             <>
               <div className="mb-3 flex items-center gap-2">
-                <label className="text-sm text-ink-3" htmlFor="compare-base">
-                  Compare v{selectedVersion} with
-                </label>
+                <Label htmlFor="compare-base">Compare v{selectedVersion} with</Label>
                 <select
                   id="compare-base"
                   className={cn(fieldClass, 'w-40')}

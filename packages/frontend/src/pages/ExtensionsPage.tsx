@@ -33,11 +33,10 @@
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 
-import { PageHeader } from '../components/ui';
+import { Input, PageHeader, Textarea } from '../components/ui';
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
 import { Identifier } from '../components/ui/identifier';
-import { fieldClass } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { StatusDot } from '../components/ui/meta-bar';
 import { Notice } from '../components/ui/notice';
@@ -507,14 +506,14 @@ function DeclareRevisionForm({
 
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="plugin-set-requirements">Pinned requirements</Label>
-        <textarea
+        <Textarea
           id="plugin-set-requirements"
           rows={6}
           value={requirements}
           disabled={!canDeclare}
           onChange={(event) => setRequirements(event.target.value)}
           placeholder={'acme-tamtree-confluence==1.2.0\nacme-tamtree-jira==0.4.1'}
-          className={`${fieldClass} font-mono text-[13px]`}
+          className="font-mono"
         />
         <p className="text-[12px] text-ink-3">
           One pinned pip requirement per line. This replaces the whole declared set rather than
@@ -525,14 +524,12 @@ function DeclareRevisionForm({
 
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="plugin-set-note">Note</Label>
-        <input
+        <Input
           id="plugin-set-note"
-          type="text"
           value={note}
           disabled={!canDeclare}
           onChange={(event) => setNote(event.target.value)}
           placeholder="Why this changed — one line, for the history."
-          className={fieldClass}
         />
       </div>
 

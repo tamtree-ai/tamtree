@@ -66,7 +66,7 @@ import {
   useWorkspaces,
 } from '../lib/session';
 import { useTheme } from '../lib/theme';
-import { Button, Modal, Popover, PopoverContent, PopoverTrigger, fieldClass } from '../components/ui';
+import { Button, Field, Input, Modal, Popover, PopoverContent, PopoverTrigger } from '../components/ui';
 
 const ROLE_LABEL: Record<string, string> = {
   owner: 'Owner',
@@ -342,19 +342,17 @@ function CreateWorkspaceDialog({ onClose }: { onClose: () => void }) {
       maxWidth={480}
     >
       <form className="space-y-4" onSubmit={submit}>
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="new-workspace-name" className="text-sm font-medium text-ink">
-            Name
-          </label>
-          <input
-            id="new-workspace-name"
-            className={fieldClass}
-            value={name}
-            autoFocus
-            placeholder="e.g. Acme Marketing"
-            onChange={(event) => setName(event.target.value)}
-          />
-        </div>
+        <Field htmlFor="new-workspace-name" label="Name">
+          {(field) => (
+            <Input
+              {...field}
+              value={name}
+              autoFocus
+              placeholder="e.g. Acme Marketing"
+              onChange={(event) => setName(event.target.value)}
+            />
+          )}
+        </Field>
         {error && <p className="text-sm text-danger-ink">{error}</p>}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>

@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 
 import { MetaBar, StatusDot } from './meta-bar';
+import { PageActions } from './page-actions';
 import { PageHeader } from './page-header';
 import { Section } from './section';
 import { StickyActionBar } from './sticky-action-bar';
@@ -69,6 +70,16 @@ describe('PageHeader', () => {
     expect(heading.className).toContain('text-2xl');
   });
 
+  /* One implementation of the cluster, not two: the in-page hero and the shell
+     header's action slot both go through `PageActions`, so they cannot drift
+     apart in gap or alignment. */
+  it('renders its actions through the PageActions cluster', () => {
+    router(<PageHeader title="X" actions={<button type="button">Save</button>} />);
+    const cluster = screen.getByRole('button', { name: 'Save' }).parentElement;
+    expect(cluster?.className).toContain('justify-end');
+    expect(cluster?.className).toContain('gap-2');
+  });
+
   it('renders the back link only when asked', () => {
     const { rerender } = router(<PageHeader title="X" />);
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
@@ -78,6 +89,32 @@ describe('PageHeader', () => {
       </MemoryRouter>,
     );
     expect(screen.getByRole('link', { name: /Agents/ })).toHaveAttribute('href', '/agents');
+  });
+});
+
+describe('PageActions', () => {
+  it('keeps the cluster in source order, primary last', () => {
+    // The order *is* the component. If a wrapper ever re-orders children, the
+    // primary stops being the thing at the right edge on every page at once.
+    render(
+      <PageActions>
+        <button type="button">Test run</button>
+        <button type="button">Save changes</button>
+      </PageActions>,
+    );
+    const labels = screen.getAllByRole('button').map((node) => node.textContent);
+    expect(labels).toEqual(['Test run', 'Save changes']);
+  });
+
+  it('right-aligns and never shrinks', () => {
+    const { container } = render(
+      <PageActions>
+        <button type="button">Save</button>
+      </PageActions>,
+    );
+    const cluster = container.firstElementChild;
+    expect(cluster?.className).toContain('justify-end');
+    expect(cluster?.className).toContain('shrink-0');
   });
 });
 

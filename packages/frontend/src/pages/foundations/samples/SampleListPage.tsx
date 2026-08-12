@@ -12,9 +12,15 @@
  * So: the real primitives, the real toolbar order, one `useMemo` feeding both
  * views, and 237 records containing every edge case on purpose. Dev-only —
  * fixtures are not product surface. See `foundations-dev-only.test.ts`.
+ *
+ * The header carries the listing's whole action vocabulary in one `PageActions`
+ * cluster — `Filters`, the view toggle, then the primary — rather than spreading
+ * it across a title row and a toolbar. Filters is a disclosure, not a
+ * decoration: the filter row below only exists while it is pressed, and its
+ * count is what stops a hidden active filter from looking like an empty result.
  */
 
-import { LayoutGrid, List, Plus, Table2 } from 'lucide-react';
+import { LayoutGrid, List, Plus, SlidersHorizontal, Table2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 import {
@@ -24,6 +30,7 @@ import {
   FilterChip,
   FilterChipGroup,
   ListToolbar,
+  PageActions,
   Pager,
   Pagination,
   SortableTh,
@@ -115,12 +122,48 @@ export function SampleListPage() {
   const [tab, setTab] = useState<TabKey>('all');
   const [sort, setSort] = useState<SortKey>('updated');
   const [page, setPage] = useState(1);
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
+  // Only what the revealed row holds. The search box is always on screen and
+  // the tabs are their own control, so counting either would put a number on
+  // the button for something the user can already see.
+  const activeFilters = model === ANY_MODEL ? 0 : 1;
+
+  // Cluster order is fixed: named secondaries, then the primary, last. The
+  // view toggle is a control rather than an action and sits between the two,
+  // where a listing's "how do I look at this" always is.
   const headerAction = useMemo(
     () => (
-      <Button icon={<Plus className="h-4 w-4" aria-hidden />}>New record</Button>
+      <PageActions>
+        {stateMode === 'loaded' && (
+          <>
+            <Button
+              variant="secondary"
+              icon={<SlidersHorizontal className="h-4 w-4" aria-hidden />}
+              aria-expanded={filtersOpen}
+              aria-controls="sample-filters"
+              onClick={() => setFiltersOpen((open) => !open)}
+            >
+              Filters
+              {activeFilters > 0 && (
+                <span className="ml-0.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-brand-soft px-1 text-xs font-semibold text-brand-ink tabular-nums">
+                  {activeFilters}
+                </span>
+              )}
+            </Button>
+            <ViewToggle
+              value={view}
+              onChange={setView}
+              options={VIEW_OPTIONS}
+              withLabels
+              aria-label="Records view"
+            />
+          </>
+        )}
+        <Button icon={<Plus className="h-4 w-4" aria-hidden />}>New record</Button>
+      </PageActions>
     ),
-    [],
+    [stateMode, filtersOpen, activeFilters, view],
   );
   usePageHeader({ title: 'Sample listing', icon: List, action: headerAction });
 
@@ -224,8 +267,8 @@ export function SampleListPage() {
 
       <p className="max-w-2xl text-sm text-ink-3">
         Everything a record listing is made of, in the order a listing puts it: a lede,
-        four measurements over a named window, a toolbar, tabs, and one filtered array
-        rendered two ways.
+        four measurements over a named window, the header&rsquo;s action cluster, a
+        toolbar, tabs, and one filtered array rendered two ways.
       </p>
 
       <StatStrip className="mt-6">
@@ -273,35 +316,45 @@ export function SampleListPage() {
               label: 'Search records',
             }}
             trailing={
-              <>
-                <ViewToggle
-                  value={view}
-                  onChange={setView}
-                  options={VIEW_OPTIONS}
-                  aria-label="Records view"
-                />
-                <FilterChip
-                  label={`Sort: ${SORT_OPTIONS.find((o) => o.value === sort)?.label}`}
-                  options={SORT_OPTIONS}
-                  selected={sort}
-                  onSelect={(value) => setSort(value as SortKey)}
-                />
-              </>
+              // Sort stays on the toolbar rather than moving behind Filters:
+              // an ordering choice never causes an empty result, so hiding it
+              // would hide the one control that is safe to leave in view.
+              <FilterChip
+                label={`Sort: ${SORT_OPTIONS.find((o) => o.value === sort)?.label}`}
+                options={SORT_OPTIONS}
+                selected={sort}
+                onSelect={(value) => setSort(value as SortKey)}
+              />
             }
-          >
-            <FilterChip
-              label="Model"
-              options={[
-                { value: ANY_MODEL, label: 'Any model' },
-                ...SAMPLE_MODELS.map((m) => ({ value: m, label: m })),
-              ]}
-              selected={model || undefined}
-              onSelect={(value) => {
-                setModel(value);
-                setPage(1);
-              }}
-            />
-          </ListToolbar>
+          />
+
+          {filtersOpen && (
+            <div
+              id="sample-filters"
+              className="mt-3 flex flex-wrap items-center gap-2 rounded border border-line bg-nested px-3 py-2.5"
+            >
+              <span className="text-xs font-semibold tracking-[0.06em] text-ink-3 uppercase">
+                Filter by
+              </span>
+              <FilterChip
+                label="Model"
+                options={[
+                  { value: ANY_MODEL, label: 'Any model' },
+                  ...SAMPLE_MODELS.map((m) => ({ value: m, label: m })),
+                ]}
+                selected={model || undefined}
+                onSelect={(value) => {
+                  setModel(value);
+                  setPage(1);
+                }}
+              />
+              {activeFilters > 0 && (
+                <Button size="sm" variant="ghost" className="ml-auto" onClick={clearFilters}>
+                  Clear filters
+                </Button>
+              )}
+            </div>
+          )}
 
           <Tabs
             className="mt-3"

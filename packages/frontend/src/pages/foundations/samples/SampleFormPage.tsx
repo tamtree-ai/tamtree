@@ -6,7 +6,7 @@
  *
  * 1. **The shared frame constants hold.** It imports `DETAIL_PAGE_FRAME_STICKY`,
  *    `DETAIL_PAGE_WRAPPER`, `DETAIL_GRID_COLUMNS`, `DETAIL_COLUMN` and
- *    `DETAIL_RAIL` rather than re-typing them — and it is `DETAIL_RAIL` and
+ *    `DETAIL_RAIL_SCROLLING` rather than re-typing them — and it is
  *    `DETAIL_COLUMN`'s first consumer anywhere in the app. Every detail page so
  *    far declared private copies instead, which is how four copies of the grid
  *    string ended up in the tree.
@@ -15,10 +15,28 @@
  *    string and the checkbox is a raw input. They are marked where they appear.
  *    Papering over them here would hide the finding this page exists to make.
  *
+ * The header's action row is a `PageActions` cluster in the fixed order — named
+ * secondaries, overflow `⋯`, then the primary hard against the right edge.
+ * `Duplicate` was promoted out of the menu to get there: it is the one thing in
+ * it a person reaches for on purpose, and a menu is where actions go to be
+ * forgotten. `Delete` and `Export` stay behind the `⋯`, which is what it is for.
+ *
+ * The hero itself is `sticky`: title, lede and the action cluster stay put while
+ * the form scrolls under them, which is the point of putting the primary up
+ * there on a page this long. The rail gives up its own stickiness in exchange
+ * (`DETAIL_RAIL_SCROLLING`) — see that constant for why only one of them can
+ * have it.
+ *
+ * Which leaves the sticky bar with one job. It used to carry `Save` beside the
+ * header's; two primaries on screen at once, both reading roughly "save", is one
+ * too many to keep in step and one too many to look at. Now that the header's
+ * cannot scroll away, the bar is the *warning* — "you have unsaved changes" —
+ * plus the `Discard` that only makes sense next to it.
+ *
  * Dev-only; see `foundations-dev-only.test.ts`.
  */
 
-import { Activity, AlertTriangle, ClipboardList, Cpu, MoreHorizontal, ShieldCheck, SquarePen, Trash2, Wrench } from 'lucide-react';
+import { Activity, AlertTriangle, ClipboardList, Copy, Cpu, MoreHorizontal, ShieldCheck, SquarePen, Trash2, Wrench } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
 import {
@@ -31,7 +49,7 @@ import {
   DETAIL_GRID_COLUMNS,
   DETAIL_PAGE_FRAME_STICKY,
   DETAIL_PAGE_WRAPPER,
-  DETAIL_RAIL,
+  DETAIL_RAIL_SCROLLING,
   Disclosure,
   Identifier,
   IdentityTile,
@@ -167,6 +185,14 @@ export function SampleFormPage() {
 
   const nameError = form.name.trim() === '' ? 'A record needs a name.' : null;
   const keyError = /[^a-z0-9-]/.test(form.key) ? 'Lower-case letters, digits and hyphens only.' : null;
+  const invalid = nameError !== null || keyError !== null;
+
+  // One function, two buttons. Two copies of this would be two things to keep
+  // in step, and the one that drifts is always the one nobody clicked.
+  const save = () => {
+    setForm(baseline);
+    toast('Saved.', 'success');
+  };
 
   const scaffold = (
     <Stage tint className="mb-8">
@@ -248,7 +274,7 @@ export function SampleFormPage() {
                 <Skeleton key={i} className="h-44 w-full" />
               ))}
             </div>
-            <div className={DETAIL_RAIL}>
+            <div className={DETAIL_RAIL_SCROLLING}>
               {Array.from({ length: 3 }, (_, i) => (
                 <Skeleton key={i} className="h-32 w-full" />
               ))}
@@ -265,6 +291,7 @@ export function SampleFormPage() {
 
       <div className={DETAIL_PAGE_WRAPPER}>
         <PageHeader
+          sticky
           eyebrow={
             <MetaBar
               items={[
@@ -289,15 +316,20 @@ export function SampleFormPage() {
           }
           actions={
             <>
-              <Button variant="ghost" icon={<Activity className="h-4 w-4" aria-hidden />}>
+              <Button
+                variant="secondary"
+                icon={<Activity className="h-4 w-4" aria-hidden />}
+              >
                 Test run
+              </Button>
+              <Button variant="secondary" icon={<Copy className="h-4 w-4" aria-hidden />}>
+                Duplicate
               </Button>
               <Menu>
                 <MenuTrigger aria-label={`More actions for ${form.name || 'this record'}`}>
                   <MoreHorizontal size={15} aria-hidden />
                 </MenuTrigger>
                 <MenuContent>
-                  <MenuItem onSelect={() => {}}>Duplicate</MenuItem>
                   <MenuItem onSelect={() => {}}>Export</MenuItem>
                   <MenuItem
                     danger
@@ -308,6 +340,11 @@ export function SampleFormPage() {
                   </MenuItem>
                 </MenuContent>
               </Menu>
+              {/* Disabled rather than hidden while there is nothing to save: a
+                  primary that comes and goes moves every button beside it. */}
+              <Button disabled={!dirty || invalid} onClick={save}>
+                {mode === 'add' ? 'Create record' : 'Save changes'}
+              </Button>
             </>
           }
         />
@@ -580,7 +617,7 @@ export function SampleFormPage() {
             </Disclosure>
           </div>
 
-          <div className={DETAIL_RAIL}>
+          <div className={DETAIL_RAIL_SCROLLING}>
             <RailWidget icon={Activity} label="Activity" right="7 days">
               <RailStat label="Runs" value={<span className="tabular-nums">1,284</span>} />
               <RailStat label="Success" value={<span className="tabular-nums">97.2%</span>} />
@@ -620,22 +657,18 @@ export function SampleFormPage() {
 
       <StickyActionBar
         visible={dirty}
-        left={<span>You have unsaved changes.</span>}
+        left={
+          <span>
+            You have unsaved changes.
+            {invalid && ' Fix the fields marked above before saving.'}
+          </span>
+        }
         actions={
-          <>
-            <Button variant="ghost" onClick={() => setForm(baseline)}>
-              Discard
-            </Button>
-            <Button
-              disabled={nameError !== null || keyError !== null}
-              onClick={() => {
-                setForm(baseline);
-                toast('Saved.', 'success');
-              }}
-            >
-              Save
-            </Button>
-          </>
+          // No Save here: it is pinned in the header, four inches up and always
+          // on screen. Discard has no other home.
+          <Button variant="ghost" onClick={() => setForm(baseline)}>
+            Discard
+          </Button>
         }
       />
 

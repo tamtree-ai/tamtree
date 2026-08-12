@@ -32,12 +32,48 @@ const INSPECTION = {
 };
 
 const IMPORT_RESULT = {
+  install_id: 'install-1',
   flows: { 'support-crew': 'flow-9' },
   agents: { 'support-agent': 'agent-1' },
   skills: { 'escalation-basics': 'skill-1' },
   personas: {},
   knowledge_bases: {},
   policies: {},
+};
+
+const INSTALLS = {
+  items: [
+    {
+      id: 'install-1',
+      package_name: 'support-crew',
+      package_version: '0.1.0',
+      source_kind: 'gallery',
+      source_ref: 'support-crew',
+      imported_by_name: 'Ada Lovelace',
+      created_at: '2026-08-01T10:00:00Z',
+      resource_count: 2,
+    },
+  ],
+};
+
+const INSTALL_DETAIL = {
+  ...INSTALLS.items[0],
+  resources: [
+    {
+      kind: 'Flow',
+      slug: 'support-crew',
+      resource_id: 'flow-9',
+      display_name: 'Support crew',
+      exists: true,
+    },
+    {
+      kind: 'Skill',
+      slug: 'escalation-basics',
+      resource_id: 'skill-1',
+      display_name: null,
+      exists: false,
+    },
+  ],
 };
 
 const CREDENTIALS = {
@@ -78,7 +114,9 @@ const PROFILES = {
 };
 
 function stubTemplatesApi(
-  overrides: Partial<Record<'gallery' | 'inspect' | 'import', () => Response>> = {},
+  overrides: Partial<
+    Record<'gallery' | 'inspect' | 'import' | 'installs' | 'installDetail', () => Response>
+  > = {},
 ) {
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), {
@@ -93,6 +131,12 @@ function stubTemplatesApi(
       return Promise.resolve(overrides.inspect ? overrides.inspect() : json(INSPECTION));
     if (path.endsWith('/api/templates/import') && init?.method === 'POST')
       return Promise.resolve(overrides.import ? overrides.import() : json(IMPORT_RESULT, 201));
+    if (path.endsWith('/api/templates/installs'))
+      return Promise.resolve(overrides.installs ? overrides.installs() : json({ items: [] }));
+    if (/\/api\/templates\/installs\/[^/]+$/.test(path))
+      return Promise.resolve(
+        overrides.installDetail ? overrides.installDetail() : json(INSTALL_DETAIL),
+      );
     if (path.endsWith('/api/credentials')) return Promise.resolve(json(CREDENTIALS));
     if (path.endsWith('/api/models')) return Promise.resolve(json(PROFILES));
     return Promise.resolve(json({ items: [] }));
@@ -190,6 +234,7 @@ describe('TemplatesPage import wizard', () => {
     expect(await screen.findByText('Template installed')).toBeTruthy();
     const link = screen.getByRole('link', { name: /Open “support-crew” on the canvas/ });
     expect(link.getAttribute('href')).toBe('/flows/flow-9/edit');
+    expect(screen.getByRole('button', { name: 'View package' })).toBeTruthy();
   });
 
   it('surfaces an inspect refusal in plain language', async () => {
@@ -328,5 +373,83 @@ describe('TemplatesPage install-time consent (H9)', () => {
     await screen.findByText(/Support crew/);
     expect(screen.queryByRole('checkbox', { name: /I understand/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Install as drafts' })).toBeEnabled();
+  });
+});
+
+describe('TemplatesPage installed packages (A5)', () => {
+  it('renders nothing when the workspace has no installs', async () => {
+    stubTemplatesApi();
+    renderPage();
+
+    await screen.findByText('support-crew'); // wait for the page to settle
+    expect(screen.queryByText('Installed packages')).not.toBeInTheDocument();
+  });
+
+  it('shows an error line rather than reading a failed fetch as "no installs"', async () => {
+    stubTemplatesApi({
+      installs: () => new Response('boom', { status: 500 }),
+    });
+    renderPage();
+
+    expect(await screen.findByText('Installed packages')).toBeTruthy();
+    expect(screen.getByText('Couldn’t load your installed packages.')).toBeTruthy();
+  });
+
+  it('lists installs with their source badge, importer and resource count', async () => {
+    stubTemplatesApi({ installs: () => new Response(JSON.stringify(INSTALLS), { status: 200 }) });
+    renderPage();
+
+    expect(await screen.findByText('Installed packages')).toBeTruthy();
+    expect(screen.getByText('Gallery')).toBeTruthy();
+    expect(screen.getByText('Ada Lovelace')).toBeTruthy();
+    expect(screen.getByText('2 resources')).toBeTruthy();
+  });
+
+  it('expands a row into its resources, linking live ones and tombstoning deleted ones', async () => {
+    stubTemplatesApi({
+      installs: () => new Response(JSON.stringify(INSTALLS), { status: 200 }),
+      installDetail: () => new Response(JSON.stringify(INSTALL_DETAIL), { status: 200 }),
+    });
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { expanded: false }));
+
+    const flowLink = await screen.findByRole('link', { name: 'Support crew' });
+    expect(flowLink.getAttribute('href')).toBe('/flows/flow-9/edit');
+
+    const deleted = screen.getByText('escalation-basics');
+    expect(deleted.className).toContain('line-through');
+    expect(screen.getByText('deleted')).toBeTruthy();
+  });
+
+  it('lands on the new install, pre-expanded, from the wizard’s "View package" action', async () => {
+    // the list starts empty; a successful import is what "populates" it, the
+    // same way the real API would once the wizard's invalidate() refires it
+    let hasInstalled = false;
+    stubTemplatesApi({
+      installs: () =>
+        new Response(JSON.stringify(hasInstalled ? INSTALLS : { items: [] }), { status: 200 }),
+      installDetail: () => new Response(JSON.stringify(INSTALL_DETAIL), { status: 200 }),
+      import: () => {
+        hasInstalled = true;
+        return new Response(JSON.stringify(IMPORT_RESULT), { status: 201 });
+      },
+    });
+    renderPage();
+
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Install' }))[0]!);
+    await screen.findByText('Flow: Support crew');
+    fireEvent.change(screen.getByLabelText(/support_inbox/), {
+      target: { value: 'cred-slack' },
+    });
+    fireEvent.change(screen.getByLabelText(/chat_default/), { target: { value: 'prof-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Install as drafts' }));
+    await screen.findByText('Template installed');
+
+    fireEvent.click(screen.getByRole('button', { name: 'View package' }));
+
+    // the wizard is gone and the install's resources are already expanded
+    expect(screen.queryByText('Template installed')).not.toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'Support crew' })).toBeTruthy();
   });
 });

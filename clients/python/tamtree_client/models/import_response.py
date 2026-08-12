@@ -22,6 +22,7 @@ class ImportResponse:
     Attributes:
         agents (ImportResponseAgents):
         flows (ImportResponseFlows):
+        install_id (str):
         knowledge_bases (ImportResponseKnowledgeBases):
         personas (ImportResponsePersonas):
         policies (ImportResponsePolicies):
@@ -30,6 +31,7 @@ class ImportResponse:
 
     agents: "ImportResponseAgents"
     flows: "ImportResponseFlows"
+    install_id: str
     knowledge_bases: "ImportResponseKnowledgeBases"
     personas: "ImportResponsePersonas"
     policies: "ImportResponsePolicies"
@@ -40,6 +42,8 @@ class ImportResponse:
         agents = self.agents.to_dict()
 
         flows = self.flows.to_dict()
+
+        install_id = self.install_id
 
         knowledge_bases = self.knowledge_bases.to_dict()
 
@@ -55,6 +59,7 @@ class ImportResponse:
             {
                 "agents": agents,
                 "flows": flows,
+                "install_id": install_id,
                 "knowledge_bases": knowledge_bases,
                 "personas": personas,
                 "policies": policies,
@@ -78,6 +83,8 @@ class ImportResponse:
 
         flows = ImportResponseFlows.from_dict(d.pop("flows"))
 
+        install_id = d.pop("install_id")
+
         knowledge_bases = ImportResponseKnowledgeBases.from_dict(d.pop("knowledge_bases"))
 
         personas = ImportResponsePersonas.from_dict(d.pop("personas"))
@@ -89,6 +96,7 @@ class ImportResponse:
         import_response = cls(
             agents=agents,
             flows=flows,
+            install_id=install_id,
             knowledge_bases=knowledge_bases,
             personas=personas,
             policies=policies,

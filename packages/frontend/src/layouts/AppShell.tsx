@@ -124,7 +124,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
     label: 'Connect',
     items: [
       { to: '/tools', label: 'Tools & MCP', icon: Wrench },
-      { to: '/plugins', label: 'Community nodes', icon: Boxes },
+      { to: '/extensions', label: 'Extensions', icon: Boxes },
       { to: '/models', label: 'Models', icon: Cpu },
       { to: '/routing', label: 'Routing', icon: Waypoints },
       { to: '/credentials', label: 'Credentials', icon: KeyRound },

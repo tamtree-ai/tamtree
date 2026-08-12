@@ -6,25 +6,30 @@
  * mapping (bind credential/model slots to your own) → install as drafts.
  */
 
-import { useMutation, useQuery } from '@tanstack/react-query';
-import { LayoutTemplate } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ChevronDown, LayoutTemplate } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
 import { Button, Input, Modal, fieldClass } from '../components/ui';
 import { ApiError } from '../lib/api';
 import { listCredentials } from '../lib/credentials';
+import { relativeTime } from '../lib/format';
 import { listModelProfiles } from '../lib/models';
 import { usePageHeader } from '../layouts/AppShell';
 import {
   fileToBase64,
+  getInstall,
   grantsAreEmpty,
   importTemplate,
   inspectTemplate,
   listGallery,
+  listInstalls,
   type TemplateGrants,
   type TemplateImportResult,
   type TemplateInspection,
+  type TemplateInstallResource,
+  type TemplateInstallSummary,
   type TemplateSource,
 } from '../lib/templates';
 
@@ -110,7 +115,18 @@ function GrantsPanel({ grants }: { grants: TemplateGrants }) {
   );
 }
 
-function ImportWizard({ source, onClose }: { source: TemplateSource; onClose: () => void }) {
+function ImportWizard({
+  source,
+  onClose,
+  onViewPackage,
+}: {
+  source: TemplateSource;
+  onClose: () => void;
+  /** A5: closes the wizard and expands the new entry in the Installed
+   *  packages section below, since there is no separate package-detail
+   *  route to link to. */
+  onViewPackage: (installId: string) => void;
+}) {
   const [credentialMap, setCredentialMap] = useState<Record<string, string>>({});
   const [modelMap, setModelMap] = useState<Record<string, string>>({});
   const [installed, setInstalled] = useState<TemplateImportResult | null>(null);
@@ -125,11 +141,15 @@ function ImportWizard({ source, onClose }: { source: TemplateSource; onClose: ()
   });
   const credentials = useQuery({ queryKey: ['credentials'], queryFn: listCredentials });
   const profiles = useQuery({ queryKey: ['model-profiles'], queryFn: listModelProfiles });
+  const queryClient = useQueryClient();
 
   const install = useMutation({
     mutationFn: () =>
       importTemplate(source, { credentials: credentialMap, models: modelMap }, acknowledged),
-    onSuccess: setInstalled,
+    onSuccess: (result) => {
+      setInstalled(result);
+      void queryClient.invalidateQueries({ queryKey: ['template-installs'] });
+    },
   });
 
   const report = inspection.data;
@@ -161,9 +181,14 @@ function ImportWizard({ source, onClose }: { source: TemplateSource; onClose: ()
         // triggers and production chat, not test runs.
         description="Everything arrived as drafts — you can test them right away. Publish to turn on triggers and production chat."
         footer={
-          <Button size="sm" onClick={onClose}>
-            Done
-          </Button>
+          <>
+            <Button variant="ghost" size="sm" onClick={() => onViewPackage(installed.install_id)}>
+              View package
+            </Button>
+            <Button size="sm" onClick={onClose}>
+              Done
+            </Button>
+          </>
         }
       >
         <div className="space-y-4">
@@ -415,11 +440,173 @@ function ImportSourceDialog({
   );
 }
 
+/** A5: the package a resource kind links to — `null` for a kind with no
+ *  detail page of its own yet (a persona has only its list page; the two
+ *  declarative-extension kinds get their home on the Extensions page, WS B,
+ *  not built yet). */
+const KIND_LINK: Record<string, ((resourceId: string) => string) | null> = {
+  Flow: (id) => `/flows/${id}/edit`,
+  Agent: (id) => `/agents/${id}`,
+  Skill: (id) => `/skills/${id}`,
+  Persona: null,
+  KnowledgeBase: (id) => `/knowledge/${id}`,
+  Policy: (id) => `/trust/policies/${id}`,
+  KnowledgeSource: null,
+  Node: null,
+};
+
+function sourceBadgeLabel(kind: TemplateInstallSummary['source_kind']): string {
+  if (kind === 'gallery') return 'Gallery';
+  if (kind === 'url') return 'URL';
+  return 'File';
+}
+
+function InstallResourceRow({ resource }: { resource: TemplateInstallResource }) {
+  const label = resource.exists ? (resource.display_name ?? resource.slug) : resource.slug;
+  const linkTo = resource.exists ? KIND_LINK[resource.kind]?.(resource.resource_id) : undefined;
+  return (
+    <li className="flex items-center gap-2 py-1 text-[12.5px]">
+      <span className="w-28 shrink-0 text-ink-3">{resource.kind}</span>
+      {linkTo ? (
+        <Link
+          to={linkTo}
+          className="text-brand-ink underline-offset-2 hover:underline"
+        >
+          {label}
+        </Link>
+      ) : (
+        <span className={resource.exists ? 'text-ink-2' : 'text-ink-3 line-through'}>{label}</span>
+      )}
+      {!resource.exists && (
+        <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-[11px] text-ink-3">
+          deleted
+        </span>
+      )}
+    </li>
+  );
+}
+
+function InstallRow({
+  install,
+  expanded,
+  onToggle,
+}: {
+  install: TemplateInstallSummary;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  const detail = useQuery({
+    queryKey: ['template-install', install.id],
+    queryFn: () => getInstall(install.id),
+    enabled: expanded,
+  });
+
+  return (
+    <li className="border-b border-line last:border-b-0">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={expanded}
+        className="flex w-full items-center gap-3 px-4.5 py-3 text-left hover:bg-surface-2"
+      >
+        <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-ink">
+          {install.package_name}{' '}
+          <span className="font-normal text-ink-3">v{install.package_version}</span>
+        </span>
+        <span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-[11.5px] text-ink-2">
+          {sourceBadgeLabel(install.source_kind)}
+        </span>
+        <span className="w-20 shrink-0 text-right text-[12px] text-ink-3">
+          {relativeTime(install.created_at)}
+        </span>
+        <span className="w-28 shrink-0 truncate text-right text-[12px] text-ink-3">
+          {install.imported_by_name ?? 'Unknown'}
+        </span>
+        <span className="w-20 shrink-0 text-right text-[12px] tabular-nums text-ink-3">
+          {install.resource_count} {install.resource_count === 1 ? 'resource' : 'resources'}
+        </span>
+        <ChevronDown
+          aria-hidden
+          className={`h-4 w-4 shrink-0 text-ink-3 transition-transform ${expanded ? 'rotate-180' : ''}`}
+        />
+      </button>
+      {expanded && (
+        <div className="border-t border-line bg-surface-2 px-4.5 py-3">
+          {detail.isLoading && <p className="text-[12.5px] text-ink-3">Loading…</p>}
+          {detail.isError && (
+            <p className="text-[12.5px] text-danger-ink">
+              Couldn’t load this package’s resources.
+            </p>
+          )}
+          {detail.data && (
+            <ul>
+              {detail.data.resources.map((resource) => (
+                <InstallResourceRow key={`${resource.kind}/${resource.slug}`} resource={resource} />
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** A5: what each import created — above the gallery, since what you already
+ *  have reads before what you could add. Renders nothing on a workspace with
+ *  no installs, so a fresh workspace sees today's page unchanged. */
+function InstalledPackages({
+  highlightInstallId,
+}: {
+  /** Set right after an install, to land it pre-expanded — see the wizard's
+   *  "View package" action, which is the only way to reach this without
+   *  reading the whole list. */
+  highlightInstallId: string | null;
+}) {
+  const installs = useQuery({ queryKey: ['template-installs'], queryFn: listInstalls });
+  const [expandedId, setExpandedId] = useState<string | null>(highlightInstallId);
+  useEffect(() => {
+    if (highlightInstallId) setExpandedId(highlightInstallId);
+  }, [highlightInstallId]);
+
+  // A failed fetch must not read as "no installs" — that's a fact worth
+  // showing, distinct from staying silent for a genuinely empty workspace.
+  if (installs.isError) {
+    return (
+      <div className="mb-8">
+        <h2 className="text-[14px] font-semibold text-ink">Installed packages</h2>
+        <p className="mt-3 text-sm text-danger-ink">Couldn’t load your installed packages.</p>
+      </div>
+    );
+  }
+
+  const items = installs.data?.items ?? [];
+  if (items.length === 0) return null;
+
+  return (
+    <div className="mb-8">
+      <h2 className="text-[14px] font-semibold text-ink">Installed packages</h2>
+      <div className="mt-3 overflow-hidden rounded border border-line bg-surface">
+        <ul>
+          {items.map((install) => (
+            <InstallRow
+              key={install.id}
+              install={install}
+              expanded={expandedId === install.id}
+              onToggle={() => setExpandedId((current) => (current === install.id ? null : install.id))}
+            />
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
 export function TemplatesPage() {
   usePageHeader({ title: 'Templates', icon: LayoutTemplate });
   const gallery = useQuery({ queryKey: ['template-gallery'], queryFn: listGallery });
   const [picking, setPicking] = useState(false);
   const [source, setSource] = useState<TemplateSource | null>(null);
+  const [highlightInstallId, setHighlightInstallId] = useState<string | null>(null);
 
   return (
     <div className="p-8">
@@ -432,6 +619,8 @@ export function TemplatesPage() {
         </div>
         <Button onClick={() => setPicking(true)}>Import from file or URL</Button>
       </div>
+
+      <InstalledPackages highlightInstallId={highlightInstallId} />
 
       {gallery.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
       {gallery.isError && (
@@ -477,7 +666,16 @@ export function TemplatesPage() {
           }}
         />
       )}
-      {source && <ImportWizard source={source} onClose={() => setSource(null)} />}
+      {source && (
+        <ImportWizard
+          source={source}
+          onClose={() => setSource(null)}
+          onViewPackage={(installId) => {
+            setHighlightInstallId(installId);
+            setSource(null);
+          }}
+        />
+      )}
     </div>
   );
 }

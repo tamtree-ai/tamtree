@@ -36,6 +36,7 @@ import { RerankProfileSelect } from '../components/knowledge/RerankProfileSelect
 import { Button, ConfirmDialog, Disclosure, EmptyState, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, MetaBar, PageHeader, RailEmpty, RailStat, RailWidget, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton, Slider, StickyActionBar, Table, TagInput, Td, Th, Tr, useToast } from '../components/ui';
 import { usePageHeader, useLeaveGuard } from '../layouts/AppShell';
 import { ExtensionConfigForm, type ExtensionConfigValue } from '../components/knowledge/ExtensionConfigForm';
+import { TemplateOriginChip } from '../components/TemplateOriginChip';
 import { listExtensions } from '../lib/extensions';
 import { listVectorStoreConnections, storeLabel } from '../lib/vectorStores';
 import { StoragePicker, type StorageChoice } from '../components/knowledge/StoragePicker';
@@ -513,15 +514,18 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
       <div className={WRAPPER}>
         <PageHeader
           eyebrow={
-            <MetaBar
-              items={[
-                `${docs.length} ${docs.length === 1 ? 'document' : 'documents'} · ${kb.chunk_count} indexed`,
-                <span key="storage">
-                  Storage: <StorageName kb={kb} />
-                </span>,
-                lastSyncedLabel(kb.last_synced_at),
-              ]}
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              <MetaBar
+                items={[
+                  `${docs.length} ${docs.length === 1 ? 'document' : 'documents'} · ${kb.chunk_count} indexed`,
+                  <span key="storage">
+                    Storage: <StorageName kb={kb} />
+                  </span>,
+                  lastSyncedLabel(kb.last_synced_at),
+                ]}
+              />
+              <TemplateOriginChip kind="KnowledgeBase" resourceId={kb.id} />
+            </div>
           }
           title={
             <span className="flex items-center gap-3">

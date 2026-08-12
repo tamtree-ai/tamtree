@@ -6314,6 +6314,10 @@
             "title": "Flows",
             "type": "object"
           },
+          "install_id": {
+            "title": "Install Id",
+            "type": "string"
+          },
           "knowledge_bases": {
             "additionalProperties": {
               "type": "string"
@@ -6344,6 +6348,7 @@
           }
         },
         "required": [
+          "install_id",
           "flows",
           "agents",
           "skills",
@@ -6576,6 +6581,196 @@
           "security"
         ],
         "title": "InspectResponse",
+        "type": "object"
+      },
+      "InstallDetailOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "imported_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported By Name"
+          },
+          "package_name": {
+            "title": "Package Name",
+            "type": "string"
+          },
+          "package_version": {
+            "title": "Package Version",
+            "type": "string"
+          },
+          "resource_count": {
+            "title": "Resource Count",
+            "type": "integer"
+          },
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/InstallResourceOut"
+            },
+            "title": "Resources",
+            "type": "array"
+          },
+          "source_kind": {
+            "title": "Source Kind",
+            "type": "string"
+          },
+          "source_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ref"
+          }
+        },
+        "required": [
+          "id",
+          "package_name",
+          "package_version",
+          "source_kind",
+          "source_ref",
+          "imported_by_name",
+          "created_at",
+          "resource_count",
+          "resources"
+        ],
+        "title": "InstallDetailOut",
+        "type": "object"
+      },
+      "InstallListOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/InstallSummaryOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "InstallListOut",
+        "type": "object"
+      },
+      "InstallResourceOut": {
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "exists": {
+            "title": "Exists",
+            "type": "boolean"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "resource_id": {
+            "title": "Resource Id",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "slug",
+          "resource_id",
+          "display_name",
+          "exists"
+        ],
+        "title": "InstallResourceOut",
+        "type": "object"
+      },
+      "InstallSummaryOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "imported_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported By Name"
+          },
+          "package_name": {
+            "title": "Package Name",
+            "type": "string"
+          },
+          "package_version": {
+            "title": "Package Version",
+            "type": "string"
+          },
+          "resource_count": {
+            "title": "Resource Count",
+            "type": "integer"
+          },
+          "source_kind": {
+            "title": "Source Kind",
+            "type": "string"
+          },
+          "source_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ref"
+          }
+        },
+        "required": [
+          "id",
+          "package_name",
+          "package_version",
+          "source_kind",
+          "source_ref",
+          "imported_by_name",
+          "created_at",
+          "resource_count"
+        ],
+        "title": "InstallSummaryOut",
         "type": "object"
       },
       "InviteCreate": {
@@ -9398,6 +9593,40 @@
         "title": "OptionsResult",
         "type": "object"
       },
+      "OriginOut": {
+        "properties": {
+          "imported_at": {
+            "format": "date-time",
+            "title": "Imported At",
+            "type": "string"
+          },
+          "install_id": {
+            "title": "Install Id",
+            "type": "string"
+          },
+          "package_name": {
+            "title": "Package Name",
+            "type": "string"
+          },
+          "package_version": {
+            "title": "Package Version",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "install_id",
+          "package_name",
+          "package_version",
+          "slug",
+          "imported_at"
+        ],
+        "title": "OriginOut",
+        "type": "object"
+      },
       "PackageOut": {
         "description": "One declared package and what it resolved to (CN6).",
         "properties": {
@@ -11234,6 +11463,95 @@
           "next_cursor"
         ],
         "title": "RunPage",
+        "type": "object"
+      },
+      "ScaffoldFamilyOut": {
+        "properties": {
+          "family": {
+            "description": "The URL-facing family name \u2014 the entry-point group without `tamtree.`.",
+            "title": "Family",
+            "type": "string"
+          },
+          "group": {
+            "description": "The entry-point group itself, e.g. `tamtree.nodes`.",
+            "title": "Group",
+            "type": "string"
+          },
+          "tiers": {
+            "items": {
+              "$ref": "#/components/schemas/ScaffoldTierOut"
+            },
+            "title": "Tiers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "family",
+          "group",
+          "tiers"
+        ],
+        "title": "ScaffoldFamilyOut",
+        "type": "object"
+      },
+      "ScaffoldFamilyPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ScaffoldFamilyOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ScaffoldFamilyPage",
+        "type": "object"
+      },
+      "ScaffoldTierOut": {
+        "description": "One family's answer for one authoring tier (B5).",
+        "properties": {
+          "command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The exact `tamtree new \u2026` invocation, with `<name>` where the author types theirs. Null when `tamtree new` would refuse the pair today, so a UI cannot offer a command the CLI does not accept.",
+            "title": "Command"
+          },
+          "supported": {
+            "description": "\u00a717.8's capability matrix (`SUPPORTED_TIERS`) accepts this family/tier pair. Says nothing about whether a scaffold exists for it yet \u2014 see `command`.",
+            "title": "Supported",
+            "type": "boolean"
+          },
+          "tier": {
+            "description": "\"code\" or \"declarative\".",
+            "title": "Tier",
+            "type": "string"
+          },
+          "unavailable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why `tamtree new` refuses, in its own words \u2014 either the matrix forbidding the tier, or the tier being allowed with no template shipped yet. Null exactly when `command` is set.",
+            "title": "Unavailable"
+          }
+        },
+        "required": [
+          "tier",
+          "supported"
+        ],
+        "title": "ScaffoldTierOut",
         "type": "object"
       },
       "ScanFindingOut": {

@@ -59,12 +59,41 @@ export interface TemplateSource {
 }
 
 export interface TemplateImportResult {
+  install_id: string;
   flows: Record<string, string>;
   agents: Record<string, string>;
   skills: Record<string, string>;
   personas: Record<string, string>;
   knowledge_bases: Record<string, string>;
   policies: Record<string, string>;
+}
+
+/** A3: one row per `POST /api/templates/import` call. */
+export interface TemplateInstallSummary {
+  id: string;
+  package_name: string;
+  package_version: string;
+  source_kind: 'gallery' | 'url' | 'file';
+  source_ref: string | null;
+  /** The importer's display name, already resolved server-side — `null` for
+   *  an api-key import or a since-deleted user. */
+  imported_by_name: string | null;
+  created_at: string;
+  resource_count: number;
+}
+
+export interface TemplateInstallResource {
+  kind: string;
+  slug: string;
+  resource_id: string;
+  /** `null` when `exists` is `false` (A1 tombstone) — the resource was
+   *  deleted after import, so there is nothing left to name. */
+  display_name: string | null;
+  exists: boolean;
+}
+
+export interface TemplateInstallDetail extends TemplateInstallSummary {
+  resources: TemplateInstallResource[];
 }
 
 export interface GalleryEntry {
@@ -74,6 +103,27 @@ export interface GalleryEntry {
 }
 
 export const listGallery = () => api<{ items: GalleryEntry[] }>('/api/templates/gallery');
+
+/** A3: "what did package X give me" — every install in this workspace,
+ *  newest first. */
+export const listInstalls = () =>
+  api<{ items: TemplateInstallSummary[] }>('/api/templates/installs');
+
+export const getInstall = (installId: string) =>
+  api<TemplateInstallDetail>(`/api/templates/installs/${installId}`);
+
+/** A4: "where did this resource come from" — one recorded install, or a 404
+ *  when this resource (or its workspace) has no provenance on record. */
+export interface TemplateOrigin {
+  install_id: string;
+  package_name: string;
+  package_version: string;
+  slug: string;
+  imported_at: string;
+}
+
+export const getOrigin = (kind: string, resourceId: string) =>
+  api<TemplateOrigin>(`/api/templates/origin/${kind}/${resourceId}`);
 
 export const inspectTemplate = (source: TemplateSource) =>
   api<TemplateInspection>('/api/templates/inspect', { method: 'POST', body: source });

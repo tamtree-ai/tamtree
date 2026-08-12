@@ -28,6 +28,7 @@ import { AgentInitialTile } from '../components/agents/AgentInitialTile';
 import { AgentConfigSections } from '../components/attachments/AgentConfigSections';
 import { useAgentEditor } from '../components/attachments/useAgentEditor';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
+import { TemplateOriginChip } from '../components/TemplateOriginChip';
 import { Button, MetaBar, PageHeader, Skeleton, StickyActionBar, useToast } from '../components/ui';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { getAgentInsights } from '../lib/agents';
@@ -202,7 +203,12 @@ export function AgentDetailPage() {
       <div className={DETAIL_PAGE_WRAPPER}>
         <PageHeader
           eyebrow={
-            <MetaBar items={[`v${agent.version}`, <AgentUsagePopover key="usage" agentId={id} />]} />
+            <div className="flex flex-wrap items-center gap-2">
+              <MetaBar
+                items={[`v${agent.version}`, <AgentUsagePopover key="usage" agentId={id} />]}
+              />
+              <TemplateOriginChip kind="Agent" resourceId={id} />
+            </div>
           }
           title={
             <span className="flex items-center gap-3">

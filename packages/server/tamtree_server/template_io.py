@@ -1097,8 +1097,16 @@ async def _install_template_package(
             {"vid": version_id, "id": skill_id},
         )
         # D-SK4 provenance: "from template" is a server-set kind, recorded here
-        # so the skills page can say where an installed skill came from.
-        await upsert_source_ref(conn, workspace_id, skill_id, kind="template")
+        # so the skills page can say where an installed skill came from — with
+        # the package name, so it says *which* template rather than just "a
+        # template" (A2).
+        await upsert_source_ref(
+            conn,
+            workspace_id,
+            skill_id,
+            kind="template",
+            source_name=package.manifest.metadata.name,
+        )
         result.skills[skill.metadata.name] = skill_id
         result.skill_versions[skill.metadata.name] = version_id
 

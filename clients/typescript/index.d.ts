@@ -3039,6 +3039,8 @@ export interface components {
             flows: {
                 [key: string]: string;
             };
+            /** Install Id */
+            install_id: string;
             /** Knowledge Bases */
             knowledge_bases: {
                 [key: string]: string;
@@ -3123,6 +3125,70 @@ export interface components {
             security: components["schemas"]["SecuritySummary"];
             /** Version */
             version: string;
+        };
+        /** InstallDetailOut */
+        InstallDetailOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Imported By Name */
+            imported_by_name: string | null;
+            /** Package Name */
+            package_name: string;
+            /** Package Version */
+            package_version: string;
+            /** Resource Count */
+            resource_count: number;
+            /** Resources */
+            resources: components["schemas"]["InstallResourceOut"][];
+            /** Source Kind */
+            source_kind: string;
+            /** Source Ref */
+            source_ref: string | null;
+        };
+        /** InstallListOut */
+        InstallListOut: {
+            /** Items */
+            items: components["schemas"]["InstallSummaryOut"][];
+        };
+        /** InstallResourceOut */
+        InstallResourceOut: {
+            /** Display Name */
+            display_name: string | null;
+            /** Exists */
+            exists: boolean;
+            /** Kind */
+            kind: string;
+            /** Resource Id */
+            resource_id: string;
+            /** Slug */
+            slug: string;
+        };
+        /** InstallSummaryOut */
+        InstallSummaryOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Imported By Name */
+            imported_by_name: string | null;
+            /** Package Name */
+            package_name: string;
+            /** Package Version */
+            package_version: string;
+            /** Resource Count */
+            resource_count: number;
+            /** Source Kind */
+            source_kind: string;
+            /** Source Ref */
+            source_ref: string | null;
         };
         /** InviteCreate */
         InviteCreate: {
@@ -4168,6 +4234,22 @@ export interface components {
              */
             truncated: boolean;
         };
+        /** OriginOut */
+        OriginOut: {
+            /**
+             * Imported At
+             * Format: date-time
+             */
+            imported_at: string;
+            /** Install Id */
+            install_id: string;
+            /** Package Name */
+            package_name: string;
+            /** Package Version */
+            package_version: string;
+            /** Slug */
+            slug: string;
+        };
         /**
          * PackageOut
          * @description One declared package and what it resolved to (CN6).
@@ -4914,12 +4996,75 @@ export interface components {
             /** Status */
             status: string;
         };
+        /**
+         * RunOutputOut
+         * @description The run's own assembled output (`runs.output_ref`) — the explicit
+         *     `respond_to_webhook` step if the flow has one, else the last step that
+         *     wrote a doc. `None`/empty ports on a run with no such step (still
+         *     correct: not every flow produces one).
+         */
+        RunOutputOut: {
+            /** Output Ref */
+            output_ref: string | null;
+            /** Ports */
+            ports: {
+                [key: string]: {
+                    [key: string]: unknown;
+                }[];
+            };
+        };
         /** RunPage */
         RunPage: {
             /** Items */
             items: components["schemas"]["RunOut"][];
             /** Next Cursor */
             next_cursor: string | null;
+        };
+        /** ScaffoldFamilyOut */
+        ScaffoldFamilyOut: {
+            /**
+             * Family
+             * @description The URL-facing family name — the entry-point group without `tamtree.`.
+             */
+            family: string;
+            /**
+             * Group
+             * @description The entry-point group itself, e.g. `tamtree.nodes`.
+             */
+            group: string;
+            /** Tiers */
+            tiers: components["schemas"]["ScaffoldTierOut"][];
+        };
+        /** ScaffoldFamilyPage */
+        ScaffoldFamilyPage: {
+            /** Items */
+            items: components["schemas"]["ScaffoldFamilyOut"][];
+        };
+        /**
+         * ScaffoldTierOut
+         * @description One family's answer for one authoring tier (B5).
+         */
+        ScaffoldTierOut: {
+            /**
+             * Command
+             * @description The exact `tamtree new …` invocation, with `<name>` where the author types theirs. Null when `tamtree new` would refuse the pair today, so a UI cannot offer a command the CLI does not accept.
+             */
+            command?: string | null;
+            /**
+             * Supported
+             * @description §17.8's capability matrix (`SUPPORTED_TIERS`) accepts this family/tier pair. Says nothing about whether a scaffold exists for it yet — see `command`.
+             */
+            supported: boolean;
+            /**
+             * Tier
+             * @description "code" or "declarative".
+             */
+            tier: string;
+            /**
+             * Unavailable
+             * @description Why `tamtree new` refuses, in its own words — either the matrix forbidding the tier, or the tier being allowed with no template shipped yet. Null exactly when `command` is set.
+             */
+            unavailable?: string | null;
         };
         /** ScanFindingOut */
         ScanFindingOut: {
@@ -5355,6 +5500,8 @@ export interface components {
             flow_version: number;
             /** Id */
             id: string;
+            /** Output Ref */
+            output_ref?: string | null;
             /** Started At */
             started_at: string | null;
             /** Status */

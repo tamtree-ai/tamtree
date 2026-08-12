@@ -18,6 +18,7 @@ import { FileText, History, ShieldCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
+import { TemplateOriginChip } from '../components/TemplateOriginChip';
 import { Badge, Button, DETAIL_GRID_COLUMNS, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, MetaBar, PageHeader, Section, StickyActionBar, fieldClass } from '../components/ui';
 import { usePageHeader } from '../layouts/AppShell';
 import { listEvalSuites } from '../lib/evals';
@@ -107,12 +108,15 @@ export function PolicyDetailPage() {
       <div className={DETAIL_PAGE_WRAPPER}>
         <PageHeader
           eyebrow={
-            <MetaBar
-              items={[
-                enforcementBadge(policy),
-                `Updated ${formatTimestamp(policy.updated_at)}`,
-              ]}
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              <MetaBar
+                items={[
+                  enforcementBadge(policy),
+                  `Updated ${formatTimestamp(policy.updated_at)}`,
+                ]}
+              />
+              <TemplateOriginChip kind="Policy" resourceId={policy.id} />
+            </div>
           }
           title={policy.name}
           lede="Every agent reads this before every reply."

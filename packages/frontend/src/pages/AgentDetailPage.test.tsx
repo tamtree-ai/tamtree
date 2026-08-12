@@ -9,6 +9,7 @@ import { ToastProvider } from '../components/ui';
 
 import type { Agent, AgentInsights, AgentUsageFlow } from '../lib/agents';
 import { AgentDetailPage } from './AgentDetailPage';
+import { DETAIL_GRID } from '../components/ui';
 import { HeaderHarness } from '../test/header-harness';
 
 const AGENT: Agent = {
@@ -239,11 +240,18 @@ describe('AgentDetailPage', () => {
     // the page cap and capped the editor column instead of the rail, so the
     // extra width goes to the rail's now-flexible track — the editor track
     // keeps `minmax(0, …)`, the fix this test guards.
+    //
+    // The declaration is a class now, not an inline `gridTemplateColumns`: the
+    // page used to carry a private fork of the string precisely because an
+    // inline style is unreachable by any breakpoint. Asserting the shared
+    // constant is on the element is the stronger check — `detail-layout.test.ts`
+    // owns what that constant says, so the two cannot drift.
     stubApi();
     const { container } = mount();
     await screen.findByRole('heading', { name: 'Support Lead' });
     const grid = container.querySelector<HTMLElement>('div.grid');
-    expect(grid?.style.gridTemplateColumns).toBe('minmax(0, 760px) minmax(320px, 1fr)');
+    expect(grid?.className).toBe(DETAIL_GRID);
+    expect(DETAIL_GRID).toContain('minmax(0,760px)');
   });
 
   it('shows the save bar only once something changed, with no version chrome (D-AI10)', async () => {

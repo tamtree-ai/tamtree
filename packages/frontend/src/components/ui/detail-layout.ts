@@ -26,12 +26,13 @@ export const DETAIL_PAGE_WRAPPER =
 /**
  * The two-column grid, as classes.
  *
- * This replaces `DETAIL_GRID_COLUMNS`, which was applied as
+ * This replaced `DETAIL_GRID_COLUMNS`, which was applied as
  * `style={{ gridTemplateColumns: … }}` — an inline style, which no media query
  * and no Tailwind breakpoint can reach. A page that wanted the columns to stack
  * on a narrow window could not express that *and* keep using the shared
  * constant. It had to fork, and four private forks of this exact string is
- * what the tree actually contained.
+ * what the tree actually contained. All five call sites are gone and the
+ * deprecated export with them, so there is no longer a shape to fork.
  *
  * The layout it could not express is the one it needs. Measured at a 1024px
  * viewport, the editor track came out at **384px against the rail's 320px** —
@@ -51,12 +52,6 @@ export const DETAIL_PAGE_WRAPPER =
  */
 export const DETAIL_GRID =
   'grid grid-cols-1 gap-6 @[880px]/detail:grid-cols-[minmax(0,760px)_minmax(320px,1fr)]';
-
-/**
- * @deprecated Use `DETAIL_GRID`. Kept while the detail pages that inline this
- * are migrated; as an inline style it cannot be made responsive.
- */
-export const DETAIL_GRID_COLUMNS = 'minmax(0, 760px) minmax(320px, 1fr)';
 
 /** The rail column: sticky, top-aligned, and read-only by construction.
  *

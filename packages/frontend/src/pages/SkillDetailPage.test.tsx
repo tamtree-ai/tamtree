@@ -222,7 +222,9 @@ describe('SkillDetailPage', () => {
 
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'humanizer-2' } });
     expect(await screen.findByRole('region', { name: 'Unsaved changes' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Save & re-check' })).toBeEnabled();
+    // Save lives in the sticky hero now, so it is on screen from the start —
+    // what an edit changes is whether it can be pressed.
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
   });
 
   it('IS8 — opening a skill and saving it back is not even reachable while untouched', async () => {
@@ -231,8 +233,11 @@ describe('SkillDetailPage', () => {
     await screen.findByLabelText('Name');
 
     // Nothing was edited, so there is nothing to save: the bar never appears,
-    // and the stored string cannot be rewritten by looking at it.
-    expect(screen.queryByRole('button', { name: 'Save & re-check' })).not.toBeInTheDocument();
+    // Save is disabled, and the stored string cannot be rewritten by looking at
+    // it. The guarantee is the same one it always was — the button moved into
+    // the hero, so "unreachable" is now "cannot be pressed" rather than "is not
+    // rendered".
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
 
     // Edit, then undo the edit by hand — still clean, still nothing to save.
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'humanize' } });
@@ -241,6 +246,7 @@ describe('SkillDetailPage', () => {
     await waitFor(() =>
       expect(screen.queryByRole('region', { name: 'Unsaved changes' })).not.toBeInTheDocument(),
     );
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
   });
 
   it('composes the frontmatter back on save, and only then drops unknown keys', async () => {
@@ -252,7 +258,7 @@ describe('SkillDetailPage', () => {
     fireEvent.change(screen.getByLabelText('When should agents use this?'), {
       target: { value: 'Use when a draft reads like a press release.' },
     });
-    fireEvent.click(await screen.findByRole('button', { name: 'Save & re-check' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save changes' }));
 
     await waitFor(() => expect(patched).toHaveLength(1));
     expect(patched[0].content_md).toContain('name: humanizer');

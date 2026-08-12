@@ -14,13 +14,13 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileText, History, ShieldCheck } from 'lucide-react';
+import { FileText, History, MoreHorizontal, ShieldCheck, Users } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
 import { TemplateOriginChip } from '../components/TemplateOriginChip';
-import { Badge, Button, DETAIL_GRID_COLUMNS, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, MetaBar, PageHeader, Section, StickyActionBar, Textarea } from '../components/ui';
-import { usePageHeader } from '../layouts/AppShell';
+import { Badge, Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, IdentityTile, Menu, MenuContent, MenuItem, MenuTrigger, MetaBar, PageHeader, RailWidget, Section, Skeleton, StickyActionBar, Textarea } from '../components/ui';
+import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { listEvalSuites } from '../lib/evals';
 import { formatTimestamp } from '../lib/format';
 import { getJudgeProfile, listGuardrails, actionOutcome } from '../lib/guardrails';
@@ -29,6 +29,7 @@ import {
   listPolicies,
   listPolicyVersions,
   updatePolicy,
+  deletePolicy,
   type Policy,
   type PolicyVersion,
 } from '../lib/policies';
@@ -86,17 +87,57 @@ export function PolicyDetailPage() {
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
 
+  /* `beforeunload` covers leaving the tab; this covers the shell header's back
+     link, which is a client-side navigation the browser never sees. Both, or
+     the guard only works when you close the window. */
+  useLeaveGuard(
+    dirty
+      ? (event) => {
+          if (!window.confirm('Discard unsaved changes?')) event.preventDefault();
+        }
+      : null,
+  );
+
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const remove = useMutation({
+    mutationFn: () => deletePolicy(id!),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['policies'] });
+      navigate('/trust');
+    },
+  });
+
   if (policies.isLoading) {
+    /* The same frame, wrapper and grid constants the loaded page uses — which
+       is what makes the loading→loaded swap unable to reflow. A centred
+       "Loading…" cannot promise that, and it also tells you nothing about what
+       is arriving. */
     return (
-      <div className="p-8">
-        <p className="mt-6 text-sm text-ink-3">Loading…</p>
+      <div className={DETAIL_PAGE_FRAME}>
+        <div className={DETAIL_PAGE_WRAPPER}>
+          <div className="flex flex-col gap-3">
+            <Skeleton className="h-4 w-56" />
+            <Skeleton className="h-8 w-80" />
+            <Skeleton className="h-5 w-96" />
+          </div>
+          <div className={DETAIL_GRID}>
+            <div className={DETAIL_COLUMN}>
+              <Skeleton className="h-6 w-40" />
+              <Skeleton className="h-[420px] w-full rounded" />
+            </div>
+            <div className={DETAIL_RAIL_SCROLLING}>
+              <Skeleton className="h-40 w-full rounded" />
+              <Skeleton className="h-24 w-full rounded" />
+            </div>
+          </div>
+        </div>
       </div>
     );
   }
 
   if (!policy) {
     return (
-      <div className="p-8">
+      <div className={DETAIL_PAGE_FRAME}>
         <p className="text-sm text-ink-3">This policy doesn’t exist, or it was removed.</p>
       </div>
     );
@@ -106,6 +147,7 @@ export function PolicyDetailPage() {
     <div className={DETAIL_PAGE_FRAME_STICKY}>
       <div className={DETAIL_PAGE_WRAPPER}>
         <PageHeader
+          sticky
           eyebrow={
             <div className="flex flex-wrap items-center gap-2">
               <MetaBar
@@ -117,16 +159,51 @@ export function PolicyDetailPage() {
               <TemplateOriginChip kind="Policy" resourceId={policy.id} />
             </div>
           }
-          title={policy.name}
+          title={
+            <span className="flex items-center gap-3">
+              <IdentityTile id={policy.id} label={policy.name} />
+              {policy.name}
+            </span>
+          }
           lede="Every agent reads this before every reply."
           actions={
-            <Button
-              variant="ghost"
-              icon={<History className="h-4 w-4" aria-hidden />}
-              onClick={() => setShowHistory((open) => !open)}
-            >
-              {showHistory ? 'Hide history' : 'History'}
-            </Button>
+            /* Cluster order: secondaries, the overflow menu, then the one
+               primary. Save is `disabled` while the form is clean rather than
+               absent — a button that appears when you touch a field is a button
+               you cannot find before you touch one. */
+            <>
+              <Button
+                variant="ghost"
+                icon={<History className="h-4 w-4" aria-hidden />}
+                onClick={() => setShowHistory((open) => !open)}
+              >
+                {showHistory ? 'Hide history' : 'History'}
+              </Button>
+              {canGovern && (
+                <Menu>
+                  <MenuTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={`More actions for ${policy.name}`}
+                      className="rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+                    >
+                      <MoreHorizontal size={15} aria-hidden />
+                    </button>
+                  </MenuTrigger>
+                  <MenuContent align="end">
+                    <MenuItem danger onSelect={() => setConfirmingDelete(true)}>
+                      Delete policy
+                    </MenuItem>
+                  </MenuContent>
+                </Menu>
+              )}
+              <Button
+                disabled={!dirty || locked || save.isPending}
+                onClick={() => save.mutate()}
+              >
+                {save.isPending ? 'Saving…' : `Save as v${policy.version + 1}`}
+              </Button>
+            </>
           }
         />
 
@@ -137,8 +214,8 @@ export function PolicyDetailPage() {
           </p>
         )}
 
-      <div className="grid gap-6" style={{ gridTemplateColumns: DETAIL_GRID_COLUMNS }}>
-        <div className="flex flex-col gap-5">
+      <div className={DETAIL_GRID}>
+        <div className={DETAIL_COLUMN}>
           <Section
             density="page"
             icon={FileText}
@@ -176,7 +253,7 @@ export function PolicyDetailPage() {
           )}
         </div>
 
-        <div className="sticky top-20 flex flex-col gap-4 self-start">
+        <div className={DETAIL_RAIL_SCROLLING}>
           <EnforcementPanel policy={policy} />
           <AppliesTo policy={policy} />
           {canGovern && (
@@ -192,9 +269,9 @@ export function PolicyDetailPage() {
       </div>
       </div>
 
-      {/* Saving is append-only, so the label names the version it will write —
-          this is the one place the plain-save rule bends, because "Save" would
-          hide that the old version survives. */}
+      {/* Saving is append-only, so the hero's primary names the version it will
+          write — this is the one place the plain-save rule bends, because
+          "Save" would hide that the old version survives. */}
       <StickyActionBar
         visible={dirty && !locked}
         label="Unsaved policy changes"
@@ -208,15 +285,22 @@ export function PolicyDetailPage() {
           )
         }
         actions={
-          <>
-            <Button variant="ghost" disabled={save.isPending} onClick={() => setDraft(null)}>
-              Discard
-            </Button>
-            <Button disabled={save.isPending} onClick={() => save.mutate()}>
-              {save.isPending ? 'Saving…' : `Save as v${policy.version + 1}`}
-            </Button>
-          </>
+          <Button variant="ghost" disabled={save.isPending} onClick={() => setDraft(null)}>
+            Discard
+          </Button>
         }
+      />
+
+      <ConfirmDialog
+        isOpen={confirmingDelete}
+        title={`Delete “${policy.name}”?`}
+        description="Agents stop reading it on their next turn. Its version history goes with it."
+        confirmLabel="Delete policy"
+        danger
+        isConfirming={remove.isPending}
+        error={remove.isError ? 'Could not delete this policy.' : null}
+        onClose={() => setConfirmingDelete(false)}
+        onConfirm={() => remove.mutate()}
       />
     </div>
   );
@@ -344,9 +428,8 @@ function EnforcementPanel({ policy }: { policy: Policy }) {
   const gated = mandatory && policySuites.length > 0;
 
   return (
-    <section className="rounded border border-line bg-surface p-4">
-      <h2 className="text-lg font-semibold text-ink">How it’s enforced</h2>
-      <ul className="mt-1">
+    <RailWidget icon={ShieldCheck} label="How it’s enforced">
+      <ul>
         <EnforcementRow title="Read by every agent, every turn" state="Always on" tone="on">
           Compiled into the very top of each agent’s instructions, before anything else it is
           told.
@@ -420,16 +503,15 @@ function EnforcementPanel({ policy }: { policy: Policy }) {
           )}
         </EnforcementRow>
       </ul>
-    </section>
+    </RailWidget>
   );
 }
 
 function AppliesTo({ policy }: { policy: Policy }) {
   const mandatory = policy.enforcement === 'mandatory';
   return (
-    <section className="rounded border border-line bg-surface p-4">
-      <h2 className="text-lg font-semibold text-ink">Applies to</h2>
-      <p className="mt-1 text-sm text-ink-2">
+    <RailWidget icon={Users} label="Applies to">
+      <p className="text-sm text-ink-2">
         {mandatory ? (
           <>
             <span className="font-medium text-ink">All agents</span> · no opt-out. Imported
@@ -442,6 +524,6 @@ function AppliesTo({ policy }: { policy: Policy }) {
           </>
         )}
       </p>
-    </section>
+    </RailWidget>
   );
 }

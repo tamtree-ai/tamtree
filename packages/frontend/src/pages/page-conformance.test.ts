@@ -65,6 +65,12 @@ import { describe, expect, it } from 'vitest';
  *
  * `field-class` matches the **identifier**, not a class string, so
  * `` `${fieldClass} w-auto` `` cannot evade it by interpolation.
+ *
+ * There was a `deprecated-grid` rule here for `DETAIL_GRID_COLUMNS`. It is gone
+ * because the export is: with nothing to import, a reference fails typecheck
+ * before it reaches a test, and a locally re-declared one is what
+ * `private-frame` is for. A rule that cannot fire teaches nothing and reads as
+ * coverage.
  */
 const RULES: Record<string, RegExp> = {
   'raw-table': /<(?:table|th|td)[\s>]/,
@@ -78,7 +84,6 @@ const RULES: Record<string, RegExp> = {
   'tailwind-palette':
     /\b(?:text|bg|border|ring|fill|stroke|from|to|via)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3}\b/,
   'deep-ui-import': /from '(?:\.\.?\/)+components\/ui\/[a-z-]+'/,
-  'deprecated-grid': /\bDETAIL_GRID_COLUMNS\b/,
   'private-frame': /^const DETAIL_[A-Z_]+\s*=/m,
   'inline-grid-cols': /gridTemplateColumns/,
   'loading-text': />\s*Loading[….]/,
@@ -123,6 +128,52 @@ const LISTING_PAGES = [
 ];
 
 /**
+ * Every page the `/foundations/form` benchmark governs — the editable ones. A
+ * read-only detail page (`RunDetailPage`) has no `StickyActionBar` and nothing
+ * for `no-save-in-bar` to say.
+ */
+const EDITABLE_DETAIL_PAGES = [
+  'src/pages/AgentDetailPage.tsx',
+  'src/pages/KnowledgeDetailPage.tsx',
+  'src/pages/McpServerDetailPage.tsx',
+  'src/pages/PolicyDetailPage.tsx',
+  'src/pages/SkillDetailPage.tsx',
+];
+
+/**
+ * The `actions={…}` a `StickyActionBar` is given, braces balanced.
+ *
+ * Scoped to that one prop, not the whole element, because the bar's `left` is
+ * exactly where "Save failed." belongs — the message about the save that did
+ * not happen. It is a Save **button in the cluster** that is the violation, and
+ * the cluster is `actions`.
+ *
+ * Balanced-brace rather than a regex: the prop spans ~15 lines of JSX with
+ * nested elements, ternaries and their own braces, and a lazy `.*?}` stops at
+ * the first inner one. Same scan as `editor/tokens.test.ts` uses on CSS blocks.
+ *
+ * Comments come out before matching. A rule about code should not read prose —
+ * the comment explaining *why* Save is not here contained the word "Save", and
+ * the first draft of this rule failed all four pages on it.
+ */
+function withoutComments(src: string): string {
+  return src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+}
+
+function stickyBarActions(src: string): string {
+  const bar = src.indexOf('<StickyActionBar');
+  if (bar === -1) return '';
+  const start = src.indexOf('actions={', bar);
+  if (start === -1) return '';
+  let depth = 0;
+  for (let i = src.indexOf('{', start); i < src.length; i++) {
+    if (src[i] === '{') depth++;
+    else if (src[i] === '}' && --depth === 0) return src.slice(start, i + 1);
+  }
+  return src.slice(start);
+}
+
+/**
  * A rule about a page's shape rather than a token in it, scoped to the pages it
  * governs. Each lands with the wave that makes it true and an **empty**
  * allowlist, so it never has to ratchet down.
@@ -136,6 +187,25 @@ const STRUCTURAL: Record<string, { files: string[]; offends: (src: string) => bo
   'listing-shell-header': {
     files: LISTING_PAGES,
     offends: (src) => !/<PageHeader[\s/>]/.test(src) || /usePageHeader\(/.test(src),
+  },
+  /* Save belongs in the sticky hero, where it is on screen before you have made
+     a change. A `StickyActionBar` holding one too is the shape this replaced:
+     the primary action of the page arriving only once you have dirtied the
+     form, and only at the bottom of the window. The bar keeps the
+     unsaved-changes notice and Discard, which is what its name says it is.
+
+     Scoped to the bar's `actions` cluster rather than the file or even the
+     whole element — see `stickyBarActions`. */
+  'no-save-in-bar': {
+    files: EDITABLE_DETAIL_PAGES,
+    offends: (src) => /Sav(?:e|ing)/.test(withoutComments(stickyBarActions(src))),
+  },
+  /* A detail page's `<h1>` is the record's name, in its own hero. The shell
+     bar's title becomes the "← Skills" back link instead of a second heading —
+     which is what `back` does, and forgetting it gives the page two `<h1>`s. */
+  'detail-shell-header': {
+    files: EDITABLE_DETAIL_PAGES,
+    offends: (src) => !/usePageHeader\(\{[^}]*\bback:/.test(src),
   },
 };
 
@@ -239,26 +309,22 @@ const ALLOW: Record<string, string[]> = {
   'deep-ui-import': [
     'src/pages/ExtensionsPage.tsx',
   ],
-  'deprecated-grid': [
-    'src/pages/AgentDetailPage.tsx',
-    'src/pages/McpServerDetailPage.tsx',
-    'src/pages/PolicyDetailPage.tsx',
-    'src/pages/SkillDetailPage.tsx',
-  ],
-  'private-frame': [
-    'src/pages/AgentDetailPage.tsx',
-    'src/pages/McpServerDetailPage.tsx',
-  ],
+  /* Empty and staying that way: the five private forks of the detail frame are
+     gone, and this is what keeps a sixth from appearing. */
+  'private-frame': [],
   'inline-grid-cols': [
-    'src/pages/AgentDetailPage.tsx',
     'src/pages/KnowledgeDetailPage.tsx',
-    'src/pages/McpServerDetailPage.tsx',
-    'src/pages/PolicyDetailPage.tsx',
-    'src/pages/SkillDetailPage.tsx',
   ],
   /* Structural rules land with the wave that makes them true, so this stays
      empty — there is nothing to ratchet down. */
   'listing-shell-header': [],
+  /* The one entry, and the reason the rule lands now rather than after W8:
+     four pages moved Save into the hero in this wave, and a rule that waits for
+     the fifth leaves those four unprotected for four more waves. W8 takes
+     `KnowledgeDetailPage` (2220 lines, its own wave), and the ratchet will fail
+     until the same commit deletes this line. */
+  'no-save-in-bar': ['src/pages/KnowledgeDetailPage.tsx'],
+  'detail-shell-header': [],
   'loading-text': [
     'src/components/knowledge/KnowledgeGraph.tsx',
     'src/components/runs/AgentTracePanel.tsx',

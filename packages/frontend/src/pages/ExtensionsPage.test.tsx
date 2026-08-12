@@ -187,6 +187,80 @@ describe('ExtensionsPage', () => {
     expect(screen.queryByText('Guardrails')).not.toBeInTheDocument();
   });
 
+  it('excludes code nodes from family grouping but gives declarative nodes their own section', async () => {
+    stubApi(
+      [],
+      [
+        extension({
+          name: 'community-action',
+          family: 'nodes',
+          tier: 'code',
+          manifest: manifest({
+            name: 'community-action',
+            display_name: 'Community action',
+            tier: 'code',
+          }),
+          capabilities: null,
+          plugin: 'tamtree-nodes-community',
+        }),
+        extension({
+          name: 'approval-gate',
+          family: 'nodes',
+          tier: 'declarative',
+          manifest: manifest({
+            name: 'approval-gate',
+            display_name: 'Approval gate',
+            tier: 'declarative',
+          }),
+          capabilities: null,
+          plugin: null,
+        }),
+      ],
+    );
+    mount();
+
+    // The declarative node has no `workspace_plugins` record, so it needs a
+    // home outside the plugin table — its own, differently-labelled section.
+    expect(await screen.findByText('Nodes (declarative)')).toBeInTheDocument();
+    expect(screen.getByText('Approval gate')).toBeInTheDocument();
+
+    // The code node is not duplicated into a family section — the (empty)
+    // plugin table above is its only home.
+    expect(screen.queryByText('Community action')).not.toBeInTheDocument();
+    expect(screen.getByText('No plugins installed.')).toBeInTheDocument();
+  });
+
+  it('shows an em dash instead of a fabricated version for an undeclared extension', async () => {
+    stubApi([], [extension({ declared: false, capabilities: null, plugin: 'tamtree-legacy' })]);
+    mount();
+
+    // The whole manifest is synthesized when nothing was declared — showing
+    // "v1" next to it would read as a real, author-set number.
+    expect(await screen.findByText('AcmeVector')).toBeInTheDocument();
+    expect(screen.getByText('—')).toBeInTheDocument();
+  });
+
+  it('shows "dense only" rather than a distribution name for a vector store with no native capabilities', async () => {
+    stubApi([], [extension({ capabilities: { native_hybrid: false, native_keyword: false } })]);
+    mount();
+    expect(await screen.findByText('dense only')).toBeInTheDocument();
+  });
+
+  it("invalidates the extensions query after a plugin toggle, since one distribution's rows can span families", async () => {
+    const fetchMock = stubApi([plugin({ enabled: true })], [extension()]);
+    mount();
+    await screen.findByText('AcmeVector');
+    const before = fetchMock.mock.calls.filter(([u]) => String(u).includes('/api/extensions')).length;
+
+    const toggle = await screen.findByRole('switch', { name: 'Disable tamtree-nodes-community' });
+    fireEvent.click(toggle);
+
+    await waitFor(() => {
+      const after = fetchMock.mock.calls.filter(([u]) => String(u).includes('/api/extensions')).length;
+      expect(after).toBeGreaterThan(before);
+    });
+  });
+
   it('shows an error line when the extensions fetch fails without blanking the nodes section', async () => {
     const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
       const url = String(input);

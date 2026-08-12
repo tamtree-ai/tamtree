@@ -13,14 +13,17 @@
  * views, and 237 records containing every edge case on purpose. Dev-only —
  * fixtures are not product surface. See `foundations-dev-only.test.ts`.
  *
- * The header carries the listing's whole action vocabulary in one `PageActions`
- * cluster — `Filters`, the view toggle, then the primary — rather than spreading
- * it across a title row and a toolbar. Filters is a disclosure, not a
- * decoration: the filter row below only exists while it is pressed, and its
- * count is what stops a hidden active filter from looking like an empty result.
+ * The page owns its own header: a `PageHeader` **inside the content** carrying
+ * the title, the lede and every action in one cluster — `Filters`, the view
+ * toggle, then the primary. It does not call `usePageHeader`, so the shell bar
+ * falls back to its breadcrumb: a page's primary action is not app chrome, and
+ * up there it shares a row with the global search and the theme switch, which
+ * belong to every page equally. Filters is a disclosure, not a decoration — the
+ * filter row below only exists while it is pressed, and its count is what stops
+ * a hidden active filter from looking like an empty result.
  */
 
-import { LayoutGrid, List, Plus, SlidersHorizontal, Table2 } from 'lucide-react';
+import { LayoutGrid, Plus, SlidersHorizontal, Table2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 import {
@@ -30,7 +33,7 @@ import {
   FilterChip,
   FilterChipGroup,
   ListToolbar,
-  PageActions,
+  PageHeader,
   Pager,
   Pagination,
   SortableTh,
@@ -44,7 +47,6 @@ import {
   Th,
   ViewToggle,
 } from '../../../components/ui';
-import { usePageHeader } from '../../../layouts/AppShell';
 import { pageCountOf, pageSlice, clampPage } from '../../../lib/pagination';
 import { useSort } from '../../../lib/sort';
 import { Specimen, Stage, StageNote } from '../chrome';
@@ -129,43 +131,6 @@ export function SampleListPage() {
   // the button for something the user can already see.
   const activeFilters = model === ANY_MODEL ? 0 : 1;
 
-  // Cluster order is fixed: named secondaries, then the primary, last. The
-  // view toggle is a control rather than an action and sits between the two,
-  // where a listing's "how do I look at this" always is.
-  const headerAction = useMemo(
-    () => (
-      <PageActions>
-        {stateMode === 'loaded' && (
-          <>
-            <Button
-              variant="secondary"
-              icon={<SlidersHorizontal className="h-4 w-4" aria-hidden />}
-              aria-expanded={filtersOpen}
-              aria-controls="sample-filters"
-              onClick={() => setFiltersOpen((open) => !open)}
-            >
-              Filters
-              {activeFilters > 0 && (
-                <span className="ml-0.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-brand-soft px-1 text-xs font-semibold text-brand-ink tabular-nums">
-                  {activeFilters}
-                </span>
-              )}
-            </Button>
-            <ViewToggle
-              value={view}
-              onChange={setView}
-              options={VIEW_OPTIONS}
-              withLabels
-              aria-label="Records view"
-            />
-          </>
-        )}
-        <Button icon={<Plus className="h-4 w-4" aria-hidden />}>New record</Button>
-      </PageActions>
-    ),
-    [stateMode, filtersOpen, activeFilters, view],
-  );
-  usePageHeader({ title: 'Sample listing', icon: List, action: headerAction });
 
   const all = stateMode === 'empty' ? [] : [...SAMPLE_RECORDS];
   const needle = search.trim().toLowerCase();
@@ -265,11 +230,44 @@ export function SampleListPage() {
         </Specimen>
       </Stage>
 
-      <p className="max-w-2xl text-sm text-ink-3">
-        Everything a record listing is made of, in the order a listing puts it: a lede,
-        four measurements over a named window, the header&rsquo;s action cluster, a
-        toolbar, tabs, and one filtered array rendered two ways.
-      </p>
+      {/* The listing's header: title, lede, and every action in cluster order —
+          named secondaries, then the primary, last. Filters and the view toggle
+          come off when there is no list to filter or look at two ways; a
+          control that does nothing is worse than a control that is missing. */}
+      <PageHeader
+        title="Sample listing"
+        lede="Everything a record listing is made of, in the order a listing puts it: a title row with every action on it, four measurements over a named window, a toolbar, tabs, and one filtered array rendered two ways."
+        actions={
+          <>
+            {stateMode === 'loaded' && (
+              <>
+                <Button
+                  variant="secondary"
+                  icon={<SlidersHorizontal className="h-4 w-4" aria-hidden />}
+                  aria-expanded={filtersOpen}
+                  aria-controls="sample-filters"
+                  onClick={() => setFiltersOpen((open) => !open)}
+                >
+                  Filters
+                  {activeFilters > 0 && (
+                    <span className="ml-0.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-brand-soft px-1 text-xs font-semibold text-brand-ink tabular-nums">
+                      {activeFilters}
+                    </span>
+                  )}
+                </Button>
+                <ViewToggle
+                  value={view}
+                  onChange={setView}
+                  options={VIEW_OPTIONS}
+                  withLabels
+                  aria-label="Records view"
+                />
+              </>
+            )}
+            <Button icon={<Plus className="h-4 w-4" aria-hidden />}>New record</Button>
+          </>
+        }
+      />
 
       <StatStrip className="mt-6">
         <SampleStatStrip

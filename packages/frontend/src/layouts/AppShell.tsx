@@ -178,6 +178,9 @@ function crumbFor(pathname: string): string {
   if (pathname.startsWith('/settings')) return 'Settings';
   if (pathname.startsWith('/budgets')) return 'Budgets';
   if (pathname.startsWith('/credentials')) return 'Credentials';
+  // The foundations pages carry their own in-page <h1> (they don't call
+  // `usePageHeader`), so the bar shows where you are and nothing more.
+  if (pathname.startsWith('/foundations')) return 'Foundations';
   for (const group of NAV_GROUPS) {
     for (const item of group.items) {
       if (pathname === item.to || pathname.startsWith(`${item.to}/`)) return item.label;

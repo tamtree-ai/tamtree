@@ -7,31 +7,26 @@ import { cn } from '../../lib/utils';
    so it reads as raised out of the panel, not sunk into it; the inset surface
    is reserved for things you cannot edit (panel feet, log blocks, meter tracks).
 
-   Focus draws --brand-ring as a 3px halo *and* moves the border to --brand —
-   the ring alone is easy to miss against a busy form, and the border alone
-   fails at a glance on a dense two-column layout. */
+   Focus draws a 3px halo *and* moves the border — the ring alone is easy to
+   miss against a busy form, and the border alone fails at a glance on a dense
+   two-column layout.
 
-/** The field recipe as a bare class string, for controls that aren't an
- *  <Input> (native <select>/<textarea> in dialogs). Kept byte-identical with
- *  the Input primitive's classes below. */
+   Both take their hue from the field's *state*, not from focus: an invalid
+   field focuses danger-on-danger, a valid one brand-on-brand. It used to draw
+   a danger border inside an ember halo, which is two of the loudest colours in
+   the palette on one 34px control, with the larger and softer of the two — the
+   halo — saying "brand" while the field was in error. One hue per state.
+
+   This constant is the only copy. `Input`, `Textarea` and every `fieldClass`
+   consumer compose it; it was previously duplicated here as a "byte-identical"
+   literal, and a class string that exists twice is a class string that will
+   eventually exist twice in two different forms. */
 export const fieldClass =
-  'w-full rounded-sm border border-line-2 bg-surface px-2.5 py-[7px] text-base text-ink placeholder:text-ink-3 transition-[border-color,box-shadow] hover:border-line-strong focus:border-brand focus:shadow-[0_0_0_3px_var(--brand-ring)] focus:outline-none disabled:bg-surface-2 disabled:text-ink-3 disabled:cursor-not-allowed aria-[invalid=true]:border-danger';
+  'w-full rounded-sm border border-line-2 bg-surface px-2.5 py-[7px] text-base text-ink placeholder:text-ink-3 transition-[border-color,box-shadow] hover:border-line-strong focus:border-brand focus:shadow-[0_0_0_3px_var(--brand-ring)] focus:outline-none disabled:bg-surface-2 disabled:text-ink-3 disabled:cursor-not-allowed aria-[invalid=true]:border-danger aria-[invalid=true]:focus:border-danger aria-[invalid=true]:focus:shadow-[0_0_0_3px_var(--danger-ring)]';
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(
   ({ className, ...props }, ref) => (
-    <input
-      ref={ref}
-      className={cn(
-        // Field recipe — kept byte-identical with the `fieldClass` export above.
-        'w-full rounded-sm border border-line-2 bg-surface px-2.5 py-[7px] text-base text-ink',
-        'placeholder:text-ink-3 transition-[border-color,box-shadow] hover:border-line-strong',
-        'focus:border-brand focus:shadow-[0_0_0_3px_var(--brand-ring)] focus:outline-none',
-        'disabled:bg-surface-2 disabled:text-ink-3 disabled:cursor-not-allowed',
-        'aria-[invalid=true]:border-danger',
-        className,
-      )}
-      {...props}
-    />
+    <input ref={ref} className={cn(fieldClass, className)} {...props} />
   ),
 );
 Input.displayName = 'Input';

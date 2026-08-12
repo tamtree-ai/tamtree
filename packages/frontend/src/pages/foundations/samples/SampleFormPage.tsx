@@ -10,10 +10,13 @@
  *    `DETAIL_COLUMN`'s first consumer anywhere in the app. Every detail page so
  *    far declared private copies instead, which is how four copies of the grid
  *    string ended up in the tree.
- * 2. **The gaps are visible as gaps.** There is no `Textarea`, no `Field`, no
- *    `Checkbox` primitive, so the textarea below wears the exported `fieldClass`
- *    string and the checkbox is a raw input. They are marked where they appear.
- *    Papering over them here would hide the finding this page exists to make.
+ * 2. **The gaps it found are closed.** This page was built to make the missing
+ *    primitives visible as gaps, and it did: there was no `Textarea`, no
+ *    `Field`/`Hint`, no `Checkbox`, and no container for `Choice`, so the
+ *    textarea wore the exported `fieldClass` string, the checkbox was a raw
+ *    `<input>` with `accent-[var(--brand)]`, and the radio set was a
+ *    hand-rolled `<fieldset>` with no arrow keys. All four exist now, and this
+ *    page composes them — so it is also the proof that they compose.
  *
  * The header's action row is a `PageActions` cluster in the fixed order — named
  * secondaries, overflow `⋯`, then the primary hard against the right edge.
@@ -42,7 +45,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Badge,
   Button,
-  Choice,
+  Checkbox,
   Combobox,
   ConfirmDialog,
   DETAIL_COLUMN,
@@ -51,6 +54,7 @@ import {
   DETAIL_PAGE_WRAPPER,
   DETAIL_RAIL_SCROLLING,
   Disclosure,
+  Field,
   Identifier,
   IdentityTile,
   Input,
@@ -63,6 +67,7 @@ import {
   Meter,
   Notice,
   PageHeader,
+  RadioGroup,
   RailEmpty,
   RailStat,
   RailWidget,
@@ -75,15 +80,14 @@ import {
   Skeleton,
   StatusDot,
   StickyActionBar,
-  Switch,
+  SwitchRow,
   TagInput,
+  Textarea,
   Timeline,
   TimelineItem,
-  fieldClass,
   useToast,
 } from '../../../components/ui';
 import { useLeaveGuard, usePageHeader } from '../../../layouts/AppShell';
-import { cn } from '../../../lib/utils';
 import { Specimen, Stage, StageNote } from '../chrome';
 import { SAMPLE_MODELS } from './fixtures';
 
@@ -208,10 +212,14 @@ export function SampleFormPage() {
           bar.
         </p>
         <StageNote>
-          Three controls below are marked <strong>gap</strong>: the textarea, the checkbox
-          and the radio group. The library has no primitive for any of them, so they are
-          written by hand here on purpose — the point is that you can see where the
-          library stops.
+          Every control below is a library primitive. The three that used to be marked{' '}
+          <strong>gap</strong> — the textarea, the checkbox, the radio group — are{' '}
+          <code className="font-mono text-xs">Textarea</code>,{' '}
+          <code className="font-mono text-xs">Checkbox</code> and{' '}
+          <code className="font-mono text-xs">RadioGroup</code> now, and the label/hint
+          stack around each of them is <code className="font-mono text-xs">Field</code>.
+          Nothing on this page hand-rolls a recipe, which is the only honest test of
+          whether the library is finished.
         </StageNote>
         <div className="mt-4 flex flex-wrap gap-4">
           <div className="flex items-center gap-2">
@@ -364,95 +372,90 @@ export function SampleFormPage() {
             >
               <div className="flex flex-col gap-4 p-5">
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="f-name">Name</Label>
+                  {/* `Field` owns the label, the hint, the error and the
+                      wiring between them — the error replaces the hint rather
+                      than stacking under it, and drives `aria-invalid` on the
+                      control from the same prop that draws the message. */}
+                  <Field
+                    htmlFor="f-name"
+                    label="Name"
+                    hint="Shown wherever this record appears."
+                    error={nameError}
+                  >
+                    {(field) => (
+                      <Input
+                        {...field}
+                        value={form.name}
+                        placeholder="e.g. Refund assessor"
+                        onChange={(e) => set('name', e.target.value)}
+                      />
+                    )}
+                  </Field>
+
+                  <Field
+                    htmlFor="f-key"
+                    label="Reference key"
+                    hint="Used in logs and API calls. Cannot be changed later."
+                    error={keyError}
+                  >
+                    {(field) => (
+                      <Input
+                        {...field}
+                        className="font-mono"
+                        value={form.key}
+                        placeholder="refund-assessor"
+                        onChange={(e) => set('key', e.target.value)}
+                      />
+                    )}
+                  </Field>
+                </div>
+
+                <Field
+                  htmlFor="f-description"
+                  label="Description"
+                  hint="Shown under the title and in the listing card."
+                >
+                  {(field) => (
                     <Input
-                      id="f-name"
-                      value={form.name}
-                      aria-invalid={nameError ? true : undefined}
-                      aria-describedby="f-name-hint"
-                      placeholder="e.g. Refund assessor"
-                      onChange={(e) => set('name', e.target.value)}
+                      {...field}
+                      value={form.description}
+                      placeholder="One sentence on what it does."
+                      onChange={(e) => set('description', e.target.value)}
                     />
-                    {/* Error replaces the hint — they never stack. */}
-                    <span
-                      id="f-name-hint"
-                      className={cn('text-xs', nameError ? 'text-danger-ink' : 'text-ink-3')}
-                    >
-                      {nameError ?? 'Shown wherever this record appears.'}
-                    </span>
-                  </div>
+                  )}
+                </Field>
 
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="f-key">Reference key</Label>
-                    <Input
-                      id="f-key"
-                      className="font-mono"
-                      value={form.key}
-                      aria-invalid={keyError ? true : undefined}
-                      aria-describedby="f-key-hint"
-                      placeholder="refund-assessor"
-                      onChange={(e) => set('key', e.target.value)}
+                <Field
+                  htmlFor="f-instructions"
+                  label="Instructions"
+                  hint="Read before every reply. Long is fine; vague is not."
+                >
+                  {(field) => (
+                    <Textarea
+                      {...field}
+                      rows={6}
+                      value={form.instructions}
+                      placeholder="Write it like you'd brief a new teammate."
+                      onChange={(e) => set('instructions', e.target.value)}
                     />
-                    <span
-                      id="f-key-hint"
-                      className={cn('text-xs', keyError ? 'text-danger-ink' : 'text-ink-3')}
-                    >
-                      {keyError ?? 'Used in logs and API calls. Cannot be changed later.'}
-                    </span>
-                  </div>
-                </div>
+                  )}
+                </Field>
 
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="f-description">Description</Label>
-                  <Input
-                    id="f-description"
-                    value={form.description}
-                    aria-describedby="f-description-hint"
-                    placeholder="One sentence on what it does."
-                    onChange={(e) => set('description', e.target.value)}
-                  />
-                  <span id="f-description-hint" className="text-xs text-ink-3">
-                    Shown under the title and in the listing card.
-                  </span>
-                </div>
-
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="f-instructions">
-                    Instructions{' '}
-                    <span className="font-mono text-[11px] tracking-normal text-warn-ink normal-case">
-                      gap: no Textarea primitive
-                    </span>
-                  </Label>
-                  {/* The library has no `<Textarea>`; `fieldClass` is the
-                      exported escape hatch, and this is what every page using
-                      one is really doing. Twenty of them re-type it instead. */}
-                  <textarea
-                    id="f-instructions"
-                    rows={6}
-                    className={fieldClass}
-                    value={form.instructions}
-                    aria-describedby="f-instructions-hint"
-                    placeholder="Write it like you'd brief a new teammate."
-                    onChange={(e) => set('instructions', e.target.value)}
-                  />
-                  <span id="f-instructions-hint" className="text-xs text-ink-3">
-                    Read before every reply. Long is fine; vague is not.
-                  </span>
-                </div>
-
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="f-tags">Tags</Label>
+                {/* A composite control: the id belongs on the input `TagInput`
+                    renders, not on a wrapper, so this is the plain-children
+                    form of `Field` and the wiring stays with the caller. */}
+                <Field
+                  htmlFor="f-tags"
+                  label="Tags"
+                  hint="Used for filtering in the listing. Enter to add."
+                >
                   <TagInput
                     id="f-tags"
                     value={form.tags}
                     onChange={(tags) => set('tags', tags)}
                     placeholder="Add a tag…"
                   />
-                  <span className="text-xs text-ink-3">
-                    Used for filtering in the listing. Enter to add.
-                  </span>
-                </div>
+                </Field>
               </div>
             </Section>
 
@@ -463,8 +466,13 @@ export function SampleFormPage() {
               description="Which model answers, and how much work it is allowed to do before it has to reply."
             >
               <div className="flex flex-col gap-4 p-5">
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="f-model">Model</Label>
+                {/* `Select` is composite — its id belongs on `SelectTrigger`,
+                    so this is `Field`'s plain-children form too. */}
+                <Field
+                  htmlFor="f-model"
+                  label="Model"
+                  hint="Falls back to the workspace default if this one is unavailable."
+                >
                   <Select value={form.model} onValueChange={(value) => set('model', value)}>
                     <SelectTrigger id="f-model">
                       <SelectValue />
@@ -477,13 +485,13 @@ export function SampleFormPage() {
                       ))}
                     </SelectContent>
                   </Select>
-                  <span className="text-xs text-ink-3">
-                    Falls back to the workspace default if this one is unavailable.
-                  </span>
-                </div>
+                </Field>
 
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="f-region">Region</Label>
+                <Field
+                  htmlFor="f-region"
+                  label="Region"
+                  hint="Type to filter, or enter a region this list does not know about."
+                >
                   <Combobox
                     id="f-region"
                     value={form.runtime === 'fast' ? 'eu-west-1' : 'us-east-1'}
@@ -495,48 +503,35 @@ export function SampleFormPage() {
                     ]}
                     allowCustom
                   />
-                  <span className="text-xs text-ink-3">
-                    Type to filter, or enter a region this list does not know about.
-                  </span>
-                </div>
+                </Field>
 
-                <fieldset className="flex flex-col gap-1.5">
-                  <legend className="mb-1.5 text-xs font-semibold tracking-[0.06em] text-ink-3 uppercase">
-                    Effort{' '}
-                    <span className="font-mono text-[11px] tracking-normal text-warn-ink normal-case">
-                      gap: no RadioGroup — Choice is a single row
-                    </span>
-                  </legend>
-                  {/* `Choice` is one radio-card. There is no container that
-                      groups them, so the fieldset/legend is hand-rolled. */}
-                  <div className="flex flex-col gap-2">
-                    {RUNTIMES.map((runtime) => (
-                      <Choice
-                        key={runtime.value}
-                        checked={form.runtime === runtime.value}
-                        onSelect={() => set('runtime', runtime.value)}
-                        name={runtime.name}
-                        description={runtime.description}
-                      />
-                    ))}
-                  </div>
-                </fieldset>
+                {/* One tab stop, arrow keys between the options — the part a
+                    hand-rolled `<fieldset>` of `Choice`s cannot give you. */}
+                <RadioGroup
+                  legend="Effort"
+                  hint="Applies to every run. Cost scales with it."
+                  value={form.runtime}
+                  onChange={(value) => set('runtime', value)}
+                  options={RUNTIMES}
+                />
 
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="f-steps">Max tool steps</Label>
-                  <Input
-                    id="f-steps"
-                    type="number"
-                    min={1}
-                    max={40}
-                    className="max-w-32"
-                    value={form.maxSteps}
-                    onChange={(e) => set('maxSteps', e.target.value)}
-                  />
-                  <span className="text-xs text-ink-3">
-                    It stops and replies with what it has once it hits this.
-                  </span>
-                </div>
+                <Field
+                  htmlFor="f-steps"
+                  label="Max tool steps"
+                  hint="It stops and replies with what it has once it hits this."
+                >
+                  {(field) => (
+                    <Input
+                      {...field}
+                      type="number"
+                      min={1}
+                      max={40}
+                      className="max-w-32"
+                      value={form.maxSteps}
+                      onChange={(e) => set('maxSteps', e.target.value)}
+                    />
+                  )}
+                </Field>
               </div>
             </Section>
 
@@ -547,51 +542,31 @@ export function SampleFormPage() {
               description="What it may do without asking, and what it has to leave for a person."
             >
               <div className="flex flex-col gap-4 p-5">
-                <div className="flex items-start justify-between gap-4">
-                  <span className="flex flex-col gap-0.5">
-                    <Label htmlFor="f-auto">Auto-approve refunds under $50</Label>
-                    <span className="text-xs text-ink-3">
-                      Anything above always waits for a person, whatever this says.
-                    </span>
-                  </span>
-                  <Switch
-                    id="f-auto"
-                    checked={form.autoApprove}
-                    onCheckedChange={(checked) => set('autoApprove', checked)}
-                  />
-                </div>
+                {/* Sentence case at body size, not the 11px micro-label: this
+                    row's name is the thing being switched, not a caption for
+                    the control that switches it. */}
+                <SwitchRow
+                  id="f-auto"
+                  label="Auto-approve refunds under $50"
+                  description="Anything above always waits for a person, whatever this says."
+                  checked={form.autoApprove}
+                  onCheckedChange={(checked) => set('autoApprove', checked)}
+                />
 
-                <div className="flex items-start justify-between gap-4">
-                  <span className="flex flex-col gap-0.5">
-                    <Label htmlFor="f-logs">Log full request payloads</Label>
-                    <span className="text-xs text-ink-3">
-                      Useful for debugging. Off in workspaces handling personal data.
-                    </span>
-                  </span>
-                  <Switch
-                    id="f-logs"
-                    checked={form.logPayloads}
-                    onCheckedChange={(checked) => set('logPayloads', checked)}
-                  />
-                </div>
+                <SwitchRow
+                  id="f-logs"
+                  label="Log full request payloads"
+                  description="Useful for debugging. Off in workspaces handling personal data."
+                  checked={form.logPayloads}
+                  onCheckedChange={(checked) => set('logPayloads', checked)}
+                />
 
-                <label className="flex items-start gap-2.5 text-sm text-ink-2">
-                  {/* No `Checkbox` primitive. `fieldClass` is an input recipe
-                      and does not fit a checkbox, so this is fully hand-rolled
-                      — the most exposed of the three gaps. */}
-                  <input
-                    type="checkbox"
-                    className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
-                    checked={form.acknowledged}
-                    onChange={(e) => set('acknowledged', e.target.checked)}
-                  />
-                  <span>
-                    I understand this record can act on live customer data.{' '}
-                    <span className="font-mono text-[11px] text-warn-ink">
-                      gap: no Checkbox primitive
-                    </span>
-                  </span>
-                </label>
+                <Checkbox
+                  label="I understand this record can act on live customer data."
+                  description="Runs against production orders, refunds and customer records."
+                  checked={form.acknowledged}
+                  onChange={(e) => set('acknowledged', e.target.checked)}
+                />
               </div>
             </Section>
 
@@ -601,18 +576,20 @@ export function SampleFormPage() {
               description="You usually don't need to touch these."
             >
               <div className="flex flex-col gap-4 p-5">
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="f-timeout">Request timeout (seconds)</Label>
-                  <Input id="f-timeout" className="max-w-32" defaultValue="30" />
-                  <span className="text-xs text-ink-3">
-                    Applies per tool call, not to the whole run.
-                  </span>
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="f-headers">Extra headers</Label>
-                  <textarea id="f-headers" rows={3} className={cn(fieldClass, 'font-mono')} />
-                  <span className="text-xs text-ink-3">One per line, as `Name: value`.</span>
-                </div>
+                <Field
+                  htmlFor="f-timeout"
+                  label="Request timeout (seconds)"
+                  hint="Applies per tool call, not to the whole run."
+                >
+                  {(field) => <Input {...field} className="max-w-32" defaultValue="30" />}
+                </Field>
+                <Field
+                  htmlFor="f-headers"
+                  label="Extra headers"
+                  hint="One per line, as `Name: value`."
+                >
+                  {(field) => <Textarea {...field} rows={3} className="font-mono" />}
+                </Field>
               </div>
             </Disclosure>
           </div>

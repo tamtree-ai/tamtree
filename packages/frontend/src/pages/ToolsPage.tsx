@@ -30,7 +30,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { AttentionQueue, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterChipGroup, FilterRow, Identifier, IdentityTile, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, ToolRiskIndicator, Tr, type AttentionItem, ViewToggle, useToast } from '../components/ui';
+import { AttentionQueue, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterChipGroup, FilterRow, Identifier, IdentityTile, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, TableSkeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, ToolRiskIndicator, Tr, type AttentionItem, ViewToggle, useToast } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { ConnectMcpServerDrawer } from '../components/create/ConnectMcpServerDrawer';
@@ -965,7 +965,7 @@ function AllToolsTable({
   tools: Tool[];
   onSelect: (tool: Tool) => void;
 }) {
-  if (loading) return <p className="mt-6 text-sm text-ink-3">Loading…</p>;
+  if (loading) return <TableSkeleton className="mt-6" rows={4} columns={4} />;
   if (error) {
     return (
       <p className="mt-6 text-sm text-danger-ink">Couldn’t load your tools — refresh to try again.</p>

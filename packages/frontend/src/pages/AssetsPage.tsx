@@ -15,7 +15,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button, CARD_TABLE_VIEW_OPTIONS, EmptyState, FilterButton, FilterRow, Input, Label, ListToolbar, PageHeader, Table, Td, Th, Tr, ViewToggle, fieldClass } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, EmptyState, FilterButton, FilterRow, Input, Label, ListToolbar, PageHeader, Table, TableSkeleton, Td, Th, Tr, ViewToggle, fieldClass } from '../components/ui';
 import { Dropzone, type StagedFile } from '../components/upload/Dropzone';
 import { formatTimestamp } from '../lib/format';
 import { useListView } from '../lib/list-view';
@@ -152,7 +152,7 @@ export function AssetsPage() {
           }}
         />
 
-        {assets.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
+        {assets.isLoading && <TableSkeleton className="mt-6" rows={4} columns={4} />}
         {assets.isError && (
           <p className="mt-6 text-sm text-danger-ink">
             Couldn’t load your assets — refresh to try again.

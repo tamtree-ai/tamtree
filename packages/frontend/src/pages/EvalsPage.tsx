@@ -10,7 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button, Field, Input, Label, Modal, PageHeader, Textarea, fieldClass } from '../components/ui';
+import { Button, Field, Input, Label, Modal, PageHeader, TableSkeleton, Textarea, fieldClass } from '../components/ui';
 import {
   createEvalCase,
   createEvalSuite,
@@ -433,7 +433,7 @@ function RunsCard({ suite }: { suite: EvalSuite }) {
               {opened && (
                 <div className="space-y-1.5 px-6 pb-3">
                   {run.error && <p className="text-sm text-danger-ink">{run.error}</p>}
-                  {detail.isLoading && <p className="text-sm text-ink-3">Loading…</p>}
+                  {detail.isLoading && <TableSkeleton rows={2} columns={3} />}
                   {(detail.data?.results ?? []).map((outcome) => (
                     <div key={outcome.case_id} className="flex items-start gap-2">
                       <span

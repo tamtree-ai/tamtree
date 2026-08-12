@@ -17,7 +17,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { RunFailureChip } from '../components/runs/RunFailureBanner';
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
-import { AttentionQueue, Button, Checkbox, EmptyState, FilterButton, FilterChip, FilterRow, PageHeader, SortableTh, Table, TableFrame, Td, Th, Tr, type AttentionItem } from '../components/ui';
+import { AttentionQueue, Button, Checkbox, EmptyState, FilterButton, FilterChip, FilterRow, PageHeader, SortableTh, Table, TableFrame, TableSkeleton, Td, Th, Tr, type AttentionItem } from '../components/ui';
 import { relativeTime } from '../editor/trigger-health';
 import {
   listFlows,
@@ -249,7 +249,7 @@ export function RunsPage() {
         items={attentionItems}
       />
 
-      {runs.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
+      {runs.isLoading && <TableSkeleton className="mt-6" rows={5} columns={6} />}
       {runs.isError && (
         <p className="mt-6 text-sm text-danger-ink">
           Couldn’t load your runs — refresh to try again.

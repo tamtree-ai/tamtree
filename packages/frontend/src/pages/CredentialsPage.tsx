@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { ApiError } from '../lib/api';
-import { Button, ConfirmDialog, Input, Label, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SlidePanel, Table, TableFrame, Td, Th, Tr, useToast } from '../components/ui';
+import { Button, ConfirmDialog, Input, Label, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SlidePanel, Table, TableFrame, TableSkeleton, Td, Th, Tr, useToast } from '../components/ui';
 import {
   createCredential,
   deleteCredential,
@@ -226,7 +226,7 @@ export function CredentialsPage() {
       </SlidePanel>
 
       {(credentials.isLoading || types.isLoading) && (
-        <p className="mt-6 text-sm text-ink-3">Loading…</p>
+        <TableSkeleton className="mt-6" rows={3} columns={4} />
       )}
       {(credentials.isError || types.isError) && (
         <p className="mt-6 text-sm text-danger-ink">

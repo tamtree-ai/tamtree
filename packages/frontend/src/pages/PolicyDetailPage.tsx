@@ -19,7 +19,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
 import { TemplateOriginChip } from '../components/TemplateOriginChip';
-import { Badge, Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, IdentityTile, Menu, MenuContent, MenuItem, MenuTrigger, MetaBar, PageHeader, RailWidget, Section, Skeleton, StickyActionBar, Textarea } from '../components/ui';
+import { Badge, Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, IdentityTile, Menu, MenuContent, MenuItem, MenuTrigger, MetaBar, PageHeader, RailWidget, Section, Skeleton, TableSkeleton, StickyActionBar, Textarea } from '../components/ui';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { listEvalSuites } from '../lib/evals';
 import { formatTimestamp } from '../lib/format';
@@ -339,7 +339,7 @@ function VersionHistory({
         the next version, so nothing is overwritten.
       </p>
 
-      {versions.isLoading && <p className="mt-3 text-sm text-ink-3">Loading…</p>}
+      {versions.isLoading && <TableSkeleton className="mt-3" rows={3} columns={3} />}
       {versions.isError && (
         <p className="mt-3 text-sm text-danger-ink">Couldn’t load this policy’s history.</p>
       )}

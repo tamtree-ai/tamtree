@@ -630,7 +630,7 @@ export function TemplatesPage() {
 
       <InstalledPackages highlightInstallId={highlightInstallId} />
 
-      {gallery.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
+      {gallery.isLoading && <TableSkeleton className="mt-6" rows={4} columns={3} />}
       {gallery.isError && (
         <p className="mt-6 text-sm text-danger-ink">Couldn’t load the gallery.</p>
       )}

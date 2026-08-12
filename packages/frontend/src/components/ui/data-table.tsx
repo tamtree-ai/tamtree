@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { HTMLAttributes, ReactNode, TdHTMLAttributes, ThHTMLAttributes } from 'react';
 
 import { cn } from '../../lib/utils';
@@ -18,12 +19,94 @@ import { statusEdge, type EdgeTone } from './status-edge';
  * `Td`/`TdTitle`, which are `display: table-cell` and position it correctly.
  */
 
-/** The panel a table sits in — owns the border, radius and horizontal scroll. */
-export function TableFrame({ className, children }: { className?: string; children: ReactNode }) {
+/**
+ * The panel a table sits in — owns the border, radius and horizontal scroll.
+ *
+ * And now says so. `overflow-x-auto` was correct and completely silent: under
+ * macOS overlay scrollbars a table 324px wider than its panel showed no cue at
+ * all, and four columns — including the row's actions menu — were unreachable
+ * until someone happened to swipe sideways over it. Meridian's `.scroll-x` is
+ * only `overflow-x: auto`; the affordance was never drawn.
+ *
+ * Two cues, because there are two kinds of person here. A fade on whichever
+ * edge still has content behind it, which is what a mouse user reads; and
+ * `tabIndex={0}` on the scroll container when — and only when — it actually
+ * scrolls, which is what makes the hidden columns reachable from the keyboard
+ * at all. Adding the tab stop unconditionally would put an empty stop in front
+ * of every table in the product, so it tracks the measurement.
+ */
+export function TableFrame({
+  className,
+  children,
+  label,
+}: {
+  className?: string;
+  children: ReactNode;
+  /** Names the scrollable region for screen readers. */
+  label?: string;
+}) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ start: false, end: false });
+
+  const measure = useCallback(() => {
+    const el = scroller.current;
+    if (!el) return;
+    // 1px of slack: sub-pixel layout leaves scrollLeft a hair short of the end
+    // on zoomed or fractional-DPI displays, and a fade that never quite goes
+    // away is worse than no fade.
+    const max = el.scrollWidth - el.clientWidth;
+    setEdges({ start: el.scrollLeft > 1, end: max > 1 && el.scrollLeft < max - 1 });
+  }, []);
+
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    measure();
+    el.addEventListener('scroll', measure, { passive: true });
+    // Both boxes matter: the panel resizing, and the table inside it changing
+    // width when rows filter down to a narrower set.
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    if (el.firstElementChild) observer.observe(el.firstElementChild);
+    return () => {
+      el.removeEventListener('scroll', measure);
+      observer.disconnect();
+    };
+  }, [measure]);
+
+  const scrollable = edges.start || edges.end;
+
   return (
-    <div className={cn('overflow-x-auto rounded border border-line bg-surface', className)}>
-      {children}
+    <div className={cn('relative rounded border border-line bg-surface', className)}>
+      <div
+        ref={scroller}
+        className="overflow-x-auto rounded-[inherit]"
+        tabIndex={scrollable ? 0 : undefined}
+        role={scrollable && label ? 'region' : undefined}
+        aria-label={scrollable && label ? label : undefined}
+      >
+        {children}
+      </div>
+      {edges.start && <ScrollFade side="start" />}
+      {edges.end && <ScrollFade side="end" />}
     </div>
+  );
+}
+
+/** The edge cue. `--surface` because that is what the fade resolves onto in
+ *  both themes; the header row's `--nested` is 28px of the panel's height and
+ *  not worth a second gradient. */
+function ScrollFade({ side }: { side: 'start' | 'end' }) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        'pointer-events-none absolute inset-y-px w-8 rounded-[inherit]',
+        side === 'end'
+          ? 'right-px bg-gradient-to-l from-surface to-transparent'
+          : 'left-px bg-gradient-to-r from-surface to-transparent',
+      )}
+    />
   );
 }
 

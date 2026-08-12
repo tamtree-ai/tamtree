@@ -84,6 +84,9 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: 'draft', label: 'Draft' },
 ];
 
+/** The resting order. Sorting by it is not a filter you applied. */
+const DEFAULT_SORT: SortKey = 'updated';
+
 const SORT_OPTIONS = [
   { value: 'updated', label: 'Recently updated' },
   { value: 'name', label: 'Name' },
@@ -127,7 +130,7 @@ export function SampleListPage() {
   const [search, setSearch] = useState('');
   const [model, setModel] = useState(ANY_MODEL);
   const [tab, setTab] = useState<TabKey>('all');
-  const [sort, setSort] = useState<SortKey>('updated');
+  const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
   const [page, setPage] = useState(1);
   const [filtersOpen, setFiltersOpen] = useState(false);
 
@@ -215,11 +218,13 @@ export function SampleListPage() {
           </p>
           <StageNote>
             The four list states are a switch rather than a code path, because three of
-            them are otherwise only reachable by breaking something. Note what is{' '}
-            <em>not</em> here: the fixtures carry up to fourteen tags per record and the
-            card shows none of them, because outside <code className="font-mono text-xs">TagInput</code>{' '}
-            the library has no way to render a tag. That absence is a finding, not an
-            oversight in this page.
+            them are otherwise only reachable by breaking something. The tag rows are
+            new: this page reported that outside{' '}
+            <code className="font-mono text-xs">TagInput</code> the library had no way to
+            render a tag at all, and the fourteen-tag record is why{' '}
+            <code className="font-mono text-xs">TagList</code> takes a{' '}
+            <code className="font-mono text-xs">max</code> rather than drawing what it is
+            given.
           </StageNote>
           <div className="mt-4">
             <FilterChipGroup
@@ -314,11 +319,16 @@ export function SampleListPage() {
                 />
                 {/* Sort stays out from behind Filters: an ordering choice never
                     causes an empty result, so it is the one control here that is
-                    safe to leave in view. */}
+                    safe to leave in view.
+                    `defaultValue` is what stops it shouting. Sort always has a
+                    value, so it used to be permanently brand-lit next to
+                    genuinely inactive filter chips — the one control you had
+                    not touched, styled as the one you had. */}
                 <FilterChip
                   label={`Sort: ${SORT_OPTIONS.find((o) => o.value === sort)?.label}`}
                   options={SORT_OPTIONS}
                   selected={sort}
+                  defaultValue={DEFAULT_SORT}
                   onSelect={(value) => setSort(value as SortKey)}
                 />
               </>
@@ -406,6 +416,7 @@ export function SampleListPage() {
                   <tr>
                     <SortableTh label="Name" sortKey="name" sort={colSort} onSort={toggleSort} />
                     <Th>Description</Th>
+                    <Th>Tags</Th>
                     <Th>Status</Th>
                     <Th>Model</Th>
                     <SortableTh label="Runs" sortKey="runs" sort={colSort} onSort={toggleSort} numeric />

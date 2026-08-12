@@ -116,3 +116,50 @@ describe('EntityCard', () => {
     expect(html.indexOf('Sparkline')).toBeLessThan(html.indexOf('Footer row'));
   });
 });
+
+describe('EntityCard, on names that do not fit', () => {
+  const LONG = 'Quarterly cross-border VAT reconciliation and refund eligibility assessor';
+
+  it('gives the title two lines, because the name is the card identity', () => {
+    // Single-line `truncate` rendered a 90-character name as about 28
+    // characters, with no tooltip and no second line — and the title is the
+    // card's own link text. Names here are user-chosen and frequently long.
+    render(
+      <MemoryRouter>
+        <EntityCard to="/x" title={LONG} />
+      </MemoryRouter>,
+    );
+    const link = screen.getByRole('link', { name: LONG });
+    expect(link.className).toContain('line-clamp-2');
+    expect(link.className).not.toContain('truncate');
+  });
+
+  it('hands the rest to a hover when two lines still are not enough', () => {
+    render(
+      <MemoryRouter>
+        <EntityCard to="/x" title={LONG} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('link', { name: LONG })).toHaveAttribute('title', LONG);
+  });
+
+  it('sets no title attribute when the title is not plain text to put in one', () => {
+    render(
+      <MemoryRouter>
+        <EntityCard to="/x" title={<span>Composed</span>} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('link')).not.toHaveAttribute('title');
+  });
+
+  it('wraps the footer rather than squeezing whichever child can shrink', () => {
+    const { container } = render(
+      <MemoryRouter>
+        <EntityCard to="/x" title="X" footer={<span>Footer row</span>} />
+      </MemoryRouter>,
+    );
+    const footer = screen.getByText('Footer row').parentElement;
+    expect(footer?.className).toContain('flex-wrap');
+    expect(container).toBeTruthy();
+  });
+});

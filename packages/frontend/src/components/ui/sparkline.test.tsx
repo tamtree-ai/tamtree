@@ -1,4 +1,4 @@
-import { render } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { Sparkline } from './sparkline';
@@ -37,5 +37,25 @@ describe('Sparkline', () => {
     const titles = container.querySelectorAll('path > title');
     expect(titles[0]).toHaveTextContent('1 runs');
     expect(titles[1]).toHaveTextContent('4 runs');
+  });
+});
+
+describe('Sparkline sizing', () => {
+  it('takes an intrinsic width instead of claiming the whole line', () => {
+    // `w-full` with `preserveAspectRatio="none"` made a decoration greedy: on
+    // a card footer the sparkline kept its width and the model chip beside it
+    // truncated to `AN claud…`. The listing benchmark had already worked
+    // around this by wrapping every sparkline in a `w-14 shrink-0` div.
+    render(<Sparkline values={[1, 2, 3]} ariaLabel="trend" />);
+    const svg = screen.getByRole('img', { name: 'trend' });
+    expect(svg.getAttribute('class')).toContain('w-14');
+    expect(svg.getAttribute('class')).toContain('shrink-0');
+  });
+
+  it('still stretches where a caller genuinely wants it to', () => {
+    render(<Sparkline values={[1, 2, 3]} ariaLabel="trend" className="w-full" />);
+    const svg = screen.getByRole('img', { name: 'trend' });
+    expect(svg.getAttribute('class')).toContain('w-full');
+    expect(svg.getAttribute('class')).not.toContain('w-14');
   });
 });

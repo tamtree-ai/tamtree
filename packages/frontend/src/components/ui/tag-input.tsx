@@ -16,6 +16,7 @@
 import { useState } from 'react';
 
 import { cn } from '../../lib/utils';
+import { Tag } from './tag';
 
 export interface TagInputProps {
   value: string[];
@@ -58,22 +59,12 @@ export function TagInput({
         disabled && 'opacity-50',
       )}
     >
+      {/* The chip this drew by hand is `Tag` now, so the tags you type and the
+          tags you read afterwards are the same object. */}
       {value.map((tag) => (
-        <span
-          key={tag}
-          className="flex items-center gap-1 rounded-full bg-nested px-2 py-0.5 text-xs text-ink-2"
-        >
+        <Tag key={tag} removeLabel={tag} disabled={disabled} onRemove={() => remove(tag)}>
           {tag}
-          <button
-            type="button"
-            aria-label={`Remove ${tag}`}
-            disabled={disabled}
-            onClick={() => remove(tag)}
-            className="text-ink-3 hover:text-ink"
-          >
-            ×
-          </button>
-        </span>
+        </Tag>
       ))}
       <input
         id={id}

@@ -22,6 +22,8 @@ export interface EntityCardProps {
   /** The whole card navigates here (via the title's stretched `<Link>`). */
   to: string;
   leading?: ReactNode;
+  /** Two lines before it clamps. A record's name is its identity — see the
+   *  render for why this is not `truncate`. */
   title: ReactNode;
   /** e.g. `<Identifier>v35</Identifier>`. */
   badge?: ReactNode;
@@ -83,10 +85,18 @@ export function EntityCard({
       <div className="flex items-start gap-3">
         {leading}
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
+          <div className="flex items-start gap-2">
+            {/* Two lines, not one. Single-line `truncate` rendered a
+                90-character record name as about 28 characters with no
+                tooltip and no second line — and the name is the card's own
+                link text, the one thing on it that says which record this is.
+                Names here are user-chosen and frequently long; a second line
+                is cheaper than an unidentifiable card. `title` gives the rest
+                to a hover for the cases two lines still cannot hold. */}
             <Link
               to={to}
-              className="truncate text-base font-medium text-ink after:absolute after:inset-0 hover:underline"
+              title={typeof title === 'string' ? title : undefined}
+              className="min-w-0 line-clamp-2 text-base font-medium text-ink after:absolute after:inset-0 hover:underline"
             >
               {title}
             </Link>
@@ -103,7 +113,10 @@ export function EntityCard({
       {metrics}
 
       {footer && (
-        <div className="mt-auto flex items-center justify-between gap-2 text-xs text-ink-3">
+        /* Wraps rather than squeezing. When the footer's contents genuinely
+           do not fit the column, a second line is a better answer than
+           shrinking whichever child happens to be the shrinkable one. */
+        <div className="mt-auto flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-ink-3">
           {footer}
         </div>
       )}

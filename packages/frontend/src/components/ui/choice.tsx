@@ -13,6 +13,8 @@ export interface ChoiceProps {
   name: ReactNode;
   description?: ReactNode;
   disabled?: boolean;
+  /** Set by `RadioGroup` for roving focus; leave unset for a standalone Choice. */
+  tabIndex?: number;
   className?: string;
 }
 
@@ -22,6 +24,7 @@ export function Choice({
   name,
   description,
   disabled,
+  tabIndex,
   className,
 }: ChoiceProps) {
   return (
@@ -30,6 +33,7 @@ export function Choice({
       role="radio"
       aria-checked={checked}
       disabled={disabled}
+      tabIndex={tabIndex}
       onClick={onSelect}
       className={cn(
         'flex w-full gap-2.5 rounded-md border p-3 text-left transition-[border-color,background-color]',

@@ -104,6 +104,7 @@
   --danger: #cc5f6b;
   --danger-soft: #fdf1f2;
   --danger-ink: #cc5f6b;
+  --danger-ring: rgba(204, 95, 107, 0.32);
 
   --running: #5b8ed6;
   --running-soft: #f0f6fd;
@@ -293,6 +294,7 @@
     --danger: #e4636d;
     --danger-soft: rgba(228, 99, 109, 0.16);
     --danger-ink: #f2919a;
+    --danger-ring: rgba(228, 99, 109, 0.42);
 
     --running: #4f9de8;
     --running-soft: rgba(79, 157, 232, 0.16);
@@ -396,6 +398,7 @@
   --danger: #e4636d;
   --danger-soft: rgba(228, 99, 109, 0.16);
   --danger-ink: #f2919a;
+  --danger-ring: rgba(228, 99, 109, 0.42);
 
   --running: #4f9de8;
   --running-soft: rgba(79, 157, 232, 0.16);
@@ -495,6 +498,7 @@
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
   --color-danger-ink: var(--danger-ink);
+  --color-danger-ring: var(--danger-ring);
   --color-running: var(--running);
   --color-running-soft: var(--running-soft);
   --color-running-ink: var(--running-ink);

@@ -8,6 +8,7 @@ import * as SwitchPrimitive from '@radix-ui/react-switch';
 import { forwardRef } from 'react';
 
 import { cn } from '../../lib/utils';
+import { Label } from './label';
 
 export const Switch = forwardRef<
   React.ElementRef<typeof SwitchPrimitive.Root>,
@@ -34,3 +35,59 @@ export const Switch = forwardRef<
   </SwitchPrimitive.Root>
 ));
 Switch.displayName = 'Switch';
+
+/* SwitchRow — the shape a switch is almost always in: a name, a line of
+ * consequence under it, and the control hard against the right edge.
+ *
+ * Hand-rolled everywhere it appeared, which is how the name ended up drawn as
+ * the micro-label: `Label` had one treatment, so a sentence got shouted. It
+ * uses `Label variant="row"` now, and the row is a primitive so nobody has to
+ * decide again.
+ *
+ * The whole row is not a click target. A switch is destructive-adjacent — it
+ * turns approval off — and a 700px-wide hit area that fires on a stray click
+ * near the description is not the affordance you want for that. The label's
+ * `htmlFor` still gives the words a click of their own.
+ */
+export interface SwitchRowProps {
+  id: string;
+  label: React.ReactNode;
+  description?: React.ReactNode;
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+  disabled?: boolean;
+  className?: string;
+}
+
+export function SwitchRow({
+  id,
+  label,
+  description,
+  checked,
+  onCheckedChange,
+  disabled,
+  className,
+}: SwitchRowProps) {
+  const describedBy = description ? `${id}-description` : undefined;
+  return (
+    <div className={cn('flex items-start justify-between gap-4', className)}>
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <Label htmlFor={id} variant="row">
+          {label}
+        </Label>
+        {description && (
+          <span id={describedBy} className="text-xs text-ink-3">
+            {description}
+          </span>
+        )}
+      </span>
+      <Switch
+        id={id}
+        checked={checked}
+        onCheckedChange={onCheckedChange}
+        disabled={disabled}
+        aria-describedby={describedBy}
+      />
+    </div>
+  );
+}

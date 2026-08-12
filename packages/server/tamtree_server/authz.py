@@ -452,6 +452,11 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # -- extensions (G9, §17.8) — listing matches /api/vector-stores. A probe
     # opens a connection using a workspace credential, so it is admin. ---------
     ("GET", "/api/extensions"): _VIEWER,
+    # B5: a read-only inventory of what `tamtree new` can scaffold — §17.8's
+    # capability matrix and the command strings that go with it. No workspace
+    # data, no secret, and nothing an operator has to be trusted to see: the same
+    # answers are in the public docs. Viewer, like the listing above.
+    ("GET", "/api/extensions/scaffolds"): _VIEWER,
     ("POST", "/api/extensions/{family}/{name}/probe"): _ADMIN,
     # H5: filling a dropdown is part of *configuring* a source, and the save it
     # feeds — `POST /api/knowledge-bases/{kb_id}/documents` — is editor. Admin

@@ -63,9 +63,14 @@ from tamtree_server.scaffold import ScaffoldError, slug_to_package, validate_nam
 
 __all__ = [
     "FAMILIES",
+    "TIERS",
+    "declarative_gap",
     "family_group",
     "render_declarative_extension_scaffold",
     "render_plugin_scaffold",
+    "scaffold_blocker",
+    "scaffold_command",
+    "tier_refusal",
 ]
 
 # The family name a user types is the entry-point group without its prefix —
@@ -93,24 +98,81 @@ def family_group(family: str) -> str:
     return group
 
 
-def _require_tier(family: str, group: str, tier: ExtensionTier) -> None:
-    """Refuse a family/tier pair the capability matrix does not allow."""
+# Both authoring tiers, in a fixed order so anything enumerating them (the
+# `/api/extensions/scaffolds` inventory) is deterministic. Sorted, so the order
+# is a fact rather than an editorial choice.
+TIERS: tuple[ExtensionTier, ...] = ("code", "declarative")
+
+
+def scaffold_command(family: str, tier: ExtensionTier, name: str = "<name>") -> str:
+    """The exact `tamtree new …` invocation that scaffolds `family` at `tier`.
+
+    One definition, three readers: the refusal hint below, the CLI's own
+    `new plugin` / `new extension --declarative` argument shape, and the
+    `/api/extensions/scaffolds` inventory the studio's Develop tab renders. A
+    second, hand-written copy is exactly how a documented command drifts from
+    the one the CLI actually accepts.
+    """
+    if tier == "code":
+        return f"tamtree new plugin {name} --family {family}"
+    return f"tamtree new extension {name} --declarative --family {family}"
+
+
+def tier_refusal(family: str, group: str, tier: ExtensionTier) -> str | None:
+    """Why §17.8's capability matrix forbids this family/tier pair, or `None`."""
     from tamtree_sdk.tiers import SUPPORTED_TIERS
 
     supported = SUPPORTED_TIERS.get(group, frozenset())
     if tier in supported:
-        return
+        return None
     other: ExtensionTier = "code" if tier == "declarative" else "declarative"
-    hint = (
-        f"use `tamtree new plugin <name> --family {family}` instead"
-        if other == "code"
-        else f"use `tamtree new extension <name> --declarative --family {family}` instead"
-    )
-    raise ScaffoldError(
+    hint = f"use `{scaffold_command(family, other)}` instead"
+    return (
         f"family {family!r} does not support the {tier} tier "
         f"(supported: {', '.join(sorted(supported)) or 'none'}) — §17.8's capability "
         f"matrix says why. {hint if other in supported else 'This family is not authorable.'}"
     )
+
+
+# The declarative tier renders a §17.10 resource YAML, and only `KnowledgeSource`
+# has a resource schema so far — so several families the matrix *does* allow the
+# tier for still cannot be scaffolded today. Stated once, so the refusal in
+# `render_declarative_extension_scaffold` and any inventory of what `tamtree new`
+# can actually do cannot disagree about which.
+_DECLARATIVE_RESOURCE_GROUPS: frozenset[str] = frozenset({GROUP_KNOWLEDGE_SOURCES})
+
+
+def declarative_gap(family: str, group: str) -> str | None:
+    """Why a matrix-allowed declarative pair still has no scaffold, or `None`."""
+    if group in _DECLARATIVE_RESOURCE_GROUPS:
+        return None
+    return (
+        f"family {family!r} supports the declarative tier, but no resource schema "
+        "ships for it yet — only `knowledge_sources` can be scaffolded declaratively "
+        "today. Track §17.10 for the rest."
+    )
+
+
+def scaffold_blocker(family: str, tier: ExtensionTier) -> str | None:
+    """Why `tamtree new` refuses this pair today, or `None` when it works.
+
+    Composes the two distinct reasons — the matrix forbidding the tier outright,
+    and the tier being allowed but having no template yet — in the order the
+    render functions themselves check them, so this answer and theirs cannot
+    disagree. `ScaffoldError` for an unknown family, as `family_group` does.
+    """
+    group = family_group(family)
+    refusal = tier_refusal(family, group, tier)
+    if refusal is not None:
+        return refusal
+    return declarative_gap(family, group) if tier == "declarative" else None
+
+
+def _require_tier(family: str, group: str, tier: ExtensionTier) -> None:
+    """Refuse a family/tier pair the capability matrix does not allow."""
+    refusal = tier_refusal(family, group, tier)
+    if refusal is not None:
+        raise ScaffoldError(refusal)
 
 
 # -- the per-family table ------------------------------------------------------
@@ -1037,14 +1099,11 @@ def render_declarative_extension_scaffold(name: str, *, family: str) -> dict[str
     """
     group = family_group(family)
     _require_tier(family, group, "declarative")
-    if group != GROUP_KNOWLEDGE_SOURCES:
-        # Honest rather than approximate: the matrix says these families accept
-        # the tier, but only `KnowledgeSource` has a resource schema so far.
-        raise ScaffoldError(
-            f"family {family!r} supports the declarative tier, but no resource schema "
-            "ships for it yet — only `knowledge_sources` can be scaffolded declaratively "
-            "today. Track §17.10 for the rest."
-        )
+    # Honest rather than approximate: the matrix says these families accept the
+    # tier, but only `KnowledgeSource` has a resource schema so far.
+    gap = declarative_gap(family, group)
+    if gap is not None:
+        raise ScaffoldError(gap)
     pkg_dir = slug_to_package(name).replace("_", "-")
 
     def fill(template: str) -> str:

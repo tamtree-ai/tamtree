@@ -38,6 +38,7 @@ from tamtree_sdk.groups import (
     GROUP_VECTOR_STORES,
 )
 from tamtree_sdk.ids import uuid7
+from tamtree_sdk.tiers import SUPPORTED_TIERS
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.credentials import EnvelopeEncryptionProvider
@@ -45,6 +46,11 @@ from tamtree_server.credentials import configure as configure_credentials
 from tamtree_server.crypto import EnvelopeCrypto
 from tamtree_server.host_services import ServerHostServices
 from tamtree_server.pgvector_adapter import configure as configure_pgvector
+from tamtree_server.scaffold import ScaffoldError
+from tamtree_server.scaffold_extension import (
+    render_declarative_extension_scaffold,
+    render_plugin_scaffold,
+)
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import V1Deps
 
@@ -1137,3 +1143,89 @@ async def test_probing_a_declarative_trigger_says_it_did_not_fire(
     assert body["ok"] is True
     assert "did not fire the trigger" in body["detail"]
     assert body["sample_records"] == [{"id": "t-1"}]
+
+
+# -- B5: `GET /api/extensions/scaffolds` ---------------------------------------
+#
+# The studio's Develop tab is a documentation surface, so its entire value is
+# being accurate about `scaffold_extension.py`. Nothing else in this suite fails
+# on a plausible-but-wrong family/tier matrix, which is why these assert the
+# response against `SUPPORTED_TIERS` and the render functions themselves rather
+# than against a fixture someone typed out.
+
+
+async def test_scaffolds_reports_exactly_the_supported_tiers_matrix(
+    api: httpx.AsyncClient,
+) -> None:
+    """Pair by pair, in both directions.
+
+    Every family the endpoint reports has a matrix row and every matrix row is
+    reported — a listing that quietly dropped a family would read as "this family
+    cannot be authored", which is a different and false claim.
+    """
+    response = await api.get("/api/extensions/scaffolds")
+    assert response.status_code == 200, response.text
+    items = response.json()["items"]
+
+    assert len({item["family"] for item in items}) == len(items)  # no family twice
+    assert {item["group"] for item in items} == set(SUPPORTED_TIERS)
+
+    for item in items:
+        supported = SUPPORTED_TIERS[item["group"]]
+        # Both tiers are always present as rows; `supported` is what differs.
+        # Omitting the unsupported one would make "no answer" and "no" the same.
+        assert [tier["tier"] for tier in item["tiers"]] == ["code", "declarative"]
+        for tier in item["tiers"]:
+            assert tier["supported"] is (tier["tier"] in supported), (item["family"], tier)
+
+
+async def test_scaffolds_offers_a_command_exactly_when_the_cli_would_render_one(
+    api: httpx.AsyncClient,
+) -> None:
+    """`command` and `unavailable` are complements, checked against the renderer.
+
+    A UI must never be able to print a command `tamtree new` refuses, nor
+    withhold one it would take — so every advertised pair is rendered for real,
+    and every withheld one is asserted to raise.
+    """
+    items = (await api.get("/api/extensions/scaffolds")).json()["items"]
+    assert items
+
+    for item in items:
+        for tier in item["tiers"]:
+            render = (
+                render_plugin_scaffold
+                if tier["tier"] == "code"
+                else render_declarative_extension_scaffold
+            )
+            if tier["command"] is None:
+                assert tier["unavailable"], (item["family"], tier)
+                with pytest.raises(ScaffoldError):
+                    render("acme", family=item["family"])
+            else:
+                assert tier["unavailable"] is None, (item["family"], tier)
+                assert render("acme", family=item["family"]), (item["family"], tier)
+
+
+async def test_scaffolds_keeps_a_supported_tier_that_has_no_template_yet(
+    api: httpx.AsyncClient,
+) -> None:
+    """The one row a hand-written matrix would get wrong.
+
+    `nodes` carries the declarative tier in full since H6, but no §17.10 resource
+    schema ships for it, so `tamtree new extension --declarative --family nodes`
+    is refused. Both halves are true at once and the response says both: the tier
+    is `supported`, and it still has no `command`. Collapsing them either way —
+    dropping the tier, or advertising a command that fails — is the failure this
+    endpoint exists to prevent.
+    """
+    items = (await api.get("/api/extensions/scaffolds")).json()["items"]
+    nodes = next(item for item in items if item["family"] == "nodes")
+    declarative = next(tier for tier in nodes["tiers"] if tier["tier"] == "declarative")
+
+    assert declarative["supported"] is True
+    assert declarative["command"] is None
+    assert "no resource schema" in declarative["unavailable"]
+
+    code = next(tier for tier in nodes["tiers"] if tier["tier"] == "code")
+    assert code["command"] == "tamtree new plugin <name> --family nodes"

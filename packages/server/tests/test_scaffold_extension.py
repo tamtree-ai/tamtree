@@ -33,13 +33,16 @@ from tamtree_sdk.groups import (
 )
 from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec
 from tamtree_sdk.testing import FakeIngestContext
-from tamtree_sdk.tiers import SUPPORTED_TIERS
+from tamtree_sdk.tiers import SUPPORTED_TIERS, ExtensionTier
 from tamtree_server.cli import main
 from tamtree_server.scaffold import ScaffoldError
 from tamtree_server.scaffold_extension import (
     FAMILIES,
+    TIERS,
     render_declarative_extension_scaffold,
     render_plugin_scaffold,
+    scaffold_blocker,
+    scaffold_command,
 )
 
 # Resolution keys on something other than the registered name for exactly these
@@ -353,3 +356,40 @@ def test_cli_reports_a_wrong_tier_as_exit_2(
     )
     assert rc == 2
     assert "does not support the declarative tier" in capsys.readouterr().err
+
+
+# -- the commands `/api/extensions/scaffolds` publishes (B5) --------------------
+
+
+def _argv(command: str, name: str, target: Path) -> list[str]:
+    """A published command string as `main()` argv: `tamtree` dropped, the
+    `<name>` placeholder filled, and the scaffold pointed at a temp dir."""
+    head, *rest = command.split()
+    assert head == "tamtree", command
+    return [name if word == "<name>" else word for word in rest] + ["--dir", str(target)]
+
+
+@pytest.mark.parametrize("family", sorted(FAMILIES))
+@pytest.mark.parametrize("tier", TIERS)
+def test_every_published_command_is_one_the_cli_accepts(
+    family: str, tier: ExtensionTier, tmp_path: Path
+) -> None:
+    """The Develop tab prints these verbatim for a developer to paste.
+
+    A command that is *plausible* — a renamed flag, the wrong verb for the tier —
+    reads exactly like a correct one and fails only in the reader's terminal, so
+    each is driven through the CLI's own parser and renderer end to end. The pair
+    the matrix refuses is asserted to be refused, and to publish no command at
+    all, so the two branches cannot swap without failing here.
+    """
+    blocker = scaffold_blocker(family, tier)
+    target = tmp_path / f"{family}-{tier}"
+    if blocker is not None:
+        # Nothing is published for a refused pair; the reason is, and the CLI
+        # must agree it is refused rather than quietly scaffolding something.
+        assert main(_argv(scaffold_command(family, tier), "acme", target)) == 2
+        assert not target.exists()
+        return
+
+    assert main(_argv(scaffold_command(family, tier), "acme", target)) == 0
+    assert list(target.iterdir()), family

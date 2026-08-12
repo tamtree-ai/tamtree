@@ -11465,6 +11465,95 @@
         "title": "RunPage",
         "type": "object"
       },
+      "ScaffoldFamilyOut": {
+        "properties": {
+          "family": {
+            "description": "The URL-facing family name \u2014 the entry-point group without `tamtree.`.",
+            "title": "Family",
+            "type": "string"
+          },
+          "group": {
+            "description": "The entry-point group itself, e.g. `tamtree.nodes`.",
+            "title": "Group",
+            "type": "string"
+          },
+          "tiers": {
+            "items": {
+              "$ref": "#/components/schemas/ScaffoldTierOut"
+            },
+            "title": "Tiers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "family",
+          "group",
+          "tiers"
+        ],
+        "title": "ScaffoldFamilyOut",
+        "type": "object"
+      },
+      "ScaffoldFamilyPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ScaffoldFamilyOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ScaffoldFamilyPage",
+        "type": "object"
+      },
+      "ScaffoldTierOut": {
+        "description": "One family's answer for one authoring tier (B5).",
+        "properties": {
+          "command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The exact `tamtree new \u2026` invocation, with `<name>` where the author types theirs. Null when `tamtree new` would refuse the pair today, so a UI cannot offer a command the CLI does not accept.",
+            "title": "Command"
+          },
+          "supported": {
+            "description": "\u00a717.8's capability matrix (`SUPPORTED_TIERS`) accepts this family/tier pair. Says nothing about whether a scaffold exists for it yet \u2014 see `command`.",
+            "title": "Supported",
+            "type": "boolean"
+          },
+          "tier": {
+            "description": "\"code\" or \"declarative\".",
+            "title": "Tier",
+            "type": "string"
+          },
+          "unavailable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why `tamtree new` refuses, in its own words \u2014 either the matrix forbidding the tier, or the tier being allowed with no template shipped yet. Null exactly when `command` is set.",
+            "title": "Unavailable"
+          }
+        },
+        "required": [
+          "tier",
+          "supported"
+        ],
+        "title": "ScaffoldTierOut",
+        "type": "object"
+      },
       "ScanFindingOut": {
         "properties": {
           "detail": {

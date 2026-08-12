@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Extension, ExtensionManifest } from '../lib/extensions';
 import type { Plugin } from '../lib/plugins';
 import type { ComponentState, PluginSet, PluginSetRevision, Rollout } from '../lib/pluginSet';
+import type { ScaffoldFamilyPage, ScaffoldTier } from '../lib/scaffolds';
 import { ExtensionsPage } from './ExtensionsPage';
 
 // Radix Tabs switches on mousedown, not click — a bare fireEvent.click never
@@ -412,8 +413,8 @@ describe('ExtensionsPage — Declared tab', () => {
     mount();
     await openDeclared();
 
-    // Two tabs, and only two — Develop is B5, not this task.
-    expect(screen.getAllByRole('tab')).toHaveLength(2);
+    // Three tabs: Installed, Declared and B5's always-visible Develop.
+    expect(screen.getAllByRole('tab')).toHaveLength(3);
 
     // The current revision: its pinned lines, note and provenance. Scoped to
     // the list, because the append form below is prefilled with the same line.
@@ -487,7 +488,9 @@ describe('ExtensionsPage — Declared tab', () => {
     });
 
     expect(screen.queryByRole('tab', { name: /Declared/ })).not.toBeInTheDocument();
-    expect(screen.getAllByRole('tab')).toHaveLength(1);
+    // Installed and Develop remain: only the plugin-set surface is profile-gated.
+    expect(screen.getAllByRole('tab')).toHaveLength(2);
+    expect(screen.getByRole('tab', { name: 'Develop' })).toBeInTheDocument();
     // Hidden, not rendered-then-errored: the refusal text never reaches the page.
     expect(screen.queryByText(/self-host operator surface/)).not.toBeInTheDocument();
     // And nothing else on the surface is called once it is known to be refused.
@@ -588,5 +591,221 @@ describe('ExtensionsPage — Declared tab', () => {
         'Only a workspace owner can declare a revision. You can read the set and its rollout here.',
       ),
     ).toBeInTheDocument();
+  });
+});
+
+/* -------------------------------------------------------- B5: Develop tab */
+//
+// The matrix and the commands are the tab's entire value, and a wrong one is
+// invisible to a render test — so every assertion below reads a value out of the
+// mocked response rather than a constant typed here. Nothing in this block would
+// pass if the component ignored the API and rendered its own idea of the matrix:
+// the fixture is deliberately *not* the real matrix.
+
+function scaffoldTier(overrides: Partial<ScaffoldTier> = {}): ScaffoldTier {
+  return { tier: 'code', supported: true, command: null, unavailable: null, ...overrides };
+}
+
+const SCAFFOLDS: ScaffoldFamilyPage = {
+  items: [
+    {
+      // Both tiers, both scaffoldable.
+      family: 'knowledge_sources',
+      group: 'tamtree.knowledge_sources',
+      tiers: [
+        scaffoldTier({
+          tier: 'code',
+          command: 'tamtree new plugin <name> --family knowledge_sources',
+        }),
+        scaffoldTier({
+          tier: 'declarative',
+          command: 'tamtree new extension <name> --declarative --family knowledge_sources',
+        }),
+      ],
+    },
+    {
+      // Accepts the declarative tier, with no template shipped for it yet.
+      family: 'nodes',
+      group: 'tamtree.nodes',
+      tiers: [
+        scaffoldTier({ tier: 'code', command: 'tamtree new plugin <name> --family nodes' }),
+        scaffoldTier({
+          tier: 'declarative',
+          unavailable: 'no resource schema ships for it yet — track §17.10 for the rest.',
+        }),
+      ],
+    },
+    {
+      // Code-only: the matrix does not grant the declarative tier at all.
+      family: 'vector_stores',
+      group: 'tamtree.vector_stores',
+      tiers: [
+        scaffoldTier({ tier: 'code', command: 'tamtree new plugin <name> --family vector_stores' }),
+        scaffoldTier({
+          tier: 'declarative',
+          supported: false,
+          unavailable: "family 'vector_stores' does not support the declarative tier",
+        }),
+      ],
+    },
+  ],
+};
+
+function stubDevelop(scaffolds: ScaffoldFamilyPage | { status: number } = SCAFFOLDS) {
+  const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes('/api/extensions/scaffolds')) {
+      return 'status' in scaffolds
+        ? json({ error: { code: 'boom', message: 'nope' } }, scaffolds.status)
+        : json(scaffolds);
+    }
+    if (url.includes('/api/plugins')) return json({ items: [] });
+    if (url.includes('/api/extensions')) return json({ items: [] });
+    // The hosted refusal keeps the Declared tab out of the way of these tests.
+    if (url.includes('/api/admin/plugin-set')) {
+      return json({ error: { code: 'not_available', message: 'hosted' } }, 403);
+    }
+    return json({ id: 'u1', role: 'owner', workspace_id: 'w1' });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+async function openDevelop() {
+  selectTab(await screen.findByRole('tab', { name: 'Develop' }));
+}
+
+describe('ExtensionsPage — Develop tab', () => {
+  it('renders one row per family with the tiers the response says each accepts', async () => {
+    stubDevelop();
+    mount();
+    await openDevelop();
+
+    // Sourced from the response, in the response's own order — no family list
+    // lives in the frontend, so a family missing here means the API omitted it.
+    expect(await screen.findByText('Knowledge sources')).toBeInTheDocument();
+    expect(screen.getByText('knowledge_sources')).toBeInTheDocument();
+    expect(screen.getByText('Nodes')).toBeInTheDocument();
+    expect(screen.getByText('Vector stores')).toBeInTheDocument();
+
+    // The badge set is the matrix row, so count them exactly — scoped to the
+    // list, since the tier explainer above it carries one of each too. Three
+    // families accept `code`; only two accept `declarative`, and the one that
+    // does not must show no badge for it rather than a disabled-looking one.
+    const list = within(screen.getByRole('list', { name: 'Families and tiers' }));
+    const expected = (tier: string) =>
+      SCAFFOLDS.items.filter((item) =>
+        item.tiers.some((row) => row.tier === tier && row.supported),
+      ).length;
+    // Each supported tier appears twice per row: once as the badge, once as the
+    // label above its command. Both are driven by `supported`.
+    expect(list.getAllByText('Code')).toHaveLength(expected('code') * 2);
+    expect(list.getAllByText('Declarative')).toHaveLength(expected('declarative') * 2);
+    expect(expected('declarative')).toBe(2); // the fixture is not all-permissive
+  });
+
+  it('shows the exact commands the response carried, not commands of its own', async () => {
+    stubDevelop();
+    mount();
+    await openDevelop();
+
+    // Every command in the fixture, verbatim. Reading these out of the same
+    // object the mock returned is what makes this test fail if the component
+    // ever composes a command string itself.
+    for (const item of SCAFFOLDS.items) {
+      for (const tier of item.tiers) {
+        if (tier.command) {
+          expect(await screen.findByText(tier.command)).toBeInTheDocument();
+        }
+      }
+    }
+
+    // And nothing beyond them: a command for a pair the API withheld would be
+    // exactly the drift this endpoint exists to prevent.
+    const commands = SCAFFOLDS.items.flatMap((item) =>
+      item.tiers.map((tier) => tier.command).filter((command): command is string => !!command),
+    );
+    expect(screen.getAllByRole('button', { name: /^Copy: tamtree new/ })).toHaveLength(
+      commands.length,
+    );
+  });
+
+  it('copies a command to the clipboard', async () => {
+    stubDevelop();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    mount();
+    await openDevelop();
+
+    const command = 'tamtree new extension <name> --declarative --family knowledge_sources';
+    fireEvent.click(await screen.findByRole('button', { name: `Copy: ${command}` }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(command));
+  });
+
+  it('states why a supported tier has no command instead of dropping it', async () => {
+    stubDevelop();
+    mount();
+    await openDevelop();
+
+    // `nodes` accepts the declarative tier and cannot be scaffolded at it. Both
+    // are shown: the badge, and the API's own reason where a command would be.
+    expect(
+      await screen.findByText('no resource schema ships for it yet — track §17.10 for the rest.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText('tamtree new extension <name> --declarative --family nodes'),
+    ).not.toBeInTheDocument();
+
+    // A tier the matrix refuses outright carries no badge and no reason — the
+    // absent badge *is* the answer, and the CLI's refusal text would only be
+    // noise beside the code command already sitting next to it.
+    expect(
+      screen.queryByText("family 'vector_stores' does not support the declarative tier"),
+    ).not.toBeInTheDocument();
+  });
+
+  it('links both authoring documents and names their path in the repo', async () => {
+    stubDevelop();
+    mount();
+    await openDevelop();
+
+    const nodes = await screen.findByRole('link', { name: 'Authoring nodes & tools' });
+    expect(nodes).toHaveAttribute('href', 'https://tamtree.dev/docs/extend/authoring-nodes/');
+    expect(screen.getByText('docs/extend/authoring-nodes.md')).toBeInTheDocument();
+
+    const declarative = screen.getByRole('link', { name: 'Declarative extensions (YAML)' });
+    expect(declarative).toHaveAttribute(
+      'href',
+      'https://tamtree.dev/docs/package/declarative-extensions/',
+    );
+    expect(screen.getByText('docs/package/declarative-extensions.md')).toBeInTheDocument();
+  });
+
+  it('says so when the matrix cannot be loaded, rather than falling back to one', async () => {
+    stubDevelop({ status: 500 });
+    mount();
+    await openDevelop();
+
+    expect(await screen.findByText(/Couldn't load the scaffold matrix/)).toBeInTheDocument();
+    expect(screen.queryByText(/tamtree new plugin/)).not.toBeInTheDocument();
+  });
+
+  it('is offered on every profile, including one that refuses the plugin set', async () => {
+    // The Declared tab is hidden under a hosted refusal (B4). Develop is not:
+    // what the CLI can author is true everywhere, and the response says which
+    // tier needs a self-host image.
+    const fetchMock = stubDevelop();
+    mount();
+
+    expect(await screen.findByRole('tab', { name: 'Develop' })).toBeInTheDocument();
+    // Reference content, so it is not fetched until someone opens the tab.
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).includes('/api/extensions/scaffolds')),
+    ).toBe(false);
+
+    await openDevelop();
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith('/api/extensions/scaffolds', expect.anything()),
+    );
   });
 });

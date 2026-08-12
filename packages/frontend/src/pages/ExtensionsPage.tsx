@@ -1,5 +1,5 @@
 /**
- * /extensions (B2-B4, §17.8) — one home for everything that extends this
+ * /extensions (B2-B5, §17.8) — one home for everything that extends this
  * instance, replacing `/plugins`'s single-family node table.
  *
  * The page **shows and declares; it never installs** (SEC-G1 puts code entry
@@ -17,6 +17,17 @@
  *   whole surface, and the tab is **hidden** rather than rendered-then-errored.
  *   Declaring a revision is not installing it (D-H8); the form says so, and
  *   that sentence is normative, not copy polish.
+ * - **Develop** (B5) — which families accept which authoring tier, and the exact
+ *   `tamtree new …` command for each, over `GET /api/extensions/scaffolds`.
+ *   Deliberately thin: a documentation surface, not a builder. Scaffolding is a
+ *   CLI act and nothing here invokes it. Not profile-gated — the reference
+ *   material is true on every instance even where the code tier is not
+ *   installable, and the response says which tier is which.
+ *
+ * **The family/tier matrix is never hardcoded here.** It is derived server-side
+ * from `SUPPORTED_TIERS` via `scaffold_extension.py`, because a plausible-looking
+ * matrix that is subtly wrong is worse than no tab and no test in either suite
+ * would catch one. See `lib/scaffolds.ts`.
  */
 
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
@@ -25,6 +36,7 @@ import { useState } from 'react';
 
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
+import { Identifier } from '../components/ui/identifier';
 import { fieldClass } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { StatusDot } from '../components/ui/meta-bar';
@@ -35,7 +47,7 @@ import { Switch } from '../components/ui/switch';
 import { TabCount, Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { usePageHeader } from '../layouts/AppShell';
 import { ApiError } from '../lib/api';
-import { listExtensions, type Extension } from '../lib/extensions';
+import { listExtensions, type Extension, type ExtensionTier } from '../lib/extensions';
 import { formatTimestamp } from '../lib/format';
 import { listPlugins, patchPlugin, type Plugin } from '../lib/plugins';
 import {
@@ -48,14 +60,16 @@ import {
   type PluginSetRevision,
   type Rollout,
 } from '../lib/pluginSet';
+import {
+  listScaffoldFamilies,
+  type ScaffoldFamily,
+  type ScaffoldFamilyPage,
+  type ScaffoldTier,
+} from '../lib/scaffolds';
 import { useSession } from '../lib/session';
 
 const FAMILY_LABEL: Record<string, string> = {
-  // Code nodes are excluded from this grouping (they have their own section,
-  // sourced from `/api/plugins`) — a declarative node has no such record, so
-  // it still needs a home here, labelled to make clear it's a second,
-  // differently-sourced list rather than a duplicate of the section above.
-  nodes: 'Nodes (declarative)',
+  nodes: 'Nodes',
   tools: 'Tools',
   guardrails: 'Guardrails',
   eval_judges: 'Eval judges',
@@ -72,6 +86,16 @@ const FAMILY_LABEL: Record<string, string> = {
 
 function familyLabel(family: string): string {
   return FAMILY_LABEL[family] ?? family;
+}
+
+/** The Installed tab's labels only. Code nodes are excluded from that tab's
+ *  grouping (they have their own section, sourced from `/api/plugins`) — a
+ *  declarative node has no such record, so it still needs a home there, labelled
+ *  to make clear it is a second, differently-sourced list rather than a
+ *  duplicate of the section above. Everywhere else — Develop, where `nodes`
+ *  carries both tiers — the family is just "Nodes". */
+function installedFamilyLabel(family: string): string {
+  return family === 'nodes' ? 'Nodes (declarative)' : familyLabel(family);
 }
 
 function errorMessage(cause: unknown, fallback: string): string {
@@ -224,7 +248,7 @@ function ExtensionRow({ extension }: { extension: Extension }) {
 
 function FamilySection({ family, items }: { family: string; items: Extension[] }) {
   return (
-    <Section title={familyLabel(family)} count={`· ${items.length}`} density="page">
+    <Section title={installedFamilyLabel(family)} count={`· ${items.length}`} density="page">
       <table className="w-full text-left text-[13.5px]">
         <thead>
           <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
@@ -614,6 +638,202 @@ function DeclaredTab({
   );
 }
 
+/* ---------------------------------------------------------------- Develop */
+
+/** Where the two documents this tab points at are published.
+ *
+ *  One shipped precedent exists for "where the docs are" — `AppShell.tsx`'s Help
+ *  link — and this follows it rather than inventing a second answer. The path
+ *  segments are mkdocs' own (`mkdocs.yml` nav, `use_directory_urls`), so
+ *  `docs/extend/authoring-nodes.md` publishes at `extend/authoring-nodes/`.
+ *  The repo-relative path is rendered beside each link too: nothing in this app
+ *  serves `docs/`, so an operator on an air-gapped instance — or reading a fork —
+ *  still gets an exact, checkable pointer rather than only a link. */
+const DOCS_BASE = 'https://tamtree.dev/docs';
+
+const DOCS: { title: string; blurb: string; path: string; href: string }[] = [
+  {
+    title: 'Authoring nodes & tools',
+    blurb: 'The code tier end to end: the SDK Protocols, the manifest, entry points, contract tests.',
+    path: 'docs/extend/authoring-nodes.md',
+    href: `${DOCS_BASE}/extend/authoring-nodes/`,
+  },
+  {
+    title: 'Declarative extensions (YAML)',
+    blurb: 'The declarative tier: the resource schema, how it ships in a template package, what it can express.',
+    path: 'docs/package/declarative-extensions.md',
+    href: `${DOCS_BASE}/package/declarative-extensions/`,
+  },
+];
+
+const TIER_LABEL: Record<ExtensionTier, string> = {
+  declarative: 'Declarative',
+  code: 'Code',
+};
+
+/** Declarative first: it is the tier that installs at runtime and works on every
+ *  profile, so it is the one most readers can act on. Independent of the order
+ *  the API returns, which is sorted rather than editorial. */
+const TIER_ORDER: ExtensionTier[] = ['declarative', 'code'];
+
+function orderedTiers(tiers: ScaffoldTier[]): ScaffoldTier[] {
+  return [...tiers].sort((a, b) => TIER_ORDER.indexOf(a.tier) - TIER_ORDER.indexOf(b.tier));
+}
+
+function CommandLine({ command }: { command: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    void navigator.clipboard?.writeText(command).then(
+      () => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      },
+      () => setCopied(false),
+    );
+  };
+  return (
+    <div className="flex items-center gap-2">
+      <pre className="min-w-0 flex-1 overflow-x-auto rounded-[8px] bg-surface-2 px-2.5 py-1.5 text-[12px] leading-relaxed text-ink">
+        <code>{command}</code>
+      </pre>
+      <Button variant="ghost" size="sm" onClick={copy} aria-label={`Copy: ${command}`}>
+        {copied ? 'Copied' : 'Copy'}
+      </Button>
+    </div>
+  );
+}
+
+function ScaffoldFamilyRow({ item }: { item: ScaffoldFamily }) {
+  const tiers = orderedTiers(item.tiers);
+  const accepted = tiers.filter((tier) => tier.supported);
+  return (
+    <li className="px-4.5 py-3.5">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+        <span className="text-[13.5px] font-medium text-ink">{familyLabel(item.family)}</span>
+        <Identifier>{item.family}</Identifier>
+        <span className="ml-auto flex items-center gap-1.5">
+          {/* The badge set *is* the matrix row: a tier with no badge is one
+              §17.8 does not grant this family. Same tones as the Installed
+              tab's tier column, so one vocabulary reads across both. */}
+          {accepted.map((tier) => (
+            <Badge key={tier.tier} tone={tier.tier === 'code' ? 'neutral' : 'brand'}>
+              {TIER_LABEL[tier.tier]}
+            </Badge>
+          ))}
+        </span>
+      </div>
+      <div className="mt-2.5 flex flex-col gap-2">
+        {accepted.map((tier) => (
+          <div key={tier.tier} className="flex flex-col gap-1">
+            <span className="text-[11.5px] font-semibold uppercase tracking-wide text-ink-3">
+              {TIER_LABEL[tier.tier]}
+            </span>
+            {tier.command ? (
+              <CommandLine command={tier.command} />
+            ) : (
+              // Accepted by the matrix, with nothing to run yet. Both halves
+              // are true at once — `nodes` carries the declarative tier in full
+              // (H6) and still has no §17.10 resource schema — so the reason is
+              // shown rather than the badge quietly dropped or a command that
+              // would fail printed in its place.
+              <p className="text-[12.5px] text-ink-3">{tier.unavailable}</p>
+            )}
+          </div>
+        ))}
+      </div>
+    </li>
+  );
+}
+
+function DevelopTab({ scaffolds }: { scaffolds: UseQueryResult<ScaffoldFamilyPage> }) {
+  return (
+    <div className="flex flex-col gap-6">
+      <Section
+        title="Two authoring tiers"
+        description="Every extension is a manifest plus an implementation. The tiers differ only in what the implementation is."
+        density="page"
+      >
+        <dl className="divide-y divide-hairline">
+          <div className="px-4.5 py-3.5">
+            <dt className="flex items-center gap-2">
+              <Badge tone="brand">Declarative</Badge>
+              <span className="text-[13.5px] font-medium text-ink">YAML, no Python</span>
+            </dt>
+            <dd className="mt-1.5 text-[13px] text-ink-2">
+              A spec the core runtime interprets, shipped inside a template package and installed
+              through the ordinary template-import pipeline. No tenant code executes, so it is the
+              one authoring path that works on Tamtree Cloud.
+            </dd>
+          </div>
+          <div className="px-4.5 py-3.5">
+            <dt className="flex items-center gap-2">
+              <Badge tone="neutral">Code</Badge>
+              <span className="text-[13.5px] font-medium text-ink">A Python class behind an SDK Protocol</span>
+            </dt>
+            <dd className="mt-1.5 text-[13px] text-ink-2">
+              Discovered through entry points at boot and run in-process. Self-host or a verified
+              image only (SEC-G1): code enters a deployment at image-build time, not from this page
+              — declare the distribution on the Declared tab, then build an image from it.
+            </dd>
+          </div>
+        </dl>
+      </Section>
+
+      <Section
+        title="Families and tiers"
+        description="Which tier each family accepts, and the command that scaffolds it. Read from the CLI's own capability matrix, so this page cannot drift from what `tamtree new` accepts."
+        count={scaffolds.data ? `· ${scaffolds.data.items.length}` : undefined}
+        density="page"
+      >
+        {scaffolds.isPending && (
+          <div className="flex flex-col gap-2 p-4">
+            <Skeleton className="h-8 w-full" />
+            <Skeleton className="h-8 w-full" />
+          </div>
+        )}
+        {scaffolds.isError && (
+          <p className="p-4 text-sm text-critical-ink">
+            Couldn&apos;t load the scaffold matrix — refresh to try again. It is deliberately not
+            duplicated in this page, so there is nothing to fall back to.
+          </p>
+        )}
+        {scaffolds.data && (
+          <ul aria-label="Families and tiers" className="divide-y divide-hairline">
+            {scaffolds.data.items.map((item) => (
+              <ScaffoldFamilyRow key={item.family} item={item} />
+            ))}
+          </ul>
+        )}
+      </Section>
+
+      <Section
+        title="Reference"
+        description="The two documents that cover authoring end to end. They ship in the Tamtree repo under docs/."
+        density="page"
+      >
+        <ul className="divide-y divide-hairline">
+          {DOCS.map((doc) => (
+            <li key={doc.path} className="px-4.5 py-3.5">
+              <a
+                href={doc.href}
+                target="_blank"
+                rel="noreferrer"
+                className="text-[13.5px] font-medium text-brand-ink hover:underline"
+              >
+                {doc.title}
+              </a>
+              <p className="mt-1 text-[13px] text-ink-2">{doc.blurb}</p>
+              <p className="mt-1">
+                <Identifier>{doc.path}</Identifier>
+              </p>
+            </li>
+          ))}
+        </ul>
+      </Section>
+    </div>
+  );
+}
+
 /* -------------------------------------------------------------------- Page */
 
 export function ExtensionsPage() {
@@ -675,6 +895,19 @@ export function ExtensionsPage() {
   const session = useSession();
   const canDeclare = session.data?.role === 'owner';
 
+  // Static reference content, fetched only once the tab is opened: it is a
+  // documentation surface nobody lands on, and unlike the plugin set its
+  // response decides nothing about the tab bar — Develop is always offered.
+  // Scaffolding is CLI-only and self-host-relevant, but *what the CLI can
+  // scaffold* is true on every profile, and hiding it would leave a hosted
+  // author with no answer at all.
+  const scaffolds = useQuery({
+    queryKey: ['extension-scaffolds'],
+    queryFn: listScaffoldFamilies,
+    enabled: tab === 'develop',
+    staleTime: Infinity,
+  });
+
   const families = new Map<string, Extension[]>();
   for (const item of extensions.data?.items ?? []) {
     if (item.family === 'nodes' && item.tier === 'code') continue;
@@ -682,7 +915,9 @@ export function ExtensionsPage() {
     group.push(item);
     families.set(item.family, group);
   }
-  const familyKeys = [...families.keys()].sort((a, b) => familyLabel(a).localeCompare(familyLabel(b)));
+  const familyKeys = [...families.keys()].sort((a, b) =>
+    installedFamilyLabel(a).localeCompare(installedFamilyLabel(b)),
+  );
 
   const installedCount =
     (plugins.data?.items.length ?? 0) +
@@ -706,6 +941,10 @@ export function ExtensionsPage() {
               Declared <TabCount count={declaredCount} active={tab === 'declared'} />
             </TabsTrigger>
           )}
+          {/* No count: this tab is reference material, not an inventory of
+              anything this instance has. A "13" beside it would read as a
+              thing-count like the two on its left. */}
+          <TabsTrigger value="develop">Develop</TabsTrigger>
         </TabsList>
 
         <TabsContent value="installed" className="mt-6">
@@ -734,6 +973,10 @@ export function ExtensionsPage() {
             <DeclaredTab pluginSet={pluginSet} rollout={rollout} canDeclare={canDeclare} />
           </TabsContent>
         )}
+
+        <TabsContent value="develop" className="mt-6">
+          <DevelopTab scaffolds={scaffolds} />
+        </TabsContent>
       </Tabs>
     </div>
   );

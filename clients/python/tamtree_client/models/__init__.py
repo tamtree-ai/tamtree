@@ -383,6 +383,9 @@ from .run_output_out import RunOutputOut
 from .run_output_out_ports import RunOutputOutPorts
 from .run_output_out_ports_additional_property_item import RunOutputOutPortsAdditionalPropertyItem
 from .run_page import RunPage
+from .scaffold_family_out import ScaffoldFamilyOut
+from .scaffold_family_page import ScaffoldFamilyPage
+from .scaffold_tier_out import ScaffoldTierOut
 from .scan_finding_out import ScanFindingOut
 from .search_chunk_out import SearchChunkOut
 from .search_chunk_out_metadata import SearchChunkOutMetadata
@@ -872,6 +875,9 @@ __all__ = (
     "RunOutputOutPorts",
     "RunOutputOutPortsAdditionalPropertyItem",
     "RunPage",
+    "ScaffoldFamilyOut",
+    "ScaffoldFamilyPage",
+    "ScaffoldTierOut",
     "ScanFindingOut",
     "SearchChunkOut",
     "SearchChunkOutMetadata",

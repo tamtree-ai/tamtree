@@ -5020,6 +5020,52 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
+        /** ScaffoldFamilyOut */
+        ScaffoldFamilyOut: {
+            /**
+             * Family
+             * @description The URL-facing family name — the entry-point group without `tamtree.`.
+             */
+            family: string;
+            /**
+             * Group
+             * @description The entry-point group itself, e.g. `tamtree.nodes`.
+             */
+            group: string;
+            /** Tiers */
+            tiers: components["schemas"]["ScaffoldTierOut"][];
+        };
+        /** ScaffoldFamilyPage */
+        ScaffoldFamilyPage: {
+            /** Items */
+            items: components["schemas"]["ScaffoldFamilyOut"][];
+        };
+        /**
+         * ScaffoldTierOut
+         * @description One family's answer for one authoring tier (B5).
+         */
+        ScaffoldTierOut: {
+            /**
+             * Command
+             * @description The exact `tamtree new …` invocation, with `<name>` where the author types theirs. Null when `tamtree new` would refuse the pair today, so a UI cannot offer a command the CLI does not accept.
+             */
+            command?: string | null;
+            /**
+             * Supported
+             * @description §17.8's capability matrix (`SUPPORTED_TIERS`) accepts this family/tier pair. Says nothing about whether a scaffold exists for it yet — see `command`.
+             */
+            supported: boolean;
+            /**
+             * Tier
+             * @description "code" or "declarative".
+             */
+            tier: string;
+            /**
+             * Unavailable
+             * @description Why `tamtree new` refuses, in its own words — either the matrix forbidding the tier, or the tier being allowed with no template shipped yet. Null exactly when `command` is set.
+             */
+            unavailable?: string | null;
+        };
         /** ScanFindingOut */
         ScanFindingOut: {
             /** Detail */

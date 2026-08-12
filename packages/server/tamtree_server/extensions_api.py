@@ -16,6 +16,11 @@ branches on vendor.
 `/api/vector-stores` stays as a superset-compatible alias while the frontend
 migrates — same three fields, marked deprecated in the OpenAPI description. It is
 not removed here.
+
+`/api/extensions/scaffolds` (B5) is the same idea one step earlier: not what this
+instance *has* loaded, but what the CLI can *author*. It exists so the studio's
+Develop tab reads §17.8's capability matrix from the code that enforces it rather
+than carrying a second, hand-written copy of it.
 """
 
 from __future__ import annotations
@@ -32,7 +37,7 @@ from tamtree_sdk.groups import (
     GROUP_VECTOR_STORES,
     RESERVED_ENTRY_POINT_GROUPS,
 )
-from tamtree_sdk.tiers import SUPPORTED_TIERS
+from tamtree_sdk.tiers import SUPPORTED_TIERS, ExtensionTier
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.declarative_extensions import (
@@ -41,6 +46,12 @@ from tamtree_server.declarative_extensions import (
 )
 from tamtree_server.declarative_ops import run_operation_once
 from tamtree_server.plugins_api import disabled_plugins
+from tamtree_server.scaffold_extension import (
+    FAMILIES,
+    TIERS,
+    scaffold_blocker,
+    scaffold_command,
+)
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
@@ -107,6 +118,64 @@ class ExtensionOut(BaseModel):
 
 class ExtensionPage(BaseModel):
     items: list[ExtensionOut]
+
+
+class ScaffoldTierOut(BaseModel):
+    """One family's answer for one authoring tier (B5)."""
+
+    tier: str = Field(description='"code" or "declarative".')
+    supported: bool = Field(
+        description=(
+            "§17.8's capability matrix (`SUPPORTED_TIERS`) accepts this family/tier "
+            "pair. Says nothing about whether a scaffold exists for it yet — see "
+            "`command`."
+        )
+    )
+    command: str | None = Field(
+        default=None,
+        description=(
+            "The exact `tamtree new …` invocation, with `<name>` where the author "
+            "types theirs. Null when `tamtree new` would refuse the pair today, so a "
+            "UI cannot offer a command the CLI does not accept."
+        ),
+    )
+    unavailable: str | None = Field(
+        default=None,
+        description=(
+            "Why `tamtree new` refuses, in its own words — either the matrix "
+            "forbidding the tier, or the tier being allowed with no template shipped "
+            "yet. Null exactly when `command` is set."
+        ),
+    )
+
+
+class ScaffoldFamilyOut(BaseModel):
+    family: str = Field(
+        description="The URL-facing family name — the entry-point group without `tamtree.`."
+    )
+    group: str = Field(description="The entry-point group itself, e.g. `tamtree.nodes`.")
+    tiers: list[ScaffoldTierOut]
+
+
+class ScaffoldFamilyPage(BaseModel):
+    items: list[ScaffoldFamilyOut]
+
+
+def _scaffold_tier(family: str, group: str, tier: ExtensionTier) -> ScaffoldTierOut:
+    """One cell of the matrix, derived rather than restated.
+
+    `supported` reads `SUPPORTED_TIERS` directly; `unavailable` is the CLI's own
+    refusal for the pair; `command` is the CLI's own command string, and is
+    populated only when nothing refuses it. A family that gains a tier, or a tier
+    that gains a template, changes this response the same day with no edit here.
+    """
+    blocker = scaffold_blocker(family, tier)
+    return ScaffoldTierOut(
+        tier=tier,
+        supported=tier in SUPPORTED_TIERS.get(group, frozenset()),
+        command=None if blocker else scaffold_command(family, tier),
+        unavailable=blocker,
+    )
 
 
 class ProbeRequest(BaseModel):
@@ -294,6 +363,33 @@ async def list_extensions(
     # without it, the tiebreak falls back to dict-iteration order over a
     # frozenset, which is not stable across interpreter processes.
     return ExtensionPage(items=sorted(items, key=lambda item: (item.tier, item.name, item.family)))
+
+
+@extensions_router.get("/extensions/scaffolds")
+def list_scaffold_families() -> ScaffoldFamilyPage:
+    """What `tamtree new` can scaffold: every family, both tiers, the exact command.
+
+    A read-only inventory of the CLI's own capability matrix — nothing here is
+    workspace data, and calling it scaffolds nothing. It exists because the
+    studio's Develop tab is a documentation surface whose entire value is being
+    accurate about `scaffold_extension.py`, and a hand-maintained copy of this
+    matrix in the frontend would be wrong the first time a family gains a tier
+    with nothing to catch it.
+
+    Derived end to end: the families are `scaffold_extension.FAMILIES`, the tier
+    support is `SUPPORTED_TIERS`, and every command string comes from the same
+    `scaffold_command()` the CLI's own refusal hint is written with.
+    """
+    return ScaffoldFamilyPage(
+        items=[
+            ScaffoldFamilyOut(
+                family=family,
+                group=group,
+                tiers=[_scaffold_tier(family, group, tier) for tier in TIERS],
+            )
+            for family, group in FAMILIES.items()
+        ]
+    )
 
 
 async def _declarative_spec_or_none(deps: V1Deps, group: str, name: str, workspace_id: str) -> Any:

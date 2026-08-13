@@ -1800,7 +1800,10 @@ async def cancel_run(run_id: str, deps: DepsDep, context: V1AuthDep) -> MessageA
     audit_ctx = _audit_ctx(deps, context)
     async with _tx(deps) as conn:
         row = (
-            await conn.execute(text("SELECT id, status FROM runs WHERE id = :id"), {"id": run_id})
+            await conn.execute(
+                text("SELECT id, status, conversation_id FROM runs WHERE id = :id"),
+                {"id": run_id},
+            )
         ).first()
         if row is None:  # RLS already scoped the read to this workspace
             raise ApiError(404, "not_found", f"run {run_id} not found")
@@ -1808,8 +1811,19 @@ async def cancel_run(run_id: str, deps: DepsDep, context: V1AuthDep) -> MessageA
             raise ApiError(
                 409, "conflict", f"run {run_id} has already finished (status {row.status})"
             )
+        # A conversation-routed run (chat: studio Test Chat, `/v1/conversations`,
+        # the widget) executes as a `CrewWorkflow` under `conv-{conversation_id}-
+        # {run_id}` (`route_conversation_message`'s deterministic id), not
+        # `run-{run_id}` — that convention is for a directly-started run (a
+        # pipeline test-run, a sync `/v1` trigger). Get the wrong one and this
+        # always 409s a live chat run as "no longer running".
+        workflow_id = (
+            f"conv-{row.conversation_id}-{run_id}"
+            if row.conversation_id is not None
+            else f"run-{run_id}"
+        )
         try:
-            await deps.temporal.get_workflow_handle(f"run-{run_id}").cancel()
+            await deps.temporal.get_workflow_handle(workflow_id).cancel()
         except RPCError as error:
             if error.status != RPCStatusCode.NOT_FOUND:
                 raise

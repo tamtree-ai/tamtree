@@ -623,10 +623,18 @@ def _crew_config(source: dict[str, Any]) -> CrewConfig:
 # -- HiL + tool shims ---------------------------------------------------------
 
 
-def request_human_input(question: str) -> str:
+def request_human_input(question: str, choices: list[str] | None = None) -> str:
     """Ask the human operator a question and wait for their reply. Use this
-    when you are missing information only a human can provide."""
-    reply = interrupt({"kind": "input", "prompt": question})
+    when you are missing information only a human can provide. `choices`
+    optionally offers a short list of options for the human to pick from
+    (e.g. a yes/no or multi-choice question) — the reply is still free
+    text: the human may answer with anything, not only a listed choice."""
+    if choices is not None and not choices:
+        raise ValueError("request_human_input: choices must not be empty")
+    value: dict[str, Any] = {"kind": "input", "prompt": question}
+    if choices is not None:
+        value["choices"] = choices
+    reply = interrupt(value)
     return str(reply)
 
 
@@ -1429,7 +1437,13 @@ class CrewSegmentRunner:
             prompt = str(request.get("description") or f"Approve running {name}?")
             return "approval", prompt, {"name": name, "args": args}
         question = value.get("prompt") if isinstance(value, dict) else None
-        return "input", str(question or "Waiting for you."), None
+        # T2.1: `choices` rides the `input` interrupt only when the flow
+        # author supplied it (`request_human_input`'s optional arg) — an
+        # absent/empty list keeps `pending_tool` exactly `None`, byte-
+        # identical to a pre-T2.1 payload.
+        choices = value.get("choices") if isinstance(value, dict) else None
+        pending_tool = {"choices": choices} if choices else None
+        return "input", str(question or "Waiting for you."), pending_tool
 
     @classmethod
     def _resume_command(cls, pending: Any, value: str | dict[str, Any] | None) -> Command[Any]:

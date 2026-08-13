@@ -85,9 +85,81 @@ Uploads are handled as an untrusted channel:
 - **Ownership.** A stored upload is namespaced by workspace + widget + visitor, so
   one visitor can never reference another visitor's (or another widget's) file.
 
+## Human-in-the-loop
+
+A crew run can pause for a person in two different ways, and the widget treats
+them differently because **they are not addressed to the same person**. Getting
+this distinction right is the difference between a good confirmation step and a
+security hole, so it is worth reading before you design a flow that pauses.
+
+### `input` — the crew asking the visitor
+
+`request_human_input()` asks the person in the chat. The question appears as an
+ordinary assistant message and the composer stays open for a free-text reply.
+
+Pass `choices` to offer tappable options instead of making them type:
+
+```python
+request_human_input(
+    "Before I look that up — is this for general reference, or are you "
+    "describing your own situation?",
+    choices=["General reference", "My own situation"],
+)
+```
+
+Each option renders as a button; tapping one sends that text as the visitor's
+reply. **The reply is still free text** — `choices` is a UI affordance, not a
+constraint, and a visitor can always type something that is not on the list. Your
+flow must handle an off-list answer. Omit `choices` entirely and you get today's
+free-text behavior, unchanged.
+
+### `approval` — an operator reviewing a tool call
+
+When a flow gates a side-effecting tool, the run parks for an **operator**, in
+the inbox. The visitor sees only that a review is happening ("Checking with our
+team before going ahead…") and never what is being reviewed — the tool name and
+its arguments stay operator-side.
+
+The widget offers the visitor **no way to approve, reject, or edit** such a call,
+at any configuration, and this is not a gap waiting to be filled. The approval
+gate exists to put a *second, trusted* party between an untrusted request and a
+side effect. On a widget run the visitor is that untrusted party by definition:
+their message is what triggered the tool call. Letting them wave it through would
+not merely look worse, it would remove the control entirely (SEC-F3).
+
+!!! warning "Do not rebuild approval out of `input`"
+    It is tempting to skip the inbox by asking the visitor for approval directly
+    — `request_human_input("Shall I issue the refund?", choices=["Yes", "No"])`
+    — and then calling the tool on a "Yes". This hands the untrusted party the
+    exact authority the gate was there to withhold, while *looking* like a
+    review happened. If a tool needs approval, gate the tool; use `input` for
+    things that are genuinely the visitor's own to decide, such as what they
+    meant or what they want.
+
+### Cancel — the visitor's own stop
+
+While a run is working or parked, the visitor can withdraw **their own** request.
+The approval banner offers this as *Cancel this request*, and it works for either
+pause kind — someone may want out of a slow turn generally, not only a pending
+review. It is served by `POST /v1/widgets/{id}/cancel`, which re-checks origin
+and visitor token and confirms the run belongs to that visitor's own thread; a
+run they do not own is indistinguishable from one that does not exist.
+
+This is a genuinely different authority from approving a tool call. Stopping
+something you asked for is yours; letting a side effect through is not.
+
+## Look and feel
+
+Beyond the accent color and header text, the widget's presentation needs no
+configuration. Panel open/close, message entrance, launcher pulse, the unread
+badge, smooth scrolling and hover/press feedback are always on, and all of it
+respects `prefers-reduced-motion` — a visitor who has asked their system for
+less motion gets a plain, instant shell instead. There is nothing to enable and
+no motion setting to get wrong.
+
 ## Safety
 
 The widget is an untrusted channel (§6.8): it is subject to the same guardrails
 and human-in-the-loop rules as any crew run — risky actions route through the
-inbox, and per-flow guardrails apply to every message. Set a per-visitor rate
-limit on the widget to bound abuse.
+inbox (see above), and per-flow guardrails apply to every message. Set a
+per-visitor rate limit on the widget to bound abuse.

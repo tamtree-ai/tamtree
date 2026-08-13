@@ -45,6 +45,37 @@ export interface AgentFormState {
   tool_allow_autonomous: Record<string, boolean>;
 }
 
+/**
+ * A blank form, for a record that does not exist yet (`/agents/new`).
+ *
+ * The values are the **server's own creation defaults** (`AgentCreate` in
+ * `agents_api.py`), not zero values: `memory_mode` starts at `long_term` and
+ * every attachment list empty. An untouched form must describe the agent that
+ * `POST /api/agents` would actually make — a form showing "No memory" while the
+ * server writes `long_term` is a form that lies before you have touched it.
+ *
+ * `instructions` is the one deliberate mismatch. The server fills in its own
+ * default only for an **absent** field, so the create page omits the key when
+ * the box is blank rather than posting `''` — see `AgentNewPage`.
+ */
+export function emptyAgentForm(): AgentFormState {
+  return {
+    name: '',
+    description: '',
+    instructions: '',
+    model_profile_id: NONE,
+    persona_id: NONE,
+    policy_ids: [],
+    skill_version_ids: [],
+    tool_ids: [],
+    knowledge_base_ids: [],
+    allow_general_subagents: false,
+    memory_mode: 'long_term',
+    model_tier: NONE,
+    tool_allow_autonomous: {},
+  };
+}
+
 /** The form keys that hold an id list — the ones `toggle` can flip. */
 export type AgentFormListKey =
   | 'policy_ids'

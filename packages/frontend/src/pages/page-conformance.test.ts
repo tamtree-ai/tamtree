@@ -134,6 +134,10 @@ const LISTING_PAGES = [
  */
 const EDITABLE_DETAIL_PAGES = [
   'src/pages/AgentDetailPage.tsx',
+  /* `/agents/new` — the same form before the record exists. It has no
+     `StickyActionBar` (nothing saved to be dirty against), which `no-save-in-bar`
+     reads as conforming, and it carries the `back:` header the same way. */
+  'src/pages/AgentNewPage.tsx',
   'src/pages/KnowledgeDetailPage.tsx',
   'src/pages/McpServerDetailPage.tsx',
   'src/pages/PolicyDetailPage.tsx',
@@ -254,7 +258,6 @@ const ALLOW: Record<string, string[]> = {
     'src/editor/ParamPanel.tsx',
     'src/editor/TestInputDialog.tsx',
     'src/editor/chat/ChatBubbles.tsx',
-    'src/pages/AgentsPage.tsx',
     'src/pages/KnowledgeDetailPage.tsx',
     'src/pages/MemoriesPage.tsx',
     'src/pages/ToolDetailDrawer.tsx',

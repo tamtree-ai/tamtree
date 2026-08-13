@@ -237,8 +237,7 @@ test('A pasted skill carrying a key is quarantined, and no agent can attach it',
   // -- and the agent page will not let it in (IA4) ---------------------
   await page.goto('/agents');
   await page.getByRole('button', { name: 'New agent' }).click();
-  await page.fill('#agent-name', agentName);
-  await page.fill('#agent-instructions', 'Run the nightly export.');
+  await page.fill('#name', agentName);
   await page.getByRole('button', { name: 'Create agent' }).click();
   await page.waitForURL('**/agents/*');
 
@@ -301,8 +300,7 @@ test('A weak description is an advisory, not a block — it still attaches (DoD-
 
   await page.goto('/agents');
   await page.getByRole('button', { name: 'New agent' }).click();
-  await page.fill('#agent-name', agentName);
-  await page.fill('#agent-instructions', 'Answer in the house style.');
+  await page.fill('#name', agentName);
   await page.getByRole('button', { name: 'Create agent' }).click();
   await page.waitForURL('**/agents/*');
 

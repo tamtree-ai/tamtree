@@ -192,8 +192,10 @@ test('Generate a skill from a prompt, edit the draft, save it, and attach it', a
   // -- attach it to an agent ------------------------------------------
   await page.goto('/agents');
   await page.getByRole('button', { name: 'New agent' }).click();
-  await page.fill('#agent-name', AGENT_NAME);
-  await page.fill('#agent-instructions', 'Answer refund questions for the EU store.');
+  // `/agents/new` is the detail page's own form: the Name field is `#name`, and
+  // instructions are the WYSIWYG editor rather than a plain textarea. This spec
+  // is about attaching a skill, so it leaves the server's default instructions.
+  await page.fill('#name', AGENT_NAME);
   await page.getByRole('button', { name: 'Create agent' }).click();
   await page.waitForURL('**/agents/*');
 

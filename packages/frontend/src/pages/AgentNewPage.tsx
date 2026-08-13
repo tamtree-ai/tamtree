@@ -86,18 +86,22 @@ export function AgentNewPage() {
   }, [dirty]);
 
   usePageHeader({ title: 'New Agent', icon: Bot, back: '/agents' });
-  useLeaveGuard(
-    dirty
-      ? (event) => {
-          if (!window.confirm('Discard this agent?')) event.preventDefault();
-        }
-      : null,
-  );
+  // Named rather than inline: the hero's own back control is a plain
+  // `<Link>`, which the leave-guard context never sees, so it takes the
+  // same function through `PageHeader`'s `back.onClick`.
+  const guardLeave = dirty
+    ? (event: React.MouseEvent) => {
+        if (!window.confirm('Discard this agent?')) event.preventDefault();
+      }
+    : null;
+
+  useLeaveGuard(guardLeave);
 
   return (
     <div className={DETAIL_PAGE_FRAME}>
       <div className={DETAIL_PAGE_WRAPPER}>
         <PageHeader
+          back={{ to: '/agents', label: 'Agents', onClick: guardLeave ?? undefined }}
           sticky
           title="New agent"
           lede="A job description, a model, and the tools and knowledge it may use. Only a name is required — everything else can change later."

@@ -171,13 +171,16 @@ export function AgentDetailPage() {
     icon: Bot,
     back: '/agents',
   });
-  useLeaveGuard(
-    dirty
-      ? (event) => {
-          if (!window.confirm('Discard unsaved changes?')) event.preventDefault();
-        }
-      : null,
-  );
+  // Named rather than inline: the hero's own back control is a plain
+  // `<Link>`, which the leave-guard context never sees, so it takes the
+  // same function through `PageHeader`'s `back.onClick`.
+  const guardLeave = dirty
+    ? (event: React.MouseEvent) => {
+        if (!window.confirm('Discard unsaved changes?')) event.preventDefault();
+      }
+    : null;
+
+  useLeaveGuard(guardLeave);
 
   if (agentQuery.isError) {
     return (
@@ -198,7 +201,7 @@ export function AgentDetailPage() {
     <div className={DETAIL_PAGE_FRAME_STICKY}>
       <div className={DETAIL_PAGE_WRAPPER}>
         <PageHeader
-          back={{ to: '/agents', label: 'Agents' }}
+          back={{ to: '/agents', label: 'Agents', onClick: guardLeave ?? undefined }}
           sticky
           eyebrow={
             <div className="flex flex-wrap items-center gap-2">

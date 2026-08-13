@@ -1,6 +1,24 @@
 /**
- * The hero at the top of a page: an optional back link, a metadata eyebrow, the
- * display title, a prose lede, and an action row.
+ * The hero at the top of a page: an optional back control, a metadata eyebrow,
+ * the display title, a prose lede, and an action row.
+ *
+ * **Back sits on the title line, not above it.** It used to render "← {label}"
+ * on its own row, and in that position it was unusable on the page it was for:
+ * this hero condenses when scrolled, and the row folded away with the eyebrow,
+ * so the affordance vanished at exactly the point in a long form where you
+ * reach for it. Nothing in the tree passed the prop. Inline it survives the
+ * collapse, costs no vertical space, and reads as part of the title it returns
+ * from.
+ *
+ * It sits alongside the shell bar's breadcrumb (`usePageHeader({ back })`),
+ * knowingly, and the two are not the same control. The trail says where this
+ * record sits — "Agents › Support Lead" — at 13px, in grey, in app chrome,
+ * three zones from the record; only its parent crumb is a link, and `07a20f1`
+ * shrank it to that size precisely because a title-sized "← Agents" competed
+ * with the page's own `<h1>` one line below. Which leaves the trail answering
+ * "where am I" and nothing answering "take me back" at the size or the position
+ * of the thing being read. This is that. The hook's `back` stays required — it
+ * is what keeps `AppShell` from rendering a second `<h1>`.
  *
  * Task 5.1 (C1). Every detail page in the app rolls its own header today; this
  * is the shape the mock prescribes and the one they should all converge on.
@@ -44,15 +62,21 @@
  * also the reason for the threshold in `useCondensed`; see there.
  */
 
+import { ChevronLeft } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link } from 'react-router';
 
 import { cn } from '../../lib/utils';
+import { buttonClass } from './button';
 import { PageActions } from './page-actions';
 
 export interface PageHeaderProps {
-  /** Renders "← {label}" above the title. `onClick` wins over `to` when both
-   *  are given — a dirty-form page needs to confirm before it navigates. */
+  /** A `<` control on the title line itself, before the record's name.
+   *
+   *  `label` is not drawn — it names the destination for the accessible name
+   *  ("Back to Agents"), because at this size the glyph is the whole control.
+   *  `onClick` runs before navigation, which is where a dirty-form page puts
+   *  its confirm. */
   back?: { to: string; label: string; onClick?: (e: React.MouseEvent) => void };
   /** Small facts above the title — usually a `MetaBar`. Folds away once the
    *  hero has been scrolled past. */
@@ -215,16 +239,6 @@ export function PageHeader({
       )}
     >
       <div className="min-w-0 flex-1">
-        {back && (
-          <Link
-            to={back.to}
-            onClick={back.onClick}
-            className="mb-3 inline-flex items-center gap-1 text-sm text-brand hover:underline"
-          >
-            <span aria-hidden>←</span>
-            {back.label}
-          </Link>
-        )}
         {/* The folds keep their spacing as padding *inside* the clip — a margin
             out here would survive the collapse and leave a gap under nothing.
             `-mx-1.5 px-1.5` buys a focus ring room inside that clip and hands
@@ -239,17 +253,33 @@ export function PageHeader({
             <div className="-mx-1.5 overflow-hidden px-1.5 pb-3">{eyebrow}</div>
           </div>
         )}
-        <h1
-          className={cn(
-            'font-semibold tracking-tight text-ink transition-[font-size,line-height] duration-[var(--base)] [transition-timing-function:var(--ease)]',
-            // One step down the six-step scale, 28px → 20px. Two steps lands
-            // on --t-lead, which is the size a *card* title is set at, and a
-            // page title that reads as a card title has stopped being one.
-            condensed ? 'text-xl leading-snug' : 'text-2xl leading-tight',
+        {/* The control is the `<h1>`'s sibling, not its child. Inside it, the
+            link's `aria-label` would be folded into the heading's own
+            accessible name — "Back to Agents Refund assessor" — and the
+            heading has one job, which is to say which record this is. */}
+        <div className="flex items-center gap-3">
+          {back && (
+            <Link
+              to={back.to}
+              onClick={back.onClick}
+              aria-label={`Back to ${back.label}`}
+              className={buttonClass({ variant: 'icon' }, '-ml-1.5 shrink-0')}
+            >
+              <ChevronLeft className="h-[18px] w-[18px]" aria-hidden />
+            </Link>
           )}
-        >
-          {title}
-        </h1>
+          <h1
+            className={cn(
+              'min-w-0 font-semibold tracking-tight text-ink transition-[font-size,line-height] duration-[var(--base)] [transition-timing-function:var(--ease)]',
+              // One step down the six-step scale, 28px → 20px. Two steps lands
+              // on --t-lead, which is the size a *card* title is set at, and a
+              // page title that reads as a card title has stopped being one.
+              condensed ? 'text-xl leading-snug' : 'text-2xl leading-tight',
+            )}
+          >
+            {title}
+          </h1>
+        </div>
         {lede && (
           <div className={cn(HERO_FOLD, condensed ? HERO_FOLD_SHUT : HERO_FOLD_OPEN)}>
             <div className="-mx-1.5 -mb-1.5 overflow-hidden px-1.5 pt-3 pb-1.5">

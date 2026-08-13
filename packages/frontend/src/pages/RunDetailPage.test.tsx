@@ -350,7 +350,10 @@ describe('run detail usage and timeline', () => {
 
     expect(await screen.findByText('Blocked')).toBeTruthy();
     // Scoped to the header: "Succeeded" is also every step's badge below.
-    const header = screen.getByText('Support Assistant').closest('div');
+    // `closest('header')` rather than the nearest div — the hero's title now
+    // sits in a row of its own alongside the back control, and the nearest div
+    // is that row rather than the column holding the eyebrow.
+    const header = screen.getByText('Support Assistant').closest('header');
     expect(header?.textContent).toContain('Succeeded');
     expect(header?.textContent).toContain('Blocked');
   });

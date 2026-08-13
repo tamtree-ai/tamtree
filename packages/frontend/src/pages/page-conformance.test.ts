@@ -245,6 +245,24 @@ const STRUCTURAL: Record<string, { files: string[]; offends: (src: string) => bo
     files: EDITABLE_DETAIL_PAGES,
     offends: (src) => !/usePageHeader\(\{[^}]*\bback:/.test(src),
   },
+  /* The hero carries a back control of its own, on the title line.
+
+     This reverses what the detail-page skill said until this wave — "never
+     render an in-page back link", on the grounds that the shell bar's link is
+     enough. What that bar has since become (`07a20f1`) is a breadcrumb: 13px,
+     grey, and deliberately no longer title-sized, because at that size it
+     competed with the page's own `<h1>`. It says where the record sits. It is
+     still required by `detail-shell-header` above and it is still the leave
+     guard's exit — what it is not is *near*, and "take me back" is a different
+     question from "where am I".
+
+     Scoped to the `<PageHeader>` tag rather than the file: a `Back to skills`
+     button in a not-found state is a recovery action, not a hero control, and
+     a file-wide match would read it as conformance. */
+  'detail-hero-back': {
+    files: [...EDITABLE_DETAIL_PAGES, 'src/pages/RunDetailPage.tsx'],
+    offends: (src) => !/\bback=\{/.test(pageHeaderTag(src)),
+  },
 };
 
 /**

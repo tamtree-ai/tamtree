@@ -502,7 +502,11 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
   });
 
   // The shell reads this at click time; the listener covers reload and close.
-  useLeaveGuard(dirty ? () => window.confirm('You have unsaved changes. Leave anyway?') : null);
+  const guardLeave = dirty
+    ? () => window.confirm('You have unsaved changes. Leave anyway?')
+    : null;
+
+  useLeaveGuard(guardLeave);
   useEffect(() => {
     if (!dirty) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -514,7 +518,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
     <div className={DETAIL_PAGE_FRAME_STICKY}>
       <div className={DETAIL_PAGE_WRAPPER}>
         <PageHeader
-          back={{ to: '/knowledge', label: 'Knowledge' }}
+          back={{ to: '/knowledge', label: 'Knowledge', onClick: guardLeave ?? undefined }}
           sticky
           eyebrow={
             <div className="flex flex-wrap items-center gap-2">

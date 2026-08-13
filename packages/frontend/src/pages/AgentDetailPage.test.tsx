@@ -249,7 +249,9 @@ describe('AgentDetailPage', () => {
     stubApi();
     const { container } = mount();
     await screen.findByRole('heading', { name: 'Support Lead' });
-    const grid = container.querySelector<HTMLElement>('div.grid');
+    // Not just the first `div.grid` on the page — the sticky hero folds its
+    // eyebrow and lede through grid rows, and those come first in the DOM.
+    const grid = container.querySelector<HTMLElement>('div.grid.grid-cols-1');
     expect(grid?.className).toBe(DETAIL_GRID);
     expect(DETAIL_GRID).toContain('minmax(0,760px)');
   });

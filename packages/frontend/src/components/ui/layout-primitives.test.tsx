@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 
@@ -89,6 +89,92 @@ describe('PageHeader', () => {
       </MemoryRouter>,
     );
     expect(screen.getByRole('link', { name: /Agents/ })).toHaveAttribute('href', '/agents');
+  });
+
+  /* A stuck hero narrows: the eyebrow and the lede fold away and the title
+     drops a step, because on a scrolled form the only parts still working are
+     "which record am I in" and "save it". jsdom lays nothing out, so the two
+     rects and the scroll offset the hook reads are supplied here — what is
+     under test is the response to them, not the geometry. */
+  const stickyInAScroller = () => {
+    const view = render(
+      <MemoryRouter>
+        <div data-testid="scroller" style={{ overflowY: 'auto' }}>
+          <PageHeader
+            sticky
+            eyebrow={<MetaBar items={['v3']} />}
+            title="Refund Assistant"
+            lede="Reads a refund request and decides."
+            actions={<button type="button">Save</button>}
+          />
+        </div>
+      </MemoryRouter>,
+    );
+    const scroller = screen.getByTestId('scroller');
+    const header = screen.getByRole('banner');
+    const atTop = () => ({ top: 0 }) as DOMRect;
+    scroller.getBoundingClientRect = atTop;
+    header.getBoundingClientRect = atTop;
+    const scrollTo = async (offset: number) => {
+      Object.defineProperty(scroller, 'scrollTop', { value: offset, configurable: true });
+      await act(async () => {
+        scroller.dispatchEvent(new Event('scroll'));
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+    };
+    return { ...view, header, scrollTo };
+  };
+
+  it('is the full hero until it is actually stuck', () => {
+    const { header } = stickyInAScroller();
+    expect(header.className).toContain('sticky');
+    expect(screen.getByRole('heading', { level: 1 }).className).toContain('text-2xl');
+    // The offset is 0, so the matching top edges are the page at rest, not a
+    // header that has travelled — nothing folds.
+    expect(screen.getByText('v3').closest('.grid')?.className).toContain('grid-rows-[1fr]');
+  });
+
+  it('narrows to a bar once it reaches the top of its scroll container', async () => {
+    const { header, scrollTo } = stickyInAScroller();
+    await scrollTo(240);
+
+    expect(header.className).toContain('py-2.5');
+    expect(header.className).not.toContain('py-4');
+    expect(screen.getByRole('heading', { level: 1 }).className).toContain('text-lg');
+    // Folded, not unmounted: the facts and the prose stay in the DOM and in the
+    // a11y tree, so tabbing back into them scrolls the hero open again.
+    const fold = (text: string) => screen.getByText(text).closest('.grid')?.className;
+    expect(fold('v3')).toContain('grid-rows-[0fr]');
+    expect(fold('Reads a refund request and decides.')).toContain('grid-rows-[0fr]');
+    // The cluster is the whole point of pinning it — it never folds.
+    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+  });
+
+  it('opens back up when the page is scrolled to the top again', async () => {
+    const { header, scrollTo } = stickyInAScroller();
+    await scrollTo(240);
+    await scrollTo(0);
+
+    expect(header.className).toContain('py-4');
+    expect(screen.getByRole('heading', { level: 1 }).className).toContain('text-2xl');
+    expect(screen.getByText('v3').closest('.grid')?.className).toContain('grid-rows-[1fr]');
+  });
+
+  it('never condenses a header that was not asked to stick', async () => {
+    render(
+      <MemoryRouter>
+        <div data-testid="plain" style={{ overflowY: 'auto' }}>
+          <PageHeader title="Refund Assistant" lede="Reads a refund request." />
+        </div>
+      </MemoryRouter>,
+    );
+    const scroller = screen.getByTestId('plain');
+    Object.defineProperty(scroller, 'scrollTop', { value: 400, configurable: true });
+    await act(async () => {
+      scroller.dispatchEvent(new Event('scroll'));
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    expect(screen.getByRole('heading', { level: 1 }).className).toContain('text-2xl');
   });
 });
 

@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
-import { EntityCard } from './entity-card';
+import { EntityCard, EntityCardSkeleton } from './entity-card';
 
 function renderCard(props: Partial<Parameters<typeof EntityCard>[0]> = {}) {
   return render(
@@ -161,5 +161,19 @@ describe('EntityCard, on names that do not fit', () => {
     const footer = screen.getByText('Footer row').parentElement;
     expect(footer?.className).toContain('flex-wrap');
     expect(container).toBeTruthy();
+  });
+});
+
+/* The skeleton lives in the same file as the card because the only thing that
+   keeps the two shapes in step is editing them together — five listing pages
+   had each drifted their own copy. Its job is that the loading→loaded swap
+   does not reflow, so what matters is the box, not the contents. */
+describe('EntityCardSkeleton', () => {
+  it('reserves the card box so the swap does not reflow', () => {
+    const { container } = render(<EntityCardSkeleton />);
+    const box = container.firstElementChild as HTMLElement;
+    expect(box.className).toContain('min-h-[128px]');
+    expect(box.className).toContain('rounded');
+    expect(box.className).toContain('border-line');
   });
 });

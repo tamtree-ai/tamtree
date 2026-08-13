@@ -515,7 +515,7 @@ describe('RunDetailPage', () => {
     mount();
 
     expect(await screen.findByText('Output')).toBeTruthy();
-    expect(await screen.findByText('what this run produced')).toBeTruthy();
+    expect(await screen.findByText('What this run produced.')).toBeTruthy();
   });
 
   it('shows no Output section for a run with nothing assembled', async () => {
@@ -527,7 +527,7 @@ describe('RunDetailPage', () => {
     mount();
 
     expect(await screen.findByText('Support Assistant')).toBeTruthy();
-    expect(screen.queryByText('what this run produced')).toBeNull();
+    expect(screen.queryByText('What this run produced.')).toBeNull();
   });
 
   it('auto-selects the failed step and shows its error', async () => {

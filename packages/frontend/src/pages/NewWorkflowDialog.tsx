@@ -9,7 +9,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 
-import { Button } from '../components/ui';
+import { Button, Field, Input, Label } from '../components/ui';
 import { WorkflowKindThumbnail } from '../editor/WorkflowKindThumbnail';
 import type { WorkflowKind } from './FlowsPage';
 
@@ -90,25 +90,28 @@ export function NewWorkflowDialog({
           </button>
         </div>
         <div className="space-y-4 px-5 py-4">
+          <Field htmlFor="new-workflow-name" label="Name">
+            {(field) => (
+              <Input
+                {...field}
+                autoFocus
+                value={name}
+                onFocus={(event) => event.target.select()}
+                onChange={(event) => {
+                  nameTouched.current = true;
+                  setName(event.target.value);
+                }}
+              />
+            )}
+          </Field>
           <div>
-            <label htmlFor="new-workflow-name" className="mb-1.5 block text-sm font-semibold text-ink-2">
-              Name
-            </label>
-            <input
-              id="new-workflow-name"
-              type="text"
-              autoFocus
-              value={name}
-              onFocus={(event) => event.target.select()}
-              onChange={(event) => {
-                nameTouched.current = true;
-                setName(event.target.value);
-              }}
-              className="w-full rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] text-sm text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
-            />
-          </div>
-          <div>
-            <p className="mb-2 text-sm font-semibold text-ink-2">How should it work?</p>
+            {/* Not a `Field`: the control below is a group of buttons rather
+                than one focusable input, so a label element would have nothing
+                to point at. `Label as="span"` keeps the typography in one
+                place without claiming a `htmlFor` it cannot honour. */}
+            <Label as="span" className="mb-2 block">
+              How should it work?
+            </Label>
             <div className="grid gap-2">
               {CARDS.map((card) => (
                 <button

@@ -16,10 +16,14 @@
  * with nothing edited, Save sends the stored document back byte-identically,
  * frontmatter and all.
  *
- * Saving publishes a new version and re-runs the safety check, which is why
- * the button says so. Agents keep the version they pinned until someone
- * re-attaches — editing here can never change a live agent's behaviour, and
- * the section footnote says that in words.
+ * Saving publishes a new version and re-runs the safety check. The button used
+ * to say so — "Save & re-check" — which D-AI10 argues against: a save button
+ * says "Save changes" and nothing else, because a name that describes the
+ * machinery makes the user responsible for understanding it. The re-check is a
+ * fact about what saving does, so it belongs where the facts are: the editor
+ * section's footnote. Agents keep the version they pinned until someone
+ * re-attaches, so editing here can never change a live agent's behaviour —
+ * which that footnote already said in words, and still does.
  */
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -42,7 +46,7 @@ import { SkillUpdateReview } from '../components/skills/SkillUpdateReview';
 import { SkillVersionHistoryWidget } from '../components/skills/SkillVersionHistory';
 import { useSkillEditor } from '../components/skills/useSkillEditor';
 import { InstructionsEditor } from '../components/editor/InstructionsEditor';
-import { Button, ConfirmDialog, DETAIL_GRID_COLUMNS, DETAIL_PAGE_WRAPPER, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuTrigger, MetaBar, Notice, PageHeader, RailEmpty, RailStat, RailWidget, Section, Skeleton, StatusDot, StickyActionBar, useToast } from '../components/ui';
+import { Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuTrigger, MetaBar, Notice, PageHeader, RailEmpty, RailStat, RailWidget, Section, Skeleton, StatusDot, StickyActionBar, useToast } from '../components/ui';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { ApiError } from '../lib/api';
 import { formatTimestamp } from '../lib/format';
@@ -158,9 +162,10 @@ export function SkillDetailPage() {
         : null;
 
   return (
-    <div className="p-8 pb-28">
+    <div className={DETAIL_PAGE_FRAME_STICKY}>
       <div className={DETAIL_PAGE_WRAPPER}>
         <PageHeader
+          sticky
           eyebrow={
             <MetaBar
               items={[
@@ -190,28 +195,45 @@ export function SkillDetailPage() {
             )
           }
           actions={
-            <Menu>
-              <MenuTrigger asChild>
-                <button
-                  type="button"
-                  aria-label={`More actions for ${skill.name}`}
-                  className="rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
-                >
-                  <MoreHorizontal size={15} aria-hidden />
-                </button>
-              </MenuTrigger>
-              <MenuContent align="end">
-                <MenuItem onSelect={() => setRefining(true)}>Refine with AI</MenuItem>
-                {skill.source?.kind === 'git' && (
-                  <MenuItem disabled={recheck.isPending} onSelect={() => recheck.mutate()}>
-                    Check for updates
+            /* `PageActions` cluster order: secondaries, then the overflow menu,
+               then the one primary, last. Save is `disabled` rather than hidden
+               while the form is clean — a button that appears when you touch a
+               field is a button you cannot find before you touch one. */
+            <>
+              <Menu>
+                <MenuTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label={`More actions for ${skill.name}`}
+                    className="rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+                  >
+                    <MoreHorizontal size={15} aria-hidden />
+                  </button>
+                </MenuTrigger>
+                <MenuContent align="end">
+                  <MenuItem onSelect={() => setRefining(true)}>Refine with AI</MenuItem>
+                  {skill.source?.kind === 'git' && (
+                    <MenuItem disabled={recheck.isPending} onSelect={() => recheck.mutate()}>
+                      Check for updates
+                    </MenuItem>
+                  )}
+                  <MenuItem danger onSelect={() => setConfirmingDelete(true)}>
+                    Delete skill
                   </MenuItem>
-                )}
-                <MenuItem danger onSelect={() => setConfirmingDelete(true)}>
-                  Delete skill
-                </MenuItem>
-              </MenuContent>
-            </Menu>
+                </MenuContent>
+              </Menu>
+              <Button
+                disabled={!dirty || save.isPending || draft.name.trim() === ''}
+                onClick={() =>
+                  save.mutate(undefined, {
+                    onSuccess: (updated) =>
+                      toast(`Saved as v${updated.version} — it's being checked now.`, 'success'),
+                  })
+                }
+              >
+                {save.isPending ? 'Saving…' : 'Save changes'}
+              </Button>
+            </>
           }
         />
 
@@ -231,8 +253,8 @@ export function SkillDetailPage() {
           </Notice>
         )}
 
-        <div className="grid gap-6" style={{ gridTemplateColumns: DETAIL_GRID_COLUMNS }}>
-          <div className="flex flex-col gap-5">
+        <div className={DETAIL_GRID}>
+          <div className={DETAIL_COLUMN}>
             <Section
               density="page"
               icon={ShieldCheck}
@@ -253,7 +275,7 @@ export function SkillDetailPage() {
               title="The skill"
               description="A name, a sentence telling agents when to use it, and the instructions themselves."
               anchorId="skill-content"
-              footnote="Attached agents pin a specific version, so editing here never changes what a live agent does until you attach the new version to it."
+              footnote="Saving publishes a new version and re-runs the safety check. Attached agents pin a specific version, so editing here never changes what a live agent does until you attach the new version to it."
             >
               <div className="flex flex-col gap-4 p-5">
                 <div className="flex flex-col gap-1.5">
@@ -285,7 +307,7 @@ export function SkillDetailPage() {
             </Section>
           </div>
 
-          <div className="sticky top-20 flex flex-col gap-4 self-start">
+          <div className={DETAIL_RAIL_SCROLLING}>
             <SkillProvenanceWidget skill={skill} />
             <RailWidget icon={Users} label="In use">
               {skill.attached_agents === 0 ? (
@@ -324,22 +346,13 @@ export function SkillDetailPage() {
           )
         }
         actions={
-          <>
-            <Button variant="ghost" onClick={discard} disabled={save.isPending}>
-              Discard
-            </Button>
-            <Button
-              disabled={save.isPending || draft.name.trim() === ''}
-              onClick={() =>
-                save.mutate(undefined, {
-                  onSuccess: (updated) =>
-                    toast(`Saved as v${updated.version} — it's being checked now.`, 'success'),
-                })
-              }
-            >
-              {save.isPending ? 'Saving…' : 'Save & re-check'}
-            </Button>
-          </>
+          /* No Save here. It lives in the sticky hero, where it is on screen
+             before you have made a change rather than arriving with one. This
+             bar is now what its name says: notice that you have unsaved work,
+             and the way back out of it. */
+          <Button variant="ghost" onClick={discard} disabled={save.isPending}>
+            Discard
+          </Button>
         }
       />
 
@@ -435,14 +448,14 @@ function SkillProvenanceWidget({ skill }: { skill: Skill }) {
 
 function SkillDetailPageSkeleton() {
   return (
-    <div className="p-8 pb-28">
+    <div className={DETAIL_PAGE_FRAME_STICKY}>
       <div className={DETAIL_PAGE_WRAPPER}>
         <div className="flex flex-col gap-3">
           <Skeleton className="h-4 w-40" />
           <Skeleton className="h-8 w-64" />
         </div>
-        <div className="grid gap-6" style={{ gridTemplateColumns: DETAIL_GRID_COLUMNS }}>
-          <div className="flex flex-col gap-5">
+        <div className={DETAIL_GRID}>
+          <div className={DETAIL_COLUMN}>
             <Skeleton className="h-32 rounded" />
             <Skeleton className="h-96 rounded" />
           </div>

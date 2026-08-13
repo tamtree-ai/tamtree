@@ -22,16 +22,17 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { GitBranch, LayoutGrid, MoreVertical, Pin, Plus, Table2 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { MoreVertical, Pin, Plus } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { FlowInitialTile } from '../components/flows/FlowInitialTile';
-import { Badge, Button, CardGrid, CountChip, EmptyState, EntityCard, FilterChip, Identifier, Input, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Modal, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, ViewToggle, fieldClass } from '../components/ui';
+import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, fieldClass, FilterButton, FilterChip, FilterRow, Identifier, Input, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Modal, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, ViewToggle } from '../components/ui';
+import { useListPipeline } from '../lib/list-pipeline';
+import { useListView } from '../lib/list-view';
 import { newNodeInstance } from '../editor/convert';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
 import { useNow } from '../hooks/useNow';
-import { usePageHeader } from '../layouts/AppShell';
 import { api, ApiError } from '../lib/api';
 import { flowChips, flowStatus, flowTypeLabel } from '../lib/flow-card';
 import {
@@ -138,33 +139,6 @@ function FlowsStatStrip({
   );
 }
 
-/** One placeholder card, shape-matched to `EntityCard` so the loading→loaded
- *  swap doesn't jump the layout. Mirrors `AgentCardSkeleton`. */
-function FlowCardSkeleton() {
-  return (
-    <div
-      aria-hidden
-      className="flex min-h-[128px] flex-col gap-3 rounded border border-line bg-surface p-4"
-    >
-      <div className="flex items-start gap-3">
-        <Skeleton className="h-10 w-10 shrink-0 rounded-md" />
-        <div className="min-w-0 flex-1 space-y-1.5 pt-0.5">
-          <Skeleton className="h-3.5 w-2/3" />
-          <Skeleton className="h-3 w-full" />
-        </div>
-      </div>
-      <div className="flex gap-1.5">
-        <Skeleton className="h-5 w-16 rounded-full" />
-        <Skeleton className="h-5 w-14 rounded-full" />
-      </div>
-      <div className="mt-auto flex items-center justify-between gap-2">
-        <Skeleton className="h-3 w-20" />
-        <Skeleton className="h-3 w-10" />
-      </div>
-    </div>
-  );
-}
-
 const LOADING_CARD_COUNT = 6;
 
 type TabKey = 'all' | 'recent' | 'updated' | 'stale';
@@ -186,37 +160,15 @@ function matchesSearch(flow: StudioFlow, needle: string): boolean {
 
 type SortKey = 'name' | 'updated' | 'used' | 'spend';
 
+/** Sort always has a value; `defaultValue` stops the chip reading as active. */
+const DEFAULT_SORT: SortKey = 'name';
+const PAGE_SIZE = 24;
+
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: 'name', label: 'Name' },
   { value: 'updated', label: 'Recently updated' },
   { value: 'used', label: 'Most run' },
   { value: 'spend', label: 'Highest spend' },
-];
-
-type ViewMode = 'cards' | 'table';
-
-const VIEW_KEY = 'tamtree.flows.view';
-
-function storedView(): ViewMode {
-  try {
-    const value = localStorage.getItem(VIEW_KEY);
-    return value === 'cards' || value === 'table' ? value : 'cards';
-  } catch {
-    return 'cards';
-  }
-}
-
-function persistView(view: ViewMode) {
-  try {
-    localStorage.setItem(VIEW_KEY, view);
-  } catch {
-    // storage unavailable: the choice still applies for this page view
-  }
-}
-
-const VIEW_OPTIONS: { value: ViewMode; label: string; icon: typeof LayoutGrid }[] = [
-  { value: 'cards', label: 'Cards', icon: LayoutGrid },
-  { value: 'table', label: 'Table', icon: Table2 },
 ];
 
 const TRIGGER_TYPE = 'tamtree.manual_trigger';
@@ -828,8 +780,10 @@ export function FlowsPage() {
   const [folderFilter, setFolderFilter] = useState('');
   const [tagFilter, setTagFilter] = useState('');
   const [tab, setTab] = useState<TabKey>('all');
-  const [sort, setSort] = useState<SortKey>('name');
-  const [view, setView] = useState<ViewMode>(storedView);
+  const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
+  const [view, setView] = useListView('flows');
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [page, setPage] = useState(1);
   const { pinned, toggle: togglePin, prune: prunePinned } = usePinned('flows');
 
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['flows'] });
@@ -876,20 +830,6 @@ export function FlowsPage() {
 
   // D1: create stays a modal — the header action always reads "New workflow"
   // with a `Plus` icon (no `Plus`/`X` toggle, since nothing inline opens).
-  const headerAction = useMemo(
-    () => (
-      <Button
-        onClick={openDialog}
-        disabled={create.isPending || !manifestsQuery.data}
-        icon={<Plus className="h-4 w-4" aria-hidden />}
-      >
-        New workflow
-      </Button>
-    ),
-    [create.isPending, manifestsQuery.data],
-  );
-  usePageHeader({ title: 'Workflows', icon: GitBranch, action: headerAction });
-
   const allFlows = useMemo(() => flows.data?.items ?? [], [flows.data]);
 
   // A pin surviving the flow it points to is harmless (it just never
@@ -936,18 +876,21 @@ export function FlowsPage() {
     [allFlows, matchesTab],
   );
 
-  function compareFlows(a: StudioFlow, b: StudioFlow): number {
-    switch (sort) {
-      case 'name':
-        return a.name.localeCompare(b.name);
-      case 'updated':
-        return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
-      case 'used':
-        return (rollup7ById.get(b.id)?.runs ?? 0) - (rollup7ById.get(a.id)?.runs ?? 0);
-      case 'spend':
-        return (rollup7ById.get(b.id)?.spend_usd ?? 0) - (rollup7ById.get(a.id)?.spend_usd ?? 0);
-    }
-  }
+  const compareFlows = useCallback(
+    (a: StudioFlow, b: StudioFlow): number => {
+      switch (sort) {
+        case 'name':
+          return a.name.localeCompare(b.name);
+        case 'updated':
+          return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
+        case 'used':
+          return (rollup7ById.get(b.id)?.runs ?? 0) - (rollup7ById.get(a.id)?.runs ?? 0);
+        case 'spend':
+          return (rollup7ById.get(b.id)?.spend_usd ?? 0) - (rollup7ById.get(a.id)?.spend_usd ?? 0);
+      }
+    },
+    [sort, rollup7ById],
+  );
 
   /** The filter-empty state's "Clear filters" action. Leaves `sort` alone —
    *  an ordering choice never causes an empty result, so resetting it would
@@ -957,32 +900,51 @@ export function FlowsPage() {
     setFolderFilter('');
     setTagFilter('');
     setTab('all');
+    setPage(1);
   }
 
   const needle = search.trim().toLowerCase();
-  const visibleFlows = useMemo(() => {
-    const filtered = allFlows.filter(
-      (flow) =>
+  const {
+    visible: visibleFlows,
+    pageRows,
+    page: currentPage,
+    pageCount,
+    total,
+  } = useListPipeline(allFlows, {
+    id: (flow) => flow.id,
+    match: useCallback(
+      (flow: StudioFlow) =>
         matchesSearch(flow, needle) &&
         (folderFilter === '' || flow.folder_id === folderFilter) &&
         (tagFilter === '' || flow.tags.some((tag) => tag.id === tagFilter)) &&
         matchesTab(flow, tab),
-    );
-    // Pinned flows sort above everything else within the current sort, never
-    // instead of it — partition, sort each half, concatenate. Filters still
-    // apply first, so a filtered-out pinned flow stays hidden.
-    const pinnedFlows = filtered.filter((flow) => pinned.has(flow.id)).sort(compareFlows);
-    const unpinnedFlows = filtered.filter((flow) => !pinned.has(flow.id)).sort(compareFlows);
-    return [...pinnedFlows, ...unpinnedFlows];
-  }, [allFlows, needle, folderFilter, tagFilter, tab, sort, matchesTab, rollup7ById, pinned]);
+      [needle, folderFilter, tagFilter, tab, matchesTab],
+    ),
+    compare: compareFlows,
+    pinned,
+    page,
+    pageSize: PAGE_SIZE,
+  });
+
+  const activeFilters = (folderFilter !== '' ? 1 : 0) + (tagFilter !== '' ? 1 : 0);
 
   const totals = rollup7.data?.totals;
 
   return (
     <div className="p-8">
-      <p className="max-w-2xl text-sm text-ink-3">
-        Build a pipeline or crew on the canvas, test it, then publish it.
-      </p>
+      <PageHeader
+        title="Workflows"
+        lede="Build a pipeline or crew on the canvas, test it, then publish it. A workflow wires your agents together into one repeatable run."
+        actions={
+          <Button
+            onClick={openDialog}
+            disabled={create.isPending || !manifestsQuery.data}
+            icon={<Plus className="h-4 w-4" aria-hidden />}
+          >
+            New workflow
+          </Button>
+        }
+      />
 
       {exportError && <p className="mt-4 text-sm text-danger-ink">{exportError}</p>}
 
@@ -991,7 +953,7 @@ export function FlowsPage() {
           <FlowsStatStrip totals={undefined} rollupFailed={false} />
           <CardGrid className="mt-6">
             {Array.from({ length: LOADING_CARD_COUNT }).map((_, index) => (
-              <FlowCardSkeleton key={index} />
+              <EntityCardSkeleton key={index} />
             ))}
           </CardGrid>
         </>
@@ -1032,29 +994,43 @@ export function FlowsPage() {
             className="mt-6"
             search={{
               value: search,
-              onChange: setSearch,
+              onChange: (value) => {
+                setSearch(value);
+                setPage(1);
+              },
               placeholder: 'Search workflows…',
               label: 'Search workflows',
             }}
             trailing={
               <>
+                <FilterButton
+                  open={filtersOpen}
+                  onToggle={() => setFiltersOpen((open) => !open)}
+                  count={activeFilters}
+                  controls="flow-filters"
+                />
                 <ViewToggle
                   value={view}
-                  onChange={(value) => {
-                    setView(value);
-                    persistView(value);
-                  }}
-                  options={VIEW_OPTIONS}
+                  onChange={setView}
+                  options={CARD_TABLE_VIEW_OPTIONS}
+                  withLabels
                   aria-label="Workflows view"
                 />
                 <FilterChip
                   label={`Sort: ${SORT_OPTIONS.find((o) => o.value === sort)?.label}`}
                   options={SORT_OPTIONS}
                   selected={sort}
+                  defaultValue={DEFAULT_SORT}
                   onSelect={(value) => setSort(value as SortKey)}
                 />
               </>
             }
+          />
+
+          <FilterRow
+            id="flow-filters"
+            open={filtersOpen}
+            onClear={activeFilters > 0 ? clearFilters : undefined}
           >
             <FilterChip
               label="Folder"
@@ -1066,7 +1042,10 @@ export function FlowsPage() {
                 })),
               ]}
               selected={folderFilter || undefined}
-              onSelect={setFolderFilter}
+              onSelect={(value) => {
+                setFolderFilter(value);
+                setPage(1);
+              }}
             />
             <FilterChip
               label="Tag"
@@ -1075,11 +1054,21 @@ export function FlowsPage() {
                 ...(tags.data?.items ?? []).map((tag) => ({ value: tag.id, label: tag.name })),
               ]}
               selected={tagFilter || undefined}
-              onSelect={setTagFilter}
+              onSelect={(value) => {
+                setTagFilter(value);
+                setPage(1);
+              }}
             />
-          </ListToolbar>
+          </FilterRow>
 
-          <Tabs className="mt-3" value={tab} onValueChange={(value) => setTab(value as TabKey)}>
+          <Tabs
+            className="mt-3"
+            value={tab}
+            onValueChange={(value) => {
+              setTab(value as TabKey);
+              setPage(1);
+            }}
+          >
             <TabsList aria-label="Workflow activity" variant="underline">
               {TABS.map((entry) => (
                 <TabsTrigger key={entry.key} value={entry.key}>
@@ -1092,7 +1081,8 @@ export function FlowsPage() {
           {visibleFlows.length === 0 ? (
             <EmptyState
               className="mt-6"
-              title="No workflows match these filters."
+              variant="results"
+              title={needle ? `No workflows match “${search.trim()}”.` : 'No workflows match these filters.'}
               detail="Try a different search, tab, or filter."
               action={
                 <Button className="mt-4" variant="secondary" onClick={clearFilters}>
@@ -1102,7 +1092,7 @@ export function FlowsPage() {
             />
           ) : view === 'cards' ? (
             <CardGrid className="mt-4">
-              {visibleFlows.map((flow) => (
+              {pageRows.map((flow) => (
                 <FlowCard
                   key={flow.id}
                   flow={flow}
@@ -1122,7 +1112,7 @@ export function FlowsPage() {
             </CardGrid>
           ) : (
             <FlowsTable
-              flows={visibleFlows}
+              flows={pageRows}
               pinned={pinned}
               onTogglePin={togglePin}
               onDuplicate={(flow) => duplicate.mutate(flow)}
@@ -1133,6 +1123,17 @@ export function FlowsPage() {
               onRename={setRenaming}
               onRemove={(id) => remove.mutate(id)}
               removingId={remove.isPending ? remove.variables : undefined}
+            />
+          )}
+
+          {visibleFlows.length > 0 && (
+            <Pagination
+              className="mt-6"
+              page={currentPage}
+              pageCount={pageCount}
+              onPageChange={setPage}
+              total={total}
+              pageSize={PAGE_SIZE}
             />
           )}
         </>

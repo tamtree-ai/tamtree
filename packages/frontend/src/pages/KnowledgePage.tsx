@@ -17,13 +17,14 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BookOpen, LayoutGrid, MoreVertical, Pin, Plus, Table2, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { MoreVertical, Pin, Plus, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { NewKnowledgeBaseWizard } from '../components/knowledge/NewKnowledgeBaseWizard';
-import { Button, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, FilterChip, IdentityTile, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
-import { usePageHeader } from '../layouts/AppShell';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterRow, IdentityTile, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { useListPipeline } from '../lib/list-pipeline';
+import { useListView } from '../lib/list-view';
 import { formatTimestamp } from '../lib/format';
 import {
   type KnowledgeBase,
@@ -42,32 +43,6 @@ import {
 import { usePinned } from '../lib/pinned';
 import { cn } from '../lib/utils';
 
-type ViewMode = 'cards' | 'table';
-
-const VIEW_KEY = 'tamtree.knowledge.view';
-
-function storedView(): ViewMode {
-  try {
-    const value = localStorage.getItem(VIEW_KEY);
-    return value === 'cards' || value === 'table' ? value : 'cards';
-  } catch {
-    return 'cards';
-  }
-}
-
-function persistView(view: ViewMode) {
-  try {
-    localStorage.setItem(VIEW_KEY, view);
-  } catch {
-    // storage unavailable: the choice still applies for this page view
-  }
-}
-
-const VIEW_OPTIONS: { value: ViewMode; label: string; icon: typeof LayoutGrid }[] = [
-  { value: 'cards', label: 'Cards', icon: LayoutGrid },
-  { value: 'table', label: 'Table', icon: Table2 },
-];
-
 type TabKey = 'all' | 'working' | 'attention' | 'stale';
 
 const TABS: { key: TabKey; label: string }[] = [
@@ -78,6 +53,10 @@ const TABS: { key: TabKey; label: string }[] = [
 ];
 
 type SortKey = 'name' | 'documents' | 'updated';
+
+/** Sort always has a value; `defaultValue` stops the chip reading as active. */
+const DEFAULT_SORT: SortKey = 'name';
+const PAGE_SIZE = 24;
 
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: 'name', label: 'Name' },
@@ -111,30 +90,13 @@ export function KnowledgePage() {
   const [search, setSearch] = useState('');
   const [store, setStore] = useState('');
   const [sync, setSync] = useState('');
-  const [sort, setSort] = useState<SortKey>('name');
+  const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
   const [tab, setTab] = useState<TabKey>('all');
-  const [view, setView] = useState<ViewMode>(storedView);
+  const [view, setView] = useListView('knowledge');
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [page, setPage] = useState(1);
   const [confirming, setConfirming] = useState<KnowledgeBase | null>(null);
   const { pinned, toggle: togglePin, prune } = usePinned('knowledge');
-
-  const headerAction = useMemo(
-    () => (
-      <Button
-        onClick={() => setAdding((open) => !open)}
-        icon={
-          adding ? (
-            <X className="h-4 w-4" aria-hidden />
-          ) : (
-            <Plus className="h-4 w-4" aria-hidden />
-          )
-        }
-      >
-        {adding ? 'Cancel' : 'New knowledge base'}
-      </Button>
-    ),
-    [adding],
-  );
-  usePageHeader({ title: 'Knowledge', icon: BookOpen, action: headerAction });
 
   const items = useMemo(() => kbs.data?.items ?? [], [kbs.data]);
 
@@ -177,27 +139,39 @@ export function KnowledgePage() {
     } satisfies Record<TabKey, number>;
   }, [items, search, store, sync]);
 
-  // One memo, both views. If the two could disagree about which bases match,
-  // the toggle would be a bug rather than a preference.
-  const visible = useMemo(() => {
-    const compare = (a: KnowledgeBase, b: KnowledgeBase) => {
-      if (sort === 'documents') return b.document_count - a.document_count;
-      if (sort === 'updated') return b.updated_at.localeCompare(a.updated_at);
-      return a.name.localeCompare(b.name);
-    };
-    const filtered = items.filter(
-      (kb) =>
+  // One pipeline, both views. If the two could disagree about which bases match,
+  // the toggle would be a bug rather than a preference. Pinning reorders within
+  // the sort, never instead of it, and never changes membership.
+  const {
+    visible,
+    pageRows,
+    page: currentPage,
+    pageCount,
+    total,
+  } = useListPipeline(items, {
+    id: (kb) => kb.id,
+    match: useCallback(
+      (kb: KnowledgeBase) =>
         kbMatchesSearch(kb, search) &&
         (store === '' || kb.vector_store === store) &&
         (sync === '' || kb.sync_frequency === sync) &&
         matchesTab(kb, tab),
-    );
-    // Pinning reorders within the sort, never instead of it, and never changes
-    // membership — a pinned base filtered out stays out.
-    const pinnedFirst = filtered.filter((kb) => pinned.has(kb.id)).sort(compare);
-    const rest = filtered.filter((kb) => !pinned.has(kb.id)).sort(compare);
-    return [...pinnedFirst, ...rest];
-  }, [items, search, store, sync, tab, sort, pinned]);
+      [search, store, sync, tab],
+    ),
+    compare: useCallback(
+      (a: KnowledgeBase, b: KnowledgeBase) => {
+        if (sort === 'documents') return b.document_count - a.document_count;
+        if (sort === 'updated') return b.updated_at.localeCompare(a.updated_at);
+        return a.name.localeCompare(b.name);
+      },
+      [sort],
+    ),
+    pinned,
+    page,
+    pageSize: PAGE_SIZE,
+  });
+
+  const activeFilters = (store !== '' ? 1 : 0) + (sync !== '' ? 1 : 0);
 
   const totals = useMemo(
     () => ({
@@ -216,21 +190,31 @@ export function KnowledgePage() {
     setStore('');
     setSync('');
     setTab('all');
+    setPage(1);
     // Sort is left alone: an ordering choice never causes an empty result, so
     // resetting it would be a surprising no-op.
   };
 
-  const changeView = (next: ViewMode) => {
-    setView(next);
-    persistView(next);
-  };
-
   return (
     <div className="p-8">
-      <p className="max-w-2xl text-sm text-ink-3">
-        Collections your agents can search. Add documents once and every agent you attach the base
-        to can answer from them — nothing else can see the content.
-      </p>
+      <PageHeader
+        title="Knowledge"
+        lede="Collections your agents can search. Add documents once and every agent you attach the base to can answer from them — nothing else can see the content."
+        actions={
+          <Button
+            onClick={() => setAdding((open) => !open)}
+            icon={
+              adding ? (
+                <X className="h-4 w-4" aria-hidden />
+              ) : (
+                <Plus className="h-4 w-4" aria-hidden />
+              )
+            }
+          >
+            {adding ? 'Cancel' : 'New knowledge base'}
+          </Button>
+        }
+      />
 
       {adding && <NewKnowledgeBaseWizard onClose={() => setAdding(false)} />}
 
@@ -265,42 +249,72 @@ export function KnowledgePage() {
         className="mt-6"
         search={{
           value: search,
-          onChange: setSearch,
+          onChange: (value) => {
+            setSearch(value);
+            setPage(1);
+          },
           placeholder: 'Search knowledge bases…',
           label: 'Search knowledge bases',
         }}
         trailing={
           <>
+            <FilterButton
+              open={filtersOpen}
+              onToggle={() => setFiltersOpen((open) => !open)}
+              count={activeFilters}
+              controls="knowledge-filters"
+            />
             <ViewToggle
               value={view}
-              onChange={(next) => changeView(next as ViewMode)}
-              options={VIEW_OPTIONS}
+              onChange={setView}
+              options={CARD_TABLE_VIEW_OPTIONS}
+              withLabels
               aria-label="Knowledge view"
             />
             <FilterChip
               label={`Sort: ${SORT_OPTIONS.find((o) => o.value === sort)?.label}`}
               options={SORT_OPTIONS}
               selected={sort}
+              defaultValue={DEFAULT_SORT}
               onSelect={(value) => setSort(value as SortKey)}
             />
           </>
         }
+      />
+
+      <FilterRow
+        id="knowledge-filters"
+        open={filtersOpen}
+        onClear={activeFilters > 0 ? clearFilters : undefined}
       >
         <FilterChip
           label="Storage"
           options={storeOptions}
           selected={store || undefined}
-          onSelect={setStore}
+          onSelect={(value) => {
+            setStore(value);
+            setPage(1);
+          }}
         />
         <FilterChip
           label="Schedule"
           options={syncOptions}
           selected={sync || undefined}
-          onSelect={setSync}
+          onSelect={(value) => {
+            setSync(value);
+            setPage(1);
+          }}
         />
-      </ListToolbar>
+      </FilterRow>
 
-      <Tabs className="mt-3" value={tab} onValueChange={(value) => setTab(value as TabKey)}>
+      <Tabs
+        className="mt-3"
+        value={tab}
+        onValueChange={(value) => {
+          setTab(value as TabKey);
+          setPage(1);
+        }}
+      >
         <TabsList aria-label="Knowledge base activity" variant="underline">
           {TABS.map((entry) => (
             <TabsTrigger key={entry.key} value={entry.key}>
@@ -313,20 +327,7 @@ export function KnowledgePage() {
       {kbs.isLoading && (
         <CardGrid className="mt-4">
           {Array.from({ length: 6 }).map((_entry, index) => (
-            <div
-              key={`skeleton-${index}`}
-              className="flex min-h-[128px] flex-col gap-3 rounded border border-line bg-surface p-4"
-            >
-              <div className="flex items-start gap-3">
-                <Skeleton className="h-10 w-10 rounded-md" />
-                <div className="flex-1">
-                  <Skeleton className="h-4 w-32" />
-                  <Skeleton className="mt-2 h-3 w-48" />
-                </div>
-              </div>
-              <Skeleton className="h-4 w-40" />
-              <Skeleton className="h-3 w-28" />
-            </div>
+            <EntityCardSkeleton key={`skeleton-${index}`} />
           ))}
         </CardGrid>
       )}
@@ -353,7 +354,12 @@ export function KnowledgePage() {
       {kbs.data && items.length > 0 && visible.length === 0 && (
         <EmptyState
           className="mt-4"
-          title="No knowledge bases match these filters."
+          variant="results"
+          title={
+            search.trim()
+              ? `No knowledge bases match “${search.trim()}”.`
+              : 'No knowledge bases match these filters.'
+          }
           detail="Try a different search, tab, or filter."
           action={
             <Button variant="secondary" onClick={clearFilters} disabled={!filtersActive}>
@@ -365,7 +371,7 @@ export function KnowledgePage() {
 
       {visible.length > 0 && view === 'cards' && (
         <CardGrid className="mt-4">
-          {visible.map((kb) => (
+          {pageRows.map((kb) => (
             <EntityCard
               key={kb.id}
               to={`/knowledge/${kb.id}`}
@@ -433,7 +439,7 @@ export function KnowledgePage() {
               </Tr>
             </thead>
             <tbody>
-              {visible.map((kb) => (
+              {pageRows.map((kb) => (
                 <Tr
                   key={kb.id}
                   interactive
@@ -482,6 +488,17 @@ export function KnowledgePage() {
             </tbody>
           </Table>
         </TableFrame>
+      )}
+
+      {visible.length > 0 && (
+        <Pagination
+          className="mt-6"
+          page={currentPage}
+          pageCount={pageCount}
+          onPageChange={setPage}
+          total={total}
+          pageSize={PAGE_SIZE}
+        />
       )}
 
       <ConfirmDialog

@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { ApiError } from '../lib/api';
-import { Button, ConfirmDialog, Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SlidePanel, Table, TableFrame, Td, Th, Tr, useToast } from '../components/ui';
+import { Button, ConfirmDialog, Input, Label, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SlidePanel, Table, TableFrame, TableSkeleton, Td, Th, Tr, useToast } from '../components/ui';
 import {
   createCredential,
   deleteCredential,
@@ -136,15 +136,11 @@ export function CredentialsPage() {
 
   return (
     <div className="p-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold text-ink">Credentials</h1>
-          <p className="mt-1 text-sm text-ink-3">
-            Connected accounts and API keys. Stored encrypted — never shown again after saving.
-          </p>
-        </div>
-        <Button onClick={() => setAdding(true)}>Add credential</Button>
-      </div>
+      <PageHeader
+        title="Credentials"
+        lede="Connected accounts and API keys — the logins your agents use to reach the services you already pay for. Stored encrypted, and never shown again after saving."
+        actions={<Button onClick={() => setAdding(true)}>Add credential</Button>}
+      />
 
       <SlidePanel
         isOpen={adding}
@@ -230,7 +226,7 @@ export function CredentialsPage() {
       </SlidePanel>
 
       {(credentials.isLoading || types.isLoading) && (
-        <p className="mt-6 text-sm text-ink-3">Loading…</p>
+        <TableSkeleton className="mt-6" rows={3} columns={4} />
       )}
       {(credentials.isError || types.isError) && (
         <p className="mt-6 text-sm text-danger-ink">

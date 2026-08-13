@@ -16,6 +16,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 
 import { cn } from '../../lib/utils';
+import { Skeleton } from './skeleton';
 import { statusEdge, type EdgeTone } from './status-edge';
 
 export interface EntityCardProps {
@@ -131,6 +132,29 @@ export function EntityCard({
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * A card skeleton shaped like `EntityCard`, so the loading→loaded swap does
+ * not reflow. It lives in this file rather than beside `Skeleton` on purpose:
+ * the only thing that keeps the two shapes in step is editing them together,
+ * and five listing pages had each drifted their own copy.
+ */
+export function EntityCardSkeleton() {
+  return (
+    <div className="flex min-h-[128px] flex-col gap-3 rounded border border-line bg-surface p-4">
+      <div className="flex items-center gap-3">
+        <Skeleton className="h-10 w-10 shrink-0 rounded-md" />
+        <Skeleton className="h-4 w-32" />
+      </div>
+      <Skeleton className="h-3 w-full" />
+      <Skeleton className="h-3 w-4/5" />
+      <div className="mt-auto flex gap-2">
+        <Skeleton className="h-4 w-16" />
+        <Skeleton className="h-4 w-16" />
+      </div>
     </div>
   );
 }

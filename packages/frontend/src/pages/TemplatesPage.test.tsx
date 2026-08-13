@@ -159,6 +159,18 @@ function renderPage() {
 }
 
 describe('TemplatesPage gallery', () => {
+  /* The header flip, at runtime. The source rule in `page-conformance.test.ts`
+     says this page renders its own `PageHeader` and never calls `usePageHeader`;
+     this says what that buys — the shell bar is left showing a breadcrumb, so
+     there is exactly one `<h1>` on screen rather than two saying the same thing. */
+  it('renders exactly one <h1> — the shell bar keeps its breadcrumb', async () => {
+    stubTemplatesApi();
+    renderPage();
+    await screen.findByText('support-crew');
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+  });
+
+
   it('lists the packaged examples with an Install action each', async () => {
     stubTemplatesApi();
     renderPage();

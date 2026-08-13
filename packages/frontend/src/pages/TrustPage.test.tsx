@@ -1,29 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useState, type ReactNode } from 'react';
+
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui';
-import { PageHeaderContext } from '../layouts/AppShell';
-import { TrustPage } from './TrustPage';
 
-// B1: the page no longer renders its own `<h1>`/action — it hands them to
-// the shell header via `usePageHeader`. This mirrors just enough of
-// `AppShell`'s header (not the whole shell, which needs session/workspace
-// data this test doesn't stub) to exercise that contract.
-function HeaderHarness({ children }: { children: ReactNode }) {
-  const [header, setHeader] = useState<{ title: string; action?: ReactNode } | null>(null);
-  return (
-    <PageHeaderContext.Provider value={setHeader}>
-      <header>
-        {header && <h1>{header.title}</h1>}
-        {header?.action}
-      </header>
-      {children}
-    </PageHeaderContext.Provider>
-  );
-}
+import { TrustPage } from './TrustPage';
+import { HeaderHarness } from '../test/header-harness';
 
 function json(body: unknown) {
   return Promise.resolve(
@@ -83,6 +67,18 @@ function mount() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('TrustPage', () => {
+  /* The header flip, at runtime. The source rule in `page-conformance.test.ts`
+     says this page renders its own `PageHeader` and never calls `usePageHeader`;
+     this says what that buys — the shell bar is left showing a breadcrumb, so
+     there is exactly one `<h1>` on screen rather than two saying the same thing. */
+  it('renders exactly one <h1> — the shell bar keeps its breadcrumb', async () => {
+    stubApi();
+    mount();
+    await screen.findByRole('heading', { name: 'Trust' });
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+  });
+
+
   it('renders the header, setup banner, recent activity, and your rules', async () => {
     stubApi();
     mount();

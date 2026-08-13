@@ -17,7 +17,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 
-import { Button, Input, Label, LogBlock, Switch, Table, Td, Th, Tr } from '../components/ui';
+import { Button, Input, Label, LogBlock, PageHeader, Section, Switch, Table, TableSkeleton, Td, Th, Tr } from '../components/ui';
 import { useSession } from '../lib/session';
 import { ObservabilityConnectors } from './ObservabilityConnectors';
 import {
@@ -56,18 +56,6 @@ const GENERIC_OTLP = `OTEL_TRACES_EXPORTER=otlp
 OTEL_EXPORTER_OTLP_ENDPOINT=https://collector.example.com:4318
 OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer <token>"
 OTEL_SERVICE_NAME=tamtree`;
-
-function Card({ title, blurb, children }: { title: string; blurb: string; children: React.ReactNode }) {
-  return (
-    <section className="rounded border border-line bg-surface">
-      <div className="border-b border-line px-6 py-3">
-        <h2 className="text-base font-[650] text-ink">{title}</h2>
-        <p className="mt-0.5 text-sm text-ink-3">{blurb}</p>
-      </div>
-      <div className="p-4.5">{children}</div>
-    </section>
-  );
-}
 
 function testTraceMessage(result: TestTraceResult): string {
   if (result.reason === 'not_configured') {
@@ -123,189 +111,192 @@ export function ObservabilityPage() {
 
   return (
     <div className="p-8">
-      <div>
-        <h1 className="text-xl font-semibold text-ink">Observability</h1>
-        <p className="mt-1 text-sm text-ink-3">
-          What this workspace records about its runs, and where that goes.
-        </p>
-      </div>
+      <PageHeader
+        title="Observability"
+        lede="What this workspace records about its runs, and where that goes. Point it at your own tracing backend and every run shows up there too."
+      />
 
       <div className="mt-6 grid max-w-4xl gap-4">
-        <Card
+        <Section
           title="Workspace tracing"
-          blurb="Applies to every run in this workspace, from the next one onward."
+          description="Applies to every run in this workspace, from the next one onward."
         >
-          {config.isLoading ? (
-            <p className="text-sm text-ink-3">Loading…</p>
-          ) : (
-            <div className="space-y-4">
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <Label htmlFor="capture-prompts">Record prompts and replies</Label>
-                  <p className="mt-0.5 max-w-xl text-sm text-ink-3">
-                    Stores the full text sent to and returned by the model, so you can see exactly
-                    what an agent was asked. Anyone who can see a run’s output can see these —
-                    leave it off if your runs carry personal data you would not want kept.
-                  </p>
-                </div>
-                <Switch
-                  id="capture-prompts"
-                  checked={capture}
-                  disabled={!canEdit}
-                  onCheckedChange={setCapture}
-                />
-              </div>
-              <div>
-                <Label htmlFor="retention-days">Keep the trace for</Label>
-                <div className="mt-1 flex items-center gap-2">
-                  <Input
-                    id="retention-days"
-                    type="number"
-                    min={1}
-                    max={365}
-                    className="w-24"
-                    value={retention}
+          <div className="p-5">
+            {config.isLoading ? (
+              <TableSkeleton rows={2} columns={2} />
+            ) : (
+              <div className="space-y-4">
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <Label htmlFor="capture-prompts">Record prompts and replies</Label>
+                    <p className="mt-0.5 max-w-xl text-sm text-ink-3">
+                      Stores the full text sent to and returned by the model, so you can see exactly
+                      what an agent was asked. Anyone who can see a run’s output can see these —
+                      leave it off if your runs carry personal data you would not want kept.
+                    </p>
+                  </div>
+                  <Switch
+                    id="capture-prompts"
+                    checked={capture}
                     disabled={!canEdit}
-                    onChange={(event) => setRetention(event.target.value)}
+                    onCheckedChange={setCapture}
                   />
-                  <span className="text-sm text-ink-2">days</span>
                 </div>
-                <p className="mt-1 text-sm text-ink-3">
-                  After this, a run’s step-by-step trace and any stored prompts are deleted. The
-                  run itself, and its result, stay.
-                </p>
-              </div>
-              {canEdit ? (
-                <div className="flex items-center gap-2">
-                  <Button size="sm" disabled={!dirty || save.isPending} onClick={() => save.mutate()}>
-                    {save.isPending ? 'Saving…' : 'Save changes'}
-                  </Button>
-                  {save.isSuccess && !dirty && (
-                    <span className="text-sm text-ink-3">Saved.</span>
-                  )}
-                  {save.isError && (
-                    <span className="text-sm text-danger-ink">
-                      Couldn’t save — try again.
-                    </span>
-                  )}
-                </div>
-              ) : (
-                roleKnown && (
-                  <p className="text-sm text-ink-3">
-                    Only an admin can change these settings.
+                <div>
+                  <Label htmlFor="retention-days">Keep the trace for</Label>
+                  <div className="mt-1 flex items-center gap-2">
+                    <Input
+                      id="retention-days"
+                      type="number"
+                      min={1}
+                      max={365}
+                      className="w-24"
+                      value={retention}
+                      disabled={!canEdit}
+                      onChange={(event) => setRetention(event.target.value)}
+                    />
+                    <span className="text-sm text-ink-2">days</span>
+                  </div>
+                  <p className="mt-1 text-sm text-ink-3">
+                    After this, a run’s step-by-step trace and any stored prompts are deleted. The
+                    run itself, and its result, stay.
                   </p>
-                )
-              )}
-            </div>
-          )}
-        </Card>
-
-        <Card
-          title="Where traces go"
-          blurb="Set by your operator through environment variables, not from this page."
-        >
-          {status.isLoading ? (
-            <p className="text-sm text-ink-3">Loading…</p>
-          ) : !configured ? (
-            <p className="text-sm text-ink-2">
-              Traces stay on this machine until your operator connects a platform.
-            </p>
-          ) : (
-            <dl className="grid gap-2 text-sm sm:grid-cols-2" data-testid="trace-status">
-              <div>
-                <dt className="text-xs uppercase tracking-wide text-ink-3">Platform</dt>
-                <dd className="font-mono text-ink">{traces?.exporter}</dd>
-              </div>
-              <div>
-                <dt className="text-xs uppercase tracking-wide text-ink-3">Endpoint</dt>
-                {/* Host and port only — the server never sends the rest. */}
-                <dd className="font-mono text-ink">{traces?.endpoint_host || '—'}</dd>
-              </div>
-              <div>
-                <dt className="text-xs uppercase tracking-wide text-ink-3">Last export</dt>
-                <dd className="text-ink-2">
-                  {traces?.last_export_at
-                    ? new Date(traces.last_export_at * 1000).toLocaleString()
-                    : 'Nothing exported yet'}
-                  {traces?.last_ok === false && (
-                    <span className="ml-1.5 text-danger-ink">— failed</span>
-                  )}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs uppercase tracking-wide text-ink-3">Spans sent</dt>
-                <dd className="tabular-nums text-ink-2">{traces?.spans_exported ?? 0}</dd>
-              </div>
-              {traces?.last_error && (
-                <div className="sm:col-span-2">
-                  <dt className="text-xs uppercase tracking-wide text-ink-3">Last error</dt>
-                  <dd className="font-mono text-sm text-danger-ink">{traces.last_error}</dd>
                 </div>
-              )}
-              <div className="sm:col-span-2">
-                <dt className="text-xs uppercase tracking-wide text-ink-3">Prompt text</dt>
-                <dd className="text-ink-2">
-                  {traces?.content_enabled
-                    ? 'Included on exported traces (your operator set TAMTREE_OTEL_CONTENT).'
-                    : 'Never leaves this machine — only counts, costs and timings are exported.'}
-                </dd>
+                {canEdit ? (
+                  <div className="flex items-center gap-2">
+                    <Button size="sm" disabled={!dirty || save.isPending} onClick={() => save.mutate()}>
+                      {save.isPending ? 'Saving…' : 'Save changes'}
+                    </Button>
+                    {save.isSuccess && !dirty && (
+                      <span className="text-sm text-ink-3">Saved.</span>
+                    )}
+                    {save.isError && (
+                      <span className="text-sm text-danger-ink">
+                        Couldn’t save — try again.
+                      </span>
+                    )}
+                  </div>
+                ) : (
+                  roleKnown && (
+                    <p className="text-sm text-ink-3">
+                      Only an admin can change these settings.
+                    </p>
+                  )
+                )}
               </div>
-            </dl>
-          )}
-          {canEdit && (
-            <div className="mt-4 flex items-center gap-2 border-t border-line pt-3">
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={test.isPending}
-                onClick={() => test.mutate()}
-              >
-                {test.isPending ? 'Sending…' : 'Send a test trace'}
-              </Button>
-              {test.data && (
-                <span className="text-sm text-ink-2">{testTraceMessage(test.data)}</span>
-              )}
-            </div>
-          )}
-        </Card>
+            )}
+          </div>
+        </Section>
+
+        <Section
+          title="Where traces go"
+          description="Set by your operator through environment variables, not from this page."
+        >
+          <div className="p-5">
+            {status.isLoading ? (
+              <TableSkeleton rows={2} columns={2} />
+            ) : !configured ? (
+              <p className="text-sm text-ink-2">
+                Traces stay on this machine until your operator connects a platform.
+              </p>
+            ) : (
+              <dl className="grid gap-2 text-sm sm:grid-cols-2" data-testid="trace-status">
+                <div>
+                  <dt className="text-xs uppercase tracking-wide text-ink-3">Platform</dt>
+                  <dd className="font-mono text-ink">{traces?.exporter}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs uppercase tracking-wide text-ink-3">Endpoint</dt>
+                  {/* Host and port only — the server never sends the rest. */}
+                  <dd className="font-mono text-ink">{traces?.endpoint_host || '—'}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs uppercase tracking-wide text-ink-3">Last export</dt>
+                  <dd className="text-ink-2">
+                    {traces?.last_export_at
+                      ? new Date(traces.last_export_at * 1000).toLocaleString()
+                      : 'Nothing exported yet'}
+                    {traces?.last_ok === false && (
+                      <span className="ml-1.5 text-danger-ink">— failed</span>
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs uppercase tracking-wide text-ink-3">Spans sent</dt>
+                  <dd className="tabular-nums text-ink-2">{traces?.spans_exported ?? 0}</dd>
+                </div>
+                {traces?.last_error && (
+                  <div className="sm:col-span-2">
+                    <dt className="text-xs uppercase tracking-wide text-ink-3">Last error</dt>
+                    <dd className="font-mono text-sm text-danger-ink">{traces.last_error}</dd>
+                  </div>
+                )}
+                <div className="sm:col-span-2">
+                  <dt className="text-xs uppercase tracking-wide text-ink-3">Prompt text</dt>
+                  <dd className="text-ink-2">
+                    {traces?.content_enabled
+                      ? 'Included on exported traces (your operator set TAMTREE_OTEL_CONTENT).'
+                      : 'Never leaves this machine — only counts, costs and timings are exported.'}
+                  </dd>
+                </div>
+              </dl>
+            )}
+            {canEdit && (
+              <div className="mt-4 flex items-center gap-2 border-t border-line pt-3">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={test.isPending}
+                  onClick={() => test.mutate()}
+                >
+                  {test.isPending ? 'Sending…' : 'Send a test trace'}
+                </Button>
+                {test.data && (
+                  <span className="text-sm text-ink-2">{testTraceMessage(test.data)}</span>
+                )}
+              </div>
+            )}
+          </div>
+        </Section>
 
         {/* OB2-T13: only rendered where the operator allowed workspace export —
             the component answers with nothing when the surface is unavailable.
             Admin-only on the server, so a viewer never sees it either. */}
         {canEdit && <ObservabilityConnectors capturePrompts={config.data?.capture_prompts ?? false} />}
 
-        <Card
+        <Section
           title="Connect an external platform"
-          blurb="Tamtree speaks OpenTelemetry, so any OTLP platform works — no vendor code."
+          description="Tamtree speaks OpenTelemetry, so any OTLP platform works — no vendor code."
         >
-          <p className="text-sm text-ink-3">
-            Set these on the API and worker processes. Because it controls what leaves your
-            machines, only an operator with access to the environment can turn it on.
-          </p>
-          <LogBlock className="mt-2">
-            {GENERIC_OTLP}
-          </LogBlock>
-          <div className="mt-3 overflow-x-auto">
-            <Table>
-              <thead>
-                <Tr>
-                  <Th className="py-1.5 pr-3">Platform</Th>
-                  <Th className="py-1.5 pr-3">Endpoint</Th>
-                  <Th className="py-1.5">Headers</Th>
-                </Tr>
-              </thead>
-              <tbody>
-                {RECIPES.map((recipe) => (
-                  <Tr key={recipe.platform}>
-                    <Td className="pr-3 text-ink">{recipe.platform}</Td>
-                    <Td className="pr-3 font-mono text-ink-2">
-                      {recipe.endpoint}
-                    </Td>
-                    <Td className="font-mono text-ink-2">{recipe.headers}</Td>
+          <div className="p-5">
+            <p className="text-sm text-ink-3">
+              Set these on the API and worker processes. Because it controls what leaves your
+              machines, only an operator with access to the environment can turn it on.
+            </p>
+            <LogBlock className="mt-2">
+              {GENERIC_OTLP}
+            </LogBlock>
+            <div className="mt-3 overflow-x-auto">
+              <Table>
+                <thead>
+                  <Tr>
+                    <Th className="py-1.5 pr-3">Platform</Th>
+                    <Th className="py-1.5 pr-3">Endpoint</Th>
+                    <Th className="py-1.5">Headers</Th>
                   </Tr>
-                ))}
-              </tbody>
-            </Table>
+                </thead>
+                <tbody>
+                  {RECIPES.map((recipe) => (
+                    <Tr key={recipe.platform}>
+                      <Td className="pr-3 text-ink">{recipe.platform}</Td>
+                      <Td className="pr-3 font-mono text-ink-2">
+                        {recipe.endpoint}
+                      </Td>
+                      <Td className="font-mono text-ink-2">{recipe.headers}</Td>
+                    </Tr>
+                  ))}
+                </tbody>
+              </Table>
           </div>
           <p className="mt-3 text-sm text-ink-3">
             Prompt text is a second, separate opt-in: even with recording on above, words only
@@ -313,7 +304,8 @@ export function ObservabilityPage() {
             <span className="font-mono">TAMTREE_OTEL_CONTENT=1</span>. Counts, costs and timings
             always export.
           </p>
-        </Card>
+          </div>
+        </Section>
       </div>
     </div>
   );

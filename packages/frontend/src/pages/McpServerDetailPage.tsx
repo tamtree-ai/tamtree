@@ -15,7 +15,7 @@ import { Info, KeyRound, Settings2, Wrench } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 
-import { Button, ConfirmDialog, Disclosure, Identifier, IdentityTile, MetaBar, Notice, PageHeader, Section, Skeleton, StatusDot, StickyActionBar, type StatusTone, useToast } from '../components/ui';
+import { Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, Disclosure, Identifier, IdentityTile, MetaBar, Notice, PageHeader, Section, Skeleton, StatusDot, StickyActionBar, type StatusTone, useToast } from '../components/ui';
 import { CredentialControl } from '../components/fields/paramFields';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { oauthAuthorizeUrl } from '../lib/credentials';
@@ -107,12 +107,6 @@ function Fact({ label, value }: { label: React.ReactNode; value: React.ReactNode
   );
 }
 
-const DETAIL_PAGE_WRAPPER = 'mx-auto flex max-w-[1280px] flex-col gap-6';
-/* `minmax(0, …)` on the editor track is mandatory — a bare length sizes the
-   track from a row's `nowrap` meta and blows the layout out (detail-page
-   skill, zone 4). */
-const DETAIL_GRID_COLUMNS = 'minmax(0, 760px) minmax(320px, 1fr)';
-
 function statusTone(status: string): StatusTone {
   if (status === 'healthy') return 'good';
   if (status === 'error') return 'danger';
@@ -122,14 +116,14 @@ function statusTone(status: string): StatusTone {
 
 function McpServerDetailPageSkeleton() {
   return (
-    <div className="p-8 pb-28">
+    <div className={DETAIL_PAGE_FRAME_STICKY}>
       <div className={DETAIL_PAGE_WRAPPER}>
         <div className="flex flex-col gap-3">
           <Skeleton className="h-4 w-16" />
           <Skeleton className="h-8 w-64" />
         </div>
-        <div className="grid gap-6" style={{ gridTemplateColumns: DETAIL_GRID_COLUMNS }}>
-          <div className="flex flex-col gap-5">
+        <div className={DETAIL_GRID}>
+          <div className={DETAIL_COLUMN}>
             <Skeleton className="h-32 rounded" />
             <Skeleton className="h-32 rounded" />
             <Skeleton className="h-64 rounded" />
@@ -298,9 +292,10 @@ export function McpServerDetailPage() {
   const changedCount = tools.filter((t) => t.review_status !== 'approved').length;
 
   return (
-    <div className="p-8 pb-28">
+    <div className={DETAIL_PAGE_FRAME_STICKY}>
       <div className={DETAIL_PAGE_WRAPPER}>
         <PageHeader
+          sticky
           eyebrow={
             <MetaBar
               items={[
@@ -319,12 +314,28 @@ export function McpServerDetailPage() {
           }
           lede={<DescriptionLede value={descriptionValue} onChange={setDraft} />}
           actions={
-            <McpServerHeaderActions
-              server={server}
-              usage={usage}
-              usageLoading={usageQuery.isLoading}
-              needsReviewCount={changedCount}
-            />
+            /* Cluster order: the header actions (Sync, Disconnect, the overflow
+               menu), then the one primary last. Save is `disabled` while the
+               form is clean rather than absent. */
+            <>
+              <McpServerHeaderActions
+                server={server}
+                usage={usage}
+                usageLoading={usageQuery.isLoading}
+                needsReviewCount={changedCount}
+              />
+              <Button
+                disabled={!dirty || save.isPending}
+                onClick={() =>
+                  save.mutate(descriptionValue, {
+                    onSuccess: () => toast('Saved.', 'success'),
+                    onError: () => toast('Could not save. Try again.', 'error'),
+                  })
+                }
+              >
+                {save.isPending ? 'Saving…' : 'Save'}
+              </Button>
+            </>
           }
         />
 
@@ -372,8 +383,8 @@ export function McpServerDetailPage() {
           </Notice>
         )}
 
-        <div className="grid gap-6" style={{ gridTemplateColumns: DETAIL_GRID_COLUMNS }}>
-          <div className="flex flex-col gap-5">
+        <div className={DETAIL_GRID}>
+          <div className={DETAIL_COLUMN}>
             <Section
               density="page"
               icon={Info}
@@ -486,7 +497,7 @@ export function McpServerDetailPage() {
             </Disclosure>
           </div>
 
-          <div className="sticky top-20 flex flex-col gap-4 self-start">
+          <div className={DETAIL_RAIL_SCROLLING}>
             <McpServerRail
               server={server}
               tools={tools}
@@ -515,22 +526,10 @@ export function McpServerDetailPage() {
           )
         }
         actions={
-          <>
-            <Button variant="ghost" onClick={() => setDraft(null)} disabled={save.isPending}>
-              Discard
-            </Button>
-            <Button
-              disabled={save.isPending}
-              onClick={() =>
-                save.mutate(descriptionValue, {
-                  onSuccess: () => toast('Saved.', 'success'),
-                  onError: () => toast('Could not save. Try again.', 'error'),
-                })
-              }
-            >
-              {save.isPending ? 'Saving…' : 'Save'}
-            </Button>
-          </>
+          /* No Save here — it lives in the sticky hero. */
+          <Button variant="ghost" onClick={() => setDraft(null)} disabled={save.isPending}>
+            Discard
+          </Button>
         }
       />
 

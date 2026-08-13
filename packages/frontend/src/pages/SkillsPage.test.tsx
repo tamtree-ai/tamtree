@@ -1,30 +1,18 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useState, type ReactNode } from 'react';
+
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui';
-import { PageHeaderContext } from '../layouts/AppShell';
+
 import type { Skill, SkillSource } from '../lib/skills';
 import { SkillsPage } from './SkillsPage';
+import { HeaderHarness } from '../test/header-harness';
 
 /** `SkillsPage` hands its title and "New skill" action to the shell header via
  *  `usePageHeader`, so a bare mount renders neither — mirror just enough of
  *  `AppShell`'s header (the `AgentsPage.test.tsx` harness). */
-function HeaderHarness({ children }: { children: ReactNode }) {
-  const [header, setHeader] = useState<{ title: string; action?: ReactNode } | null>(null);
-  return (
-    <PageHeaderContext.Provider value={setHeader}>
-      <header>
-        {header && <h1>{header.title}</h1>}
-        {header?.action}
-      </header>
-      {children}
-    </PageHeaderContext.Provider>
-  );
-}
-
 /** Radix Tabs switches on mousedown, not click. */
 function selectTab(name: RegExp) {
   const tab = screen.getByRole('tab', { name });
@@ -33,6 +21,11 @@ function selectTab(name: RegExp) {
 }
 
 /** Radix DropdownMenu opens on pointerdown; a trailing click toggles it shut. */
+/** Status and Source live behind the Filters disclosure now. */
+function openFilters() {
+  fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
+}
+
 function openMenu(trigger: HTMLElement) {
   fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
 }
@@ -119,6 +112,18 @@ afterEach(() => {
 });
 
 describe('SkillsPage', () => {
+  /* The header flip, at runtime. The source rule in `page-conformance.test.ts`
+     says this page renders its own `PageHeader` and never calls `usePageHeader`;
+     this says what that buys — the shell bar is left showing a breadcrumb, so
+     there is exactly one `<h1>` on screen rather than two saying the same thing. */
+  it('renders exactly one <h1> — the shell bar keeps its breadcrumb', async () => {
+    stubApi({ items: [skill({ name: 'ready-skill', scan_status: 'clean' })] });
+    mount();
+    await screen.findByText('ready-skill');
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+  });
+
+
   it('renders each scan state in plain language, never the enum', async () => {
     stubApi({
       items: [
@@ -222,6 +227,7 @@ describe('SkillsPage', () => {
     mount();
     await screen.findByText('ready-one');
 
+    openFilters();
     openMenu(screen.getByRole('button', { name: /Status/ }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Quarantined' }));
 
@@ -236,6 +242,7 @@ describe('SkillsPage', () => {
     mount();
     await screen.findByText('from-repo');
 
+    openFilters();
     openMenu(screen.getByRole('button', { name: /Source/ }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'From Git' }));
 
@@ -269,7 +276,7 @@ describe('SkillsPage', () => {
     mount();
     await screen.findByText('refund-policy');
     fireEvent.change(screen.getByLabelText('Search skills'), { target: { value: 'zzz' } });
-    expect(screen.getByText('No skills match these filters.')).toBeInTheDocument();
+    expect(screen.getByText('No skills match “zzz”.')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(await screen.findByText('refund-policy')).toBeInTheDocument();

@@ -1,29 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useState, type ReactNode } from 'react';
+
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui';
-import { PageHeaderContext } from '../layouts/AppShell';
+
 import type { KnowledgeBase } from '../lib/knowledge';
 import { KnowledgePage } from './KnowledgePage';
-
-// P11.1: the page hands its title and its "New knowledge base" action to the
-// shell header via `usePageHeader`, so a bare mount renders neither — mirror
-// just enough of `AppShell`'s header, as AgentsPage.test.tsx does.
-function HeaderHarness({ children }: { children: ReactNode }) {
-  const [header, setHeader] = useState<{ title: string; action?: ReactNode } | null>(null);
-  return (
-    <PageHeaderContext.Provider value={setHeader}>
-      <header>
-        {header && <h1>{header.title}</h1>}
-        {header?.action}
-      </header>
-      {children}
-    </PageHeaderContext.Provider>
-  );
-}
+import { HeaderHarness } from '../test/header-harness';
 
 /** Radix Tabs switches on mousedown, not click. */
 function selectTab(name: RegExp) {
@@ -168,6 +153,18 @@ beforeEach(() => localStorage.clear());
 afterEach(() => vi.unstubAllGlobals());
 
 describe('KnowledgePage', () => {
+  /* The header flip, at runtime. The source rule in `page-conformance.test.ts`
+     says this page renders its own `PageHeader` and never calls `usePageHeader`;
+     this says what that buys — the shell bar is left showing a breadcrumb, so
+     there is exactly one `<h1>` on screen rather than two saying the same thing. */
+  it('renders exactly one <h1> — the shell bar keeps its breadcrumb', async () => {
+    stubApi([kb({})]);
+    mount();
+    await screen.findByText('Handbook');
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+  });
+
+
   it('lists knowledge bases with their key facts', async () => {
     stubApi([kb({}), kb({ id: 'kb2', name: 'FAQ', document_count: 0, chunk_count: 0 })]);
     mount();
@@ -238,7 +235,7 @@ describe('KnowledgePage', () => {
     fireEvent.change(await screen.findByLabelText('Search knowledge bases'), {
       target: { value: 'nothing matches this' },
     });
-    expect(await screen.findByText('No knowledge bases match these filters.')).toBeTruthy();
+    expect(await screen.findByText('No knowledge bases match “nothing matches this”.')).toBeTruthy();
     // Never the same words as the empty workspace.
     expect(screen.queryByText('No knowledge bases yet.')).toBeNull();
 

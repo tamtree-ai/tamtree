@@ -6,17 +6,15 @@
  */
 
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { MessageSquareHeart } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button, fieldClass } from '../components/ui';
+import { Button, Input, Label, PageHeader, TableSkeleton } from '../components/ui';
 import { getOnlineConfig, putOnlineConfig } from '../lib/evals';
 import { listFeedback, type FeedbackItem } from '../lib/feedback';
 import { listFlows } from '../lib/flows';
 import { formatTimestamp } from '../lib/format';
 import { cn } from '../lib/utils';
-import { usePageHeader } from '../layouts/AppShell';
 
 const TABS = [
   { key: 'all', label: 'All feedback' },
@@ -64,30 +62,34 @@ function OnlineQualityCard() {
           score a version published with, you get an alert.
         </p>
         <div className="flex items-center gap-2">
-          <label className="w-44 shrink-0 text-sm text-ink-2" htmlFor="sample-pct">
+          {/* A row rather than a stacked `Field`: the control has a trailing
+              unit ("% · 0 turns it off") that only reads next to it. `Label`
+              and `Input` are still the primitives — what a `Field` would add
+              here is a column direction this row does not want. */}
+          <Label variant="row" className="w-44 shrink-0" htmlFor="sample-pct">
             Grade this share of runs
-          </label>
-          <input
+          </Label>
+          <Input
             id="sample-pct"
             type="number"
             min={0}
             max={100}
-            className={cn(fieldClass, 'w-20')}
+            className="w-20"
             value={sampleValue}
             onChange={(event) => setSamplePct(event.target.value)}
           />
           <span className="text-sm text-ink-3">% · 0 turns it off</span>
         </div>
         <div className="flex items-center gap-2">
-          <label className="w-44 shrink-0 text-sm text-ink-2" htmlFor="drift-pct">
+          <Label variant="row" className="w-44 shrink-0" htmlFor="drift-pct">
             Alert when quality drops
-          </label>
-          <input
+          </Label>
+          <Input
             id="drift-pct"
             type="number"
             min={1}
             max={100}
-            className={cn(fieldClass, 'w-20')}
+            className="w-20"
             value={driftValue}
             onChange={(event) => setDriftPct(event.target.value)}
           />
@@ -109,7 +111,6 @@ function OnlineQualityCard() {
 }
 
 export function FeedbackPage() {
-  usePageHeader({ title: 'Feedback', icon: MessageSquareHeart });
   const [tab, setTab] = useState<TabKey>('all');
   const feedback = useQuery({ queryKey: ['feedback'], queryFn: () => listFeedback({ limit: 200 }) });
   const flows = useQuery({ queryKey: ['flows'], queryFn: () => listFlows() });
@@ -125,10 +126,10 @@ export function FeedbackPage() {
 
   return (
     <div className="p-8">
-      <p className="mt-1 max-w-2xl text-sm text-ink-3">
-        What real users think of your agents’ answers. Bad answers become test cases automatically —
-        so the same mistake can’t ship again.
-      </p>
+      <PageHeader
+        title="Feedback"
+        lede="What real users think of your agents’ answers. Bad answers become test cases automatically — so the same mistake can’t ship again."
+      />
 
       <div className="mt-6 grid gap-4 sm:grid-cols-4">
         <Stat k="Responses rated" v={String(all.length)} d="most recent first" />
@@ -162,7 +163,7 @@ export function FeedbackPage() {
           </div>
 
           <div className="mt-3 rounded border border-line bg-surface">
-            {feedback.isLoading && <p className="px-6 py-6 text-sm text-ink-3">Loading…</p>}
+            {feedback.isLoading && <TableSkeleton className="border-0" rows={4} columns={4} />}
             {!feedback.isLoading && items.length === 0 && (
               <p className="px-6 py-6 text-sm text-ink-3">
                 Nothing here yet — ratings arrive through the API and chat widget.

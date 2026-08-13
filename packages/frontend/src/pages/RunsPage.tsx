@@ -11,12 +11,13 @@
 
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { AlertTriangle } from 'lucide-react';
+import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import { RunFailureChip } from '../components/runs/RunFailureBanner';
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
-import { AttentionQueue, Button, SortableTh, Table, TableFrame, Td, Th, Tr, fieldClass, type AttentionItem } from '../components/ui';
+import { AttentionQueue, Button, Checkbox, EmptyState, FilterButton, FilterChip, FilterRow, PageHeader, SortableTh, Table, TableFrame, TableSkeleton, Td, Th, Tr, type AttentionItem } from '../components/ui';
 import { relativeTime } from '../editor/trigger-health';
 import {
   listFlows,
@@ -90,6 +91,11 @@ export function RunsPage() {
     setSearchParams(next, { replace: false });
   };
 
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  /** Only what the revealed row holds — "Only runs that failed" is on screen. */
+  const activeFilters =
+    (flowId ? 1 : 0) + (effectiveStatus ? 1 : 0) + (trustStatus ? 1 : 0) + (since !== 30 ? 1 : 0);
+
   const flows = useQuery({ queryKey: ['flows'], queryFn: () => listFlows() });
 
   const runs = useInfiniteQuery({
@@ -152,81 +158,89 @@ export function RunsPage() {
 
   return (
     <div className="p-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold text-ink">Runs</h1>
-          <p className="mt-1 text-sm text-ink-3">
-            Every time a workflow does its job, it shows up here — click any run to see what
-            happened, step by step.
-          </p>
-        </div>
-        {filtered && (
-          <Link to="/runs" className="text-sm font-medium text-brand-ink hover:underline">
-            Clear filters
-          </Link>
-        )}
+      <PageHeader
+        title="Runs"
+        lede="Every time a workflow does its job, it shows up here — click any run to see what happened, step by step."
+        actions={
+          filtered && (
+            <Link to="/runs" className="text-sm font-medium text-brand-ink hover:underline">
+              Clear filters
+            </Link>
+          )
+        }
+      />
+
+      {/* The filters are `FilterChip`s over the **URL search params**, not local
+          state — OB-T7: a filtered list is a link you can send someone, so
+          `setParam` stays the store and the chips are only its face. That is
+          also why `useListPipeline` is not here: the query is keyset-paginated
+          server-side and there is no honest total to page against. */}
+      <div className="mt-5 flex flex-wrap items-center gap-2" data-testid="run-filters">
+        <FilterButton
+          open={filtersOpen}
+          onToggle={() => setFiltersOpen((open) => !open)}
+          count={activeFilters}
+          controls="run-filters-row"
+        />
+        <Checkbox
+          label="Only runs that failed"
+          checked={failuresOnly}
+          onChange={(event) => setParam('failures', event.target.checked ? '1' : null)}
+        />
       </div>
 
-      <div className="mt-5 flex flex-wrap items-center gap-2" data-testid="run-filters">
-        <select
-          aria-label="Workflow"
-          className={`${fieldClass} w-auto`}
-          value={flowId ?? ''}
-          onChange={(event) => setParam('flow', event.target.value || null)}
-        >
-          <option value="">All workflows</option>
-          {(flows.data?.items ?? []).map((flow) => (
-            <option key={flow.id} value={flow.id}>
-              {flow.name}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="Status"
-          className={`${fieldClass} w-auto`}
-          value={status}
-          disabled={failuresOnly}
-          onChange={(event) => setParam('status', event.target.value || null)}
-        >
-          {STATUS_CHOICES.map((choice) => (
-            <option key={choice.value} value={choice.value}>
-              {choice.label}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="Checks"
-          className={`${fieldClass} w-auto`}
-          value={trustStatus}
-          onChange={(event) => setParam('trust', event.target.value || null)}
-        >
-          {TRUST_CHOICES.map((choice) => (
-            <option key={choice.value} value={choice.value}>
-              {choice.label}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="Time range"
-          className={`${fieldClass} w-auto`}
-          value={since === null ? '' : String(since)}
-          onChange={(event) => setParam('since', event.target.value === '' ? '' : event.target.value)}
-        >
-          {WINDOWS.map((window) => (
-            <option key={window.label} value={window.days === null ? '' : String(window.days)}>
-              {window.label}
-            </option>
-          ))}
-        </select>
-        <label className="flex items-center gap-1.5 text-sm text-ink-2">
-          <input
-            type="checkbox"
-            checked={failuresOnly}
-            onChange={(event) => setParam('failures', event.target.checked ? '1' : null)}
-          />
-          Only runs that failed
-        </label>
-      </div>
+      <FilterRow
+        id="run-filters-row"
+        open={filtersOpen}
+        onClear={activeFilters > 0 ? () => void navigate('/runs') : undefined}
+      >
+        <FilterChip
+          label={
+            flowId
+              ? (flows.data?.items ?? []).find((flow) => flow.id === flowId)?.name ?? 'Workflow'
+              : 'Workflow'
+          }
+          options={[
+            { value: '', label: 'All workflows' },
+            ...(flows.data?.items ?? []).map((flow) => ({ value: flow.id, label: flow.name })),
+          ]}
+          selected={flowId || undefined}
+          defaultValue=""
+          onSelect={(value) => setParam('flow', value || null)}
+        />
+        {/* Both the label and the selection read `effectiveStatus`, never the
+            raw param: "only runs that failed" is a shortcut over this same
+            filter, and a chip reading "Succeeded" while the server was asked
+            for `failed` is the disagreement the old disabled-select prevented
+            by other means. */}
+        <FilterChip
+          label={
+            STATUS_CHOICES.find((choice) => choice.value === effectiveStatus)?.label ?? 'Status'
+          }
+          options={STATUS_CHOICES.map((choice) => ({ value: choice.value, label: choice.label }))}
+          selected={effectiveStatus || undefined}
+          defaultValue=""
+          onSelect={(value) => setParam('status', value || null)}
+        />
+        <FilterChip
+          label={TRUST_CHOICES.find((choice) => choice.value === trustStatus)?.label ?? 'Checks'}
+          options={TRUST_CHOICES.map((choice) => ({ value: choice.value, label: choice.label }))}
+          selected={trustStatus || undefined}
+          defaultValue=""
+          onSelect={(value) => setParam('trust', value || null)}
+        />
+        <FilterChip
+          label={WINDOWS.find((entry) => entry.days === since)?.label ?? 'Time range'}
+          options={WINDOWS.map((entry) => ({
+            value: entry.days === null ? '' : String(entry.days),
+            label: entry.label,
+          }))}
+          selected={since === null ? '' : String(since)}
+          // 30 days is the resting window, so the chip only lights when you move it.
+          defaultValue="30"
+          onSelect={(value) => setParam('since', value === '' ? '' : value)}
+        />
+      </FilterRow>
 
       <AttentionQueue
         className="mt-6"
@@ -235,38 +249,43 @@ export function RunsPage() {
         items={attentionItems}
       />
 
-      {runs.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
+      {runs.isLoading && <TableSkeleton className="mt-6" rows={5} columns={6} />}
       {runs.isError && (
         <p className="mt-6 text-sm text-danger-ink">
           Couldn’t load your runs — refresh to try again.
         </p>
       )}
 
-      {runs.data && items.length === 0 && (
-        <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-line-2 bg-surface px-6 py-16 text-center">
-          {filtered ? (
-            // "Nothing matched" is a different problem from "nothing exists",
-            // and sending someone to build a workflow would be wrong advice.
-            <>
-              <p className="text-sm text-ink-2">No runs match these filters.</p>
-              <p className="mt-1 text-xs text-ink-3">Try a wider time range, or clear them.</p>
+      {runs.data &&
+        items.length === 0 &&
+        (filtered ? (
+          /* "Nothing matched" is a different problem from "nothing exists", and
+             sending someone to build a workflow would be wrong advice.
+             `variant="results"` draws a solid border rather than the dashed one:
+             the container is full, and the filters are what emptied it. */
+          <EmptyState
+            className="mt-6"
+            variant="results"
+            title="No runs match these filters."
+            detail="Try a wider time range, or clear them."
+            action={
               <Button className="mt-4" variant="secondary" onClick={() => void navigate('/runs')}>
                 Clear filters
               </Button>
-            </>
-          ) : (
-            <>
-              <p className="text-sm text-ink-2">No runs yet.</p>
-              <p className="mt-1 text-xs text-ink-3">
-                Open a workflow and press Test run — every execution lands here.
-              </p>
+            }
+          />
+        ) : (
+          <EmptyState
+            className="mt-6"
+            title="No runs yet."
+            detail="Open a workflow and press Test run — every execution lands here."
+            action={
               <Button className="mt-4" variant="secondary" onClick={() => void navigate('/flows')}>
                 Go to workflows
               </Button>
-            </>
-          )}
-        </div>
-      )}
+            }
+          />
+        ))}
 
       {items.length > 0 && (
         <TableFrame className="mt-6">

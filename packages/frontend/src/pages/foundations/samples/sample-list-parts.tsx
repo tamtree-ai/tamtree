@@ -31,7 +31,6 @@ import {
   EntityCard,
 } from '../../../components/ui';
 import { relativeTime } from '../../../lib/format';
-import { cn } from '../../../lib/utils';
 import { SAMPLE_NOW, type SampleRecord } from './fixtures';
 
 /** Where a sample record "opens" — the other sample page, so the pair links up. */
@@ -223,20 +222,3 @@ export function SampleStatStrip({
   );
 }
 
-/** A card skeleton shaped like `SampleCard`, so the swap does not reflow. */
-export function SampleCardSkeleton() {
-  return (
-    <div className={cn('flex min-h-[128px] flex-col gap-3 rounded border border-line bg-surface p-4')}>
-      <div className="flex items-center gap-3">
-        <Skeleton className="h-10 w-10 shrink-0 rounded-md" />
-        <Skeleton className="h-4 w-32" />
-      </div>
-      <Skeleton className="h-3 w-full" />
-      <Skeleton className="h-3 w-4/5" />
-      <div className="mt-auto flex gap-2">
-        <Skeleton className="h-4 w-16" />
-        <Skeleton className="h-4 w-16" />
-      </div>
-    </div>
-  );
-}

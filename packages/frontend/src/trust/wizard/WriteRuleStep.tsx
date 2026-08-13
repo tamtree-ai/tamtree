@@ -1,7 +1,6 @@
-import { Input, Label, fieldClass } from '../../components/ui';
+import { Field, Input, Label, Textarea } from '../../components/ui';
 import { EnforcementPicker } from '../EnforcementPicker';
 import { useSession } from '../../lib/session';
-import { cn } from '../../lib/utils';
 import type { RuleForm } from './AddRuleWizard';
 
 export function WriteRuleStep({
@@ -33,17 +32,18 @@ export function WriteRuleStep({
         onChange={(enforcement) => onChange({ ...form, enforcement })}
       />
 
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor="wizard-rule-content">Rule text</Label>
-        <textarea
-          id="wizard-rule-content"
-          rows={10}
-          placeholder="Write your rule in markdown — every agent reads this before every reply…"
-          value={form.contentMd}
-          onChange={(event) => onChange({ ...form, contentMd: event.target.value })}
-          className={cn(fieldClass, 'font-mono text-sm')}
-        />
-      </div>
+      <Field htmlFor="wizard-rule-content" label="Rule text">
+        {(field) => (
+          <Textarea
+            {...field}
+            rows={10}
+            placeholder="Write your rule in markdown — every agent reads this before every reply…"
+            value={form.contentMd}
+            onChange={(event) => onChange({ ...form, contentMd: event.target.value })}
+            className="font-mono"
+          />
+        )}
+      </Field>
     </div>
   );
 }

@@ -28,15 +28,19 @@
  * stops a hidden active filter from looking like an empty result.
  */
 
-import { LayoutGrid, Plus, SlidersHorizontal, Table2 } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 import {
   Button,
+  CARD_TABLE_VIEW_OPTIONS,
   CardGrid,
   EmptyState,
+  EntityCardSkeleton,
+  FilterButton,
   FilterChip,
   FilterChipGroup,
+  FilterRow,
   ListToolbar,
   PageHeader,
   Pager,
@@ -58,7 +62,6 @@ import { Specimen, Stage, StageNote } from '../chrome';
 import { SAMPLE_MODELS, SAMPLE_RECORDS, SAMPLE_TOTALS, type SampleRecord } from './fixtures';
 import {
   SampleCard,
-  SampleCardSkeleton,
   SampleRow,
   SampleStatStrip,
 } from './sample-list-parts';
@@ -71,11 +74,6 @@ type SortKey = 'name' | 'runs' | 'success' | 'updated';
 type StateMode = 'loaded' | 'loading' | 'error' | 'empty';
 
 const PAGE_SIZE = 20;
-
-const VIEW_OPTIONS = [
-  { value: 'cards' as const, label: 'Cards', icon: LayoutGrid },
-  { value: 'table' as const, label: 'Table', icon: Table2 },
-];
 
 const TABS: { key: TabKey; label: string }[] = [
   { key: 'all', label: 'All' },
@@ -263,7 +261,7 @@ export function SampleListPage() {
       ) : stateMode === 'loading' ? (
         <CardGrid className="mt-6">
           {Array.from({ length: 6 }, (_, i) => (
-            <SampleCardSkeleton key={i} />
+            <EntityCardSkeleton key={i} />
           ))}
         </CardGrid>
       ) : stateMode === 'empty' ? (
@@ -295,25 +293,16 @@ export function SampleListPage() {
             }}
             trailing={
               <>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  icon={<SlidersHorizontal className="h-4 w-4" aria-hidden />}
-                  aria-expanded={filtersOpen}
-                  aria-controls="sample-filters"
-                  onClick={() => setFiltersOpen((open) => !open)}
-                >
-                  Filters
-                  {activeFilters > 0 && (
-                    <span className="ml-0.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-brand-soft px-1 text-xs font-semibold text-brand-ink tabular-nums">
-                      {activeFilters}
-                    </span>
-                  )}
-                </Button>
+                <FilterButton
+                  open={filtersOpen}
+                  onToggle={() => setFiltersOpen((open) => !open)}
+                  count={activeFilters}
+                  controls="sample-filters"
+                />
                 <ViewToggle
                   value={view}
                   onChange={setView}
-                  options={VIEW_OPTIONS}
+                  options={CARD_TABLE_VIEW_OPTIONS}
                   withLabels
                   aria-label="Records view"
                 />
@@ -335,14 +324,11 @@ export function SampleListPage() {
             }
           />
 
-          {filtersOpen && (
-            <div
-              id="sample-filters"
-              className="mt-3 flex flex-wrap items-center gap-2 rounded border border-line bg-nested px-3 py-2.5"
-            >
-              <span className="text-xs font-semibold tracking-[0.06em] text-ink-3 uppercase">
-                Filter by
-              </span>
+          <FilterRow
+            id="sample-filters"
+            open={filtersOpen}
+            onClear={activeFilters > 0 ? clearFilters : undefined}
+          >
               <FilterChip
                 label="Model"
                 options={[
@@ -355,13 +341,7 @@ export function SampleListPage() {
                   setPage(1);
                 }}
               />
-              {activeFilters > 0 && (
-                <Button size="sm" variant="ghost" className="ml-auto" onClick={clearFilters}>
-                  Clear filters
-                </Button>
-              )}
-            </div>
-          )}
+          </FilterRow>
 
           <Tabs
             className="mt-3"

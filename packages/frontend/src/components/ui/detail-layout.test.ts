@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import {
   DETAIL_GRID,
-  DETAIL_GRID_COLUMNS,
   DETAIL_PAGE_WRAPPER,
 } from './detail-layout';
 
@@ -21,7 +20,6 @@ describe('the detail grid', () => {
     // and a Row's `nowrap` truncated meta blew this layout to ~7700px at a
     // 1440px viewport once already.
     expect(DETAIL_GRID).toContain('minmax(0,760px)');
-    expect(DETAIL_GRID_COLUMNS).toContain('minmax(0, 760px)');
   });
 
   it('names the container it queries, on the wrapper that is that container', () => {

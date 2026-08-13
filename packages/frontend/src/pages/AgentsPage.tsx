@@ -20,46 +20,21 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bot, LayoutGrid, MoreVertical, Pin, Plus, Table2, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { MoreVertical, Pin, Plus, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { AgentInitialTile } from '../components/agents/AgentInitialTile';
-import { Button, CardGrid, CountChip, EmptyState, EntityCard, FilterChip, Identifier, Input, Label, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, ModelChip, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, TdTitle, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterRow, Identifier, Input, Label, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, ModelChip, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, TdTitle, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { useListPipeline } from '../lib/list-pipeline';
+import { useListView } from '../lib/list-view';
 import { agentAttentionTone, agentCapabilityChips } from '../lib/agent-card';
 import { getAgentsRollup, type AgentRollupEntry, type AgentRollupTotals } from '../lib/agent-rollup';
 import { type Agent, createAgent, deleteAgent, listAgents } from '../lib/agents';
 import { formatTimestamp } from '../lib/format';
 import { listModelProfiles, type ModelProfile } from '../lib/models';
-import { usePageHeader } from '../layouts/AppShell';
 import { usePinned } from '../lib/pinned';
 import { cn } from '../lib/utils';
-
-type ViewMode = 'cards' | 'table';
-
-const VIEW_KEY = 'tamtree.agents.view';
-
-function storedView(): ViewMode {
-  try {
-    const value = localStorage.getItem(VIEW_KEY);
-    return value === 'cards' || value === 'table' ? value : 'cards';
-  } catch {
-    return 'cards';
-  }
-}
-
-function persistView(view: ViewMode) {
-  try {
-    localStorage.setItem(VIEW_KEY, view);
-  } catch {
-    // storage unavailable: the choice still applies for this page view
-  }
-}
-
-const VIEW_OPTIONS: { value: ViewMode; label: string; icon: typeof LayoutGrid }[] = [
-  { value: 'cards', label: 'Cards', icon: LayoutGrid },
-  { value: 'table', label: 'Table', icon: Table2 },
-];
 
 const EMPTY_FORM = { name: '', instructions: '' };
 
@@ -136,6 +111,12 @@ function matchesSearch(agent: Agent, needle: string): boolean {
 }
 
 type SortKey = 'name' | 'updated' | 'used' | 'spend';
+
+/** `FilterChip`'s `defaultValue`: sort always *has* a value, so without this it
+ *  sits permanently brand-lit beside genuinely inactive filters — the one
+ *  control you have not touched, styled as the one you have. */
+const DEFAULT_SORT: SortKey = 'name';
+const PAGE_SIZE = 24;
 
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: 'name', label: 'Name' },
@@ -441,34 +422,10 @@ function AgentsStatStrip({
   );
 }
 
-/** Task 6.9: one placeholder card, shape-matched to `EntityCard` so the
- *  loading→loaded swap doesn't jump the layout. Six is a plausible first
- *  page at the card grid's default 19rem min-width in a normal viewport. */
-function AgentCardSkeleton() {
-  return (
-    <div
-      aria-hidden
-      className="flex min-h-[128px] flex-col gap-3 rounded border border-line bg-surface p-4"
-    >
-      <div className="flex items-start gap-3">
-        <Skeleton className="h-10 w-10 shrink-0 rounded-md" />
-        <div className="min-w-0 flex-1 space-y-1.5 pt-0.5">
-          <Skeleton className="h-3.5 w-2/3" />
-          <Skeleton className="h-3 w-full" />
-        </div>
-      </div>
-      <div className="flex gap-1.5">
-        <Skeleton className="h-5 w-16 rounded-full" />
-        <Skeleton className="h-5 w-14 rounded-full" />
-      </div>
-      <div className="mt-auto flex items-center justify-between gap-2">
-        <Skeleton className="h-3 w-20" />
-        <Skeleton className="h-3 w-10" />
-      </div>
-    </div>
-  );
-}
-
+/** Six is a plausible first page at the card grid's default 19rem min-width in
+ *  a normal viewport. The card itself is `EntityCardSkeleton`, which lives in
+ *  `entity-card.tsx` beside `EntityCard` — same file is the only thing that
+ *  keeps the two shapes in step. */
 const LOADING_CARD_COUNT = 6;
 
 export function AgentsPage() {
@@ -488,8 +445,10 @@ export function AgentsPage() {
   const [model, setModel] = useState(ANY_MODEL);
   const [capability, setCapability] = useState<CapabilityFilter>('all');
   const [tab, setTab] = useState<TabKey>('all');
-  const [sort, setSort] = useState<SortKey>('name');
-  const [view, setView] = useState<ViewMode>(storedView);
+  const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
+  const [view, setView] = useListView('agents');
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [page, setPage] = useState(1);
   const { pinned, toggle: togglePin, prune: prunePinned } = usePinned('agents');
 
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['agents'] });
@@ -520,19 +479,6 @@ export function AgentsPage() {
   });
 
   const canSave = form.name.trim() !== '';
-
-  const headerAction = useMemo(
-    () => (
-      <Button
-        onClick={() => setAdding((open) => !open)}
-        icon={adding ? <X className="h-4 w-4" aria-hidden /> : <Plus className="h-4 w-4" aria-hidden />}
-      >
-        {adding ? 'Cancel' : 'New agent'}
-      </Button>
-    ),
-    [adding],
-  );
-  usePageHeader({ title: 'Agents', icon: Bot, action: headerAction });
 
   const allAgents = useMemo(() => agents.data?.items ?? [], [agents.data]);
 
@@ -594,18 +540,21 @@ export function AgentsPage() {
     return options;
   }, [allAgents]);
 
-  function compareAgents(a: Agent, b: Agent): number {
-    switch (sort) {
-      case 'name':
-        return a.name.localeCompare(b.name);
-      case 'updated':
-        return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
-      case 'used':
-        return (rollup7ById.get(b.id)?.runs ?? 0) - (rollup7ById.get(a.id)?.runs ?? 0);
-      case 'spend':
-        return Number(rollup7ById.get(b.id)?.spend_usd ?? 0) - Number(rollup7ById.get(a.id)?.spend_usd ?? 0);
-    }
-  }
+  const compareAgents = useCallback(
+    (a: Agent, b: Agent): number => {
+      switch (sort) {
+        case 'name':
+          return a.name.localeCompare(b.name);
+        case 'updated':
+          return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
+        case 'used':
+          return (rollup7ById.get(b.id)?.runs ?? 0) - (rollup7ById.get(a.id)?.runs ?? 0);
+        case 'spend':
+          return Number(rollup7ById.get(b.id)?.spend_usd ?? 0) - Number(rollup7ById.get(a.id)?.spend_usd ?? 0);
+      }
+    },
+    [sort, rollup7ById],
+  );
 
   /** Task 6.9: the filter-empty state's "Clear filters" action. Leaves
    *  `sort` alone — an ordering choice never causes an empty result, so
@@ -616,33 +565,57 @@ export function AgentsPage() {
     setModel(ANY_MODEL);
     setCapability('all');
     setTab('all');
+    setPage(1);
   }
 
   const needle = search.trim().toLowerCase();
-  const visibleAgents = useMemo(() => {
-    const filtered = allAgents.filter(
-      (agent) =>
+
+  /* Task 7.4's partition-sort-concatenate is now `lib/list-pipeline`, which does
+     the same four steps for every listing and returns the **clamped** page —
+     filtering can shrink the set under the page you are standing on, and page 4
+     of a two-page set renders an empty panel over a non-empty list. */
+  const {
+    visible: visibleAgents,
+    pageRows,
+    page: currentPage,
+    pageCount,
+    total,
+  } = useListPipeline(allAgents, {
+    id: (agent) => agent.id,
+    match: useCallback(
+      (agent: Agent) =>
         matchesSearch(agent, needle) &&
         matchesModel(agent, model) &&
         matchesCapability(agent, capability) &&
         matchesTab(agent, tab),
-    );
-    // Task 7.4: pinned agents sort above everything else within the current
-    // sort, never instead of it — partition, sort each half, concatenate.
-    // Filters still apply first, so a filtered-out pinned agent stays hidden.
-    const pinnedAgents = filtered.filter((agent) => pinned.has(agent.id)).sort(compareAgents);
-    const unpinnedAgents = filtered.filter((agent) => !pinned.has(agent.id)).sort(compareAgents);
-    return [...pinnedAgents, ...unpinnedAgents];
-  }, [allAgents, needle, model, capability, tab, sort, matchesTab, rollup7ById, pinned]);
+      [needle, model, capability, tab, matchesTab],
+    ),
+    compare: compareAgents,
+    pinned,
+    page,
+    pageSize: PAGE_SIZE,
+  });
+
+  /** How many of the *revealed* filters are active. The search box and the tabs
+   *  are already on screen, so a number for them would be noise. */
+  const activeFilters = (model !== ANY_MODEL ? 1 : 0) + (capability !== 'all' ? 1 : 0);
 
   const totals = rollup7.data?.totals;
 
   return (
     <div className="p-8">
-      <p className="max-w-2xl text-sm text-ink-3">
-        Your reusable AI teammates — a job description, a model, and the tools and knowledge each
-        may use. Build one once and reference it from any crew.
-      </p>
+      <PageHeader
+        title="Agents"
+        lede="Your reusable AI teammates — a job description, a model, and the tools and knowledge each may use. Build one once and reference it from any crew."
+        actions={
+          <Button
+            onClick={() => setAdding((open) => !open)}
+            icon={adding ? <X className="h-4 w-4" aria-hidden /> : <Plus className="h-4 w-4" aria-hidden />}
+          >
+            {adding ? 'Cancel' : 'New agent'}
+          </Button>
+        }
+      />
 
       {adding && (
         <form
@@ -695,7 +668,7 @@ export function AgentsPage() {
           <AgentsStatStrip totals={undefined} rollupFailed={false} />
           <CardGrid className="mt-6">
             {Array.from({ length: LOADING_CARD_COUNT }).map((_, index) => (
-              <AgentCardSkeleton key={index} />
+              <EntityCardSkeleton key={index} />
             ))}
           </CardGrid>
         </>
@@ -732,45 +705,75 @@ export function AgentsPage() {
             className="mt-6"
             search={{
               value: search,
-              onChange: setSearch,
+              onChange: (value) => {
+                setSearch(value);
+                setPage(1);
+              },
               placeholder: 'Search agents…',
               label: 'Search agents',
             }}
             trailing={
               <>
+                <FilterButton
+                  open={filtersOpen}
+                  onToggle={() => setFiltersOpen((open) => !open)}
+                  count={activeFilters}
+                  controls="agent-filters"
+                />
                 <ViewToggle
                   value={view}
-                  onChange={(value) => {
-                    setView(value);
-                    persistView(value);
-                  }}
-                  options={VIEW_OPTIONS}
+                  onChange={setView}
+                  options={CARD_TABLE_VIEW_OPTIONS}
+                  withLabels
                   aria-label="Agents view"
                 />
+                {/* Sort stays out from behind Filters: an ordering choice never
+                    causes an empty result, so it is the one control here that is
+                    safe to leave in view. */}
                 <FilterChip
                   label={`Sort: ${SORT_OPTIONS.find((o) => o.value === sort)?.label}`}
                   options={SORT_OPTIONS}
                   selected={sort}
+                  defaultValue={DEFAULT_SORT}
                   onSelect={(value) => setSort(value as SortKey)}
                 />
               </>
             }
+          />
+
+          <FilterRow
+            id="agent-filters"
+            open={filtersOpen}
+            onClear={activeFilters > 0 ? clearFilters : undefined}
           >
             <FilterChip
               label="Model"
               options={[{ value: ANY_MODEL, label: 'Any model' }, ...modelOptions]}
               selected={model || undefined}
-              onSelect={setModel}
+              onSelect={(value) => {
+                setModel(value);
+                setPage(1);
+              }}
             />
             <FilterChip
               label="Capabilities"
               options={CAPABILITY_OPTIONS}
               selected={capability === 'all' ? undefined : capability}
-              onSelect={(value) => setCapability(value as CapabilityFilter)}
+              onSelect={(value) => {
+                setCapability(value as CapabilityFilter);
+                setPage(1);
+              }}
             />
-          </ListToolbar>
+          </FilterRow>
 
-          <Tabs className="mt-3" value={tab} onValueChange={(value) => setTab(value as TabKey)}>
+          <Tabs
+            className="mt-3"
+            value={tab}
+            onValueChange={(value) => {
+              setTab(value as TabKey);
+              setPage(1);
+            }}
+          >
             <TabsList aria-label="Agent activity" variant="underline">
               {TABS.map((entry) => (
                 <TabsTrigger key={entry.key} value={entry.key}>
@@ -781,9 +784,13 @@ export function AgentsPage() {
           </Tabs>
 
           {visibleAgents.length === 0 ? (
+            /* `variant="results"` — a plain border, not the dashed one. The
+               dashed frame says "nothing has been put here yet"; this container
+               is full, and the filters are what emptied it. */
             <EmptyState
               className="mt-6"
-              title="No agents match these filters."
+              variant="results"
+              title={needle ? `No agents match “${search.trim()}”.` : 'No agents match these filters.'}
               detail="Try a different search, tab, or filter."
               action={
                 <Button className="mt-4" variant="secondary" onClick={clearFilters}>
@@ -793,7 +800,7 @@ export function AgentsPage() {
             />
           ) : view === 'cards' ? (
             <CardGrid className="mt-4">
-              {visibleAgents.map((agent) => (
+              {pageRows.map((agent) => (
                 <AgentCard
                   key={agent.id}
                   agent={agent}
@@ -807,12 +814,23 @@ export function AgentsPage() {
             </CardGrid>
           ) : (
             <AgentsTable
-              agents={visibleAgents}
+              agents={pageRows}
               modelProfiles={models.data?.items}
               pinned={pinned}
               onTogglePin={togglePin}
               onRemove={(id) => remove.mutate(id)}
               removingId={remove.isPending ? remove.variables : undefined}
+            />
+          )}
+
+          {visibleAgents.length > 0 && (
+            <Pagination
+              className="mt-6"
+              page={currentPage}
+              pageCount={pageCount}
+              onPageChange={setPage}
+              total={total}
+              pageSize={PAGE_SIZE}
             />
           )}
         </>

@@ -1,32 +1,16 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useState, type ReactNode } from 'react';
+
 import { MemoryRouter } from 'react-router';
+import { HeaderHarness } from '../test/header-harness';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { NodeManifest, PortSpec } from '../editor/types';
-import { PageHeaderContext } from '../layouts/AppShell';
 import {
   crewStarterDefinition,
   pipelineStarterDefinition,
   starterDefinitionFor,
 } from './FlowsPage';
-
-// Same harness as AgentsPage.test.tsx: FlowsPage hands its title + "New
-// workflow" action to the shell header via `usePageHeader`, so a bare mount
-// of the page renders neither — mirror just enough of `AppShell`'s header.
-function HeaderHarness({ children }: { children: ReactNode }) {
-  const [header, setHeader] = useState<{ title: string; action?: ReactNode } | null>(null);
-  return (
-    <PageHeaderContext.Provider value={setHeader}>
-      <header>
-        {header && <h1>{header.title}</h1>}
-        {header?.action}
-      </header>
-      {children}
-    </PageHeaderContext.Provider>
-  );
-}
 
 function port(name: string, type: PortSpec['type']): PortSpec {
   return { name, type, required: false, max_connections: null };
@@ -121,6 +105,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
 });
+
+/** Folder and Tag live behind the Filters disclosure now. */
+function openFilters() {
+  fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
+}
 
 function openMenu(trigger: HTMLElement) {
   fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
@@ -282,6 +271,7 @@ describe('FlowsPage organize dialog', () => {
     await screen.findByText('Unfiled flow');
     expect(screen.getByText('Filed flow')).toBeTruthy();
 
+    openFilters();
     openMenu(screen.getByRole('button', { name: /^Folder/ }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Operations' }));
 
@@ -718,6 +708,18 @@ function mountFlowsPage() {
 }
 
 describe('FlowsPage page frame', () => {
+  /* The header flip, at runtime. The source rule in `page-conformance.test.ts`
+     says this page renders its own `PageHeader` and never calls `usePageHeader`;
+     this says what that buys — the shell bar is left showing a breadcrumb, so
+     there is exactly one `<h1>` on screen rather than two saying the same thing. */
+  it('renders exactly one <h1> — the shell bar keeps its breadcrumb', async () => {
+    stubListingApi({ flows: [flow({ id: 'f1', name: 'Support triage' })] });
+    await mountFlowsPage();
+    await screen.findByText('Support triage');
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+  });
+
+
   it('hands its title to the shell header, not a second h1', async () => {
     stubListingApi({ flows: [flow({ id: 'f1', name: 'Support triage' })] });
     await mountFlowsPage();
@@ -871,7 +873,7 @@ describe('FlowsPage page frame', () => {
       target: { value: 'nothing matches this' },
     });
 
-    expect(await screen.findByText('No workflows match these filters.')).toBeTruthy();
+    expect(await screen.findByText('No workflows match “nothing matches this”.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
 
     expect(await screen.findByText('Support triage')).toBeTruthy();
@@ -1083,6 +1085,7 @@ describe('FlowsPage results', () => {
     await mountFlowsPage();
 
     await screen.findByText('Untagged flow');
+    openFilters();
     openMenu(screen.getByRole('button', { name: /^Tag/ }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'production' }));
 

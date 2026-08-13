@@ -13,7 +13,7 @@
  * keep the icon-only default.
  */
 
-import type { LucideIcon } from 'lucide-react';
+import { LayoutGrid, Table2, type LucideIcon } from 'lucide-react';
 
 import { cn } from '../../lib/utils';
 
@@ -85,3 +85,11 @@ export function ViewToggle<T extends string>({
     </div>
   );
 }
+
+/** The cards/table pair every record listing toggles between. Five listing
+ *  pages each declared this identically; the toggle is the same choice on all
+ *  of them, so the options are too. */
+export const CARD_TABLE_VIEW_OPTIONS: ViewToggleOption<'cards' | 'table'>[] = [
+  { value: 'cards', label: 'Cards', icon: LayoutGrid },
+  { value: 'table', label: 'Table', icon: Table2 },
+];

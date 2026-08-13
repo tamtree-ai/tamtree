@@ -20,7 +20,17 @@ import { cn } from '../../lib/utils';
    This constant is the only copy. `Input`, `Textarea` and every `fieldClass`
    consumer compose it; it was previously duplicated here as a "byte-identical"
    literal, and a class string that exists twice is a class string that will
-   eventually exist twice in two different forms. */
+   eventually exist twice in two different forms.
+
+   **Exported for native `<select>` only.** Everywhere else the component is
+   the answer — `Input` for a text box, `Textarea` for a multi-line one,
+   `Checkbox` for a box you tick — because a class hands you the paint and
+   leaves you the wiring, and the wiring (the id, `aria-describedby`,
+   `aria-invalid`) is what call sites forget. Radix `Select` is the richer
+   control and the one to reach for, but it is not a drop-in for every native
+   select in this tree, so this stays. `page-conformance.test.ts` allows
+   `fieldClass` in exactly the files that still hold one; that list does not
+   reach zero, and chasing it there is not the goal. */
 export const fieldClass =
   'w-full rounded-sm border border-line-2 bg-surface px-2.5 py-[7px] text-base text-ink placeholder:text-ink-3 transition-[border-color,box-shadow] hover:border-line-strong focus:border-brand focus:shadow-[0_0_0_3px_var(--brand-ring)] focus:outline-none disabled:bg-surface-2 disabled:text-ink-3 disabled:cursor-not-allowed aria-[invalid=true]:border-danger aria-[invalid=true]:focus:border-danger aria-[invalid=true]:focus:shadow-[0_0_0_3px_var(--danger-ring)]';
 

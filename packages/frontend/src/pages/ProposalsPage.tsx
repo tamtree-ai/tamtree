@@ -7,11 +7,10 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Lightbulb } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button } from '../components/ui';
+import { Button, PageHeader, TableSkeleton, Tabs, TabsList, TabsTrigger } from '../components/ui';
 import { ApiError } from '../lib/api';
 import {
   applyProposal,
@@ -21,7 +20,6 @@ import {
 } from '../lib/proposals';
 import { formatTimestamp } from '../lib/format';
 import { cn } from '../lib/utils';
-import { usePageHeader } from '../layouts/AppShell';
 
 const TABS = [
   { key: 'open', label: 'Open' },
@@ -173,7 +171,6 @@ function ProposalCard({ proposal }: { proposal: ChangeProposal }) {
 }
 
 export function ProposalsPage() {
-  usePageHeader({ title: 'Suggested fixes', icon: Lightbulb });
   const [tab, setTab] = useState<TabKey>('open');
   const proposals = useQuery({
     queryKey: ['change-proposals', tab],
@@ -183,31 +180,28 @@ export function ProposalsPage() {
 
   return (
     <div className="p-8">
-      <p className="mt-1 text-sm text-ink-3">
-        Instruction changes suggested from real runs. Applying edits the workflow’s draft — nothing
-        goes live until the workflow is published, and publishing runs its eval gate.
-      </p>
+      <PageHeader
+        title="Suggested fixes"
+        lede="Instruction changes suggested from real runs. Applying one edits the workflow’s draft — nothing goes live until the workflow is published, and publishing runs its eval gate."
+      />
 
-      <div className="mt-5 flex items-center gap-1.5">
-        {TABS.map((entry) => (
-          <button
-            key={entry.key}
-            type="button"
-            onClick={() => setTab(entry.key)}
-            className={cn(
-              'rounded-full px-3 py-1 text-sm font-semibold transition-colors',
-              tab === entry.key
-                ? 'bg-brand text-white'
-                : 'border border-line bg-surface text-ink-2 hover:bg-surface-2',
-            )}
-          >
-            {entry.label}
-          </button>
-        ))}
-      </div>
+      {/* Radix `Tabs`, not hand-rolled pills: these switch between three views
+          of one list, which is what the underline tabs mean everywhere else in
+          the product. The pills also had no roving focus, no arrow-key
+          movement and no `aria-selected` — a tablist that a keyboard cannot
+          drive is a row of buttons pretending. */}
+      <Tabs className="mt-5" value={tab} onValueChange={(value) => setTab(value as TabKey)}>
+        <TabsList aria-label="Suggestion status" variant="underline">
+          {TABS.map((entry) => (
+            <TabsTrigger key={entry.key} value={entry.key}>
+              {entry.label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
 
       <div className="mt-4 space-y-3">
-        {proposals.isLoading && <p className="text-sm text-ink-3">Loading…</p>}
+        {proposals.isLoading && <TableSkeleton rows={3} columns={3} />}
         {proposals.isError && (
           <p className="text-sm text-danger-ink">Couldn’t load the suggestions.</p>
         )}

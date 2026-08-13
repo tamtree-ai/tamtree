@@ -189,7 +189,7 @@ describe('McpServerDetailPage', () => {
   it('loads the server into the hero and About section', async () => {
     stubApi({ serverData: server({ description: 'Reads and writes tickets.' }) });
     mount();
-    expect(await screen.findByText('CRM tools')).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: /CRM tools/ })).toBeTruthy();
     expect(screen.getByText('Reads and writes tickets.')).toBeTruthy();
     expect(screen.getByText('https://mcp.example.com/mcp')).toBeTruthy();
   });
@@ -320,7 +320,7 @@ describe('McpServerDetailPage', () => {
     fireEvent.keyDown(screen.getByLabelText('Description'), { key: 'Enter' });
     await screen.findByText('You have unsaved changes.');
 
-    fireEvent.click(screen.getByRole('link', { name: 'MCP Server Details' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Tools & MCP' }));
     expect(confirmSpy).toHaveBeenCalled();
     expect(screen.queryByText('Tools list')).toBeNull();
     confirmSpy.mockRestore();
@@ -330,7 +330,7 @@ describe('McpServerDetailPage', () => {
     it('shows an empty state rather than zeroes when no agent uses this server', async () => {
       stubApi({ serverData: server(), usage: [] });
       mount();
-      await screen.findByText('CRM tools');
+      await screen.findByRole('heading', { level: 1, name: /CRM tools/ });
       expect(await screen.findByText('Not used by any agent yet')).toBeTruthy();
     });
 
@@ -424,7 +424,7 @@ describe('McpServerDetailPage', () => {
         role: 'member',
       });
       mount();
-      await screen.findByText('CRM tools');
+      await screen.findByRole('heading', { level: 1, name: /CRM tools/ });
       expect(screen.queryByRole('combobox', { name: 'Credential' })).toBeNull();
     });
 

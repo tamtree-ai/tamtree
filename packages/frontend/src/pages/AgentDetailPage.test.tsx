@@ -180,7 +180,9 @@ async function editInstructions(value: string) {
 }
 
 const instructionsField = () => screen.getByRole('textbox', { name: 'Instructions' });
-const backLink = () => screen.getByRole('link', { name: 'Agent Details' });
+/** The breadcrumb's parent crumb — the only link in the bar, and the leave
+ *  guard's exit. */
+const backLink = () => screen.getByRole('link', { name: 'Agents' });
 
 describe('AgentDetailPage', () => {
   it('loads the agent into the edit form', async () => {
@@ -189,6 +191,24 @@ describe('AgentDetailPage', () => {
     expect(await screen.findByRole('heading', { name: 'Support Lead' })).toBeTruthy();
     expect(screen.getByText('v2')).toBeTruthy();
     expect(instructionsField()).toHaveTextContent('Help customers.');
+  });
+
+  /* The shell bar is a breadcrumb, and its last crumb is the record — not the
+     generic "Agent Details" it used to read, which only repeated the crumb
+     before it. It is the *saved* name: the hero's name field edits a draft,
+     and a trail that rewrote itself as you typed would be reporting a place
+     you have not gone yet. */
+  it('names the last crumb after the agent, not the draft', async () => {
+    stubApi();
+    mount();
+
+    // The crumb starts generic and is renamed when the query lands, so wait on
+    // the record rather than on the nav, which is there from the first render.
+    await screen.findByRole('heading', { level: 1, name: /Support Lead/ });
+    const crumb = screen.getByLabelText('Breadcrumb');
+    expect(crumb).toHaveTextContent('Support Lead');
+    expect(within(crumb).queryByText('Agent Details')).toBeNull();
+    expect(within(crumb).getByRole('link', { name: 'Agents' })).toHaveAttribute('href', '/agents');
   });
 
   it('scans as "Instructions (System Prompt)" with a leading icon, aria-hidden (task 7.7)', async () => {

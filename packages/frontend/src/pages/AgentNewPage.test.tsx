@@ -141,15 +141,17 @@ describe('AgentNewPage', () => {
     expect(screen.getByTestId('location')).toHaveTextContent('/agents/new');
   });
 
-  /* The shell bar carries the back link, not a second `<h1>` — `detail-shell-header`
+  /* The shell bar carries the breadcrumb, not a second `<h1>` — `detail-shell-header`
      in `page-conformance.test.ts` enforces the `back:`, and this is what proves
-     the page it produces has exactly one heading at level 1. */
-  it('has one h1 and a back link to the listing', async () => {
+     the page it produces has exactly one heading at level 1. Only the parent
+     crumb is a link; `New Agent` is the page you are on, so it is plain text. */
+  it('has one h1 and a breadcrumb back to the listing', async () => {
     stubApi();
     mount();
 
     await screen.findByRole('heading', { name: 'New agent' });
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
-    expect(screen.getByRole('link', { name: 'New Agent' })).toHaveAttribute('href', '/agents');
+    expect(screen.getByRole('link', { name: 'Agents' })).toHaveAttribute('href', '/agents');
+    expect(screen.getByText('New Agent').closest('a')).toBeNull();
   });
 });

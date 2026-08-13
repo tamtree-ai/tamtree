@@ -370,7 +370,7 @@ export function KnowledgeDetailPage() {
   const { id } = useParams<{ id: string }>();
   const kbs = useQuery({ queryKey: ['knowledge-bases'], queryFn: listKnowledgeBases });
   const kb = kbs.data?.items.find((entry) => entry.id === id) ?? null;
-  usePageHeader({ title: 'Knowledge Base', icon: BookOpen, back: '/knowledge' });
+  usePageHeader({ title: kb?.name || 'Knowledge Base', icon: BookOpen, back: '/knowledge' });
 
   if (kbs.isLoading) {
     // Shaped like the real layout, so the page's proportions do not jump when
@@ -514,6 +514,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
     <div className={DETAIL_PAGE_FRAME_STICKY}>
       <div className={DETAIL_PAGE_WRAPPER}>
         <PageHeader
+          back={{ to: '/knowledge', label: 'Knowledge' }}
           sticky
           eyebrow={
             <div className="flex flex-wrap items-center gap-2">

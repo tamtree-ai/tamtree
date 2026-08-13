@@ -8,12 +8,12 @@
 
 import {
   Activity,
-  ArrowLeft,
   BookOpen,
   Bot,
   Boxes,
   Brain,
   Check,
+  ChevronRight,
   ChevronsUpDown,
   CircleHelp,
   Cpu,
@@ -171,7 +171,11 @@ function isEditorRoute(pathname: string): boolean {
   return /^\/flows\/[^/]+\/edit\/?$/.test(pathname);
 }
 
-function crumbFor(pathname: string): string {
+/** The sidebar label a route sits under — the bar's own crumb when a page sets
+ *  no header, and the parent crumb of every `back` page's breadcrumb. Exported
+ *  because `test/header-harness` renders the same trail, and a harness that
+ *  labels its crumbs differently tests the harness. */
+export function crumbFor(pathname: string): string {
   // Before the `/settings` prefix, which would otherwise claim it.
   if (pathname.startsWith('/settings/observability')) return 'Observability';
   if (pathname.startsWith('/settings')) return 'Settings';
@@ -189,7 +193,7 @@ function crumbFor(pathname: string): string {
 }
 
 /**
- * Turns the shell header's breadcrumb into a **detail page's back link**.
+ * Tells the shell header what to put in its **breadcrumb**.
  *
  * It used to do more: a page could hand the shell a title *and* a primary
  * action, and 21 of them did. Both came back in — a page's primary action is
@@ -199,22 +203,27 @@ function crumbFor(pathname: string): string {
  * `listing-shell-header` rule in `pages/page-conformance.test.ts` keeps it
  * that way.
  *
- * So the remaining callers are detail pages, which set `back` and get the
- * "← Agents" link the header renders in place of the crumb. There is no
- * `action` any more, and with it went the `useMemo` every caller needed to
- * satisfy its stable-reference contract.
+ * So the remaining callers are detail and form pages, which set `back` and get
+ * a two-crumb trail — `Agents › New Agent`, the listing linked and the page
+ * itself bold. That replaced a title-sized "← Agents" link: at `text-xl` the
+ * bar competed with the page's own `<h1>` one line below it, and an arrow says
+ * only "there is a way out", not where out is. There is no `action` any more,
+ * and with it went the `useMemo` every caller needed to satisfy its
+ * stable-reference contract.
  */
 interface PageHeaderState {
   title: string;
   /** Same icon as the page's own sidebar nav entry (e.g. `ShieldCheck` for
-   * Trust) — ties the shell's title back to the nav item it came from. */
+   * Trust) — ties the shell's title back to the nav item it came from. Only
+   * the plain-title bar draws it; a `back` page's breadcrumb is text alone,
+   * the way a trail of crumbs reads everywhere else. */
   icon?: LucideIcon;
   /** Task 7.9 follow-up: a detail page (e.g. `/agents/:id`) that already has
    *  its own in-page `<h1>` (the record's name) sets this instead of letting
-   *  the shell title double as one — turns the shell title into a "← back"
-   *  link to this route, styled the same as the plain heading so Agents (the
-   *  list) and Agent Details (a record) read as the same header, and the
-   *  back affordance costs no extra line the way an in-page back link would. */
+   *  the shell title double as one — the route becomes the breadcrumb's parent
+   *  crumb, labelled by `crumbFor` so it reads as the sidebar entry the page
+   *  sits under, and the way back costs no extra line the way an in-page back
+   *  link would. */
   back?: string;
 }
 
@@ -630,17 +639,26 @@ export function AppShell() {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-(--bar-h) shrink-0 items-center gap-3.5 border-b border-line bg-surface px-6">
           {pageHeader?.back ? (
-            <Link
-              to={pageHeader.back}
-              onClick={(e) => leaveGuardRef.current?.(e)}
-              className="flex items-center gap-2 text-xl font-[620] tracking-[-0.01em] text-ink hover:text-brand-ink"
+            /* A detail or form page. The bar is a breadcrumb: the listing this
+               record came from, then the record. Only the parent is a link —
+               the current page is plain text, because a crumb that navigates
+               to the page you are already on is the one crumb nobody clicks.
+               It is also the leave guard's exit, the role the old "← Agents"
+               link played, so the guard stays wired to the same anchor. */
+            <nav
+              aria-label="Breadcrumb"
+              className="flex min-w-0 items-center gap-1.5 text-sm text-ink-3"
             >
-              <ArrowLeft className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
-              {pageHeader.icon && (
-                <pageHeader.icon className="h-[18px] w-[18px] shrink-0 text-brand-ink" aria-hidden />
-              )}
-              {pageHeader.title}
-            </Link>
+              <Link
+                to={pageHeader.back}
+                onClick={(e) => leaveGuardRef.current?.(e)}
+                className="shrink-0 hover:text-brand-ink"
+              >
+                {crumbFor(pageHeader.back)}
+              </Link>
+              <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              <b className="truncate font-semibold text-ink">{pageHeader.title}</b>
+            </nav>
           ) : pageHeader ? (
             <h1 className="flex items-center gap-2 text-xl font-[620] tracking-[-0.01em] text-ink">
               {pageHeader.icon && (

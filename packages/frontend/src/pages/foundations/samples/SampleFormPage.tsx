@@ -42,14 +42,12 @@
  * Dev-only; see `foundations-dev-only.test.ts`.
  */
 
-import { Activity, AlertTriangle, ChevronLeft, ClipboardList, Copy, Cpu, MoreHorizontal, ShieldCheck, SquarePen, Trash2, Wrench } from 'lucide-react';
+import { Activity, AlertTriangle, ClipboardList, Copy, Cpu, MoreHorizontal, ShieldCheck, SquarePen, Trash2, Wrench } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router';
 
 import {
   Badge,
   Button,
-  buttonClass,
   Checkbox,
   Combobox,
   ConfirmDialog,
@@ -163,14 +161,19 @@ export function SampleFormPage() {
     [form, baseline],
   );
 
+  /* The bar is a breadcrumb: "Foundations › Refund assessor". Editing a record
+     puts the record's own name in the last crumb — `baseline`, not `form`, so
+     typing in the name field does not rewrite the trail behind you. Adding one
+     has no name to show yet, so it stays generic. */
   usePageHeader({
-    title: mode === 'add' ? 'New record' : 'Record details',
+    title: mode === 'add' ? 'New record' : baseline.name || 'Record details',
     icon: SquarePen,
     back: '/foundations/list',
   });
 
   // One guard, two exits: the shell's own back link (through `useLeaveGuard`)
-  // and the hero's, which is an ordinary `<Link>` the context never sees.
+  // and the hero's, which is a plain `<Link>` the leave-guard context never
+  // sees — so `PageHeader` takes the same function through `back.onClick`.
   const guardLeave = dirty
     ? (event: React.MouseEvent) => {
         if (!window.confirm('Discard unsaved changes?')) event.preventDefault();
@@ -307,6 +310,7 @@ export function SampleFormPage() {
       <div className={DETAIL_PAGE_WRAPPER}>
         <PageHeader
           sticky
+          back={{ to: '/foundations/list', label: 'records', onClick: guardLeave ?? undefined }}
           eyebrow={
             <MetaBar
               items={[
@@ -319,19 +323,6 @@ export function SampleFormPage() {
           }
           title={
             <span className="flex items-center gap-3">
-              {/* Back sits *in* the title line rather than above it, where the
-                  `back` prop would put it: the hero is sticky, and a link in
-                  the fold would be gone by the time you wanted it. An anchor,
-                  not a button — it navigates, so middle-click and
-                  open-in-new-tab have to work (see `buttonClass`). */}
-              <Link
-                to="/foundations/list"
-                onClick={guardLeave ?? undefined}
-                aria-label="Back to records"
-                className={buttonClass({ variant: 'icon' }, '-ml-1.5 shrink-0')}
-              >
-                <ChevronLeft className="h-[18px] w-[18px]" aria-hidden />
-              </Link>
               <IdentityTile id="sample-001" label={form.name || 'New record'} />
               {form.name || <span className="text-ink-3 italic">Untitled record</span>}
               {mode === 'edit' && <Badge tone="live">Live</Badge>}

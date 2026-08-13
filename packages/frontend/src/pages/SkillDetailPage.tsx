@@ -80,7 +80,7 @@ export function SkillDetailPage() {
   const [refining, setRefining] = useState(false);
   const [reviewingUpdate, setReviewingUpdate] = useState(false);
 
-  usePageHeader({ title: 'Skill Details', icon: Sparkles, back: '/skills' });
+  usePageHeader({ title: skill?.name || 'Skill Details', icon: Sparkles, back: '/skills' });
   useLeaveGuard(
     dirty
       ? (event) => {
@@ -165,6 +165,7 @@ export function SkillDetailPage() {
     <div className={DETAIL_PAGE_FRAME_STICKY}>
       <div className={DETAIL_PAGE_WRAPPER}>
         <PageHeader
+          back={{ to: '/skills', label: 'Skills' }}
           sticky
           eyebrow={
             <MetaBar

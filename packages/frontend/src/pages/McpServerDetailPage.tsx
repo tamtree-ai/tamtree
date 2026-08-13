@@ -264,7 +264,11 @@ export function McpServerDetailPage() {
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
 
-  usePageHeader({ title: 'MCP Server Details', icon: Wrench, back: '/tools' });
+  usePageHeader({
+    title: serverQuery.data?.name || 'MCP Server Details',
+    icon: Wrench,
+    back: '/tools',
+  });
   useLeaveGuard(
     dirty
       ? (event) => {
@@ -295,6 +299,7 @@ export function McpServerDetailPage() {
     <div className={DETAIL_PAGE_FRAME_STICKY}>
       <div className={DETAIL_PAGE_WRAPPER}>
         <PageHeader
+          back={{ to: '/tools', label: 'Tools' }}
           sticky
           eyebrow={
             <MetaBar

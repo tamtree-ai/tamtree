@@ -42,12 +42,14 @@
  * Dev-only; see `foundations-dev-only.test.ts`.
  */
 
-import { Activity, AlertTriangle, ClipboardList, Copy, Cpu, MoreHorizontal, ShieldCheck, SquarePen, Trash2, Wrench } from 'lucide-react';
+import { Activity, AlertTriangle, ChevronLeft, ClipboardList, Copy, Cpu, MoreHorizontal, ShieldCheck, SquarePen, Trash2, Wrench } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router';
 
 import {
   Badge,
   Button,
+  buttonClass,
   Checkbox,
   Combobox,
   ConfirmDialog,
@@ -167,13 +169,15 @@ export function SampleFormPage() {
     back: '/foundations/list',
   });
 
-  useLeaveGuard(
-    dirty
-      ? (event) => {
-          if (!window.confirm('Discard unsaved changes?')) event.preventDefault();
-        }
-      : null,
-  );
+  // One guard, two exits: the shell's own back link (through `useLeaveGuard`)
+  // and the hero's, which is an ordinary `<Link>` the context never sees.
+  const guardLeave = dirty
+    ? (event: React.MouseEvent) => {
+        if (!window.confirm('Discard unsaved changes?')) event.preventDefault();
+      }
+    : null;
+
+  useLeaveGuard(guardLeave);
 
   useEffect(() => {
     if (!dirty) return;
@@ -315,6 +319,19 @@ export function SampleFormPage() {
           }
           title={
             <span className="flex items-center gap-3">
+              {/* Back sits *in* the title line rather than above it, where the
+                  `back` prop would put it: the hero is sticky, and a link in
+                  the fold would be gone by the time you wanted it. An anchor,
+                  not a button — it navigates, so middle-click and
+                  open-in-new-tab have to work (see `buttonClass`). */}
+              <Link
+                to="/foundations/list"
+                onClick={guardLeave ?? undefined}
+                aria-label="Back to records"
+                className={buttonClass({ variant: 'icon' }, '-ml-1.5 shrink-0')}
+              >
+                <ChevronLeft className="h-[18px] w-[18px]" aria-hidden />
+              </Link>
               <IdentityTile id="sample-001" label={form.name || 'New record'} />
               {form.name || <span className="text-ink-3 italic">Untitled record</span>}
               {mode === 'edit' && <Badge tone="live">Live</Badge>}

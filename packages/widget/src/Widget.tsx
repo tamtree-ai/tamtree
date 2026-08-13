@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 
 import {
+  cancelRun,
   createSession,
   openConversation,
   sendMessage,
@@ -12,8 +13,10 @@ import {
   appendUserMessage,
   applyWidgetEvent,
   initialChatState,
+  resolveInterrupt,
   type WidgetChatMessage,
   type WidgetChatState,
+  type WidgetInterrupt,
 } from './chat';
 import { renderMarkdown } from './markdown';
 import { followRun, type RunFollower } from './stream';
@@ -50,6 +53,7 @@ export function Widget({ config, apiBase }: WidgetProps) {
   // jump-cut. Same shape as `expanded` — pure presentation, no session effect.
   const [closing, setClosing] = useState(false);
   const [unread, setUnread] = useState(0);
+  const [cancelling, setCancelling] = useState(false);
   const [chat, setChat] = useState<WidgetChatState>(initialChatState);
   const [sending, setSending] = useState(false);
   const [sessionError, setSessionError] = useState<string | null>(null);
@@ -59,6 +63,9 @@ export function Widget({ config, apiBase }: WidgetProps) {
   const tokenRef = useRef<string | null>(null);
   const conversationRef = useRef<string | null>(null);
   const followerRef = useRef<RunFollower | null>(null);
+  // The run currently being streamed, so the visitor's "stop" has something to
+  // cancel. Off the render path like the rest of the session state.
+  const runIdRef = useRef<string | null>(null);
   // Set by "New chat" (below); consumed by the next `ensureSession` call so
   // the reopened thread is genuinely new rather than the visitor's latest.
   const forceNewConversationRef = useRef(false);
@@ -148,6 +155,7 @@ export function Widget({ config, apiBase }: WidgetProps) {
     followerRef.current?.close();
     followerRef.current = null;
     conversationRef.current = null;
+    runIdRef.current = null;
     forceNewConversationRef.current = true;
     setSending(false);
     setSessionError(null);
@@ -176,6 +184,7 @@ export function Widget({ config, apiBase }: WidgetProps) {
         );
         if (chatEpochRef.current !== epoch) return; // superseded by "New chat"
         if (result.token) tokenRef.current = result.token;
+        runIdRef.current = result.runId;
         followerRef.current?.close();
         followerRef.current = followRun(
           streamUrl(apiBase, widgetId, tokenRef.current ?? token, result.runId),
@@ -209,10 +218,40 @@ export function Widget({ config, apiBase }: WidgetProps) {
     [apiBase, widgetId, ensureSession],
   );
 
+  // Answering an `input` interrupt by tapping a choice: retire the buttons
+  // first so a double-tap cannot fire twice, then send the choice down the
+  // ordinary path — it is a real message on the run, no different from the
+  // visitor having typed those words themselves.
+  const chooseAnswer = useCallback(
+    (choice: string) => {
+      setChat((current) => resolveInterrupt(current, choice));
+      void send(choice, []);
+    },
+    [send],
+  );
+
+  // The visitor's "stop". Withdrawing their own request is an authority they
+  // genuinely hold, unlike approving the tool call the run may be parked on.
+  const cancel = useCallback(async () => {
+    const token = tokenRef.current;
+    const runId = runIdRef.current;
+    if (!token || !runId) return;
+    setCancelling(true);
+    try {
+      await cancelRun(apiBase, widgetId, token, runId);
+    } catch {
+      // The run keeps streaming and `run_complete` will land normally; a failed
+      // stop is not worth an error bubble the visitor cannot act on.
+    } finally {
+      setCancelling(false);
+    }
+  }, [apiBase, widgetId]);
+
   const last = chat.messages[chat.messages.length - 1];
   const streamingAssistant = last?.role === 'assistant' && last.streaming === true;
   const showTyping =
     !sessionError &&
+    !chat.interrupt &&
     (sending || chat.status === 'running' || chat.status === 'awaiting') &&
     !streamingAssistant;
 
@@ -229,6 +268,10 @@ export function Widget({ config, apiBase }: WidgetProps) {
         sending={sending}
         onSend={send}
         onUpload={upload}
+        interrupt={chat.interrupt}
+        onChoose={chooseAnswer}
+        onCancel={cancel}
+        cancelling={cancelling}
         onClose={null}
         closing={false}
         expanded={expanded}
@@ -252,6 +295,10 @@ export function Widget({ config, apiBase }: WidgetProps) {
           sending={sending}
           onSend={send}
           onUpload={upload}
+          interrupt={chat.interrupt}
+          onChoose={chooseAnswer}
+          onCancel={cancel}
+          cancelling={cancelling}
           onClose={closePanel}
           closing={closing}
           expanded={expanded}
@@ -287,6 +334,10 @@ interface PanelProps {
   sending: boolean;
   onSend: (content: string, attachments: AttachmentRef[]) => void;
   onUpload: (file: File) => Promise<AttachmentRef>;
+  interrupt: WidgetInterrupt | null;
+  onChoose: (choice: string) => void;
+  onCancel: () => void;
+  cancelling: boolean;
   onClose: (() => void) | null;
   closing: boolean;
   expanded: boolean;
@@ -358,6 +409,14 @@ function Panel(props: PanelProps) {
             )}
           </div>
         )}
+        {props.interrupt && (
+          <InterruptView
+            interrupt={props.interrupt}
+            onChoose={props.onChoose}
+            onCancel={props.onCancel}
+            cancelling={props.cancelling}
+          />
+        )}
         {props.showTyping && <TypingIndicator />}
         {props.error && <p class="tt-error">{props.error}</p>}
       </div>
@@ -380,6 +439,47 @@ function AssistantMessage({ message }: { message: WidgetChatMessage }) {
       class={`tt-msg tt-msg-assistant${message.streaming ? ' tt-streaming' : ''}`}
       dangerouslySetInnerHTML={{ __html: html }}
     />
+  );
+}
+
+interface InterruptViewProps {
+  interrupt: WidgetInterrupt;
+  onChoose: (choice: string) => void;
+  onCancel: () => void;
+  cancelling: boolean;
+}
+
+/** What a parked run looks like to a visitor. Both kinds get an honest,
+ *  specific affordance instead of the generic typing dot they shared before —
+ *  but only the `input` kind gets a way to *answer*. An `approval` gate is an
+ *  operator reviewing a side-effecting tool call that this visitor's own
+ *  message triggered; letting them wave it through would defeat the control
+ *  (SEC-F3), so there is deliberately no approve/reject/edit affordance here
+ *  at any transparency tier. What they do get is the truth about the wait and
+ *  a way out of it. */
+function InterruptView({ interrupt, onChoose, onCancel, cancelling }: InterruptViewProps) {
+  if (interrupt.kind === 'approval') {
+    return (
+      <div class="tt-notice" role="status">
+        <span class="tt-notice-text">Checking with our team before going ahead — this may take a moment.</span>
+        <button type="button" class="tt-cancel" disabled={cancelling} onClick={onCancel}>
+          {cancelling ? 'Cancelling…' : 'Cancel this request'}
+        </button>
+      </div>
+    );
+  }
+  if (interrupt.chosen !== undefined) {
+    return <div class="tt-chosen">You chose: {interrupt.chosen}</div>;
+  }
+  if (!interrupt.choices) return null; // free-text answer; the composer has it
+  return (
+    <div class="tt-choices">
+      {interrupt.choices.map((choice) => (
+        <button key={choice} type="button" class="tt-choice" onClick={() => onChoose(choice)}>
+          {choice}
+        </button>
+      ))}
+    </div>
   );
 }
 

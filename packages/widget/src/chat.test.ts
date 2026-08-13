@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { appendUserMessage, applyWidgetEvent, initialChatState } from './chat';
+import {
+  appendUserMessage,
+  applyWidgetEvent,
+  initialChatState,
+  resolveInterrupt,
+} from './chat';
 
 describe('applyWidgetEvent', () => {
   it('streams tokens into a single assistant message', () => {
@@ -46,6 +51,84 @@ describe('applyWidgetEvent', () => {
       prompt: 'ok?',
     });
     expect(state.status).toBe('awaiting');
+  });
+
+  it('treats a cancelled run as a stop, not a failure', () => {
+    let state = applyWidgetEvent(initialChatState(), { event: 'token', delta: 'thinking' });
+    state = applyWidgetEvent(state, { event: 'run_complete', status: 'cancelled' });
+    expect(state.status).toBe('done');
+    expect(state.error).toBeNull();
+  });
+});
+
+describe('applyWidgetEvent — §6.8 interrupts', () => {
+  const awaiting = (extra: Record<string, unknown>) => ({
+    event: 'awaiting_human',
+    prompt: 'Should I file this as urgent?',
+    ...extra,
+  });
+
+  it('renders an input interrupt as a visible question, not a typing dot', () => {
+    const state = applyWidgetEvent(initialChatState(), awaiting({ kind: 'input' }));
+    expect(state.interrupt).toEqual({ kind: 'input', prompt: 'Should I file this as urgent?' });
+    // The question is the visitor's to read, so it joins the transcript.
+    expect(state.messages.at(-1)).toMatchObject({
+      role: 'assistant',
+      content: 'Should I file this as urgent?',
+    });
+  });
+
+  it('reads choices off the event payload', () => {
+    const state = applyWidgetEvent(
+      initialChatState(),
+      awaiting({ kind: 'input', payload: { choices: ['Yes', 'No'] } }),
+    );
+    expect(state.interrupt?.choices).toEqual(['Yes', 'No']);
+  });
+
+  it('falls back to free text rather than dead buttons on a malformed choice list', () => {
+    for (const payload of [{ choices: [] }, { choices: ['', '  '] }, { choices: 'Yes' }]) {
+      const state = applyWidgetEvent(initialChatState(), awaiting({ kind: 'input', payload }));
+      expect(state.interrupt?.choices).toBeUndefined();
+    }
+  });
+
+  it('withholds the prompt on an approval gate (SEC-F3: operator detail)', () => {
+    const state = applyWidgetEvent(
+      initialChatState(),
+      awaiting({ kind: 'approval', prompt: 'call refund_customer(order=A-1, amount=500)' }),
+    );
+    expect(state.interrupt).toEqual({ kind: 'approval', prompt: '' });
+    // And nothing about the parked tool call reaches the transcript either.
+    expect(state.messages).toHaveLength(0);
+  });
+
+  it('does not re-ask a replayed question', () => {
+    let state = applyWidgetEvent(initialChatState(), awaiting({ kind: 'input' }));
+    state = applyWidgetEvent(state, awaiting({ kind: 'input' }));
+    expect(state.messages.filter((m) => m.role === 'assistant')).toHaveLength(1);
+  });
+
+  it('clears the interrupt once the run moves again', () => {
+    const parked = applyWidgetEvent(initialChatState(), awaiting({ kind: 'approval' }));
+    expect(parked.interrupt).not.toBeNull();
+    expect(applyWidgetEvent(parked, { event: 'token', delta: 'ok' }).interrupt).toBeNull();
+    expect(
+      applyWidgetEvent(parked, { event: 'run_complete', status: 'cancelled' }).interrupt,
+    ).toBeNull();
+    expect(applyWidgetEvent(parked, { event: 'run_failed', message: 'x' }).interrupt).toBeNull();
+  });
+
+  it('retires the buttons on the first pick only', () => {
+    const state = applyWidgetEvent(
+      initialChatState(),
+      awaiting({ kind: 'input', payload: { choices: ['Yes', 'No'] } }),
+    );
+    const chosen = resolveInterrupt(state, 'Yes');
+    expect(chosen.interrupt?.chosen).toBe('Yes');
+    // A second tap cannot overwrite the first — it already sent.
+    expect(resolveInterrupt(chosen, 'No').interrupt?.chosen).toBe('Yes');
+    expect(resolveInterrupt(initialChatState(), 'Yes').interrupt).toBeNull();
   });
 
   it('dedupes a replayed human_message against the optimistic one', () => {

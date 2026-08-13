@@ -2,10 +2,15 @@
 // (P8.2). Deliberately customer-facing and minimal: it surfaces the visitor's
 // own turns and the crew's streamed replies, but not the builder-facing trace
 // events (`think`/`act`/`observe`) the studio panel shows — a typing indicator
-// covers the gaps while the crew works. Approval gates (`awaiting_human` of
-// kind `approval`) belong to an operator in the Inbox (§6.8), so the widget
-// just keeps waiting; an `input` interrupt is the crew asking the visitor, and
-// the composer is always open for them to answer.
+// covers the gaps while the crew works.
+//
+// The one place it is not minimal is `awaiting_human`. The two interrupt kinds
+// (§6.8) are the same wire frame but not the same situation, and this reducer
+// used to collapse both into an undifferentiated wait: a visitor being asked a
+// question saw the same typing dots as a visitor whose request was parked for
+// operator review, and neither knew which. It now branches — see
+// `WidgetInterrupt` for what each kind is allowed to tell them, and why
+// approval authority is not one of those things.
 
 export type WidgetChatStatus = 'idle' | 'running' | 'awaiting' | 'done' | 'error';
 
@@ -24,10 +29,37 @@ export interface WidgetChatMessage {
   attachments?: string[];
 }
 
+/** A §6.8 interrupt the run is currently parked on. Transient — it exists only
+ *  while the run is actually waiting, and clears as soon as the run moves
+ *  again. The two kinds carry two different authority models:
+ *
+ *  - `input` — `request_human_input`, the crew asking *this visitor*. The
+ *    question is theirs, so it joins the transcript as an ordinary assistant
+ *    turn; `choices` (optional) is the structured shape of an answer they
+ *    already had the authority to give, rendered as buttons.
+ *  - `approval` — a side-effecting tool call parked for an operator in the
+ *    Inbox (SEC-F3). The visitor is the untrusted party whose message
+ *    triggered that call, so they get told a review is happening and nothing
+ *    more: no prompt text (it describes the tool call), and no
+ *    approve/reject/edit affordance at any transparency tier, ever. Their one
+ *    authority here is withdrawing their own request — the cancel. */
+export interface WidgetInterrupt {
+  kind: 'input' | 'approval';
+  /** The question, for `input` only. Deliberately empty for `approval`. */
+  prompt: string;
+  /** Offered answers for an `input` interrupt. Free text still works. */
+  choices?: string[];
+  /** Set locally the moment the visitor picks a choice, so the buttons stop
+   *  being clickable immediately rather than lingering as a stale affordance
+   *  until the run's reply streams back. */
+  chosen?: string;
+}
+
 export interface WidgetChatState {
   status: WidgetChatStatus;
   messages: WidgetChatMessage[];
   error: string | null;
+  interrupt: WidgetInterrupt | null;
 }
 
 const TERMINAL = new Set(['succeeded', 'failed', 'cancelled', 'timed_out']);
@@ -52,7 +84,15 @@ function nextSeq(messages: WidgetChatMessage[], wireSeq = 0): number {
 }
 
 export function initialChatState(): WidgetChatState {
-  return { status: 'idle', messages: [], error: null };
+  return { status: 'idle', messages: [], error: null, interrupt: null };
+}
+
+/** Record the visitor's pick on the live interrupt. Called on tap, not on a
+ *  wire event: the answer itself goes out through the ordinary send path (it
+ *  is a real message on the run), and this just retires the buttons. */
+export function resolveInterrupt(state: WidgetChatState, choice: string): WidgetChatState {
+  if (!state.interrupt || state.interrupt.chosen !== undefined) return state;
+  return { ...state, interrupt: { ...state.interrupt, chosen: choice } };
 }
 
 /** Optimistically add the visitor's message (instant feedback on send). */
@@ -116,6 +156,40 @@ function num(value: unknown): number {
   return typeof value === 'number' ? value : 0;
 }
 
+/** Offered answers off an `awaiting_human` frame. Read from both the event's
+ *  top level and its `payload` bag: `choices` is carried through the interrupt
+ *  payload, and which of the two a given engine version surfaces it at is not
+ *  worth coupling the widget to. Anything that is not a non-empty list of
+ *  non-empty strings is treated as "no choices offered" — a malformed list
+ *  must fall back to the free-text composer, never render dead buttons. */
+function readChoices(data: WireEvent): string[] | undefined {
+  const bag = data.payload;
+  const raw =
+    Array.isArray(data.choices)
+      ? data.choices
+      : typeof bag === 'object' && bag !== null && Array.isArray((bag as WireEvent).choices)
+        ? ((bag as WireEvent).choices as unknown[])
+        : null;
+  if (!raw) return undefined;
+  const choices = raw.filter((c): c is string => typeof c === 'string' && c.trim() !== '');
+  return choices.length > 0 ? choices : undefined;
+}
+
+/** Add the `input` interrupt's question to the transcript as an assistant
+ *  turn. Guarded against a replayed frame re-asking the same question. */
+function appendPrompt(
+  messages: WidgetChatMessage[],
+  content: string,
+  wireSeq: number,
+): WidgetChatMessage[] {
+  const last = messages[messages.length - 1];
+  if (last?.role === 'assistant' && last.content === content) return messages;
+  return [
+    ...messages,
+    { id: nextId('assistant'), seq: nextSeq(messages, wireSeq), role: 'assistant', content },
+  ];
+}
+
 /** Fold one already-JSON-parsed SSE `data:` payload into the chat state —
  *  issues-manual #5: sorted back into true wire order before returning, since
  *  an SSE reconnect/retry/replay can hand this one event's payload to the
@@ -131,13 +205,37 @@ function applyWidgetEventUnsorted(state: WidgetChatState, data: unknown): Widget
   if (!isWireEvent(data)) return state;
   switch (data.event) {
     case 'token':
-      return { ...state, status: 'running', messages: appendToken(state.messages, str(data.delta)) };
+      return {
+        ...state,
+        status: 'running',
+        interrupt: null,
+        messages: appendToken(state.messages, str(data.delta)),
+      };
     case 'step_complete':
-      return { ...state, messages: finalizeStream(state.messages) };
-    case 'awaiting_human':
-      // Keep waiting; the composer stays open so an `input` interrupt can be
-      // answered. Approval gates resolve operator-side (§6.8).
-      return { ...state, status: 'awaiting', messages: finalizeStream(state.messages) };
+      return { ...state, interrupt: null, messages: finalizeStream(state.messages) };
+    case 'awaiting_human': {
+      // Branch on the interrupt kind (§6.8): the two are the same wire frame
+      // but not the same situation, and collapsing them — as this reducer used
+      // to — left the visitor staring at a typing indicator either way, unable
+      // to tell "we're asking you something" from "someone on our team is
+      // reviewing this".
+      const messages = finalizeStream(state.messages);
+      if (str(data.kind) === 'approval') {
+        // No prompt text: it describes the parked tool call, which is operator
+        // detail, not visitor detail. The banner says a review is happening.
+        return { ...state, status: 'awaiting', messages, interrupt: { kind: 'approval', prompt: '' } };
+      }
+      const prompt = str(data.prompt);
+      const choices = readChoices(data);
+      const interrupt: WidgetInterrupt = { kind: 'input', prompt };
+      if (choices) interrupt.choices = choices;
+      return {
+        ...state,
+        status: 'awaiting',
+        interrupt,
+        messages: prompt ? appendPrompt(messages, prompt, num(data.seq)) : messages,
+      };
+    }
     case 'human_message': {
       // Replay after a reload re-delivers the visitor's own turn; skip it when
       // it just duplicates the message we already added optimistically.
@@ -153,11 +251,16 @@ function applyWidgetEventUnsorted(state: WidgetChatState, data: unknown): Widget
       };
     }
     case 'run_complete': {
-      const failed = TERMINAL.has(str(data.status)) && str(data.status) !== 'succeeded';
+      const status = str(data.status);
+      // A cancelled run is a stop the visitor asked for, not a fault. Reporting
+      // it as "the assistant could not complete this request" would blame the
+      // product for doing exactly what they pressed.
+      const failed = TERMINAL.has(status) && status !== 'succeeded' && status !== 'cancelled';
       return {
         ...state,
         status: failed ? 'error' : 'done',
         error: failed ? 'The assistant could not complete this request.' : state.error,
+        interrupt: null,
         messages: finalizeStream(state.messages),
       };
     }
@@ -166,6 +269,7 @@ function applyWidgetEventUnsorted(state: WidgetChatState, data: unknown): Widget
         ...state,
         status: 'error',
         error: str(data.message) || 'Something went wrong. Please try again.',
+        interrupt: null,
         messages: finalizeStream(state.messages),
       };
     default:

@@ -226,6 +226,61 @@ export const WIDGET_STYLES = `
 
 .tamtree-widget .tt-error { color: #b3261e; margin: 8px 0 0; }
 
+/* Human-in-the-loop (§6.8). Choice buttons answer an \`input\` interrupt; the
+   notice explains an \`approval\` wait and offers the visitor's own stop. */
+.tamtree-widget .tt-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.tamtree-widget .tt-choice {
+  border: 1px solid var(--tt-accent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--tt-accent);
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+.tamtree-widget .tt-choice:hover { background: var(--tt-accent); color: #fff; }
+.tamtree-widget .tt-chosen {
+  margin-top: 10px;
+  align-self: flex-start;
+  display: inline-block;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--tt-agent-bg);
+  color: var(--tt-muted);
+  font-size: 12.5px;
+}
+.tamtree-widget .tt-notice {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--tt-hairline);
+  background: var(--tt-agent-bg);
+  color: var(--tt-fg);
+  font-size: 13px;
+}
+.tamtree-widget .tt-notice-text { display: block; }
+/* Low-emphasis on purpose: "available", not "alarm" — a destructive-red
+   button would read as though something had gone wrong, when nothing has. */
+.tamtree-widget .tt-cancel {
+  margin-top: 6px;
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--tt-muted);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.tamtree-widget .tt-cancel:hover:not(:disabled) { color: var(--tt-fg); }
+.tamtree-widget .tt-cancel:disabled { opacity: 0.6; cursor: default; }
+
 /* Composer. */
 .tamtree-widget .tt-composer {
   display: flex;
@@ -318,7 +373,10 @@ export const WIDGET_STYLES = `
 @media (prefers-reduced-motion: no-preference) {
   .tamtree-widget .tt-panel { animation: tt-panel-in var(--tt-enter) both; }
   .tamtree-widget .tt-panel.tt-closing { animation: tt-panel-out var(--tt-exit) both; }
-  .tamtree-widget .tt-msg { animation: tt-msg-in 150ms ease-out both; }
+  .tamtree-widget .tt-msg,
+  .tamtree-widget .tt-choices,
+  .tamtree-widget .tt-chosen,
+  .tamtree-widget .tt-notice { animation: tt-msg-in 150ms ease-out both; }
   .tamtree-widget .tt-launcher::after {
     content: "";
     position: absolute;

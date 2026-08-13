@@ -1,0 +1,21 @@
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: clinical-desk-crew
+  display_name: Clinical desk (crew)
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: crew
+  nodes:
+    # A crew flow is conversational: an Agent root instead of a trigger. Talk
+    # to it via Studio "Test chat", `tamtree chat`, or the widget this package
+    # ships a demo page for. `agent_id` is a NAME here — the importer resolves
+    # it to the agent's id at install, which is why agents/clinical-desk.yaml
+    # travels in the same package.
+    - id: desk
+      type: tamtree.agent
+      params:
+        agent_id: clinical-desk
+      position: [0.0, 0.0]
+  connections: []
+  nodes_in_order: [desk]

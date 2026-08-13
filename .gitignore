@@ -67,3 +67,6 @@ crash.*.log
 *.tfvars.json
 !*.tfvars.example
 packages/frontend/design-shots*/
+
+# Demo pages symlink/copy the built widget bundle in; it is a build artifact.
+examples/packages/*/demo/widget.js

@@ -35,16 +35,43 @@ Create the embedding profile (`POST /api/models`, or Studio → Models):
 Leave `is_default: false` — see README's "Known platform issue" before you
 touch any profile's default flag.
 
-## 1. Install the template
+## 1. Install the template — via the API (for provenance)
+
+`POST /api/templates/import`, not `tamtree template install` — same
+installer, but only the API path records `template_installs` (powers
+`/templates`' "Installed packages" section and the "From template" chip).
+See README step 1 for why and for the full inline script; short version:
 
 ```bash
-uv run tamtree template install \
-  examples/packages/medical-knowledge-assistant/template \
-  --workspace <workspace-id> \
-  --model primary=<chat-model-profile-id> \
-  --model embedder=<embedding-model-profile-id> \
-  --accept-grants
+cd ~/sites/tamtree
+python3 - <<'PY'
+import base64, io, pathlib, zipfile, httpx
+
+root = pathlib.Path("examples/packages/medical-knowledge-assistant/template")
+buf = io.BytesIO()
+with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+    for f in sorted(root.rglob("*.yaml")):
+        zf.write(f, str(f.relative_to(root)))
+b64 = base64.b64encode(buf.getvalue()).decode()
+
+csrf = {"X-Tamtree-Client": "studio"}
+with httpx.Client(base_url="http://localhost:8000", timeout=30.0) as client:
+    client.post("/api/auth/login", json={"email": "dev@tamtree.local",
+                                          "password": "tamtree dev sandbox"}, headers=csrf).raise_for_status()
+    r = client.post("/api/templates/import", json={
+        "data_base64": b64,
+        "models": {"primary": "<chat-model-profile-id>", "embedder": "<embedding-model-profile-id>"},
+        "acknowledged_grants": True,
+    }, headers=csrf)
+    print(r.status_code, r.json())
+PY
 ```
+
+409 `resource_exists` → delete the same-named leftover resource first
+(re-import is not an update path). Just want it running, don't care about
+provenance? `uv run tamtree template install <dir> --workspace <id> --model
+primary=<id> --model embedder=<id> --accept-grants` still works, faster, no
+login needed — it just won't show up on `/templates`.
 
 ## 2. Publish the crew flow
 

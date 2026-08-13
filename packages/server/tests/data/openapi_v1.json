@@ -14231,6 +14231,17 @@
         "title": "WidgetConfigOut",
         "type": "object"
       },
+      "WidgetConversationIn": {
+        "properties": {
+          "new": {
+            "default": false,
+            "title": "New",
+            "type": "boolean"
+          }
+        },
+        "title": "WidgetConversationIn",
+        "type": "object"
+      },
       "WidgetConversationOut": {
         "properties": {
           "conversation_id": {
@@ -15730,7 +15741,7 @@
     },
     "/v1/widgets/{widget_id}/conversation": {
       "post": {
-        "description": "Open (or reuse) the visitor's durable thread on the widget's crew flow.\nThe thread binds the visitor as an `end_users` identity \u2192 untrusted\nchannel (\u00a76.8) + cross-session memory (P6.4).",
+        "description": "Open (or reuse) the visitor's durable thread on the widget's crew flow.\nThe thread binds the visitor as an `end_users` identity \u2192 untrusted\nchannel (\u00a76.8) + cross-session memory (P6.4). `body.new` (the widget's\n\"New chat\" button) skips the reuse and always opens a fresh thread.",
         "operationId": "open_widget_conversation_v1_widgets__widget_id__conversation_post",
         "parameters": [
           {
@@ -15743,6 +15754,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/WidgetConversationIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "content": {

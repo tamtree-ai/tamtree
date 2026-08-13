@@ -38,6 +38,7 @@ export function Widget({ config, apiBase }: WidgetProps) {
   const placeholder = config.config.placeholder || 'Type a message…';
 
   const [open, setOpen] = useState(inline);
+  const [expanded, setExpanded] = useState(false);
   const [chat, setChat] = useState<WidgetChatState>(initialChatState);
   const [sending, setSending] = useState(false);
   const [sessionError, setSessionError] = useState<string | null>(null);
@@ -47,6 +48,15 @@ export function Widget({ config, apiBase }: WidgetProps) {
   const tokenRef = useRef<string | null>(null);
   const conversationRef = useRef<string | null>(null);
   const followerRef = useRef<RunFollower | null>(null);
+  // Set by "New chat" (below); consumed by the next `ensureSession` call so
+  // the reopened thread is genuinely new rather than the visitor's latest.
+  const forceNewConversationRef = useRef(false);
+  // Bumped by "New chat". A turn's async chain (session mint, conversation
+  // open, message send, SSE stream) captures the epoch it started under and
+  // checks it after every await: a turn that was in flight when "New chat"
+  // reset the transcript must not write a stale token/conversation/reply
+  // into the fresh thread once its now-irrelevant network calls resolve.
+  const chatEpochRef = useRef(0);
 
   useEffect(() => () => followerRef.current?.close(), []);
 
@@ -54,24 +64,52 @@ export function Widget({ config, apiBase }: WidgetProps) {
     if (tokenRef.current && conversationRef.current) {
       return { token: tokenRef.current, conversationId: conversationRef.current };
     }
+    const epoch = chatEpochRef.current;
+    const forceNew = forceNewConversationRef.current;
+    forceNewConversationRef.current = false;
     const session = await createSession(apiBase, widgetId, loadVisitorId(widgetId));
-    tokenRef.current = session.token;
-    saveVisitorId(widgetId, session.visitorId);
-    const conversationId = await openConversation(apiBase, widgetId, session.token);
-    conversationRef.current = conversationId;
+    const conversationId = await openConversation(apiBase, widgetId, session.token, forceNew);
+    // Only adopt this session/conversation as "current" if no "New chat"
+    // superseded it while these requests were in flight — otherwise a slow
+    // pre-reset turn would resurrect the old thread right after the reset.
+    if (chatEpochRef.current === epoch) {
+      tokenRef.current = session.token;
+      saveVisitorId(widgetId, session.visitorId);
+      conversationRef.current = conversationId;
+    }
     return { token: session.token, conversationId };
   }, [apiBase, widgetId]);
+
+  // Widget expand button + new chat button, shipped by default for every
+  // widget (not a builder config option): "expand" toggles the panel to a
+  // fullscreen overlay regardless of the configured mode; "new chat" clears
+  // the visible transcript and hands the visitor a genuinely fresh thread on
+  // their next message instead of the one the widget would otherwise reuse.
+  const toggleExpand = useCallback(() => setExpanded((v) => !v), []);
+
+  const startNewChat = useCallback(() => {
+    chatEpochRef.current += 1;
+    followerRef.current?.close();
+    followerRef.current = null;
+    conversationRef.current = null;
+    forceNewConversationRef.current = true;
+    setSending(false);
+    setSessionError(null);
+    setChat(initialChatState());
+  }, []);
 
   const send = useCallback(
     async (raw: string, attachments: AttachmentRef[]) => {
       const content = raw.trim();
       if ((!content && attachments.length === 0) || sending) return;
+      const epoch = chatEpochRef.current;
       setSessionError(null);
       const names = attachments.map((a) => a.name);
       setChat((current) => appendUserMessage(current, content, names));
       setSending(true);
       try {
         const { token, conversationId } = await ensureSession();
+        if (chatEpochRef.current !== epoch) return; // superseded by "New chat"
         const result = await sendMessage(
           apiBase,
           widgetId,
@@ -80,17 +118,25 @@ export function Widget({ config, apiBase }: WidgetProps) {
           content,
           attachments,
         );
+        if (chatEpochRef.current !== epoch) return; // superseded by "New chat"
         if (result.token) tokenRef.current = result.token;
         followerRef.current?.close();
         followerRef.current = followRun(
           streamUrl(apiBase, widgetId, tokenRef.current ?? token, result.runId),
-          { onEvent: (data) => setChat((current) => applyWidgetEvent(current, data)) },
+          {
+            onEvent: (data) => {
+              if (chatEpochRef.current !== epoch) return;
+              setChat((current) => applyWidgetEvent(current, data));
+            },
+          },
         );
       } catch {
-        setSessionError('Sorry — the assistant is unavailable right now. Please try again.');
-        setChat((current) => ({ ...current, status: 'error' }));
+        if (chatEpochRef.current === epoch) {
+          setSessionError('Sorry — the assistant is unavailable right now. Please try again.');
+          setChat((current) => ({ ...current, status: 'error' }));
+        }
       } finally {
-        setSending(false);
+        if (chatEpochRef.current === epoch) setSending(false);
       }
     },
     [apiBase, widgetId, ensureSession, sending],
@@ -128,6 +174,9 @@ export function Widget({ config, apiBase }: WidgetProps) {
         onSend={send}
         onUpload={upload}
         onClose={null}
+        expanded={expanded}
+        onToggleExpand={toggleExpand}
+        onNewChat={startNewChat}
       />
     );
   }
@@ -146,7 +195,13 @@ export function Widget({ config, apiBase }: WidgetProps) {
           sending={sending}
           onSend={send}
           onUpload={upload}
-          onClose={() => setOpen(false)}
+          onClose={() => {
+            setOpen(false);
+            setExpanded(false);
+          }}
+          expanded={expanded}
+          onToggleExpand={toggleExpand}
+          onNewChat={startNewChat}
         />
       )}
       <button
@@ -173,11 +228,14 @@ interface PanelProps {
   onSend: (content: string, attachments: AttachmentRef[]) => void;
   onUpload: (file: File) => Promise<AttachmentRef>;
   onClose: (() => void) | null;
+  expanded: boolean;
+  onToggleExpand: () => void;
+  onNewChat: () => void;
 }
 
 function Panel(props: PanelProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const panelClass = `tt-panel tt-${props.mode}`;
+  const panelClass = `tt-panel tt-${props.mode}${props.expanded ? ' tt-expanded' : ''}`;
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -188,11 +246,27 @@ function Panel(props: PanelProps) {
     <div class={panelClass} role="dialog" aria-label={props.title}>
       <div class="tt-header">
         <span class="tt-title">{props.title}</span>
-        {props.onClose && (
-          <button class="tt-close" aria-label="Close" onClick={props.onClose}>
-            ×
+        <div class="tt-header-actions">
+          <button class="tt-newchat" aria-label="Start a new chat" title="New chat" onClick={props.onNewChat}>
+            <NewChatIcon />
           </button>
-        )}
+          {props.mode !== 'fullscreen' && (
+            <button
+              class="tt-expand"
+              aria-label={props.expanded ? 'Collapse' : 'Expand'}
+              aria-pressed={props.expanded}
+              title={props.expanded ? 'Collapse' : 'Expand'}
+              onClick={props.onToggleExpand}
+            >
+              {props.expanded ? <CollapseIcon /> : <ExpandIcon />}
+            </button>
+          )}
+          {props.onClose && (
+            <button class="tt-close" aria-label="Close" onClick={props.onClose}>
+              ×
+            </button>
+          )}
+        </div>
       </div>
       <div class="tt-body" ref={scrollRef}>
         {props.messages.length === 0 ? (
@@ -401,6 +475,41 @@ function SendIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
       <path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z" stroke-linecap="round" stroke-linejoin="round" />
+    </svg>
+  );
+}
+
+function NewChatIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" stroke-linecap="round" stroke-linejoin="round" />
+      <path
+        d="M18.375 2.625a1.917 1.917 0 0 1 2.712 2.712l-8.577 8.577a2 2 0 0 1-.844.503l-2.834.81a.5.5 0 0 1-.62-.62l.81-2.834a2 2 0 0 1 .503-.844z"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+    </svg>
+  );
+}
+
+function ExpandIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <polyline points="15 3 21 3 21 9" stroke-linecap="round" stroke-linejoin="round" />
+      <polyline points="9 21 3 21 3 15" stroke-linecap="round" stroke-linejoin="round" />
+      <line x1="21" y1="3" x2="14" y2="10" stroke-linecap="round" />
+      <line x1="3" y1="21" x2="10" y2="14" stroke-linecap="round" />
+    </svg>
+  );
+}
+
+function CollapseIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <polyline points="4 14 10 14 10 20" stroke-linecap="round" stroke-linejoin="round" />
+      <polyline points="20 10 14 10 14 4" stroke-linecap="round" stroke-linejoin="round" />
+      <line x1="14" y1="10" x2="21" y2="3" stroke-linecap="round" />
+      <line x1="3" y1="21" x2="10" y2="14" stroke-linecap="round" />
     </svg>
   );
 }

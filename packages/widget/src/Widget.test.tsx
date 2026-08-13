@@ -204,6 +204,54 @@ describe('Widget file upload (P8.7)', () => {
   });
 });
 
+describe('Widget expand + new chat (shipped by default)', () => {
+  it('toggles the panel into a fullscreen overlay and back', async () => {
+    mockApi();
+    const target = await mountAndOpen();
+
+    const panel = target.querySelector('.tt-panel') as HTMLElement;
+    expect(panel.classList.contains('tt-expanded')).toBe(false);
+
+    const expandButton = target.querySelector('.tt-expand') as HTMLButtonElement;
+    expect(expandButton.getAttribute('aria-label')).toBe('Expand');
+
+    expandButton.click();
+    await Promise.resolve();
+    expect(target.querySelector('.tt-panel')?.classList.contains('tt-expanded')).toBe(true);
+    expect(target.querySelector('.tt-expand')?.getAttribute('aria-label')).toBe('Collapse');
+
+    (target.querySelector('.tt-expand') as HTMLButtonElement).click();
+    await Promise.resolve();
+    expect(target.querySelector('.tt-panel')?.classList.contains('tt-expanded')).toBe(false);
+  });
+
+  it('clears the transcript and opens a genuinely new thread on the next message', async () => {
+    mockApi();
+    const target = await mountAndOpen();
+
+    await typeAndSend(target, 'first question');
+    await vi.waitFor(() => expect(target.querySelector('.tt-msg-user')).not.toBeNull());
+    await vi.waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
+    MockEventSource.instances[0].emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+
+    (target.querySelector('.tt-newchat') as HTMLButtonElement).click();
+    await Promise.resolve();
+    expect(target.querySelector('.tt-msg-user')).toBeNull();
+    expect(target.querySelector('.tt-greeting')).not.toBeNull();
+
+    await typeAndSend(target, 'second question, new thread');
+    // Wait for the whole session→conversation→message→stream chain to
+    // resolve (the optimistic user bubble alone renders before those await).
+    await vi.waitFor(() => expect(MockEventSource.instances).toHaveLength(2));
+
+    const fetchMock = fetch as unknown as ReturnType<typeof vi.fn>;
+    const conversationCalls = fetchMock.mock.calls.filter((c) => String(c[0]).endsWith('/conversation'));
+    expect(conversationCalls).toHaveLength(2);
+    expect(JSON.parse((conversationCalls[0][1] as RequestInit).body as string)).toEqual({ new: false });
+    expect(JSON.parse((conversationCalls[1][1] as RequestInit).body as string)).toEqual({ new: true });
+  });
+});
+
 describe('Widget inline mode', () => {
   it('renders the chat inline with no launcher', async () => {
     vi.stubGlobal(

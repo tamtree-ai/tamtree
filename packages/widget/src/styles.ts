@@ -80,6 +80,19 @@ export const WIDGET_STYLES = `
   border: 1px solid var(--tt-hairline);
 }
 
+/* Expand toggle (shipped by default on every widget): forces a fullscreen
+   overlay on top of whichever mode is configured, including inline. Placed
+   after the mode rules above so it wins on equal specificity. */
+.tamtree-widget .tt-panel.tt-expanded {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  max-width: 100vw;
+  max-height: 100vh;
+  border-radius: 0;
+}
+
 .tamtree-widget .tt-header {
   background: var(--tt-accent);
   color: #fff;
@@ -90,6 +103,25 @@ export const WIDGET_STYLES = `
   flex: none;
 }
 .tamtree-widget .tt-title { font-weight: 600; }
+.tamtree-widget .tt-header-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.tamtree-widget .tt-newchat,
+.tamtree-widget .tt-expand {
+  background: transparent;
+  border: none;
+  color: #fff;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  padding: 0;
+}
+.tamtree-widget .tt-newchat:hover,
+.tamtree-widget .tt-expand:hover { background: rgba(255, 255, 255, 0.15); }
+.tamtree-widget .tt-newchat svg,
+.tamtree-widget .tt-expand svg { width: 17px; height: 17px; }
 .tamtree-widget .tt-close {
   background: transparent;
   border: none;

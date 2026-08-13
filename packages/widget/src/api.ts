@@ -73,17 +73,24 @@ export async function createSession(
 
 /** Open (or reuse) the visitor's durable thread on the widget's crew flow. The
  * server returns the most recent thread for this visitor, so a reload continues
- * the same conversation. */
+ * the same conversation — unless `forceNew` (the "New chat" button) asks for a
+ * fresh thread instead. */
 export async function openConversation(
   apiBase: string,
   widgetId: string,
   token: string,
+  forceNew = false,
 ): Promise<string> {
   const out = await request<{ conversation_id: string }>(
     endpoint(apiBase, widgetId, 'conversation'),
     {
       method: 'POST',
-      headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      body: JSON.stringify({ new: forceNew }),
     },
   );
   return out.conversation_id;

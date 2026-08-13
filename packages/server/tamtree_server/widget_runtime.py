@@ -228,6 +228,13 @@ class SessionOut(BaseModel):
     expires_in: int
 
 
+class WidgetConversationIn(BaseModel):
+    # Widget "New chat" button (additive): skip the latest-thread reuse below
+    # and always open a fresh conversation. Absent/omitted body = unchanged
+    # reuse behavior (back-compat with the pre-existing bare POST).
+    new: bool = False
+
+
 class WidgetConversationOut(BaseModel):
     conversation_id: str
 
@@ -293,10 +300,13 @@ def _bearer(request: Request) -> str:
 
 
 @widget_runtime_router.post("/{widget_id}/conversation", status_code=201)
-async def open_widget_conversation(widget_id: str, request: Request) -> WidgetConversationOut:
+async def open_widget_conversation(
+    widget_id: str, request: Request, body: WidgetConversationIn | None = None
+) -> WidgetConversationOut:
     """Open (or reuse) the visitor's durable thread on the widget's crew flow.
     The thread binds the visitor as an `end_users` identity → untrusted
-    channel (§6.8) + cross-session memory (P6.4)."""
+    channel (§6.8) + cross-session memory (P6.4). `body.new` (the widget's
+    "New chat" button) skips the reuse and always opens a fresh thread."""
     deps = _base_deps(request)
     widget = await _load_widget(deps, widget_id)
     if not widget.is_active:
@@ -304,6 +314,7 @@ async def open_widget_conversation(widget_id: str, request: Request) -> WidgetCo
     origin = _require_origin(widget, request)
     claims = _verify_visitor(request, widget, _bearer(request), origin)
     scoped = _deps_for(request, widget)
+    force_new = body is not None and body.new
     async with scoped.db.begin() as conn:
         await conn.execute(
             text("SELECT set_config('app.workspace_id', :ws, true)"),
@@ -322,18 +333,20 @@ async def open_widget_conversation(widget_id: str, request: Request) -> WidgetCo
             conn, widget.workspace_id, channel=WIDGET_CHANNEL, external_id=claims.visitor_id
         )
         # Reuse the visitor's most recent thread on this flow so a reload
-        # continues the same conversation; else open a new one.
-        existing = (
-            await conn.execute(
-                text(
-                    "SELECT id FROM conversations WHERE flow_id = :flow AND end_user_id = :eu"
-                    " ORDER BY created_at DESC LIMIT 1"
-                ),
-                {"flow": widget.flow_id, "eu": end_user_id},
-            )
-        ).first()
-        if existing is not None:
-            return WidgetConversationOut(conversation_id=str(existing.id))
+        # continues the same conversation; else open a new one. Skipped
+        # entirely when the visitor asked for a new one via "New chat".
+        if not force_new:
+            existing = (
+                await conn.execute(
+                    text(
+                        "SELECT id FROM conversations WHERE flow_id = :flow AND end_user_id = :eu"
+                        " ORDER BY created_at DESC LIMIT 1"
+                    ),
+                    {"flow": widget.flow_id, "eu": end_user_id},
+                )
+            ).first()
+            if existing is not None:
+                return WidgetConversationOut(conversation_id=str(existing.id))
         from tamtree_sdk.ids import uuid7
 
         conversation_id = str(uuid7())

@@ -396,6 +396,36 @@ async def test_converse_and_stream_to_completion(stack: Any) -> None:
     assert identity is not None and identity.external_id == "e2e"
 
 
+async def test_conversation_new_flag_bypasses_reuse(stack: Any) -> None:
+    """Widget 'New chat' button (additive): a bare POST still reuses the
+    visitor's latest thread (back-compat); `{"new": true}` always opens a
+    fresh one, and a later bare POST then reuses *that* one."""
+    api, engine, ws, _runner, _app = stack
+    flow_id = await _crew_flow(api)
+    widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
+    token = await _session(api, widget_id)
+    auth = {"Origin": ORIGIN, "Authorization": f"Bearer {token}"}
+
+    first = await api.post(f"/v1/widgets/{widget_id}/conversation", headers=auth)
+    assert first.status_code == 201, first.text
+    first_id = first.json()["conversation_id"]
+
+    reused = await api.post(f"/v1/widgets/{widget_id}/conversation", headers=auth)
+    assert reused.status_code == 201, reused.text
+    assert reused.json()["conversation_id"] == first_id
+
+    fresh = await api.post(
+        f"/v1/widgets/{widget_id}/conversation", json={"new": True}, headers=auth
+    )
+    assert fresh.status_code == 201, fresh.text
+    fresh_id = fresh.json()["conversation_id"]
+    assert fresh_id != first_id
+
+    reused_fresh = await api.post(f"/v1/widgets/{widget_id}/conversation", headers=auth)
+    assert reused_fresh.status_code == 201, reused_fresh.text
+    assert reused_fresh.json()["conversation_id"] == fresh_id
+
+
 async def test_stream_rejects_run_from_another_visitor(stack: Any) -> None:
     api, engine, ws, _runner, _app = stack
     flow_id = await _crew_flow(api)

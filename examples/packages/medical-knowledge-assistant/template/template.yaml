@@ -1,0 +1,35 @@
+apiVersion: tamtree.dev/v1
+kind: Template
+metadata:
+  name: medical-knowledge-assistant
+  version: 1.0.0
+  description: >-
+    A RAG clinical-reference assistant grounded in the Merck Manual, ported
+    from the "MLS Week 2 Medical Assistant" notebook (single system prompt +
+    Chroma retriever) onto Tamtree's Agent + KnowledgeBase + Policy primitives
+    — no custom plugin or MCP tool needed, since the notebook does nothing
+    beyond retrieval + chat. Ships zero credentials and zero data; every
+    external dependency is a slot, and the manual itself is never in the
+    package (§17.9 — also the copyright-safe answer, since the Merck Manual is
+    a proprietary reference).
+  license: Apache-2.0
+  publisher: tamtree-examples
+spec:
+  requires:
+    models:
+      - capability: chat+tools
+        slot: primary
+      - capability: embeddings
+        slot: embedder
+    knowledge:
+      - slot: merck-manual
+        description: >-
+          The Merck Manual. Ships empty; ingest your own copy after install
+          (Knowledge page, or scripts/ingest-manual.sh for local dev).
+        embedder: embedder
+  resources:
+    - personas/clinical-voice.yaml
+    - policies/clinical-grounding.yaml
+    - knowledge/merck-manual.yaml
+    - agents/clinical-desk.yaml
+    - flows/clinical-desk-crew.yaml

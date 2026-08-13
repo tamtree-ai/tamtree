@@ -159,6 +159,7 @@ export function RunsPage() {
   return (
     <div className="p-8">
       <PageHeader
+        sticky
         title="Runs"
         lede="Every time a workflow does its job, it shows up here — click any run to see what happened, step by step."
         actions={

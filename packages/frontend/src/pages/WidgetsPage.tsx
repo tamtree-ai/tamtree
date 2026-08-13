@@ -119,6 +119,7 @@ export function WidgetsPage() {
   return (
     <div className="p-8">
       <PageHeader
+        sticky
         title="Widgets"
         lede="Embed a crew as a chat widget on your website. Paste the snippet once — edits here go live without re-pasting."
         actions={

@@ -120,6 +120,7 @@ export function AssetsPage() {
     <div className="flex h-full">
       <div className="min-w-0 flex-1 overflow-y-auto p-8">
         <PageHeader
+          sticky
           title="Assets"
           lede="Your workspace’s library of images, audio, video, and brand files — uploaded here or saved by your workflows."
           actions={

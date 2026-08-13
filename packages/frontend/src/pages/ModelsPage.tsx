@@ -87,6 +87,7 @@ export function ModelsPage() {
   return (
     <div className="p-8">
       <PageHeader
+        sticky
         title="Models"
         lede="The AI models your workflows and agents can use. Add a provider key once and every agent can pick from it — keys are stored encrypted and never shown again."
         actions={

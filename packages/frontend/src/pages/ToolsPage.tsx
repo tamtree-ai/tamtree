@@ -668,6 +668,7 @@ export function ToolsPage() {
   return (
     <div className="p-8">
       <PageHeader
+        sticky
         title="Tools & MCP"
         lede="MCP servers give your agents new abilities — search a CRM, send a message, look something up. Connect one and its tools become available to attach on any agent."
         actions={

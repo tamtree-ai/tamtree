@@ -585,6 +585,7 @@ export function AgentsPage() {
   return (
     <div className="p-8">
       <PageHeader
+        sticky
         title="Agents"
         lede="Your reusable AI teammates — a job description, a model, and the tools and knowledge each may use. Build one once and reference it from any crew."
         actions={

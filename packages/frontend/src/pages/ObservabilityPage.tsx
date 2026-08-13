@@ -112,6 +112,7 @@ export function ObservabilityPage() {
   return (
     <div className="p-8">
       <PageHeader
+        sticky
         title="Observability"
         lede="What this workspace records about its runs, and where that goes. Point it at your own tracing backend and every run shows up there too."
       />

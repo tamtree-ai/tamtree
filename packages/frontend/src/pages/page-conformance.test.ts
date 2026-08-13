@@ -178,6 +178,26 @@ function stickyBarActions(src: string): string {
 }
 
 /**
+ * The opening `<PageHeader …>` tag, braces balanced.
+ *
+ * Same reason as `stickyBarActions`: the tag spans a dozen lines of JSX whose
+ * `actions={…}` contains its own `>` characters inside arrow functions and
+ * comparisons, so "up to the first `>`" stops in the middle of the props. Depth
+ * counting is what makes the terminator the tag's own.
+ */
+function pageHeaderTag(src: string): string {
+  const open = src.indexOf('<PageHeader');
+  if (open === -1) return '';
+  let depth = 0;
+  for (let i = open; i < src.length; i++) {
+    if (src[i] === '{') depth++;
+    else if (src[i] === '}') depth--;
+    else if (src[i] === '>' && depth === 0) return src.slice(open, i + 1);
+  }
+  return src.slice(open);
+}
+
+/**
  * A rule about a page's shape rather than a token in it, scoped to the pages it
  * governs. Each lands with the wave that makes it true and an **empty**
  * allowlist, so it never has to ratchet down.
@@ -191,6 +211,20 @@ const STRUCTURAL: Record<string, { files: string[]; offends: (src: string) => bo
   'listing-shell-header': {
     files: LISTING_PAGES,
     offends: (src) => !/<PageHeader[\s/>]/.test(src) || /usePageHeader\(/.test(src),
+  },
+  /* The title row pins. A listing is the longest scroll in the product, and its
+     primary — the one button that adds to the collection — used to be reachable
+     only by scrolling back to the top of it. `sticky` narrows the hero to a bar
+     on the way down, keeping the two things still doing work down there: which
+     collection you are in, and the button that adds to it.
+
+     Only this row. There is deliberately no companion rule pinning the toolbar
+     or the tabs: a second sticky bar has to agree on an offset that changes the
+     moment this one condenses, and three stacked bars leave a card grid reading
+     through a letterbox. */
+  'listing-sticky-header': {
+    files: LISTING_PAGES,
+    offends: (src) => !/\bsticky\b/.test(pageHeaderTag(src)),
   },
   /* Save belongs in the sticky hero, where it is on screen before you have made
      a change. A `StickyActionBar` holding one too is the shape this replaced:
@@ -323,6 +357,7 @@ const ALLOW: Record<string, string[]> = {
   /* Structural rules land with the wave that makes them true, so this stays
      empty — there is nothing to ratchet down. */
   'listing-shell-header': [],
+  'listing-sticky-header': [],
   /* Empty. It landed with one entry — `KnowledgeDetailPage`, whose own wave was
      four waves out — and the ratchet failed by name until that wave deleted the
      line. Which is the whole design working, on the one case it was written

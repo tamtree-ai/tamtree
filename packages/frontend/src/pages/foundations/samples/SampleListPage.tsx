@@ -240,8 +240,16 @@ export function SampleListPage() {
 
       {/* The title row carries the one action that makes a record, and nothing
           else. Everything that filters, sorts or re-renders the list is on the
-          toolbar with the search box. */}
+          toolbar with the search box.
+
+          `sticky`: a listing is the longest scroll in the product — 237 records
+          here, twelve pages of them — and `New record` used to be reachable only
+          by scrolling back to the top. Pinned, it narrows to a bar carrying the
+          two things still doing work down there: which collection you are in,
+          and the button that adds to it. Only this row pins; the strip, the
+          toolbar and the tabs travel with the list they describe. */}
       <PageHeader
+        sticky
         title="Sample listing"
         lede="Everything a record listing is made of, in the order a listing puts it: a title row, four measurements over a named window, a toolbar holding every control that acts on the list, tabs, and one filtered array rendered two ways."
         actions={<Button icon={<Plus className="h-4 w-4" aria-hidden />}>New record</Button>}

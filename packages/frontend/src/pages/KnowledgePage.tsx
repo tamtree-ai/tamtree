@@ -198,6 +198,7 @@ export function KnowledgePage() {
   return (
     <div className="p-8">
       <PageHeader
+        sticky
         title="Knowledge"
         lede="Collections your agents can search. Add documents once and every agent you attach the base to can answer from them — nothing else can see the content."
         actions={

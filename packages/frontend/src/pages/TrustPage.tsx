@@ -56,6 +56,7 @@ export function TrustPage() {
       {/* B1: the page owns its own `<h1>` and its primary. A hub, not a
           listing — the shell bar keeps its breadcrumb like everywhere else. */}
       <PageHeader
+        sticky
         title="Trust"
         lede="The rules that check what your agents do before anyone sees it — what they blocked, what they let through, and what changed this week."
         actions={

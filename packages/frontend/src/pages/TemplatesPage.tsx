@@ -623,6 +623,7 @@ export function TemplatesPage() {
   return (
     <div className="p-8">
       <PageHeader
+        sticky
         title="Templates"
         lede="Ready-made setups — install one, connect your own credentials and models, then make it yours. Everything arrives as drafts."
         actions={<Button onClick={() => setPicking(true)}>Import from file or URL</Button>}

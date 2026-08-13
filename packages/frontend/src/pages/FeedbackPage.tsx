@@ -127,6 +127,7 @@ export function FeedbackPage() {
   return (
     <div className="p-8">
       <PageHeader
+        sticky
         title="Feedback"
         lede="What real users think of your agents’ answers. Bad answers become test cases automatically — so the same mistake can’t ship again."
       />

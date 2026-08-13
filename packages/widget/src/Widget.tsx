@@ -25,6 +25,12 @@ interface WidgetProps {
   apiBase: string;
 }
 
+/** How long the panel stays mounted after a close so its exit animation can
+ *  play. Must match `--tt-exit` in `styles.ts`. Under
+ *  `prefers-reduced-motion: reduce` nothing animates and this is just an
+ *  imperceptible delay before the unmount. */
+const PANEL_EXIT_MS = 140;
+
 /** The full P8.2 chat: a launcher + panel (or an inline region) that mints a
  * visitor session, opens the crew thread, and streams replies over SSE. The
  * transcript, composer, streaming, markdown, and the display modes all live
@@ -39,6 +45,11 @@ export function Widget({ config, apiBase }: WidgetProps) {
 
   const [open, setOpen] = useState(inline);
   const [expanded, setExpanded] = useState(false);
+  // The panel stays mounted for `PANEL_EXIT_MS` after a close so its exit
+  // animation has something to animate; without this the unmount is a
+  // jump-cut. Same shape as `expanded` — pure presentation, no session effect.
+  const [closing, setClosing] = useState(false);
+  const [unread, setUnread] = useState(0);
   const [chat, setChat] = useState<WidgetChatState>(initialChatState);
   const [sending, setSending] = useState(false);
   const [sessionError, setSessionError] = useState<string | null>(null);
@@ -57,8 +68,53 @@ export function Widget({ config, apiBase }: WidgetProps) {
   // reset the transcript must not write a stale token/conversation/reply
   // into the fresh thread once its now-irrelevant network calls resolve.
   const chatEpochRef = useRef(0);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => () => followerRef.current?.close(), []);
+  useEffect(() => () => { if (closeTimerRef.current) clearTimeout(closeTimerRef.current); }, []);
+
+  // Unread badge: an assistant turn finished while the panel was closed. Keyed
+  // off the identity of the newest *finished* assistant bubble rather than off
+  // a raw `run_complete` — a replayed or duplicated event folds into the same
+  // message and so cannot inflate the count, and a status edge would be missed
+  // entirely when several SSE events land in one render batch. Streaming
+  // bubbles are excluded so the badge appears once, when the turn is actually
+  // readable, not on its first token.
+  const lastFinishedRef = useRef<string | null>(null);
+  useEffect(() => {
+    let finishedId: string | null = null;
+    for (let i = chat.messages.length - 1; i >= 0; i -= 1) {
+      const message = chat.messages[i];
+      if (message.role === 'assistant' && !message.streaming) {
+        finishedId = message.id;
+        break;
+      }
+    }
+    if (finishedId === lastFinishedRef.current) return;
+    lastFinishedRef.current = finishedId;
+    if (!open && finishedId !== null) setUnread((n) => n + 1);
+  }, [chat.messages, open]);
+
+  const openPanel = useCallback(() => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    setClosing(false);
+    setUnread(0);
+    setOpen(true);
+  }, []);
+
+  const closePanel = useCallback(() => {
+    if (closeTimerRef.current) return; // a close is already animating out
+    setClosing(true);
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null;
+      setClosing(false);
+      setOpen(false);
+      setExpanded(false);
+    }, PANEL_EXIT_MS);
+  }, []);
 
   const ensureSession = useCallback(async (): Promise<{ token: string; conversationId: string }> => {
     if (tokenRef.current && conversationRef.current) {
@@ -174,6 +230,7 @@ export function Widget({ config, apiBase }: WidgetProps) {
         onSend={send}
         onUpload={upload}
         onClose={null}
+        closing={false}
         expanded={expanded}
         onToggleExpand={toggleExpand}
         onNewChat={startNewChat}
@@ -195,10 +252,8 @@ export function Widget({ config, apiBase }: WidgetProps) {
           sending={sending}
           onSend={send}
           onUpload={upload}
-          onClose={() => {
-            setOpen(false);
-            setExpanded(false);
-          }}
+          onClose={closePanel}
+          closing={closing}
           expanded={expanded}
           onToggleExpand={toggleExpand}
           onNewChat={startNewChat}
@@ -208,9 +263,14 @@ export function Widget({ config, apiBase }: WidgetProps) {
         class="tt-launcher"
         aria-label={open ? 'Close chat' : `Open ${title}`}
         aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => (open && !closing ? closePanel() : openPanel())}
       >
         <ChatIcon />
+        {!open && unread > 0 && (
+          <span class="tt-unread" aria-label={`${unread} new ${unread === 1 ? 'message' : 'messages'}`}>
+            {unread > 9 ? '9+' : unread}
+          </span>
+        )}
       </button>
     </>
   );
@@ -228,6 +288,7 @@ interface PanelProps {
   onSend: (content: string, attachments: AttachmentRef[]) => void;
   onUpload: (file: File) => Promise<AttachmentRef>;
   onClose: (() => void) | null;
+  closing: boolean;
   expanded: boolean;
   onToggleExpand: () => void;
   onNewChat: () => void;
@@ -235,7 +296,10 @@ interface PanelProps {
 
 function Panel(props: PanelProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const panelClass = `tt-panel tt-${props.mode}${props.expanded ? ' tt-expanded' : ''}`;
+  const panelClass =
+    `tt-panel tt-${props.mode}` +
+    (props.expanded ? ' tt-expanded' : '') +
+    (props.closing ? ' tt-closing' : '');
 
   useEffect(() => {
     const el = scrollRef.current;

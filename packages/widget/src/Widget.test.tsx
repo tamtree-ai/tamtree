@@ -252,6 +252,80 @@ describe('Widget expand + new chat (shipped by default)', () => {
   });
 });
 
+describe('Widget shell polish (Phase 1)', () => {
+  it('holds the panel mounted in a closing state, then unmounts it', async () => {
+    vi.useFakeTimers();
+    try {
+      mockApi();
+      const target = await mountAndOpen();
+      expect(target.querySelector('.tt-panel')).not.toBeNull();
+
+      (target.querySelector('.tt-close') as HTMLButtonElement).click();
+      await Promise.resolve();
+      // Still mounted — this is the window the exit animation plays in.
+      const panel = target.querySelector('.tt-panel');
+      expect(panel).not.toBeNull();
+      expect(panel?.classList.contains('tt-closing')).toBe(true);
+
+      vi.advanceTimersByTime(200);
+      await Promise.resolve();
+      expect(target.querySelector('.tt-panel')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reopens immediately when the launcher is clicked mid-close', async () => {
+    vi.useFakeTimers();
+    try {
+      mockApi();
+      const target = await mountAndOpen();
+      (target.querySelector('.tt-close') as HTMLButtonElement).click();
+      await Promise.resolve();
+      expect(target.querySelector('.tt-panel')?.classList.contains('tt-closing')).toBe(true);
+
+      (target.querySelector('.tt-launcher') as HTMLButtonElement).click();
+      await Promise.resolve();
+      expect(target.querySelector('.tt-panel')?.classList.contains('tt-closing')).toBe(false);
+
+      // The cancelled close must not fire later and yank the panel away.
+      vi.advanceTimersByTime(500);
+      await Promise.resolve();
+      expect(target.querySelector('.tt-panel')).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('badges the launcher when a turn completes while closed, and clears it on open', async () => {
+    mockApi();
+    const target = await mountAndOpen();
+
+    await typeAndSend(target, 'are you there?');
+    await vi.waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
+    const stream = MockEventSource.instances[0];
+
+    // Completing while the panel is open must not badge anything.
+    stream.emit('token', { event: 'token', delta: 'yes' });
+    stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+    await vi.waitFor(() => expect(target.querySelector('.tt-msg-assistant')).not.toBeNull());
+    expect(target.querySelector('.tt-unread')).toBeNull();
+
+    // Close, then let a second turn finish behind the visitor's back.
+    (target.querySelector('.tt-close') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(target.querySelector('.tt-panel')).toBeNull());
+
+    stream.emit('token', { event: 'token', delta: ' — still here' });
+    stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+    await vi.waitFor(() => expect(target.querySelector('.tt-unread')).not.toBeNull());
+    expect(target.querySelector('.tt-unread')?.textContent).toBe('1');
+
+    (target.querySelector('.tt-launcher') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(target.querySelector('.tt-panel')).not.toBeNull());
+    expect(target.querySelector('.tt-unread')).toBeNull();
+  });
+});
+
 describe('Widget inline mode', () => {
   it('renders the chat inline with no launcher', async () => {
     vi.stubGlobal(

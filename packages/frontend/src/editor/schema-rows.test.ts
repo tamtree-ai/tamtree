@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   coerceExample,
   emptyRow,
+  mergeImported,
   rowsFromItems,
   rowsFromSample,
   rowsFromSchema,
@@ -177,6 +178,66 @@ describe('rowsFromSample (T3.5)', () => {
     const rows = rowsFromSample({ a: 1, b: 'x', c: { d: true } });
     expect(rows.every((r) => !r.required)).toBe(true);
     expect(rows[2].children.every((r) => !r.required)).toBe(true);
+  });
+});
+
+describe('mergeImported (T3.19)', () => {
+  it('keeps every existing row — nothing is removed', () => {
+    const existing = [row({ name: 'email', type: 'string', required: true, example: 'a@b.com' })];
+    const merged = mergeImported(existing, []);
+    expect(shape(merged)).toEqual(shape(existing));
+  });
+
+  it('lets the existing row win on type, required and example', () => {
+    const existing = [row({ name: 'seats', type: 'integer', required: true, example: '3' })];
+    const incoming = rowsFromSample({ seats: 'a lot' }); // sampled as a string
+    const merged = mergeImported(existing, incoming);
+    expect(shape(merged)).toEqual([
+      { name: 'seats', type: 'integer', required: true, example: '3', children: [] },
+    ]);
+  });
+
+  it('appends a name the existing rows do not have', () => {
+    const existing = [row({ name: 'email', type: 'string' })];
+    const incoming = rowsFromSample({ email: 'x', seats: 3 });
+    const merged = mergeImported(existing, incoming);
+    expect(merged.map((r) => r.name)).toEqual(['email', 'seats']);
+  });
+
+  it('merges nested children the same way, by name', () => {
+    const existing = [
+      row({
+        name: 'customer',
+        type: 'object',
+        children: [row({ name: 'name', type: 'string', example: 'Ada', required: true })],
+      }),
+    ];
+    const incoming = rowsFromSample({ customer: { name: 'someone else', email: 'x@y.com' } });
+    const merged = mergeImported(existing, incoming);
+    expect(shape(merged)).toEqual([
+      {
+        name: 'customer',
+        type: 'object',
+        required: false,
+        example: '',
+        children: [
+          // existing child wins
+          { name: 'name', type: 'string', required: true, example: 'Ada', children: [] },
+          // new child appends
+          { name: 'email', type: 'string', required: false, example: 'x@y.com', children: [] },
+        ],
+      },
+    ]);
+  });
+
+  it('round-trips through a schema — the merge output is still a valid schema', () => {
+    const existing = rowsFromSample({ a: 1 });
+    const incoming = rowsFromSample({ a: 2, b: 'x' });
+    const merged = mergeImported(existing, incoming);
+    expect(schemaFromRows(merged)).toEqual({
+      type: 'object',
+      properties: { a: { type: 'integer', examples: [1] }, b: { type: 'string', examples: ['x'] } },
+    });
   });
 });
 

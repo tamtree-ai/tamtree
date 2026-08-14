@@ -270,6 +270,34 @@ function exampleText(value: unknown): string {
   }
 }
 
+/**
+ * T3.19 — a second pass over the sample importer. `SchemaBuilder` used to
+ * hand a freshly generated sample straight to `commit`, replacing every row
+ * that was already there with no merge, no confirm, no undo: data loss, not
+ * a styling problem (plan3.4 D1). This is the merge half of the fix — the
+ * review step that offers Replace/Merge lives in the component.
+ *
+ * Existing rows win on type, required and example: a field the author has
+ * already reviewed and corrected does not get silently reset by a new
+ * sample that happens to type it differently. A name the existing rows don't
+ * have is new information and appends. Nothing already present is ever
+ * removed — that is what makes this the non-destructive half of the choice.
+ */
+export function mergeImported(existing: SchemaRow[], incoming: SchemaRow[]): SchemaRow[] {
+  const merged = existing.map((row) => {
+    if (!row.name.trim()) return row;
+    const match = incoming.find((candidate) => candidate.name === row.name);
+    if (!match) return row;
+    const nests = row.type === 'object' || row.type === 'array';
+    return nests ? { ...row, children: mergeImported(row.children, match.children) } : row;
+  });
+  const known = new Set(existing.map((row) => row.name));
+  for (const row of incoming) {
+    if (!known.has(row.name)) merged.push(row);
+  }
+  return merged;
+}
+
 /** The schema as text for the JSON view — pretty-printed, empty for nothing. */
 export function schemaText(value: unknown): string {
   const schema = asSchemaObject(value);

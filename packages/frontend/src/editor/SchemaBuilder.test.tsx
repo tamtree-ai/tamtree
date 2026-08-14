@@ -111,8 +111,9 @@ describe('SchemaBuilder (T3.4)', () => {
 });
 
 describe('generate from sample (T3.5)', () => {
+  // Zero rows: the paste box is the empty state itself (T3.19), no toggle to
+  // click first.
   function paste(text: string) {
-    fireEvent.click(screen.getByRole('button', { name: 'Generate from sample' }));
     fireEvent.change(screen.getByLabelText('Sample payload'), { target: { value: text } });
   }
 
@@ -154,6 +155,60 @@ describe('generate from sample (T3.5)', () => {
       type: 'object',
       properties: { id: { type: 'integer', examples: [1] } },
     });
+  });
+});
+
+describe('sample import review (T3.19 — fixes D1)', () => {
+  // D1: Generate-from-sample used to call `commit(generated)` straight away,
+  // silently replacing every row already on the schema. With existing rows in
+  // place, a parsed sample now stops at a review step instead.
+  function pasteOverExisting(text: string) {
+    fireEvent.click(screen.getByRole('button', { name: 'Generate from sample' }));
+    fireEvent.change(screen.getByLabelText('Sample payload'), { target: { value: text } });
+    fireEvent.click(screen.getByRole('button', { name: 'Use these fields' }));
+  }
+
+  it('does not touch existing rows until Replace or Merge is chosen', () => {
+    const { onChange } = setup(CUSTOMER);
+    pasteOverExisting('{"email": "new@example.com", "seats": 3}');
+
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Field name email')).toHaveValue('email');
+    expect(screen.getByRole('button', { name: 'Replace all 1' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add the 1 new one' })).toBeInTheDocument();
+  });
+
+  it('Replace swaps every row for the sample', () => {
+    const { onChange } = setup(CUSTOMER);
+    pasteOverExisting('{"ticket": "T-1"}');
+    fireEvent.click(screen.getByRole('button', { name: 'Replace all 1' }));
+
+    expect(onChange).toHaveBeenLastCalledWith({
+      type: 'object',
+      properties: { ticket: { type: 'string', examples: ['T-1'] } },
+    });
+    expect(screen.queryByLabelText('Field name email')).not.toBeInTheDocument();
+  });
+
+  it('Merge keeps the existing row exactly and appends only the new one', () => {
+    const { onChange } = setup(CUSTOMER);
+    pasteOverExisting('{"email": "ignored@example.com", "seats": 3}');
+    fireEvent.click(screen.getByRole('button', { name: 'Add the 1 new one' }));
+
+    expect(onChange).toHaveBeenLastCalledWith({
+      type: 'object',
+      properties: {
+        email: { type: 'string', examples: ['ada@example.com'] },
+        seats: { type: 'integer', examples: [3] },
+      },
+      required: ['email'],
+    });
+  });
+
+  it('disables Merge when the sample has nothing new to add', () => {
+    setup(CUSTOMER);
+    pasteOverExisting('{"email": "ignored@example.com"}');
+    expect(screen.getByRole('button', { name: 'No new fields to add' })).toBeDisabled();
   });
 });
 

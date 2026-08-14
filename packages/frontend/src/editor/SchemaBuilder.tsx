@@ -31,6 +31,7 @@ import {
   ROW_TYPES,
   asSchemaObject,
   emptyRow,
+  mergeImported,
   rowsFromSample,
   rowsFromSchema,
   schemaFromRows,
@@ -64,6 +65,10 @@ export function SchemaBuilder({
   const [mode, setMode] = useState<Mode>('fields');
   const [rows, setRows] = useState<SchemaRow[]>(() => rowsFromSchema(value));
   const [sampleOpen, setSampleOpen] = useState(false);
+  // T3.19: a sample that parsed but hasn't been applied yet — set once the
+  // author clicks "Use these fields" with existing rows already in place, so
+  // Replace/Merge can be asked instead of silently overwriting (D1).
+  const [pendingImport, setPendingImport] = useState<SchemaRow[] | null>(null);
   // What we last wrote out, so an external change (undo, a Composer edit, a
   // save round-trip) resyncs the rows but our own keystroke does not — that
   // would rebuild every row id mid-edit and steal focus.
@@ -85,6 +90,11 @@ export function SchemaBuilder({
 
   const fieldCount = useMemo(() => countFields(rows), [rows]);
 
+  const closeSample = () => {
+    setSampleOpen(false);
+    setPendingImport(null);
+  };
+
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -104,42 +114,54 @@ export function SchemaBuilder({
 
       {mode === 'fields' ? (
         <div className="flex flex-col gap-2">
-          {rows.length === 0 && !sampleOpen && (
-            <p className="text-sm text-ink-3">
-              No fields described yet. Add them, or paste a sample payload and let it work them
-              out — later steps can then offer these fields before this has ever run.
-            </p>
-          )}
-          <RowList rows={rows} onChange={commit} depth={0} path="" />
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              className="touch-target rounded-btn border border-line-2 px-2.5 py-1.5 text-sm font-semibold text-ink-2 hover:bg-surface-2"
-              onClick={() => commit([...rows, emptyRow()])}
-            >
-              + Add field
-            </button>
-            <button
-              type="button"
-              className="touch-target rounded-btn px-2 py-1.5 text-sm font-semibold text-brand-ink hover:bg-brand-soft"
-              onClick={() => setSampleOpen((open) => !open)}
-            >
-              {sampleOpen ? 'Cancel' : 'Generate from sample'}
-            </button>
-            {fieldCount > 0 && (
-              <span className="ml-auto text-sm text-ink-3">
-                {fieldCount} field{fieldCount === 1 ? '' : 's'}
-              </span>
-            )}
-          </div>
-          {sampleOpen && (
-            <SampleImport
-              onCancel={() => setSampleOpen(false)}
-              onGenerate={(generated) => {
-                commit(generated);
-                setSampleOpen(false);
-              }}
+          {rows.length === 0 ? (
+            <EmptySampleImport
+              onUseFields={(generated) => commit(generated)}
+              onAddManually={() => commit([...rows, emptyRow()])}
             />
+          ) : (
+            <>
+              <RowList rows={rows} onChange={commit} depth={0} path="" />
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className="touch-target rounded-btn border border-line-2 px-2.5 py-1.5 text-sm font-semibold text-ink-2 hover:bg-surface-2"
+                  onClick={() => commit([...rows, emptyRow()])}
+                >
+                  + Add field
+                </button>
+                <button
+                  type="button"
+                  className="touch-target rounded-btn px-2 py-1.5 text-sm font-semibold text-brand-ink hover:bg-brand-soft"
+                  onClick={() => (sampleOpen ? closeSample() : setSampleOpen(true))}
+                >
+                  {sampleOpen ? 'Cancel' : 'Generate from sample'}
+                </button>
+                {fieldCount > 0 && (
+                  <span className="ml-auto text-sm text-ink-3">
+                    {fieldCount} field{fieldCount === 1 ? '' : 's'}
+                  </span>
+                )}
+              </div>
+              {sampleOpen &&
+                (pendingImport ? (
+                  <ImportReview
+                    existing={rows}
+                    incoming={pendingImport}
+                    onReplace={() => {
+                      commit(pendingImport);
+                      closeSample();
+                    }}
+                    onMerge={() => {
+                      commit(mergeImported(rows, pendingImport));
+                      closeSample();
+                    }}
+                    onBack={() => setPendingImport(null)}
+                  />
+                ) : (
+                  <SampleImport onCancel={closeSample} onUseFields={setPendingImport} />
+                ))}
+            </>
           )}
         </div>
       ) : (
@@ -275,15 +297,16 @@ function RowList({
   );
 }
 
-/** T3.5: paste a payload, review the rows it produced. The review step is the
- *  feature — a generator that writes straight into the saved schema is how a
- *  wrong guess becomes a promise nobody checked. */
+/** T3.5: paste a payload, and hand the rows it produced up to the caller —
+ *  which decides what happens next. Never commits by itself: a generator that
+ *  writes straight into the saved schema is how a wrong guess becomes a
+ *  promise nobody checked. */
 function SampleImport({
-  onGenerate,
+  onUseFields,
   onCancel,
 }: {
-  onGenerate: (rows: SchemaRow[]) => void;
-  onCancel: () => void;
+  onUseFields: (rows: SchemaRow[]) => void;
+  onCancel?: () => void;
 }) {
   const [text, setText] = useState('');
   const parsed = useMemo(() => parseSample(text), [text]);
@@ -311,12 +334,87 @@ function SampleImport({
         <Button
           size="sm"
           disabled={!parsed.value}
-          onClick={() => parsed.value && onGenerate(rowsFromSample(parsed.value))}
+          onClick={() => parsed.value && onUseFields(rowsFromSample(parsed.value))}
         >
           Use these fields
         </Button>
-        <Button size="sm" variant="ghost" onClick={onCancel}>
-          Cancel
+        {onCancel && (
+          <Button size="sm" variant="ghost" onClick={onCancel}>
+            Cancel
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** T3.19: the zero-row empty state *is* the paste box, not a button that
+ *  reveals one — there is nothing else competing for the space, and nothing
+ *  yet to lose, so there is no review step here: the first import always
+ *  merges cleanly with "nothing". */
+function EmptySampleImport({
+  onUseFields,
+  onAddManually,
+}: {
+  onUseFields: (rows: SchemaRow[]) => void;
+  onAddManually: () => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-sm text-ink-3">
+        No fields described yet. Paste a sample payload and let it work them out — later steps
+        can then offer these fields before this has ever run.
+      </p>
+      <SampleImport onUseFields={onUseFields} />
+      <button
+        type="button"
+        className="touch-target self-start rounded-btn border border-line-2 px-2.5 py-1.5 text-sm font-semibold text-ink-2 hover:bg-surface-2"
+        onClick={onAddManually}
+      >
+        + Add field
+      </button>
+    </div>
+  );
+}
+
+/** T3.19 / plan3.4 D1: the review step that fixes the data-loss bug. A sample
+ *  that parsed while rows already existed doesn't get to overwrite them
+ *  silently — the author picks Replace or Merge, and Merge never removes or
+ *  overrides anything already reviewed (`mergeImported` in `schema-rows.ts`). */
+function ImportReview({
+  existing,
+  incoming,
+  onReplace,
+  onMerge,
+  onBack,
+}: {
+  existing: SchemaRow[];
+  incoming: SchemaRow[];
+  onReplace: () => void;
+  onMerge: () => void;
+  onBack: () => void;
+}) {
+  const existingCount = countFields(existing);
+  const incomingCount = countFields(incoming);
+  const newCount = countFields(mergeImported(existing, incoming)) - existingCount;
+
+  return (
+    <div className="flex flex-col gap-2 rounded-btn border border-line bg-surface-2 p-2.5">
+      <p className="text-sm text-ink-2">
+        This payload describes {incomingCount} field{incomingCount === 1 ? '' : 's'}. You already
+        have {existingCount}. Nothing changes until you choose.
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" variant="danger" onClick={onReplace}>
+          Replace all {existingCount}
+        </Button>
+        <Button size="sm" variant="secondary" disabled={newCount === 0} onClick={onMerge}>
+          {newCount > 0
+            ? `Add the ${newCount} new one${newCount === 1 ? '' : 's'}`
+            : 'No new fields to add'}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={onBack}>
+          Back
         </Button>
       </div>
     </div>

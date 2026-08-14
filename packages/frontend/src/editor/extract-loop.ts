@@ -32,8 +32,13 @@ export const SUBWORKFLOW_TRIGGER_TYPE = 'tamtree.subworkflow_trigger';
  *  port rules too (main + failed), but Sub-workflow and Crew each have one data
  *  port either side and would otherwise look ordinary. Nesting them is not
  *  wrong in the engine — it is simply out of scope for v1, and the refusal says
- *  so rather than pretending it is illegal. */
-const CHILD_FLOW_TYPES = new Set([LOOP_TYPE, 'tamtree.subworkflow', 'tamtree.crew']);
+ *  so rather than pretending it is illegal.
+ *
+ *  Exported because `subflow-nodes.ts` asks the same question for the opposite
+ *  reason — extraction refuses these, the canvas card *describes* them — and a
+ *  fourth child-flow type appearing in one list but not the other is exactly
+ *  the drift a shared constant prevents. */
+export const CHILD_FLOW_TYPES = new Set([LOOP_TYPE, 'tamtree.subworkflow', 'tamtree.crew']);
 
 const DATA_PORT_TYPES = new Set(['main', 'error']);
 

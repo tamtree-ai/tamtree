@@ -48,10 +48,12 @@ import { useQuery } from '@tanstack/react-query';
 import { memo } from 'react';
 import { Link } from 'react-router';
 
+import { listFlows } from '../lib/flows';
 import { listKnowledgeBases } from '../lib/knowledge';
 import { cn } from '../lib/utils';
 import type { CanvasNode } from './convert';
 import { isKnowledgeBound, knowledgeSubtitle } from './knowledge-nodes';
+import { isChildFlowStep, subflowSubtitle, type SubflowSummary } from './subflow-nodes';
 import { Glyph, NodeIcon } from './node-icons';
 import { DATA_PORT_TYPES, PORT_COLORS } from './ports';
 import { splitTags, tileTags } from './tile-tags';
@@ -234,13 +236,34 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
     queryFn: listKnowledgeBases,
     enabled: bound,
   });
-  const subtitle = bound
+  const knowledge = bound
     ? knowledgeSubtitle(
         instance.type,
         instance.params.kb_id,
         new Map((bases.data?.items ?? []).map((kb) => [kb.id, kb.name])),
       )
     : null;
+
+  // Phase 2 T2.1: a child-flow step names the flow it runs and how big it is —
+  // "Enrich leads · 7 steps". Until now the child's name was not on the canvas
+  // at all, so a Loop was an anonymous tile. Same `enabled`-gated single-query
+  // shape as the KB read above, and `['flows']` is the key
+  // `LoopBodyReferenceControl` already uses, so this adds no request.
+  const childFlow = isChildFlowStep(instance.type);
+  const flows = useQuery({ queryKey: ['flows'], queryFn: () => listFlows(), enabled: childFlow });
+  const childFlows = flows.data
+    ? new Map<string, SubflowSummary>(
+        flows.data.items.map((item) => [
+          item.id,
+          { name: item.name, steps: item.definition?.nodes?.length ?? 0 },
+        ]),
+      )
+    : null;
+  const subtitle = childFlow
+    ? subflowSubtitle(instance.type, instance.params, childFlows)
+    : knowledge
+      ? { text: knowledge, tone: 'normal' as const }
+      : null;
 
   /* The pill names the *instance*, not the type. Three "Set Fields" steps are
      distinguishable only by their ids — which are also what expressions
@@ -362,15 +385,23 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
           )}
         </span>
 
-        {/* The KB a knowledge step is bound to — a second, quieter pill. It is
-            the one subtitle worth the vertical space: which base this step
-            reads or writes is not derivable from anything else on screen. */}
+        {/* The KB a knowledge step is bound to, or the flow a child-flow step
+            runs — a second, quieter pill. It is the one subtitle worth the
+            vertical space: which base this step reads or writes, or which
+            child it runs, is not derivable from anything else on screen. A
+            dangling child reference is the one state that speaks up in danger
+            tone; it will not resolve itself. */}
         {subtitle && !collapsed && (
           <span
-            className="max-w-[150px] truncate rounded-sm bg-surface-2 px-[7px] py-[2px] text-xs font-medium text-ink-2"
-            title={subtitle}
+            className={cn(
+              'max-w-[150px] truncate rounded-sm px-[7px] py-[2px] text-xs font-medium',
+              subtitle.tone === 'danger'
+                ? 'bg-danger-soft text-danger-ink'
+                : 'bg-surface-2 text-ink-2',
+            )}
+            title={subtitle.text}
           >
-            {subtitle}
+            {subtitle.text}
           </span>
         )}
 

@@ -4,6 +4,7 @@ from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from tamtree_sdk.contract import validate_schema
 from tamtree_sdk.templating import (
     KNOWN_NAMESPACES,
     NAMESPACE_CREDENTIAL,
@@ -213,12 +214,34 @@ def _walk_body_strings(value: Any, path: str) -> list[tuple[str, str]]:
 
 
 class PortSpec(BaseModel):
+    """One port, and — since the schema pipeline — the shape it carries.
+
+    `output_schema` is the **declared** provenance of a step's resolved output
+    contract (`tamtree_sdk.contract`): the node author saying what comes out of
+    this port, so the editor can offer typed fields downstream *before anything
+    has run*, with no credentials and no execution. It is optional and stays
+    optional — a node that declares nothing is exactly as valid as it was, and
+    its contract is filled in from the last run instead.
+
+    Descriptive, never enforced: nothing checks a step's real output against it
+    at run time (P12.2 TR10e's rule for `input_schema`, applied to outputs). A
+    declaration that has fallen behind reality surfaces as drift in the editor,
+    which is a badge on a panel rather than a failed run at 3am.
+    """
+
     model_config = ConfigDict(extra="forbid")
 
     name: str = "main"
     type: PortType = "main"
     required: bool = False
     max_connections: int | None = None
+    output_schema: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def _output_schema_is_in_dialect(self) -> "PortSpec":
+        if self.output_schema is not None:
+            validate_schema(self.output_schema, where=f"port {self.name!r} output_schema")
+        return self
 
 
 class ParamOption(BaseModel):

@@ -1,259 +1,342 @@
-/** "Insert data" popover (P10.19) — a tree of the upstream steps feeding the
- *  selected node, each showing the fields (with sample values) you can drop into
- *  a string param as a pill. Fields come from pinned data first, else the last
- *  test run — fetched lazily when the popover opens (never on node select).
- *  Samples/keys are rendered as text (same XSS rule as pills).
+/** "Insert data" popover — the upstream steps feeding this one, as a tree of
+ *  typed fields you tap to drop into a param as a pill.
  *
- *  P12.2 TR10e (c): a *trigger* step has no upstream and usually no test-run
- *  output worth reading (a test run hands it an empty item), which used to leave
- *  the first real step of a flow with nothing to pick from. Two more sources
- *  cover it — the trigger's declared `input_schema`, then the last real fire's
- *  stored sample — so node 1 offers real fields on a fresh flow. */
-import { useQueries, useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+ *  **T3.8 rewrote where the fields come from.** It used to assemble them here,
+ *  from three sources with their own precedence: the node's pinned data, the
+ *  last test run's output, and (for a trigger) its declared `input_schema` or
+ *  stored sample. That is exactly the merge `GET …/steps/{id}/contract` now
+ *  does server-side across four provenances, so this reads one answer instead
+ *  of racing three queries and re-deciding. What that buys, beyond the
+ *  deletion:
+ *
+ *  - **Fields before the first run.** A declared or authored schema means a
+ *    fresh flow offers real fields with nothing executed and no credentials —
+ *    n8n's Schema Preview, generalized to every provenance.
+ *  - **Nested paths.** The contract flattens the whole shape, so
+ *    `customer.name` and `items[0].sku` are insertable, each carrying the §6.7
+ *    subscript expression a pill needs. Top-level keys were all this could
+ *    offer before, which left the nested half of every payload unmappable.
+ *  - **Types and provenance on every row**, and a search box, because a
+ *    contract with sixty fields is a scroll, not a menu.
+ *
+ *  Tap-to-insert, never drag: every competitor's mapping UI is hover/mouse
+ *  native, and a tablet cannot use any of them.
+ *
+ *  Samples and keys are rendered as text (never innerHTML) — they carry run
+ *  data, which is hostile input.
+ *
+ *  T3.11: under 1024px the popover becomes a **bottom sheet**. A 300px popover
+ *  anchored to a field inside a panel that is itself an overlay is a box you
+ *  cannot reach the bottom of on a tablet, and Radix's anchoring has nowhere
+ *  to put it. The sheet is the same tree with a different frame — same rows,
+ *  same search, same tap-to-insert.
+ */
+import { useEffect, useMemo, useState } from 'react';
 
-import { Popover, PopoverContent, PopoverTrigger } from '../components/ui';
-import { getNodeOutput, listTriggerHealth } from '../lib/flows';
-import type { PinnedData } from './types';
+import { Input, Popover, PopoverContent, PopoverTrigger, Skeleton } from '../components/ui';
+import type { ContractField, StepContract } from '../lib/flows';
+import { cn } from '../lib/utils';
 
 export interface UpstreamRef {
   id: string;
   name: string;
-  /** True when this step is a trigger node — enables the TR10e field sources. */
+  /** True when this step is a trigger node — only used for the empty-state
+   *  wording, which is the one place the difference is worth saying. */
   isTrigger?: boolean;
-  /** The trigger's declared `input_schema` param, if the author set one. */
-  triggerSchema?: unknown;
-}
-
-/** A step plus its resolved insertable fields — `'loading'` while the last-run
- *  output is in flight, `'unavailable'` when there is nothing to offer. */
-interface ResolvedStep extends UpstreamRef {
-  pinned: boolean;
-  fields: InsertField[] | 'loading' | 'unavailable';
 }
 
 interface InsertDataMenuProps {
   steps: UpstreamRef[];
-  /** Last test run id, if any — the fallback source for step fields. */
-  runId?: string;
-  /** Flow id — enables the TR10e trigger-sample lookup for trigger steps. */
-  flowId?: string;
-  pinnedData: PinnedData;
-  onPick: (nodeId: string, field: string) => void;
+  /** Resolved contracts by node id — `undefined` for a step still loading. */
+  contracts: Record<string, StepContract | undefined>;
+  /** True while the contracts are in flight (the popover fetches on open). */
+  loading?: boolean;
+  /** Called with the step and the §6.7 subscript path of the chosen field. */
+  onPick: (nodeId: string, expression: string) => void;
+  /** Told when the popover opens, so the caller can start fetching then and
+   *  not on every node select. */
+  onOpen?: () => void;
 }
 
-export interface InsertField {
-  key: string;
-  sample: string;
+/** Below this the menu is a bottom sheet rather than an anchored popover.
+ *  A width query, unlike the `pointer: coarse` floor on tap targets: this one
+ *  is about *space*, and a narrow window on a laptop has the same problem. */
+const SHEET_BELOW_PX = 1024;
+
+function useIsNarrow(): boolean {
+  const [narrow, setNarrow] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      window.matchMedia?.(`(max-width: ${SHEET_BELOW_PX - 1}px)`).matches,
+  );
+  useEffect(() => {
+    const query = window.matchMedia?.(`(max-width: ${SHEET_BELOW_PX - 1}px)`);
+    if (!query) return;
+    const onChange = () => setNarrow(query.matches);
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+  }, []);
+  return narrow;
 }
+
+/** How a row's provenance reads in the header line. Named rather than shown as
+ *  the raw enum: "from the last run" is a fact about the data someone is about
+ *  to map, and `observed` is a word only this codebase uses. */
+const PROVENANCE_LABEL: Record<string, string> = {
+  authored: 'as described on the step',
+  declared: 'from what this step produces',
+  inferred: 'worked out from this step',
+  observed: 'from the last run',
+};
 
 function truncate(text: string, max = 40): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
-/** Top-level keys of an output item → `{key, sample}` rows. Nested paths are
- *  out of scope (top-level only). */
-function toFields(json: Record<string, unknown>): InsertField[] {
-  return Object.entries(json).map(([key, value]) => {
-    let sample: string;
-    try {
-      sample = typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value));
-    } catch {
-      sample = String(value);
-    }
-    return { key, sample };
-  });
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/** Fields declared by a trigger's `input_schema` — the `properties` of a JSON
- *  Schema object. The "sample" column shows the declared type rather than a
- *  value, because a declaration has no values: it says `string`, not `"abc"`.
- *  Anything that is not a schema-with-properties yields nothing, so a typo'd
- *  declaration falls through to the sample rather than blocking on an error. */
-export function fieldsFromSchema(schema: unknown): InsertField[] {
-  const raw = typeof schema === 'string' ? safeParse(schema) : schema;
-  if (!isObject(raw) || !isObject(raw.properties)) return [];
-  return Object.entries(raw.properties).map(([key, spec]) => ({
-    key,
-    sample: isObject(spec) && typeof spec.type === 'string' ? spec.type : '',
-  }));
-}
-
-function safeParse(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
-}
-
-/** Fields observed on the trigger's last real fire (`trigger_state.last_sample`,
- *  stored as `{item: {...}}`). An oversized sample is stored as a
- *  `{truncated: true, bytes: n}` marker — offering `truncated`/`bytes` as
- *  insertable fields would be worse than offering none, so it yields nothing. */
-export function fieldsFromSample(sample: unknown): InsertField[] {
-  if (!isObject(sample) || !isObject(sample.item)) return [];
-  return toFields(sample.item);
-}
-
-/** TR10e (c) precedence for a trigger step: what the author declared beats what
- *  we happened to observe — a declaration describes every fire, a sample is one
- *  of them (and the newest one may be atypical). Neither yields nothing. */
-export function resolveTriggerFields(schema: unknown, sample: unknown): InsertField[] {
-  const declared = fieldsFromSchema(schema);
-  return declared.length > 0 ? declared : fieldsFromSample(sample);
+/** Rows whose path or sample matches the query, keeping a parent whose child
+ *  matches — a search that hid the parent would hide the path to the hit. */
+export function filterFields(fields: ContractField[], query: string): ContractField[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return fields;
+  const walk = (rows: ContractField[]): ContractField[] =>
+    rows.flatMap((row) => {
+      const children = walk(row.children);
+      const hit =
+        row.path.toLowerCase().includes(needle) ||
+        (row.sample ?? '').toLowerCase().includes(needle);
+      return hit || children.length > 0 ? [{ ...row, children }] : [];
+    });
+  return walk(fields);
 }
 
 export function InsertDataMenu({
   steps,
-  runId,
-  flowId,
-  pinnedData,
+  contracts,
+  loading = false,
   onPick,
+  onOpen,
 }: InsertDataMenuProps) {
   const [open, setOpen] = useState(false);
-  const hasTrigger = steps.some((step) => step.isTrigger);
+  const [query, setQuery] = useState('');
+  const narrow = useIsNarrow();
 
-  // Lazy: queries only run while the popover is open and the step has no pinned
-  // data. Reuses OutputDrawer's exact query key so the run-output cache is shared.
-  const queries = useQueries({
-    queries: steps.map((step) => ({
-      queryKey: ['node-output', runId, step.id],
-      queryFn: () => getNodeOutput(runId as string, step.id),
-      enabled: open && !!runId && !pinnedData[step.id]?.length,
-    })),
-  });
+  const change = (next: boolean) => {
+    setOpen(next);
+    if (next) onOpen?.();
+    else setQuery('');
+  };
 
-  // TR10e samples, on the same lazy-on-open rule and the canvas's query key (so
-  // an open editor has usually paid for this already).
-  const health = useQuery({
-    queryKey: ['trigger-health', flowId],
-    queryFn: () => listTriggerHealth(flowId as string),
-    enabled: open && !!flowId && hasTrigger,
-  });
-  const sampleByNode = new Map<string, unknown>(
-    (health.data?.items ?? [])
-      .filter((item) => item.node_id)
-      .map((item) => [item.node_id as string, item.last_sample]),
+  const panel = (
+    <MenuBody
+      steps={steps}
+      contracts={contracts}
+      loading={loading}
+      query={query}
+      onQuery={setQuery}
+      onPick={(nodeId, expression) => {
+        onPick(nodeId, expression);
+        change(false);
+      }}
+    />
   );
 
-  const resolved: ResolvedStep[] = steps.map((step, i) => {
-    // A trigger's own declaration/sample, used whenever the run-data sources
-    // come up empty — which for a trigger is the normal case, since a test run
-    // hands it an empty item rather than a real payload.
-    const triggerFields = step.isTrigger
-      ? resolveTriggerFields(step.triggerSchema, sampleByNode.get(step.id))
-      : [];
-    const orTrigger = (fields: InsertField[]): InsertField[] | 'unavailable' => {
-      if (fields.length > 0) return fields;
-      if (triggerFields.length > 0) return triggerFields;
-      return 'unavailable';
-    };
+  const trigger = (
+    <button
+      type="button"
+      onClick={narrow ? () => change(!open) : undefined}
+      className="touch-target inline-flex items-center gap-1 rounded-sm border border-line-2 bg-surface px-[8px] py-[3px] text-sm text-ink-2 hover:bg-surface-2"
+    >
+      <span aria-hidden className="text-sm leading-none">
+        ＋
+      </span>
+      Insert data
+    </button>
+  );
 
-    const pinned = pinnedData[step.id];
-    if (pinned?.length) {
-      return { ...step, pinned: true, fields: orTrigger(toFields(pinned[0].json ?? {})) };
-    }
-    const query = queries[i];
-    if (!runId) return { ...step, pinned: false, fields: orTrigger([]) };
-    const items = query.data?.ports?.main;
-    if (items) {
-      return {
-        ...step,
-        pinned: false,
-        fields: orTrigger(items.length ? toFields(items[0].json) : []),
-      };
-    }
-    if (query.fetchStatus === 'fetching') return { ...step, pinned: false, fields: 'loading' };
-    return { ...step, pinned: false, fields: orTrigger([]) };
-  });
-
-  const anyPinned = resolved.some((s) => s.pinned);
-  // Say where the fields actually came from — pinned data, a test run, or (for a
-  // trigger step) its declared/observed payload. "From your last test run" alone
-  // is false the moment a trigger contributes fields it has never run for.
-  const subtitle = hasTrigger
-    ? 'From pinned data, a test run, or the trigger'
-    : anyPinned
-      ? 'From your last test run · pinned ✓'
-      : 'From your last test run';
+  if (narrow) {
+    // A sheet, not an anchored popover: see the header note. Rendered inline
+    // rather than through Radix so the frame is the only thing that differs.
+    return (
+      <>
+        {trigger}
+        {open && (
+          <div className="fixed inset-0 z-50 flex flex-col justify-end">
+            <button
+              type="button"
+              aria-label="Close insert data"
+              className="flex-1 bg-black/30"
+              onClick={() => change(false)}
+            />
+            <div
+              role="dialog"
+              aria-label="Insert data"
+              className="max-h-[70vh] overflow-hidden rounded-t-[16px] border-t border-line-2 bg-popover shadow-pop motion-safe:animate-[slideUp_200ms_ease-out]"
+            >
+              <div className="flex justify-center py-2">
+                <span aria-hidden className="h-1 w-10 rounded-full bg-line-2" />
+              </div>
+              {panel}
+            </div>
+          </div>
+        )}
+      </>
+    );
+  }
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          className="inline-flex items-center gap-1 rounded-sm border border-line-2 bg-surface px-[8px] py-[3px] text-sm text-ink-2 hover:bg-surface-2"
-        >
-          <span aria-hidden className="text-sm leading-none">
-            ＋
-          </span>
-          Insert data
-        </button>
-      </PopoverTrigger>
-      <PopoverContent aria-label="Insert data">
-        <div className="border-b border-line px-3 py-2">
-          <p className="text-sm font-semibold text-ink">Insert data</p>
-          <p className="text-xs text-ink-3">{subtitle}</p>
+    <Popover open={open} onOpenChange={change}>
+      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+      <PopoverContent aria-label="Insert data">{panel}</PopoverContent>
+    </Popover>
+  );
+}
+
+function MenuBody({
+  steps,
+  contracts,
+  loading,
+  query,
+  onQuery,
+  onPick,
+}: {
+  steps: UpstreamRef[];
+  contracts: Record<string, StepContract | undefined>;
+  loading: boolean;
+  query: string;
+  onQuery: (query: string) => void;
+  onPick: (nodeId: string, expression: string) => void;
+}) {
+  const anyFields = steps.some((step) => (contracts[step.id]?.fields.length ?? 0) > 0);
+  const filtered = useMemo(
+    () =>
+      steps.map((step) => ({
+        step,
+        contract: contracts[step.id],
+        fields: filterFields(contracts[step.id]?.fields ?? [], query),
+      })),
+    [steps, contracts, query],
+  );
+
+  return (
+    <>
+      <div className="border-b border-line px-3 py-2">
+        <p className="text-sm font-semibold text-ink">Insert data</p>
+        <p className="text-xs text-ink-3">
+          The fields the steps before this one produce. Tap one to insert it.
+        </p>
+      </div>
+      {anyFields && (
+        <div className="border-b border-line px-2 py-2">
+          <Input
+            aria-label="Search fields"
+            placeholder="Search fields"
+            className="touch-target text-sm"
+            value={query}
+            onChange={(event) => onQuery(event.target.value)}
+          />
         </div>
-        <div className="max-h-[280px] overflow-y-auto py-1">
-          {resolved.length === 0 ? (
-            <p className="px-3 py-3 text-sm text-ink-3">
-              Connect a step before this one to insert its data.
-            </p>
-          ) : (
-            resolved.map((step) => (
-              <div key={step.id} className="py-1">
-                <p className="flex items-center gap-1 px-3 py-1 text-xs font-semibold tracking-[.06em] text-ink-3 uppercase">
+      )}
+      <div className="max-h-[320px] overflow-y-auto py-1 sm:max-h-[320px]">
+        {steps.length === 0 ? (
+          <p className="px-3 py-3 text-sm text-ink-3">
+            Connect a step before this one to insert its data.
+          </p>
+        ) : (
+          filtered.map(({ step, contract, fields }) => (
+            <div key={step.id} className="py-1">
+              <div className="px-3 py-1">
+                <p className="text-xs font-semibold tracking-[.06em] text-ink-3 uppercase">
                   {step.name}
-                  {step.pinned && (
-                    <span className="text-brand" title="From pinned data">
-                      ✓
-                    </span>
-                  )}
                 </p>
-                {step.fields === 'loading' ? (
-                  <p className="px-3 py-1 text-sm text-ink-3">Loading…</p>
-                ) : step.fields === 'unavailable' ? (
-                  <p className="px-3 py-1 text-sm text-ink-3">
-                    {step.isTrigger
-                      ? 'Nothing has come through this trigger yet. Describe its fields on the trigger, or let it run once.'
-                      : "Run a test to see this step's fields."}
+                {contract?.provenance && (
+                  <p className="text-xs text-ink-3">
+                    {PROVENANCE_LABEL[contract.provenance] ?? contract.provenance}
                   </p>
-                ) : step.fields.length === 0 ? (
-                  <p className="px-3 py-1 text-sm text-ink-3">
-                    No fields in this step&apos;s output.
+                )}
+                {contract && contract.drift.length > 0 && (
+                  // Visible, not a tooltip: drift is the finding this pipeline
+                  // exists to surface, and a hover title says it to nobody on a
+                  // tablet. One line, the first difference, the rest counted.
+                  <p className="text-xs text-warn-ink">
+                    {contract.drift[0].detail}
+                    {contract.drift.length > 1 && ` +${contract.drift.length - 1} more`}
                   </p>
-                ) : (
-                  step.fields.map((field) => (
-                    <button
-                      key={field.key}
-                      type="button"
-                      onClick={() => {
-                        onPick(step.id, field.key);
-                        setOpen(false);
-                      }}
-                      className="flex w-full items-baseline gap-2 px-3 py-[5px] text-left hover:bg-surface-2"
-                    >
-                      <span className="text-sm font-medium text-ink">{field.key}</span>
-                      <span
-                        className="ml-auto truncate font-mono text-xs text-ink-3"
-                        title={field.sample}
-                      >
-                        {truncate(field.sample)}
-                      </span>
-                    </button>
-                  ))
                 )}
               </div>
-            ))
+              {!contract ? (
+                loading ? (
+                  // Rows rather than the word: the shape that is arriving is
+                  // a list, and a skeleton says how much of one (A4).
+                  <div className="flex flex-col gap-1.5 px-3 py-1.5" aria-label="Loading fields">
+                    <Skeleton className="h-3 w-2/3" />
+                    <Skeleton className="h-3 w-1/2" />
+                  </div>
+                ) : (
+                  <p className="px-3 py-1 text-sm text-ink-3">Nothing to show for this step yet.</p>
+                )
+              ) : contract.fields.length === 0 ? (
+                <p className="px-3 py-1 text-sm text-ink-3">
+                  {step.isTrigger
+                    ? 'Nothing has come through this trigger yet. Describe its fields on the trigger, or let it run once.'
+                    : "Nothing known about this step's output yet — run a test, or declare its fields."}
+                </p>
+              ) : fields.length === 0 ? (
+                <p className="px-3 py-1 text-sm text-ink-3">No field matches “{query}”.</p>
+              ) : (
+                <FieldRows
+                  fields={fields}
+                  depth={0}
+                  onPick={(expression) => onPick(step.id, expression)}
+                />
+              )}
+            </div>
+          ))
+        )}
+      </div>
+    </>
+  );
+}
+
+/** One level of the tree. A field with children is *itself* insertable — the
+ *  whole object is a legitimate thing to map — so the row is a button and the
+ *  children sit under it, rather than the parent being a disclosure you cannot
+ *  pick. */
+function FieldRows({
+  fields,
+  depth,
+  onPick,
+}: {
+  fields: ContractField[];
+  depth: number;
+  onPick: (expression: string) => void;
+}) {
+  return (
+    <div className={cn(depth > 0 && 'ml-3 border-l border-line pl-1')}>
+      {fields.map((field) => (
+        <div key={field.expression}>
+          <button
+            type="button"
+            onClick={() => onPick(field.expression)}
+            className="touch-row flex w-full items-baseline gap-2 px-3 py-[7px] text-left hover:bg-surface-2"
+          >
+            <span className="text-sm font-medium text-ink">{field.name}</span>
+            <span className="text-xs text-ink-3">{field.type}</span>
+            {field.required && (
+              <span className="text-xs text-ink-3" title="Always sent">
+                ·
+              </span>
+            )}
+            {field.sample !== null && (
+              <span className="ml-auto truncate font-mono text-xs text-ink-3" title={field.sample}>
+                {truncate(field.sample)}
+              </span>
+            )}
+          </button>
+          {field.children.length > 0 && (
+            <FieldRows fields={field.children} depth={depth + 1} onPick={onPick} />
           )}
         </div>
-      </PopoverContent>
-    </Popover>
+      ))}
+    </div>
   );
 }

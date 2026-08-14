@@ -23,6 +23,8 @@ from tamtree_sdk import BinaryRef, Item
 from tamtree_sdk.http_client import EgressPolicyError
 from tamtree_sdk.testing import NodeTestKit
 
+from ._contract import assert_matches_declaration
+
 
 async def test_slack_post_message() -> None:
     kit = (
@@ -39,6 +41,7 @@ async def test_slack_post_message() -> None:
         json_body={"channel": "#general", "text": "Hello"},
     )
     assert outputs["main"][0].json_["body"]["ok"] is True
+    assert_matches_declaration(SlackPostMessageNode, outputs)
 
 
 async def test_github_create_issue() -> None:
@@ -51,6 +54,7 @@ async def test_github_create_issue() -> None:
     outputs = await kit.run()
     kit.assert_request(0, method="POST", url="https://api.github.com/repos/acme/app/issues")
     assert outputs["main"][0].json_["body"]["number"] == 42
+    assert_matches_declaration(GitHubCreateIssueNode, outputs)
 
 
 async def test_telegram_send_message() -> None:
@@ -173,6 +177,7 @@ async def test_s3_put_object_uploads(monkeypatch: pytest.MonkeyPatch) -> None:
     assert kwargs["endpoint_url"] is None
     assert fake.put_calls == [{"Bucket": "my-bucket", "Key": "path/to/obj", "Body": b"hello"}]
     assert outputs["main"][0].json_ == {"bucket": "my-bucket", "key": "path/to/obj", "ok": True}
+    assert_matches_declaration(S3PutObjectNode, outputs)
 
 
 async def test_s3_put_object_propagates_error(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -268,6 +273,7 @@ async def test_s3_get_object_downloads_as_binary_ref(monkeypatch: pytest.MonkeyP
     assert fake.get_calls == [{"Bucket": "b", "Key": "photos/x.jpg"}]
     item = outputs["main"][0]
     assert item.json_ == {"bucket": "b", "key": "photos/x.jpg", "size_bytes": 9}
+    assert_matches_declaration(S3GetObjectNode, outputs)
     ref = (item.binary or {})["photo"]
     assert isinstance(ref, BinaryRef)
     assert ref.mime_type == "image/jpeg"
@@ -328,6 +334,7 @@ async def test_s3_list_objects_emits_one_item_per_object(monkeypatch: pytest.Mon
         "etag": '"e1"',
         "last_modified": modified.isoformat(),
     }
+    assert_matches_declaration(S3ListObjectsNode, outputs)
 
 
 async def test_s3_list_objects_clamps_max_keys(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -442,6 +449,7 @@ async def test_postgres_query_reads_rows(monkeypatch: pytest.MonkeyPatch) -> Non
         {"id": 1, "name": "alice"},
         {"id": 2, "name": "bob"},
     ]
+    assert_matches_declaration(PostgresQueryNode, outputs)
 
 
 async def test_postgres_query_propagates_error(monkeypatch: pytest.MonkeyPatch) -> None:

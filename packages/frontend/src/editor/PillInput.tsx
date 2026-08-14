@@ -12,12 +12,14 @@ import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
 
 import { cn } from '../lib/utils';
 import { CONTROL_CLASS } from './controls';
-import { makeRef, parseSegments, type Segment } from './expression-pills';
+import { makePathRef, parseSegments, type Segment } from './expression-pills';
+import type { RefLookup } from './pill-types';
 
 export interface PillInputHandle {
   /** Insert a reference pill at the caret (or append if the caret is elsewhere).
-   *  Inserts exactly the pill — no surrounding spaces (invariant I3). */
-  insertRef: (nodeId: string, field: string) => void;
+   *  Inserts exactly the pill — no surrounding spaces (invariant I3). `expression`
+   *  is the §6.7 subscript path a contract carries: `["customer"]["name"]`. */
+  insertRef: (nodeId: string, expression: string) => void;
   focus: () => void;
 }
 
@@ -29,6 +31,10 @@ interface PillInputProps {
   /** id → display name for the current graph; unknown ids still render as pills
    *  showing the raw id, styled as a warning. */
   nodeNames: Record<string, string>;
+  /** T3.9: what each referenced path is, from the upstream contracts. Absent
+   *  (or answering `undefined`) leaves every pill in its plain state — knowing
+   *  nothing must look different from knowing the field is wrong. */
+  lookup?: RefLookup;
   ref?: Ref<PillInputHandle>;
 }
 
@@ -46,6 +52,37 @@ function exprInner(raw: string): string {
   return raw.slice(2, -2).trim();
 }
 
+/** Paint one ref pill: its label, its state and its tooltip.
+ *
+ *  Two ways a ref can be wrong, and they read differently on purpose. A pill
+ *  naming a step that is not in the graph has lost its target — the step was
+ *  deleted or the flow was pasted in from elsewhere. A pill naming a *field*
+ *  the step's contract does not mention is pointed at the right step and the
+ *  wrong data, which is the far commoner mistake and the one that used to
+ *  surface only as a null at run time. Both warn; the tooltip says which.
+ *
+ *  The type rides in the label when we know it (T3.9): a mapping is a
+ *  type-matching exercise, and every competitor makes you remember. */
+function paintRef(
+  span: HTMLSpanElement,
+  seg: Extract<Segment, { kind: 'ref' }>,
+  nodeNames: Record<string, string>,
+  lookup?: RefLookup,
+): void {
+  const name = nodeNames[seg.nodeId];
+  const stepKnown = name !== undefined;
+  const info = lookup?.(seg.nodeId, seg.expression);
+  const fieldMissing = info?.known === false;
+  span.className = stepKnown && !fieldMissing ? REF_PILL : REF_PILL_UNKNOWN;
+  const type = info?.known ? info.type : undefined;
+  span.textContent = `${stepKnown ? name : seg.nodeId} · ${seg.field}${type ? ` · ${type}` : ''}`;
+  span.title = !stepKnown
+    ? `Unknown step "${seg.nodeId}" — ${seg.raw}`
+    : fieldMissing
+      ? `${name} doesn't produce ${seg.field} — ${seg.raw}`
+      : seg.raw;
+}
+
 /** Build the atomic pill element for a ref/expr segment. Labels are set via
  *  `textContent` (never innerHTML): step/field names come from user + run data
  *  and are treated as hostile. `data-raw` carries the verbatim source so
@@ -54,17 +91,14 @@ function buildPill(
   doc: Document,
   seg: Extract<Segment, { kind: 'ref' | 'expr' }>,
   nodeNames: Record<string, string>,
+  lookup?: RefLookup,
 ): HTMLSpanElement {
   const span = doc.createElement('span');
   span.setAttribute('contenteditable', 'false');
   span.setAttribute('data-raw', seg.raw);
   span.setAttribute('data-kind', seg.kind);
   if (seg.kind === 'ref') {
-    const name = nodeNames[seg.nodeId];
-    const known = name !== undefined;
-    span.className = known ? REF_PILL : REF_PILL_UNKNOWN;
-    span.textContent = `${known ? name : seg.nodeId} · ${seg.field}`;
-    span.title = known ? seg.raw : `Unknown step "${seg.nodeId}" — ${seg.raw}`;
+    paintRef(span, seg, nodeNames, lookup);
   } else {
     span.className = EXPR_PILL;
     span.textContent = `ƒx ${exprInner(seg.raw)}`;
@@ -75,11 +109,18 @@ function buildPill(
 
 /** Replace the editable root's children with the rendered segments of `value`.
  *  Allowed to reset the caret to the end — only runs on external changes. */
-function buildDom(el: HTMLElement, value: string, nodeNames: Record<string, string>): void {
+function buildDom(
+  el: HTMLElement,
+  value: string,
+  nodeNames: Record<string, string>,
+  lookup?: RefLookup,
+): void {
   const doc = el.ownerDocument;
   el.replaceChildren();
   for (const seg of parseSegments(value)) {
-    el.append(seg.kind === 'text' ? doc.createTextNode(seg.text) : buildPill(doc, seg, nodeNames));
+    el.append(
+      seg.kind === 'text' ? doc.createTextNode(seg.text) : buildPill(doc, seg, nodeNames, lookup),
+    );
   }
 }
 
@@ -87,16 +128,16 @@ function buildDom(el: HTMLElement, value: string, nodeNames: Record<string, stri
  *  rename — labels only; `data-raw` is untouched, so serialization is unchanged
  *  and no `onChange` fires. The nodeId/field come from `data-raw` (the canonical
  *  source), so relabeling is idempotent regardless of what the label shows. */
-function relabelPills(el: HTMLElement, nodeNames: Record<string, string>): void {
+function relabelPills(
+  el: HTMLElement,
+  nodeNames: Record<string, string>,
+  lookup?: RefLookup,
+): void {
   el.querySelectorAll<HTMLSpanElement>('span[data-kind="ref"]').forEach((span) => {
     const raw = span.getAttribute('data-raw') ?? '';
     const seg = parseSegments(raw)[0];
     if (!seg || seg.kind !== 'ref') return;
-    const name = nodeNames[seg.nodeId];
-    const known = name !== undefined;
-    span.className = known ? REF_PILL : REF_PILL_UNKNOWN;
-    span.textContent = `${known ? name : seg.nodeId} · ${seg.field}`;
-    span.title = known ? raw : `Unknown step "${seg.nodeId}" — ${raw}`;
+    paintRef(span, seg, nodeNames, lookup);
   });
 }
 
@@ -149,6 +190,7 @@ export function PillInput({
   multiline = false,
   ariaLabel,
   nodeNames,
+  lookup,
   ref,
 }: PillInputProps) {
   const editorRef = useRef<HTMLDivElement>(null);
@@ -158,9 +200,11 @@ export function PillInput({
   const onChangeRef = useRef(onChange);
   const multilineRef = useRef(multiline);
   const nodeNamesRef = useRef(nodeNames);
+  const lookupRef = useRef(lookup);
   onChangeRef.current = onChange;
   multilineRef.current = multiline;
   nodeNamesRef.current = nodeNames;
+  lookupRef.current = lookup;
 
   const emitChange = () => {
     const el = editorRef.current;
@@ -177,24 +221,31 @@ export function PillInput({
     const el = editorRef.current;
     if (!el) return;
     if (value !== lastEmittedRef.current) {
-      buildDom(el, value, nodeNamesRef.current);
+      buildDom(el, value, nodeNamesRef.current, lookupRef.current);
       lastEmittedRef.current = value;
     }
   }, [value]);
 
-  // Step rename: relabel pills in place (never rebuild, never emit).
+  // Step rename, or contracts arriving: relabel pills in place (never rebuild,
+  // never emit). A pill that gains its type the moment the contract lands must
+  // not cost the caret, and must not look like an edit to the parent.
   useEffect(() => {
     const el = editorRef.current;
-    if (el) relabelPills(el, nodeNames);
-  }, [nodeNames]);
+    if (el) relabelPills(el, nodeNames, lookup);
+  }, [nodeNames, lookup]);
 
   useImperativeHandle(
     ref,
     (): PillInputHandle => ({
-      insertRef: (nodeId, field) => {
+      insertRef: (nodeId, expression) => {
         const el = editorRef.current;
         if (!el) return;
-        const pill = buildPill(el.ownerDocument, makeRef(nodeId, field), nodeNamesRef.current);
+        const pill = buildPill(
+          el.ownerDocument,
+          makePathRef(nodeId, expression),
+          nodeNamesRef.current,
+          lookupRef.current,
+        );
         const sel = el.ownerDocument.getSelection();
         if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
           const range = sel.getRangeAt(0);
@@ -308,7 +359,7 @@ export function PillInput({
       const parsedPills = parseSegments(s).filter((seg) => seg.kind !== 'text').length;
       const domPills = el.querySelectorAll('[data-raw]').length;
       if (parsedPills !== domPills) {
-        buildDom(el, s, nodeNamesRef.current);
+        buildDom(el, s, nodeNamesRef.current, lookupRef.current);
         lastEmittedRef.current = s;
       }
     };

@@ -1,9 +1,8 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { InsertDataMenu, resolveTriggerFields } from './InsertDataMenu';
-import type { PinnedData } from './types';
+import { filterFields, InsertDataMenu } from './InsertDataMenu';
+import type { ContractField, StepContract } from '../lib/flows';
 
 // Radix Popover positions against real layout jsdom lacks — standard shims.
 beforeAll(() => {
@@ -12,167 +11,302 @@ beforeAll(() => {
   window.HTMLElement.prototype.releasePointerCapture = vi.fn();
 });
 
+function field(overrides: Partial<ContractField> & { name: string }): ContractField {
+  return {
+    path: overrides.name,
+    expression: `["${overrides.name}"]`,
+    type: 'string',
+    required: false,
+    sample: null,
+    children: [],
+    ...overrides,
+  };
+}
+
+function contract(overrides: Partial<StepContract> = {}): StepContract {
+  return {
+    node_id: 'n1',
+    port: 'main',
+    provenance: 'observed',
+    json_schema: {},
+    fields: [],
+    drift: [],
+    sources: ['observed'],
+    sample_source: 'run',
+    run_id: 'run-1',
+    ...overrides,
+  };
+}
+
 function open(ui: React.ReactElement) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const result = render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+  const result = render(ui);
   fireEvent.click(screen.getByRole('button', { name: /insert data/i }));
   return result;
 }
 
-describe('InsertDataMenu', () => {
+describe('InsertDataMenu (T3.8)', () => {
   it('shows the empty state when there are no upstream steps', () => {
-    open(<InsertDataMenu steps={[]} pinnedData={{}} onPick={vi.fn()} />);
+    open(<InsertDataMenu steps={[]} contracts={{}} onPick={vi.fn()} />);
     expect(screen.getByText(/connect a step before this one/i)).toBeInTheDocument();
   });
 
-  it('lists fields from pinned data and picks one', () => {
+  it('lists a step’s fields with type and sample, and inserts the path', () => {
     const onPick = vi.fn();
-    const pinnedData: PinnedData = {
-      n1: [{ json: { email_body: 'Hi there', subject: 'Order #4' } }],
-    };
     open(
       <InsertDataMenu
         steps={[{ id: 'n1', name: 'Manual Trigger' }]}
-        pinnedData={pinnedData}
+        contracts={{
+          n1: contract({
+            fields: [field({ name: 'email_body', sample: 'Hi there' }), field({ name: 'subject' })],
+          }),
+        }}
         onPick={onPick}
       />,
     );
     expect(screen.getByText('Manual Trigger')).toBeInTheDocument();
-    expect(screen.getByText('email_body')).toBeInTheDocument();
-    // sample value shown (rendered as text)
-    expect(screen.getByText('Hi there')).toBeInTheDocument();
+    expect(screen.getByText('Hi there')).toBeInTheDocument(); // sample, as text
     fireEvent.click(screen.getByText('email_body'));
-    expect(onPick).toHaveBeenCalledWith('n1', 'email_body');
+    expect(onPick).toHaveBeenCalledWith('n1', '["email_body"]');
   });
 
-  it('marks a step unavailable when it has no pinned data and no run', () => {
-    open(
-      <InsertDataMenu
-        steps={[{ id: 'n1', name: 'HTTP Request' }]}
-        pinnedData={{}}
-        onPick={vi.fn()}
-      />,
-    );
-    expect(screen.getByText(/run a test to see this step/i)).toBeInTheDocument();
-  });
-});
-
-describe('trigger field sources (P12.2 TR10e c)', () => {
-  const SCHEMA = {
-    type: 'object',
-    properties: { order_id: { type: 'string' }, total: { type: 'number' } },
-  };
-  const SAMPLE = { item: { body: { order: 42 }, headers: { 'x-custom': 'kept' } } };
-
-  describe('resolveTriggerFields precedence', () => {
-    it('prefers the declared schema over an observed sample', () => {
-      const fields = resolveTriggerFields(SCHEMA, SAMPLE);
-      expect(fields.map((f) => f.key)).toEqual(['order_id', 'total']);
-    });
-
-    it('falls back to the sample when nothing is declared', () => {
-      expect(resolveTriggerFields(undefined, SAMPLE).map((f) => f.key)).toEqual([
-        'body',
-        'headers',
-      ]);
-    });
-
-    it('yields nothing when there is neither', () => {
-      expect(resolveTriggerFields(undefined, undefined)).toEqual([]);
-    });
-
-    it('falls through to the sample when the declaration is unusable', () => {
-      // A typo'd declaration must not strand the author with no fields.
-      for (const bad of ['{not json', {}, { type: 'object' }, [], 42, null]) {
-        expect(resolveTriggerFields(bad, SAMPLE).map((f) => f.key)).toEqual(['body', 'headers']);
-      }
-    });
-
-    it('accepts a schema stored as a JSON string', () => {
-      expect(resolveTriggerFields(JSON.stringify(SCHEMA), null).map((f) => f.key)).toEqual([
-        'order_id',
-        'total',
-      ]);
-    });
-
-    it('shows the declared type where a value would go', () => {
-      expect(resolveTriggerFields(SCHEMA, null)).toEqual([
-        { key: 'order_id', sample: 'string' },
-        { key: 'total', sample: 'number' },
-      ]);
-    });
-
-    it('offers nothing from a truncated sample marker', () => {
-      // `{truncated, bytes}` is our marker for an oversized payload — offering
-      // those as insertable fields would be worse than offering none.
-      expect(resolveTriggerFields(null, { truncated: true, bytes: 20000 })).toEqual([]);
-    });
-  });
-
-  it('offers a trigger its declared fields with no run and no pinned data', () => {
+  it('offers nested fields, each with the path a pill needs', () => {
+    // The half no top-level-keys menu could reach: `customer.name` is where
+    // most real payloads keep the thing you want to map.
     const onPick = vi.fn();
     open(
       <InsertDataMenu
-        steps={[{ id: 'hook', name: 'Webhook Trigger', isTrigger: true, triggerSchema: SCHEMA }]}
-        pinnedData={{}}
+        steps={[{ id: 'n1', name: 'Webhook' }]}
+        contracts={{
+          n1: contract({
+            fields: [
+              field({
+                name: 'customer',
+                type: 'object',
+                children: [
+                  {
+                    name: 'name',
+                    path: 'customer.name',
+                    expression: '["customer"]["name"]',
+                    type: 'string',
+                    required: false,
+                    sample: 'Ada',
+                    children: [],
+                  },
+                ],
+              }),
+            ],
+          }),
+        }}
         onPick={onPick}
       />,
     );
-    expect(screen.getByText('order_id')).toBeInTheDocument();
-    fireEvent.click(screen.getByText('order_id'));
-    expect(onPick).toHaveBeenCalledWith('hook', 'order_id');
+    fireEvent.click(screen.getByText('name'));
+    expect(onPick).toHaveBeenCalledWith('n1', '["customer"]["name"]');
   });
 
-  it('does not claim the fields came from a test run when a trigger sourced them', () => {
-    // The declared-schema fields above have never run — the subtitle must not
-    // say "From your last test run".
+  it('offers fields before anything has run, and says where they came from', () => {
     open(
       <InsertDataMenu
-        steps={[{ id: 'hook', name: 'Webhook Trigger', isTrigger: true, triggerSchema: SCHEMA }]}
-        pinnedData={{}}
+        steps={[{ id: 'hook', name: 'Webhook Trigger', isTrigger: true }]}
+        contracts={{
+          hook: contract({
+            node_id: 'hook',
+            provenance: 'authored',
+            sources: ['authored'],
+            sample_source: null,
+            run_id: null,
+            fields: [field({ name: 'order_id' })],
+          }),
+        }}
         onPick={vi.fn()}
       />,
     );
-    expect(screen.queryByText(/from your last test run/i)).toBeNull();
-    expect(screen.getByText(/from pinned data, a test run, or the trigger/i)).toBeInTheDocument();
+    expect(screen.getByText('order_id')).toBeInTheDocument();
+    expect(screen.getByText(/as described on the step/i)).toBeInTheDocument();
+    expect(screen.queryByText(/from the last run/i)).toBeNull();
+  });
+
+  it('flags a contract the last run disagreed with', () => {
+    open(
+      <InsertDataMenu
+        steps={[{ id: 'n1', name: 'HTTP Request' }]}
+        contracts={{
+          n1: contract({
+            provenance: 'declared',
+            fields: [field({ name: 'id' })],
+            drift: [
+              {
+                path: 'id',
+                kind: 'type_changed',
+                expected: 'string',
+                observed: 'integer',
+                detail: 'id was declared string but the last run produced integer.',
+              },
+            ],
+          }),
+        }}
+        onPick={vi.fn()}
+      />,
+    );
+    // Visible text, not a tooltip: a hover title says nothing on a tablet,
+    // and drift is the finding this whole pipeline exists to surface.
+    expect(
+      screen.getByText('id was declared string but the last run produced integer.'),
+    ).toBeInTheDocument();
   });
 
   it('tells a bare trigger what to do instead of "run a test"', () => {
     open(
       <InsertDataMenu
         steps={[{ id: 'hook', name: 'Webhook Trigger', isTrigger: true }]}
-        pinnedData={{}}
+        contracts={{ hook: contract({ node_id: 'hook', provenance: null, sources: [] }) }}
         onPick={vi.fn()}
       />,
     );
     expect(screen.getByText(/nothing has come through this trigger yet/i)).toBeInTheDocument();
   });
 
-  it('reads the last fire’s sample off the health endpoint when nothing is declared', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockImplementation((input: RequestInfo | URL) =>
-        Promise.resolve(
-          new Response(
-            JSON.stringify({
-              items: String(input).includes('/triggers')
-                ? [{ trigger_id: 't1', node_id: 'hook', last_sample: SAMPLE }]
-                : [],
-            }),
-            { status: 200, headers: { 'Content-Type': 'application/json' } },
-          ),
-        ),
-      ),
-    );
+  it('counts the differences it did not have room to show', () => {
+    const entry = (path: string) => ({
+      path,
+      kind: 'missing' as const,
+      expected: 'string',
+      observed: null,
+      detail: `${path} is declared but the last run did not produce it.`,
+    });
     open(
       <InsertDataMenu
-        steps={[{ id: 'hook', name: 'Webhook Trigger', isTrigger: true }]}
-        flowId="flow-1"
-        pinnedData={{}}
+        steps={[{ id: 'n1', name: 'HTTP Request' }]}
+        contracts={{
+          n1: contract({
+            provenance: 'declared',
+            fields: [field({ name: 'id' })],
+            drift: [entry('a'), entry('b'), entry('c')],
+          }),
+        }}
         onPick={vi.fn()}
       />,
     );
-    expect(await screen.findByText('body')).toBeInTheDocument();
-    expect(screen.getByText('headers')).toBeInTheDocument();
+    expect(screen.getByText(/\+2 more/)).toBeInTheDocument();
+  });
+
+  it('fetches only once the author reaches for data', () => {
+    const onOpen = vi.fn();
+    render(<InsertDataMenu steps={[]} contracts={{}} onPick={vi.fn()} onOpen={onOpen} />);
+    expect(onOpen).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /insert data/i }));
+    expect(onOpen).toHaveBeenCalled();
+  });
+
+  it('shows the shape arriving rather than "nothing here"', () => {
+    open(
+      <InsertDataMenu
+        steps={[{ id: 'n1', name: 'HTTP Request' }]}
+        contracts={{}}
+        loading
+        onPick={vi.fn()}
+      />,
+    );
+    expect(screen.getByLabelText('Loading fields')).toBeInTheDocument();
+    expect(screen.queryByText(/nothing to show/i)).toBeNull();
+  });
+
+  it('searches a long contract', () => {
+    open(
+      <InsertDataMenu
+        steps={[{ id: 'n1', name: 'HTTP Request' }]}
+        contracts={{
+          n1: contract({ fields: [field({ name: 'email' }), field({ name: 'phone' })] }),
+        }}
+        onPick={vi.fn()}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText('Search fields'), { target: { value: 'pho' } });
+    expect(screen.getByText('phone')).toBeInTheDocument();
+    expect(screen.queryByText('email')).toBeNull();
+  });
+});
+
+describe('filterFields', () => {
+  const tree: ContractField[] = [
+    field({
+      name: 'customer',
+      type: 'object',
+      children: [
+        {
+          name: 'name',
+          path: 'customer.name',
+          expression: '["customer"]["name"]',
+          type: 'string',
+          required: false,
+          sample: 'Ada',
+          children: [],
+        },
+      ],
+    }),
+    field({ name: 'total', type: 'number', sample: '12' }),
+  ];
+
+  it('keeps a parent whose child matches — the path to the hit', () => {
+    const [parent] = filterFields(tree, 'name');
+    expect(parent.name).toBe('customer');
+    expect(parent.children.map((child) => child.name)).toEqual(['name']);
+  });
+
+  it('matches on the sample too, since that is what a person recognizes', () => {
+    expect(filterFields(tree, 'ada')[0].children[0].name).toBe('name');
+  });
+
+  it('an empty query is not a filter', () => {
+    expect(filterFields(tree, '  ')).toEqual(tree);
+  });
+});
+
+describe('the tablet frame (T3.11)', () => {
+  /** Pin the viewport query the menu reads. */
+  function setNarrow(narrow: boolean) {
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn().mockImplementation((query: string) => ({
+        matches: narrow,
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    );
+  }
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  const menu = (
+    <InsertDataMenu
+      steps={[{ id: 'n1', name: 'Webhook' }]}
+      contracts={{ n1: contract({ fields: [field({ name: 'email' })] }) }}
+      onPick={vi.fn()}
+    />
+  );
+
+  it('becomes a bottom sheet under 1024px', () => {
+    // A 300px popover anchored inside a panel that is itself an overlay is a
+    // box you cannot reach the bottom of on a tablet.
+    setNarrow(true);
+    render(menu);
+    fireEvent.click(screen.getByRole('button', { name: /insert data/i }));
+    const sheet = screen.getByRole('dialog', { name: 'Insert data' });
+    expect(sheet).toBeInTheDocument();
+    expect(screen.getByText('email')).toBeInTheDocument();
+    // Tappable dismissal, not just Escape.
+    fireEvent.click(screen.getByRole('button', { name: 'Close insert data' }));
+    expect(screen.queryByRole('dialog', { name: 'Insert data' })).toBeNull();
+  });
+
+  it('stays an anchored popover on a desktop-width window', () => {
+    // Radix labels its popover `dialog` too, so the sheet's own furniture —
+    // the backdrop you tap to dismiss — is what tells the two apart.
+    setNarrow(false);
+    render(menu);
+    fireEvent.click(screen.getByRole('button', { name: /insert data/i }));
+    expect(screen.queryByRole('button', { name: 'Close insert data' })).toBeNull();
+    expect(screen.getByText('email')).toBeInTheDocument();
   });
 });

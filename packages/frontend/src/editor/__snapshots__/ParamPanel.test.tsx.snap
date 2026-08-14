@@ -995,7 +995,7 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
             <button
               aria-expanded="false"
               aria-haspopup="dialog"
-              class="inline-flex items-center gap-1 rounded-sm border border-line-2 bg-surface px-[8px] py-[3px] text-sm text-ink-2 hover:bg-surface-2"
+              class="touch-target inline-flex items-center gap-1 rounded-sm border border-line-2 bg-surface px-[8px] py-[3px] text-sm text-ink-2 hover:bg-surface-2"
               data-state="closed"
               type="button"
             >

@@ -4,15 +4,24 @@
  *  emits the serialized string on every edit, so pill↔ƒx is lossless by the
  *  P10.19 round-trip law — no separate parse/serialize step). Mode is transient
  *  component state (never persisted, invariant I1); the parent's per-node key
- *  resets it. Frontend-only. */
-import { useEffect, useRef } from 'react';
+ *  resets it. Frontend-only.
+ *
+ *  T3.9 added the checking layer: with the upstream contracts in hand, a pill
+ *  can say what type it carries, a pill pointing at a field nobody produces can
+ *  say so, and a string path feeding a number param can warn before the run
+ *  does. All three are hints — nothing here blocks an edit or a save. A
+ *  contract is descriptive (P12.2 TR10e) and can be wrong or stale; refusing an
+ *  expression on its word would make the editor's guess authoritative over the
+ *  author's intent. */
+import { useEffect, useMemo, useRef } from 'react';
 
-import { cn } from '../lib/utils';
-import { CONTROL_CLASS, toText } from './controls';
-import { makeRef } from './expression-pills';
+import { Textarea } from '../components/ui';
+import type { StepContract } from '../lib/flows';
+import { toText } from './controls';
+import { makePathRef, parseSegments } from './expression-pills';
 import { InsertDataMenu, type UpstreamRef } from './InsertDataMenu';
 import { PillInput, type PillInputHandle } from './PillInput';
-import type { PinnedData } from './types';
+import { fieldLookup, mismatchHint, type RefLookup } from './pill-types';
 
 interface ExpressionModeFieldProps {
   ariaLabel: string;
@@ -20,14 +29,16 @@ interface ExpressionModeFieldProps {
   onChange: (value: string) => void;
   /** ƒx (raw expression) vs pill view — owned by the parent's label-row toggle. */
   fxMode: boolean;
+  /** The param's declared type, for the T3.9 mismatch hint. */
+  paramType?: string;
   nodeNames?: Record<string, string>;
   upstreamSteps?: UpstreamRef[];
-  /** P12.2 TR10e (c): lets the menu read a trigger's stored payload sample. */
-  flowId?: string;
   /** Display names of upstream steps — the ƒx-mode `{{ }}` hint line. */
   upstreamNames: string[];
-  runId?: string;
-  pinnedData?: PinnedData;
+  /** T3.8: resolved contracts by node id (the panel fetches them once). */
+  contracts?: Record<string, StepContract | undefined>;
+  contractsLoading?: boolean;
+  onWantContracts?: () => void;
 }
 
 export function ExpressionModeField({
@@ -35,17 +46,23 @@ export function ExpressionModeField({
   value,
   onChange,
   fxMode,
+  paramType,
   nodeNames = {},
   upstreamSteps = [],
   upstreamNames,
-  runId,
-  flowId,
-  pinnedData = {},
+  contracts = {},
+  contractsLoading = false,
+  onWantContracts,
 }: ExpressionModeFieldProps) {
   const pillRef = useRef<PillInputHandle>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const firstRender = useRef(true);
   const text = toText(value);
+  const lookup: RefLookup = useMemo(() => fieldLookup(contracts), [contracts]);
+  const hint = useMemo(
+    () => mismatchHint(parseSegments(text), lookup, paramType, nodeNames),
+    [text, lookup, paramType, nodeNames],
+  );
 
   // On a mode switch (not initial mount), move focus into the newly shown editor.
   useEffect(() => {
@@ -67,13 +84,13 @@ export function ExpressionModeField({
   /** Insert a canonical reference. In pill mode the PillInput handles the caret;
    *  in ƒx mode splice the raw `{{ … }}` at the textarea selection (I3: exactly
    *  the ref, no surrounding spaces) and return focus after it. */
-  const insertRef = (nodeId: string, field: string) => {
+  const insertRef = (nodeId: string, expression: string) => {
     if (!fxMode) {
-      pillRef.current?.insertRef(nodeId, field);
+      pillRef.current?.insertRef(nodeId, expression);
       return;
     }
     const el = textareaRef.current;
-    const raw = makeRef(nodeId, field).raw;
+    const raw = makePathRef(nodeId, expression).raw;
     if (!el) {
       onChange(text + raw);
       return;
@@ -91,10 +108,10 @@ export function ExpressionModeField({
   return (
     <div className="flex flex-col gap-1.5">
       {fxMode ? (
-        <textarea
+        <Textarea
           ref={textareaRef}
           rows={2}
-          className={cn(CONTROL_CLASS, 'font-mono text-sm leading-relaxed')}
+          className="font-mono text-sm leading-relaxed"
           aria-label={ariaLabel}
           spellCheck={false}
           value={text}
@@ -107,17 +124,19 @@ export function ExpressionModeField({
           onChange={onChange}
           ariaLabel={ariaLabel}
           nodeNames={nodeNames}
+          lookup={lookup}
         />
       )}
       <div>
         <InsertDataMenu
           steps={upstreamSteps}
-          runId={runId}
-          flowId={flowId}
-          pinnedData={pinnedData}
+          contracts={contracts}
+          loading={contractsLoading}
+          onOpen={onWantContracts}
           onPick={insertRef}
         />
       </div>
+      {hint && <p className="text-sm text-warn-ink">{hint}</p>}
       {fxMode && upstreamNames.length > 0 && (
         <p className="text-sm text-ink-3">
           Insert data with <code className="font-mono text-ink-2">{'{{ }}'}</code> from{' '}

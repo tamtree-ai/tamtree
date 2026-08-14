@@ -191,6 +191,56 @@ export interface RunOutput {
   ports: Record<string, Array<{ json: Record<string, unknown> }>>;
 }
 
+/** Where a step's output contract came from (server `SchemaProvenance`, T3.3),
+ *  strongest first: the flow's author typed it, the node declared it, it was
+ *  worked out from the step's own configuration, or it is simply what came out
+ *  of the last run. */
+export type SchemaProvenance = 'authored' | 'declared' | 'inferred' | 'observed';
+
+/** One insertable field of a step's contract (server `ContractField`).
+ *  `expression` is the subscript path to append to a `$json` /
+ *  `$node(...).json` reference — §6.7 has no dot access, so it reads
+ *  `["customer"]["name"]`, never `.customer.name`. */
+export interface ContractField {
+  name: string;
+  /** The same path for a human: `customer.name`, `items[0].sku`. */
+  path: string;
+  expression: string;
+  /** `string` / `number` / …, `a | b` for a widened union, `any` for unknown. */
+  type: string;
+  required: boolean;
+  /** A value off observed data, truncated; `null` for a pure declaration. */
+  sample: string | null;
+  children: ContractField[];
+}
+
+/** One way the last run disagreed with what the step promised (server
+ *  `SchemaDrift`). Nothing fails on it — it is a badge, which is the point:
+ *  everywhere else a stale schema stays quietly wrong until a run breaks. */
+export interface SchemaDrift {
+  path: string;
+  kind: 'missing' | 'extra' | 'type_changed';
+  expected: string | null;
+  observed: string | null;
+  detail: string;
+}
+
+/** A step's resolved output contract (server `StepContractOut`) — the one
+ *  thing the pill menu, the form seeder and the validator all read. */
+export interface StepContract {
+  node_id: string;
+  port: string;
+  /** `null` when nothing is known about this step yet. */
+  provenance: SchemaProvenance | null;
+  json_schema: Record<string, unknown>;
+  fields: ContractField[];
+  drift: SchemaDrift[];
+  /** Every provenance that had something to say, strongest first. */
+  sources: SchemaProvenance[];
+  sample_source: 'pinned' | 'run' | null;
+  run_id: string | null;
+}
+
 /** One published (or gating) version in a flow's history (server `FlowVersionOut`). */
 export interface FlowVersion {
   version: number;
@@ -405,6 +455,24 @@ export const getNodeOutput = (runId: string, nodeId: string) =>
   api<NodeOutput>(`/api/runs/${runId}/nodes/${nodeId}/output`);
 
 export const getRunOutput = (runId: string) => api<RunOutput>(`/api/runs/${runId}/output`);
+
+/** T3.3: what this step emits, merged from every provenance there is. Read
+ *  against the *draft*, so it describes the flow being edited rather than the
+ *  one last published. `runId` pins the samples to a particular run; without
+ *  one the server takes the most recent run that produced output. */
+export const getStepContract = (
+  flowId: string,
+  nodeId: string,
+  options: { port?: string; runId?: string } = {},
+) => {
+  const params = new URLSearchParams();
+  if (options.port) params.set('port', options.port);
+  if (options.runId) params.set('run_id', options.runId);
+  const query = params.toString();
+  return api<StepContract>(
+    `/api/flows/${flowId}/steps/${encodeURIComponent(nodeId)}/contract${query ? `?${query}` : ''}`,
+  );
+};
 
 /**
  * Answer a run parked on an approval gate. A 409 means someone else — or the

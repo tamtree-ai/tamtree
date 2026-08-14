@@ -71,6 +71,55 @@ def _asset_json(info: AssetInfo) -> dict[str, Any]:
     }
 
 
+#: §17.12 `declared`: the library row every asset node emits, declared beside
+#: the function that writes it (`_asset_json`) so the two move together. Every
+#: key is unconditional there, so every key is required — which is what makes
+#: a missing one worth a badge.
+ASSET_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "id": {"type": "string"},
+        "name": {"type": "string"},
+        "kind": {"type": "string"},
+        "mime_type": {"type": "string"},
+        "size_bytes": {"type": "integer"},
+        "source": {"type": "string"},
+        "content_hash": {"type": "string"},
+        "metadata": {"type": "object"},
+        # Null on an asset created outside a run, so untyped rather than a
+        # string that sometimes is not one.
+        "created_by_run_id": {},
+        "created_at": {"type": "string"},
+        "updated_at": {"type": "string"},
+    },
+    "required": [
+        "id",
+        "name",
+        "kind",
+        "mime_type",
+        "size_bytes",
+        "source",
+        "content_hash",
+        "metadata",
+        "created_at",
+        "updated_at",
+    ],
+}
+
+
+def _asset_port(
+    extra: dict[str, Any] | None = None, required: list[str] | None = None
+) -> dict[str, Any]:
+    """The main port of an asset node: the library row, plus whatever that node
+    adds to it."""
+    schema = dict(ASSET_SCHEMA)
+    if extra:
+        schema["properties"] = {**ASSET_SCHEMA["properties"], **extra}
+    if required:
+        schema["required"] = [*ASSET_SCHEMA["required"], *required]
+    return {"name": "main", "output_schema": schema}
+
+
 class SaveAssetNode:
     """Persist each input item's binary attachment(s) into the workspace Asset
     Library. One asset per binary (an item with several attachments yields
@@ -82,6 +131,7 @@ class SaveAssetNode:
     manifest: ClassVar[NodeManifest] = _manifest(
         name="tamtree.save_asset",
         display_name="Save Asset",
+        outputs=[_asset_port({"deduped": {"type": "boolean"}}, ["deduped"])],
         description="Saves a file from the flow into your reusable Asset Library.",
         category="Files & media",
         params=[
@@ -168,6 +218,7 @@ class LoadAssetNode:
     manifest: ClassVar[NodeManifest] = _manifest(
         name="tamtree.load_asset",
         display_name="Load Asset",
+        outputs=[_asset_port()],
         description="Loads a file from your Asset Library into the flow.",
         category="Files & media",
         params=[
@@ -231,6 +282,7 @@ class ListAssetsNode:
     manifest: ClassVar[NodeManifest] = _manifest(
         name="tamtree.list_assets",
         display_name="List Assets",
+        outputs=[_asset_port()],
         description="Lists files in your Asset Library, filtered by type, source, or tags.",
         category="Files & media",
         inputs=[],

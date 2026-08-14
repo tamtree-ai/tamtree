@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { runCode, type CodeInputRow, type CodeTestResult } from '../lib/code';
+import { schemaFromItems } from './schema-rows';
 import { cn } from '../lib/utils';
 
 type Tab = 'output' | 'logs' | 'error';
@@ -100,10 +101,13 @@ export function CodeRunSection({
   disabled,
   onFixWithAi,
   runButtonRef,
+  onAdoptShape,
 }: CodeRunState & {
   onFixWithAi?: () => void;
   /** So a Fix-with-AI apply can move focus here (CP-C4 decision 3). */
   runButtonRef?: React.Ref<HTMLButtonElement>;
+  /** T3.10: write this run's shape into the step's output contract. */
+  onAdoptShape?: (schema: unknown) => void;
 }) {
   // The tab the user picked; until then the result decides (an error opens on
   // Error, a success on Output) so the interesting pane is always in front.
@@ -164,7 +168,29 @@ export function CodeRunSection({
 
           {active === 'output' &&
             (result.ok ? (
-              <pre className={PANEL_CLASS}>{JSON.stringify(result.items ?? [], null, 2)}</pre>
+              <>
+                <pre className={PANEL_CLASS}>{JSON.stringify(result.items ?? [], null, 2)}</pre>
+                {onAdoptShape && (result.items?.length ?? 0) > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onAdoptShape(schemaFromItems(result.items ?? []))}
+                      className="rounded-btn border border-line-2 px-2.5 py-1.5 text-sm font-semibold text-ink-2 hover:bg-surface-2"
+                    >
+                      Use this shape
+                    </button>
+                    {/* Windmill infers a code step's *inputs* from its
+                        signature; no orchestrator infers its outputs, so a
+                        substring step's downstream fields are a mystery
+                        everywhere. One click closes that, and the result is
+                        editable rows — a statement the author has seen, not a
+                        guess the product made silently. */}
+                    <span className="text-sm text-ink-3">
+                      Fills “What this step produces”, so later steps can offer these fields.
+                    </span>
+                  </div>
+                )}
+              </>
             ) : (
               <p className="text-sm text-ink-3">
                 This run didn’t finish, so there’s no output. See the Error tab.

@@ -128,3 +128,47 @@ describe('Fix with AI (CN7/T4.3)', () => {
     expect(screen.queryByRole('button', { name: /fix with ai/i })).not.toBeInTheDocument();
   });
 });
+
+describe('adopt the run’s shape (T3.10)', () => {
+  const ran: CodeTestResult = {
+    ok: true,
+    items: [{ json: { title: 'A', words: 3 } }, { json: { title: 'B', words: 5, draft: true } }],
+    duration_ms: 7,
+  };
+
+  it('promotes the whole run’s shape, merged across items', () => {
+    const onAdoptShape = vi.fn();
+    render(<CodeRunSection {...idle} result={ran} onAdoptShape={onAdoptShape} />);
+    fireEvent.click(screen.getByRole('button', { name: /use this shape/i }));
+    expect(onAdoptShape).toHaveBeenCalledWith({
+      type: 'object',
+      properties: {
+        title: { type: 'string', examples: ['A'] },
+        words: { type: 'integer', examples: [3] },
+        draft: { type: 'boolean', examples: [true] },
+      },
+    });
+  });
+
+  it('offers nothing to adopt when the run produced no items', () => {
+    render(
+      <CodeRunSection
+        {...idle}
+        result={{ ok: true, items: [], duration_ms: 2 }}
+        onAdoptShape={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: /use this shape/i })).not.toBeInTheDocument();
+  });
+
+  it('offers nothing to adopt from a failed run', () => {
+    render(
+      <CodeRunSection
+        {...idle}
+        result={{ ok: false, error: 'boom', duration_ms: 1 }}
+        onAdoptShape={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: /use this shape/i })).not.toBeInTheDocument();
+  });
+});

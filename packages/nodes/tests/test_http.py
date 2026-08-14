@@ -8,6 +8,8 @@ from tamtree_nodes import HttpRequestNode
 from tamtree_sdk import BinaryRef, Item
 from tamtree_sdk.testing import NodeTestKit
 
+from ._contract import assert_matches_declaration
+
 
 async def test_requests_once_per_input_item_with_per_item_url() -> None:
     kit = (
@@ -34,6 +36,7 @@ async def test_requests_once_per_input_item_with_per_item_url() -> None:
     assert bodies[0]["body"] == {"id": 1}
     assert bodies[1]["status"] == 404
     assert bodies[1]["body"] == "missing"
+    assert_matches_declaration(HttpRequestNode, outputs)
 
 
 async def test_sends_method_headers_query_and_json_body() -> None:

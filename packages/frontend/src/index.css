@@ -619,6 +619,43 @@
   box-shadow: var(--shadow-bar);
 }
 
+/* ── Touch (T3.11) ──────────────────────────────────────────────────────────
+   Apple's HIG floor is 44×44, and every dense editor control in this tree is
+   ~34px because it was drawn for a mouse. Rather than grow every control for
+   everyone — which would cost the density a desktop editor is built on — the
+   floor applies on **coarse pointers only**, which is the population it exists
+   for. `pointer: coarse` and not a width query: a 1280px tablet is still a
+   finger, and a 900px browser window on a laptop is still a mouse.
+
+   `touch-target` is for anything you tap; `touch-row` is for a list row, where
+   the height belongs to the row and the label inside it should not stretch. */
+@utility touch-target {
+  @media (pointer: coarse) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+@utility touch-row {
+  @media (pointer: coarse) {
+    min-height: 44px;
+    align-items: center;
+  }
+}
+
+/* A checkbox is the one control that must NOT grow — a 44px tick box reads as
+   a panel, not a checkbox. What grows is the label around it, which is what
+   the finger lands on. Put this on a wrapper around a `Checkbox` that has a
+   `label`; the primitive renders that label as its root element. */
+@utility touch-check {
+  @media (pointer: coarse) {
+    & > label {
+      min-height: 44px;
+      align-items: center;
+    }
+  }
+}
+
 /* ── Button relief ──────────────────────────────────────────────────────────
    The whole treatment lives in :hover/:active — at rest a button is as flat as
    a panel, and hairline-first is still the rule. Pressed, it gets a 1px raise,

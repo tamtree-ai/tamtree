@@ -1262,6 +1262,7 @@ class PortSpec(BaseModel):
                   "ai_persona", "ai_skill", "ai_guardrail"] = "main"
     required: bool = False
     max_connections: int | None = None
+    output_schema: dict[str, Any] | None = None   # what this port carries (§17.12)
 
 class ParamOption(BaseModel):
     value: str; label: str
@@ -1293,7 +1294,7 @@ class NodeManifest(BaseModel):
     http: HttpOperationSpec | None = None              # declarative connectors (WS2)
 ```
 
-**`CONTRACTS_VERSION` (`tamtree_sdk._version`) is the semver a plugin compiles against** — the `[contracts] sdk` value in its `tamtree-plugin.toml`, and a mismatch is refused at boot with a clear error (§17.8, P0.6). It moves when this section's shapes move: **currently `1.25.0`**, raised from 1.13.0 by the workflow-nodes set (WS2) plus subsequent additive workstreams (see git history on `packages/sdk/tamtree_sdk/_version.py` for the full chain — this note tracks the current value, not every intervening bump), most recently the private-repo skills set, which added the `tamtree_sdk.git_auth` module (new importable surface; no Protocol gained a member, and `SkillSource.fetch` still takes a plain dict). Additive changes take the minor; anything a compiled plugin could observe as a break takes the major.
+**`CONTRACTS_VERSION` (`tamtree_sdk._version`) is the semver a plugin compiles against** — the `[contracts] sdk` value in its `tamtree-plugin.toml`, and a mismatch is refused at boot with a clear error (§17.8, P0.6). It moves when this section's shapes move: **currently `1.26.0`**, raised from 1.13.0 by the workflow-nodes set (WS2) plus subsequent additive workstreams (see git history on `packages/sdk/tamtree_sdk/_version.py` for the full chain — this note tracks the current value, not every intervening bump), most recently the private-repo skills set, which added the `tamtree_sdk.git_auth` module (new importable surface; no Protocol gained a member, and `SkillSource.fetch` still takes a plain dict), and then the schema pipeline, which added `tamtree_sdk.contract` and `PortSpec.output_schema` (§17.12). Additive changes take the minor; anything a compiled plugin could observe as a break takes the major.
 
 ### 17.3 Execution context (what a programmatic node sees)
 
@@ -1880,6 +1881,80 @@ spec:
 ```
 
 **Governance:** `apiVersion` bumps follow §20.3 (append-only within a major; deprecation window across minors). The §13 round-trip suite asserts: editor-saved JSON → YAML → model → JSON is identity; every `examples/` file validates; an unknown `apiVersion` or `kind` fails import with a clear error, never a partial install.
+
+### 17.12 Step output contracts (`tamtree_sdk.contract`)
+
+Every step has one **resolved output contract**: the shape it emits, computed
+from the best source available and tagged with where that came from. It is what
+the editor reads to offer typed fields — the pill menu, form seeding, mapping
+validation — instead of waiting for a run and reading one item's top-level keys.
+
+Four provenances, strongest first (`PROVENANCE_ORDER`):
+
+| provenance | source | who says so |
+|---|---|---|
+| `authored` | a node param the user filled in — a trigger's `input_schema`, and a Code node's adopted shape | the person editing this flow |
+| `declared` | `PortSpec.output_schema` on the manifest | the node's author, for every instance everywhere |
+| `inferred` | worked out from the step's own configuration — the Code node's `output_schema`, filled by "Use this shape" after a run | the product, reviewed by the author |
+| `observed` | the last run's actual output, inferred from the data | the run |
+
+**Structure follows that order; samples always come from observed data**, because
+it is the only source that has values. `authored` leads `declared` because
+someone typing a schema over a manifest's is correcting it on purpose.
+
+Three rules, held in one module so there is one answer to each:
+
+1. **Inference never invents a requirement.** `required` is not emitted from
+   observed data — one payload carrying a field is not a promise about the next.
+2. **A null is unknown, not absent.** `{"tag": null}` yields an untyped field,
+   never no field.
+3. **Observed never silently overrides a declaration.** Where both exist they
+   are cross-checked and the differences are reported as **drift**
+   (`missing` / `extra` / `type_changed`) on the step, not resolved in silence.
+   `missing` fires only for a field the schema marks **required** — `required`
+   is how a schema says "always", and a declared-but-optional field absent from
+   one run is that field being optional. Without that rule every node with a
+   conditional field badges itself on a good run, and a badge that cries wolf
+   is a badge nobody reads.
+
+Nothing here is enforced at run time: a contract is descriptive (P12.2 TR10e's
+rule for `input_schema`, generalized), so drift is a badge in the editor rather
+than a run that fails. The dialect is JSON Schema's object vocabulary —
+`type`, `properties`, `items`, `required` — and nothing more (no `$ref`, no
+`oneOf`), because everything here has to round-trip through a typed-row editor
+that a non-developer uses.
+
+`GET /api/flows/{flow_id}/steps/{node_id}/contract?port=&run_id=` serves the
+resolved contract against the **draft**: the winning `json_schema`, flattened
+`fields` (each with a §6.7 subscript `expression` such as
+`["customer"]["name"]`), `drift`, and the `sources` that had anything to say.
+Viewer-visible — the samples are step output, so it sits exactly where the
+output-drawer read does. It degrades rather than fails: a step nobody has
+described and nothing has run returns an empty contract.
+
+**The stock nodes declare.** `HTTP Request`, the six response-shaped
+connectors (one shared `RESPONSE_SCHEMA` beside the `response_item` that emits
+it), the three S3 nodes, `Postgres — Run query` and the three asset nodes
+carry `output_schema` on their main port, so a fresh flow offers `status` /
+`headers` / `body`, an asset's library row, or a query's `rows` with nothing
+run. Each is held to it by a test that runs the node and refuses drift
+(`packages/nodes/tests/_contract.py`) — the badge authors see, pointed at us.
+A node that cannot state its shape unconditionally (Code, Set, the pass-through
+logic nodes, mode-switched search) declares nothing, which is the honest
+answer, and falls back to observed.
+
+`sample_source` names where the values came from: `pinned` (the author's
+pinned data), `run` (the last run inside a 30-day window), or `trigger` — a
+trigger's last *real* delivery (`trigger_state.last_sample`, P12.2 TR10e).
+The third exists because a test run hands a trigger an empty item, so the one
+step that starts every flow is the one a run tells you nothing about.
+
+The editor consumes only this: the `{{ }}` pill menu offers the contract's
+fields (nested paths included, which is why a reference pill's vocabulary
+covers chained subscripts), a pill shows its field's type and warns when the
+contract does not mention it, and a string path feeding a number param gets a
+hint. All hints, never blocks — a descriptive contract must not be able to
+refuse an author's expression.
 
 ---
 

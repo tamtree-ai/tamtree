@@ -87,6 +87,25 @@ class HttpRequestNode:
         display_name="HTTP Request",
         description="Calls a URL once per input item and outputs the response.",
         category="Flow",
+        # §17.12 `declared`: what a later step can map from this one before it
+        # has ever run. `body` is the endpoint's payload — untyped, because no
+        # manifest can know it, and **optional**, because a binary-response run
+        # emits the bytes as an attachment and no `body` at all. Declaring it
+        # required would badge every binary run as drift.
+        outputs=[
+            {
+                "name": "main",
+                "output_schema": {
+                    "type": "object",
+                    "properties": {
+                        "status": {"type": "integer", "examples": [200]},
+                        "headers": {"type": "object"},
+                        "body": {},
+                    },
+                    "required": ["status", "headers"],
+                },
+            }
+        ],
         # Optional: a flow that calls a public URL needs no credential, and the
         # editor renders the slot from this declaration alone (ParamPanel).
         credentials=[{"type": "api_key", "required": False}],

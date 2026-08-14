@@ -334,6 +334,60 @@ async def test_trigger_health_reports_a_recorded_fire(
     assert item["last_sample"] == {"item": {"id": "42", "status": "open"}}
 
 
+async def test_the_contract_reads_a_triggers_last_real_fire(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """T3.8: a trigger is the one step a test run says nothing about — it is
+    handed an empty item — so its last *real* delivery is what the contract
+    observes when nothing else has described it."""
+    response, flow_id = await _activate(api, _definition())
+    assert response.status_code == 200, response.text
+    row = await _poll_trigger_row(admin_engine, flow_id)
+    assert row is not None
+
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE trigger_state SET last_status = 'ok', last_fire_at = now(),"
+                " last_sample = CAST(:sample AS jsonb) WHERE trigger_id = :tid"
+            ),
+            {"tid": str(row.id), "sample": '{"item": {"id": "42", "open": true}}'},
+        )
+
+    contract = (await api.get(f"/api/flows/{flow_id}/steps/poll/contract")).json()
+    assert contract["provenance"] == "observed"
+    assert contract["sample_source"] == "trigger"  # a delivery, not a run
+    assert contract["run_id"] is None
+    assert [(f["name"], f["type"], f["sample"]) for f in contract["fields"]] == [
+        ("id", "string", "42"),
+        ("open", "boolean", "true"),
+    ]
+
+
+async def test_a_truncated_sample_offers_no_fields(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """An oversized delivery is stored as `{truncated, bytes}` — a fact about
+    storage, not a payload. Offering `truncated` and `bytes` as insertable
+    fields would be worse than offering none."""
+    response, flow_id = await _activate(api, _definition())
+    assert response.status_code == 200
+    row = await _poll_trigger_row(admin_engine, flow_id)
+    assert row is not None
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE trigger_state SET last_sample = CAST(:sample AS jsonb)"
+                " WHERE trigger_id = :tid"
+            ),
+            {"tid": str(row.id), "sample": '{"truncated": true, "bytes": 20000}'},
+        )
+
+    contract = (await api.get(f"/api/flows/{flow_id}/steps/poll/contract")).json()
+    assert contract["fields"] == []
+    assert contract["provenance"] is None
+
+
 async def test_trigger_attention_lists_errored_triggers_by_flow(
     api: httpx.AsyncClient, admin_engine: AsyncEngine
 ) -> None:

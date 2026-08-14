@@ -353,6 +353,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | `timeout_s` | `number` | no | `30` |  |
 | `network` | `options` | no | `off` | Code steps can't reach the internet unless you allow it. Listing specific websites is safer than full access. |
 | `network_hosts` | `collection` | no | `[]` | One host per row, like api.example.com. Subdomains are included. Only used with “Only these websites”. |
+| `output_schema` | `json` | no | — | The fields later steps can offer from this one, before it has run. Run your code and use “Use this shape” to fill it in. |
 | `materialize_binaries` | `boolean` | no | `False` | Give your code the attached files on disk: each incoming attachment appears at items[i].binary[name].path, and any file you list in output_files is saved back as an attachment. Self-hosted only. |
 
 ### `tamtree.crew`

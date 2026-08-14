@@ -476,6 +476,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/widgets/{widget_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Widget Run
+         * @description The visitor's own "stop" button: withdraw *their own* request, for any
+         *     parked state (`input` or `approval`), not only a pending approval gate.
+         *     Wraps `cancel_run` (v1.py) with the same auth + ownership shape as
+         *     `post_widget_message`/`stream_widget_run` — a visitor may only cancel a
+         *     run on a thread they own on this widget's flow, and a run they do not own
+         *     404s rather than 403s (a 403 would confirm the run exists at all).
+         */
+        post: operations["cancel_widget_run_v1_widgets__widget_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/widgets/{widget_id}/config": {
         parameters: {
             query?: never;
@@ -510,7 +535,8 @@ export interface paths {
          * Open Widget Conversation
          * @description Open (or reuse) the visitor's durable thread on the widget's crew flow.
          *     The thread binds the visitor as an `end_users` identity → untrusted
-         *     channel (§6.8) + cross-session memory (P6.4).
+         *     channel (§6.8) + cross-session memory (P6.4). `body.new` (the widget's
+         *     "New chat" button) skips the reuse and always opens a fresh thread.
          */
         post: operations["open_widget_conversation_v1_widgets__widget_id__conversation_post"];
         delete?: never;
@@ -1537,6 +1563,36 @@ export interface components {
             options?: {
                 [key: string]: string;
             } | null;
+        };
+        /**
+         * ContractField
+         * @description One insertable field of a resolved contract.
+         *
+         *     `expression` is the subscript path to append to a `$json` / `$node(...).json`
+         *     reference — §6.7 has no dot access, so it is `["customer"]["name"]`, never
+         *     `.customer.name`. `path` is the same thing for a human to read.
+         */
+        ContractField: {
+            /**
+             * Children
+             * @default []
+             */
+            children: components["schemas"]["ContractField"][];
+            /** Expression */
+            expression: string;
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /**
+             * Required
+             * @default false
+             */
+            required: boolean;
+            /** Sample */
+            sample?: string | null;
+            /** Type */
+            type: string;
         };
         /** ConversationCreate */
         ConversationCreate: {
@@ -5078,6 +5134,31 @@ export interface components {
              */
             severity: string;
         };
+        /**
+         * SchemaDrift
+         * @description One way the last run disagreed with what the step promised.
+         *
+         *     Nothing here fails a run: `input_schema` is descriptive, not enforced (P12.2
+         *     TR10e), and a declaration that has fallen behind reality is a thing to tell
+         *     the author about, not a reason to refuse their data. It is a badge because
+         *     the alternative — the state of the market — is a silently stale schema and a
+         *     mapping that breaks somewhere downstream, hours later.
+         */
+        SchemaDrift: {
+            /** Detail */
+            detail: string;
+            /** Expected */
+            expected?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "missing" | "extra" | "type_changed";
+            /** Observed */
+            observed?: string | null;
+            /** Path */
+            path: string;
+        };
         /** SearchChunkOut */
         SearchChunkOut: {
             /** Dense Rank */
@@ -5355,6 +5436,46 @@ export interface components {
         SkillVersionPage: {
             /** Items */
             items: components["schemas"]["SkillVersionOut"][];
+        };
+        /**
+         * StepContractOut
+         * @description What every downstream consumer reads: the pill menu, the form seeder,
+         *     the validator. None of them knows where the schema came from — that is the
+         *     point of resolving it in one place — except to *show* the provenance.
+         */
+        StepContractOut: {
+            /**
+             * Drift
+             * @default []
+             */
+            drift: components["schemas"]["SchemaDrift"][];
+            /**
+             * Fields
+             * @default []
+             */
+            fields: components["schemas"]["ContractField"][];
+            /**
+             * Json Schema
+             * @default {}
+             */
+            json_schema: {
+                [key: string]: unknown;
+            };
+            /** Node Id */
+            node_id: string;
+            /** Port */
+            port: string;
+            /** Provenance */
+            provenance?: ("declared" | "authored" | "inferred" | "observed") | null;
+            /** Run Id */
+            run_id?: string | null;
+            /** Sample Source */
+            sample_source?: ("pinned" | "run" | "trigger") | null;
+            /**
+             * Sources
+             * @default []
+             */
+            sources: ("declared" | "authored" | "inferred" | "observed")[];
         };
         /** StepOut */
         StepOut: {
@@ -6127,6 +6248,11 @@ export interface components {
             /** Items */
             items: components["schemas"]["VectorStoreOut"][];
         };
+        /** WidgetCancelIn */
+        WidgetCancelIn: {
+            /** Run Id */
+            run_id: string;
+        };
         /**
          * WidgetConfigOut
          * @description The public, secret-free display config the embed renders from.
@@ -6142,6 +6268,14 @@ export interface components {
             type: string;
             /** Widget Id */
             widget_id: string;
+        };
+        /** WidgetConversationIn */
+        WidgetConversationIn: {
+            /**
+             * New
+             * @default false
+             */
+            new: boolean;
         };
         /** WidgetConversationOut */
         WidgetConversationOut: {
@@ -7070,6 +7204,41 @@ export interface operations {
             };
         };
     };
+    cancel_widget_run_v1_widgets__widget_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                widget_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WidgetCancelIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_widget_config_v1_widgets__widget_id__config_get: {
         parameters: {
             query?: never;
@@ -7110,7 +7279,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["WidgetConversationIn"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             201: {

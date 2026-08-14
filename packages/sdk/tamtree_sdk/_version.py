@@ -279,4 +279,14 @@ from typing import Final
 # because both need it and neither may import the other (§20.2 rule 3), and
 # because two copies of the URL-scoping rule would be two chances to get wrong
 # the one thing it exists to get right. `^1.x` pins load unchanged.
-CONTRACTS_VERSION: Final = "1.25.0"
+# 1.26.0 (workflow-v3 phase 3, T3.1/T3.2): additive — a new `tamtree_sdk.contract`
+# module (the output-contract vocabulary: `SchemaProvenance`, `infer_schema`,
+# `merge_schemas`, `contract_fields`, `detect_drift`), and `PortSpec.output_schema`,
+# the *declared* provenance of what a port carries. Both optional: a manifest that
+# declares nothing validates exactly as before and its contract is filled in from
+# the last run instead, so every node ever written is unchanged. It lives in the
+# SDK rather than beside the API for 1.25.0's reason — the node manifest, the
+# engine and the server all read the same shape, and a second copy of the
+# inference rules would be a second answer to "is this field required?", which is
+# the one thing the module exists to answer once. `^1.x` pins load unchanged.
+CONTRACTS_VERSION: Final = "1.26.0"

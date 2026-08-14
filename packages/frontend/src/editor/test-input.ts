@@ -78,10 +78,15 @@ export function sampleFromSchema(schema: Record<string, unknown> | undefined): s
 }
 
 function emptyValueFor(spec: unknown): unknown {
-  const type =
+  const declared =
     spec !== null && typeof spec === 'object' && !Array.isArray(spec)
-      ? (spec as Record<string, unknown>)['type']
+      ? (spec as Record<string, unknown>)
       : undefined;
+  // T3.4 gave the author a place to type an example per field; a placeholder
+  // that shows their own example beats one that shows `""`.
+  const examples = declared?.['examples'];
+  if (Array.isArray(examples) && examples.length > 0) return examples[0];
+  const type = declared?.['type'];
   switch (type) {
     case 'number':
     case 'integer':
@@ -95,4 +100,34 @@ function emptyValueFor(spec: unknown): unknown {
     default:
       return '';
   }
+}
+
+/**
+ * T3.6 — one field of the typed test-input form, and the value edits that keep
+ * the form and the JSON tab the same document.
+ *
+ * The form is a *view over the text*, never a second source of truth: every
+ * edit parses the text, sets one key and re-serializes. Unknown keys the
+ * schema never mentioned survive untouched, which matters — a trigger's
+ * declaration is descriptive (P12.2 TR10e), so a payload legitimately carries
+ * more than it promises.
+ */
+export function setFieldInText(
+  text: string,
+  name: string,
+  value: unknown,
+): string {
+  const parsed = parseTestInput(text);
+  const current: Record<string, unknown> = parsed.ok && parsed.value ? { ...parsed.value } : {};
+  if (value === undefined) delete current[name];
+  else current[name] = value;
+  if (Object.keys(current).length === 0) return '';
+  return JSON.stringify(current, null, 2);
+}
+
+/** The value currently in the box for one field, or `undefined`. */
+export function fieldInText(text: string, name: string): unknown {
+  const parsed = parseTestInput(text);
+  if (!parsed.ok || !parsed.value) return undefined;
+  return parsed.value[name];
 }

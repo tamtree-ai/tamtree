@@ -60,7 +60,7 @@ exports[`ParamPanel field rendering > renders the boolean field 1`] = `
       </div>
     </header>
     <div
-      class="mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4"
+      class="mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*]:max-w-[820px]"
     >
       <div
         class="flex items-start justify-between gap-3"
@@ -156,7 +156,7 @@ exports[`ParamPanel field rendering > renders the code field 1`] = `
       </div>
     </header>
     <div
-      class="mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4"
+      class="mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*]:max-w-[820px]"
     >
       <div
         class="flex flex-col gap-1.5"
@@ -301,7 +301,7 @@ exports[`ParamPanel field rendering > renders the collection field 1`] = `
       </div>
     </header>
     <div
-      class="mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4"
+      class="mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*]:max-w-[820px]"
     >
       <div
         class="flex flex-col gap-1.5"
@@ -388,7 +388,7 @@ exports[`ParamPanel field rendering > renders the credential field 1`] = `
       </div>
     </header>
     <div
-      class="mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4"
+      class="mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*]:max-w-[820px]"
     >
       <div
         class="flex flex-col gap-1.5"
@@ -514,7 +514,7 @@ exports[`ParamPanel field rendering > renders the json field 1`] = `
       </div>
     </header>
     <div
-      class="mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4"
+      class="mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*]:max-w-[820px]"
     >
       <div
         class="flex flex-col gap-1.5"
@@ -601,7 +601,7 @@ exports[`ParamPanel field rendering > renders the load_options field 1`] = `
       </div>
     </header>
     <div
-      class="mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4"
+      class="mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*]:max-w-[820px]"
     >
       <div
         class="flex flex-col gap-1.5"
@@ -711,7 +711,7 @@ exports[`ParamPanel field rendering > renders the multi_options field 1`] = `
       </div>
     </header>
     <div
-      class="mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4"
+      class="mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*]:max-w-[820px]"
     >
       <div
         class="flex flex-col gap-1.5"
@@ -809,7 +809,7 @@ exports[`ParamPanel field rendering > renders the notice field 1`] = `
       </div>
     </header>
     <div
-      class="mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4"
+      class="mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*]:max-w-[820px]"
     >
       <div
         class="flex gap-2 rounded-btn border border-line bg-surface-2 px-3 py-2.5 text-sm text-ink-2"
@@ -888,7 +888,7 @@ exports[`ParamPanel field rendering > renders the number field 1`] = `
       </div>
     </header>
     <div
-      class="mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4"
+      class="mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*]:max-w-[820px]"
     >
       <div
         class="flex flex-col gap-1.5"
@@ -969,7 +969,7 @@ exports[`ParamPanel field rendering > renders the options field 1`] = `
       </div>
     </header>
     <div
-      class="mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4"
+      class="mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*]:max-w-[820px]"
     >
       <div
         class="flex flex-col gap-1.5"
@@ -1079,7 +1079,7 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
       </div>
     </header>
     <div
-      class="mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4"
+      class="mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*]:max-w-[820px]"
     >
       <div
         class="flex flex-col gap-1.5"
@@ -1196,7 +1196,7 @@ exports[`manifest credential slots > matches the snapshot for a credential slot 
       </div>
     </header>
     <div
-      class="mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4"
+      class="mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*]:max-w-[820px]"
     >
       <div
         class="flex flex-col gap-1.5"

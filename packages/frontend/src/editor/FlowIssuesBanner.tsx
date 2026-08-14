@@ -46,10 +46,20 @@ export function FlowIssuesBanner({
     ? TONE.resource
     : TONE.workflow;
   return (
+    /* I5 (phase 4): a floating card over the canvas, not a strip above it.
+       As a bordered row it pushed the canvas down every time it appeared and
+       back up when dismissed — the graph jumped under the pointer at the exact
+       moment the author was reading about a problem in it. Floating also gives
+       it somewhere to live in focus mode, where there is no chrome to sit
+       under. `pointer-events-auto` because the layer around it is `none`, so
+       the canvas stays pannable everywhere the card is not. */
     <div
       role="alert"
       data-testid="flow-issues-banner"
-      className={cn('border-b px-4 py-2.5', tone)}
+      className={cn(
+        'pointer-events-auto w-full max-w-2xl rounded-btn border px-4 py-2.5 shadow-pop backdrop-blur',
+        tone,
+      )}
     >
       <div className="flex items-start gap-3">
         <p className="flex-1 text-sm font-[650]">

@@ -43,6 +43,7 @@ import { AUTOSAVE_ENABLED, SaveStatus, type SaveState } from '../editor/SaveStat
 import { useFocusMode } from '../editor/editor-prefs';
 import { FlowCanvas } from '../editor/FlowCanvas';
 import { FlowSettingsDialog } from '../editor/FlowSettingsDialog';
+import { cn } from '../lib/utils';
 import { GateStatusBanner } from '../editor/GateStatusBanner';
 import { PublishControls } from '../editor/PublishControls';
 import { VersionHistoryDialog } from '../editor/VersionHistoryDialog';
@@ -792,18 +793,31 @@ export function FlowEditorPage() {
           {actionCluster}
         </div>
       )}
-      <FlowIssuesBanner
-        issues={refusalIssues}
-        fallbackMessage={refusalMessage}
-        onSelectNode={setIssueFocusNodeId}
-        onDismiss={() => setRefusal(null)}
-      />
-      <GateStatusBanner
-        flowId={id}
-        publishStatus={flow!.publish_status}
-        onSettled={onGateSettled}
-      />
       <div className="relative min-h-0 flex-1">
+        {/* I5's second half: the refusal and gate banners float over the canvas
+            top edge instead of pushing it down. In focus mode they clear the
+            floating pills rather than landing on them — the pills own `top-3`,
+            so the banners start below the row they occupy. `z-30` puts them
+            under those pills, which is the right loser for an overlap: Publish
+            and the run state must stay reachable while a banner is up. */}
+        <div
+          className={cn(
+            'pointer-events-none absolute inset-x-3 z-30 flex flex-col items-center gap-2',
+            focusMode ? 'top-16' : 'top-3',
+          )}
+        >
+          <FlowIssuesBanner
+            issues={refusalIssues}
+            fallbackMessage={refusalMessage}
+            onSelectNode={setIssueFocusNodeId}
+            onDismiss={() => setRefusal(null)}
+          />
+          <GateStatusBanner
+            flowId={id}
+            publishStatus={flow!.publish_status}
+            onSettled={onGateSettled}
+          />
+        </div>
         {focusMode && (
           /* `pointer-events-none` on the layer, `auto` on each pill: the canvas
               underneath must stay pannable everywhere the pills are not. */

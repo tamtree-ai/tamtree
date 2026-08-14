@@ -15,7 +15,24 @@ const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
 const SHOT_DIR = process.env.SHOT_DIR ?? '/tmp/canvas-v4-pr8';
 
-const rail = (page: Page) => page.getByRole('region', { name: 'Node library' });
+/**
+ * T4.3: the node library rail is deleted — every add goes through
+ * `AddStepDialog`, opened here from the canvas's own "Add step" button. The
+ * card's accessible name is its display name *and* its description, so the
+ * match is a prefix; `.first()` covers the step also appearing in the
+ * recently-used row.
+ */
+async function addStep(page: Page, name: string) {
+  await page.getByRole('button', { name: 'Add step' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add a step' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel('Search all steps').fill(name);
+  await dialog.getByRole('button', { name: new RegExp(`^${name}`, 'i') }).first().click();
+  await expect(dialog).toBeHidden();
+}
+
+/** The editor is ready once its standing add affordance is on screen. */
+const addStepButton = (page: Page) => page.getByRole('button', { name: 'Add step' });
 const nodes = (page: Page) => page.locator('.react-flow__node');
 const palette = (page: Page) => page.getByRole('dialog', { name: 'Command palette' });
 
@@ -29,7 +46,7 @@ async function newFlow(page: Page) {
   await page.getByRole('button', { name: 'New workflow' }).click();
   await page.getByRole('button', { name: 'Create & open canvas' }).click();
   await page.waitForURL('**/flows/*/edit');
-  await expect(rail(page)).toBeVisible();
+  await expect(addStepButton(page)).toBeVisible();
 }
 
 async function openPalette(page: Page) {
@@ -104,8 +121,7 @@ test.describe('canvas v4 empty state and ⌘K', () => {
   test('jumps to a step by name, bringing it back into view', async ({ page }) => {
     await newFlow(page);
     await nodes(page).first().click();
-    await rail(page).getByLabel('Search steps').fill('set fields');
-    await rail(page).getByRole('button', { name: /Set Fields/ }).click();
+    await addStep(page, 'Set Fields');
     await expect(nodes(page)).toHaveCount(2);
 
     // Pan the trigger well off its starting place first, so the jump has
@@ -131,18 +147,24 @@ test.describe('canvas v4 empty state and ⌘K', () => {
     await expect(page.locator('aside').last().locator('header')).toContainText('Manual Trigger');
   });
 
-  test('toggles the library and the minimap, and the labels follow', async ({ page }) => {
+  /* T4.3 deleted the node library, so "toggle the node library" is gone with
+     it — there is nothing above the canvas left to hide. The minimap half of
+     this test stands, and the panel is now also where the dock and focus mode
+     are reachable (T4.4/T4.7). */
+  test('toggles the minimap and the dock, and the labels follow', async ({ page }) => {
     await newFlow(page);
-    await expect(rail(page).getByRole('tab').first()).toBeVisible();
     let panel = await openPalette(page);
-    await panel.getByRole('button', { name: 'Hide the node library' }).click();
-    await page.waitForTimeout(300);
-    await expect(rail(page).getByRole('tab')).toHaveCount(0);
-
-    panel = await openPalette(page);
-    await expect(panel.getByRole('button', { name: 'Show the node library' })).toBeVisible();
+    await expect(panel.getByRole('button', { name: /node library/i })).toHaveCount(0);
     await panel.getByRole('button', { name: 'Hide the minimap' }).click();
     await expect(page.getByLabel('Workflow minimap')).toHaveCount(0);
+
+    panel = await openPalette(page);
+    await expect(panel.getByRole('button', { name: 'Show the minimap' })).toBeVisible();
+    await panel.getByRole('button', { name: 'Hide the panel' }).click();
+    await expect(page.getByRole('button', { name: 'Hide the panel' })).toHaveCount(0);
+
+    panel = await openPalette(page);
+    await expect(panel.getByRole('button', { name: 'Show the panel' })).toBeVisible();
   });
 
   /* Typing a step name and pressing Enter must never mean nothing. */

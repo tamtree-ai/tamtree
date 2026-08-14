@@ -1,0 +1,73 @@
+apiVersion: tamtree.dev/v1
+kind: Template
+metadata:
+  name: checklist-planner-desk
+  version: 1.0.0
+  description: >-
+    A chat desk over the Checkolo MCP server: create and manage planners
+    (checklists), items, sections, assignments, comments, and routines, and
+    check status/progress — the whole 41-tool Checkolo surface, talked to
+    through one Tamtree Agent. No custom node, no bundled MCP server: unlike
+    support-triage-suite and delivery-exception-suite, Checkolo is a real
+    external MCP server the importer already has connected, not fixture code
+    this package ships. Ships zero credentials — every external dependency
+    is a slot.
+  license: Apache-2.0
+  publisher: tamtree-examples
+spec:
+  requires:
+    models:
+      - capability: chat+tools
+        slot: primary
+    mcp:
+      - slot: checkolo
+        description: >-
+          Checkolo MCP server: planners (checklists), sections, items,
+          boards, assignments, comments, custom fields, and routines.
+        tools:
+          - add_comment
+          - archive_checklist
+          - assign_item
+          - complete_item
+          - complete_items_bulk
+          - create_board
+          - create_checklist
+          - create_checklist_from_template
+          - create_item
+          - create_items_bulk
+          - create_section
+          - delete_checklist
+          - delete_item
+          - delete_section
+          - get_checklist
+          - get_checklist_progress
+          - get_item
+          - get_routine_occurrence
+          - get_routine_streak
+          - get_workspace_overview
+          - list_assigned_items
+          - list_boards
+          - list_checklists
+          - list_comments
+          - list_custom_fields
+          - list_items
+          - list_overdue_items
+          - list_sections
+          - list_templates
+          - list_workspace_members
+          - list_workspaces
+          - move_item
+          - search_workspace
+          - set_checklist_status
+          - set_item_custom_field
+          - set_item_status
+          - set_routine_item_status
+          - unassign_item
+          - update_checklist
+          - update_item
+          - update_section
+  resources:
+    - personas/planner-voice.yaml
+    - policies/confirm-before-destructive.yaml
+    - agents/checklist-desk.yaml
+    - flows/checklist-desk-crew.yaml

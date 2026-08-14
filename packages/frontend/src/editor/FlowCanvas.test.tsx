@@ -189,6 +189,94 @@ describe('EditorSidePanel', () => {
     expect(container.querySelector('.fixed.inset-0')).toBeNull();
   });
 
+  // -- T4.4: the collapsible dock ---------------------------------------------
+
+  it('collapses the dock to a strip without unmounting what is inside it', () => {
+    // The whole reason the collapse is CSS and not a conditional render: an
+    // in-flight composer turn's EventSource and transcript must survive
+    // someone asking for canvas room, exactly as they survive a node click.
+    stubChatApi();
+    renderPanel({ showCrewChat: true, dockOpen: false, onToggleDock: vi.fn() });
+
+    const dock = screen.getByTestId('editor-dock');
+    expect(dock).not.toHaveAttribute('data-open');
+    expect(dock.className).toContain('hidden');
+    // Still in the tree, just not shown.
+    expect(screen.getByText('Test your crew')).toBeInTheDocument();
+  });
+
+  it('offers a way back in from the collapsed strip', () => {
+    stubChatApi();
+    const onToggleDock = vi.fn();
+    renderPanel({ showCrewChat: true, dockOpen: false, onToggleDock });
+
+    // Exactly one handle: the open panel's is hidden with the panel, so the
+    // only reachable one is the strip's.
+    const handles = screen
+      .getAllByTestId('dock-handle')
+      .filter((handle) => handle.closest('.hidden') === null);
+    expect(handles).toHaveLength(1);
+    expect(handles[0]).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(handles[0]);
+    expect(onToggleDock).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the panel and its collapse handle when the dock is open', () => {
+    stubChatApi();
+    renderPanel({ showCrewChat: true, dockOpen: true, onToggleDock: vi.fn() });
+
+    const dock = screen.getByTestId('editor-dock');
+    expect(dock).toHaveAttribute('data-open', 'true');
+    expect(dock.className).not.toContain('hidden');
+    expect(screen.getByTestId('dock-handle')).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('grows no collapse control for a caller that has no collapse to offer', () => {
+    // Tests and non-canvas callers pass neither prop; a handle that toggles
+    // nothing is worse than no handle.
+    stubChatApi();
+    renderPanel({ showCrewChat: true });
+    expect(screen.queryByTestId('dock-handle')).not.toBeInTheDocument();
+  });
+
+  it('keeps the strip out of the way of the occupants that need the room', () => {
+    // A member inspector or an agent config facet pre-empts the cell. Showing a
+    // 40px strip instead would leave the author with no way to edit either.
+    stubChatApi();
+    renderPanel({
+      showCrewChat: true,
+      dockOpen: false,
+      onToggleDock: vi.fn(),
+      selectedMember: {
+        id: 'member:agent_1:0',
+        type: 'member',
+        position: { x: 0, y: 0 },
+        data: {
+          member: {
+            id: 'member:agent_1:0',
+            agentNodeId: 'agent_1',
+            index: 0,
+            position: { x: 0, y: 0 },
+            name: 'Researcher',
+            description: 'finds sources',
+            toolCount: 0,
+            skillCount: 0,
+            member: { name: 'Researcher', description: 'finds sources' },
+          },
+        },
+      },
+    });
+    // The strip is not rendered at all, and the open panel's own handle rides
+    // its mounted-hidden wrapper — so nothing reachable offers to expand a dock
+    // that is not holding the cell.
+    expect(
+      screen.queryAllByTestId('dock-handle').filter((h) => h.closest('.hidden') === null),
+    ).toHaveLength(0);
+    // ...and the chat cell it would have expanded is the hidden one, so the
+    // member inspector has the column to itself.
+    expect(screen.getByTestId('editor-dock').className).toContain('hidden');
+  });
+
   it('pipeline without the composer shows the inspector empty state', () => {
     renderPanel({ showCrewChat: false, selected: null, selectedId: null });
     expect(screen.getByText(/select a step to configure/i)).toBeInTheDocument();
@@ -214,6 +302,107 @@ describe('EditorSidePanel', () => {
     // in-flight turn's EventSource and transcript survive the selection.
     expect(screen.getByRole('combobox', { name: 'Agent' })).toBeInTheDocument();
     expect(screen.getByText('Composer').closest('div.hidden')).not.toBeNull();
+  });
+
+  /* T1.1 — the expanded panel. It is laid over the canvas rather than docked
+     beside it, and closing it is a look at the workflow, not a deselection. */
+  it('lays the inspector over the canvas, stopping short of the left edge', () => {
+    stubChatApi();
+    renderPanel({
+      showCrewChat: false,
+      showComposer: true,
+      selected: agentNode(),
+      selectedId: 'agent_1',
+    });
+
+    const panel = screen.getByTestId('inspector-panel');
+    expect(panel).toHaveAttribute('data-open', 'true');
+    // The peek: a strip of workflow stays visible, given up entirely below the
+    // portrait-tablet break, where there is no room to spare.
+    expect(panel.className).toContain('left-[88px]');
+    expect(panel.className).toContain('max-lg:left-0');
+  });
+
+  it('closing the panel keeps the step selected and the panel mounted', () => {
+    stubChatApi();
+    renderPanel({
+      showCrewChat: false,
+      showComposer: true,
+      selected: agentNode(),
+      selectedId: 'agent_1',
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close the step panel' }));
+
+    const panel = screen.getByTestId('inspector-panel');
+    expect(panel).not.toHaveAttribute('data-open');
+    // Slid out and taken out of reach — but still mounted, so a half-typed
+    // field and the scroll position survive the trip to the canvas.
+    expect(panel.className).toContain('translate-x-full');
+    expect(panel).toHaveAttribute('inert');
+    expect(screen.getByRole('combobox', { name: 'Agent' })).toBeInTheDocument();
+  });
+
+  it('offers a way back in once the panel is closed', () => {
+    stubChatApi();
+    renderPanel({
+      showCrewChat: false,
+      showComposer: true,
+      selected: agentNode(),
+      selectedId: 'agent_1',
+    });
+    expect(screen.queryByRole('button', { name: /configure step/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close the step panel' }));
+    fireEvent.click(screen.getByRole('button', { name: /configure step/i }));
+
+    expect(screen.getByTestId('inspector-panel')).toHaveAttribute('data-open', 'true');
+  });
+
+  it('re-clicking the step already selected reopens the panel (the lit tile)', () => {
+    stubChatApi();
+    const node = agentNode();
+    const { rerender } = renderPanel({
+      showCrewChat: false,
+      showComposer: true,
+      selected: node,
+      selectedId: 'agent_1',
+      reopenSignal: 0,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Close the step panel' }));
+    expect(screen.getByTestId('inspector-panel')).not.toHaveAttribute('data-open');
+
+    // Clicking the same tile changes no other prop — the canvas bumps this
+    // counter, and without it the lit tile would be a dead control.
+    rerender(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <ToastProvider>
+            <EditorSidePanel
+              showCrewChat={false}
+              showComposer
+              flowId="flow-1"
+              selected={node}
+              selectedId="agent_1"
+              reopenSignal={1}
+              upstreamNames={[]}
+              upstreamSteps={[]}
+              pinnedData={{}}
+              onParamChange={vi.fn()}
+              onCredentialChange={vi.fn()}
+            />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByTestId('inspector-panel')).toHaveAttribute('data-open', 'true');
+  });
+
+  it('the "select a step" placeholder stays a docked column, not an overlay', () => {
+    renderPanel({ showCrewChat: false, selected: null, selectedId: null });
+    expect(screen.getByText(/select a step to configure/i)).toBeInTheDocument();
+    expect(screen.queryByTestId('inspector-panel')).not.toBeInTheDocument();
   });
 
   it('holds param edits while a composer turn is in flight', () => {
@@ -465,6 +654,23 @@ const CANVAS_MANIFESTS = new Map<string, NodeManifest>([
   [SET_MANIFEST.name, SET_MANIFEST],
 ]);
 
+/**
+ * Adds a step the way an author does since T4.3: the node library rail is
+ * deleted, so there is no tile to click on the canvas — every add opens
+ * `AddStepDialog` and picks from it. The card is disambiguated from the
+ * category row of the same name by ruling out the dialog's `nav`.
+ */
+function addStep(displayName: string) {
+  fireEvent.click(screen.getByRole('button', { name: 'Add step' }));
+  const dialog = screen.getByRole('dialog', { name: 'Add a step' });
+  // A card's accessible name is its display name *and* its description, so the
+  // match is a prefix rather than the whole string.
+  const card = within(dialog)
+    .getAllByRole('button', { name: new RegExp(`^${displayName}`) })
+    .find((button) => button.closest('nav') === null);
+  fireEvent.click(card!);
+}
+
 function triggerOnlyDefinition(): FlowDefinition {
   return {
     api_version: 'tamtree.dev/v1',
@@ -520,7 +726,7 @@ describe('FlowCanvas undo/redo', () => {
     expect(redoButton).toBeDisabled();
 
     // Add a node from the palette → one undo entry.
-    fireEvent.click(screen.getByRole('button', { name: 'Set fields' }));
+    addStep('Set fields');
     await waitFor(() => expect(undoButton).toBeEnabled());
     await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
 
@@ -571,7 +777,7 @@ describe('FlowCanvas undo/redo', () => {
 
     // The trigger is selected (via focusNodeId), so this click-add goes
     // through appendAfter, not the unattached-drop addNode path.
-    fireEvent.click(screen.getByRole('button', { name: 'Set fields' }));
+    addStep('Set fields');
     await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
 
     const draft = drafts.at(-1)!;
@@ -602,7 +808,7 @@ describe('FlowCanvas undo/redo', () => {
       </QueryClientProvider>,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Set fields' }));
+    addStep('Set fields');
     await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
 
     // A Cmd-Z whose target is a text input inside the canvas must not undo —
@@ -794,10 +1000,13 @@ describe('the Composer on the canvas (§20.3)', () => {
     const stream = await startTurn();
     await screen.findByText('Composer is editing');
 
-    // The palette is inert: clicking a node type adds nothing to the draft.
+    // T4.3: adding is refused at the affordance rather than swallowed after the
+    // click — the Add step button is disabled, so the dialog never opens and
+    // there is nothing to pick from. `/` is held off for the same reason.
     const before = drafts.length;
-    fireEvent.click(screen.getByRole('button', { name: 'Set fields' }));
-    await waitFor(() => expect(screen.getByText('Composer is editing')).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Add step' })).toBeDisabled();
+    fireEvent.keyDown(document, { key: '/' });
+    expect(screen.queryByRole('dialog', { name: 'Add a step' })).toBeNull();
     expect(drafts.length).toBe(before);
     expect(drafts.at(-1)!.nodes).toHaveLength(1);
 
@@ -811,8 +1020,8 @@ describe('the Composer on the canvas (§20.3)', () => {
     stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
     await waitFor(() => expect(screen.queryByText('Composer is editing')).toBeNull());
 
-    // Thawed: the same palette click now lands.
-    fireEvent.click(screen.getByRole('button', { name: 'Set fields' }));
+    // Thawed: the same add now lands.
+    addStep('Set fields');
     await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
   });
 
@@ -823,7 +1032,7 @@ describe('the Composer on the canvas (§20.3)', () => {
     const { container } = mountCanvas(drafts);
 
     // Give the user something to undo: one palette add is one history entry.
-    fireEvent.click(screen.getByRole('button', { name: 'Set fields' }));
+    addStep('Set fields');
     await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
     const undoButton = screen.getByRole('button', { name: 'Undo' });
     await waitFor(() => expect(undoButton).toBeEnabled());
@@ -875,7 +1084,7 @@ describe('the Composer on the canvas (§20.3)', () => {
     });
     // Nothing applied, and the canvas is editable again.
     expect(drafts.at(-1)!.nodes).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Set fields' }));
+    addStep('Set fields');
     await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
   });
 
@@ -1832,17 +2041,41 @@ describe('canvas empty state and command palette', () => {
     expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
   });
 
-  it('toggles the node library, and says which way it will go', async () => {
+  /* T4.3: the node library rail is gone — ~170px of header row, wrapping tab
+     row and tile strip between the toolbar and the canvas, open whether or not
+     you were adding anything. Nothing takes its vertical space now, and the
+     command that used to toggle it has nothing left to toggle. */
+  it('reserves nothing above the canvas for a library', async () => {
     renderCanvas(triggerOnlyDefinition());
     await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
-    expect(screen.getAllByRole('tab').length).toBeGreaterThan(0); // rail is open
-
-    fireEvent.keyDown(document, { key: 'k', metaKey: true });
-    fireEvent.click(screen.getByRole('button', { name: 'Hide the node library' }));
     expect(screen.queryAllByRole('tab')).toHaveLength(0);
 
     fireEvent.keyDown(document, { key: 'k', metaKey: true });
-    expect(screen.getByRole('button', { name: 'Show the node library' })).toBeInTheDocument();
+    const palette = screen.getByRole('dialog', { name: 'Command palette' });
+    expect(within(palette).queryByRole('button', { name: /node library/i })).toBeNull();
+  });
+
+  it('opens the add-step dialog from the canvas button', async () => {
+    renderCanvas(triggerOnlyDefinition());
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Add step' }));
+    expect(screen.getByRole('dialog', { name: 'Add a step' })).toBeInTheDocument();
+  });
+
+  it('opens it on "/" too, and leaves a slash typed into a field alone', async () => {
+    renderCanvas(triggerOnlyDefinition());
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+
+    // Unmodified, so unlike ⌘K it must stand aside for text input — a slash
+    // typed into a param field is a slash.
+    const field = document.createElement('input');
+    document.body.appendChild(field);
+    fireEvent.keyDown(field, { key: '/' });
+    expect(screen.queryByRole('dialog', { name: 'Add a step' })).toBeNull();
+    field.remove();
+
+    fireEvent.keyDown(document, { key: '/' });
+    expect(screen.getByRole('dialog', { name: 'Add a step' })).toBeInTheDocument();
   });
 
   it('toggles the minimap', async () => {

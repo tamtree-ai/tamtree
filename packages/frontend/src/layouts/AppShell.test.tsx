@@ -350,6 +350,63 @@ describe('AppShell sidebar', () => {
   });
 });
 
+// -- phase-4 T4.1: the editor shell -------------------------------------------
+
+const rail = () => document.querySelector('aside');
+
+describe('AppShell shell modes', () => {
+  it('gives every ordinary route the full rail and the header row', async () => {
+    mountShell('/flows');
+    await screen.findByRole('link', { name: 'Workflows' });
+    expect(rail()).toHaveAttribute('data-shell-mode', 'full');
+    expect(rail()?.className).toContain('w-(--rail-w)');
+    // The header's own global controls, which the editor route gives up.
+    expect(screen.getByRole('link', { name: /Help/ })).toBeInTheDocument();
+    expect(screen.getByText('Search flows, agents, runs…')).toBeInTheDocument();
+  });
+
+  it('collapses the rail to icons and drops the header row inside the editor', async () => {
+    mountShell('/flows/flow-1/edit');
+    await screen.findByRole('link', { name: 'Workflows' });
+    expect(rail()).toHaveAttribute('data-shell-mode', 'editor');
+    expect(rail()?.className).toContain('w-(--rail-w-collapsed)');
+    // Gone with the header — the editor's own toolbar carries them now (T4.2).
+    expect(screen.queryByRole('link', { name: /Help/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('Search flows, agents, runs…')).not.toBeInTheDocument();
+  });
+
+  it('keeps every destination reachable and named while collapsed', async () => {
+    // The whole point of an icon rail over a hidden one: you can still get
+    // anywhere, and a screen reader still hears where. `Personas` earns its
+    // place in this list: it sits in Advanced, which is folded by default, and
+    // the collapsed rail has no chevron to unfold it — so the fold is ignored
+    // here rather than stranding half the rail.
+    mountShell('/flows/flow-1/edit');
+    for (const label of ['Home', 'Runs', 'Workflows', 'Agents', 'Personas', 'Settings']) {
+      expect(screen.getByRole('link', { name: label })).toBeInTheDocument();
+    }
+    // Active state survives the collapse — it is how you know where you are.
+    expect(current('Workflows')).toBe('page');
+  });
+
+  it('folds the user block into the avatar, which signs out, while collapsed', async () => {
+    mountShell('/flows/flow-1/edit');
+    expect(await screen.findByRole('button', { name: /Ada — sign out/ })).toBeInTheDocument();
+  });
+
+  it('leaves the editor shell behind when the route does', async () => {
+    // The mode is the route's, not a sticky flag — navigating out has to
+    // restore the rail even though nothing calls `useShellMode(null)`.
+    const { unmount } = mountShell('/flows/flow-1/edit');
+    await screen.findByRole('link', { name: 'Workflows' });
+    expect(rail()).toHaveAttribute('data-shell-mode', 'editor');
+    unmount();
+    mountShell('/flows/flow-1');
+    await screen.findByRole('link', { name: 'Workflows' });
+    expect(rail()).toHaveAttribute('data-shell-mode', 'full');
+  });
+});
+
 // -- WM6 multi-tab guard -------------------------------------------------------
 
 function GuardHarness() {

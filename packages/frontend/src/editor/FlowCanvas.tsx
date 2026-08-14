@@ -116,6 +116,7 @@ import { ParamPanel } from './ParamPanel';
 import { arePortsCompatible } from './ports';
 import type { NodeRunState, RunProgress } from './run';
 import { TamtreeNode } from './TamtreeNode';
+import { upstreamIds } from './upstream-steps';
 import type {
   FlowDefinition,
   NodeManifest,
@@ -1678,23 +1679,31 @@ function FlowCanvasInner({
     pendingCommit.current = true;
   }, [setNodes, composerBusy]);
 
-  /* Steps whose edges feed the selected node — the "Insert data" source and the
-     expression hints. `upstreamNames` stays derived from it for the code hint. */
+  /* Steps feeding the selected node — the "Insert data" source and the
+     expression hints. `upstreamNames` stays derived from it for the code hint.
+     Every ancestor, nearest first, not just the direct input: see
+     `upstream-steps.ts` for why the walk matches the runtime's reach. */
   const upstreamSteps = useMemo(() => {
     if (!selected) return [];
-    const sources = new Set(
-      edges.filter((edge) => edge.target === selected.id).map((edge) => edge.source),
-    );
-    return nodes
-      .filter((node) => sources.has(node.id))
-      .map((node) => ({
-        id: node.id,
-        name: node.data.manifest?.display_name ?? node.id,
-        // Only the empty-state wording depends on this now: since T3.8 the
-        // server resolves a trigger's declared schema and last real fire into
-        // the same contract every other step gets.
-        isTrigger: node.data.manifest?.kind === 'trigger',
-      }));
+    const byId = new Map(nodes.map((node) => [node.id, node]));
+    return upstreamIds(selected.id, edges).flatMap((id) => {
+      const node = byId.get(id);
+      if (!node) return [];
+      return [
+        {
+          id: node.id,
+          // The id, because it is what everything else calls this step: the
+          // tile caption (`TamtreeNode`) and the `$node("id")` a pick writes.
+          // The manifest's display name here made the menu list a step the
+          // canvas doesn't show ("Set Fields" for a tile captioned "refund").
+          name: node.id,
+          // Only the empty-state wording depends on this now: since T3.8 the
+          // server resolves a trigger's declared schema and last real fire into
+          // the same contract every other step gets.
+          isTrigger: node.data.manifest?.kind === 'trigger',
+        },
+      ];
+    });
   }, [selected, edges, nodes]);
   const upstreamNames = useMemo(() => upstreamSteps.map((step) => step.name), [upstreamSteps]);
 

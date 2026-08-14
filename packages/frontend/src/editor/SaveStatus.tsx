@@ -1,0 +1,109 @@
+/**
+ * The toolbar's save slot (phase-4 T4.6).
+ *
+ * Autosave for workflows is coming, and when it lands the Save button stops
+ * being a button — you do not press it, you *read* it. That is a different
+ * control with different weight (ghost text, not a filled slot in the action
+ * cluster), so the slot is built now and the flag decides which half is live:
+ *
+ * - `AUTOSAVE_ENABLED = false` — today. The Save button stays, moved into the
+ *   Publish cluster where the other commit-shaped actions are, and this label
+ *   renders nothing on its own except while a save is actually in flight or has
+ *   just failed. Nothing about the author's habits changes.
+ * - `AUTOSAVE_ENABLED = true` — the day the mutation fires on a debounce. The
+ *   button goes, this label is the whole slot, and it is the only thing telling
+ *   the author their work is safe.
+ *
+ * That second point is why the label is deliberately *not* hidden in focus mode
+ * (T4.7): "Saving…" / "Saved" is the trust autosave trades on, and chrome you
+ * have to summon cannot carry it. The I6 analysis called this out as the main
+ * cost of a canvas-only default; floating the cluster rather than hiding it is
+ * the answer.
+ *
+ * The label is a pure function of state + two timestamps so the wording is
+ * testable without a clock or a mounted component.
+ */
+
+import { useEffect, useState } from 'react';
+
+/** Flip when the editor saves on its own. Until then the Save button is real
+ *  and this is a progress indicator, not a status. */
+export const AUTOSAVE_ENABLED = false;
+
+export type SaveState = 'idle' | 'saving' | 'saved' | 'error';
+
+/** How often the "· 2s ago" tail is recomputed while a page sits open. Ten
+ *  seconds: fine enough that the tail is never visibly wrong, coarse enough
+ *  that an idle editor is not re-rendering every second forever. */
+const TICK_MS = 10_000;
+
+/**
+ * How long ago, in the editor's voice. Seconds up to a minute, then minutes,
+ * then the clock stops being interesting — an author who has been away an hour
+ * wants "saved", not an age.
+ */
+export function agoLabel(savedAt: number, now: number): string {
+  const seconds = Math.max(0, Math.round((now - savedAt) / 1000));
+  if (seconds < 5) return 'just now';
+  if (seconds < 60) return `${seconds}s ago`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  return 'a while ago';
+}
+
+/** The whole slot's copy, or `null` when the slot should render nothing. */
+export function saveStatusLabel(
+  state: SaveState,
+  savedAt: number | null,
+  now: number,
+  autosave = AUTOSAVE_ENABLED,
+): string | null {
+  if (state === 'saving') return 'Saving…';
+  if (state === 'error') return 'Not saved';
+  // Pre-autosave the author pressed Save themselves and watched it happen;
+  // a persistent "Saved" beside the button they just clicked is noise. Once
+  // autosave is doing it unprompted, the same words are the only receipt.
+  if (state === 'saved' && savedAt !== null) {
+    if (!autosave) return null;
+    return `Saved · ${agoLabel(savedAt, now)}`;
+  }
+  return autosave ? 'Saved' : null;
+}
+
+export interface SaveStatusProps {
+  state: SaveState;
+  /** When the last successful save landed (`Date.now()`), or null if none has. */
+  savedAt: number | null;
+  autosave?: boolean;
+}
+
+export function SaveStatus({ state, savedAt, autosave = AUTOSAVE_ENABLED }: SaveStatusProps) {
+  const [now, setNow] = useState(() => Date.now());
+  // Only the "Saved · N ago" wording ages, so only that case pays for a timer.
+  const ticking = autosave && state === 'saved' && savedAt !== null;
+  useEffect(() => {
+    if (!ticking) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), TICK_MS);
+    return () => clearInterval(timer);
+  }, [ticking, savedAt]);
+
+  const label = saveStatusLabel(state, savedAt, now, autosave);
+  if (!label) return null;
+  return (
+    <span
+      data-testid="save-status"
+      data-state={state}
+      /* `aria-live="polite"`: an autosave the author never asked for has to
+         announce itself, and a failure has to be the thing that interrupts. */
+      aria-live="polite"
+      className={
+        state === 'error'
+          ? 'shrink-0 text-sm font-medium text-danger-ink'
+          : 'shrink-0 text-sm text-ink-3'
+      }
+    >
+      {label}
+    </span>
+  );
+}

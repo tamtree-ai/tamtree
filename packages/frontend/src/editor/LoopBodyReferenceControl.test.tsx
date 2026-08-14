@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 // Radix Select scrolls the highlighted item into view on open; jsdom has no
@@ -55,9 +56,17 @@ function setup(options: { value?: unknown; flows?: StudioFlow[]; label?: string 
       ),
     ),
   );
+  /* A router, because the "Open this flow" affordance is an in-app `<Link>`
+     since T2.6 — it used to be an `<a target="_blank">`, which needed none. */
   const result = render(
     <QueryClientProvider client={client}>
-      <LoopBodyReferenceControl value={options.value ?? ''} onChange={onChange} label={options.label} />
+      <MemoryRouter>
+        <LoopBodyReferenceControl
+          value={options.value ?? ''}
+          onChange={onChange}
+          label={options.label}
+        />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
   return { ...result, onChange };

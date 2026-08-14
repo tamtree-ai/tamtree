@@ -53,6 +53,7 @@ import { CommandPalette, type Command } from './CommandPalette';
 import { EmptyCanvasState } from './EmptyCanvasState';
 import { NodeLibraryRail } from './NodeLibraryRail';
 import { NodePickerPopover } from './NodePickerPopover';
+import { DrillInProvider, type TrailStep } from './drill-in';
 import { EDGE_TYPES } from './DataEdge';
 import {
   downstreamOf,
@@ -138,6 +139,10 @@ import { cn } from '../lib/utils';
 type DisplayNode = CanvasNode | MemberCanvasNode;
 
 const NODE_TYPES = { tamtree: TamtreeNode, member: MemberNode };
+
+/** A stable identity for "no trail", so the drill-in context's memo does not
+ *  see a new array on every render. */
+const EMPTY_TRAIL: readonly TrailStep[] = [];
 
 /** Half a tile, so a click or drop lands the step *centred* on the pointer.
  *  Was `{95, 24}` — half the old 190px card. */
@@ -621,6 +626,13 @@ export interface FlowCanvasProps {
   /** R2-F-004: the crew Test panel's badge reads this rather than hardcoding
    *  "Draft" — 0 or undefined means never published. */
   publishedVersion?: number;
+  /** T2.6: the flows walked through to get here, innermost last. Handed to the
+   *  drill-in context so a link into a child can extend it. */
+  trail?: readonly TrailStep[];
+  /** T2.6: a viewport to restore instead of the mount-time `fitView` — set by
+   *  a breadcrumb going back, so returning to a parent shows the canvas you
+   *  left rather than a re-fitted one. */
+  restoreViewport?: { x: number; y: number; zoom: number } | null;
 }
 
 function FlowCanvasInner({
@@ -637,12 +649,14 @@ function FlowCanvasInner({
   onTestRun,
   focusNodeId,
   publishedVersion,
+  trail,
+  restoreViewport,
 }: FlowCanvasProps) {
   const initial = useMemo(() => flowToGraph(definition, manifests), [definition, manifests]);
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>(initial.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initial.edges);
   const [pinnedData, setPinnedData] = useState<PinnedData>(definition.pinned_data ?? {});
-  const { screenToFlowPosition, fitView } = useReactFlow();
+  const { screenToFlowPosition, fitView, getViewport, setViewport } = useReactFlow();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const wrapper = useRef<HTMLDivElement>(null);
@@ -820,6 +834,25 @@ function FlowCanvasInner({
     focused.current = focusNodeId;
     selectNodeById(focusNodeId);
   }, [focusNodeId, nodes, selectNodeById]);
+
+  /* T2.6: a breadcrumb going back hands us the viewport the parent's canvas was
+     sitting at. `<ReactFlow fitView>` runs unconditionally on mount, so this
+     has to land *after* it — once the graph has nodes, which is also the first
+     moment the coordinates mean anything. Keyed on the value so returning to
+     the same parent twice restores twice, and skipped entirely on a normal
+     open, where fitting the whole flow is still the right welcome. */
+  const restored = useRef<string | null>(null);
+  useEffect(() => {
+    if (!restoreViewport) {
+      restored.current = null;
+      return;
+    }
+    const key = `${restoreViewport.x},${restoreViewport.y},${restoreViewport.zoom}`;
+    if (restored.current === key) return;
+    if (nodes.length === 0) return; // graph still loading
+    restored.current = key;
+    void setViewport(restoreViewport);
+  }, [restoreViewport, nodes.length, setViewport]);
 
   /* Undo/redo keys are bound at the document while the canvas is mounted, not on
      the wrapper div: a wrapper listener only fires once focus already sits on a
@@ -2422,6 +2455,17 @@ function FlowCanvasInner({
           setPickerOpen(true);
         }}
       />
+      {/* T2.6: the panel's reference controls link into the child flow, and the
+          trail they carry has to name the flow they are leaving and where its
+          canvas was sitting. Only the canvas knows both, so it provides them
+          here rather than every control taking three more props. */}
+      <DrillInProvider
+        flowId={flowId}
+        flowName={flowName ?? 'Workflow'}
+        trail={trail ?? EMPTY_TRAIL}
+        stepId={selectedId ?? undefined}
+        getViewport={getViewport}
+      >
       <EditorSidePanel
         showCrewChat={showCrewChat}
         showComposer
@@ -2460,6 +2504,7 @@ function FlowCanvasInner({
         publishedVersion={publishedVersion}
         reopenSignal={inspectorReopen}
       />
+      </DrillInProvider>
     </div>
   );
 }

@@ -6,7 +6,8 @@
  * vanish. Ten test files each mirrored enough of the shell to see them, in
  * three different shapes — two rendering an `<h1>` where the real shell renders
  * a breadcrumb, which is exactly the difference the "exactly one `<h1>`" rule
- * turns on. A harness that disagrees with the shell tests the harness.
+ * turns on. A harness that disagrees with the shell tests the harness, which is
+ * why the trail here is the shell's own `Breadcrumb`, not a copy of it.
  *
  * So this mirrors `AppShell`'s three branches rather than any one page's needs:
  * `back` wins and renders the breadcrumb, otherwise a set header renders the
@@ -15,9 +16,8 @@
  */
 
 import { useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { Link } from 'react-router';
 
-import { LeaveGuardContext, PageHeaderContext, parentCrumbs } from '../layouts/AppShell';
+import { Breadcrumb, LeaveGuardContext, PageHeaderContext, parentCrumbs } from '../layouts/AppShell';
 
 interface HarnessHeader {
   title: string;
@@ -40,18 +40,11 @@ export function HeaderHarness({ children }: { children: ReactNode }) {
               — parent crumb linked, this page plain — so the page's own <h1>
               stays the only one. */}
           {header?.back ? (
-            <nav aria-label="Breadcrumb">
-              {parentCrumbs(header.back).map((crumb) => (
-                <Link
-                  key={crumb.to}
-                  to={crumb.to}
-                  onClick={(event) => leaveGuardRef.current?.(event)}
-                >
-                  {crumb.label}
-                </Link>
-              ))}
-              <b>{header.title}</b>
-            </nav>
+            <Breadcrumb
+              crumbs={parentCrumbs(header.back)}
+              current={header.title}
+              onLeave={(event) => leaveGuardRef.current?.(event)}
+            />
           ) : (
             header && <h1>{header.title}</h1>
           )}

@@ -218,6 +218,50 @@ export function parentCrumbs(back: string): Crumb[] {
   return [HOME, { to: back, label: crumbFor(back) }];
 }
 
+/** The same, for a page the shell knows only by its URL — a listing. One crumb
+ *  shorter, since the listing *is* the leaf. Home is already home, so it does
+ *  not precede itself. */
+function routeCrumbs(pathname: string): Crumb[] {
+  return pathname.startsWith(HOME.to) ? [] : [HOME];
+}
+
+/**
+ * The bar's trail, wherever it appears. Two branches of the header build the
+ * crumbs differently — a detail page from its `back` route, a listing from the
+ * URL — but both render *this*, so the two cannot drift into different-looking
+ * breadcrumbs. `test/header-harness` renders it too, for the same reason.
+ *
+ * `current` is the page you are on and is never a link: a crumb that navigates
+ * to where you already are is the one crumb nobody clicks.
+ */
+export function Breadcrumb({
+  crumbs,
+  current,
+  onLeave,
+}: {
+  crumbs: Crumb[];
+  current: string;
+  /** A dirty form's confirm, fired by whichever crumb you leave by. */
+  onLeave?: (event: React.MouseEvent) => void;
+}) {
+  return (
+    <nav
+      aria-label="Breadcrumb"
+      className="flex min-w-0 items-center gap-1.5 text-sm text-ink-3"
+    >
+      {crumbs.map((crumb) => (
+        <Fragment key={crumb.to}>
+          <Link to={crumb.to} onClick={onLeave} className="shrink-0 hover:text-brand-ink">
+            {crumb.label}
+          </Link>
+          <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        </Fragment>
+      ))}
+      <b className="truncate font-semibold text-ink">{current}</b>
+    </nav>
+  );
+}
+
 /**
  * Tells the shell header what to put in its **breadcrumb**.
  *
@@ -665,31 +709,15 @@ export function AppShell() {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-(--bar-h) shrink-0 items-center gap-3.5 border-b border-line bg-surface px-6">
           {pageHeader?.back ? (
-            /* A detail or form page. The bar is a breadcrumb: the listing this
-               record came from, then the record. Only the parent is a link —
-               the current page is plain text, because a crumb that navigates
-               to the page you are already on is the one crumb nobody clicks.
-               Every parent carries the leave guard, the role the old "← Agents"
-               link played alone — a dirty form has to confirm whichever crumb
-               you leave by. */
-            <nav
-              aria-label="Breadcrumb"
-              className="flex min-w-0 items-center gap-1.5 text-sm text-ink-3"
-            >
-              {parentCrumbs(pageHeader.back).map((crumb) => (
-                <Fragment key={crumb.to}>
-                  <Link
-                    to={crumb.to}
-                    onClick={(e) => leaveGuardRef.current?.(e)}
-                    className="shrink-0 hover:text-brand-ink"
-                  >
-                    {crumb.label}
-                  </Link>
-                  <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                </Fragment>
-              ))}
-              <b className="truncate font-semibold text-ink">{pageHeader.title}</b>
-            </nav>
+            /* A detail or form page: the trail runs to the record, through the
+               listing it came from. Every crumb carries the leave guard, the
+               role the old "← Agents" link played alone — a dirty form has to
+               confirm whichever crumb you leave by. */
+            <Breadcrumb
+              crumbs={parentCrumbs(pageHeader.back)}
+              current={pageHeader.title}
+              onLeave={(e) => leaveGuardRef.current?.(e)}
+            />
           ) : pageHeader ? (
             <h1 className="flex items-center gap-2 text-xl font-[620] tracking-[-0.01em] text-ink">
               {pageHeader.icon && (
@@ -698,9 +726,12 @@ export function AppShell() {
               {pageHeader.title}
             </h1>
           ) : (
-            <span className="text-sm text-ink-3">
-              <b className="font-semibold text-ink">{crumbFor(location.pathname)}</b>
-            </span>
+            /* A listing, which hands the shell nothing because its own
+               `PageHeader` is the heading (the `listing-shell-header` rule).
+               The bar is pure orientation here, so it is the same trail a
+               detail page gets, one level shorter — `Home › Agents`, and the
+               listing itself is where you are, so it is not a link. */
+            <Breadcrumb crumbs={routeCrumbs(location.pathname)} current={crumbFor(location.pathname)} />
           )}
           <span className="flex-1" />
           <span className="flex h-8 w-[300px] items-center gap-2.5 rounded-md border border-line-2 bg-nested px-3 text-sm font-medium text-ink-3">

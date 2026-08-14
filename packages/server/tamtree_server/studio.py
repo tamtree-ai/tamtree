@@ -2047,9 +2047,7 @@ async def get_webhook_capture(
     return _capture_out(row, Settings().public_url)
 
 
-@studio_flows_router.delete(
-    "/flows/{flow_id}/steps/{node_id}/webhook-capture", status_code=204
-)
+@studio_flows_router.delete("/flows/{flow_id}/steps/{node_id}/webhook-capture", status_code=204)
 async def stop_webhook_capture(
     flow_id: str, node_id: str, ctx: WorkspaceDep, deps: DepsDep
 ) -> Response:
@@ -2058,9 +2056,7 @@ async def stop_webhook_capture(
     data, and "I'm done with this" has to mean it is gone."""
     async with _tx(deps, ctx.workspace_id) as conn:
         await _fetch_flow(conn, ctx.workspace_id, flow_id)
-        await release_capture(
-            conn, workspace_id=ctx.workspace_id, flow_id=flow_id, node_id=node_id
-        )
+        await release_capture(conn, workspace_id=ctx.workspace_id, flow_id=flow_id, node_id=node_id)
     return Response(status_code=204)
 
 

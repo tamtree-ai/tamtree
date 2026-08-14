@@ -97,7 +97,5 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.execute("REVOKE SELECT ON webhook_captures FROM tamtree_app")
-    op.execute(
-        "REVOKE SELECT, INSERT, UPDATE, DELETE ON webhook_captures FROM tamtree_engine"
-    )
+    op.execute("REVOKE SELECT, INSERT, UPDATE, DELETE ON webhook_captures FROM tamtree_engine")
     op.execute("DROP TABLE IF EXISTS webhook_captures")

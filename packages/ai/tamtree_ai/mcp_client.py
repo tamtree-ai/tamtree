@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+from mcp.shared.exceptions import McpError
 from tamtree_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
 
 __all__ = [
@@ -59,6 +60,34 @@ def tool_snapshot(tool: Any) -> dict[str, Any]:
     }
 
 
+def _describe_mcp_error(error: BaseException) -> str:
+    """A short, user-safe description of an MCP transport failure. anyio wraps
+    the real cause in a `BaseExceptionGroup` (its `str()` is just "unhandled
+    errors in a TaskGroup..."), so this unwraps to the underlying failure and
+    reports only its kind, host, or status code -- never request/response
+    bodies or headers, which is where the server's auth token lives."""
+    if isinstance(error, BaseExceptionGroup):
+        leaf = error.exceptions[0] if error.exceptions else error
+        return _describe_mcp_error(leaf)
+    if isinstance(error, httpx.HTTPStatusError):
+        status = error.response.status_code
+        reason = error.response.reason_phrase
+        if status in (401, 403):
+            return f"MCP server rejected the credentials ({status} {reason})"
+        return f"MCP server returned {status} {reason}"
+    if isinstance(error, (httpx.ConnectTimeout, httpx.ReadTimeout, httpx.PoolTimeout, httpx.WriteTimeout)):
+        return "timed out connecting to the MCP server"
+    if isinstance(error, httpx.ConnectError):
+        return "could not connect to the MCP server (connection refused or DNS failure)"
+    if isinstance(error, httpx.HTTPError):
+        return "network error talking to the MCP server"
+    if isinstance(error, McpError):
+        return f"MCP server error: {error.error.message}"[:200]
+    if isinstance(error, ValueError):
+        return str(error)
+    return f"{type(error).__name__} talking to the MCP server"
+
+
 @asynccontextmanager
 async def _open_session(
     url: str,
@@ -91,9 +120,12 @@ async def list_remote_tools(
     headers: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     endpoint = assert_https_mcp_url(url)
-    async with _open_session(endpoint, http_client=http_client, headers=headers) as session:
-        listed = await session.list_tools()
-        return [tool_snapshot(tool) for tool in listed.tools]
+    try:
+        async with _open_session(endpoint, http_client=http_client, headers=headers) as session:
+            listed = await session.list_tools()
+            return [tool_snapshot(tool) for tool in listed.tools]
+    except BaseExceptionGroup as error:
+        raise RuntimeError(_describe_mcp_error(error)) from error
 
 
 # Resolves a server's stored credential into auth headers at call time, given
@@ -151,8 +183,8 @@ class McpHttpToolRuntime:
                 endpoint, http_client=self._http_client, headers=headers or None
             ) as session:
                 response = await session.call_tool(str(mcp_tool_name), payload)
-        except (ValueError, httpx.HTTPError) as error:
-            return _fail(str(error), started)
+        except (BaseExceptionGroup, ValueError, httpx.HTTPError) as error:
+            return _fail(_describe_mcp_error(error), started)
 
         content_blocks: list[str] = []
         for block in response.content:

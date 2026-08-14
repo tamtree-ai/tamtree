@@ -80,7 +80,7 @@ describe('projectSubflow geometry (T2.7)', () => {
 
   it('prefixes edges and rewires them to the projected ids', () => {
     const result = project(
-      child([node('a', 0, 0), node('b', 240, 0)], [{ from_node: 'a', to_node: 'b' }]),
+      child([node('a', 0, 0), node('b', 240, 0)], [{ from_node: 'a', from_port: 'main', to_node: 'b', to_port: 'main' }]),
     );
     if (result.kind !== 'expanded') return;
     expect(result.edges[0].source).toBe(subflowNodeId('each', 'a'));
@@ -116,7 +116,7 @@ describe('the IC1 invariant: projections never serialize (T2.7)', () => {
     // Non-negotiable: any path where these reach the draft corrupts somebody's
     // flow. Stripped unconditionally, however the canvas wires the merge.
     const result = project(
-      child([node('a', 0, 0), node('b', 240, 0)], [{ from_node: 'a', to_node: 'b' }]),
+      child([node('a', 0, 0), node('b', 240, 0)], [{ from_node: 'a', from_port: 'main', to_node: 'b', to_port: 'main' }]),
     );
     if (result.kind !== 'expanded') return;
 

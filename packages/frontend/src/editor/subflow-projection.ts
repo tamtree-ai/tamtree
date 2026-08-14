@@ -158,6 +158,9 @@ export function projectSubflow({
        The tile is a fixed 72×72 box, so these are exact, not estimates. */
     initialWidth: TILE_SIZE,
     initialHeight: TILE_SIZE,
+    /* Above the frame they sit in, which is itself lifted above the parent's
+       other nodes so its header stays reachable. */
+    zIndex: 2,
     data: {
       instance,
       manifest: manifests.get(instance.type),

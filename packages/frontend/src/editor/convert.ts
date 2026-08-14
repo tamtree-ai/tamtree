@@ -47,6 +47,14 @@ export interface TamtreeNodeData {
   /** The run the status came from, so the failure chip can link to its trace.
    *  Undefined outside a run. */
   runId?: string;
+  /** T2.9: this step runs a child flow that can be expanded in place. The tile
+   *  draws a visible Expand/Collapse pill from it — the canvas owns expansion
+   *  state, so the tile is told rather than asked. Undefined on every step
+   *  that is not a resolvable child-flow step. */
+  expansion?: {
+    readonly expanded: boolean;
+    readonly onToggle: () => void;
+  };
   /** This step was just spliced into a connection — play the entrance once.
    *  Presentation only; never serialised (only `data.instance` is), so it does
    *  not survive an undo/redo round trip, which is the right answer: restoring

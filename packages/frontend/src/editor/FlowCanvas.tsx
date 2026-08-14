@@ -34,13 +34,14 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react';
 
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useAttachedTools } from '../components/attachments/useAttachedTools';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
 import { useToast } from '../components/ui';
 import {
   createFlow,
+  getFlow,
   listFlows,
   listTriggerHealth,
   publishFlow,
@@ -54,6 +55,11 @@ import { EmptyCanvasState } from './EmptyCanvasState';
 import { NodeLibraryRail } from './NodeLibraryRail';
 import { NodePickerPopover } from './NodePickerPopover';
 import { DrillInProvider, type TrailStep } from './drill-in';
+import { SubflowGroupNode, SUBFLOW_HEADER_CLASS } from './SubflowGroupNode';
+import { childFlowId, isChildFlowStep } from './subflow-nodes';
+import { projectSubflow, type SubflowRefusal } from './subflow-projection';
+import { readExpandedSteps, writeExpandedSteps } from './subflow-expansion';
+import type { SubflowGroupNodeType } from './subflow-types';
 import { EDGE_TYPES } from './DataEdge';
 import {
   downstreamOf,
@@ -136,9 +142,9 @@ import { cn } from '../lib/utils';
 
 /** The crew canvas renders two node variants: real flow nodes and the synthetic
  *  member projection (IC1 — the latter never enters the serialized graph). */
-type DisplayNode = CanvasNode | MemberCanvasNode;
+type DisplayNode = CanvasNode | MemberCanvasNode | SubflowGroupNodeType;
 
-const NODE_TYPES = { tamtree: TamtreeNode, member: MemberNode };
+const NODE_TYPES = { tamtree: TamtreeNode, member: MemberNode, subflowGroup: SubflowGroupNode };
 
 /** A stable identity for "no trail", so the drill-in context's memo does not
  *  see a new array on every render. */
@@ -1640,6 +1646,136 @@ function FlowCanvasInner({
     [nodes, selectedId],
   );
 
+  /* T2.9: which child-flow steps are expanded into a frame. Component state,
+     deliberately outside the history reducer — expanding is a way of looking at
+     a flow, not a change to it, so it never enters the undo stack, never sets
+     `pendingCommit`, and survives an undo that would otherwise close it. */
+  const [expandedSteps, setExpandedSteps] = useState<ReadonlySet<string>>(() =>
+    readExpandedSteps(flowId),
+  );
+  useEffect(() => {
+    writeExpandedSteps(flowId, expandedSteps);
+  }, [flowId, expandedSteps]);
+
+  /* The step whose frame we still owe a `fitView`. A frame is often much wider
+     than the tile it replaces, so without this its header — the collapse and
+     edit controls, the only way back out — can open past the edge of the
+     viewport. Set on expand, cleared once the frame exists and has been
+     framed. */
+  const pendingFit = useRef<string | null>(null);
+
+  const toggleExpanded = useCallback((stepId: string) => {
+    setExpandedSteps((current) => {
+      const next = new Set(current);
+      if (next.delete(stepId)) pendingFit.current = null;
+      else {
+        next.add(stepId);
+        pendingFit.current = stepId;
+      }
+      return next;
+    });
+  }, []);
+
+  /* The flows already open above this one, so a child that reaches back to any
+     of them is refused rather than recursing. The flow being expanded counts:
+     a step that runs its own flow is the shortest cycle there is. */
+  const ancestors = useMemo(
+    () => new Set([flowId, ...(trail ?? []).map((step) => step.flowId)]),
+    [flowId, trail],
+  );
+
+  /* One query per expanded child, on the *same* key the editor uses — so
+     expanding warms the cache that drilling in then reads, and the child
+     editor paints from it without a spinner. */
+  const expandedChildren = useMemo(
+    () =>
+      nodes
+        .filter((node) => expandedSteps.has(node.id) && isChildFlowStep(node.data.instance.type))
+        .map((node) => ({
+          stepId: node.id,
+          childId: childFlowId(node.data.instance.type, node.data.instance.params),
+        }))
+        .filter((entry): entry is { stepId: string; childId: string } => Boolean(entry.childId)),
+    [nodes, expandedSteps],
+  );
+
+  /* `combine` rather than the raw result array, and this is load-bearing:
+     `useQueries` hands back a fresh array of fresh result objects on every
+     render, so a memo depending on it never settles — the projection would be
+     rebuilt each pass, every node would get a new identity, and React Flow
+     would re-render forever. Combining down to just the data lets React
+     Query's structural sharing keep the reference stable while nothing has
+     actually changed. */
+  const childFlows = useQueries({
+    queries: expandedChildren.map((entry) => ({
+      queryKey: ['flow', entry.childId],
+      queryFn: () => getFlow(entry.childId),
+    })),
+    combine: (results) => results.map((result) => result.data),
+  });
+
+  /* The projection, and what each frame's header should say. Refusals are kept
+     rather than dropped: a step that cannot expand has to say why, or the
+     affordance just looks broken. */
+  const subflowGraph = useMemo(() => {
+    const frames = new Map<
+      string,
+      | {
+          kind: 'expanded';
+          width: number;
+          height: number;
+          childFlowId: string;
+          childName: string;
+          steps: number;
+          unpublishedChanges: boolean;
+        }
+      | { kind: 'refused'; reason: SubflowRefusal }
+    >();
+    const projected: DisplayNode[] = [];
+    const projectedEdges: Edge[] = [];
+
+    expandedChildren.forEach((entry, index) => {
+      const child = childFlows[index];
+      if (!child?.definition) return; // still loading, or a child that is gone
+      const projection = projectSubflow({
+        stepId: entry.stepId,
+        childFlowId: entry.childId,
+        child: child.definition,
+        manifests,
+        ancestors,
+      });
+      if (projection.kind === 'refused') {
+        frames.set(entry.stepId, projection);
+        return;
+      }
+      frames.set(entry.stepId, {
+        kind: 'expanded',
+        width: projection.width,
+        height: projection.height,
+        childFlowId: entry.childId,
+        childName: child.name,
+        steps: child.definition.nodes?.length ?? 0,
+        /* The preview is the child's draft; a run would use its published
+           version. Worth saying out loud on the frame. */
+        unpublishedChanges: child.published_version === 0,
+      });
+      projected.push(...(projection.nodes as DisplayNode[]));
+      projectedEdges.push(...projection.edges);
+    });
+
+    return { frames, nodes: projected, edges: projectedEdges };
+  }, [expandedChildren, childFlows, manifests, ancestors]);
+
+  /* Bring a newly expanded frame into view. Runs once the projection exists,
+     because that is the first moment the frame has a size to fit to. */
+  useEffect(() => {
+    const stepId = pendingFit.current;
+    if (!stepId) return;
+    if (subflowGraph.frames.get(stepId)?.kind !== 'expanded') return;
+    pendingFit.current = null;
+    void fitView({ nodes: [{ id: stepId }], padding: 0.3, maxZoom: 1, duration: 200 });
+  }, [subflowGraph, fitView]);
+
   /* Task 2.2: the crew-member projection, derived from the live crew-lead node
      (empty for pipelines / lead-less crews). These synthetic nodes are merged
      ONLY into the React Flow display graph below — never into `nodes` state —
@@ -1649,9 +1785,67 @@ function FlowCanvasInner({
     [definition.flow_type, nodes],
   );
   const displayNodes = useMemo<DisplayNode[]>(() => {
-    if (memberGraph.nodes.length === 0) return nodes;
+    /* An expanded step becomes the frame: same node, same id, same handles,
+       re-typed and sized. Nothing about its edges changes, because they were
+       attached to the node and not to the tile. Real nodes stay first in the
+       array, which is also React Flow's parent-before-child requirement for
+       the projected children appended after them. */
+    const withFrames = nodes.map((node): DisplayNode => {
+            const expandable =
+              isChildFlowStep(node.data.instance.type) &&
+              Boolean(childFlowId(node.data.instance.type, node.data.instance.params));
+            const frame = subflowGraph.frames.get(node.id);
+            if (!frame || frame.kind !== 'expanded') {
+              /* Collapsed, or expanded-but-refused: still a tile, and it still
+                 needs the pill that opens it. */
+              return expandable
+                ? {
+                    ...node,
+                    data: {
+                      ...node.data,
+                      expansion: {
+                        expanded: expandedSteps.has(node.id),
+                        onToggle: () => toggleExpanded(node.id),
+                      },
+                    },
+                  }
+                : node;
+            }
+            return {
+              ...node,
+              type: 'subflowGroup',
+              width: frame.width,
+              height: frame.height,
+              /* A frame is far bigger than the tile it replaces, so it will
+                 overlap whatever sat beside the step. Neighbours are not moved
+                 (v1 does no auto-relayout), which means one of the two has to
+                 win the overlap — and it has to be the frame, or a neighbour
+                 paints over the frame's own header and the collapse button
+                 becomes unclickable. */
+              zIndex: 1,
+              /* The header is the only drag handle, so a finger anywhere else
+                 inside the frame pans the canvas instead of moving the step. */
+              dragHandle: `.${SUBFLOW_HEADER_CLASS}`,
+              data: {
+                ...node.data,
+                subflow: {
+                  childFlowId: frame.childFlowId,
+                  childName: frame.childName,
+                  steps: frame.steps,
+                  unpublishedChanges: frame.unpublishedChanges,
+                  onCollapse: () => toggleExpanded(node.id),
+                },
+              },
+            } as SubflowGroupNodeType;
+          });
+
+    if (memberGraph.nodes.length === 0 && subflowGraph.nodes.length === 0) return withFrames;
     return [
-      ...nodes,
+      ...withFrames,
+      ...subflowGraph.nodes.map((node) => {
+        const dims = memberDims[node.id];
+        return dims ? { ...node, measured: dims } : node;
+      }),
       // Own the flags React Flow can't reconcile for out-of-state synthetic
       // nodes: `selected` from `selectedId`, and `measured` fed back from the
       // ResizeObserver (member-dims) so the node has dimensions and paints.
@@ -1664,7 +1858,7 @@ function FlowCanvasInner({
         };
       }),
     ];
-  }, [nodes, memberGraph, selectedId, memberDims]);
+  }, [nodes, memberGraph, selectedId, memberDims, subflowGraph, expandedSteps, toggleExpanded]);
   /* Edge run state is decided once, here, from the same `RunProgress` the tiles
      read (`edge-run-state.ts` owns the rules). Deriving it inside `DataEdge`
      would let the edges and the tiles tell different stories about one run. */
@@ -1704,8 +1898,8 @@ function FlowCanvasInner({
       }
       return { ...edge, data: { ...edge.data, runState, portLabel, insertable } };
     });
-    return memberGraph.edges.length === 0 ? decorated : [...decorated, ...memberGraph.edges];
-  }, [edges, nodes, memberGraph, run, composerBusy]);
+    return [...decorated, ...memberGraph.edges, ...subflowGraph.edges];
+  }, [edges, nodes, memberGraph, subflowGraph, run, composerBusy]);
   const selectedMember = useMemo(
     () => memberGraph.nodes.find((node) => node.id === selectedId) ?? null,
     [memberGraph, selectedId],
@@ -2101,6 +2295,28 @@ function FlowCanvasInner({
   /* Right-click opens the same action at the pointer. Right-clicking a step
      that is not part of the current selection selects it first — otherwise the
      menu would answer about whatever happened to be selected elsewhere. */
+  /* Expanding needs a deliberate gesture that is not a gesture: a double tap on
+     the tile, plus a visible pill and a menu item, because a canvas that only
+     reveals a feature to whoever guesses to double-tap has not shipped it. */
+  const onNodeDoubleClick = useCallback(
+    (_event: ReactMouseEvent, node: { id: string }) => {
+      const step = nodes.find((candidate) => candidate.id === node.id);
+      if (!step || !isChildFlowStep(step.data.instance.type)) return;
+      if (!childFlowId(step.data.instance.type, step.data.instance.params)) return;
+      toggleExpanded(node.id);
+    },
+    [nodes, toggleExpanded],
+  );
+
+  /* The step the context menu is anchored on, when it is one that can expand.
+     Read from the selection because `openMenu` selects the node it opens on. */
+  const menuStep = useMemo(() => {
+    if (!menuAt || selectedIds.length !== 1) return null;
+    const step = nodes.find((node) => node.id === selectedIds[0]);
+    if (!step || !isChildFlowStep(step.data.instance.type)) return null;
+    return childFlowId(step.data.instance.type, step.data.instance.params) ? step : null;
+  }, [menuAt, selectedIds, nodes]);
+
   const openMenu = useCallback(
     (event: ReactMouseEvent, nodeId?: string) => {
       if (definition.flow_type !== 'pipeline') return;
@@ -2243,6 +2459,24 @@ function FlowCanvasInner({
               <Repeat2 className="h-[14px] w-[14px] shrink-0" aria-hidden />
               Move into a loop
             </button>
+            {/* T2.9: the third way into expansion, after the tile's pill and
+                double-tap. A menu that only lists what it can do beats a list
+                of greyed-out verbs, so this appears only on a step that has a
+                child flow to show. */}
+            {menuStep && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  toggleExpanded(menuStep.id);
+                  setMenuAt(null);
+                }}
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm font-medium text-ink-2 hover:bg-surface-2"
+              >
+                <Repeat2 className="h-[14px] w-[14px] shrink-0" aria-hidden />
+                {expandedSteps.has(menuStep.id) ? 'Collapse sub-workflow' : 'Expand sub-workflow'}
+              </button>
+            )}
             {!extraction.ok && (
               <p className="max-w-[260px] px-2 pb-1 pt-0.5 text-xs leading-snug text-ink-3">
                 {extraction.reason}
@@ -2337,6 +2571,12 @@ function FlowCanvasInner({
           attributionPosition="bottom-left"
           fitView
           fitViewOptions={{ maxZoom: 1 }}
+          /* T2.9: double-tap expands a child-flow step. React Flow's own
+             double-click zoom would fire underneath it, so it goes — the zoom
+             controls and pinch both still work, and nothing else on this
+             canvas used double-click. */
+          zoomOnDoubleClick={false}
+          onNodeDoubleClick={onNodeDoubleClick}
           /* React Flow's default floor of 0.5 is too close for a workflow of
              any size: you can never get far enough out to see its shape, which
              is the one thing the tile redesign is for. 0.25 is roughly where a

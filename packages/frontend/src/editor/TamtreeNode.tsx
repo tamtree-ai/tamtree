@@ -104,7 +104,11 @@ function offsetPercent(index: number, count: number): string {
   return `${((index + 1) / (count + 1)) * 100}%`;
 }
 
-function PortHandle({
+/** Exported so `SubflowGroupNode` draws the *same* handles from the same
+ *  manifest: an expanded step keeps its id and its ports, which is what lets
+ *  the frame inherit every edge without a single connection being rewritten.
+ *  Two copies of this convention is how those edges would drift apart. */
+export function PortHandle({
   port,
   index,
   count,
@@ -210,8 +214,18 @@ function Badge({
 }
 
 export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodeProps<CanvasNode>) {
-  const { instance, manifest, runStatus, pinned, health, lintMessage, runError, runId, entering } =
-    data;
+  const {
+    instance,
+    manifest,
+    runStatus,
+    pinned,
+    health,
+    lintMessage,
+    runError,
+    runId,
+    entering,
+    expansion,
+  } = data;
   const tile = manifest ? tileFor(manifest) : tileFor({ category: '', kind: 'action' });
   const state = tileState(runStatus, Boolean(lintMessage), Boolean(selected));
 
@@ -403,6 +417,25 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
           >
             {subtitle.text}
           </span>
+        )}
+
+        {/* T2.9: the visible way to expand a child flow in place. Double-tap
+            and the context menu do the same thing; a canvas that only reveals
+            a feature to whoever guesses to double-tap has not shipped it.
+            ≥44px on a coarse pointer, and `nodrag`/`nopan` so tapping it never
+            starts a canvas gesture. */}
+        {expansion && !collapsed && (
+          <button
+            type="button"
+            aria-expanded={expansion.expanded}
+            onClick={(event) => {
+              event.stopPropagation();
+              expansion.onToggle();
+            }}
+            className="nodrag nopan pointer-events-auto rounded-sm bg-surface-2 px-[7px] py-[2px] text-xs font-medium text-ink-2 hover:bg-hover hover:text-ink pointer-coarse:min-h-11 pointer-coarse:px-3"
+          >
+            {expansion.expanded ? 'Collapse ▴' : 'Expand ▾'}
+          </button>
         )}
 
         {!collapsed && shown.length > 0 && (

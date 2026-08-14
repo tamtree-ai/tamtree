@@ -57,6 +57,14 @@ export interface SchemaRow {
    *  something to skim expanded); one just added starts open, because adding
    *  it *is* the reason to fill it in. */
   collapsed: boolean;
+  /** T3.21 — serialized as JSON Schema `description`. Already admissible to
+   *  the contract validator (`sdk/contract.py` rejects only `$ref` and the
+   *  combinators), so no backend change is needed to carry it. */
+  description: string;
+  /** T3.21 — UI-only, like `collapsed`: never serialized. "Add description"
+   *  reveals the third line before anything has been typed into it; once
+   *  `description` itself holds text the line stays regardless of this flag. */
+  descriptionOpen: boolean;
 }
 
 type JsonObject = Record<string, unknown>;
@@ -79,6 +87,8 @@ export function emptyRow(overrides: Partial<SchemaRow> = {}): SchemaRow {
     example: '',
     children: [],
     collapsed: false,
+    description: '',
+    descriptionOpen: false,
     ...overrides,
   };
 }
@@ -119,6 +129,11 @@ function exampleOf(schema: JsonObject): string {
   return typeof first === 'string' ? first : JSON.stringify(first);
 }
 
+function descriptionOf(schema: JsonObject): string {
+  const description = schema['description'];
+  return typeof description === 'string' ? description : '';
+}
+
 /** A schema → the rows the builder edits. Reads only what `schemaFromRows`
  *  writes; anything else in the document is left to the JSON view. */
 export function rowsFromSchema(value: unknown, depth = 0): SchemaRow[] {
@@ -148,6 +163,8 @@ export function rowsFromSchema(value: unknown, depth = 0): SchemaRow[] {
       // a 10-field payload rendered fully expanded is the screenshot this plan
       // exists to fix.
       collapsed: type === 'object' || type === 'array',
+      description: descriptionOf(childSchema),
+      descriptionOpen: false,
     };
   });
 }
@@ -190,6 +207,7 @@ export function coerceExample(text: string, type: RowType): unknown {
 function schemaForRow(row: SchemaRow): JsonObject {
   const schema: JsonObject = {};
   if (row.type !== 'any') schema['type'] = row.type;
+  if (row.description.trim() !== '') schema['description'] = row.description;
   if (row.type === 'object' && row.children.length > 0) {
     Object.assign(schema, propertiesOf(row.children));
   }
@@ -254,6 +272,8 @@ export function rowsFromSample(value: unknown, depth = 0): SchemaRow[] {
       example: nested.length > 0 || child === null ? '' : exampleText(child),
       children: nested,
       collapsed: type === 'object' || type === 'array',
+      description: '',
+      descriptionOpen: false,
     };
   });
 }

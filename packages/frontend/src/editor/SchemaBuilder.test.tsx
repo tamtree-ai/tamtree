@@ -361,6 +361,130 @@ describe('external edits', () => {
         b: { type: 'object', properties: { c: { type: 'string' } } },
       },
     });
-    expect(screen.getByText('3 fields')).toBeInTheDocument();
+    expect(screen.getByText('3')).toBeInTheDocument();
+    expect(screen.getByText('fields · 1 group')).toBeInTheDocument();
+  });
+});
+
+describe('reorder without drag (T3.18)', () => {
+  it('moves a field up, and the schema keeps that order', () => {
+    const { onChange } = setup({
+      type: 'object',
+      properties: { a: { type: 'string' }, b: { type: 'string' } },
+    });
+    openMenu('More actions for b');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Move up' }));
+
+    const names = screen.getAllByLabelText(/^Field name/).map((el) => (el as HTMLInputElement).value);
+    expect(names).toEqual(['b', 'a']);
+    expect(onChange).toHaveBeenLastCalledWith({
+      type: 'object',
+      properties: { b: { type: 'string' }, a: { type: 'string' } },
+    });
+  });
+
+  it('disables Move up on the first row', () => {
+    setup({
+      type: 'object',
+      properties: { a: { type: 'string' }, b: { type: 'string' } },
+    });
+    openMenu('More actions for a');
+    expect(screen.getByRole('menuitem', { name: 'Move up' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+  });
+
+  it('disables Move down on the last row', () => {
+    setup({
+      type: 'object',
+      properties: { a: { type: 'string' }, b: { type: 'string' } },
+    });
+    openMenu('More actions for b');
+    expect(screen.getByRole('menuitem', { name: 'Move down' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+  });
+});
+
+describe('header count and JSON status (T3.20)', () => {
+  it('shows fields and groups beside the label instead of a trailing count', () => {
+    setup({
+      type: 'object',
+      properties: {
+        a: { type: 'string' },
+        b: { type: 'object', properties: { c: { type: 'string' } } },
+      },
+    });
+    expect(screen.getByText('3')).toBeInTheDocument();
+    expect(screen.getByText('fields · 1 group')).toBeInTheDocument();
+  });
+
+  it('says nothing is described when there are no fields', () => {
+    setup(null);
+    expect(screen.queryByText(/^\d+ fields?/)).not.toBeInTheDocument();
+  });
+
+  it('reports the JSON view as valid, with a byte and field count', () => {
+    setup(CUSTOMER);
+    fireEvent.click(screen.getByRole('button', { name: 'JSON' }));
+    expect(screen.getByText(/^Valid · \d+ bytes · 1 field$/)).toBeInTheDocument();
+  });
+
+  it('reports a parse problem instead of the valid status', () => {
+    setup(CUSTOMER);
+    fireEvent.click(screen.getByRole('button', { name: 'JSON' }));
+    fireEvent.change(screen.getByLabelText('Schema as JSON'), { target: { value: '{not json' } });
+    expect(
+      screen.getByText('Not valid JSON yet — the fields view still has your last saved schema.'),
+    ).toBeInTheDocument();
+  });
+});
+
+describe('field descriptions (T3.21)', () => {
+  it('adds a description through the ⋯ menu and saves it on the field', () => {
+    const { onChange } = setup(CUSTOMER);
+    openMenu('More actions for email');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Add description' }));
+
+    const description = screen.getByLabelText('Description for email');
+    expect(description).toBeInTheDocument();
+    fireEvent.change(description, { target: { value: 'The customer’s login address' } });
+
+    expect(onChange).toHaveBeenLastCalledWith({
+      type: 'object',
+      properties: {
+        email: {
+          type: 'string',
+          description: 'The customer’s login address',
+          examples: ['ada@example.com'],
+        },
+      },
+      required: ['email'],
+    });
+  });
+
+  it('shows a saved description without needing the menu', () => {
+    setup({
+      type: 'object',
+      properties: { email: { type: 'string', description: 'Login address' } },
+    });
+    expect(screen.getByLabelText('Description for email')).toHaveValue('Login address');
+  });
+
+  it('removes a description through the ⋯ menu', () => {
+    const { onChange } = setup({
+      type: 'object',
+      properties: { email: { type: 'string', description: 'Login address' } },
+    });
+    openMenu('More actions for email');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove description' }));
+
+    expect(screen.queryByLabelText('Description for email')).not.toBeInTheDocument();
+    expect(onChange).toHaveBeenLastCalledWith({
+      type: 'object',
+      properties: { email: { type: 'string' } },
+    });
   });
 });

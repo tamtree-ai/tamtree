@@ -43,6 +43,7 @@ import {
 import { GHOST_INPUT_CLASS, TYPE_META, TypeGlyph } from './schema-types';
 import {
   Button,
+  CountChip,
   Input,
   Label,
   Menu,
@@ -102,6 +103,7 @@ export function SchemaBuilder({
   };
 
   const fieldCount = useMemo(() => countFields(rows), [rows]);
+  const groupCount = useMemo(() => countGroups(rows), [rows]);
 
   const closeSample = () => {
     setSampleOpen(false);
@@ -111,10 +113,22 @@ export function SchemaBuilder({
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Label>
-          {label}
-          {required && <span className="ml-0.5 text-danger-ink">*</span>}
-        </Label>
+        <div className="flex items-center gap-2">
+          <Label>
+            {label}
+            {required && <span className="ml-0.5 text-danger-ink">*</span>}
+          </Label>
+          {fieldCount > 0 && (
+            <CountChip
+              count={fieldCount}
+              label={
+                groupCount > 0
+                  ? `field${fieldCount === 1 ? '' : 's'} · ${groupCount} group${groupCount === 1 ? '' : 's'}`
+                  : `field${fieldCount === 1 ? '' : 's'}`
+              }
+            />
+          )}
+        </div>
         <div className="flex items-center gap-1" role="group" aria-label="Schema view">
           <ModeTab active={mode === 'fields'} onClick={() => setMode('fields')}>
             Fields
@@ -150,11 +164,6 @@ export function SchemaBuilder({
                 >
                   {sampleOpen ? 'Cancel' : 'Generate from sample'}
                 </button>
-                {fieldCount > 0 && (
-                  <span className="ml-auto text-sm text-ink-3">
-                    {fieldCount} field{fieldCount === 1 ? '' : 's'}
-                  </span>
-                )}
               </div>
               {sampleOpen &&
                 (pendingImport ? (
@@ -238,12 +247,24 @@ function RowList({
       depth={depth}
       path={path}
       index={index}
+      isFirst={index === 0}
+      isLast={index === rows.length - 1}
       onPatch={(next) => onChange(rows.map((r, i) => (i === index ? { ...r, ...next } : r)))}
       onDuplicate={() => {
         const clone = cloneRow(row);
         onChange([...rows.slice(0, index + 1), clone, ...rows.slice(index + 1)]);
       }}
       onRemove={() => onChange(rows.filter((_, i) => i !== index))}
+      onMove={(direction) => {
+        // T3.18: property order is `propertiesOf`'s plain-object insertion
+        // order — swapping here is what a save then has to preserve, pinned
+        // down in `schema-rows.test.ts` rather than trusted.
+        const target = direction === 'up' ? index - 1 : index + 1;
+        if (target < 0 || target >= rows.length) return;
+        const next = [...rows];
+        [next[index], next[target]] = [next[target], next[index]];
+        onChange(next);
+      }}
     />
   ));
 
@@ -265,18 +286,24 @@ function FieldRow({
   depth,
   path,
   index,
+  isFirst,
+  isLast,
   onPatch,
   onDuplicate,
   onRemove,
+  onMove,
 }: {
   row: SchemaRow;
   clash: boolean;
   depth: number;
   path: string;
   index: number;
+  isFirst: boolean;
+  isLast: boolean;
   onPatch: (next: Partial<SchemaRow>) => void;
   onDuplicate: () => void;
   onRemove: () => void;
+  onMove: (direction: 'up' | 'down') => void;
 }) {
   const label = path ? `${path} › ${row.name || index + 1}` : row.name || `${index + 1}`;
   const nests = row.type === 'object' || row.type === 'array';
@@ -326,12 +353,20 @@ function FieldRow({
           row={row}
           label={label}
           nests={nests}
+          isFirst={isFirst}
+          isLast={isLast}
           onToggleRequired={(required) => onPatch({ required })}
           onAddNested={() =>
             onPatch({ collapsed: false, children: [...row.children, emptyRow()] })
           }
+          onToggleDescription={() =>
+            row.description.trim() !== '' || row.descriptionOpen
+              ? onPatch({ description: '', descriptionOpen: false })
+              : onPatch({ descriptionOpen: true })
+          }
           onDuplicate={onDuplicate}
           onRemove={onRemove}
+          onMove={onMove}
         />
       </div>
       {!nests ? (
@@ -346,6 +381,15 @@ function FieldRow({
       ) : row.collapsed ? (
         <p className="ml-[34px] truncate text-sm text-ink-3">{summaryOf(row.children)}</p>
       ) : null}
+      {(row.description.trim() !== '' || row.descriptionOpen) && (
+        <Input
+          aria-label={`Description for ${label}`}
+          placeholder="description"
+          className={cn(GHOST_INPUT_CLASS, 'ml-[34px] font-sans')}
+          value={row.description}
+          onChange={(event) => onPatch({ description: event.target.value })}
+        />
+      )}
       {clash && <p className="text-sm text-danger-ink">Two fields can’t share a name.</p>}
       {expanded && (
         // §4.4: indentation stops growing past depth 2 — a row whose children
@@ -418,25 +462,34 @@ function TypePicker({
 }
 
 /** The `⋯` row menu: everything that used to sit on the resting row (the
- *  always-sent checkbox, the armed `✕`) now lives behind a tap, and reorder
- *  (T3.18) / description (T3.21) join it in later batches. */
+ *  always-sent checkbox, the armed `✕`) lives behind a tap here instead,
+ *  alongside reorder (T3.18) and the description toggle (T3.21). */
 function RowMenu({
   row,
   label,
   nests,
+  isFirst,
+  isLast,
   onToggleRequired,
   onAddNested,
+  onToggleDescription,
   onDuplicate,
   onRemove,
+  onMove,
 }: {
   row: SchemaRow;
   label: string;
   nests: boolean;
+  isFirst: boolean;
+  isLast: boolean;
   onToggleRequired: (required: boolean) => void;
   onAddNested: () => void;
+  onToggleDescription: () => void;
   onDuplicate: () => void;
   onRemove: () => void;
+  onMove: (direction: 'up' | 'down') => void;
 }) {
+  const hasDescription = row.description.trim() !== '' || row.descriptionOpen;
   return (
     <Menu>
       <MenuTrigger asChild>
@@ -453,6 +506,16 @@ function RowMenu({
           Always sent
         </MenuCheckboxItem>
         {nests && <MenuItem onSelect={onAddNested}>Add nested field</MenuItem>}
+        <MenuItem onSelect={onToggleDescription}>
+          {hasDescription ? 'Remove description' : 'Add description'}
+        </MenuItem>
+        <MenuSeparator />
+        <MenuItem disabled={isFirst} onSelect={() => onMove('up')}>
+          Move up
+        </MenuItem>
+        <MenuItem disabled={isLast} onSelect={() => onMove('down')}>
+          Move down
+        </MenuItem>
         <MenuItem onSelect={onDuplicate}>Duplicate</MenuItem>
         <MenuSeparator />
         <MenuItem danger onSelect={onRemove}>
@@ -643,7 +706,9 @@ function JsonView({ value, onChange }: { value: unknown; onChange: (value: unkno
     setText(schemaText(value));
   }, [value, focused]);
 
-  const invalid = text.trim() !== '' && asSchemaObject(text) === null;
+  const schema = asSchemaObject(text);
+  const invalid = text.trim() !== '' && schema === null;
+  const status = jsonStatus(text, schema);
 
   return (
     <div className="flex flex-col gap-1">
@@ -657,17 +722,31 @@ function JsonView({ value, onChange }: { value: unknown; onChange: (value: unkno
         onChange={(event) => {
           const next = event.target.value;
           setText(next);
-          const schema = asSchemaObject(next);
-          if (schema) onChange(schema);
+          const parsed = asSchemaObject(next);
+          if (parsed) onChange(parsed);
           else if (!next.trim()) onChange(undefined);
         }}
         onBlur={() => setFocused(false)}
       />
-      {invalid && (
-        <p className="text-sm text-ink-3">Not a JSON object yet — the fields view still has your last saved schema.</p>
-      )}
+      {status && <p className={cn('text-sm', invalid ? 'text-warn-ink' : 'text-ink-3')}>{status}</p>}
     </div>
   );
+}
+
+/** T3.20 — the JSON tab's status line: `Valid · 412 bytes · 6 fields` while it
+ *  parses, the parse problem while it doesn't. Replaces the old bare "not
+ *  valid yet" hint with something that says *something* even when it's fine —
+ *  the two-pane live preview both reviews wanted (§2) doesn't fit a
+ *  320–640px panel, but a size a reader can sanity-check against what they
+ *  pasted does. */
+function jsonStatus(text: string, schema: ReturnType<typeof asSchemaObject>): string | null {
+  if (!text.trim()) return null;
+  if (!schema) {
+    return 'Not valid JSON yet — the fields view still has your last saved schema.';
+  }
+  const bytes = new TextEncoder().encode(text).length;
+  const fields = countFields(rowsFromSchema(schema));
+  return `Valid · ${bytes} byte${bytes === 1 ? '' : 's'} · ${fields} field${fields === 1 ? '' : 's'}`;
 }
 
 function duplicateNames(rows: SchemaRow[]): Set<string> {
@@ -687,4 +766,13 @@ function countFields(rows: SchemaRow[]): number {
     (total, row) => total + (row.name.trim() ? 1 : 0) + countFields(row.children),
     0,
   );
+}
+
+/** T3.20 — the header's "6 fields · 2 groups": how many of the named rows are
+ *  themselves object/array groups, at any depth. */
+function countGroups(rows: SchemaRow[]): number {
+  return rows.reduce((total, row) => {
+    const isGroup = row.name.trim() !== '' && (row.type === 'object' || row.type === 'array');
+    return total + (isGroup ? 1 : 0) + countGroups(row.children);
+  }, 0);
 }

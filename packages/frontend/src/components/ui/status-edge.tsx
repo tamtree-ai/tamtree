@@ -11,24 +11,31 @@ import { cn } from '../../lib/utils';
    colour cannot ("Quarantined", "Never synced").
 
    Rendered as a pseudo-element so it hugs the container's own rounded corner
-   and needs no extra box in the layout. */
+   and needs no extra box in the layout. It is drawn as the *left border* of a
+   pseudo stretched over the whole box, not as a 3px-wide filled bar: a bar has
+   its own square corners, which cut straight across a 14px card radius and
+   poke out of the card's silhouette at the top and bottom left. A border
+   follows `border-radius` natively, so the edge tapers into the corner exactly
+   where the card's own border does. `rounded-[inherit]` picks up whatever
+   radius the container has — 0 for a table cell, which renders as before. */
 export type EdgeTone = 'neutral' | 'good' | 'warn' | 'danger' | 'running' | 'live' | 'brand';
 
 const TONE: Record<EdgeTone, string> = {
-  neutral: 'before:bg-line-2',
-  good: 'before:bg-good',
-  warn: 'before:bg-warn',
-  danger: 'before:bg-danger',
-  running: 'before:bg-running',
-  live: 'before:bg-live',
-  brand: 'before:bg-brand',
+  neutral: 'before:border-l-line-2',
+  good: 'before:border-l-good',
+  warn: 'before:border-l-warn',
+  danger: 'before:border-l-danger',
+  running: 'before:border-l-running',
+  live: 'before:border-l-live',
+  brand: 'before:border-l-brand',
 };
 
 /** The class string, for callers that own their own element (a `<tr>`, a card
  *  that is already a link). Pair with `pl-[19px]` so content clears the bar. */
 export function statusEdge(tone: EdgeTone = 'neutral'): string {
   return cn(
-    'relative before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:content-[""]',
+    'relative before:pointer-events-none before:absolute before:inset-0',
+    'before:rounded-[inherit] before:border-l-[3px] before:content-[""]',
     TONE[tone],
   );
 }

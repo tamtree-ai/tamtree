@@ -36,7 +36,7 @@ describe('DataTable', () => {
     expect(container.querySelectorAll('tbody td')).toHaveLength(2);
     // The edge lives on the first cell, never on the row.
     expect(container.querySelector('tbody tr')?.className).not.toContain('before:');
-    expect(screen.getByText('Invoice Reader').className).toContain('before:bg-danger');
+    expect(screen.getByText('Invoice Reader').className).toContain('before:border-l-danger');
   });
 
   it('pads the toned cell by the edge width so it stays on the header grid', () => {

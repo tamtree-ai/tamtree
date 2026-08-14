@@ -97,9 +97,9 @@ describe('EntityCard', () => {
      caller surfaces the reason in a chip, badge or the identity tile. */
   it('carries status on the left edge, not the border', () => {
     const { container: warn } = renderCard({ tone: 'warn' });
-    expect(warn.querySelector('.group')?.className).toContain('before:bg-warn');
+    expect(warn.querySelector('.group')?.className).toContain('before:border-l-warn');
     const { container: danger } = renderCard({ tone: 'danger' });
-    expect(danger.querySelector('.group')?.className).toContain('before:bg-danger');
+    expect(danger.querySelector('.group')?.className).toContain('before:border-l-danger');
     // The border stays neutral, doing its one job of saying where the card ends.
     expect(danger.querySelector('.group')?.className).toContain('border-line');
   });

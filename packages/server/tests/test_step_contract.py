@@ -178,9 +178,10 @@ def test_a_stale_declaration_is_reported_not_silently_overridden() -> None:
         items=[{"json": {"email": 7, "seats": 3}}],
         sample_source="run",
     )
+    # `plan` is declared but optional, and an optional field the run did not
+    # send is that field being optional — not a promise broken.
     assert {(entry.path, entry.kind) for entry in contract.drift} == {
         ("email", "type_changed"),
-        ("plan", "missing"),
         ("seats", "extra"),
     }
     # …and the declaration still drives the fields: drift is a report, not a

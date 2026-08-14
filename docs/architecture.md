@@ -1911,6 +1911,11 @@ Three rules, held in one module so there is one answer to each:
 3. **Observed never silently overrides a declaration.** Where both exist they
    are cross-checked and the differences are reported as **drift**
    (`missing` / `extra` / `type_changed`) on the step, not resolved in silence.
+   `missing` fires only for a field the schema marks **required** — `required`
+   is how a schema says "always", and a declared-but-optional field absent from
+   one run is that field being optional. Without that rule every node with a
+   conditional field badges itself on a good run, and a badge that cries wolf
+   is a badge nobody reads.
 
 Nothing here is enforced at run time: a contract is descriptive (P12.2 TR10e's
 rule for `input_schema`, generalized), so drift is a badge in the editor rather
@@ -1926,6 +1931,17 @@ resolved contract against the **draft**: the winning `json_schema`, flattened
 Viewer-visible — the samples are step output, so it sits exactly where the
 output-drawer read does. It degrades rather than fails: a step nobody has
 described and nothing has run returns an empty contract.
+
+**The stock nodes declare.** `HTTP Request`, the six response-shaped
+connectors (one shared `RESPONSE_SCHEMA` beside the `response_item` that emits
+it), the three S3 nodes, `Postgres — Run query` and the three asset nodes
+carry `output_schema` on their main port, so a fresh flow offers `status` /
+`headers` / `body`, an asset's library row, or a query's `rows` with nothing
+run. Each is held to it by a test that runs the node and refuses drift
+(`packages/nodes/tests/_contract.py`) — the badge authors see, pointed at us.
+A node that cannot state its shape unconditionally (Code, Set, the pass-through
+logic nodes, mode-switched search) declares nothing, which is the honest
+answer, and falls back to observed.
 
 `sample_source` names where the values came from: `pinned` (the author's
 pinned data), `run` (the last run inside a 30-day window), or `trigger` — a

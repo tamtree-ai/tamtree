@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Final
 
 from tamtree_sdk import ExecutionContext, Item, NodeManifest
 
@@ -19,6 +19,33 @@ def connector_manifest(**overrides: Any) -> NodeManifest:
         "credentials": [],
     }
     return NodeManifest.model_validate(base | overrides)
+
+
+#: What every connector below emits (§17.12 `declared` provenance): the shape
+#: `response_item` writes, declared right beside it so the two cannot drift
+#: apart quietly. `body` is the vendor's payload and is deliberately untyped —
+#: "we know there is one, we do not know its shape" is the honest statement,
+#: and it still gets the author a `body` field to map before anything runs.
+#:
+#: Not folded into `connector_manifest`'s defaults on purpose: the same factory
+#: builds the S3 and Postgres nodes, which emit something else entirely, and a
+#: default here would declare a shape they do not produce — the exact silent
+#: lie the contract pipeline exists to prevent. Each response-shaped connector
+#: opts in by passing `outputs=[response_port()]`.
+RESPONSE_SCHEMA: Final[dict[str, Any]] = {
+    "type": "object",
+    "properties": {
+        "status": {"type": "integer", "examples": [200]},
+        "headers": {"type": "object"},
+        "body": {},
+    },
+    "required": ["status", "headers", "body"],
+}
+
+
+def response_port(name: str = "main") -> dict[str, Any]:
+    """The main output port of a connector that emits `response_item`."""
+    return {"name": name, "output_schema": RESPONSE_SCHEMA}
 
 
 def response_item(*, status: int, body: Any, headers: dict[str, str] | None = None) -> Item:

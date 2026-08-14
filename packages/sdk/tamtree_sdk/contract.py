@@ -458,10 +458,20 @@ def detect_drift(
 ) -> list[SchemaDrift]:
     """Cross-check a declared/authored schema against what actually came out.
 
-    Unknowns never drift: a field the schema left untyped, or one the run saw
-    only as `null`, is compatible with anything, because reporting those would
-    bury the two findings that matter — a promised field that stopped arriving,
-    and a field whose type changed under a mapping that still points at it.
+    Two things never drift, and both exist to keep the badge worth reading:
+
+    - **Unknowns.** A field the schema left untyped, or one the run saw only as
+      `null`, is compatible with anything.
+    - **An optional field that simply did not arrive.** `required` is what a
+      schema uses to say "always" — a declared-but-optional field missing from
+      one run is that field being optional, not a promise broken. Without this,
+      every node that declares a conditional field (an HTTP step with a binary
+      response has no `body`) would badge itself on a perfectly good run, and a
+      badge that cries wolf is a badge nobody reads.
+
+    What is left is the pair worth interrupting someone for: a promised field
+    that stopped arriving, and a field whose type changed under a mapping that
+    still points at it.
     """
     drift: list[SchemaDrift] = []
     _walk_drift(expected, observed, path="", depth=0, drift=drift)
@@ -494,18 +504,23 @@ def _walk_drift(
         return
     expected_properties = expected.get("properties")
     observed_properties = observed.get("properties")
+    required = set(_as_list(expected.get("required")))
     if isinstance(expected_properties, Mapping) and isinstance(observed_properties, Mapping):
         for name, child in expected_properties.items():
             child_path = f"{path}.{name}" if path else name
             if name not in observed_properties:
-                drift.append(
-                    SchemaDrift(
-                        path=child_path,
-                        kind="missing",
-                        expected=type_label(child if isinstance(child, Mapping) else {}),
-                        detail=f"{child_path} is declared but the last run did not produce it.",
+                if name in required:
+                    drift.append(
+                        SchemaDrift(
+                            path=child_path,
+                            kind="missing",
+                            expected=type_label(child if isinstance(child, Mapping) else {}),
+                            detail=(
+                                f"{child_path} is declared as always sent, but the last run "
+                                "did not produce it."
+                            ),
+                        )
                     )
-                )
                 continue
             _walk_drift(
                 child if isinstance(child, Mapping) else {},

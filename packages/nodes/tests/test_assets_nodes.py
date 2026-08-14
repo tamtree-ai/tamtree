@@ -15,6 +15,8 @@ from tamtree_sdk import AssetInfo, BinaryRef, Item
 from tamtree_sdk.testing import NodeContract
 from tamtree_sdk.testing.fakes import FakeAssetStore, FakeExecutionContext
 
+from ._contract import assert_matches_declaration
+
 
 def _ctx_with_binaries(
     *binaries: tuple[str, bytes, str, str], **kwargs: object
@@ -77,6 +79,7 @@ async def test_save_asset_persists_each_binary() -> None:
     assert names["intro.mp4"]["kind"] == "video"
     assert names["logo.png"]["source"] == "generated"
     assert names["logo.png"]["metadata"] == {"tags": ["brand"]}
+    assert_matches_declaration(SaveAssetNode, out)
     # The bytes are now dereferenceable at the asset's content key.
     resolved = await ctx.assets.resolve(name="logo.png")
     assert resolved is not None
@@ -153,6 +156,7 @@ async def test_load_asset_by_id_attaches_binary_ref() -> None:
     assert item.json_["id"] == seeded.id
     assert item.binary is not None
     ref = item.binary["file"]
+    assert_matches_declaration(LoadAssetNode, out)
     assert ref.storage_key == seeded.content_storage_key
     assert await ctx.get_binary(ref) == b"png"
 
@@ -196,6 +200,7 @@ async def test_list_assets_filters_by_kind_and_tags() -> None:
     _seed_asset(ctx.assets, name="notes", kind="other", data=b"n", mime="text/plain")
     out = await ListAssetsNode().execute(ctx)
     assert [i.json_["name"] for i in out["main"]] == ["pic"]
+    assert_matches_declaration(ListAssetsNode, out)
 
 
 async def test_list_assets_any_type_returns_all_newest_first() -> None:

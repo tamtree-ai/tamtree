@@ -160,11 +160,36 @@ def test_missing_extra_and_changed() -> None:
     declared = {
         "type": "object",
         "properties": {"a": {"type": "string"}, "b": {"type": "number"}},
+        "required": ["b"],
     }
     drift = {
         entry.path: entry.kind for entry in detect_drift(declared, infer_schema({"a": 1, "c": 2}))
     }
     assert drift == {"a": "type_changed", "b": "missing", "c": "extra"}
+
+
+def test_an_optional_field_that_did_not_arrive_is_not_drift() -> None:
+    """`required` is how a schema says "always". An HTTP step with a binary
+    response emits no `body`, and badging that run would teach the author to
+    ignore the badge."""
+    declared = {
+        "type": "object",
+        "properties": {"status": {"type": "integer"}, "body": {}},
+        "required": ["status"],
+    }
+    assert detect_drift(declared, infer_schema({"status": 204})) == []
+
+
+def test_a_promise_broken_is_still_reported() -> None:
+    declared = {
+        "type": "object",
+        "properties": {"status": {"type": "integer"}},
+        "required": ["status"],
+    }
+    drift = detect_drift(declared, infer_schema({"other": 1}))
+    (entry,) = [item for item in drift if item.kind == "missing"]
+    assert entry.path == "status"
+    assert "always sent" in entry.detail
 
 
 def test_unknowns_never_drift() -> None:

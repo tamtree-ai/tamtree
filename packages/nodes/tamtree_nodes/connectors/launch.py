@@ -12,7 +12,12 @@ import boto3  # type: ignore[import-untyped]
 import psycopg
 from tamtree_sdk import ExecutionContext, Item, ProgrammaticNode
 
-from tamtree_nodes.connectors._helpers import bearer_token, connector_manifest, response_item
+from tamtree_nodes.connectors._helpers import (
+    bearer_token,
+    connector_manifest,
+    response_item,
+    response_port,
+)
 
 __all__ = [
     "GitHubCreateIssueNode",
@@ -32,6 +37,7 @@ class SlackPostMessageNode(ProgrammaticNode):
     name: ClassVar[str] = "tamtree.slack_post_message"
     manifest: ClassVar = connector_manifest(
         name="tamtree.slack_post_message",
+        outputs=[response_port()],
         display_name="Slack — Post message",
         description="Post a message to a Slack channel.",
         credentials=[{"type": "slack_api", "required": True}],
@@ -64,6 +70,7 @@ class GitHubCreateIssueNode(ProgrammaticNode):
     name: ClassVar[str] = "tamtree.github_create_issue"
     manifest: ClassVar = connector_manifest(
         name="tamtree.github_create_issue",
+        outputs=[response_port()],
         display_name="GitHub — Create issue",
         description="Open an issue in a GitHub repository.",
         credentials=[{"type": "github_api", "required": True}],
@@ -102,6 +109,7 @@ class TelegramSendMessageNode(ProgrammaticNode):
     name: ClassVar[str] = "tamtree.telegram_send_message"
     manifest: ClassVar = connector_manifest(
         name="tamtree.telegram_send_message",
+        outputs=[response_port()],
         display_name="Telegram — Send message",
         description="Send a text message with a Telegram bot.",
         credentials=[{"type": "telegram_bot", "required": True}],
@@ -132,6 +140,7 @@ class NotionCreatePageNode(ProgrammaticNode):
     name: ClassVar[str] = "tamtree.notion_create_page"
     manifest: ClassVar = connector_manifest(
         name="tamtree.notion_create_page",
+        outputs=[response_port()],
         display_name="Notion — Create page",
         description="Create a page in a Notion database.",
         credentials=[{"type": "notion_api", "required": True}],
@@ -169,6 +178,7 @@ class GoogleSheetsAppendNode(ProgrammaticNode):
     name: ClassVar[str] = "tamtree.google_sheets_append"
     manifest: ClassVar = connector_manifest(
         name="tamtree.google_sheets_append",
+        outputs=[response_port()],
         display_name="Google Sheets — Append row",
         description="Append a row of values to a spreadsheet.",
         credentials=[{"type": "google_api", "required": True}],
@@ -216,6 +226,7 @@ class GmailSendNode(ProgrammaticNode):
     name: ClassVar[str] = "tamtree.gmail_send"
     manifest: ClassVar = connector_manifest(
         name="tamtree.gmail_send",
+        outputs=[response_port()],
         display_name="Gmail — Send email",
         description="Send an email through the Gmail API (OAuth2).",
         credentials=[{"type": "google_api", "required": True}],
@@ -275,6 +286,22 @@ class S3PutObjectNode(ProgrammaticNode):
     name: ClassVar[str] = "tamtree.s3_put_object"
     manifest: ClassVar = connector_manifest(
         name="tamtree.s3_put_object",
+        outputs=[
+            {
+                "name": "main",
+                # `ok` is the upload's acknowledgement; the object's bytes are
+                # already gone by then, so there is nothing else to say.
+                "output_schema": {
+                    "type": "object",
+                    "properties": {
+                        "bucket": {"type": "string"},
+                        "key": {"type": "string"},
+                        "ok": {"type": "boolean"},
+                    },
+                    "required": ["bucket", "key", "ok"],
+                },
+            }
+        ],
         display_name="S3 — Put object",
         description="Upload an object to an AWS S3 bucket.",
         credentials=[{"type": "aws_s3", "required": True}],
@@ -337,6 +364,22 @@ class S3GetObjectNode(ProgrammaticNode):
     name: ClassVar[str] = "tamtree.s3_get_object"
     manifest: ClassVar = connector_manifest(
         name="tamtree.s3_get_object",
+        outputs=[
+            {
+                "name": "main",
+                # The bytes ride the item's `binary`, which is not part of the
+                # json contract — what a later step maps from is this.
+                "output_schema": {
+                    "type": "object",
+                    "properties": {
+                        "bucket": {"type": "string"},
+                        "key": {"type": "string"},
+                        "size_bytes": {"type": "integer"},
+                    },
+                    "required": ["bucket", "key", "size_bytes"],
+                },
+            }
+        ],
         display_name="S3 — Get object",
         description="Download an object from an AWS S3 bucket as a binary attachment.",
         credentials=[{"type": "aws_s3", "required": True}],
@@ -388,6 +431,25 @@ class S3ListObjectsNode(ProgrammaticNode):
     name: ClassVar[str] = "tamtree.s3_list_objects"
     manifest: ClassVar = connector_manifest(
         name="tamtree.s3_list_objects",
+        outputs=[
+            {
+                "name": "main",
+                "output_schema": {
+                    "type": "object",
+                    "properties": {
+                        "bucket": {"type": "string"},
+                        "key": {"type": "string"},
+                        "size_bytes": {"type": "integer"},
+                        "etag": {"type": "string"},
+                        # ISO-8601, and `null` when S3 omits it — so it is
+                        # declared without a type rather than as a string that
+                        # sometimes is not one.
+                        "last_modified": {},
+                    },
+                    "required": ["bucket", "key"],
+                },
+            }
+        ],
         display_name="S3 — List objects",
         description="List objects in an AWS S3 bucket, optionally under a key prefix.",
         credentials=[{"type": "aws_s3", "required": True}],
@@ -442,6 +504,19 @@ class PostgresQueryNode(ProgrammaticNode):
     name: ClassVar[str] = "tamtree.postgres_query"
     manifest: ClassVar = connector_manifest(
         name="tamtree.postgres_query",
+        outputs=[
+            {
+                "name": "main",
+                # One item carrying every row: the row shape is the caller's
+                # SQL, which no manifest can know, so `rows` is declared as an
+                # array of unknowns rather than guessed at.
+                "output_schema": {
+                    "type": "object",
+                    "properties": {"rows": {"type": "array"}},
+                    "required": ["rows"],
+                },
+            }
+        ],
         display_name="Postgres — Run query",
         description="Execute a read-only SQL query against Postgres.",
         credentials=[{"type": "postgres", "required": True}],

@@ -189,6 +189,94 @@ describe('EditorSidePanel', () => {
     expect(container.querySelector('.fixed.inset-0')).toBeNull();
   });
 
+  // -- T4.4: the collapsible dock ---------------------------------------------
+
+  it('collapses the dock to a strip without unmounting what is inside it', () => {
+    // The whole reason the collapse is CSS and not a conditional render: an
+    // in-flight composer turn's EventSource and transcript must survive
+    // someone asking for canvas room, exactly as they survive a node click.
+    stubChatApi();
+    renderPanel({ showCrewChat: true, dockOpen: false, onToggleDock: vi.fn() });
+
+    const dock = screen.getByTestId('editor-dock');
+    expect(dock).not.toHaveAttribute('data-open');
+    expect(dock.className).toContain('hidden');
+    // Still in the tree, just not shown.
+    expect(screen.getByText('Test your crew')).toBeInTheDocument();
+  });
+
+  it('offers a way back in from the collapsed strip', () => {
+    stubChatApi();
+    const onToggleDock = vi.fn();
+    renderPanel({ showCrewChat: true, dockOpen: false, onToggleDock });
+
+    // Exactly one handle: the open panel's is hidden with the panel, so the
+    // only reachable one is the strip's.
+    const handles = screen
+      .getAllByTestId('dock-handle')
+      .filter((handle) => handle.closest('.hidden') === null);
+    expect(handles).toHaveLength(1);
+    expect(handles[0]).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(handles[0]);
+    expect(onToggleDock).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the panel and its collapse handle when the dock is open', () => {
+    stubChatApi();
+    renderPanel({ showCrewChat: true, dockOpen: true, onToggleDock: vi.fn() });
+
+    const dock = screen.getByTestId('editor-dock');
+    expect(dock).toHaveAttribute('data-open', 'true');
+    expect(dock.className).not.toContain('hidden');
+    expect(screen.getByTestId('dock-handle')).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('grows no collapse control for a caller that has no collapse to offer', () => {
+    // Tests and non-canvas callers pass neither prop; a handle that toggles
+    // nothing is worse than no handle.
+    stubChatApi();
+    renderPanel({ showCrewChat: true });
+    expect(screen.queryByTestId('dock-handle')).not.toBeInTheDocument();
+  });
+
+  it('keeps the strip out of the way of the occupants that need the room', () => {
+    // A member inspector or an agent config facet pre-empts the cell. Showing a
+    // 40px strip instead would leave the author with no way to edit either.
+    stubChatApi();
+    renderPanel({
+      showCrewChat: true,
+      dockOpen: false,
+      onToggleDock: vi.fn(),
+      selectedMember: {
+        id: 'member:agent_1:0',
+        type: 'member',
+        position: { x: 0, y: 0 },
+        data: {
+          member: {
+            id: 'member:agent_1:0',
+            agentNodeId: 'agent_1',
+            index: 0,
+            position: { x: 0, y: 0 },
+            name: 'Researcher',
+            description: 'finds sources',
+            toolCount: 0,
+            skillCount: 0,
+            member: { name: 'Researcher', description: 'finds sources' },
+          },
+        },
+      },
+    });
+    // The strip is not rendered at all, and the open panel's own handle rides
+    // its mounted-hidden wrapper — so nothing reachable offers to expand a dock
+    // that is not holding the cell.
+    expect(
+      screen.queryAllByTestId('dock-handle').filter((h) => h.closest('.hidden') === null),
+    ).toHaveLength(0);
+    // ...and the chat cell it would have expanded is the hidden one, so the
+    // member inspector has the column to itself.
+    expect(screen.getByTestId('editor-dock').className).toContain('hidden');
+  });
+
   it('pipeline without the composer shows the inspector empty state', () => {
     renderPanel({ showCrewChat: false, selected: null, selectedId: null });
     expect(screen.getByText(/select a step to configure/i)).toBeInTheDocument();

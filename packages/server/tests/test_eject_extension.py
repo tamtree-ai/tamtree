@@ -67,6 +67,16 @@ def _env() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
 
 
+@pytest.fixture(scope="module")
+def mypy_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """One mypy cache across the ejectable families — see the twin fixture in
+    `test_scaffold_extension.py` for why this is module-scoped and why the
+    render directory must stay per-test. Short version: mypy does not lock its
+    cache, and `--dist loadfile` is what keeps one file on one worker.
+    """
+    return tmp_path_factory.mktemp("mypy_cache")
+
+
 # -- what it renders ------------------------------------------------------------
 
 
@@ -211,7 +221,7 @@ def test_the_ejected_package_passes_its_own_tests(
 
 @pytest.mark.parametrize(("family", "spec"), CASES)
 def test_the_ejected_package_type_checks_under_strict_mypy(
-    family: str, spec: dict[str, Any], tmp_path: Path
+    family: str, spec: dict[str, Any], tmp_path: Path, mypy_cache: Path
 ) -> None:
     """The G10 standard, applied to pre-filled output: the boot check verifies
     member presence, only mypy verifies shape."""
@@ -225,7 +235,7 @@ def test_the_ejected_package_type_checks_under_strict_mypy(
             "--explicit-package-bases",
             "--namespace-packages",
             "--cache-dir",
-            str(tmp_path / ".mypy_cache"),
+            str(mypy_cache),
             str(root / "acme_tickets"),
             str(root / "tests"),
         ],

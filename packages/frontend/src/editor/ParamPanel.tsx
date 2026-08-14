@@ -1469,6 +1469,10 @@ export function ParamPanel({
         inert={readOnly || undefined}
         className={cn(
           'mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4',
+          // …and each field capped again at its own reading width. A text input
+          // the width of a monitor is worse than the 320px one this replaced:
+          // the label ends up a screen away from the far end of its own box.
+          '[&>*]:max-w-[820px]',
           readOnly && 'opacity-60',
         )}
       >

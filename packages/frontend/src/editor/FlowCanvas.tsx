@@ -583,8 +583,16 @@ export function EditorSidePanel({
             className={cn(
               'absolute inset-y-0 right-0 z-30 flex min-h-0 overflow-hidden rounded-l-lg shadow-pop',
               INSPECTOR_PEEK_CLASS,
+              // Two different movements, and they need different mechanisms.
+              // Closing is a class change on a mounted element, so it
+              // transitions. *Opening on selection* mounts the element already
+              // in place — a transition has nothing to animate from — so the
+              // arrival is a keyframe. Without it the panel appears in one
+              // frame, which reads as a page swap rather than a panel.
               'transition-transform duration-moderate ease-standard',
-              !inspectorOpen && 'pointer-events-none translate-x-full',
+              inspectorOpen
+                ? 'animate-[slideInRight_220ms_cubic-bezier(0.2,0.6,0.3,1)]'
+                : 'pointer-events-none translate-x-full',
             )}
           >
             {inspector}

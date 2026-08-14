@@ -5161,6 +5161,41 @@ export interface components {
             /** Path */
             path: string;
         };
+        /** SchemaGenIn */
+        SchemaGenIn: {
+            /** Code */
+            code: string;
+            /**
+             * Language
+             * @default python
+             */
+            language: string;
+            /** Model Profile */
+            model_profile?: string | null;
+        };
+        /**
+         * SchemaGenOut
+         * @description The guess, for the author to review. `json_schema` is `None` when the
+         *     model produced nothing usable — an honest empty answer, not a 500, because
+         *     this is an optional assist on a param that is allowed to stay empty.
+         */
+        SchemaGenOut: {
+            /** Json Schema */
+            json_schema?: {
+                [key: string]: unknown;
+            } | null;
+            /** Model Profile Id */
+            model_profile_id?: string | null;
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+            /** Usage */
+            usage?: {
+                [key: string]: number;
+            };
+        };
         /** SearchChunkOut */
         SearchChunkOut: {
             /** Dense Rank */

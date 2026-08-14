@@ -86,6 +86,12 @@ from tamtree_server.code_run import (
 from tamtree_server.events import run_sse_frames
 from tamtree_server.publishing import dispatch_promotion, stage_publish
 from tamtree_server.ratelimit import KeyLimits, RateLimited
+from tamtree_server.schema_gen import (
+    SchemaGenIn,
+    SchemaGenOut,
+    build_schema_messages,
+    parse_schema_reply,
+)
 from tamtree_server.settings import Settings
 from tamtree_server.step_contract import (
     StepContractOut,
@@ -2301,6 +2307,113 @@ async def generate_code(
 
     return CodeGenOut(
         code=code,
+        summary=sanitize_error(summary) if summary else "",
+        model_profile_id=str(raw.get("id")) if raw.get("id") else None,
+        usage=usage,
+    )
+
+
+@studio_flows_router.post("/flows/{flow_id}/nodes/{node_id}/infer-output-schema")
+async def infer_output_schema(
+    flow_id: str,
+    node_id: str,
+    body: SchemaGenIn,
+    request: Request,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+) -> SchemaGenOut:
+    """T3.10 (AI half): guess what a Code step produces by reading its source.
+
+    The deterministic half is the better answer whenever it applies — run the
+    step and adopt the shape that actually came out. This is the fallback for a
+    step with no run to adopt: one needing a credential nobody has wired, one
+    with side effects, one written before its upstream exists.
+
+    Gate order is `generate_code`'s, for the same reason — it is the same kind of
+    call: authz (centrally, via `STUDIO_AUTHZ_MATRIX`) → budget → rate limit →
+    resolve profile → the call. It shares the codegen rate bucket deliberately:
+    the cap exists because each call spends provider money, and a second endpoint
+    with its own allowance would just widen the hole.
+
+    Executes nothing, so — like `generate_code` and unlike `test-code` — it is
+    not refused on the hosted profile. The result is a *param value*, not code."""
+    if body.language not in ("python", "javascript"):
+        raise ApiError(422, "validation_error", f"unknown language {body.language!r}")
+    if not body.code.strip():
+        raise ApiError(422, "validation_error", "Write some code first — there's nothing to read.")
+
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await check_budget(conn, ctx.workspace_id)  # P4.9: 402 before spending
+    await _check_code_gen_rate(request, ctx.workspace_id)  # TI-6: 429 at the cap
+
+    if deps.crypto is None:
+        raise ApiError(503, "unavailable", "AI generation isn't configured on this deployment.")
+    from tamtree_server.modelresolver import PostgresModelResolver
+
+    resolver = PostgresModelResolver(deps.db, deps.crypto)
+    raw = await resolver.resolve_profile(ctx.workspace_id, body.model_profile)
+    if raw is None:
+        raise ApiError(
+            422,
+            "validation_error",
+            "No model is set up for this workspace yet. Add one under Models first.",
+        )
+
+    input_names, _packages = await _code_node_context(deps, ctx.workspace_id, flow_id, node_id)
+    _, sample_items = await _code_run_scope(deps, ctx.workspace_id, flow_id, node_id, None)
+    # MC-7, exactly as codegen: the sample is redacted before it leaves the
+    # deployment, and the slot is dropped entirely when no PII detector is wired.
+    sample = await apply_redactor(
+        redact_sample(sample_items),
+        deps.registry.guardrails().get("pii"),
+        ctx.workspace_id,
+    )
+    messages = build_schema_messages(
+        body.code, language=body.language, input_names=input_names, sample=sample
+    )
+
+    from tamtree_ai.models import ModelProfile, build_router
+
+    profile = ModelProfile.model_validate(raw)
+    try:
+        # `cast` for the same reason as `generate_code`: LiteLLM types `messages`
+        # as a union of provider TypedDicts.
+        response = await build_router([profile]).acompletion(
+            model=profile.name, messages=cast(Any, messages)
+        )
+    except Exception as error:  # TI-7: a provider error must not carry its payload
+        logger.warning("schema.infer provider call failed", exc_info=True)
+        raise ApiError(
+            502, "upstream_error", "The model couldn't be reached. Try again in a moment."
+        ) from error
+
+    schema, summary = parse_schema_reply(str(response.choices[0].message.content or ""))
+    raw_usage = getattr(response, "usage", None)
+    usage = {
+        "tokens_in": int(getattr(raw_usage, "prompt_tokens", 0) or 0),
+        "tokens_out": int(getattr(raw_usage, "completion_tokens", 0) or 0),
+    }
+
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await record_audit(
+            conn,
+            ctx,
+            # SEC-H1. `found` rather than the schema itself: the audit log is not
+            # where a param value belongs, and whether the assist produced
+            # anything is the part worth being able to ask about later.
+            action="schema.ai_infer",
+            target_type="flow_node",
+            target_id=f"{flow_id}:{node_id}",
+            metadata={
+                "language": body.language,
+                "model_profile_id": raw.get("id"),
+                "found": schema is not None,
+                **usage,
+            },
+        )
+
+    return SchemaGenOut(
+        json_schema=schema,
         summary=sanitize_error(summary) if summary else "",
         model_profile_id=str(raw.get("id")) if raw.get("id") else None,
         usage=usage,

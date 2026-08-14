@@ -390,6 +390,10 @@ from .scaffold_tier_out import ScaffoldTierOut
 from .scan_finding_out import ScanFindingOut
 from .schema_drift import SchemaDrift
 from .schema_drift_kind import SchemaDriftKind
+from .schema_gen_in import SchemaGenIn
+from .schema_gen_out import SchemaGenOut
+from .schema_gen_out_json_schema_type_0 import SchemaGenOutJsonSchemaType0
+from .schema_gen_out_usage import SchemaGenOutUsage
 from .search_chunk_out import SearchChunkOut
 from .search_chunk_out_metadata import SearchChunkOutMetadata
 from .security_summary import SecuritySummary
@@ -893,6 +897,10 @@ __all__ = (
     "ScanFindingOut",
     "SchemaDrift",
     "SchemaDriftKind",
+    "SchemaGenIn",
+    "SchemaGenOut",
+    "SchemaGenOutJsonSchemaType0",
+    "SchemaGenOutUsage",
     "SearchChunkOut",
     "SearchChunkOutMetadata",
     "SecuritySummary",

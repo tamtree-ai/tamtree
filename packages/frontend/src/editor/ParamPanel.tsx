@@ -23,7 +23,7 @@ import { cn } from '../lib/utils';
 import { CodeEditor, type CodeLanguage } from './CodeEditor';
 import { CodeGenSection, useCodeGen } from './CodeGenSection';
 import { DeclarativeNodeTest } from './DeclarativeNodeTest';
-import { CodeRunSection, useCodeRun } from './CodeRunSection';
+import { CodeRunSection, useCodeRun, useSchemaInfer } from './CodeRunSection';
 import { isKnowledgeBound } from './knowledge-nodes';
 import { assetKindLabel, listAssets } from '../lib/assets';
 import { importSnippet, listFlowPackages, type PackageSet } from '../lib/packages';
@@ -1357,6 +1357,8 @@ export function ParamPanel({
   // unconditional. Inert for every node but the Code node — it only calls the
   // endpoint when `run` fires.
   const codeRun = useCodeRun(flowId, instance?.id ?? '', instance?.params ?? {});
+  // T3.10's AI half, same shape and same reason: inert until `infer` fires.
+  const schemaInfer = useSchemaInfer(flowId, instance?.id ?? '', instance?.params ?? {});
   // CN7 codegen. Apply writes through the ordinary param `onChange`, so an
   // applied generation is one undo entry — Cmd-Z restores the previous code.
   const applyGenerated = useCallback(
@@ -1830,6 +1832,7 @@ export function ParamPanel({
                 runButtonRef={runButtonRef}
                 onFixWithAi={codeGen.disabled ? undefined : () => codeGen.start('fix')}
                 onAdoptShape={(schema) => onChange('output_schema', schema)}
+                schemaInfer={readOnly ? undefined : schemaInfer}
               />
             )}
             {manifest.tier === 'declarative' && (

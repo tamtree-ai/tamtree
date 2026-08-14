@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { CodeTestResult } from '../lib/code';
-import { CodeRunSection, useCodeRun } from './CodeRunSection';
+import { CodeRunSection, useCodeRun, useSchemaInfer } from './CodeRunSection';
 
 const idle = { run: vi.fn(), running: false, disabled: false, result: null };
 
@@ -170,5 +170,130 @@ describe('adopt the run’s shape (T3.10)', () => {
       />,
     );
     expect(screen.queryByRole('button', { name: /use this shape/i })).not.toBeInTheDocument();
+  });
+});
+
+/**
+ * T3.10's AI fallback. The rules being asserted are product rules, not
+ * rendering details: the guess is offered only where the free exact answer does
+ * not exist, it is labelled a guess, and an empty answer is an answer.
+ */
+describe('work out the shape from the code (T3.10 AI half)', () => {
+  const ran: CodeTestResult = {
+    ok: true,
+    items: [{ json: { title: 'A' } }],
+    duration_ms: 7,
+  };
+
+  function InferHarness({ values, result }: { values: Record<string, unknown>; result?: CodeTestResult }) {
+    return (
+      <CodeRunSection
+        {...idle}
+        result={result ?? null}
+        onAdoptShape={vi.fn()}
+        schemaInfer={useSchemaInfer('flow-1', 'node-1', values)}
+      />
+    );
+  }
+
+  it('is offered before any run, when there is nothing to observe', () => {
+    render(<InferHarness values={{ code: 'items = fetch_orders()' }} />);
+    expect(screen.getByRole('button', { name: /work out the shape/i })).toBeEnabled();
+  });
+
+  it('stays hidden when a successful run already gives the exact answer', () => {
+    // The deterministic half is free and correct. Offering a paid guess beside
+    // it would only invite people to pick the worse one.
+    render(<InferHarness values={{ code: 'items = items' }} result={ran} />);
+    expect(screen.queryByRole('button', { name: /work out the shape/i })).not.toBeInTheDocument();
+  });
+
+  it('is still offered when the run failed — that is the case it exists for', () => {
+    render(
+      <InferHarness
+        values={{ code: 'items = call_the_api()' }}
+        result={{ ok: false, error: 'no credential', duration_ms: 1 }}
+      />,
+    );
+    expect(screen.getByRole('button', { name: /work out the shape/i })).toBeInTheDocument();
+  });
+
+  it('has nothing to read until some code is written', () => {
+    render(<InferHarness values={{ code: '   ' }} />);
+    expect(screen.getByRole('button', { name: /work out the shape/i })).toBeDisabled();
+  });
+
+  it('sends the editor buffer and labels what comes back as a guess', async () => {
+    const fetchMock = stubFetch({
+      json_schema: { type: 'object', properties: { total: { type: 'number' } } },
+      summary: 'Emits one row holding the total.',
+    });
+    render(<InferHarness values={{ code: 'items = total()', language: 'javascript' }} />);
+    fireEvent.click(screen.getByRole('button', { name: /work out the shape/i }));
+
+    expect(await screen.findByText(/a guess from your code/i)).toBeInTheDocument();
+    expect(screen.getByText(/emits one row holding the total/i)).toBeInTheDocument();
+    // Rule 2, said out loud where the author decides whether to trust it.
+    expect(screen.getByText(/nothing is marked required/i)).toBeInTheDocument();
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/api/flows/flow-1/nodes/node-1/infer-output-schema');
+    expect(JSON.parse(String(init.body))).toEqual({
+      code: 'items = total()',
+      language: 'javascript',
+    });
+  });
+
+  it('applies the guess through the ordinary param change', async () => {
+    stubFetch({ json_schema: { type: 'object', properties: { total: { type: 'number' } } }, summary: '' });
+    const onAdoptShape = vi.fn();
+    function Applied() {
+      return (
+        <CodeRunSection
+          {...idle}
+          onAdoptShape={onAdoptShape}
+          schemaInfer={useSchemaInfer('flow-1', 'node-1', { code: 'items = total()' })}
+        />
+      );
+    }
+    render(<Applied />);
+    fireEvent.click(screen.getByRole('button', { name: /work out the shape/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /use this shape/i }));
+
+    expect(onAdoptShape).toHaveBeenCalledWith({
+      type: 'object',
+      properties: { total: { type: 'number' } },
+    });
+    // The preview is about one snapshot of the code, so it does not outlive
+    // the decision.
+    expect(screen.queryByText(/a guess from your code/i)).not.toBeInTheDocument();
+  });
+
+  it('drops the guess as soon as the code changes under it', async () => {
+    stubFetch({ json_schema: { type: 'object', properties: { a: { type: 'string' } } }, summary: '' });
+    const { rerender } = render(<InferHarness values={{ code: 'items = one()' }} />);
+    fireEvent.click(screen.getByRole('button', { name: /work out the shape/i }));
+    expect(await screen.findByText(/a guess from your code/i)).toBeInTheDocument();
+
+    // A guess applied to code that no longer exists is the one genuinely
+    // harmful outcome, so an edit retires it rather than leaving it applyable.
+    rerender(<InferHarness values={{ code: 'items = something_else()' }} />);
+    expect(screen.queryByText(/a guess from your code/i)).not.toBeInTheDocument();
+  });
+
+  it('says so plainly when the model could not work it out', async () => {
+    // `output_schema` is allowed to stay empty — an assist that found nothing
+    // has nothing to apologise for, and must not read as a broken step.
+    stubFetch({ json_schema: null, summary: '' });
+    render(<InferHarness values={{ code: 'do_something()' }} />);
+    fireEvent.click(screen.getByRole('button', { name: /work out the shape/i }));
+    expect(await screen.findByText(/couldn’t work out a shape/i)).toBeInTheDocument();
+  });
+
+  it('surfaces a refused request instead of a silent nothing', async () => {
+    stubFetch({ error: { code: 'rate_limited', message: 'too many requests — slow down' } }, 429);
+    render(<InferHarness values={{ code: 'items = items' }} />);
+    fireEvent.click(screen.getByRole('button', { name: /work out the shape/i }));
+    expect(await screen.findByText(/too many requests/i)).toBeInTheDocument();
   });
 });

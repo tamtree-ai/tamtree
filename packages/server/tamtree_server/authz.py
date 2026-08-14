@@ -241,6 +241,10 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # CN7 AI codegen: spends the workspace's model budget and produces code for
     # a step the caller must be able to edit anyway.
     ("POST", "/api/flows/{flow_id}/nodes/{node_id}/generate-code"): _EDITOR,
+    # T3.10 AI schema inference: editor for the same two reasons as codegen —
+    # it spends the workspace's model budget, and its result is written into a
+    # param only someone who can edit the step could apply.
+    ("POST", "/api/flows/{flow_id}/nodes/{node_id}/infer-output-schema"): _EDITOR,
     # D-CN8 workspace egress policy: a security control. Admin-only in both
     # directions — reading it exposes the posture, widening it is a governance act.
     ("GET", "/api/code-egress-policy"): _ADMIN,

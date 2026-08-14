@@ -52,6 +52,12 @@ _FENCE_RE = re.compile(r"```(?:[A-Za-z0-9_+-]*)\n(.*?)```", re.DOTALL)
 
 
 class SchemaGenIn(BaseModel):
+    #: The editor's buffer, not the saved draft — same as `CodeTestIn.code` and
+    #: `CodeGenIn.current_code`. The case this feature exists for is a step
+    #: being written right now, so reading the persisted param would infer the
+    #: shape of code the author has already moved on from.
+    code: str
+    language: str = "python"
     #: A profile the workspace owns; the workspace default when omitted.
     model_profile: str | None = None
 

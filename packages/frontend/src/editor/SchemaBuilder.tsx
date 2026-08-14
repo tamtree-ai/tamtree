@@ -38,7 +38,7 @@ import {
   type RowType,
   type SchemaRow,
 } from './schema-rows';
-import { Button, Label } from '../components/ui';
+import { Button, Checkbox, Input, Label, Textarea } from '../components/ui';
 import { cn } from '../lib/utils';
 
 type Mode = 'fields' | 'json';
@@ -203,10 +203,10 @@ function RowList({
         return (
           <div key={row.id} className="flex flex-col gap-1">
             <div className="flex flex-wrap items-center gap-1.5">
-              <input
+              <Input
                 aria-label={`Field name ${label}`}
                 placeholder="field name"
-                className={cn(CONTROL_CLASS, 'min-w-[8rem] flex-1 font-mono text-sm')}
+                className="min-w-[8rem] flex-1 font-mono text-sm"
                 value={row.name}
                 spellCheck={false}
                 onChange={(event) => patch(index, { name: event.target.value })}
@@ -224,25 +224,22 @@ function RowList({
                 ))}
               </select>
               {!nests && (
-                <input
+                <Input
                   aria-label={`Example for ${label}`}
                   placeholder="example"
-                  className={cn(CONTROL_CLASS, 'min-w-[6rem] flex-1 font-mono text-sm')}
+                  className="min-w-[6rem] flex-1 font-mono text-sm"
                   value={row.example}
                   spellCheck={false}
                   onChange={(event) => patch(index, { example: event.target.value })}
                 />
               )}
-              <label className="flex items-center gap-1.5 px-1 text-sm text-ink-2">
-                <input
-                  type="checkbox"
-                  className="accent-brand"
-                  aria-label={`${label} is always sent`}
-                  checked={row.required}
-                  onChange={(event) => patch(index, { required: event.target.checked })}
-                />
-                always
-              </label>
+              <Checkbox
+                label="always"
+                aria-label={`${label} is always sent`}
+                className="shrink-0"
+                checked={row.required}
+                onChange={(event) => patch(index, { required: event.target.checked })}
+              />
               <button
                 type="button"
                 aria-label={`Remove ${label}`}
@@ -296,13 +293,13 @@ function SampleImport({
         Paste one payload this trigger sends. Nothing is marked “always” for you — tick the fields
         you can count on after you’ve read the rows.
       </p>
-      <textarea
+      <Textarea
         autoFocus
         aria-label="Sample payload"
         rows={6}
         spellCheck={false}
         placeholder={'{\n  "email": "ada@example.com",\n  "seats": 3\n}'}
-        className={cn(CONTROL_CLASS, 'font-mono text-sm leading-relaxed')}
+        className="font-mono text-sm leading-relaxed"
         value={text}
         onChange={(event) => setText(event.target.value)}
       />
@@ -363,11 +360,11 @@ function JsonView({ value, onChange }: { value: unknown; onChange: (value: unkno
 
   return (
     <div className="flex flex-col gap-1">
-      <textarea
+      <Textarea
         aria-label="Schema as JSON"
         rows={10}
         spellCheck={false}
-        className={cn(CONTROL_CLASS, 'font-mono text-sm leading-relaxed')}
+        className="font-mono text-sm leading-relaxed"
         value={text}
         onFocus={() => setFocused(true)}
         onChange={(event) => {

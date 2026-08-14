@@ -252,7 +252,6 @@ const ALLOW: Record<string, string[]> = {
     'src/editor/ExpressionModeField.tsx',
     'src/editor/MemberInspector.tsx',
     'src/editor/ParamPanel.tsx',
-    'src/editor/TestInputDialog.tsx',
     'src/editor/chat/ChatBubbles.tsx',
     'src/pages/AgentsPage.tsx',
     'src/pages/KnowledgeDetailPage.tsx',

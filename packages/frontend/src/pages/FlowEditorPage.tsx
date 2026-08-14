@@ -6,11 +6,34 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  ArrowLeft,
+  Braces,
+  ChevronDown,
+  CircleHelp,
+  History,
+  Moon,
+  MoreHorizontal,
+  Settings,
+  Sun,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 
 import { TemplateOriginChip } from '../components/TemplateOriginChip';
-import { Button, Modal, useToast } from '../components/ui';
+import {
+  Button,
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuSeparator,
+  MenuTrigger,
+  Modal,
+  useToast,
+} from '../components/ui';
+import { useShellMode } from '../layouts/AppShell';
+import { useTheme } from '../lib/theme';
+import { AUTOSAVE_ENABLED, SaveStatus, type SaveState } from '../editor/SaveStatus';
 import { FlowCanvas } from '../editor/FlowCanvas';
 import { FlowSettingsDialog } from '../editor/FlowSettingsDialog';
 import { GateStatusBanner } from '../editor/GateStatusBanner';
@@ -121,6 +144,12 @@ export function FlowEditorPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { toast } = useToast();
+  const { theme, toggle: toggleTheme } = useTheme();
+  const ThemeIcon = theme === 'dark' ? Sun : Moon;
+  /* T4.1: this route takes the editor shell — 60px icon rail, no header row.
+     The rail's twenty destinations and the header's global search are what you
+     use to *find* a workflow; you are past that, you are editing one. */
+  useShellMode('editor');
 
   // T3.2: `?node=` is how a failed run's banner says "the problem is here".
   // A search param rather than router state, so the link survives being sent
@@ -245,6 +274,12 @@ export function FlowEditorPage() {
   const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
   const isManagedByCode = flowQuery.data?.managed_by === 'code';
 
+  /* T4.6: when the last save landed, for the status slot. Held here rather than
+     read off `save.submittedAt` because a publish and a test run persist the
+     draft too — every one of them is a save the author's status label should
+     count, and only this page can see all three. */
+  const [savedAt, setSavedAt] = useState<number | null>(null);
+
   const save = useMutation({
     mutationFn: (override: boolean) => {
       const definition = draft.current ?? flowQuery.data?.definition ?? undefined;
@@ -252,6 +287,7 @@ export function FlowEditorPage() {
     },
     onSuccess: (flow) => {
       setRefusal(null);
+      setSavedAt(Date.now());
       onFlowChanged(flow);
     },
     onError: setRefusal,
@@ -455,25 +491,45 @@ export function FlowEditorPage() {
   const refusalIssues = parseFlowIssues(refusal);
   const refusalMessage =
     refusal instanceof Error && refusalIssues.length === 0 ? refusal.message : null;
+  /* T4.6. `error` outranks a past success: the label's job is to say whether
+     what is on screen is safe, and a failed save means it is not, however
+     recently an earlier one worked. */
+  const saveState: SaveState = save.isPending
+    ? 'saving'
+    : save.isError
+      ? 'error'
+      : savedAt !== null
+        ? 'saved'
+        : 'idle';
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center gap-3 border-b border-line bg-surface px-4 py-2">
+      <div className="flex items-center gap-2.5 border-b border-line bg-surface px-3 py-2">
+        {/* T4.1: the app-shell header row is gone on this route, so the way out
+            comes back here. It is the crumb that header used to carry, not a new
+            control — the shell's own `pageHeader.back` link in the same words. */}
+        <Link
+          to="/flows"
+          title="Back to workflows"
+          className="flex shrink-0 items-center gap-1.5 rounded-sm px-1.5 py-1 text-sm font-medium text-ink-2 hover:bg-surface-2 hover:text-ink"
+        >
+          <ArrowLeft className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
+          <span className="max-md:sr-only">Workflows</span>
+        </Link>
+        <span className="h-5 w-px shrink-0 bg-line" aria-hidden />
         <EditableFlowName name={flow!.name} onRename={(name) => renameFlow.mutate(name)} />
         <span
           className={
             flow!.flow_type === 'crew'
-              ? 'rounded-full bg-brand-soft px-2 py-0.5 text-sm font-semibold text-brand-ink'
-              : 'rounded-full bg-running-soft px-2 py-0.5 text-sm font-semibold text-running-ink'
+              ? 'shrink-0 rounded-full bg-brand-soft px-2 py-0.5 text-sm font-semibold text-brand-ink'
+              : 'shrink-0 rounded-full bg-running-soft px-2 py-0.5 text-sm font-semibold text-running-ink'
           }
         >
           {flow!.flow_type === 'crew' ? 'AI crew' : 'Step-by-step'}
         </span>
         <TemplateOriginChip kind="Flow" resourceId={id} />
-        {flow!.flow_type === 'crew' && (
-          <span className="hidden text-sm text-ink-3 sm:inline">
-            Runs through conversations — test it in the chat panel.
-          </span>
-        )}
+        {/* T4.2: the crew hint sentence is gone. The chip immediately to its
+            left already says "AI crew", and a permanent line of explanation is
+            the most expensive way in the bar to say something twice. */}
         {flowLevelLint.map((issue) => (
           <span key={issue.message} className="truncate text-sm font-medium text-warn-ink">
             ⚠ {issue.message}
@@ -507,12 +563,18 @@ export function FlowEditorPage() {
           </Link>
         )}
         <span className="ml-auto" />
-        <Button variant="ghost" size="sm" onClick={() => setHistoryOpen(true)}>
-          History
-        </Button>
-        <Button variant="ghost" size="sm" onClick={() => setSettingsOpen(true)}>
-          Settings
-        </Button>
+        {/* T4.6: the slot autosave will own. Silent today except while a save is
+            in flight or has just failed — see SaveStatus. */}
+        <SaveStatus state={saveState} savedAt={savedAt} />
+        {/* T4.2: Save sits *in* the publish cluster rather than beside the run
+            control. Both are "commit what I typed"; the run control is "show me
+            what it does". It stays a visible button and does not move into a
+            menu — until autosave lands this is the most-pressed thing here. */}
+        {!AUTOSAVE_ENABLED && (
+          <Button variant="ghost" size="sm" onClick={onSave} disabled={save.isPending}>
+            {save.isPending ? 'Saving…' : 'Save'}
+          </Button>
+        )}
         <PublishControls
           publishedVersion={flow!.published_version}
           isActive={flow!.is_active}
@@ -524,29 +586,96 @@ export function FlowEditorPage() {
             mandatoryDependsOnUnusableJudge ? setConfirmPublishOpen(true) : publish.mutate()
           }
           onToggleActive={(next) => toggleActive.mutate(next)}
+          onOpenHistory={() => setHistoryOpen(true)}
         />
-        <Button variant="ghost" size="sm" onClick={onSave} disabled={save.isPending}>
-          {save.isPending ? 'Saving…' : 'Save'}
-        </Button>
-        {/* The payload the next test run starts with. Next to the run control
-            because that is what it belongs to — a crew has no test run, so no
-            payload either. */}
-        {affordance.kind === 'test_run' && (
-          <Button variant="ghost" size="sm" onClick={() => setTestInputOpen(true)}>
-            {hasTestInput ? 'Test input •' : 'Test input'}
+        {/* T4.2: the run control is a split button, and the test payload is its
+            menu. "Test input" was a top-level slot for something that only ever
+            modifies the run beside it — a setting on an action, which is what a
+            split button is for. A crew has no test run, so it gets the plain
+            button and no menu. */}
+        <div className="flex shrink-0 items-center">
+          <Button
+            size="sm"
+            className={affordance.kind === 'test_run' ? 'rounded-r-none' : undefined}
+            onClick={() =>
+              affordance.kind === 'test_chat'
+                ? setChatFocusSignal((signal) => signal + 1)
+                : run.mutate(undefined)
+            }
+            disabled={!affordance.enabled}
+          >
+            {affordance.label}
           </Button>
-        )}
-        <Button
-          size="sm"
-          onClick={() =>
-            affordance.kind === 'test_chat'
-              ? setChatFocusSignal((signal) => signal + 1)
-              : run.mutate(undefined)
-          }
-          disabled={!affordance.enabled}
-        >
-          {affordance.label}
-        </Button>
+          {affordance.kind === 'test_run' && (
+            <Menu>
+              <MenuTrigger asChild>
+                <Button
+                  size="sm"
+                  /* Deliberately not "Test run options": the primary half is
+                     named "Test run", and two buttons whose accessible names
+                     both contain it is one ambiguous match for every caller
+                     that asks for the run control by name. */
+                  aria-label="Run options"
+                  className="-ml-px rounded-l-none px-1.5"
+                >
+                  <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+                </Button>
+              </MenuTrigger>
+              <MenuContent className="min-w-[260px]">
+                <MenuItem
+                  icon={<Braces className="h-4 w-4" />}
+                  onSelect={() => setTestInputOpen(true)}
+                >
+                  <span className="flex-1">Set test input…</span>
+                  {/* The dot is the whole point of leaving this discoverable:
+                      "will this run see a payload?" has to be answerable
+                      without opening the dialog to look. */}
+                  {hasTestInput && (
+                    <span className="size-1.5 rounded-full bg-brand" aria-label="set" role="img" />
+                  )}
+                </MenuItem>
+              </MenuContent>
+            </Menu>
+          )}
+        </div>
+        {/* T4.2: History, Settings and the app header's theme/Help all land
+            here. Every one of them opens a dialog or a new tab, none is reached
+            more than a few times a session, and between them they were four
+            permanent slots in an eleven-slot bar. */}
+        <Menu>
+          <MenuTrigger asChild>
+            <Button variant="ghost" size="sm" aria-label="More actions" className="px-1.5">
+              <MoreHorizontal className="h-4 w-4" aria-hidden />
+            </Button>
+          </MenuTrigger>
+          <MenuContent>
+            <MenuItem
+              icon={<History className="h-4 w-4" />}
+              onSelect={() => setHistoryOpen(true)}
+            >
+              Version history
+            </MenuItem>
+            <MenuItem
+              icon={<Settings className="h-4 w-4" />}
+              onSelect={() => setSettingsOpen(true)}
+            >
+              Workflow settings
+            </MenuItem>
+            <MenuSeparator />
+            {/* Both were in the app-shell header T4.1 removed. They are global,
+                not editor actions, which is exactly why they belong in the
+                overflow rather than back in the bar. */}
+            <MenuItem icon={<ThemeIcon className="h-4 w-4" />} onSelect={() => toggleTheme()}>
+              {theme === 'dark' ? 'Light theme' : 'Dark theme'}
+            </MenuItem>
+            <MenuItem
+              icon={<CircleHelp className="h-4 w-4" />}
+              onSelect={() => window.open('https://tamtree.dev/docs', '_blank', 'noreferrer')}
+            >
+              Help &amp; docs
+            </MenuItem>
+          </MenuContent>
+        </Menu>
       </div>
       {isManagedByCode && (
         <div

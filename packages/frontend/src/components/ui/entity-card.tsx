@@ -78,7 +78,11 @@ export function EntityCard({
         'group relative flex min-h-[128px] flex-col gap-3 rounded border border-line bg-surface',
         // The extra 3px of left padding is the edge's width, so the content
         // column still starts 16px from the card's inside face.
-        'py-4 pr-4 pl-[19px] transition-colors hover:border-line-strong',
+        'py-4 pr-4 pl-[19px]',
+        // The whole face is a link, so it answers the pointer like one: the
+        // border firms up and `.card-emboss` lifts it a pixel on a lit top
+        // edge. One clock for both, matching the button's.
+        'card-emboss transition-[border-color,box-shadow,transform] duration-[110ms] ease-[cubic-bezier(0.2,0.6,0.3,1)] hover:border-line-strong',
         statusEdge(tone),
         className,
       )}

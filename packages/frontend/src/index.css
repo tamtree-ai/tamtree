@@ -684,6 +684,31 @@
   --btn-press: var(--emboss-lo);
 }
 
+/* ── Card relief ────────────────────────────────────────────────────────────
+   The same treatment one size up, for a card whose whole face is a link. A
+   card is not pressed, so there is no :active half and no glow — only the
+   hover, and at rest it stays as flat as every other panel.
+
+   Three differences from the button, all of them scale. The insets are graded
+   over a longer distance (6px and 16px against 4px and 12px): on a 128px face
+   the button's tighter gradients read as a drawn line near the edge rather
+   than as a lit surface. The lift is thrown further and pulled back harder
+   (`-8px` spread) so the shadow stays under the card instead of haloing a box
+   this wide. And the raise stays 1px — in a three-across grid, 2px is a card
+   leaving its row rather than a card coming forward.
+
+   Paired with a border that firms up at the same moment; the relief says
+   "raised", the border still says where the card ends. As with the button, the
+   transition belongs to the component so the card can move colour and relief
+   on one clock — this holds the geometry only. */
+.card-emboss:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    0 6px 16px -8px var(--emboss-lo),
+    inset 0 3px 6px -4px var(--emboss-hi),
+    inset 0 -8px 16px -10px var(--emboss-lo);
+}
+
 /* Collapses every transition/animation to effectively-instant for anyone who's
    asked for it at the OS level. Global, not /trust-only. */
 @media (prefers-reduced-motion: reduce) {

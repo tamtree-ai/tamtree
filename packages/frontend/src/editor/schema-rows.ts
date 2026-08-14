@@ -52,6 +52,19 @@ export interface SchemaRow {
   /** An object's fields, or — for `array` — the fields of one element. An
    *  array with no children is an array of anything. */
   children: SchemaRow[];
+  /** T3.17 — UI-only, like `id`: never serialized. A group row loaded from a
+   *  schema or a sample starts collapsed (it's a 6-field payload, not
+   *  something to skim expanded); one just added starts open, because adding
+   *  it *is* the reason to fill it in. */
+  collapsed: boolean;
+  /** T3.21 — serialized as JSON Schema `description`. Already admissible to
+   *  the contract validator (`sdk/contract.py` rejects only `$ref` and the
+   *  combinators), so no backend change is needed to carry it. */
+  description: string;
+  /** T3.21 — UI-only, like `collapsed`: never serialized. "Add description"
+   *  reveals the third line before anything has been typed into it; once
+   *  `description` itself holds text the line stays regardless of this flag. */
+  descriptionOpen: boolean;
 }
 
 type JsonObject = Record<string, unknown>;
@@ -73,6 +86,9 @@ export function emptyRow(overrides: Partial<SchemaRow> = {}): SchemaRow {
     required: false,
     example: '',
     children: [],
+    collapsed: false,
+    description: '',
+    descriptionOpen: false,
     ...overrides,
   };
 }
@@ -113,6 +129,11 @@ function exampleOf(schema: JsonObject): string {
   return typeof first === 'string' ? first : JSON.stringify(first);
 }
 
+function descriptionOf(schema: JsonObject): string {
+  const description = schema['description'];
+  return typeof description === 'string' ? description : '';
+}
+
 /** A schema → the rows the builder edits. Reads only what `schemaFromRows`
  *  writes; anything else in the document is left to the JSON view. */
 export function rowsFromSchema(value: unknown, depth = 0): SchemaRow[] {
@@ -138,6 +159,12 @@ export function rowsFromSchema(value: unknown, depth = 0): SchemaRow[] {
         type === 'array'
           ? rowsFromSchema(childSchema['items'], depth + 1)
           : rowsFromSchema(childSchema, depth + 1),
+      // T3.17: a schema loaded from storage is read, not authored right now —
+      // a 10-field payload rendered fully expanded is the screenshot this plan
+      // exists to fix.
+      collapsed: type === 'object' || type === 'array',
+      description: descriptionOf(childSchema),
+      descriptionOpen: false,
     };
   });
 }
@@ -180,6 +207,7 @@ export function coerceExample(text: string, type: RowType): unknown {
 function schemaForRow(row: SchemaRow): JsonObject {
   const schema: JsonObject = {};
   if (row.type !== 'any') schema['type'] = row.type;
+  if (row.description.trim() !== '') schema['description'] = row.description;
   if (row.type === 'object' && row.children.length > 0) {
     Object.assign(schema, propertiesOf(row.children));
   }
@@ -243,6 +271,9 @@ export function rowsFromSample(value: unknown, depth = 0): SchemaRow[] {
       required: false,
       example: nested.length > 0 || child === null ? '' : exampleText(child),
       children: nested,
+      collapsed: type === 'object' || type === 'array',
+      description: '',
+      descriptionOpen: false,
     };
   });
 }
@@ -268,6 +299,34 @@ function exampleText(value: unknown): string {
   } catch {
     return '';
   }
+}
+
+/**
+ * T3.19 — a second pass over the sample importer. `SchemaBuilder` used to
+ * hand a freshly generated sample straight to `commit`, replacing every row
+ * that was already there with no merge, no confirm, no undo: data loss, not
+ * a styling problem (plan3.4 D1). This is the merge half of the fix — the
+ * review step that offers Replace/Merge lives in the component.
+ *
+ * Existing rows win on type, required and example: a field the author has
+ * already reviewed and corrected does not get silently reset by a new
+ * sample that happens to type it differently. A name the existing rows don't
+ * have is new information and appends. Nothing already present is ever
+ * removed — that is what makes this the non-destructive half of the choice.
+ */
+export function mergeImported(existing: SchemaRow[], incoming: SchemaRow[]): SchemaRow[] {
+  const merged = existing.map((row) => {
+    if (!row.name.trim()) return row;
+    const match = incoming.find((candidate) => candidate.name === row.name);
+    if (!match) return row;
+    const nests = row.type === 'object' || row.type === 'array';
+    return nests ? { ...row, children: mergeImported(row.children, match.children) } : row;
+  });
+  const known = new Set(existing.map((row) => row.name));
+  for (const row of incoming) {
+    if (!known.has(row.name)) merged.push(row);
+  }
+  return merged;
 }
 
 /** The schema as text for the JSON view — pretty-printed, empty for nothing. */

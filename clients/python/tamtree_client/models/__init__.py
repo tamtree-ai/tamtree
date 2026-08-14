@@ -390,6 +390,10 @@ from .scaffold_tier_out import ScaffoldTierOut
 from .scan_finding_out import ScanFindingOut
 from .schema_drift import SchemaDrift
 from .schema_drift_kind import SchemaDriftKind
+from .schema_gen_in import SchemaGenIn
+from .schema_gen_out import SchemaGenOut
+from .schema_gen_out_json_schema_type_0 import SchemaGenOutJsonSchemaType0
+from .schema_gen_out_usage import SchemaGenOutUsage
 from .search_chunk_out import SearchChunkOut
 from .search_chunk_out_metadata import SearchChunkOutMetadata
 from .security_summary import SecuritySummary
@@ -481,6 +485,7 @@ from .variable_spec import VariableSpec
 from .variable_spec_type import VariableSpecType
 from .vector_store_out import VectorStoreOut
 from .vector_store_page import VectorStorePage
+from .webhook_capture_out import WebhookCaptureOut
 from .widget_cancel_in import WidgetCancelIn
 from .widget_config_out import WidgetConfigOut
 from .widget_config_out_config import WidgetConfigOutConfig
@@ -892,6 +897,10 @@ __all__ = (
     "ScanFindingOut",
     "SchemaDrift",
     "SchemaDriftKind",
+    "SchemaGenIn",
+    "SchemaGenOut",
+    "SchemaGenOutJsonSchemaType0",
+    "SchemaGenOutUsage",
     "SearchChunkOut",
     "SearchChunkOutMetadata",
     "SecuritySummary",
@@ -983,6 +992,7 @@ __all__ = (
     "VariableSpecType",
     "VectorStoreOut",
     "VectorStorePage",
+    "WebhookCaptureOut",
     "WidgetCancelIn",
     "WidgetConfigOut",
     "WidgetConfigOutConfig",

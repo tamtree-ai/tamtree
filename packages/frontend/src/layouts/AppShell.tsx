@@ -268,6 +268,11 @@ function crumbFor(pathname: string): string {
 export interface Crumb {
   to: string;
   label: string;
+  /** Router state to hand the target. Used by the editor's drill-in trail,
+   *  where going back to a parent restores the canvas viewport you left — that
+   *  is about this tab's scroll position, so it travels in state rather than
+   *  in the URL the way `?node=` does. */
+  state?: unknown;
 }
 
 /** The route every trail starts from — the same entry as the sidebar's first
@@ -323,9 +328,14 @@ export function Breadcrumb({
       aria-label="Breadcrumb"
       className="flex min-w-0 items-center gap-1.5 text-sm text-ink-3"
     >
-      {crumbs.map((crumb) => (
-        <Fragment key={crumb.to}>
-          <Link to={crumb.to} onClick={onLeave} className="shrink-0 hover:text-brand-ink">
+      {crumbs.map((crumb, index) => (
+        <Fragment key={`${index}:${crumb.to}`}>
+          <Link
+            to={crumb.to}
+            state={crumb.state}
+            onClick={onLeave}
+            className="shrink-0 hover:text-brand-ink pointer-coarse:py-2.5"
+          >
             {crumb.label}
           </Link>
           <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -369,16 +379,24 @@ interface PageHeaderState {
    *  sits under, and the way back costs no extra line the way an in-page back
    *  link would. */
   back?: string;
+  /** Extra crumbs between `back` and this page — the editor's drill-in trail
+   *  ("Home › Workflows › Main flow › Enrich leads"). A page with no trail
+   *  renders exactly what it did before. */
+  trail?: Crumb[];
 }
 
 export const PageHeaderContext = createContext<(state: PageHeaderState | null) => void>(() => {});
 
 export function usePageHeader(state: PageHeaderState) {
   const setPageHeader = useContext(PageHeaderContext);
+  /* The trail is a fresh array on every render, so it cannot be a dependency
+     directly without re-setting the header forever. Its identity is what it
+     renders as, which is exactly what this key captures. */
+  const trailKey = JSON.stringify(state.trail ?? null);
   useEffect(() => {
     setPageHeader(state);
     return () => setPageHeader(null);
-  }, [setPageHeader, state.title, state.icon, state.back]);
+  }, [setPageHeader, state.title, state.icon, state.back, trailKey]);
 }
 
 /**
@@ -899,7 +917,7 @@ export function AppShell() {
                role the old "← Agents" link played alone — a dirty form has to
                confirm whichever crumb you leave by. */
             <Breadcrumb
-              crumbs={parentCrumbs(pageHeader.back)}
+              crumbs={[...parentCrumbs(pageHeader.back), ...(pageHeader.trail ?? [])]}
               current={pageHeader.title}
               onLeave={(e) => leaveGuardRef.current?.(e)}
             />

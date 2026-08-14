@@ -1,0 +1,161 @@
+/**
+ * SubflowGroupNode — an expanded sub-workflow step, drawn as a named frame
+ * around its child's real steps (workflow-v3 phase 2, T2.8).
+ *
+ * This renders the *same node* a collapsed step renders as `TamtreeNode`: same
+ * id, same manifest, same `in-`/`out-` handles. Only the shape changes. That is
+ * what lets a step expand without a single edge being rewritten — the
+ * connections were never attached to the tile, they were attached to the node,
+ * and the frame is that node wearing a different size.
+ *
+ * Everything inside is read-only, per the phase-2 decision: editing always
+ * drills in. The header is the only interactive strip, and the only drag
+ * handle — so a finger landing anywhere inside the frame pans the canvas
+ * rather than dragging a preview nobody can save.
+ */
+
+import type { NodeProps } from '@xyflow/react';
+import { ChevronUp, SquareArrowOutUpRight } from 'lucide-react';
+import { memo } from 'react';
+import { Link } from 'react-router';
+
+import {
+  FRAME_HEADER_COUNTER_CAP,
+  canvasTapProps,
+  counterScaleStyle,
+  useCanvasCounterScale,
+} from './canvas-touch';
+import { useDrillInLink } from './drill-in';
+import { DATA_PORT_TYPES } from './ports';
+import { PortHandle } from './TamtreeNode';
+import { TILE_RADIUS } from './tiles';
+import type { SubflowGroupNodeType } from './subflow-types';
+
+/** The header strip's own class, kept beside the component that draws it.
+ *  `nodrag` is absent deliberately — this strip *is* the drag handle, named by
+ *  the node's `dragHandle` selector. */
+export const SUBFLOW_HEADER_CLASS = 'tamtree-subflow-header';
+
+export const SubflowGroupNode = memo(function SubflowGroupNode({
+  data,
+  selected,
+}: NodeProps<SubflowGroupNodeType>) {
+  const { instance, manifest, subflow } = data;
+  // F1: the header's two controls hold their on-screen size as the canvas
+  // zooms out — capped, because they live inside a fixed 56px header and a
+  // control that grows out of its own bar is not an improvement. See
+  // `canvas-touch.ts` for why capping beats raising `FRAME_HEADER`.
+  const counter = useCanvasCounterScale(FRAME_HEADER_COUNTER_CAP);
+  const inputs = manifest?.inputs ?? [];
+  const outputs = manifest?.outputs ?? [];
+  const dataIn = inputs.filter((port) => DATA_PORT_TYPES.has(port.type));
+  const aiIn = inputs.filter((port) => !DATA_PORT_TYPES.has(port.type));
+  const dataOut = outputs.filter((port) => DATA_PORT_TYPES.has(port.type));
+  const aiOut = outputs.filter((port) => !DATA_PORT_TYPES.has(port.type));
+
+  const { to, state } = useDrillInLink(subflow.childFlowId);
+
+  return (
+    <div
+      data-testid="subflow-group"
+      data-step={instance.id}
+      className={[
+        'relative h-full w-full border border-dashed bg-surface-2/40',
+        'transition-[border-color,box-shadow] duration-short ease-standard',
+        selected ? 'border-brand shadow-[0_0_0_3px_var(--brand-ring)]' : 'border-line-strong',
+      ].join(' ')}
+      style={{ borderRadius: TILE_RADIUS }}
+    >
+      <div
+        className={`${SUBFLOW_HEADER_CLASS} flex h-14 items-center gap-2 rounded-t-[inherit] border-b border-line bg-surface px-3`}
+      >
+        <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink" title={subflow.childName}>
+          {subflow.childName}
+        </span>
+
+        <span className="shrink-0 rounded-sm bg-surface-2 px-[7px] py-[2px] text-xs font-medium text-ink-2">
+          {subflow.steps} {subflow.steps === 1 ? 'step' : 'steps'}
+        </span>
+
+        {/* The preview is the child's draft; the engine runs its published
+            version. The chip is the only place that difference is visible, and
+            it is worth saying out loud rather than showing a preview that
+            quietly disagrees with what a run would do. */}
+        {subflow.unpublishedChanges && (
+          <span className="shrink-0 rounded-sm bg-warn-soft px-[7px] py-[2px] text-xs font-medium text-warn-ink">
+            Draft
+          </span>
+        )}
+
+        {/* ≥44px, always visible, never hover-revealed — the phase-1 baseline.
+            `nodrag`/`nopan` so tapping a control never starts a canvas drag. */}
+        <Link
+          to={to}
+          state={state}
+          aria-label={`Edit ${subflow.childName}`}
+          title={`Edit ${subflow.childName}`}
+          style={counterScaleStyle(counter)}
+          className="canvas-counter nodrag nopan flex size-9 shrink-0 items-center justify-center rounded-btn text-ink-2 hover:bg-hover hover:text-ink pointer-coarse:size-11"
+        >
+          <SquareArrowOutUpRight size={15} aria-hidden />
+        </Link>
+        <button
+          type="button"
+          aria-label={`Collapse ${subflow.childName}`}
+          title={`Collapse ${subflow.childName}`}
+          onClick={subflow.onCollapse}
+          {...canvasTapProps(subflow.onCollapse)}
+          style={counterScaleStyle(counter)}
+          className="canvas-counter nodrag nopan flex size-9 shrink-0 items-center justify-center rounded-btn text-ink-2 hover:bg-hover hover:text-ink pointer-coarse:size-11"
+        >
+          <ChevronUp size={16} aria-hidden />
+        </button>
+      </div>
+
+      {/* The child's steps are projected as real React Flow nodes parented to
+          this one, so they are drawn by React Flow *over* this frame rather
+          than as children of this element. Nothing renders here. */}
+
+      {dataIn.map((port, index) => (
+        <PortHandle
+          key={`in-${port.name}`}
+          port={port}
+          index={index}
+          count={dataIn.length}
+          direction="in"
+          labeled={false}
+        />
+      ))}
+      {aiIn.map((port, index) => (
+        <PortHandle
+          key={`in-${port.name}`}
+          port={port}
+          index={index}
+          count={aiIn.length}
+          direction="in"
+          labeled={false}
+        />
+      ))}
+      {dataOut.map((port, index) => (
+        <PortHandle
+          key={`out-${port.name}`}
+          port={port}
+          index={index}
+          count={dataOut.length}
+          direction="out"
+          labeled={false}
+        />
+      ))}
+      {aiOut.map((port, index) => (
+        <PortHandle
+          key={`out-${port.name}`}
+          port={port}
+          index={index}
+          count={aiOut.length}
+          direction="out"
+          labeled={false}
+        />
+      ))}
+    </div>
+  );
+});

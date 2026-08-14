@@ -71,6 +71,7 @@ function flow(flowType: 'pipeline' | 'crew'): StudioFlow {
     is_active: false,
     publish_status: 'idle',
     has_subworkflow_trigger: false,
+    sub_workflow_ids: [],
     folder_id: null,
     description: null,
     tags: [],

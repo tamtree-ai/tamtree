@@ -22,6 +22,12 @@ export interface StudioFlow {
    *  published definition (the one a parent actually loads), or the draft
    *  while the flow is unpublished. */
   has_subworkflow_trigger: boolean;
+  /** Workflow-v3 phase 2: the ids of the flows this one runs as children — Loop
+   *  bodies, Run Sub-workflow targets, Crews. Server-derived from the *draft*
+   *  definition (deliberately unlike the flag above, which reads the published
+   *  one) so `/flows` nests a Loop added minutes ago and not yet published.
+   *  May contain the id of a deleted flow; consumers tolerate it. */
+  sub_workflow_ids: string[];
   /** P9.3 organization: the flow's folder, or `null` when unfiled. */
   folder_id: string | null;
   /** `EntityCard`'s description slot; `null`/empty omits the slot entirely
@@ -211,6 +217,9 @@ export interface ContractField {
   required: boolean;
   /** A value off observed data, truncated; `null` for a pure declaration. */
   sample: string | null;
+  /** T3.21b: what the schema's author said this field is (JSON Schema
+   *  `description`), `null` when they said nothing. */
+  description?: string | null;
   children: ContractField[];
 }
 
@@ -460,6 +469,32 @@ export const getRunOutput = (runId: string) => api<RunOutput>(`/api/runs/${runId
  *  against the *draft*, so it describes the flow being edited rather than the
  *  one last published. `runId` pins the samples to a particular run; without
  *  one the server takes the most recent run that produced output. */
+/** T3.7: the state of one step's "listen for a test event" window (server
+ *  `WebhookCaptureOut`). `armed: false` is the resting state, not an error. */
+export interface WebhookCapture {
+  armed: boolean;
+  /** Where a sender should post, while something is armed. */
+  url: string | null;
+  expires_at: string | null;
+  /** The window closed with nothing caught — a different state from not armed. */
+  expired: boolean;
+  captured_at: string | null;
+  /** The delivery, as JSON. `null` until one arrives. */
+  payload: unknown;
+}
+
+const capturePath = (flowId: string, nodeId: string) =>
+  `/api/flows/${flowId}/steps/${encodeURIComponent(nodeId)}/webhook-capture`;
+
+export const armWebhookCapture = (flowId: string, nodeId: string) =>
+  api<WebhookCapture>(capturePath(flowId, nodeId), { method: 'POST' });
+
+export const getWebhookCapture = (flowId: string, nodeId: string) =>
+  api<WebhookCapture>(capturePath(flowId, nodeId));
+
+export const stopWebhookCapture = (flowId: string, nodeId: string) =>
+  api<void>(capturePath(flowId, nodeId), { method: 'DELETE' });
+
 export const getStepContract = (
   flowId: string,
   nodeId: string,

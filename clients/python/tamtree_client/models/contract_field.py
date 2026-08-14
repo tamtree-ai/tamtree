@@ -22,6 +22,7 @@ class ContractField:
             path (str):
             type_ (str):
             children (Union[Unset, list['ContractField']]):
+            description (Union[None, Unset, str]):
             required (Union[Unset, bool]):  Default: False.
             sample (Union[None, Unset, str]):
     """
@@ -31,6 +32,7 @@ class ContractField:
     path: str
     type_: str
     children: Union[Unset, list["ContractField"]] = UNSET
+    description: Union[None, Unset, str] = UNSET
     required: Union[Unset, bool] = False
     sample: Union[None, Unset, str] = UNSET
 
@@ -49,6 +51,12 @@ class ContractField:
             for children_item_data in self.children:
                 children_item = children_item_data.to_dict()
                 children.append(children_item)
+
+        description: Union[None, Unset, str]
+        if isinstance(self.description, Unset):
+            description = UNSET
+        else:
+            description = self.description
 
         required = self.required
 
@@ -70,6 +78,8 @@ class ContractField:
         )
         if children is not UNSET:
             field_dict["children"] = children
+        if description is not UNSET:
+            field_dict["description"] = description
         if required is not UNSET:
             field_dict["required"] = required
         if sample is not UNSET:
@@ -95,6 +105,15 @@ class ContractField:
 
             children.append(children_item)
 
+        def _parse_description(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        description = _parse_description(d.pop("description", UNSET))
+
         required = d.pop("required", UNSET)
 
         def _parse_sample(data: object) -> Union[None, Unset, str]:
@@ -112,6 +131,7 @@ class ContractField:
             path=path,
             type_=type_,
             children=children,
+            description=description,
             required=required,
             sample=sample,
         )

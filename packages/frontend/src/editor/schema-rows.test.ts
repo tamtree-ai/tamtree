@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   coerceExample,
   emptyRow,
+  mergeImported,
   rowsFromItems,
   rowsFromSample,
   rowsFromSchema,
@@ -112,6 +113,57 @@ describe('rows ⇄ schema', () => {
   });
 });
 
+describe('property order (T3.18)', () => {
+  // Reorder without drag rests entirely on `propertiesOf` writing a plain
+  // object in the rows' own array order, and `Object.entries` reading it back
+  // the same way. Both are load-bearing JS guarantees (insertion order for
+  // string keys), not an accident — pinned here rather than trusted.
+  it('serializes properties in the rows’ own order, not alphabetically', () => {
+    const rows = [row({ name: 'b', type: 'string' }), row({ name: 'a', type: 'string' })];
+    const schema = schemaFromRows(rows);
+    expect(Object.keys(schema?.properties as object)).toEqual(['b', 'a']);
+  });
+
+  it('reads that order back the same way, all the way through a save', () => {
+    const reordered = [
+      row({ name: 'c', type: 'string' }),
+      row({ name: 'a', type: 'string' }),
+      row({ name: 'b', type: 'string' }),
+    ];
+    const roundTripped = rowsFromSchema(schemaFromRows(reordered));
+    expect(roundTripped.map((r) => r.name)).toEqual(['c', 'a', 'b']);
+  });
+});
+
+describe('field descriptions (T3.21)', () => {
+  it('round-trips a description through the schema', () => {
+    const rows = [row({ name: 'email', type: 'string', description: 'Login address' })];
+    const schema = schemaFromRows(rows);
+    expect(schema).toEqual({
+      type: 'object',
+      properties: { email: { type: 'string', description: 'Login address' } },
+    });
+    expect(rowsFromSchema(schema)[0].description).toBe('Login address');
+  });
+
+  it('writes nothing for a blank description', () => {
+    const schema = schemaFromRows([row({ name: 'email', type: 'string', description: '  ' })]);
+    expect(schema).toEqual({ type: 'object', properties: { email: { type: 'string' } } });
+  });
+
+  it('is admissible to the contract dialect — no `$ref` or combinator involved', () => {
+    // sdk/contract.py's `_validate` rejects only `$ref`/`oneOf`/`anyOf`/`allOf`/`not`;
+    // `description` was already legal JSON Schema before this task, so nothing
+    // on the backend needs to change to carry it.
+    const schema = schemaFromRows([
+      row({ name: 'notes', type: 'string', description: 'Free text left by the agent' }),
+    ]);
+    expect(schema?.properties).toEqual({
+      notes: { type: 'string', description: 'Free text left by the agent' },
+    });
+  });
+});
+
 describe('coerceExample', () => {
   it('types the example by the row', () => {
     expect(coerceExample('3', 'integer')).toBe(3);
@@ -177,6 +229,66 @@ describe('rowsFromSample (T3.5)', () => {
     const rows = rowsFromSample({ a: 1, b: 'x', c: { d: true } });
     expect(rows.every((r) => !r.required)).toBe(true);
     expect(rows[2].children.every((r) => !r.required)).toBe(true);
+  });
+});
+
+describe('mergeImported (T3.19)', () => {
+  it('keeps every existing row — nothing is removed', () => {
+    const existing = [row({ name: 'email', type: 'string', required: true, example: 'a@b.com' })];
+    const merged = mergeImported(existing, []);
+    expect(shape(merged)).toEqual(shape(existing));
+  });
+
+  it('lets the existing row win on type, required and example', () => {
+    const existing = [row({ name: 'seats', type: 'integer', required: true, example: '3' })];
+    const incoming = rowsFromSample({ seats: 'a lot' }); // sampled as a string
+    const merged = mergeImported(existing, incoming);
+    expect(shape(merged)).toEqual([
+      { name: 'seats', type: 'integer', required: true, example: '3', children: [] },
+    ]);
+  });
+
+  it('appends a name the existing rows do not have', () => {
+    const existing = [row({ name: 'email', type: 'string' })];
+    const incoming = rowsFromSample({ email: 'x', seats: 3 });
+    const merged = mergeImported(existing, incoming);
+    expect(merged.map((r) => r.name)).toEqual(['email', 'seats']);
+  });
+
+  it('merges nested children the same way, by name', () => {
+    const existing = [
+      row({
+        name: 'customer',
+        type: 'object',
+        children: [row({ name: 'name', type: 'string', example: 'Ada', required: true })],
+      }),
+    ];
+    const incoming = rowsFromSample({ customer: { name: 'someone else', email: 'x@y.com' } });
+    const merged = mergeImported(existing, incoming);
+    expect(shape(merged)).toEqual([
+      {
+        name: 'customer',
+        type: 'object',
+        required: false,
+        example: '',
+        children: [
+          // existing child wins
+          { name: 'name', type: 'string', required: true, example: 'Ada', children: [] },
+          // new child appends
+          { name: 'email', type: 'string', required: false, example: 'x@y.com', children: [] },
+        ],
+      },
+    ]);
+  });
+
+  it('round-trips through a schema — the merge output is still a valid schema', () => {
+    const existing = rowsFromSample({ a: 1 });
+    const incoming = rowsFromSample({ a: 2, b: 'x' });
+    const merged = mergeImported(existing, incoming);
+    expect(schemaFromRows(merged)).toEqual({
+      type: 'object',
+      properties: { a: { type: 'integer', examples: [1] }, b: { type: 'string', examples: ['x'] } },
+    });
   });
 });
 

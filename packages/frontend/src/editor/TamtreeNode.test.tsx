@@ -10,10 +10,11 @@
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReactFlow, ReactFlowProvider } from '@xyflow/react';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
+import { CanvasActionsProvider, type CanvasActions } from './canvas-actions';
 import type { CanvasNode, TamtreeNodeData } from './convert';
 import { TamtreeNode } from './TamtreeNode';
 import { LABEL_COLLAPSE_ZOOM, TILE_SIZE } from './tiles';
@@ -50,7 +51,19 @@ function nodeData(overrides: Partial<TamtreeNodeData> = {}): TamtreeNodeData {
   };
 }
 
-function renderNode(data: Partial<TamtreeNodeData> = {}, selected = false, zoom = 1) {
+/** Flows to seed the `['flows']` cache with, as the listing ships them: the
+ *  card reads the child's name and step count straight off the draft
+ *  definition. `undefined` leaves the query unresolved, which is the
+ *  "still loading" state the subtitle deliberately stays quiet through. */
+type SeedFlow = { id: string; name: string; steps: number };
+
+function renderNode(
+  data: Partial<TamtreeNodeData> = {},
+  selected = false,
+  zoom = 1,
+  seedFlows?: SeedFlow[],
+  actions?: CanvasActions,
+) {
   const node: CanvasNode = {
     id: 'each_ticket',
     type: 'tamtree',
@@ -61,10 +74,20 @@ function renderNode(data: Partial<TamtreeNodeData> = {}, selected = false, zoom 
     data: nodeData(data),
   };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  if (seedFlows) {
+    client.setQueryData(['flows'], {
+      items: seedFlows.map((flow) => ({
+        id: flow.id,
+        name: flow.name,
+        definition: { nodes: Array.from({ length: flow.steps }, () => ({})) },
+      })),
+    });
+  }
   const result = render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
         <ReactFlowProvider>
+          <CanvasActionsProvider value={actions ?? {}}>
           <ReactFlow
             nodes={[node]}
             edges={[]}
@@ -72,6 +95,7 @@ function renderNode(data: Partial<TamtreeNodeData> = {}, selected = false, zoom 
             defaultViewport={{ x: 0, y: 0, zoom }}
             minZoom={0.1}
           />
+          </CanvasActionsProvider>
         </ReactFlowProvider>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -284,5 +308,75 @@ describe('zoomed out', () => {
   it('keeps the full name just above the threshold', () => {
     renderNode({}, false, LABEL_COLLAPSE_ZOOM + 0.01);
     expect(screen.getByText('each_ticket')).toBeInTheDocument();
+  });
+});
+
+describe('child-flow subtitle (workflow-v3 T2.1)', () => {
+  const loop = (params: Record<string, unknown>) => nodeData({
+    instance: { ...nodeData().instance, params },
+  });
+
+  it('names the flow a Loop runs, and how big it is', async () => {
+    // Until phase 2 the child's name was not on the canvas at all — a Loop was
+    // an anonymous tile whose only tell was its own step id.
+    renderNode(loop({ flow_id: 'flow-1' }), false, 1, [
+      { id: 'flow-1', name: 'Enrich leads', steps: 7 },
+    ]);
+    expect(await screen.findByText('Enrich leads · 7 steps')).toBeTruthy();
+  });
+
+  it('flags a dangling reference in danger tone', async () => {
+    // The flow is gone and the step will fail when it runs; the canvas is
+    // where somebody notices before it does.
+    renderNode(loop({ flow_id: 'deleted' }), false, 1, [
+      { id: 'flow-1', name: 'Enrich leads', steps: 7 },
+    ]);
+    const pill = await screen.findByText('missing flow');
+    expect(pill.className).toContain('text-danger-ink');
+  });
+
+  it('says nothing while the listing is still loading', () => {
+    // No seed — the query never resolves, and a placeholder that flickers on
+    // every open costs more than the category it replaced.
+    renderNode(loop({ flow_id: 'flow-1' }));
+    expect(screen.queryByText(/Enrich leads/)).toBeNull();
+    expect(screen.queryByText('missing flow')).toBeNull();
+  });
+
+  it('hides the pill below the label-collapse zoom, like the others', async () => {
+    const { container } = renderNode(loop({ flow_id: 'flow-1' }), false, LABEL_COLLAPSE_ZOOM - 0.05, [
+      { id: 'flow-1', name: 'Enrich leads', steps: 7 },
+    ]);
+    expect(within(container).queryByText('Enrich leads · 7 steps')).toBeNull();
+  });
+});
+
+/* The trailing `+` (phase 4 follow-on). Adding a step is `+`-driven since
+   T4.3, but every `+` was a *global* one whose anchor was whatever happened to
+   be selected — a guess on a canvas with a branch. */
+describe('the trailing +', () => {
+  it('adds after the step it belongs to, not after the selection', () => {
+    const onAddAfter = vi.fn();
+    renderNode({}, true, 1, undefined, { onAddAfter });
+    fireEvent.click(screen.getByRole('button', { name: /Add a step after each_ticket/ }));
+    expect(onAddAfter).toHaveBeenCalledWith('each_ticket');
+  });
+
+  it('is absent when the canvas offers no add action (a read-only render)', () => {
+    renderNode({}, true);
+    expect(screen.queryByTestId('add-after')).toBeNull();
+  });
+
+  it('is absent on a step with no main output — every choice would fail to wire', () => {
+    const noOutputs = { ...LOOP_MANIFEST, outputs: [] };
+    renderNode({ manifest: noOutputs }, true, 1, undefined, { onAddAfter: vi.fn() });
+    expect(screen.queryByTestId('add-after')).toBeNull();
+  });
+
+  it('carries the counter-scale so it stays tappable at low zoom (F1)', () => {
+    renderNode({}, true, 0.65, undefined, { onAddAfter: vi.fn() });
+    const plus = screen.getByTestId('add-after');
+    expect(plus.className).toContain('canvas-counter');
+    expect(plus.style.getPropertyValue('--canvas-counter')).toBe(String(1 / 0.65));
   });
 });

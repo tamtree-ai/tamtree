@@ -289,4 +289,11 @@ from typing import Final
 # engine and the server all read the same shape, and a second copy of the
 # inference rules would be a second answer to "is this field required?", which is
 # the one thing the module exists to answer once. `^1.x` pins load unchanged.
-CONTRACTS_VERSION: Final = "1.26.0"
+# 1.27.0 (workflow-v3 phase 3, T3.21b): additive — `ContractField.description`,
+# carried through from the schema's own JSON Schema `description`. The field
+# defaults to `None`, so every producer written against 1.26.0 constructs the
+# model unchanged and every consumer that ignores it reads what it always did.
+# It is here rather than computed in the frontend because the flattening that
+# produces a row already has the schema node in hand, and a second walk to pick
+# up one string would be a second place for the path rules to drift.
+CONTRACTS_VERSION: Final = "1.27.0"

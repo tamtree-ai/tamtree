@@ -2695,6 +2695,17 @@
             "title": "Children",
             "type": "array"
           },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
           "expression": {
             "title": "Expression",
             "type": "string"
@@ -11683,6 +11694,77 @@
         "title": "SchemaDrift",
         "type": "object"
       },
+      "SchemaGenIn": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "language": {
+            "default": "python",
+            "title": "Language",
+            "type": "string"
+          },
+          "model_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Profile"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "SchemaGenIn",
+        "type": "object"
+      },
+      "SchemaGenOut": {
+        "description": "The guess, for the author to review. `json_schema` is `None` when the\nmodel produced nothing usable \u2014 an honest empty answer, not a 500, because\nthis is an optional assist on a param that is allowed to stay empty.",
+        "properties": {
+          "json_schema": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Json Schema"
+          },
+          "model_profile_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Profile Id"
+          },
+          "summary": {
+            "default": "",
+            "title": "Summary",
+            "type": "string"
+          },
+          "usage": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Usage",
+            "type": "object"
+          }
+        },
+        "title": "SchemaGenOut",
+        "type": "object"
+      },
       "SearchChunkOut": {
         "properties": {
           "dense_rank": {
@@ -12695,6 +12777,14 @@
           "published_version": {
             "title": "Published Version",
             "type": "integer"
+          },
+          "sub_workflow_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Sub Workflow Ids",
+            "type": "array"
           },
           "tags": {
             "default": [],
@@ -14410,6 +14500,67 @@
           "items"
         ],
         "title": "VectorStorePage",
+        "type": "object"
+      },
+      "WebhookCaptureOut": {
+        "description": "T3.7: the state of one step's \"listen for a test event\" window.",
+        "properties": {
+          "armed": {
+            "title": "Armed",
+            "type": "boolean"
+          },
+          "captured_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Captured At"
+          },
+          "expired": {
+            "default": false,
+            "title": "Expired",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "payload": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payload"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "armed"
+        ],
+        "title": "WebhookCaptureOut",
         "type": "object"
       },
       "WidgetCancelIn": {

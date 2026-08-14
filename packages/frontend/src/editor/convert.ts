@@ -7,11 +7,12 @@
 
 import type { Edge, Node } from '@xyflow/react';
 
+import { isProjectedId } from './projection-ids';
+
 import type { TriggerHealth } from '../lib/flows';
 import { CREW_LEAD_TYPES } from './flow-lint';
 import {
   DELEGATE_EDGE_LABEL,
-  isSyntheticMemberId,
   projectMembers,
   type SyntheticMemberNode,
 } from './members-projection';
@@ -46,6 +47,17 @@ export interface TamtreeNodeData {
   /** The run the status came from, so the failure chip can link to its trace.
    *  Undefined outside a run. */
   runId?: string;
+  /** T2.9: this step runs a child flow that can be expanded in place. The tile
+   *  draws a visible Expand/Collapse pill from it — the canvas owns expansion
+   *  state, so the tile is told rather than asked. Undefined on every step
+   *  that is not a resolvable child-flow step. */
+  expansion?: {
+    readonly expanded: boolean;
+    readonly onToggle: () => void;
+    /** Why this step will not expand, when it will not. Shown in place of the
+     *  frame, because an affordance that does nothing reads as broken. */
+    readonly refused?: string;
+  };
   /** This step was just spliced into a connection — play the entrance once.
    *  Presentation only; never serialised (only `data.instance` is), so it does
    *  not survive an undo/redo round trip, which is the right answer: restoring
@@ -170,15 +182,14 @@ export function graphToFlow(
   // rather than losing it silently.
   onDroppedConnections?: (dropped: Connection[]) => void,
 ): FlowDefinition {
-  // IC1 guard: synthetic crew-member nodes/edges are an editor-side projection
+  // IC1 guard: synthetic crew-member and sub-workflow nodes/edges are an
+  // editor-side projection
   // and must never reach `definition.nodes`. The canvas merges them only into
   // the React Flow display graph, so in practice they don't arrive here — but
   // stripping them unconditionally makes the invariant hold no matter how a
   // caller wires the merge, and pins it with a test.
-  nodes = nodes.filter((node) => !isSyntheticMemberId(node.id));
-  edges = edges.filter(
-    (edge) => !isSyntheticMemberId(edge.id) && !isSyntheticMemberId(edge.target),
-  );
+  nodes = nodes.filter((node) => !isProjectedId(node.id));
+  edges = edges.filter((edge) => !isProjectedId(edge.id) && !isProjectedId(edge.target));
   const nodeIds = new Set(nodes.map((node) => node.id));
   const dangling = edges.filter((edge) => !nodeIds.has(edge.source) || !nodeIds.has(edge.target));
   if (dangling.length > 0) {

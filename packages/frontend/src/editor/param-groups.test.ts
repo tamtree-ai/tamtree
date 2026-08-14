@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { groupParams, paramGroup } from './param-groups';
+import { groupParams, isShortControl, orderSetup, paramGroup } from './param-groups';
 import type { ParamField } from './types';
 
 const field = (overrides: Partial<ParamField> = {}): ParamField => ({
@@ -83,5 +83,64 @@ describe('groupParams', () => {
     // having at all.
     expect(setup.length).toBeGreaterThan(0);
     expect(advanced.length).toBeGreaterThan(0);
+  });
+});
+
+describe('orderSetup (T1.4)', () => {
+  const f = (over: Partial<ParamField> & { name: string }): ParamField => ({
+    label: over.name,
+    type: 'string',
+    ...over,
+  });
+
+  it('puts required fields first, keeping the author’s order within each half', () => {
+    const rows = orderSetup([
+      f({ name: 'method', type: 'options' }),
+      f({ name: 'url', required: true }),
+      f({ name: 'timeout', type: 'number' }),
+      f({ name: 'body', required: true }),
+    ]);
+    expect(rows.flat().map((field) => field.name)).toEqual(['url', 'body', 'method', 'timeout']);
+  });
+
+  it('keeps a notice with the field it introduces', () => {
+    const rows = orderSetup([
+      f({ name: 'heads_up', type: 'notice' }),
+      f({ name: 'optional_thing' }),
+      f({ name: 'url', required: true }),
+    ]);
+    expect(rows.flat().map((field) => field.name)).toEqual([
+      'url',
+      'heads_up',
+      'optional_thing',
+    ]);
+  });
+
+  it('pairs two adjacent short controls into one row', () => {
+    const rows = orderSetup([
+      f({ name: 'retries', type: 'number' }),
+      f({ name: 'active', type: 'boolean' }),
+      f({ name: 'url' }),
+    ]);
+    expect(rows.map((row) => row.map((field) => field.name))).toEqual([
+      ['retries', 'active'],
+      ['url'],
+    ]);
+  });
+
+  it('never pairs a required control with an optional one — that would undo the sort', () => {
+    const rows = orderSetup([
+      f({ name: 'method', type: 'options', required: true }),
+      f({ name: 'retries', type: 'number' }),
+    ]);
+    expect(rows.map((row) => row.length)).toEqual([1, 1]);
+  });
+
+  it('leaves a text, code or JSON field the whole row', () => {
+    expect(isShortControl(f({ name: 'a', type: 'string' }))).toBe(false);
+    expect(isShortControl(f({ name: 'b', type: 'code' }))).toBe(false);
+    expect(isShortControl(f({ name: 'c', type: 'json' }))).toBe(false);
+    expect(isShortControl(f({ name: 'd', type: 'multi_options' }))).toBe(false);
+    expect(isShortControl(f({ name: 'e', type: 'boolean' }))).toBe(true);
   });
 });

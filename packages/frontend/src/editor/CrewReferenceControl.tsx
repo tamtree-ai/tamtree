@@ -14,6 +14,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { listFlows, type StudioFlow } from '../lib/flows';
 import { cn } from '../lib/utils';
+import { OpenChildLink } from './drill-in';
 import { CONTROL_CLASS } from './controls';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui';
 
@@ -64,14 +65,11 @@ export function CrewReferenceControl({
         <p className="text-xs text-ink-2">Publish a crew to use it here.</p>
       )}
       {selectedId && !dangling && (
-        <a
-          href={`/flows/${selectedId}/edit`}
-          target="_blank"
-          rel="noreferrer"
+        <OpenChildLink
+          childFlowId={selectedId}
           className={cn(CONTROL_CLASS, 'text-left text-brand hover:bg-surface-2')}
-        >
-          Open this crew →
-        </a>
+          label="Open this crew →"
+        />
       )}
     </div>
   );

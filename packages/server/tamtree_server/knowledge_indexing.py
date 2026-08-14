@@ -255,7 +255,14 @@ class ChunkWriter:
         # actually reachable — without it the code tier for embeddings is
         # unreachable outside `packages/ai`'s own tests.
         batch = await embed_texts(
-            profile, [piece.text for piece in pieces], registry=self._registry
+            profile,
+            [piece.text for piece in pieces],
+            registry=self._registry,
+            # W2: `embed_texts` slices a document into provider-sized requests
+            # and beats once per slice. This is the stage that most reliably
+            # exceeds the 90 s window on its own, so the boundary report above
+            # is not enough on its own.
+            heartbeat=heartbeat,
         )
 
         if report_stage is not None:

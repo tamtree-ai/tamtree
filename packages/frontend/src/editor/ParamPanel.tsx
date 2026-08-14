@@ -12,11 +12,11 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { X } from 'lucide-react';
+import { Copy, MoreHorizontal, Play, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
-import { Disclosure, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Switch } from '../components/ui';
+import { Button, Disclosure, Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Switch } from '../components/ui';
 import { FilterBuilder, type FilterMap } from '../components/knowledge/FilterBuilder';
 import { listKnowledgeBases } from '../lib/knowledge';
 import { cn } from '../lib/utils';
@@ -1341,55 +1341,117 @@ export function ParamPanel({
 
   return (
     <aside className="flex h-full w-full flex-col border-l border-line bg-surface">
-      {/* Header: what this step is, which one it is, and how it last did.
-          "Run from here" moved to the persistent footer — it is an action on
-          the step, and actions live together at the bottom where they stay
-          reachable however far the fields scroll. */}
+      {/* Header: what this step is, which one it is, how it last did — and what
+          you can do to it. T1.2 moved the actions up here from the footer: the
+          run is the panel's "test step" and belongs where the eye starts, and
+          the footer was a whole strip of vertical space spent on two rare
+          verbs. Duplicate and Delete are behind ⋯ for that reason — rare,
+          destructive-adjacent, and neither earns a permanent slot. */}
       <header className="border-b border-line px-4 py-3">
         {/* Same measured column as the body below, so the step's icon sits on
             the same line as its first field however wide the panel gets. */}
-        <div className="mx-auto flex w-full max-w-[1320px] items-start gap-2.5">
-        <span
-          className={cn(
-            'flex size-8 shrink-0 items-center justify-center rounded-btn',
-            tile.className,
-          )}
-          aria-hidden
-        >
-          <NodeIcon type={manifest.name} manifest={manifest} size={19} />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            <span className="truncate text-base font-[650] text-ink">
-              {manifest.display_name}
-            </span>
+        <div className="mx-auto flex w-full max-w-[1320px] flex-col gap-2">
+          <div className="flex items-start gap-2.5">
             <span
               className={cn(
-                'shrink-0 rounded-full px-1.5 py-px text-xs font-semibold',
+                'flex size-8 shrink-0 items-center justify-center rounded-btn',
                 tile.className,
               )}
+              aria-hidden
             >
-              {manifest.category}
+              <NodeIcon type={manifest.name} manifest={manifest} size={19} />
             </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-base font-[650] text-ink">
+                  {manifest.display_name}
+                </span>
+                <span
+                  className={cn(
+                    'shrink-0 rounded-full px-1.5 py-px text-xs font-semibold',
+                    tile.className,
+                  )}
+                >
+                  {manifest.category}
+                </span>
+              </div>
+              <div className="truncate font-mono text-xs text-ink-3">{instance.id}</div>
+              <LastRunLine state={runState} />
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              {onRunFrom && (
+                <Button
+                  variant="primary"
+                  icon={<Play className="size-3.5 fill-current" aria-hidden />}
+                  onClick={onRunFrom}
+                  disabled={runFromDisabled || readOnly}
+                  className="pointer-coarse:h-11"
+                >
+                  Run from here
+                </Button>
+              )}
+              {(onDuplicate || onDelete) && (
+                <Menu>
+                  <MenuTrigger asChild>
+                    <Button
+                      variant="icon"
+                      aria-label="More actions for this step"
+                      disabled={readOnly}
+                      className="pointer-coarse:size-11"
+                      icon={<MoreHorizontal className="size-[18px]" aria-hidden />}
+                    />
+                  </MenuTrigger>
+                  <MenuContent>
+                    {onDuplicate && (
+                      <MenuItem
+                        icon={<Copy className="size-4" aria-hidden />}
+                        onSelect={onDuplicate}
+                      >
+                        Duplicate step
+                      </MenuItem>
+                    )}
+                    {onDuplicate && onDelete && <MenuSeparator />}
+                    {onDelete && (
+                      <MenuItem
+                        danger
+                        icon={<Trash2 className="size-4" aria-hidden />}
+                        onSelect={onDelete}
+                      >
+                        Delete step
+                        <span className="ml-auto font-mono text-xs text-ink-3">⌫</span>
+                      </MenuItem>
+                    )}
+                  </MenuContent>
+                </Menu>
+              )}
+              {/* T1.1: the way out of the expanded panel. A visible button, not
+                  a gesture and not a hover reveal — on a tablet the panel is a
+                  full-width sheet, and a sheet you cannot see how to dismiss is
+                  a trap. The step stays selected, so the canvas still says
+                  which one this was. */}
+              {onClose && (
+                <Button
+                  variant="icon"
+                  onClick={onClose}
+                  aria-label="Close the step panel"
+                  className="pointer-coarse:size-11"
+                  icon={<X className="size-[18px]" aria-hidden />}
+                />
+              )}
+            </div>
           </div>
-          <div className="truncate font-mono text-xs text-ink-3">{instance.id}</div>
-          <LastRunLine state={runState} />
-        </div>
-        {/* T1.1: the way out of the expanded panel. A visible button, not a
-            gesture and not a hover reveal — on a tablet the panel is a
-            full-width sheet, and a sheet you cannot see how to dismiss is a
-            trap. The step stays selected, so the canvas still says which one
-            this was. */}
-        {onClose && (
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close the step panel"
-            className="-mr-1 flex size-9 shrink-0 items-center justify-center rounded-btn text-ink-3 hover:bg-surface-2 hover:text-ink"
-          >
-            <X className="size-[18px]" aria-hidden />
-          </button>
-        )}
+
+          {/* Why the run is refused, in the header rather than in a `title=`.
+              A tooltip does not exist on a tablet, which is where this panel
+              now has to work — and a control that refuses without explaining is
+              worse than no control. */}
+          {onRunFrom && runFromDisabled && (
+            <p className="rounded-btn bg-warn-soft px-3 py-2 text-sm text-warn-ink">
+              {runFromDisabledReason ??
+                'Earlier steps need pinned outputs before this step can run on its own'}
+            </p>
+          )}
         </div>
       </header>
 
@@ -1478,54 +1540,10 @@ export function ParamPanel({
         {health && <TriggerActivity health={health} />}
       </div>
 
-      {/* Actions on the step, together and always reachable. They used to be
-          scattered — "Run from here" in the header, delete only on the
-          keyboard, duplicate nowhere — so how you act on a step depended on
-          which one you had scrolled to. A footer outside the scrolling body
-          fixes the answer at "down there, always". */}
-      {(onRunFrom || onDuplicate || onDelete) && (
-        <footer className="flex items-center gap-2 border-t border-line bg-surface-2 px-4 py-2.5">
-          {onRunFrom && (
-            <button
-              type="button"
-              onClick={onRunFrom}
-              disabled={runFromDisabled || readOnly}
-              title={
-                runFromDisabled
-                  ? (runFromDisabledReason ??
-                    'Earlier steps need pinned outputs before this step can run on its own')
-                  : 'Run only this step and everything after it'
-              }
-              className="rounded-btn border border-line-2 bg-surface px-2.5 py-1 text-sm font-semibold text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              ▶ Run from here
-            </button>
-          )}
-          <span className="ml-auto" />
-          {onDuplicate && (
-            <button
-              type="button"
-              onClick={onDuplicate}
-              disabled={readOnly}
-              title="Add a copy of this step"
-              className="rounded-btn px-2.5 py-1 text-sm font-medium text-ink-2 hover:bg-surface disabled:opacity-50"
-            >
-              Duplicate
-            </button>
-          )}
-          {onDelete && (
-            <button
-              type="button"
-              onClick={onDelete}
-              disabled={readOnly}
-              title="Remove this step from the workflow"
-              className="rounded-btn px-2.5 py-1 text-sm font-medium text-danger-ink hover:bg-danger-soft disabled:opacity-50"
-            >
-              Delete
-            </button>
-          )}
-        </footer>
-      )}
+      {/* No footer. It carried Run / Duplicate / Delete, and all three are in
+          the header now (T1.2) — a strip pinned to the bottom of a full-height
+          panel is a lot of vertical space for two verbs nobody reaches for
+          twice a day. */}
     </aside>
   );
 }

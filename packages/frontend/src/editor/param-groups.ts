@@ -45,9 +45,89 @@ export function paramGroup(field: ParamField): ParamGroup {
   return 'setup';
 }
 
+/** T1.4 — a control short enough that two of them fit one row at the panel's
+ *  width, and lose nothing by sharing it.
+ *
+ *  By type, not by name: a boolean is a switch, a number is a spinner, an
+ *  `options` field is a dropdown, and none of the three gets better with 800px.
+ *  Everything else — text, code, JSON, key/value rows, a credential picker,
+ *  the schema builder — is a surface you work *inside*, and halving it is the
+ *  opposite of what phase 1 widened the panel for.
+ *
+ *  A field with a description is deliberately still pairable: the help text
+ *  sits under its own control, in its own column. */
+export function isShortControl(field: ParamField): boolean {
+  if (field.type === 'boolean' || field.type === 'number') return true;
+  // `options` is a dropdown — unless it is `multi_options`, which renders a
+  // checkbox list of unknown height and reads as a block.
+  return field.type === 'options';
+}
+
 export interface GroupedFields {
   setup: ParamField[];
   advanced: ParamField[];
+}
+
+/** One row of the setup section: either a single full-width field or a pair of
+ *  short controls sharing the row. */
+export type FieldRowGroup = ParamField[];
+
+/**
+ * T1.4 — the fields you must fill in, first; and short controls paired up.
+ *
+ * Two rules, in this order:
+ *
+ * 1. **Required first.** Manifest order is the node author's, and it is
+ *    usually right about *grouping* and wrong about *urgency* — HTTP Request
+ *    declares `method` before `url`, and a first-time author needs the two
+ *    starred fields at the top whatever order they were written in. The sort
+ *    is stable, so within "required" and within "optional" the author's order
+ *    survives intact.
+ * 2. **A notice travels with what it explains.** A `notice` is chrome attached
+ *    to the field it introduces, so the sort moves blocks — leading notices
+ *    plus the field they lead — never bare fields. Sorting them independently
+ *    is how an explanation ends up three fields away from its subject.
+ *
+ * Pairing runs after: two adjacent short controls become one row. Adjacent in
+ * the *sorted* order, so a required boolean never pairs with an optional one
+ * across the section boundary — the pair is a layout, and a layout that
+ * straddles "must fill in" and "need not" would undo rule 1.
+ */
+export function orderSetup(fields: ParamField[]): FieldRowGroup[] {
+  const blocks: ParamField[][] = [];
+  let pending: ParamField[] = [];
+  for (const field of fields) {
+    pending.push(field);
+    if (field.type !== 'notice') {
+      blocks.push(pending);
+      pending = [];
+    }
+  }
+  // Trailing notices explain the section they close; they stay where they are.
+  if (pending.length > 0) blocks.push(pending);
+
+  const rank = (block: ParamField[]) => (block[block.length - 1]?.required ? 0 : 1);
+  const sorted = blocks
+    .map((block, index) => ({ block, index }))
+    .sort((a, b) => rank(a.block) - rank(b.block) || a.index - b.index)
+    .flatMap((entry) => entry.block);
+
+  const rows: FieldRowGroup[] = [];
+  for (const field of sorted) {
+    const last = rows[rows.length - 1];
+    if (
+      last &&
+      last.length === 1 &&
+      isShortControl(field) &&
+      isShortControl(last[0]) &&
+      Boolean(field.required) === Boolean(last[0].required)
+    ) {
+      last.push(field);
+    } else {
+      rows.push([field]);
+    }
+  }
+  return rows;
 }
 
 /**

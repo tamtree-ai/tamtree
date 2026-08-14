@@ -12,11 +12,11 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { Copy, MoreHorizontal, Play, Trash2, X } from 'lucide-react';
+import { Copy, MoreHorizontal, Play, Settings2, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button, Disclosure, Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Switch } from '../components/ui';
+import { Button, Input, Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Switch } from '../components/ui';
 import { FilterBuilder, type FilterMap } from '../components/knowledge/FilterBuilder';
 import { listKnowledgeBases } from '../lib/knowledge';
 import { cn } from '../lib/utils';
@@ -33,6 +33,7 @@ import { AgentReferenceControl } from './AgentReferenceControl';
 import { CrewReferenceControl } from './CrewReferenceControl';
 import { LoopBodyReferenceControl } from './LoopBodyReferenceControl';
 import { CONTROL_CLASS, toText } from './controls';
+import { nodeIdProblem } from './node-rename';
 // The reusable half of the param renderers lives in `components/fields` so the
 // extension config form (G9) uses these exact controls rather than a second
 // implementation of the same `ParamField` vocabulary. Re-exported below because
@@ -50,12 +51,13 @@ import type { UpstreamRef } from './InsertDataMenu';
 import { tileFor } from './tiles';
 import { TONE_DOT, healthBadge } from './trigger-health';
 import { NodeIcon } from './node-icons';
+import { NodeOutputPreview } from './NodeOutputPreview';
 import { NodeSettingsSection } from './NodeSettingsSection';
 import { SchemaBuilder } from './SchemaBuilder';
 import { KeyValueEditor } from './KeyValueEditor';
 import { keyValueParam } from './key-value-params';
 import { useStepContracts } from './use-step-contract';
-import { groupParams } from './param-groups';
+import { groupParams, orderSetup, type FieldRowGroup } from './param-groups';
 import { formatElapsed } from './run-progress';
 import type { NodeRunState } from './run';
 import type {
@@ -159,7 +161,7 @@ function FieldControl(props: FieldControlProps) {
             return (
               <label
                 key={option.value}
-                className="flex cursor-pointer items-center gap-2 text-sm text-ink"
+                className="touch-row flex cursor-pointer items-center gap-2 text-sm text-ink"
               >
                 <input
                   type="checkbox"
@@ -475,7 +477,7 @@ function PackagesControl({
               <button
                 type="button"
                 aria-label={`Remove package ${index + 1}`}
-                className="shrink-0 rounded-sm border border-line-2 px-2 py-[7px] text-sm text-ink-3 hover:bg-surface-2"
+                className="touch-target shrink-0 rounded-sm border border-line-2 px-2 py-[7px] text-sm text-ink-3 hover:bg-surface-2"
                 onClick={() => commit(rows.filter((_, i) => i !== index))}
               >
                 ✕
@@ -488,7 +490,7 @@ function PackagesControl({
                 )}
                 <button
                   type="button"
-                  className="text-xs font-semibold text-brand-ink hover:underline"
+                  className="touch-target text-xs font-semibold text-brand-ink hover:underline"
                   onClick={() => {
                     void navigator.clipboard?.writeText(snippet);
                     setCopied(row.name);
@@ -506,7 +508,7 @@ function PackagesControl({
 
       <button
         type="button"
-        className="self-start rounded-btn border border-line-2 px-2.5 py-1 text-sm font-semibold text-ink-2 hover:bg-surface-2"
+        className="touch-target self-start rounded-btn border border-line-2 px-2.5 py-1 text-sm font-semibold text-ink-2 hover:bg-surface-2"
         onClick={() => commit([...rows, { name: '', version: '' }])}
       >
         + Add package
@@ -584,7 +586,7 @@ function NetworkControl({
               <button
                 type="button"
                 aria-label={`Remove website ${index + 1}`}
-                className="shrink-0 rounded-sm border border-line-2 px-2 py-[7px] text-sm text-ink-3 hover:bg-surface-2"
+                className="touch-target shrink-0 rounded-sm border border-line-2 px-2 py-[7px] text-sm text-ink-3 hover:bg-surface-2"
                 onClick={() => commit(rows.filter((_, i) => i !== index))}
               >
                 ✕
@@ -593,7 +595,7 @@ function NetworkControl({
           ))}
           <button
             type="button"
-            className="self-start rounded-btn border border-line-2 px-2.5 py-1 text-sm font-semibold text-ink-2 hover:bg-surface-2"
+            className="touch-target self-start rounded-btn border border-line-2 px-2.5 py-1 text-sm font-semibold text-ink-2 hover:bg-surface-2"
             onClick={() => commit([...rows, ''])}
           >
             + Add website
@@ -723,7 +725,7 @@ function AlphaSliderRow({
               onInput(null);
               onCommit();
             }}
-            className="text-xs font-semibold text-brand hover:underline"
+            className="touch-target text-xs font-semibold text-brand hover:underline"
           >
             Use the knowledge base&rsquo;s balance
           </button>
@@ -790,7 +792,7 @@ function FiltersRow({
         <button
           type="button"
           onClick={() => onChange('filters', asExpression ? {} : '')}
-          className="text-xs font-semibold text-brand hover:underline"
+          className="touch-target text-xs font-semibold text-brand hover:underline"
         >
           {asExpression ? 'Use the filter builder' : 'Use an expression'}
         </button>
@@ -821,10 +823,11 @@ function FxToggle({ pressed, onToggle }: { pressed: boolean; onToggle: () => voi
     <button
       type="button"
       aria-pressed={pressed}
+      aria-label="Edit as expression"
       title="Edit as expression"
       onClick={onToggle}
       className={cn(
-        'rounded-sm border px-[7px] py-[1px] font-mono text-xs font-semibold',
+        'touch-target rounded-sm border px-[7px] py-[1px] font-mono text-xs font-semibold',
         pressed
           ? 'border-brand-soft-2 bg-brand-soft text-brand-ink'
           : 'border-line-2 text-ink-3 hover:bg-surface-2',
@@ -906,7 +909,7 @@ function FieldRow(props: FieldControlProps) {
       <button
         type="button"
         onClick={props.codeOnGenerate}
-        className="flex items-center gap-1 rounded-sm px-1.5 py-[3px] text-sm font-semibold text-brand-ink hover:bg-brand-soft"
+        className="touch-target flex items-center gap-1 rounded-sm px-1.5 py-[3px] text-sm font-semibold text-brand-ink hover:bg-brand-soft"
       >
         ✦ Generate with AI
         <span className="rounded-sm bg-brand-soft px-1 text-xs font-bold tracking-wide uppercase">
@@ -932,6 +935,69 @@ function FieldRow(props: FieldControlProps) {
         <p className="text-sm text-ink-3">{field.description}</p>
       )}
     </div>
+  );
+}
+
+/** T1.5 — the three tabs, in the order the work happens. */
+type PanelTabId = 'configure' | 'test' | 'advanced';
+
+const TABS: { id: PanelTabId; label: string; icon: typeof Play }[] = [
+  { id: 'configure', label: 'Configure', icon: SlidersHorizontal },
+  { id: 'test', label: 'Test', icon: Play },
+  { id: 'advanced', label: 'Advanced', icon: Settings2 },
+];
+
+/** One tab: icon and label, with the active indicator drawn as a border on the
+ *  button itself rather than as a sliding element — the tab bar is three items
+ *  wide and a shared indicator would be one more thing to keep in sync with a
+ *  set that changes when a node has no Advanced section. Motion is the token
+ *  transition; `prefers-reduced-motion` is handled globally. */
+function PanelTab({
+  id,
+  label,
+  icon: Icon,
+  active,
+  onSelect,
+}: {
+  id: PanelTabId;
+  label: string;
+  icon: typeof Play;
+  active: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      id={`step-tab-${id}`}
+      aria-selected={active}
+      aria-controls={`step-panel-${id}`}
+      onClick={onSelect}
+      className={cn(
+        'touch-target -mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-[650] transition-colors duration-fast ease-standard',
+        active
+          ? 'border-brand text-brand-ink'
+          : 'border-transparent text-ink-3 hover:border-line-2 hover:text-ink',
+      )}
+    >
+      <Icon className="size-4" aria-hidden />
+      {label}
+    </button>
+  );
+}
+
+/** T1.4 — one row of the fields list: a single full-width field, or a pair of
+ *  short controls side by side once the panel is wide enough to hold them.
+ *
+ *  A **container** query, not a breakpoint: the inspector is a dock whose width
+ *  the window cannot see (it is 640px of a 1440px screen, or the whole width on
+ *  a tablet sheet), so the question "is there room for two?" can only be asked
+ *  of the body itself. The same reasoning `DETAIL_GRID` records for the detail
+ *  pages, applied to the one other place in the app with a resizable column. */
+function FieldRowGroupView({ row, children }: { row: FieldRowGroup; children: React.ReactNode }) {
+  if (row.length < 2) return <>{children}</>;
+  return (
+    <div className="grid grid-cols-1 gap-4 @[560px]/params:grid-cols-2">{children}</div>
   );
 }
 
@@ -976,25 +1042,147 @@ function TriggerActivity({ health }: { health: TriggerHealth }) {
  * cost, so no cost is shown. (The mock's inspector had a "$0.008" line; there
  * is no field behind it, and a made-up number in a panel people use to debug
  * money-spending steps is the worst possible invention.)
+ *
+ * T1.3 turned it into a chip beside the title. Three text rows under one
+ * heading — display name, mono id, run line — read as a stack of metadata; a
+ * chip reads as a status, which is what it is. The error keeps its own line,
+ * because a message truncated into a chip is a message nobody can act on.
  */
-function LastRunLine({ state }: { state?: NodeRunState }) {
-  if (!state || state.status === 'idle') {
-    return <p className="mt-1 text-xs text-ink-3">Hasn’t run yet</p>;
-  }
+function RunStatusChip({ state }: { state?: NodeRunState }) {
+  const status = state?.status ?? 'idle';
+  const label =
+    status === 'running'
+      ? 'Running'
+      : status === 'failed'
+        ? 'Failed'
+        : status === 'idle'
+          ? 'Not run yet'
+          : 'Succeeded';
   const tone =
-    state.status === 'failed'
-      ? 'text-danger-ink'
-      : state.status === 'running'
-        ? 'text-running-ink'
-        : 'text-good-ink';
-  const verb =
-    state.status === 'running' ? 'Running' : state.status === 'failed' ? 'Failed' : 'Succeeded';
+    status === 'failed'
+      ? 'bg-danger-soft text-danger-ink'
+      : status === 'running'
+        ? 'bg-running-soft text-running-ink'
+        : status === 'idle'
+          ? 'bg-surface-2 text-ink-3'
+          : 'bg-positive-soft text-positive-ink';
   return (
-    <p className={cn('mt-1 truncate text-xs font-medium', tone)}>
-      {verb}
-      {state.durationMs != null && ` · ${formatElapsed(state.durationMs)}`}
-      {state.error && ` · ${state.error}`}
-    </p>
+    <span className={cn('shrink-0 rounded-full px-1.5 py-px text-xs font-semibold', tone)}>
+      {label}
+      {state?.durationMs != null && status !== 'idle' && ` · ${formatElapsed(state.durationMs)}`}
+    </span>
+  );
+}
+
+/** T1.3 — the step's name, edited where it is read.
+ *
+ *  The name *is* the node id (§17.10 has no separate label), so this is the
+ *  rename the canvas plumbs through `onRename`: click the title, type, Enter.
+ *  Escape abandons; a name that is taken or would break `$node("…")` is
+ *  refused with the reason under the box rather than accepted and repaired.
+ *
+ *  When `onRename` is absent — the docked placeholder, a read-only panel — the
+ *  title is plain text, not a disabled control that looks broken.
+ */
+function StepName({
+  id,
+  nodeIds,
+  onRename,
+  disabled,
+}: {
+  id: string;
+  nodeIds: string[];
+  onRename?: (next: string) => void;
+  disabled?: boolean;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(id);
+  const [copied, setCopied] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  // A different step selected, or a rename landing, resets the box.
+  useEffect(() => {
+    setEditing(false);
+    setDraft(id);
+  }, [id]);
+
+  useEffect(() => {
+    if (editing) inputRef.current?.select();
+  }, [editing]);
+
+  const others = useMemo(() => new Set(nodeIds.filter((other) => other !== id)), [nodeIds, id]);
+  const problem = editing ? nodeIdProblem(draft, others, id) : null;
+
+  const commit = () => {
+    const next = draft.trim();
+    if (problem || next === id) {
+      setEditing(false);
+      setDraft(id);
+      return;
+    }
+    onRename?.(next);
+    setEditing(false);
+  };
+
+  if (!onRename || disabled) {
+    return <span className="truncate text-base font-[650] text-ink">{id}</span>;
+  }
+
+  if (editing) {
+    return (
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <Input
+          ref={inputRef}
+          aria-label="Step name"
+          className="h-9 text-base font-[650]"
+          value={draft}
+          spellCheck={false}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={commit}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              commit();
+            } else if (event.key === 'Escape') {
+              event.preventDefault();
+              setDraft(id);
+              setEditing(false);
+            }
+          }}
+        />
+        {problem && <p className="text-sm text-danger-ink">{problem}</p>}
+      </div>
+    );
+  }
+
+  return (
+    <span className="flex min-w-0 items-center gap-1">
+      <button
+        type="button"
+        onClick={() => setEditing(true)}
+        aria-label={`Rename this step (currently ${id})`}
+        className="touch-target min-w-0 truncate rounded-sm px-1 text-left text-base font-[650] text-ink hover:bg-surface-2"
+      >
+        {id}
+      </button>
+      {/* T1.3: the id used to sit under the title as a permanently visible mono
+          row. It is a debugging value — worth one tap to copy, not a third
+          heading line. A visible button, not a hover reveal: on a tablet a
+          hover affordance does not exist. */}
+      <button
+        type="button"
+        onClick={() => {
+          void navigator.clipboard?.writeText(id);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1500);
+        }}
+        aria-label="Copy this step’s id"
+        className="touch-target flex size-7 shrink-0 items-center justify-center rounded-sm text-ink-3 hover:bg-surface-2 hover:text-ink"
+      >
+        <Copy className="size-3.5" aria-hidden />
+      </button>
+      {copied && <span className="shrink-0 text-xs text-ink-3">Copied</span>}
+    </span>
   );
 }
 
@@ -1035,9 +1223,16 @@ export interface ParamPanelProps {
   /** This step's state in the last/current run, for the header's summary line.
    *  Undefined when the step has never run. */
   runState?: NodeRunState;
-  /** Duplicate / delete this step. Rendered in the footer when provided. */
+  /** Duplicate / delete this step. Rendered in the header's ⋯ menu. */
   onDuplicate?: () => void;
   onDelete?: () => void;
+  /** T1.3: rename the step. A step's id is its name (§17.10 has no separate
+   *  label), so the canvas owns the refactor — edges, pinned data and every
+   *  `$node("id")` reference move with it. Omit and the title is plain text. */
+  onRename?: (nextId: string) => void;
+  /** Every id in the flow, so a clash is refused in the box rather than at
+   *  save time. */
+  nodeIds?: string[];
   /** T1.1: close the expanded panel and go back to the workflow. The step stays
    *  selected — closing is "let me look at the canvas", not "I'm done here".
    *  Omitted for the docked placeholder, which has nothing to close. */
@@ -1070,6 +1265,8 @@ export function ParamPanel({
   runState,
   onDuplicate,
   onDelete,
+  onRename,
+  nodeIds = [],
   onClose,
   readOnly,
 }: ParamPanelProps) {
@@ -1109,6 +1306,51 @@ export function ParamPanel({
     return byNode;
   }, [upstreamSteps, contractQueries]);
   const contractsLoading = contractQueries.some((query) => query.isFetching);
+
+  // T1.5 tab state. Declared before the early return so hook order stays
+  // unconditional, and reset per step: a tab is a place in *this* step's work,
+  // and landing on another step's Advanced tab is disorienting.
+  const [tab, setTab] = useState<PanelTabId>('configure');
+  const lastNodeId = useRef(instance?.id);
+  useEffect(() => {
+    if (instance?.id === lastNodeId.current) return;
+    lastNodeId.current = instance?.id;
+    setTab('configure');
+  }, [instance?.id]);
+  // A run finishing with this step selected is somebody having pressed Run and
+  // now wanting the result — so the panel shows it. Only on the *transition*
+  // out of `running`: jumping tabs because a status happened to be "succeeded"
+  // when the step was selected would move the panel out from under a reader.
+  const wasRunning = useRef(runState?.status === 'running');
+  useEffect(() => {
+    const status = runState?.status;
+    if (wasRunning.current && (status === 'succeeded' || status === 'failed')) setTab('test');
+    wasRunning.current = status === 'running';
+  }, [runState?.status]);
+  // Swipe between tabs on a touch screen. Horizontal-dominant and past a
+  // threshold, or a scroll through a long field list would change tab.
+  const swipeStart = useRef<{ x: number; y: number } | null>(null);
+  const onTouchStart = useCallback((event: React.TouchEvent) => {
+    const touch = event.touches[0];
+    swipeStart.current = touch ? { x: touch.clientX, y: touch.clientY } : null;
+  }, []);
+  const onTouchEnd = useCallback(
+    (event: React.TouchEvent) => {
+      const start = swipeStart.current;
+      const touch = event.changedTouches[0];
+      swipeStart.current = null;
+      if (!start || !touch) return;
+      const dx = touch.clientX - start.x;
+      const dy = touch.clientY - start.y;
+      if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+      setTab((current) => {
+        const order = TABS.map((entry) => entry.id);
+        const next = order.indexOf(current) + (dx < 0 ? 1 : -1);
+        return order[next] ?? current;
+      });
+    },
+    [],
+  );
 
   // CN3 Run Code: declared before the early return so hook order stays
   // unconditional. Inert for every node but the Code node — it only calls the
@@ -1171,10 +1413,18 @@ export function ParamPanel({
   // split is applied to what survives it, so a field that isn't shown at all
   // can't land in a section and leave it looking half-empty.
   const { setup, advanced } = groupParams(visible);
+  const setupRows = orderSetup(setup);
+  // Advanced is not re-sorted — nothing in it is required, so "required first"
+  // has nothing to say there — but it pairs its short controls the same way.
+  const advancedRows = orderSetup(advanced);
   const slots = manifest.credentials ?? [];
   // Node-level settings render inside Advanced, so Advanced exists whenever
   // they can be edited even if every param happened to bucket into Setup.
   const hasAdvanced = advanced.length > 0 || Boolean(onSettingsChange);
+  // A tab with nothing behind it is not offered, and a tab that disappears
+  // (the node changed, a `display_options` field went away) falls back rather
+  // than leaving the body blank.
+  const activeTab: PanelTabId = tab === 'advanced' && !hasAdvanced ? 'configure' : tab;
 
   /* One renderer, used by both sections — the field-type special cases (model
      picker, code editor, asset picker, …) are unchanged and simply render
@@ -1326,11 +1576,22 @@ export function ParamPanel({
             >
               <NodeIcon type={manifest.name} manifest={manifest} size={19} />
             </span>
+            {/* T1.3: the step's own name leads, because that is what the canvas
+                says and what an expression references; the node *type* is the
+                second line, where it belongs — you chose it once and it never
+                changes. */}
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
-                <span className="truncate text-base font-[650] text-ink">
-                  {manifest.display_name}
-                </span>
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                <StepName
+                  id={instance.id}
+                  nodeIds={nodeIds}
+                  onRename={onRename}
+                  disabled={readOnly}
+                />
+                <RunStatusChip state={runState} />
+              </div>
+              <div className="flex items-center gap-1.5 pt-0.5">
+                <span className="truncate text-sm text-ink-3">{manifest.display_name}</span>
                 <span
                   className={cn(
                     'shrink-0 rounded-full px-1.5 py-px text-xs font-semibold',
@@ -1340,8 +1601,11 @@ export function ParamPanel({
                   {manifest.category}
                 </span>
               </div>
-              <div className="truncate font-mono text-xs text-ink-3">{instance.id}</div>
-              <LastRunLine state={runState} />
+              {runState?.error && (
+                <p className="mt-1 truncate text-xs font-medium text-danger-ink">
+                  {runState.error}
+                </p>
+              )}
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
@@ -1426,14 +1690,52 @@ export function ParamPanel({
         </p>
       )}
 
+      {/* T1.5: three task-shaped tabs, in the order the work happens —
+          Configure what the step does, Test it, and Advanced for the settings
+          most steps never touch. Zapier collapsed four tabs into three for
+          this reason; the single long scroll it replaces put the run output
+          below eight fields, so the loop "change a field, run, look" scrolled
+          the panel twice per iteration.
+
+          Rendered as one tab at a time rather than CSS-hidden: the panel body
+          is a scroll container, and keeping three of them mounted would make
+          the scrollbar report the tallest tab's height on every tab. The
+          Configure tab's own field state lives in the draft, not in the DOM,
+          so nothing is lost across a switch. */}
+      <div
+        role="tablist"
+        aria-label="Step panel sections"
+        className="flex shrink-0 items-center gap-1 border-b border-line px-4"
+      >
+        {TABS.filter((entry) => entry.id !== 'advanced' || hasAdvanced).map((tab) => (
+          <PanelTab
+            key={tab.id}
+            id={tab.id}
+            label={tab.label}
+            icon={tab.icon}
+            active={activeTab === tab.id}
+            onSelect={() => setTab(tab.id)}
+          />
+        ))}
+      </div>
+
       {/* T1.1: the panel is now as wide as the editor, so the body is a
           measured column inside it rather than fields stretched to 1800px. The
           cap is the reading width, not the panel's — a text input the width of
           a monitor is worse than the 320px one this replaced. */}
       <div
         inert={readOnly || undefined}
+        role="tabpanel"
+        id={`step-panel-${activeTab}`}
+        aria-labelledby={`step-tab-${activeTab}`}
+        // Swipe between tabs on a coarse pointer (phase 1's "feel" line). Only
+        // a dominantly horizontal gesture counts, and only past a threshold —
+        // a panel that changed tab while somebody scrolled a long field list
+        // would be worse than no gesture at all.
+        onTouchStart={onTouchStart}
+        onTouchEnd={onTouchEnd}
         className={cn(
-          'mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4',
+          '@container/params mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4',
           // …and each field capped again at its own reading width. A text input
           // the width of a monitor is worse than the 320px one this replaced:
           // the label ends up a screen away from the far end of its own box.
@@ -1441,73 +1743,116 @@ export function ParamPanel({
           readOnly && 'opacity-60',
         )}
       >
-        {slots.map((requirement) => (
-          <CredentialSlotRow
-            key={`${instance.id}:credential:${requirement.type}`}
-            requirement={requirement}
-            value={instance.credentials[requirement.type] ?? null}
-            onChange={(credentialId) => onCredentialChange?.(requirement.type, credentialId)}
-          />
-        ))}
-        {slots.length > 0 && visible.length > 0 && <hr className="border-line" />}
-        {isKnowledgeBoundNode && (
-          <KnowledgeTargetNotice
-            nodeType={manifest.name}
-            kbId={typeof values.kb_id === 'string' && values.kb_id ? values.kb_id : null}
-          />
-        )}
-        {/* "Nothing to configure" only when that is actually true. A node with
-            no params of its own still has retries and a timeout, so the empty
-            state must not swallow the Advanced section — it did, and a whole
-            class of node lost access to its settings. */}
-        {visible.length === 0 && slots.length === 0 && !hasAdvanced ? (
-          <p className="text-sm text-ink-3">This step has nothing to configure.</p>
-        ) : (
+        {activeTab === 'configure' && (
           <>
-            {setup.map(renderField)}
-            {hasAdvanced && (
-              <Disclosure
-                title="Advanced"
-                description="Fine-tuning, and what happens when this step fails."
-              >
-                <div className="flex flex-col gap-4 px-4 pb-4">
-                  {advanced.map(renderField)}
-                  {onSettingsChange && (
-                    <div className="flex flex-col gap-3 border-t border-line pt-4">
-                      <h4 className="text-xs font-semibold tracking-[0.04em] text-ink-3 uppercase">
-                        Error handling &amp; retries
-                      </h4>
-                      <NodeSettingsSection
-                        settings={instance.settings}
-                        onChange={onSettingsChange}
-                      />
-                    </div>
-                  )}
-                </div>
-              </Disclosure>
+            {slots.map((requirement) => (
+              <CredentialSlotRow
+                key={`${instance.id}:credential:${requirement.type}`}
+                requirement={requirement}
+                value={instance.credentials[requirement.type] ?? null}
+                onChange={(credentialId) => onCredentialChange?.(requirement.type, credentialId)}
+              />
+            ))}
+            {slots.length > 0 && visible.length > 0 && <hr className="border-line" />}
+            {isKnowledgeBoundNode && (
+              <KnowledgeTargetNotice
+                nodeType={manifest.name}
+                kbId={typeof values.kb_id === 'string' && values.kb_id ? values.kb_id : null}
+              />
+            )}
+            {/* "Nothing to configure" only when that is actually true. A node
+                with no params of its own still has retries and a timeout, so
+                the empty state must not swallow the Advanced tab — it did,
+                and a whole class of node lost access to its settings. */}
+            {setupRows.length === 0 && slots.length === 0 ? (
+              <p className="text-sm text-ink-3">
+                This step has nothing to configure.
+                {hasAdvanced && ' Its retries and timeout are on the Advanced tab.'}
+              </p>
+            ) : (
+              /* T1.4: required first, and two short controls to a row at the
+                 width phase 1 gave the panel. The container query is on the
+                 body, not the viewport — the panel is a dock whose width the
+                 window cannot see (the same reason `DETAIL_GRID` queries its
+                 own wrapper). */
+              setupRows.map((row) => (
+                <FieldRowGroupView key={row.map((field) => field.name).join('+')} row={row}>
+                  {row.map(renderField)}
+                </FieldRowGroupView>
+              ))
+            )}
+            {isCodeNode && <CodeGenSection gen={codeGen} />}
+          </>
+        )}
+
+        {activeTab === 'test' && (
+          <>
+            {/* The run lives in the header too (T1.2) — it is the panel's
+                primary and belongs where the eye starts. Here it is the thing
+                this tab is *for*, so it is repeated rather than referenced:
+                "go back up there and press the other button" is not an
+                instruction a tab called Test should have to give. */}
+            {onRunFrom && (
+              <div>
+                <Button
+                  variant="primary"
+                  icon={<Play className="size-3.5 fill-current" aria-hidden />}
+                  onClick={onRunFrom}
+                  disabled={runFromDisabled || readOnly}
+                  className="pointer-coarse:h-11"
+                >
+                  Run from here
+                </Button>
+              </div>
+            )}
+            <NodeOutputPreview
+              nodeId={instance.id}
+              runId={runId}
+              state={runState}
+              pinnedItems={pinnedData?.[instance.id]}
+            />
+            {isCodeNode && (
+              <CodeRunSection
+                {...codeRun}
+                runButtonRef={runButtonRef}
+                onFixWithAi={codeGen.disabled ? undefined : () => codeGen.start('fix')}
+                onAdoptShape={(schema) => onChange('output_schema', schema)}
+              />
+            )}
+            {manifest.tier === 'declarative' && (
+              // H6: a declarative node's implementation is a spec, so the
+              // generic runtime can run it once and show what came back — the
+              // same probe the extension config form offers (H4), on the canvas.
+              <DeclarativeNodeTest
+                nodeType={manifest.name}
+                params={values}
+                credentialId={Object.values(instance.credentials)[0] ?? null}
+              />
+            )}
+            {health && <TriggerActivity health={health} />}
+          </>
+        )}
+
+        {activeTab === 'advanced' && (
+          <>
+            {advancedRows.length === 0 && !onSettingsChange && (
+              <p className="text-sm text-ink-3">This step has nothing to fine-tune.</p>
+            )}
+            {advancedRows.map((row) => (
+              <FieldRowGroupView key={row.map((field) => field.name).join('+')} row={row}>
+                {row.map(renderField)}
+              </FieldRowGroupView>
+            ))}
+            {onSettingsChange && (
+              <div className="flex flex-col gap-3 border-t border-line pt-4">
+                <h4 className="text-xs font-semibold tracking-[0.04em] text-ink-3 uppercase">
+                  Error handling &amp; retries
+                </h4>
+                <NodeSettingsSection settings={instance.settings} onChange={onSettingsChange} />
+              </div>
             )}
           </>
         )}
-        {isCodeNode && <CodeGenSection gen={codeGen} />}
-        {isCodeNode && (
-          <CodeRunSection
-            {...codeRun}
-            runButtonRef={runButtonRef}
-            onFixWithAi={codeGen.disabled ? undefined : () => codeGen.start('fix')}
-            onAdoptShape={(schema) => onChange('output_schema', schema)}
-          />
-        )}
-        {manifest.tier === 'declarative' && (
-          // H6: a declarative node's implementation is a spec, so the generic
-          // runtime can run it once and show what came back — the same probe
-          // the extension config form offers (H4), on the canvas.
-          <DeclarativeNodeTest
-            nodeType={manifest.name}
-            params={values}
-            credentialId={Object.values(instance.credentials)[0] ?? null}
-          />
-        )}
-        {health && <TriggerActivity health={health} />}
       </div>
 
       {/* No footer. It carried Run / Duplicate / Delete, and all three are in

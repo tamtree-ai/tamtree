@@ -102,6 +102,7 @@ import { canRedo, canUndo, historyReducer, initHistory } from './history';
 import { memberToolIds } from './member-capabilities';
 import { mergeMemberDims, partitionMemberChanges, type MemberDims } from './member-dims';
 import { addMember, applyMemberEdit, removeMember, type MemberRecord } from './members-projection';
+import { nodeIdProblem, renameRefsInParams } from './node-rename';
 import { NodePalette, PALETTE_DRAG_TYPE } from './NodePalette';
 import { AgentConfigDrawer } from './AgentConfigDrawer';
 import { AgentReadthrough } from './AgentReadthrough';
@@ -284,6 +285,11 @@ export interface EditorSidePanelProps {
   selectedRunState?: NodeRunState;
   onDuplicateNode?: () => void;
   onDeleteNode?: () => void;
+  /** T1.3: rename the selected step. Undefined when there is nothing selected
+   *  or the Composer holds the flow. */
+  onRenameNode?: (nextId: string) => void;
+  /** Every id currently in the graph — what a rename is checked against. */
+  nodeIds?: string[];
   /** R2-F-004: the crew Test panel's badge reads this rather than hardcoding
    *  "Draft" — 0 or undefined means never published. */
   publishedVersion?: number;
@@ -426,6 +432,8 @@ export function EditorSidePanel({
   selectedRunState,
   onDuplicateNode,
   onDeleteNode,
+  onRenameNode,
+  nodeIds,
   publishedVersion,
   reopenSignal,
   dockOpen = true,
@@ -515,6 +523,8 @@ export function EditorSidePanel({
       runState={selectedRunState}
       onDuplicate={onDuplicateNode}
       onDelete={onDeleteNode}
+      onRename={onRenameNode}
+      nodeIds={nodeIds}
       onClose={expanded ? () => setInspectorOpen(false) : undefined}
     />
   );
@@ -1977,6 +1987,9 @@ function FlowCanvasInner({
     });
   }, [selected, edges, nodes]);
   const upstreamNames = useMemo(() => upstreamSteps.map((step) => step.name), [upstreamSteps]);
+  /** T1.3: the names already taken, so the rename box can refuse a clash in the
+   *  panel rather than at save time. */
+  const nodeIdList = useMemo(() => nodes.map((node) => node.id), [nodes]);
 
   /* Live draft update for a param — mutates the selected node's params and
      re-emits (autosave stays keystroke-responsive). Whether this becomes its
@@ -2094,6 +2107,69 @@ function FlowCanvasInner({
     );
     pendingCommit.current = true;
   }, [selectedId, setNodes, setEdges, composerBusy]);
+
+  /* T1.3 Rename: a step's id is its name — the tile's caption, the pill menu's
+     section header, and what `$node("id")` means in every expression in the
+     flow. So a rename is a refactor, not a label edit: the node, its edges, its
+     pinned output and every reference to it in every other step's params move
+     together. Missing one reference would leave a flow that saves cleanly and
+     fails at run time with "unknown node", which is exactly the failure a
+     rename must not be able to cause.
+
+     Refused rather than silently corrected when the new name is taken or would
+     break the `$node("…")` literal — `nodeIdProblem` holds that rule, and the
+     panel shows the same sentence it returns. */
+  const onRenameNode = useCallback(
+    (nextId: string) => {
+      if (!selectedId || composerBusy) return;
+      const name = nextId.trim();
+      if (name === selectedId) return;
+      const existing = new Set(nodes.map((node) => node.id));
+      if (nodeIdProblem(name, existing, selectedId)) return;
+      setNodes((current) =>
+        current.map((node) => {
+          const params = renameRefsInParams(node.data.instance.params, selectedId, name);
+          if (node.id !== selectedId) {
+            return params === node.data.instance.params
+              ? node
+              : { ...node, data: { ...node.data, instance: { ...node.data.instance, params } } };
+          }
+          return {
+            ...node,
+            id: name,
+            data: { ...node.data, instance: { ...node.data.instance, id: name, params } },
+          };
+        }),
+      );
+      setEdges((current) =>
+        current.map((edge) =>
+          edge.source === selectedId || edge.target === selectedId
+            ? {
+                ...edge,
+                source: edge.source === selectedId ? name : edge.source,
+                target: edge.target === selectedId ? name : edge.target,
+              }
+            : edge,
+        ),
+      );
+      // Pinned output is keyed by node id (§17.10); leaving it behind would
+      // strand a pinned sample under a step that no longer exists and quietly
+      // un-pin the one being renamed.
+      setPinnedData((current) => {
+        if (!(selectedId in current)) return current;
+        const { [selectedId]: pinned, ...rest } = current;
+        return { ...rest, [name]: pinned };
+      });
+      // Follow the selection across the rename in the same render, rather than
+      // waiting for React Flow's selection change: for one frame `selectedId`
+      // would otherwise name a node that no longer exists, and the effect that
+      // prunes stale selections would deselect the step being renamed.
+      setSelectedId(name);
+      setSelectedIds((current) => current.map((id) => (id === selectedId ? name : id)));
+      pendingCommit.current = true;
+    },
+    [selectedId, nodes, setNodes, setEdges, setPinnedData, setSelectedIds, composerBusy],
+  );
 
   /* Manifest credential slots bind like params, but into the §17.10
    * `NodeInstance.credentials` map (slot type -> stored credential id). */
@@ -2661,6 +2737,8 @@ function FlowCanvasInner({
         selectedRunState={selectedId ? run?.nodes[selectedId] : undefined}
         onDuplicateNode={selectedId ? onDuplicateNode : undefined}
         onDeleteNode={selectedId ? onDeleteNode : undefined}
+        onRenameNode={selectedId ? onRenameNode : undefined}
+        nodeIds={nodeIdList}
         publishedVersion={publishedVersion}
         reopenSignal={inspectorReopen}
         dockOpen={dockOpen}

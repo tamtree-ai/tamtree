@@ -47,7 +47,7 @@ exports[`NewWorkflowDialog > renders the crew selection 1`] = `
           Name
         </label>
         <input
-          class="w-full rounded-sm border border-line-2 bg-surface px-2.5 py-[7px] text-base text-ink placeholder:text-ink-3 transition-[border-color,box-shadow] hover:border-line-strong focus:border-brand focus:shadow-[0_0_0_3px_var(--brand-ring)] focus:outline-none disabled:bg-surface-2 disabled:text-ink-3 disabled:cursor-not-allowed aria-[invalid=true]:border-danger aria-[invalid=true]:focus:border-danger aria-[invalid=true]:focus:shadow-[0_0_0_3px_var(--danger-ring)]"
+          class="w-full rounded-sm border border-line-2 bg-surface px-2.5 py-[7px] text-base text-ink placeholder:text-ink-3 transition-[border-color,box-shadow] hover:border-line-strong focus:border-focus focus:shadow-[0_0_0_3px_var(--focus-ring)] focus:outline-none disabled:bg-surface-2 disabled:text-ink-3 disabled:cursor-not-allowed aria-[invalid=true]:border-danger aria-[invalid=true]:focus:border-danger aria-[invalid=true]:focus:shadow-[0_0_0_3px_var(--danger-ring)]"
           id="new-workflow-name"
           value="New crew"
         />
@@ -357,7 +357,7 @@ exports[`NewWorkflowDialog > renders the pipeline selection 1`] = `
           Name
         </label>
         <input
-          class="w-full rounded-sm border border-line-2 bg-surface px-2.5 py-[7px] text-base text-ink placeholder:text-ink-3 transition-[border-color,box-shadow] hover:border-line-strong focus:border-brand focus:shadow-[0_0_0_3px_var(--brand-ring)] focus:outline-none disabled:bg-surface-2 disabled:text-ink-3 disabled:cursor-not-allowed aria-[invalid=true]:border-danger aria-[invalid=true]:focus:border-danger aria-[invalid=true]:focus:shadow-[0_0_0_3px_var(--danger-ring)]"
+          class="w-full rounded-sm border border-line-2 bg-surface px-2.5 py-[7px] text-base text-ink placeholder:text-ink-3 transition-[border-color,box-shadow] hover:border-line-strong focus:border-focus focus:shadow-[0_0_0_3px_var(--focus-ring)] focus:outline-none disabled:bg-surface-2 disabled:text-ink-3 disabled:cursor-not-allowed aria-[invalid=true]:border-danger aria-[invalid=true]:focus:border-danger aria-[invalid=true]:focus:shadow-[0_0_0_3px_var(--danger-ring)]"
           id="new-workflow-name"
           value="New pipeline"
         />

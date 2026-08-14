@@ -84,7 +84,7 @@ export function Combobox({
           disabled={disabled}
           className={cn(
             'flex w-full items-center justify-between gap-2 rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] text-left text-sm',
-            'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand disabled:opacity-50',
+            'transition-[border-color,box-shadow] focus-visible:border-focus focus-visible:shadow-[0_0_0_3px_var(--focus-ring)] focus-visible:outline-none disabled:opacity-50',
             value ? 'text-ink' : 'text-ink-3',
           )}
         >

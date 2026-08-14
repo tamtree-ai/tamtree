@@ -7,15 +7,19 @@ import { cn } from '../../lib/utils';
    so it reads as raised out of the panel, not sunk into it; the inset surface
    is reserved for things you cannot edit (panel feet, log blocks, meter tracks).
 
-   Focus draws a 3px halo *and* moves the border — the ring alone is easy to
-   miss against a busy form, and the border alone fails at a glance on a dense
-   two-column layout.
+   Focus recolours the border to --focus blue and lays a faint glow of the same
+   hue outside it. The ring this replaced was ember at 0.32 alpha, which put
+   the loudest colour in the palette around every field a caret landed in; the
+   border now carries the signal and the glow only lifts the field off the
+   page. Note there is no `outline` in the mix — the global `:focus-visible`
+   fallback is unlayered and would beat any utility here, so fields are
+   excluded from it in `index.css` rather than fought with a class.
 
-   Both take their hue from the field's *state*, not from focus: an invalid
-   field focuses danger-on-danger, a valid one brand-on-brand. It used to draw
-   a danger border inside an ember halo, which is two of the loudest colours in
-   the palette on one 34px control, with the larger and softer of the two — the
-   halo — saying "brand" while the field was in error. One hue per state.
+   Both marks take their hue from the field's *state*, not from focus: an
+   invalid field focuses danger-on-danger, a valid one blue-on-blue. It used to
+   draw a danger border inside an ember halo — two of the loudest colours in
+   the palette on one 34px control, with the larger and softer of the two
+   saying "brand" while the field was in error. One hue per state.
 
    This constant is the only copy. `Input`, `Textarea` and every `fieldClass`
    consumer compose it; it was previously duplicated here as a "byte-identical"
@@ -32,7 +36,7 @@ import { cn } from '../../lib/utils';
    `fieldClass` in exactly the files that still hold one; that list does not
    reach zero, and chasing it there is not the goal. */
 export const fieldClass =
-  'w-full rounded-sm border border-line-2 bg-surface px-2.5 py-[7px] text-base text-ink placeholder:text-ink-3 transition-[border-color,box-shadow] hover:border-line-strong focus:border-brand focus:shadow-[0_0_0_3px_var(--brand-ring)] focus:outline-none disabled:bg-surface-2 disabled:text-ink-3 disabled:cursor-not-allowed aria-[invalid=true]:border-danger aria-[invalid=true]:focus:border-danger aria-[invalid=true]:focus:shadow-[0_0_0_3px_var(--danger-ring)]';
+  'w-full rounded-sm border border-line-2 bg-surface px-2.5 py-[7px] text-base text-ink placeholder:text-ink-3 transition-[border-color,box-shadow] hover:border-line-strong focus:border-focus focus:shadow-[0_0_0_3px_var(--focus-ring)] focus:outline-none disabled:bg-surface-2 disabled:text-ink-3 disabled:cursor-not-allowed aria-[invalid=true]:border-danger aria-[invalid=true]:focus:border-danger aria-[invalid=true]:focus:shadow-[0_0_0_3px_var(--danger-ring)]';
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(
   ({ className, ...props }, ref) => (

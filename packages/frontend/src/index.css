@@ -76,6 +76,23 @@
   --brand-ring: rgba(234, 88, 12, 0.32);
   --brand-rgb: 234, 88, 12;
 
+  /* ── Focus ─────────────────────────────────────────────────────────────────
+     Focus is not a brand moment. It is a blue that no other token in this file
+     claims, so a focused field never reads as "ember state" — the border goes
+     blue for exactly as long as the caret is in it, then goes back. One
+     hairline, no halo: the field's own border is the indicator, which is also
+     why nothing in a dense two-column form shifts as you tab through it.
+     #2563eb measures 5.17:1 on --surface and 3.68:1 on --surface-2, clearing
+     1.4.11's 3:1 for the non-text job a border does.
+
+     --focus-ring is the glow that sits outside that border. It is deliberately
+     fainter than --brand-ring was (0.20 against 0.32): the border is the
+     indicator and carries the contrast on its own, so the glow only has to
+     lift the field off the page. Read it as a shadow, not a second ring — at
+     this alpha it cannot be mistaken for the border it surrounds. */
+  --focus: #2563eb;
+  --focus-ring: rgba(37, 99, 235, 0.2);
+
   /* ── State ─────────────────────────────────────────────────────────────────
      ⚠ The -ink values are a deliberate, eyes-open exception to the contrast rule
      the rest of this file follows. They are softened and desaturated to match
@@ -283,6 +300,9 @@
     --brand-ring: rgba(249, 115, 22, 0.42);
     --brand-rgb: 249, 115, 22;
 
+    --focus: #60a5fa;
+    --focus-ring: rgba(96, 165, 250, 0.28);
+
     --good: #2eb47c;
     --good-soft: rgba(46, 180, 124, 0.16);
     --good-ink: #5fd3a1;
@@ -387,6 +407,9 @@
   --brand-ring: rgba(249, 115, 22, 0.42);
   --brand-rgb: 249, 115, 22;
 
+  --focus: #60a5fa;
+  --focus-ring: rgba(96, 165, 250, 0.28);
+
   --good: #2eb47c;
   --good-soft: rgba(46, 180, 124, 0.16);
   --good-ink: #5fd3a1;
@@ -484,6 +507,8 @@
   --color-brand-soft: var(--brand-soft);
   --color-brand-soft-2: var(--brand-soft-2);
   --color-brand-ring: var(--brand-ring);
+  --color-focus: var(--focus);
+  --color-focus-ring: var(--focus-ring);
   --color-series-1: var(--series-1);
   --color-series-2: var(--series-2);
   --color-series-3: var(--series-3);
@@ -771,11 +796,28 @@ body {
   }
 }
 
-/* Focus ring. Form controls additionally draw --brand-ring as a 3px box-shadow;
-   this is the fallback every other focusable element gets. */
+/* Focus ring — the fallback for everything that does not style its own focus.
+
+   Fields opt out. They paint the blue border and glow from the field recipe
+   (components/ui/input.tsx), and this rule would ring that in ember 2px
+   further out, which is how a focused text box ended up wearing two colours at
+   once. The recipe's own `focus:outline-none` cannot win that fight: this rule
+   is unlayered and Tailwind's utilities are in @layer utilities, so the
+   unlayered one takes the cascade regardless of what a class says. Hence the
+   exclusion lives here, next to the rule it excludes from.
+
+   Checkboxes and radios are exempt from the exemption — they have no roomy
+   border to recolour, so the outline is still the best mark they have. */
 :focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
+}
+
+input:not([type='checkbox'], [type='radio']):focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+button[role='combobox']:focus-visible {
+  outline: none;
 }
 
 /* Animations — the overlay layer consumes these. */

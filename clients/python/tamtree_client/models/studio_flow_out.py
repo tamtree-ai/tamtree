@@ -39,6 +39,7 @@ class StudioFlowOut:
             updated_at (datetime.datetime):
             description (Union[None, Unset, str]):
             folder_id (Union[None, Unset, str]):
+            has_subworkflow_trigger (Union[Unset, bool]):  Default: False.
             managed_by (Union[Literal['code'], None, Unset]):
             publish_status (Union[Unset, StudioFlowOutPublishStatus]):  Default: StudioFlowOutPublishStatus.IDLE.
             tags (Union[Unset, list['FlowTagOut']]):
@@ -54,6 +55,7 @@ class StudioFlowOut:
     updated_at: datetime.datetime
     description: Union[None, Unset, str] = UNSET
     folder_id: Union[None, Unset, str] = UNSET
+    has_subworkflow_trigger: Union[Unset, bool] = False
     managed_by: Union[Literal["code"], None, Unset] = UNSET
     publish_status: Union[Unset, StudioFlowOutPublishStatus] = StudioFlowOutPublishStatus.IDLE
     tags: Union[Unset, list["FlowTagOut"]] = UNSET
@@ -94,6 +96,8 @@ class StudioFlowOut:
         else:
             folder_id = self.folder_id
 
+        has_subworkflow_trigger = self.has_subworkflow_trigger
+
         managed_by: Union[Literal["code"], None, Unset]
         if isinstance(self.managed_by, Unset):
             managed_by = UNSET
@@ -129,6 +133,8 @@ class StudioFlowOut:
             field_dict["description"] = description
         if folder_id is not UNSET:
             field_dict["folder_id"] = folder_id
+        if has_subworkflow_trigger is not UNSET:
+            field_dict["has_subworkflow_trigger"] = has_subworkflow_trigger
         if managed_by is not UNSET:
             field_dict["managed_by"] = managed_by
         if publish_status is not UNSET:
@@ -191,6 +197,8 @@ class StudioFlowOut:
 
         folder_id = _parse_folder_id(d.pop("folder_id", UNSET))
 
+        has_subworkflow_trigger = d.pop("has_subworkflow_trigger", UNSET)
+
         def _parse_managed_by(data: object) -> Union[Literal["code"], None, Unset]:
             if data is None:
                 return data
@@ -229,6 +237,7 @@ class StudioFlowOut:
             updated_at=updated_at,
             description=description,
             folder_id=folder_id,
+            has_subworkflow_trigger=has_subworkflow_trigger,
             managed_by=managed_by,
             publish_status=publish_status,
             tags=tags,

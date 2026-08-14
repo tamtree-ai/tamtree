@@ -17,6 +17,7 @@ const flow = (overrides: Partial<StudioFlow> & { id: string; name: string }): St
   published_version: 1,
   is_active: true,
   publish_status: 'idle',
+  has_subworkflow_trigger: false,
   folder_id: null,
   description: null,
   tags: [],

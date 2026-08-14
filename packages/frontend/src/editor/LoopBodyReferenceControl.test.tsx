@@ -9,7 +9,11 @@ beforeAll(() => {
 });
 
 import type { StudioFlow } from '../lib/flows';
-import { isRunnableLoopBody, LoopBodyReferenceControl } from './LoopBodyReferenceControl';
+import {
+  isRunnableLoopBody,
+  isSubworkflow,
+  LoopBodyReferenceControl,
+} from './LoopBodyReferenceControl';
 
 const flow = (overrides: Partial<StudioFlow> & { id: string; name: string }): StudioFlow => ({
   flow_type: 'pipeline',
@@ -17,6 +21,7 @@ const flow = (overrides: Partial<StudioFlow> & { id: string; name: string }): St
   published_version: 1,
   is_active: true,
   publish_status: 'idle',
+  has_subworkflow_trigger: true,
   folder_id: null,
   description: null,
   tags: [],
@@ -30,6 +35,9 @@ const FLOWS: StudioFlow[] = [
   flow({ id: 'pipe-live', name: 'Generate one scene' }),
   flow({ id: 'pipe-draft', name: 'Render scene', published_version: 0 }),
   flow({ id: 'crew-1', name: 'Support Assistant', flow_type: 'crew' }),
+  // A perfectly good pipeline that is simply not a sub-workflow: no
+  // Sub-workflow Trigger, so no parent can run it as a step.
+  flow({ id: 'pipe-plain', name: 'Nightly digest', has_subworkflow_trigger: false }),
 ];
 
 function setup(options: { value?: unknown; flows?: StudioFlow[]; label?: string } = {}) {
@@ -61,11 +69,21 @@ async function openMenu(name = 'Loop body') {
   return trigger;
 }
 
+describe('isSubworkflow', () => {
+  it('is a pipeline carrying a Sub-workflow Trigger, published or not', () => {
+    expect(isSubworkflow(FLOWS[0])).toBe(true);
+    expect(isSubworkflow(FLOWS[1])).toBe(true); // not published yet, still a sub-workflow
+    expect(isSubworkflow(FLOWS[2])).toBe(false); // a crew is never one
+    expect(isSubworkflow(FLOWS[3])).toBe(false); // a pipeline with no such trigger
+  });
+});
+
 describe('isRunnableLoopBody', () => {
   it('is a published pipeline — exactly what `resolve_published` will find', () => {
     expect(isRunnableLoopBody(FLOWS[0])).toBe(true);
     expect(isRunnableLoopBody(FLOWS[1])).toBe(false); // pipeline, never published
     expect(isRunnableLoopBody(FLOWS[2])).toBe(false); // published, but a crew
+    expect(isRunnableLoopBody(FLOWS[3])).toBe(false); // published, but not a sub-workflow
   });
 });
 
@@ -75,6 +93,21 @@ describe('LoopBodyReferenceControl', () => {
     await openMenu();
     expect(await screen.findByRole('option', { name: 'Generate one scene' })).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'Support Assistant' })).not.toBeInTheDocument();
+  });
+
+  it('leaves out a pipeline with no Sub-workflow Trigger — the engine would refuse it', async () => {
+    setup();
+    await openMenu();
+    await screen.findByRole('option', { name: 'Generate one scene' });
+    expect(screen.queryByRole('option', { name: /Nightly digest/ })).not.toBeInTheDocument();
+  });
+
+  it('keeps a stored id whose flow lost its trigger, disabled and explained', async () => {
+    setup({ value: 'pipe-plain' });
+    expect(await screen.findByText(/has no Sub-workflow Trigger, so it cannot run here/)).toBeInTheDocument();
+    await openMenu();
+    const stale = await screen.findByRole('option', { name: /Nightly digest — not a sub-workflow/ });
+    expect(stale).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('lists an unpublished pipeline disabled, with the reason', async () => {
@@ -105,7 +138,7 @@ describe('LoopBodyReferenceControl', () => {
   });
 
   it('says how to fix an empty picker when no pipeline is publishable', async () => {
-    setup({ flows: [FLOWS[1], FLOWS[2]] });
+    setup({ flows: [FLOWS[1], FLOWS[2], FLOWS[3]] });
     expect(
       await screen.findByText('Publish a pipeline flow starting with a Sub-workflow Trigger to use it here.'),
     ).toBeInTheDocument();

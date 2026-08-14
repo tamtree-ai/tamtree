@@ -17,6 +17,11 @@ export interface StudioFlow {
   /** P7.5 promotion gate: `idle` (published/none), `pending_gate` (a publish
    *  is running its gate), or `blocked` (the last publish failed its gate). */
   publish_status: 'idle' | 'pending_gate' | 'blocked';
+  /** P9.2/§WS2: the flow carries a Sub-workflow Trigger, so a parent can run
+   *  it as a Run Sub-workflow target or a Loop body. Server-computed from the
+   *  published definition (the one a parent actually loads), or the draft
+   *  while the flow is unpublished. */
+  has_subworkflow_trigger: boolean;
   /** P9.3 organization: the flow's folder, or `null` when unfiled. */
   folder_id: string | null;
   /** `EntityCard`'s description slot; `null`/empty omits the slot entirely

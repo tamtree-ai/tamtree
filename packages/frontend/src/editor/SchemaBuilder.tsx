@@ -447,6 +447,7 @@ function TypePicker({
         {ROW_TYPES.map((candidate) => (
           <MenuItem
             key={candidate}
+            className="touch-row"
             icon={<TypeGlyph type={candidate} />}
             onSelect={() => onChange(candidate)}
           >
@@ -502,23 +503,33 @@ function RowMenu({
         </button>
       </MenuTrigger>
       <MenuContent align="end">
-        <MenuCheckboxItem checked={row.required} onCheckedChange={onToggleRequired}>
+        <MenuCheckboxItem
+          className="touch-row"
+          checked={row.required}
+          onCheckedChange={onToggleRequired}
+        >
           Always sent
         </MenuCheckboxItem>
-        {nests && <MenuItem onSelect={onAddNested}>Add nested field</MenuItem>}
-        <MenuItem onSelect={onToggleDescription}>
+        {nests && (
+          <MenuItem className="touch-row" onSelect={onAddNested}>
+            Add nested field
+          </MenuItem>
+        )}
+        <MenuItem className="touch-row" onSelect={onToggleDescription}>
           {hasDescription ? 'Remove description' : 'Add description'}
         </MenuItem>
         <MenuSeparator />
-        <MenuItem disabled={isFirst} onSelect={() => onMove('up')}>
+        <MenuItem className="touch-row" disabled={isFirst} onSelect={() => onMove('up')}>
           Move up
         </MenuItem>
-        <MenuItem disabled={isLast} onSelect={() => onMove('down')}>
+        <MenuItem className="touch-row" disabled={isLast} onSelect={() => onMove('down')}>
           Move down
         </MenuItem>
-        <MenuItem onSelect={onDuplicate}>Duplicate</MenuItem>
+        <MenuItem className="touch-row" onSelect={onDuplicate}>
+          Duplicate
+        </MenuItem>
         <MenuSeparator />
-        <MenuItem danger onSelect={onRemove}>
+        <MenuItem className="touch-row" danger onSelect={onRemove}>
           Remove
         </MenuItem>
       </MenuContent>

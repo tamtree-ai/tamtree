@@ -656,6 +656,24 @@
   }
 }
 
+/* T3.16's "ghost input" — a field card's name/example read as data at rest,
+   not as a form, so the border and surface only appear on hover/focus (those
+   states are plain `border-transparent hover:border-line-2` utilities at the
+   call site, no help needed here). But there is no hover on a coarse pointer
+   to reveal the border, and an invisible affordance on a tablet is not an
+   affordance — pair with `ghost-input-floor` for the exception. `!important`
+   is load-bearing here, not decoration: this utility and the unconditional
+   `border-transparent`/`bg-transparent` at the call site are both single-class
+   selectors of equal specificity, so without it the coarse-pointer floor's
+   effect on any given page load would depend on Tailwind's utility generation
+   order rather than on the media query actually matching. */
+@utility ghost-input-floor {
+  @media (pointer: coarse) {
+    border-color: var(--line-2) !important;
+    background-color: var(--surface) !important;
+  }
+}
+
 /* ── Button relief ──────────────────────────────────────────────────────────
    The whole treatment lives in :hover/:active — at rest a button is as flat as
    a panel, and hairline-first is still the rule. Pressed, it gets a 1px raise,

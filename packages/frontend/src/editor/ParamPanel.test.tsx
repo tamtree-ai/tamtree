@@ -949,7 +949,7 @@ describe('the trigger payload schema (T3.4)', () => {
       input_schema: { type: 'object', properties: { topic: { type: 'string' } } },
     });
     expect(screen.getByLabelText('Field name topic')).toHaveValue('topic');
-    expect(screen.getByLabelText('Type of topic')).toHaveValue('string');
+    expect(screen.getByRole('button', { name: 'Type of topic' })).toHaveTextContent('Text');
     // The raw schema is still reachable — as the second view, not the only one.
     expect(screen.getByRole('button', { name: 'JSON' })).toBeInTheDocument();
   });

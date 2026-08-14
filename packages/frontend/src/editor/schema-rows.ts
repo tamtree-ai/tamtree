@@ -52,6 +52,11 @@ export interface SchemaRow {
   /** An object's fields, or — for `array` — the fields of one element. An
    *  array with no children is an array of anything. */
   children: SchemaRow[];
+  /** T3.17 — UI-only, like `id`: never serialized. A group row loaded from a
+   *  schema or a sample starts collapsed (it's a 6-field payload, not
+   *  something to skim expanded); one just added starts open, because adding
+   *  it *is* the reason to fill it in. */
+  collapsed: boolean;
 }
 
 type JsonObject = Record<string, unknown>;
@@ -73,6 +78,7 @@ export function emptyRow(overrides: Partial<SchemaRow> = {}): SchemaRow {
     required: false,
     example: '',
     children: [],
+    collapsed: false,
     ...overrides,
   };
 }
@@ -138,6 +144,10 @@ export function rowsFromSchema(value: unknown, depth = 0): SchemaRow[] {
         type === 'array'
           ? rowsFromSchema(childSchema['items'], depth + 1)
           : rowsFromSchema(childSchema, depth + 1),
+      // T3.17: a schema loaded from storage is read, not authored right now —
+      // a 10-field payload rendered fully expanded is the screenshot this plan
+      // exists to fix.
+      collapsed: type === 'object' || type === 'array',
     };
   });
 }
@@ -243,6 +253,7 @@ export function rowsFromSample(value: unknown, depth = 0): SchemaRow[] {
       required: false,
       example: nested.length > 0 || child === null ? '' : exampleText(child),
       children: nested,
+      collapsed: type === 'object' || type === 'array',
     };
   });
 }

@@ -24,14 +24,15 @@
  * Conversion lives in `schema-rows.ts` and is pure; this file is the surface.
  */
 
+import { ChevronRight, MoreHorizontal } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { CONTROL_CLASS } from './controls';
 import {
   ROW_TYPES,
   asSchemaObject,
   emptyRow,
   mergeImported,
+  newRowId,
   rowsFromSample,
   rowsFromSchema,
   schemaFromRows,
@@ -39,7 +40,19 @@ import {
   type RowType,
   type SchemaRow,
 } from './schema-rows';
-import { Button, Checkbox, Input, Label, Textarea } from '../components/ui';
+import { GHOST_INPUT_CLASS, TYPE_META, TypeGlyph } from './schema-types';
+import {
+  Button,
+  Input,
+  Label,
+  Menu,
+  MenuCheckboxItem,
+  MenuContent,
+  MenuItem,
+  MenuSeparator,
+  MenuTrigger,
+  Textarea,
+} from '../components/ui';
 import { cn } from '../lib/utils';
 
 type Mode = 'fields' | 'json';
@@ -199,8 +212,11 @@ function ModeTab({
   );
 }
 
-/** One level of rows. Nested levels indent and recurse — an object's fields, or
- *  the fields of one element of an array. */
+/** T3.16/T3.17 — one level of rows, as field cards rather than the old
+ *  five-controls-on-one-line. Top-level rows are individual cards; a group's
+ *  children share one bordered box with dividers instead (§3's target
+ *  render), so nesting reads as "these belong to the row above" rather than
+ *  as ten more identical cards. */
 function RowList({
   rows,
   onChange,
@@ -213,88 +229,260 @@ function RowList({
   path: string;
 }) {
   const duplicates = duplicateNames(rows);
-  const patch = (index: number, next: Partial<SchemaRow>) =>
-    onChange(rows.map((row, i) => (i === index ? { ...row, ...next } : row)));
+
+  const items = rows.map((row, index) => (
+    <FieldRow
+      key={row.id}
+      row={row}
+      clash={row.name.trim() !== '' && duplicates.has(row.name.trim())}
+      depth={depth}
+      path={path}
+      index={index}
+      onPatch={(next) => onChange(rows.map((r, i) => (i === index ? { ...r, ...next } : r)))}
+      onDuplicate={() => {
+        const clone = cloneRow(row);
+        onChange([...rows.slice(0, index + 1), clone, ...rows.slice(index + 1)]);
+      }}
+      onRemove={() => onChange(rows.filter((_, i) => i !== index))}
+    />
+  ));
+
+  if (depth === 0) {
+    return <div className="flex flex-col gap-2">{items}</div>;
+  }
+  // Depth 3+: indentation stops growing (§4.4) — each level costs ~12px of a
+  // 320px panel — and the group header above this list already carries the
+  // breadcrumb `FieldRow` shows in its place.
+  return <div className="divide-y divide-line rounded-btn border border-line bg-surface-2">{items}</div>;
+}
+
+/** A single field card: name/type on line 1, example or a group's summary on
+ *  line 2. `depth === 0` renders as its own card; nested, it's one row inside
+ *  its parent's shared box (`RowList` decides the wrapper). */
+function FieldRow({
+  row,
+  clash,
+  depth,
+  path,
+  index,
+  onPatch,
+  onDuplicate,
+  onRemove,
+}: {
+  row: SchemaRow;
+  clash: boolean;
+  depth: number;
+  path: string;
+  index: number;
+  onPatch: (next: Partial<SchemaRow>) => void;
+  onDuplicate: () => void;
+  onRemove: () => void;
+}) {
+  const label = path ? `${path} › ${row.name || index + 1}` : row.name || `${index + 1}`;
+  const nests = row.type === 'object' || row.type === 'array';
+  const expanded = nests && !row.collapsed;
+  // Past depth 2 the card no longer indents further (§4.4) — the breadcrumb
+  // says what indentation used to.
+  const showBreadcrumb = depth > 2 && path !== '';
 
   return (
-    <div className={cn('flex flex-col gap-2', depth > 0 && 'border-l border-line pl-3')}>
-      {rows.map((row, index) => {
-        const label = path ? `${path} › ${row.name || index + 1}` : row.name || `${index + 1}`;
-        const nests = row.type === 'object' || row.type === 'array';
-        const clash = row.name.trim() !== '' && duplicates.has(row.name.trim());
-        return (
-          <div key={row.id} className="flex flex-col gap-1">
-            <div className="flex flex-wrap items-center gap-1.5 gap-y-2">
-              <Input
-                aria-label={`Field name ${label}`}
-                placeholder="field name"
-                className="touch-target min-w-[8rem] flex-1 font-mono text-sm"
-                value={row.name}
-                spellCheck={false}
-                onChange={(event) => patch(index, { name: event.target.value })}
-              />
-              <select
-                aria-label={`Type of ${label}`}
-                className={cn(CONTROL_CLASS, 'touch-target w-[7.5rem]')}
-                value={row.type}
-                onChange={(event) => patch(index, { type: event.target.value as RowType })}
-              >
-                {ROW_TYPES.map((type) => (
-                  <option key={type} value={type}>
-                    {type}
-                  </option>
-                ))}
-              </select>
-              {!nests && (
-                <Input
-                  aria-label={`Example for ${label}`}
-                  placeholder="example"
-                  className="touch-target min-w-[6rem] flex-1 font-mono text-sm"
-                  value={row.example}
-                  spellCheck={false}
-                  onChange={(event) => patch(index, { example: event.target.value })}
-                />
-              )}
-              <span className="touch-check shrink-0">
-                <Checkbox
-                  label="always"
-                  aria-label={`${label} is always sent`}
-                  checked={row.required}
-                  onChange={(event) => patch(index, { required: event.target.checked })}
-                />
-              </span>
-              <button
-                type="button"
-                aria-label={`Remove ${label}`}
-                className="touch-target shrink-0 rounded-sm border border-line-2 px-2 py-[7px] text-sm text-ink-3 hover:bg-surface-2"
-                onClick={() => onChange(rows.filter((_, i) => i !== index))}
-              >
-                ✕
-              </button>
-            </div>
-            {clash && <p className="text-sm text-danger-ink">Two fields can’t share a name.</p>}
-            {nests && (
-              <div className="flex flex-col gap-2 pl-1">
-                <RowList
-                  rows={row.children}
-                  onChange={(children) => patch(index, { children })}
-                  depth={depth + 1}
-                  path={label}
-                />
-                <button
-                  type="button"
-                  className="touch-target self-start rounded-btn border border-line-2 px-2 py-1 text-sm font-semibold text-ink-2 hover:bg-surface-2"
-                  onClick={() => patch(index, { children: [...row.children, emptyRow()] })}
-                >
-                  {row.type === 'array' ? '+ Add field to each item' : '+ Add nested field'}
-                </button>
-              </div>
-            )}
-          </div>
-        );
-      })}
+    <div className={cn('flex flex-col gap-1', depth === 0 ? 'rounded-btn border border-line bg-surface p-2' : 'p-2')}>
+      {showBreadcrumb && <p className="truncate text-xs text-ink-3">{path} ›</p>}
+      <div className="flex items-center gap-1.5">
+        <TypeGlyph type={row.type} />
+        <Input
+          aria-label={`Field name ${label}`}
+          placeholder="field name"
+          className={cn(GHOST_INPUT_CLASS, 'min-w-0 flex-1')}
+          value={row.name}
+          spellCheck={false}
+          onChange={(event) => onPatch({ name: event.target.value })}
+        />
+        <TypePicker
+          type={row.type}
+          label={label}
+          onChange={(type) => onPatch({ type, collapsed: false })}
+        />
+        {row.required && (
+          <span className="shrink-0 whitespace-nowrap rounded-full bg-brand-soft px-1.5 py-0.5 text-xs font-semibold text-brand-ink">
+            always
+          </span>
+        )}
+        {nests && (
+          <button
+            type="button"
+            aria-label={row.collapsed ? `Expand ${label}` : `Collapse ${label}`}
+            className="touch-target shrink-0 rounded-sm p-1 text-ink-3 hover:bg-surface-2 hover:text-ink"
+            onClick={() => onPatch({ collapsed: !row.collapsed })}
+          >
+            <ChevronRight
+              size={14}
+              aria-hidden
+              className={cn('transition-transform duration-150', expanded && 'rotate-90')}
+            />
+          </button>
+        )}
+        <RowMenu
+          row={row}
+          label={label}
+          nests={nests}
+          onToggleRequired={(required) => onPatch({ required })}
+          onAddNested={() =>
+            onPatch({ collapsed: false, children: [...row.children, emptyRow()] })
+          }
+          onDuplicate={onDuplicate}
+          onRemove={onRemove}
+        />
+      </div>
+      {!nests ? (
+        <Input
+          aria-label={`Example for ${label}`}
+          placeholder="example"
+          className={cn(GHOST_INPUT_CLASS, 'ml-[34px]')}
+          value={row.example}
+          spellCheck={false}
+          onChange={(event) => onPatch({ example: event.target.value })}
+        />
+      ) : row.collapsed ? (
+        <p className="ml-[34px] truncate text-sm text-ink-3">{summaryOf(row.children)}</p>
+      ) : null}
+      {clash && <p className="text-sm text-danger-ink">Two fields can’t share a name.</p>}
+      {expanded && (
+        // §4.4: indentation stops growing past depth 2 — a row whose children
+        // land at depth 3 renders them flush, and those children's own
+        // breadcrumb (above, in this same component) carries the nesting
+        // instead of one more 34px of indent a 320px panel doesn't have.
+        <div className={cn('flex flex-col gap-2', depth < 2 && 'ml-[34px]')}>
+          <RowList
+            rows={row.children}
+            onChange={(children) => onPatch({ children })}
+            depth={depth + 1}
+            path={label}
+          />
+          <button
+            type="button"
+            className="touch-target self-start rounded-btn border border-line-2 px-2 py-1 text-sm font-semibold text-ink-2 hover:bg-surface-2"
+            onClick={() => onPatch({ children: [...row.children, emptyRow()] })}
+          >
+            {row.type === 'array'
+              ? '+ Add field to each item'
+              : row.name.trim()
+                ? `+ Add field inside ${row.name.trim()}`
+                : '+ Add field'}
+          </button>
+        </div>
+      )}
     </div>
   );
+}
+
+/** The type chip: shows the human label, opens a menu of every `RowType`
+ *  labelled the same way with the stored JSON Schema name as secondary text
+ *  (plan3.4 §4.3 — "reject the colour, adopt the label"). */
+function TypePicker({
+  type,
+  label,
+  onChange,
+}: {
+  type: RowType;
+  label: string;
+  onChange: (type: RowType) => void;
+}) {
+  return (
+    <Menu>
+      <MenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={`Type of ${label}`}
+          className="touch-target inline-flex shrink-0 items-center gap-1 rounded-full border border-line-2 bg-surface px-2 py-1 text-xs font-semibold text-ink-2 hover:border-line-strong hover:bg-surface-2"
+        >
+          {TYPE_META[type].label}
+        </button>
+      </MenuTrigger>
+      <MenuContent align="end">
+        {ROW_TYPES.map((candidate) => (
+          <MenuItem
+            key={candidate}
+            icon={<TypeGlyph type={candidate} />}
+            onSelect={() => onChange(candidate)}
+          >
+            <span className="flex flex-1 items-center justify-between gap-3">
+              <span>{TYPE_META[candidate].label}</span>
+              <span className="font-mono text-xs text-ink-3">{TYPE_META[candidate].schemaName}</span>
+            </span>
+          </MenuItem>
+        ))}
+      </MenuContent>
+    </Menu>
+  );
+}
+
+/** The `⋯` row menu: everything that used to sit on the resting row (the
+ *  always-sent checkbox, the armed `✕`) now lives behind a tap, and reorder
+ *  (T3.18) / description (T3.21) join it in later batches. */
+function RowMenu({
+  row,
+  label,
+  nests,
+  onToggleRequired,
+  onAddNested,
+  onDuplicate,
+  onRemove,
+}: {
+  row: SchemaRow;
+  label: string;
+  nests: boolean;
+  onToggleRequired: (required: boolean) => void;
+  onAddNested: () => void;
+  onDuplicate: () => void;
+  onRemove: () => void;
+}) {
+  return (
+    <Menu>
+      <MenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={`More actions for ${label}`}
+          className="touch-target shrink-0 rounded-sm p-1.5 text-ink-3 hover:bg-surface-2 hover:text-ink"
+        >
+          <MoreHorizontal size={16} aria-hidden />
+        </button>
+      </MenuTrigger>
+      <MenuContent align="end">
+        <MenuCheckboxItem checked={row.required} onCheckedChange={onToggleRequired}>
+          Always sent
+        </MenuCheckboxItem>
+        {nests && <MenuItem onSelect={onAddNested}>Add nested field</MenuItem>}
+        <MenuItem onSelect={onDuplicate}>Duplicate</MenuItem>
+        <MenuSeparator />
+        <MenuItem danger onSelect={onRemove}>
+          Remove
+        </MenuItem>
+      </MenuContent>
+    </Menu>
+  );
+}
+
+/** Deep clone for Duplicate — fresh ids throughout, so React keys and any
+ *  further edit to the copy never touch the original. */
+function cloneRow(row: SchemaRow): SchemaRow {
+  return {
+    ...row,
+    id: newRowId(),
+    name: row.name.trim() ? `${row.name} copy` : row.name,
+    children: row.children.map(cloneRow),
+  };
+}
+
+/** A collapsed group's second line: "3 fields · model, max_tokens, temperature". */
+function summaryOf(children: SchemaRow[]): string {
+  const named = children.filter((child) => child.name.trim());
+  if (named.length === 0) return 'No fields yet';
+  const names = named
+    .slice(0, 4)
+    .map((child) => child.name)
+    .join(', ');
+  return `${named.length} field${named.length === 1 ? '' : 's'} · ${names}${named.length > 4 ? '…' : ''}`;
 }
 
 /** T3.5: paste a payload, and hand the rows it produced up to the caller —

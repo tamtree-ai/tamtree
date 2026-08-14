@@ -5,6 +5,7 @@
  */
 
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import { Check } from 'lucide-react';
 import { type ComponentPropsWithoutRef, type ReactNode } from 'react';
 
 import { cn } from '../../lib/utils';
@@ -67,6 +68,37 @@ export function MenuItem({
       {icon && <span className={cn('shrink-0', !danger && 'text-ink-3')}>{icon}</span>}
       {children}
     </DropdownMenu.Item>
+  );
+}
+
+/**
+ * T3.16 — a menu item that toggles a boolean, for the field-row `⋯` menu's
+ * "Always sent". Built on Radix `CheckboxItem` rather than a `Checkbox`
+ * inside a plain `MenuItem`: the indicator has to sit in `onCheckedChange`,
+ * not `onSelect`, or the menu closes before the state update lands.
+ */
+export type MenuCheckboxItemProps = Omit<
+  ComponentPropsWithoutRef<typeof DropdownMenu.CheckboxItem>,
+  'onSelect'
+>;
+
+export function MenuCheckboxItem({ className, children, ...props }: MenuCheckboxItemProps) {
+  return (
+    <DropdownMenu.CheckboxItem
+      className={cn(
+        'flex w-full cursor-pointer items-center gap-3 px-4 py-2 text-sm font-medium text-ink outline-none',
+        'data-[highlighted]:bg-hover',
+        className,
+      )}
+      {...props}
+    >
+      <span className="grid size-4 shrink-0 place-items-center text-brand-ink">
+        <DropdownMenu.ItemIndicator>
+          <Check size={14} strokeWidth={2.5} />
+        </DropdownMenu.ItemIndicator>
+      </span>
+      {children}
+    </DropdownMenu.CheckboxItem>
   );
 }
 

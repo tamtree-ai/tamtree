@@ -61,6 +61,8 @@ export { Modal } from './modal';
 export type { ModalProps } from './modal';
 export { ModelChip, providerMark } from './model-chip';
 export type { ModelChipProps } from './model-chip';
+export { NavCard } from './nav-card';
+export type { NavCardProps } from './nav-card';
 export { Notice } from './notice';
 export type { NoticeProps, NoticeTone } from './notice';
 export { PageActions } from './page-actions';

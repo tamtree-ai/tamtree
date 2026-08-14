@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { ArrowUpDown, Search } from 'lucide-react';
+import { Activity, ArrowUpDown, KeyRound, Search, Users, Wallet } from 'lucide-react';
 
-import { Button, FilterChip, Input, TabCount, Tabs, TabsList, TabsTrigger } from '../../../components/ui';
-import { FSection, Specimen, Stage } from '../chrome';
+import { Badge, Button, CardGrid, FilterChip, Input, NavCard, TabCount, Tabs, TabsList, TabsTrigger } from '../../../components/ui';
+import { FSection, Specimen, Stage, StageNote } from '../chrome';
 
 export function NavigationSection() {
   const [filters, setFilters] = useState<string[]>(['tools']);
@@ -37,6 +37,51 @@ export function NavigationSection() {
             </TabsList>
           </Tabs>
         </Stage>
+      </Specimen>
+
+      <Specimen
+        title="Nav card"
+        code="NavCard"
+        note="A card whose whole job is “go here”. The Settings hub is a grid of these."
+      >
+        <Stage tint>
+          <CardGrid minWidth="19rem">
+            <NavCard
+              to="#nav"
+              icon={Users}
+              title="Members"
+              description="Invite people, set their roles, and manage invite links."
+            />
+            <NavCard
+              to="#nav"
+              icon={KeyRound}
+              title="API keys"
+              description="Mint and revoke the keys that call the /v1 API."
+            />
+            <NavCard
+              to="#nav"
+              icon={Wallet}
+              title="Budgets"
+              description="This month’s AI spend, and the cap that pauses new runs."
+            />
+            <NavCard
+              to="#nav"
+              icon={Activity}
+              title="Observability"
+              description="What runs record, and the tracing backend it is sent to."
+              badge={<Badge tone="neutral">Beta</Badge>}
+            />
+          </CardGrid>
+        </Stage>
+        <StageNote>
+          The <strong className="font-semibold text-ink">title is the link</strong>, stretched
+          over the card with <code className="font-mono text-xs">after:inset-0</code> — the card is
+          clickable everywhere while a screen reader still gets one link, named by the heading it
+          reads. Not <code className="font-mono text-xs">EntityCard</code>: that one carries a
+          record (badges, chips, metrics, actions, a status edge) and is sized for it. A destination
+          has a name and a line. For a card that opens <em>in place</em> instead of navigating,
+          reach for <code className="font-mono text-xs">Disclosure</code>.
+        </StageNote>
       </Specimen>
 
       <Specimen title="Toolbar" code=".toolbar" note="Search, then chips, then sort pushed right.">

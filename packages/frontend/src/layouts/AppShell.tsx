@@ -7,12 +7,12 @@
  */
 
 import {
-  Activity,
   BookOpen,
   Bot,
   Boxes,
   Brain,
   Check,
+  ChevronDown,
   ChevronRight,
   ChevronsUpDown,
   CircleHelp,
@@ -24,23 +24,19 @@ import {
   KeyRound,
   LayoutTemplate,
   Lightbulb,
-  List,
   ListChecks,
   Loader2,
   LogOut,
   MessageCircle,
   MessageSquareHeart,
   Moon,
-  Palette,
   Plus,
   Search,
   Settings,
   ShieldCheck,
   Sparkles,
-  SquarePen,
   Sun,
   Theater,
-  Wallet,
   Waypoints,
   Wrench,
   type LucideIcon,
@@ -66,6 +62,7 @@ import {
   useWorkspaceGuard,
   useWorkspaces,
 } from '../lib/session';
+import { useCollapsedGroups } from '../lib/nav-groups';
 import { useTheme } from '../lib/theme';
 import { Button, Field, Input, Modal, Popover, PopoverContent, PopoverTrigger } from '../components/ui';
 
@@ -92,7 +89,24 @@ interface NavItem {
   excludes?: string[];
 }
 
-const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
+interface NavGroup {
+  label: string;
+  /**
+   * Foldable, and folded on a first visit. Quality and Connect are
+   * set-up-once surfaces — the rail's twenty destinations are easier to read
+   * when the two you are not working in are one line each — and `lib/nav-groups`
+   * remembers what you fold from then on.
+   *
+   * Overview and Build are deliberately **not** foldable: they are where the
+   * work is, they are open every session, and a control whose only use is to
+   * hide what you need is a control that gets pressed once by accident. No
+   * toggle, no chevron, no remembered state.
+   */
+  collapsible?: boolean;
+  items: NavItem[];
+}
+
+const NAV_GROUPS: NavGroup[] = [
   {
     label: 'Overview',
     items: [
@@ -107,33 +121,53 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
       { to: '/templates', label: 'Templates', icon: LayoutTemplate },
       { to: '/agents', label: 'Agents', icon: Bot },
       { to: '/skills', label: 'Skills', icon: Sparkles },
-      { to: '/personas', label: 'Personas', icon: Theater },
       { to: '/knowledge', label: 'Knowledge', icon: BookOpen },
       { to: '/assets', label: 'Assets', icon: Images },
-      { to: '/memories', label: 'Memory', icon: Brain },
-    ],
-  },
-  {
-    label: 'Quality & safety',
-    items: [
-      { to: '/evals', label: 'Evaluations', icon: ListChecks },
-      { to: '/feedback', label: 'Feedback', icon: MessageSquareHeart },
-      { to: '/proposals', label: 'Suggested fixes', icon: Lightbulb },
+      // Trust belongs with the things you build: the policies and guardrails a
+      // workflow runs under are authored alongside it, not reviewed after it.
       { to: '/trust', label: 'Trust', icon: ShieldCheck },
     ],
   },
   {
+    /* What the workspace reaches out to. Credentials and widgets moved to
+       Advanced: one is a store you fill when a tool asks for it, the other is a
+       surface you publish once. */
     label: 'Connect',
+    collapsible: true,
     items: [
       { to: '/tools', label: 'Tools & MCP', icon: Wrench },
       { to: '/extensions', label: 'Extensions', icon: Boxes },
       { to: '/models', label: 'Models', icon: Cpu },
       { to: '/routing', label: 'Routing', icon: Waypoints },
+    ],
+  },
+  {
+    /* The parts most workspaces never touch: a persona and a memory store are
+       for the second or third thing you build, an eval suite is for the one you
+       have decided to keep, and credentials and widgets are set once and left
+       alone. Folded by default for that reason. */
+    label: 'Advanced',
+    collapsible: true,
+    items: [
+      { to: '/personas', label: 'Personas', icon: Theater },
+      { to: '/memories', label: 'Memory', icon: Brain },
+      { to: '/evals', label: 'Evaluations', icon: ListChecks },
       { to: '/credentials', label: 'Credentials', icon: KeyRound },
       { to: '/widgets', label: 'Widgets', icon: MessageCircle },
     ],
   },
+  {
+    label: 'Quality',
+    collapsible: true,
+    items: [
+      { to: '/feedback', label: 'Feedback', icon: MessageSquareHeart },
+      { to: '/proposals', label: 'Suggested fixes', icon: Lightbulb },
+    ],
+  },
 ];
+
+/* Every foldable group starts folded. */
+const DEFAULT_COLLAPSED = NAV_GROUPS.filter((g) => g.collapsible).map((g) => g.label);
 
 /* The demo shell's tree logo, re-branded to the burnt-orange gradient (D8). */
 function TreeLogo() {
@@ -346,6 +380,13 @@ function matchesPath(pathname: string, path: string): boolean {
   return pathname === path || pathname.startsWith(`${path}/`);
 }
 
+function isItemActive(pathname: string, item: NavItem): boolean {
+  return (
+    matchesPath(pathname, item.to) &&
+    !(item.excludes ?? []).some((path) => matchesPath(pathname, path))
+  );
+}
+
 /**
  * Active state is computed here rather than left to NavLink so `excludes` can
  * veto it — NavLink's own `isActive` (and the `aria-current` it sets) is
@@ -354,9 +395,7 @@ function matchesPath(pathname: string, path: string): boolean {
 function SidebarLink({ item }: { item: NavItem }) {
   const Icon = item.icon;
   const { pathname } = useLocation();
-  const isActive =
-    matchesPath(pathname, item.to) &&
-    !(item.excludes ?? []).some((path) => matchesPath(pathname, path));
+  const isActive = isItemActive(pathname, item);
   return (
     <Link
       to={item.to}
@@ -381,6 +420,71 @@ function SidebarLink({ item }: { item: NavItem }) {
       />
       {item.label}
     </Link>
+  );
+}
+
+/** The group heading's shared type treatment, worn by both a plain label and the
+ *  foldable groups' button. */
+const GROUP_HEADING = 'px-3 pb-2 text-xs font-bold tracking-[0.14em] text-ink-3 uppercase';
+
+/**
+ * One rail group. A foldable group's heading *is* the control — a whole-width
+ * button carrying `aria-expanded` and pointing at the list it owns, so a screen
+ * reader gets the same two facts the chevron gives everyone else. A group that
+ * cannot fold renders a plain label and no chevron: an affordance that does
+ * nothing is worse than no affordance.
+ *
+ * Collapsed groups are unmounted rather than hidden: their links must leave the
+ * tab order, and `hidden` on a wrapper is one CSS rule away from failing to do
+ * that.
+ */
+function NavGroupSection({
+  group,
+  open,
+  onToggle,
+}: {
+  group: NavGroup;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const listId = `nav-group-${group.label.toLowerCase().replace(/[^a-z]+/g, '-')}`;
+  const items = (
+    <div id={listId} className="space-y-0.5">
+      {group.items.map((item) => (
+        <SidebarLink key={item.to} item={item} />
+      ))}
+    </div>
+  );
+
+  if (!group.collapsible) {
+    return (
+      <div className="mt-3.5">
+        <div className={GROUP_HEADING}>{group.label}</div>
+        {items}
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-3.5">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        aria-controls={listId}
+        className={cn(
+          GROUP_HEADING,
+          'flex w-full items-center gap-1.5 rounded-sm text-left transition-colors hover:text-ink-2',
+        )}
+      >
+        <span className="min-w-0 flex-1 truncate">{group.label}</span>
+        <ChevronDown
+          aria-hidden
+          className={cn('h-3.5 w-3.5 shrink-0 transition-transform', !open && '-rotate-90')}
+        />
+      </button>
+      {open && items}
+    </div>
   );
 }
 
@@ -602,6 +706,7 @@ export function AppShell() {
   const ThemeIcon = theme === 'dark' ? Sun : Moon;
   const [pageHeader, setPageHeader] = useState<PageHeaderState | null>(null);
   const [askOpen, setAskOpen] = useState(false);
+  const { collapsed, toggle: toggleGroup } = useCollapsedGroups(DEFAULT_COLLAPSED);
   const openAsk = useCallback(() => setAskOpen(true), []);
   const leaveGuardRef = useRef<((e: React.MouseEvent) => void) | null>(null);
   const setLeaveGuard = useCallback((guard: ((e: React.MouseEvent) => void) | null) => {
@@ -633,54 +738,22 @@ export function AppShell() {
         <WorkspaceSwitcher />
         <nav className="flex-1" aria-label="Primary">
           {NAV_GROUPS.map((group) => (
-            <div key={group.label} className="mt-3.5">
-              <div className="px-3 pb-2 text-xs font-bold tracking-[0.14em] text-ink-3 uppercase">
-                {group.label}
-              </div>
-              <div className="space-y-0.5">
-                {group.items.map((item) => (
-                  <SidebarLink key={item.to} item={item} />
-                ))}
-              </div>
-            </div>
+            <NavGroupSection
+              key={group.label}
+              group={group}
+              open={!group.collapsible || !collapsed.has(group.label)}
+              onToggle={() => toggleGroup(group.label)}
+            />
           ))}
         </nav>
         <div className="mt-auto border-t border-line pt-3.5">
-          <SidebarLink item={{ to: '/budgets', label: 'Budgets', icon: Wallet }} />
-          {/* Not admin-gated: a viewer may read what this workspace records
-              about its runs, they just cannot change it (OB-T8). */}
-          <SidebarLink
-            item={{ to: '/settings/observability', label: 'Observability', icon: Activity }}
-          />
-          {(user?.role === 'admin' || user?.role === 'owner') && (
-            <SidebarLink
-              item={{
-                to: '/settings',
-                label: 'Settings',
-                icon: Settings,
-                excludes: ['/settings/observability'],
-              }}
-            />
-          )}
-          {/* Meridian's reference page. Same static `import.meta.env.DEV`
-              guard as its route in App.tsx, so neither the link nor the page
-              exists in a production build. */}
-          {import.meta.env.DEV && (
-            <SidebarLink
-              item={{
-                to: '/foundations',
-                label: 'Foundations',
-                icon: Palette,
-                excludes: ['/foundations/list', '/foundations/form'],
-              }}
-            />
-          )}
-          {import.meta.env.DEV && (
-            <SidebarLink item={{ to: '/foundations/list', label: 'Sample listing', icon: List }} />
-          )}
-          {import.meta.env.DEV && (
-            <SidebarLink item={{ to: '/foundations/form', label: 'Sample form', icon: SquarePen }} />
-          )}
+          {/* Budgets and Observability used to sit here as rail entries of their
+              own. They are workspace configuration, so they now live on the
+              Settings hub — one entry, and the rail stops growing a line per
+              admin surface. Settings itself is not role-gated any more: the hub
+              shows a viewer the two cards they may read (OB-T8) and the page
+              keeps gating the rest. */}
+          <SidebarLink item={{ to: '/settings', label: 'Settings', icon: Settings }} />
           <div className="flex items-center gap-2.5 px-2.5 pt-2.5">
             <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-brand text-sm font-bold text-white">
               {user ? initialsOf(user.name, user.email) : ''}

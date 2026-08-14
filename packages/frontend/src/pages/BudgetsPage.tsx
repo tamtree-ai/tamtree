@@ -233,6 +233,7 @@ export function BudgetsPage() {
     <div className="p-8">
       <PageHeader
         sticky
+        back={{ to: '/settings', label: 'Settings' }}
         title="Budgets"
         lede="See what this workspace has spent on AI this month, and set a monthly cap so new runs pause when you reach it."
       />

@@ -44,8 +44,10 @@ test('WM4/WM9 create from the switcher, delete from the danger zone', async ({ p
 
   await page.getByRole('link', { name: 'Settings' }).click();
   await page.waitForURL('**/settings');
+  await page.getByRole('link', { name: 'Workspace' }).click();
   await page.getByRole('button', { name: 'Delete workspace…' }).click();
-  await page.getByLabel('Type the workspace name to confirm').fill(`Zeta ${STAMP}`);
+  // ConfirmDialog names the value it wants in the label itself.
+  await page.getByLabel(`Type Zeta ${STAMP} to confirm`).fill(`Zeta ${STAMP}`);
   await page.getByRole('button', { name: 'Delete workspace', exact: true }).click();
   await page.waitForURL('**/dashboard');
   await expect(page.getByRole('button', { name: 'Switch workspace' })).toContainText(home);
@@ -62,7 +64,8 @@ test('WM5 a non-owner leaves from the switcher', async ({ page, browser }) => {
   // Ada creates a workspace and invites Ben into it as an editor.
   await createWorkspace(page, `Shared ${STAMP}`);
   await page.getByRole('link', { name: 'Settings' }).click();
-  await page.getByRole('tab', { name: 'Members' }).click();
+  // Settings is a hub of cards now; Members is its own page under it.
+  await page.getByRole('link', { name: 'Members' }).click();
   await page.getByLabel('Email', { exact: true }).fill(ben.email);
   await page.getByLabel('Role for the invite').selectOption('editor');
   await page.getByRole('button', { name: 'Create invite' }).click();

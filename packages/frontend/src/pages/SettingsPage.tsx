@@ -7,10 +7,10 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useEffect, useState, type ReactNode } from 'react';
+import { useLocation, useNavigate } from 'react-router';
 
-import { Button, Checkbox, ConfirmDialog, EmptyState, Field, Input, Label, Section, Table, TableFrame, Textarea, Tabs, TabsList, TabsTrigger, Td, Th, Tr, fieldClass } from '../components/ui';
+import { Button, CardGrid, Checkbox, ConfirmDialog, EmptyState, Field, Input, Label, NavCard, Notice, PageHeader, Section, Table, TableFrame, Textarea, Td, Th, Tr, fieldClass } from '../components/ui';
 import { ApiError } from '../lib/api';
 import {
   clearCodeEgressPolicy,
@@ -30,7 +30,20 @@ import {
   type KeyScope,
 } from '../lib/keys';
 import { useSession, useSessionActions } from '../lib/session';
-import { Lock, Settings } from 'lucide-react';
+import {
+  Activity,
+  Building2,
+  KeyRound,
+  List,
+  Lock,
+  Palette,
+  ScrollText,
+  ShieldCheck,
+  SquarePen,
+  Users,
+  Wallet,
+  type LucideIcon,
+} from 'lucide-react';
 import { usePageHeader } from '../layouts/AppShell';
 import {
   addMember,
@@ -50,14 +63,114 @@ import {
   type Role,
 } from '../lib/workspace';
 
-type TabId = 'workspace' | 'members' | 'keys' | 'code' | 'audit';
+const SETTINGS_ROOT = '/settings';
 
-const TABS: { id: TabId; label: string }[] = [
-  { id: 'workspace', label: 'Workspace' },
-  { id: 'members', label: 'Members' },
-  { id: 'keys', label: 'API keys' },
-  { id: 'code', label: 'Code security' },
-  { id: 'audit', label: 'Audit log' },
+/** A settings section: its own URL under `/settings`, its heading, and what it
+ *  renders. `isOwner` is threaded through because only Members needs it. */
+interface SettingsSectionDef {
+  title: string;
+  lede: string;
+  render: (isOwner: boolean) => ReactNode;
+}
+
+type SectionSlug = 'workspace' | 'members' | 'keys' | 'code' | 'audit';
+
+const SECTIONS: Record<SectionSlug, SettingsSectionDef> = {
+  workspace: {
+    title: 'Workspace',
+    lede: 'What this workspace is called, and the one control that removes it.',
+    render: () => <WorkspacePanel />,
+  },
+  members: {
+    title: 'Members',
+    lede: 'Who is in this workspace, what they may do, and the invites still outstanding.',
+    render: (isOwner) => <MembersPanel isOwner={isOwner} />,
+  },
+  keys: {
+    title: 'API keys',
+    lede: 'The Bearer keys that call /v1 on this workspace’s behalf. A key is shown once, when you mint it.',
+    render: () => <KeysPanel />,
+  },
+  code: {
+    title: 'Code security',
+    lede: 'Which websites code steps may reach when they run. Unbounded by default — set a bound and everything else is refused.',
+    render: () => <CodeSecurityPanel />,
+  },
+  audit: {
+    title: 'Audit log',
+    lede: 'Every privileged change in this workspace: what changed, who changed it, and when.',
+    render: () => <AuditPanel />,
+  },
+};
+
+/** `/settings/members` → `members`. Anything else — the hub itself, a typo, or
+ *  `/settings/observability`, which is its own route in `App.tsx` — is undefined. */
+function sectionSlug(pathname: string): SectionSlug | undefined {
+  const slug = pathname.replace(/^\/settings\/?/, '').replace(/\/.*$/, '');
+  return slug in SECTIONS ? (slug as SectionSlug) : undefined;
+}
+
+interface HubCard {
+  to: string;
+  title: string;
+  description: string;
+  icon: LucideIcon;
+  /** Hidden from viewers and editors, who get `AdminOnly` if they type the URL. */
+  adminOnly?: boolean;
+}
+
+/* Budgets and Observability are the two cards that leave `/settings` — they are
+   full pages of their own (`/budgets`, `/settings/observability`) that used to
+   sit in the sidebar. Neither is admin-only: a viewer may read what this
+   workspace spends and what it records, they just cannot change it (OB-T8). */
+const HUB_CARDS: HubCard[] = [
+  {
+    to: '/settings/workspace',
+    title: 'Workspace',
+    description: 'Rename this workspace, or delete it and everything in it.',
+    icon: Building2,
+    adminOnly: true,
+  },
+  {
+    to: '/settings/members',
+    title: 'Members',
+    description: 'Invite people, set their roles, and manage invite links.',
+    icon: Users,
+    adminOnly: true,
+  },
+  {
+    to: '/settings/keys',
+    title: 'API keys',
+    description: 'Mint and revoke the keys that call the /v1 API.',
+    icon: KeyRound,
+    adminOnly: true,
+  },
+  {
+    to: '/budgets',
+    title: 'Budgets',
+    description: 'This month’s AI spend, and the cap that pauses new runs.',
+    icon: Wallet,
+  },
+  {
+    to: '/settings/observability',
+    title: 'Observability',
+    description: 'What runs record, and the tracing backend it is sent to.',
+    icon: Activity,
+  },
+  {
+    to: '/settings/code',
+    title: 'Code security',
+    description: 'Bound which websites code steps are allowed to reach.',
+    icon: ShieldCheck,
+    adminOnly: true,
+  },
+  {
+    to: '/settings/audit',
+    title: 'Audit log',
+    description: 'Every privileged change, with who made it and when.',
+    icon: ScrollText,
+    adminOnly: true,
+  },
 ];
 
 const ROLE_LABELS: Record<Role, string> = {
@@ -141,7 +254,7 @@ function RoleBadge({ role }: { role: Role }) {
 
 // -- Workspace tab ------------------------------------------------------------
 
-function WorkspaceTab() {
+function WorkspacePanel() {
   const queryClient = useQueryClient();
   const { data: me } = useSession();
   const workspace = useQuery({ queryKey: ['workspace'], queryFn: getWorkspace });
@@ -577,7 +690,7 @@ function InvitesPanel({ isOwner }: { isOwner: boolean }) {
   );
 }
 
-function MembersTab({ isOwner }: { isOwner: boolean }) {
+function MembersPanel({ isOwner }: { isOwner: boolean }) {
   const members = useQuery({ queryKey: ['members'], queryFn: listMembers });
 
   return (
@@ -680,7 +793,7 @@ function CreateKeyForm({ onCreated }: { onCreated: (key: ApiKeyCreated) => void 
   );
 }
 
-function KeysTab() {
+function KeysPanel() {
   const queryClient = useQueryClient();
   const keys = useQuery({ queryKey: ['api-keys'], queryFn: listKeys });
   const [created, setCreated] = useState<ApiKeyCreated | null>(null);
@@ -773,7 +886,7 @@ function KeysTab() {
  * closes the accepted risk at `network: full`. A node still picks its own level;
  * this caps what that choice is allowed to be.
  */
-function CodeSecurityTab() {
+function CodeSecurityPanel() {
   const queryClient = useQueryClient();
   const policy = useQuery({ queryKey: ['code-egress-policy'], queryFn: getCodeEgressPolicy });
 
@@ -902,7 +1015,7 @@ function CodeSecurityTab() {
 
 // -- Audit tab ----------------------------------------------------------------
 
-function AuditTab() {
+function AuditPanel() {
   const first = useQuery({ queryKey: ['audit'], queryFn: () => listAudit() });
   const [extra, setExtra] = useState<AuditEntry[]>([]);
   const [before, setBefore] = useState<string | null | undefined>(undefined);
@@ -1007,20 +1120,132 @@ function AdminOnly() {
     <div className="p-8">
       <EmptyState
         icon={Lock}
-        title="Workspace settings are admin-only"
+        title="This setting is admin-only"
         detail="Ask a workspace admin or owner to change members, API keys, or workspace details for you."
       />
     </div>
   );
 }
 
+/* Meridian's reference pages, moved off the sidebar. Same static
+   `import.meta.env.DEV` guard as their routes in `App.tsx`, so neither the cards
+   nor the pages exist in a production build. They are design reference, not
+   workspace configuration, so they get their own band on the hub rather than
+   sitting between Members and Budgets. */
+const DEV_CARDS: HubCard[] = [
+  {
+    to: '/foundations',
+    title: 'Foundations',
+    description: 'The colour, type, spacing and component reference this UI is built from.',
+    icon: Palette,
+  },
+  {
+    to: '/foundations/list',
+    title: 'Sample listing',
+    description: 'The benchmark every listing page is measured against.',
+    icon: List,
+  },
+  {
+    to: '/foundations/form',
+    title: 'Sample form',
+    description: 'The benchmark every detail and edit page is measured against.',
+    icon: SquarePen,
+  },
+];
+
+/**
+ * One hub card. `NavCard` is the base component for exactly this — a card that
+ * says "go here" — so the hub composes it rather than dressing up a record card.
+ * See `components/ui/nav-card.tsx` for why it is not `EntityCard`.
+ */
+function SettingsCard({ card }: { card: HubCard }) {
+  return (
+    <NavCard to={card.to} icon={card.icon} title={card.title} description={card.description} />
+  );
+}
+
+/**
+ * The hub reads as a listing, so it is built like one: its own `PageHeader`
+ * carries the <h1>, and it hands the shell no header state at all — which is
+ * what makes the bar render the plain route trail every listing gets,
+ * "Home › Settings", rather than a second copy of the title.
+ */
+function SettingsHub({ cards, isAdmin }: { cards: HubCard[]; isAdmin: boolean }) {
+  return (
+    <div className="p-8">
+      <PageHeader
+        sticky
+        title="Settings"
+        lede="Workspace, people, keys, spend and traces — the controls that keep everything safe and affordable."
+      />
+
+      <CardGrid className="mt-7 max-w-6xl" minWidth="20rem">
+        {cards.map((card) => (
+          <SettingsCard key={card.to} card={card} />
+        ))}
+      </CardGrid>
+
+      {import.meta.env.DEV && (
+        <>
+          <h2 className="mt-9 text-xs font-bold tracking-[0.14em] text-ink-3 uppercase">
+            Design reference
+          </h2>
+          <CardGrid className="mt-3 max-w-6xl" minWidth="20rem">
+            {DEV_CARDS.map((card) => (
+              <SettingsCard key={card.to} card={card} />
+            ))}
+          </CardGrid>
+        </>
+      )}
+
+      {!isAdmin && (
+        <Notice
+          className="mt-6 max-w-2xl"
+          tone="info"
+          title="The rest of Settings is admin-only"
+        >
+          Spend and traces are readable by everyone in the workspace. Members, API keys, code
+          security and workspace details need an admin or owner.
+        </Notice>
+      )}
+    </div>
+  );
+}
+
+/** One section, opened at its own URL under `/settings`. */
+function SettingsSection({
+  section,
+  isOwner,
+}: {
+  section: SettingsSectionDef;
+  isOwner: boolean;
+}) {
+  /* The hero below carries the <h1>, so the bar shows the trail rather than a
+     second title: "Home › Settings › Members". */
+  usePageHeader({ title: section.title, back: SETTINGS_ROOT });
+
+  return (
+    <div className="p-8">
+      <PageHeader
+        sticky
+        back={{ to: SETTINGS_ROOT, label: 'Settings' }}
+        title={section.title}
+        lede={section.lede}
+      />
+      <div className="mt-6 max-w-4xl">{section.render(isOwner)}</div>
+    </div>
+  );
+}
+
 export function SettingsPage() {
   const { data: user, isLoading } = useSession();
-  const [tab, setTab] = useState<TabId>('workspace');
+  const { pathname } = useLocation();
 
-  /* Above the early returns, so it covers the admin-only branch too: both used
-     to print their own "Settings" heading under the shell's. */
-  usePageHeader({ title: 'Settings', icon: Settings });
+  /* Each branch below owns its own heading — `usePageHeader` lives in
+     `SettingsSection`, so it stays an unconditional hook call there rather than
+     a conditional one here. */
+  const slug = sectionSlug(pathname);
+  const section = slug ? SECTIONS[slug] : undefined;
 
   if (isLoading) return <p className="p-8 text-sm text-ink-3">Loading…</p>;
 
@@ -1028,31 +1253,12 @@ export function SettingsPage() {
   const isAdmin = role === 'admin' || role === 'owner';
   const isOwner = role === 'owner';
 
+  /* An unknown slug is the hub, not a 404: `/settings/anything` is a URL people
+     type and edit, and the hub is the honest answer to "not that". */
+  if (!section) {
+    return <SettingsHub cards={HUB_CARDS.filter((card) => isAdmin || !card.adminOnly)} isAdmin={isAdmin} />;
+  }
   if (!isAdmin) return <AdminOnly />;
 
-  return (
-    <div className="p-8">
-      <p className="text-sm text-ink-3">
-        Workspace, people and keys — the controls that keep everything safe and affordable.
-      </p>
-
-      <Tabs className="mt-5" value={tab} onValueChange={(value) => setTab(value as TabId)}>
-        <TabsList aria-label="Settings" variant="underline">
-          {TABS.map((entry) => (
-            <TabsTrigger key={entry.id} value={entry.id}>
-              {entry.label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </Tabs>
-
-      <div className="mt-6 max-w-4xl">
-        {tab === 'workspace' && <WorkspaceTab />}
-        {tab === 'members' && <MembersTab isOwner={isOwner} />}
-        {tab === 'keys' && <KeysTab />}
-        {tab === 'code' && <CodeSecurityTab />}
-        {tab === 'audit' && <AuditTab />}
-      </div>
-    </div>
-  );
+  return <SettingsSection section={section} isOwner={isOwner} />;
 }

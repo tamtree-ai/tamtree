@@ -33,7 +33,7 @@
 
 import type { Dimensions, Node, NodeChange } from '@xyflow/react';
 
-import { isSyntheticMemberId } from './members-projection';
+import { isProjectedId } from './projection-ids';
 
 /** Measured dimensions of synthetic member nodes, keyed by their synthetic id. */
 export type MemberDims = Record<string, Dimensions>;
@@ -55,6 +55,11 @@ export interface MemberSelection {
  * a click moves the selection (`select:false` on the old, `select:true` on the
  * new), and in that batch the newly clicked node is what the user meant.
  */
+/* Sub-workflow children (T2.7) travel this channel too: they are projected the
+   same way, hit the same CP-CC2 visibility trap, and have no stored layout, so
+   their position changes are dropped for the same reason members' are. The
+   name still says "member" because that is what it was built for and renaming
+   it would touch more than it explains. */
 export function partitionMemberChanges<NodeType extends Node>(
   changes: NodeChange<NodeType>[],
 ): {
@@ -67,7 +72,7 @@ export function partitionMemberChanges<NodeType extends Node>(
   let memberSelection: MemberSelection | null = null;
   for (const change of changes) {
     const id = 'id' in change ? change.id : undefined;
-    if (id && isSyntheticMemberId(id)) {
+    if (id && isProjectedId(id)) {
       if (change.type === 'dimensions' && change.dimensions) {
         memberDims[id] = change.dimensions;
       } else if (change.type === 'select') {

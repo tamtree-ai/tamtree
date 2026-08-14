@@ -1,0 +1,115 @@
+import { describe, expect, it } from 'vitest';
+
+import { buildFlowHierarchy } from './flow-hierarchy';
+import type { StudioFlow } from './flows';
+
+function makeFlow(overrides: Partial<StudioFlow> = {}): StudioFlow {
+  return {
+    id: 'f1',
+    name: 'Support triage',
+    flow_type: 'pipeline',
+    definition: null,
+    published_version: 0,
+    is_active: false,
+    publish_status: 'idle',
+    has_subworkflow_trigger: false,
+    sub_workflow_ids: [],
+    folder_id: null,
+    description: null,
+    tags: [],
+    managed_by: null,
+    created_at: '2026-07-01T00:00:00Z',
+    updated_at: '2026-07-01T00:00:00Z',
+    ...overrides,
+  };
+}
+
+const names = (flows: readonly { name: string }[]) => flows.map((flow) => flow.name);
+
+describe('buildFlowHierarchy (T2.3)', () => {
+  it('lifts children out of the top level and files them under their parent', () => {
+    // The whole point: a loop body used to sit as an indistinguishable sibling
+    // of the flow that owns it.
+    const parent = makeFlow({ id: 'p', name: 'Support triage', sub_workflow_ids: ['c'] });
+    const child = makeFlow({ id: 'c', name: 'Enrich leads', has_subworkflow_trigger: true });
+    const other = makeFlow({ id: 'o', name: 'Weekly digest' });
+
+    const tree = buildFlowHierarchy([parent, child, other]);
+
+    expect(names(tree.topLevel)).toEqual(['Support triage', 'Weekly digest']);
+    expect(names(tree.childrenOf.get('p')!.map((entry) => entry.flow))).toEqual(['Enrich leads']);
+    expect(names(tree.parentsOf.get('c')!)).toEqual(['Support triage']);
+  });
+
+  it('shows a shared child under every parent that runs it', () => {
+    // Both parents really do run it; picking a winner would hide that from
+    // whichever parent lost.
+    const a = makeFlow({ id: 'a', name: 'Parent A', sub_workflow_ids: ['c'] });
+    const b = makeFlow({ id: 'b', name: 'Parent B', sub_workflow_ids: ['c'] });
+    const child = makeFlow({ id: 'c', name: 'Notify owner' });
+
+    const tree = buildFlowHierarchy([a, b, child]);
+
+    expect(tree.childrenOf.get('a')![0].parentCount).toBe(2);
+    expect(tree.childrenOf.get('b')![0].parentCount).toBe(2);
+    expect(names(tree.parentsOf.get('c')!)).toEqual(['Parent A', 'Parent B']);
+    expect(names(tree.topLevel)).toEqual(['Parent A', 'Parent B']);
+  });
+
+  it('ignores an id that no longer resolves to a listed flow', () => {
+    // `sub_workflow_ids` is derived from the definition and keeps the id of a
+    // deleted flow. A parent whose only reference dangles gets no chevron.
+    const parent = makeFlow({ id: 'p', name: 'Parent', sub_workflow_ids: ['gone'] });
+
+    const tree = buildFlowHierarchy([parent]);
+
+    expect(names(tree.topLevel)).toEqual(['Parent']);
+    expect(tree.childrenOf.get('p')).toBeUndefined();
+  });
+
+  it('keeps a sub-workflow nobody runs at the top level, flagged', () => {
+    // Hiding it would strand a real flow with no way to reach it.
+    const orphan = makeFlow({ id: 'o', name: 'Stray body', has_subworkflow_trigger: true });
+    const plain = makeFlow({ id: 'n', name: 'Ordinary' });
+
+    const tree = buildFlowHierarchy([orphan, plain]);
+
+    expect(names(tree.topLevel)).toEqual(['Stray body', 'Ordinary']);
+    expect(tree.orphanIds.has('o')).toBe(true);
+    expect(tree.orphanIds.has('n')).toBe(false);
+  });
+
+  it('refuses to nest a flow under itself', () => {
+    // A self-reference is a broken definition, not a hierarchy — nesting it
+    // would make the flow disappear from the page entirely.
+    const loop = makeFlow({ id: 's', name: 'Self', sub_workflow_ids: ['s'] });
+
+    const tree = buildFlowHierarchy([loop]);
+
+    expect(names(tree.topLevel)).toEqual(['Self']);
+    expect(tree.childrenOf.get('s')).toBeUndefined();
+  });
+
+  it('renders a child once when several steps run it', () => {
+    const parent = makeFlow({ id: 'p', name: 'Parent', sub_workflow_ids: ['c', 'c'] });
+    const child = makeFlow({ id: 'c', name: 'Once' });
+
+    const tree = buildFlowHierarchy([parent, child]);
+
+    expect(tree.childrenOf.get('p')!).toHaveLength(1);
+    expect(tree.childrenOf.get('p')![0].parentCount).toBe(1);
+  });
+
+  it('nests a grandchild under its own parent, not the root', () => {
+    // Three levels is the engine's bound; each parent owns only what it runs.
+    const root = makeFlow({ id: 'r', name: 'Root', sub_workflow_ids: ['m'] });
+    const mid = makeFlow({ id: 'm', name: 'Middle', sub_workflow_ids: ['leaf'] });
+    const leaf = makeFlow({ id: 'leaf', name: 'Leaf' });
+
+    const tree = buildFlowHierarchy([root, mid, leaf]);
+
+    expect(names(tree.topLevel)).toEqual(['Root']);
+    expect(names(tree.childrenOf.get('r')!.map((entry) => entry.flow))).toEqual(['Middle']);
+    expect(names(tree.childrenOf.get('m')!.map((entry) => entry.flow))).toEqual(['Leaf']);
+  });
+});

@@ -22,6 +22,12 @@ export interface StudioFlow {
    *  published definition (the one a parent actually loads), or the draft
    *  while the flow is unpublished. */
   has_subworkflow_trigger: boolean;
+  /** Workflow-v3 phase 2: the ids of the flows this one runs as children — Loop
+   *  bodies, Run Sub-workflow targets, Crews. Server-derived from the *draft*
+   *  definition (deliberately unlike the flag above, which reads the published
+   *  one) so `/flows` nests a Loop added minutes ago and not yet published.
+   *  May contain the id of a deleted flow; consumers tolerate it. */
+  sub_workflow_ids: string[];
   /** P9.3 organization: the flow's folder, or `null` when unfiled. */
   folder_id: string | null;
   /** `EntityCard`'s description slot; `null`/empty omits the slot entirely

@@ -12707,6 +12707,14 @@
             "title": "Published Version",
             "type": "integer"
           },
+          "sub_workflow_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Sub Workflow Ids",
+            "type": "array"
+          },
           "tags": {
             "default": [],
             "items": {

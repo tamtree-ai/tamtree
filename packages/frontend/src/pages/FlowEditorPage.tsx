@@ -41,6 +41,7 @@ import { useShellMode } from '../layouts/AppShell';
 import { useTheme } from '../lib/theme';
 import { AUTOSAVE_ENABLED, SaveStatus, type SaveState } from '../editor/SaveStatus';
 import { useFocusMode } from '../editor/editor-prefs';
+import { trailCrumbs, type DrillInState, type TrailStep } from '../editor/drill-in';
 import { FlowCanvas } from '../editor/FlowCanvas';
 import { FlowSettingsDialog } from '../editor/FlowSettingsDialog';
 import { cn } from '../lib/utils';
@@ -67,6 +68,7 @@ import type {
   NodeManifest,
   VariableSpec,
 } from '../editor/types';
+import { usePageHeader } from '../layouts/AppShell';
 import { useRunStream } from '../hooks/useRunStream';
 import { createAgent, deleteAgent } from '../lib/agents';
 import { api, ApiError, runTriggerErrorMessage } from '../lib/api';
@@ -185,6 +187,9 @@ function CodeManagedChip() {
     </Popover>
   );
 }
+/** Stable identity for "arrived directly", so the trail is not a new array on
+ *  every render of a page that does not remount between flows. */
+const EMPTY_TRAIL: readonly TrailStep[] = [];
 
 export function FlowEditorPage() {
   const { id = '' } = useParams();
@@ -220,9 +225,23 @@ export function FlowEditorPage() {
     const arrival = (location.state as { toast?: string } | null)?.toast;
     if (arrival) {
       toast(arrival, 'success');
-      void navigate(location.pathname, { replace: true, state: null });
+      /* Keep the drill-in trail across the clear. The toast is the only thing
+         being consumed here; wiping state wholesale would strip the crumbs off
+         a child flow that was navigated to *and* announced (T2.6). */
+      const kept = (location.state as DrillInState | null)?.trail;
+      void navigate(location.pathname + location.search, {
+        replace: true,
+        state: kept ? { trail: kept } : null,
+      });
     }
-  }, [location.key, location.state, location.pathname, navigate, toast]);
+  }, [location.key, location.state, location.pathname, location.search, navigate, toast]);
+
+  /* T2.6: how this tab got here. Lives in router state rather than the URL —
+     the crumbs describe this tab's path, not a property of the flow, so a
+     refresh honestly lands on a plain editor. Depth is bounded at three by the
+     engine's own nesting limit. */
+  const drillIn = (location.state as DrillInState | null) ?? null;
+  const trail = drillIn?.trail ?? EMPTY_TRAIL;
 
   const manifestsQuery = useQuery({
     queryKey: ['node-types'],
@@ -426,6 +445,18 @@ export function FlowEditorPage() {
   });
 
   const flow = flowQuery.data;
+
+  /* T2.6: the shell bar carries the way back. The editor used to hand the
+     shell nothing, so it fell back to a generic "Home › Workflows" that named
+     neither this flow nor the parent it was opened from. With a trail it reads
+     "Home › Workflows › Main flow › Enrich leads", and every crumb is a real
+     link that restores the canvas it left. */
+  usePageHeader({
+    title: flow?.name ?? 'Workflow',
+    back: '/flows',
+    trail: useMemo(() => trailCrumbs(trail), [trail]),
+  });
+
   const editorDefinition = useMemo((): FlowDefinition | null => {
     if (!flow?.definition) return null;
     return { ...flow.definition, flow_type: flow.flow_type };
@@ -830,7 +861,15 @@ export function FlowEditorPage() {
           </div>
         )}
         <FlowCanvas
-          key={flow!.flow_type}
+          /* Keyed on the flow, not just its type. The canvas seeds its node
+             state from `definition` once, at mount, and nothing syncs it
+             afterwards — so navigating editor→editor (which does NOT remount
+             this page) used to leave the previous flow's graph on screen under
+             the new flow's name. Unreachable until T2.6, because the only way
+             into a child flow was a new tab. A remount is also the right reset
+             for everything else that is per-flow: undo history, selection, and
+             the inspector. */
+          key={`${flow!.flow_type}:${id}`}
           flowId={id}
           flowName={flow!.name}
           publishedVersion={flow!.published_version}
@@ -857,6 +896,8 @@ export function FlowEditorPage() {
              it also drives the app shell. */
           focusMode={focusMode}
           onToggleFocusMode={toggleFocusMode}
+          trail={trail}
+          restoreViewport={drillIn?.viewport ?? null}
         />
       </div>
       {historyOpen && (

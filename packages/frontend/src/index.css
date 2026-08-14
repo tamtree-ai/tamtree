@@ -650,9 +650,15 @@
    dynamic and Tailwind cannot template a class from it; the media query lives
    here so a mouse never sees a control balloon as it zooms out. */
 @utility canvas-counter {
+  /* Declared here as well as set inline, so the utility is complete on its own
+     and an element that carries the class without the style is simply
+     unscaled rather than reading a property nobody defined. The inline style
+     wins where it exists — an element's own `style` beats any class. */
+  --canvas-counter: 1;
+  --canvas-counter-origin: center;
   @media (pointer: coarse) {
-    transform: scale(var(--canvas-counter, 1));
-    transform-origin: var(--canvas-counter-origin, center);
+    transform: scale(var(--canvas-counter));
+    transform-origin: var(--canvas-counter-origin);
   }
 }
 

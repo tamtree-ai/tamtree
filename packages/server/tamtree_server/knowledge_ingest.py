@@ -7,7 +7,7 @@ the nodes/AI stacks (§20.2); this module composes them here in the server.
 import hashlib
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -432,6 +432,7 @@ class _IngestContext:
         host: HostServices | None = None,
         registry: PluginRegistry | None = None,
         block_private: bool = True,
+        heartbeat: Callable[[], None] | None = None,
     ) -> None:
         self.workspace_id = workspace_id
         self.kb_id = kb_id
@@ -439,6 +440,11 @@ class _IngestContext:
         self._document_id = document_id
         self._engine = engine
         self._host = host
+        # The activity's heartbeat, handed down the `Ingestor` seam (§6.5). It
+        # rides on the context because `report_stage` is the one call every
+        # phase of the pipeline — and every source — already makes at its own
+        # boundaries, so the beat needs no second channel to reach them.
+        self._heartbeat = heartbeat
         # Only `emit_child` needs it, to check a caller-declared `source_kind`
         # against what this instance actually serves (BC5 — never a hardcoded
         # vendor list). Optional so every existing construction still works;
@@ -483,9 +489,36 @@ class _IngestContext:
         travels here, so a source gets no exception the declarative tier lacks."""
         return SafeHttpClient(block_private=self._block_private)
 
+    def beat(self) -> None:
+        """Tell Temporal this activity is still alive (§6.5).
+
+        Never raises, for the same reason `report_stage` does not: a heartbeat
+        is a liveness signal, and losing one must not lose an ingest that has
+        already pulled gigabytes. A no-op outside Temporal — the CLI local
+        runner and the tests pass no callable.
+        """
+        if self._heartbeat is None:
+            return
+        try:
+            self._heartbeat()
+        except Exception:
+            logger.warning(
+                "heartbeat failed during ingest of document %s; the ingest continues",
+                self._document_id,
+                exc_info=True,
+            )
+
     async def report_stage(self, stage: str) -> None:
         """Best-effort progress. Never raises: a source that has already pulled
-        gigabytes must not lose them because a progress write lost a race."""
+        gigabytes must not lose them because a progress write lost a race.
+
+        Beats before writing. Every phase of the pipeline already reports its
+        own boundary, so this is the one call that reaches all of them — and a
+        source that narrates its own progress (the crawl says "discovering")
+        gets the beat for free, which is the point of putting it here rather
+        than at the ingestor's call sites.
+        """
+        self.beat()
         if self._engine is None or not self._document_id:
             return
         try:
@@ -708,7 +741,9 @@ class ServerIngestor:
                 "could not record source version for document %s", plan.document_id, exc_info=True
             )
 
-    async def ingest(self, plan: IngestPlan) -> IngestResult:
+    async def ingest(
+        self, plan: IngestPlan, *, heartbeat: Callable[[], None] | None = None
+    ) -> IngestResult:
         from tamtree_nodes.chunking import (
             Block,
             ChunkPiece,
@@ -760,6 +795,7 @@ class ServerIngestor:
             host=self._registry.host,
             registry=self._registry,
             block_private=self._block_private,
+            heartbeat=heartbeat,
         )
 
         pieces: list[ChunkPiece] = []

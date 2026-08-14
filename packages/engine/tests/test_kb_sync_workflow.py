@@ -9,7 +9,7 @@ nothing would otherwise pass every assertion about the sweep.
 """
 
 import contextlib
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from datetime import datetime
 
 import pytest
@@ -71,7 +71,9 @@ class FakeIngestor:
     def __init__(self) -> None:
         self.ingested: list[str] = []
 
-    async def ingest(self, plan: IngestPlan) -> IngestResult:
+    async def ingest(
+        self, plan: IngestPlan, *, heartbeat: Callable[[], None] | None = None
+    ) -> IngestResult:
         self.ingested.append(plan.document_id)
         return IngestResult(chunk_count=3, embed_dim=8, skipped=True)
 

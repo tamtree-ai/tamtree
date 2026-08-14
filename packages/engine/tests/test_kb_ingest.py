@@ -5,7 +5,7 @@ workflow shape — prepare → run → complete on success, and prepare → run 
 fail (then re-raise) when ingestion errors — with time-skipping and fakes."""
 
 import contextlib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 
 import pytest
 from tamtree_engine import EngineSettings, RuntimeContext
@@ -67,9 +67,21 @@ class FakeIngestor:
         self._result = result or IngestResult(chunk_count=3, embed_dim=8)
         self._error = error
         self.calls = 0
+        #: What `run_ingest` handed down the seam on each call. A `None` here
+        #: means the activity dropped the heartbeat — the defect this branch
+        #: exists to fix — so the fake records it rather than ignoring it.
+        self.heartbeats: list[Callable[[], None] | None] = []
 
-    async def ingest(self, plan: IngestPlan) -> IngestResult:
+    async def ingest(
+        self, plan: IngestPlan, *, heartbeat: Callable[[], None] | None = None
+    ) -> IngestResult:
         self.calls += 1
+        self.heartbeats.append(heartbeat)
+        if heartbeat is not None:
+            # Called, not just recorded: a callable that raises outside an
+            # activity context would be no use to the real ingestor, and this
+            # runs in exactly the context the real one does.
+            heartbeat()
         if self._error is not None:
             raise ApplicationError(self._error, non_retryable=True)
         return self._result
@@ -121,6 +133,29 @@ async def test_ingest_success_records_ready(client: Client) -> None:
     assert [name for name, _ in kb.events] == ["prepare", "complete"]
     assert kb.completed[0].chunk_count == 5
     assert kb.failed == []
+
+
+async def test_run_ingest_hands_the_activity_heartbeat_to_the_seam(client: Client) -> None:
+    """The activity declares `heartbeat_timeout=90s`; the seam must be able to
+    feed it.
+
+    Regression: for the whole of P6.1 it declared that window and passed nothing
+    down, so the real ceiling for one document was 90 s of wall clock rather
+    than the 30-minute `start_to_close` beside it — a 20 MB PDF failed as a bare
+    `Heartbeat timeout`, three attempts running. The fake calls what it is given
+    (see `FakeIngestor.ingest`), so this fails if the callable stops arriving
+    *or* stops working inside the activity context.
+    """
+    kb = FakeKbStore()
+    ingestor = FakeIngestor()
+    async with _worker(client, _ctx(kb, ingestor)):
+        await client.execute_workflow(
+            KbIngestWorkflow.run,
+            KbIngestInput(workspace_id="ws-1", document_id="doc-hb"),
+            id="kb-ingest-heartbeat",
+            task_queue=TQ_DEFAULT,
+        )
+    assert ingestor.heartbeats and all(beat is not None for beat in ingestor.heartbeats)
 
 
 async def test_ingest_failure_records_error_and_raises(client: Client) -> None:

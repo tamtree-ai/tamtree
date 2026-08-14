@@ -216,6 +216,107 @@ describe('EditorSidePanel', () => {
     expect(screen.getByText('Composer').closest('div.hidden')).not.toBeNull();
   });
 
+  /* T1.1 — the expanded panel. It is laid over the canvas rather than docked
+     beside it, and closing it is a look at the workflow, not a deselection. */
+  it('lays the inspector over the canvas, stopping short of the left edge', () => {
+    stubChatApi();
+    renderPanel({
+      showCrewChat: false,
+      showComposer: true,
+      selected: agentNode(),
+      selectedId: 'agent_1',
+    });
+
+    const panel = screen.getByTestId('inspector-panel');
+    expect(panel).toHaveAttribute('data-open', 'true');
+    // The peek: a strip of workflow stays visible, given up entirely below the
+    // portrait-tablet break, where there is no room to spare.
+    expect(panel.className).toContain('left-[88px]');
+    expect(panel.className).toContain('max-lg:left-0');
+  });
+
+  it('closing the panel keeps the step selected and the panel mounted', () => {
+    stubChatApi();
+    renderPanel({
+      showCrewChat: false,
+      showComposer: true,
+      selected: agentNode(),
+      selectedId: 'agent_1',
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close the step panel' }));
+
+    const panel = screen.getByTestId('inspector-panel');
+    expect(panel).not.toHaveAttribute('data-open');
+    // Slid out and taken out of reach — but still mounted, so a half-typed
+    // field and the scroll position survive the trip to the canvas.
+    expect(panel.className).toContain('translate-x-full');
+    expect(panel).toHaveAttribute('inert');
+    expect(screen.getByRole('combobox', { name: 'Agent' })).toBeInTheDocument();
+  });
+
+  it('offers a way back in once the panel is closed', () => {
+    stubChatApi();
+    renderPanel({
+      showCrewChat: false,
+      showComposer: true,
+      selected: agentNode(),
+      selectedId: 'agent_1',
+    });
+    expect(screen.queryByRole('button', { name: /configure step/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close the step panel' }));
+    fireEvent.click(screen.getByRole('button', { name: /configure step/i }));
+
+    expect(screen.getByTestId('inspector-panel')).toHaveAttribute('data-open', 'true');
+  });
+
+  it('re-clicking the step already selected reopens the panel (the lit tile)', () => {
+    stubChatApi();
+    const node = agentNode();
+    const { rerender } = renderPanel({
+      showCrewChat: false,
+      showComposer: true,
+      selected: node,
+      selectedId: 'agent_1',
+      reopenSignal: 0,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Close the step panel' }));
+    expect(screen.getByTestId('inspector-panel')).not.toHaveAttribute('data-open');
+
+    // Clicking the same tile changes no other prop — the canvas bumps this
+    // counter, and without it the lit tile would be a dead control.
+    rerender(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <ToastProvider>
+            <EditorSidePanel
+              showCrewChat={false}
+              showComposer
+              flowId="flow-1"
+              selected={node}
+              selectedId="agent_1"
+              reopenSignal={1}
+              upstreamNames={[]}
+              upstreamSteps={[]}
+              pinnedData={{}}
+              onParamChange={vi.fn()}
+              onCredentialChange={vi.fn()}
+            />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByTestId('inspector-panel')).toHaveAttribute('data-open', 'true');
+  });
+
+  it('the "select a step" placeholder stays a docked column, not an overlay', () => {
+    renderPanel({ showCrewChat: false, selected: null, selectedId: null });
+    expect(screen.getByText(/select a step to configure/i)).toBeInTheDocument();
+    expect(screen.queryByTestId('inspector-panel')).not.toBeInTheDocument();
+  });
+
   it('holds param edits while a composer turn is in flight', () => {
     stubChatApi();
     const { container } = renderPanel({

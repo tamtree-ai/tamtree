@@ -12,6 +12,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
+import { X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
@@ -1136,6 +1137,10 @@ export interface ParamPanelProps {
   /** Duplicate / delete this step. Rendered in the footer when provided. */
   onDuplicate?: () => void;
   onDelete?: () => void;
+  /** T1.1: close the expanded panel and go back to the workflow. The step stays
+   *  selected — closing is "let me look at the canvas", not "I'm done here".
+   *  Omitted for the docked placeholder, which has nothing to close. */
+  onClose?: () => void;
   /** §20.3 soft freeze: a composer turn is editing this flow, so the user's own
    *  edits are held until it lands. `inert` (React 19) takes the whole body out
    *  of pointer *and* keyboard reach in one call — putting `disabled` on each
@@ -1164,6 +1169,7 @@ export function ParamPanel({
   runState,
   onDuplicate,
   onDelete,
+  onClose,
   readOnly,
 }: ParamPanelProps) {
   // Stable identity so PillInput's relabel effect fires only on an actual
@@ -1339,7 +1345,10 @@ export function ParamPanel({
           "Run from here" moved to the persistent footer — it is an action on
           the step, and actions live together at the bottom where they stay
           reachable however far the fields scroll. */}
-      <header className="flex items-start gap-2.5 border-b border-line px-4 py-3">
+      <header className="border-b border-line px-4 py-3">
+        {/* Same measured column as the body below, so the step's icon sits on
+            the same line as its first field however wide the panel gets. */}
+        <div className="mx-auto flex w-full max-w-[1320px] items-start gap-2.5">
         <span
           className={cn(
             'flex size-8 shrink-0 items-center justify-center rounded-btn',
@@ -1366,6 +1375,22 @@ export function ParamPanel({
           <div className="truncate font-mono text-xs text-ink-3">{instance.id}</div>
           <LastRunLine state={runState} />
         </div>
+        {/* T1.1: the way out of the expanded panel. A visible button, not a
+            gesture and not a hover reveal — on a tablet the panel is a
+            full-width sheet, and a sheet you cannot see how to dismiss is a
+            trap. The step stays selected, so the canvas still says which one
+            this was. */}
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close the step panel"
+            className="-mr-1 flex size-9 shrink-0 items-center justify-center rounded-btn text-ink-3 hover:bg-surface-2 hover:text-ink"
+          >
+            <X className="size-[18px]" aria-hidden />
+          </button>
+        )}
+        </div>
       </header>
 
       {readOnly && (
@@ -1374,10 +1399,14 @@ export function ParamPanel({
         </p>
       )}
 
+      {/* T1.1: the panel is now as wide as the editor, so the body is a
+          measured column inside it rather than fields stretched to 1800px. The
+          cap is the reading width, not the panel's — a text input the width of
+          a monitor is worse than the 320px one this replaced. */}
       <div
         inert={readOnly || undefined}
         className={cn(
-          'flex flex-1 flex-col gap-4 overflow-y-auto p-4',
+          'mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4',
           readOnly && 'opacity-60',
         )}
       >

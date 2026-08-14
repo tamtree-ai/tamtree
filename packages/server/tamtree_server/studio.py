@@ -119,6 +119,12 @@ from tamtree_server.v1 import (
     post_run_decision,
     validate_definition_for_workspace,
 )
+from tamtree_server.webhook_capture import (
+    arm_capture,
+    capture_url,
+    read_capture,
+    release_capture,
+)
 
 __all__ = ["studio_flows_router"]
 
@@ -1965,6 +1971,91 @@ async def step_contract(
         sample_source=sample_source,
         run_id=observed_run_id,
     )
+
+
+class WebhookCaptureOut(BaseModel):
+    """T3.7: the state of one step's "listen for a test event" window."""
+
+    #: False when nothing is armed — the resting state, and not an error.
+    armed: bool
+    #: Where a sender should post. `None` once nothing is armed.
+    url: str | None = None
+    expires_at: str | None = None
+    #: True once the window has closed with nothing caught — a different
+    #: sentence from "not armed", and the one the author needs.
+    expired: bool = False
+    captured_at: str | None = None
+    #: The delivery, as JSON. `None` until one arrives.
+    payload: Any | None = None
+
+
+def _capture_out(row: dict[str, Any] | None, public_url: str) -> WebhookCaptureOut:
+    if row is None:
+        return WebhookCaptureOut(armed=False)
+    expires_at = row["expires_at"]
+    captured_at = row["captured_at"]
+    expired = captured_at is None and expires_at is not None and expires_at <= datetime.now(UTC)
+    return WebhookCaptureOut(
+        armed=True,
+        url=capture_url(public_url, str(row["token"])),
+        expires_at=expires_at.isoformat() if expires_at else None,
+        expired=expired,
+        captured_at=captured_at.isoformat() if captured_at else None,
+        payload=row["payload"],
+    )
+
+
+@studio_flows_router.post("/flows/{flow_id}/steps/{node_id}/webhook-capture")
+async def arm_webhook_capture(
+    flow_id: str, node_id: str, ctx: WorkspaceDep, deps: DepsDep
+) -> WebhookCaptureOut:
+    """T3.7: start listening for one test delivery, on a disposable URL.
+
+    Editor-only and draft-only by design — the whole point is to describe a
+    payload *before* the flow is published. Nothing here registers a webhook,
+    and a delivery to this URL never starts a run
+    (`webhook_capture.py` carries the reasoning and the two product calls).
+
+    Editor role is enforced centrally by `enforce_studio_authz` via the route's
+    `STUDIO_AUTHZ_MATRIX` entry, like every other write here."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        row = await arm_capture(
+            conn, workspace_id=ctx.workspace_id, flow_id=flow_id, node_id=node_id
+        )
+    return _capture_out(row, Settings().public_url)
+
+
+@studio_flows_router.get("/flows/{flow_id}/steps/{node_id}/webhook-capture")
+async def get_webhook_capture(
+    flow_id: str, node_id: str, ctx: WorkspaceDep, deps: DepsDep
+) -> WebhookCaptureOut:
+    """T3.7: has anything arrived yet? Polled by the editor while a window is
+    open; answers `armed: false` for a step that never armed one, which is the
+    resting state rather than a 404."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        row = await read_capture(
+            conn, workspace_id=ctx.workspace_id, flow_id=flow_id, node_id=node_id
+        )
+    return _capture_out(row, Settings().public_url)
+
+
+@studio_flows_router.delete(
+    "/flows/{flow_id}/steps/{node_id}/webhook-capture", status_code=204
+)
+async def stop_webhook_capture(
+    flow_id: str, node_id: str, ctx: WorkspaceDep, deps: DepsDep
+) -> Response:
+    """T3.7: stop listening, and drop what was caught. Deleting the payload is
+    the point, not a side effect — a webhook body is usually somebody's real
+    data, and "I'm done with this" has to mean it is gone."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        await release_capture(
+            conn, workspace_id=ctx.workspace_id, flow_id=flow_id, node_id=node_id
+        )
+    return Response(status_code=204)
 
 
 @studio_flows_router.post("/flows/{flow_id}/nodes/{node_id}/test-code")

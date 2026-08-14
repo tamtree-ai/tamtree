@@ -481,6 +481,7 @@ from .variable_spec import VariableSpec
 from .variable_spec_type import VariableSpecType
 from .vector_store_out import VectorStoreOut
 from .vector_store_page import VectorStorePage
+from .webhook_capture_out import WebhookCaptureOut
 from .widget_cancel_in import WidgetCancelIn
 from .widget_config_out import WidgetConfigOut
 from .widget_config_out_config import WidgetConfigOutConfig
@@ -983,6 +984,7 @@ __all__ = (
     "VariableSpecType",
     "VectorStoreOut",
     "VectorStorePage",
+    "WebhookCaptureOut",
     "WidgetCancelIn",
     "WidgetConfigOut",
     "WidgetConfigOutConfig",

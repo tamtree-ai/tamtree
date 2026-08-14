@@ -42,6 +42,7 @@ class StudioFlowOut:
             has_subworkflow_trigger (Union[Unset, bool]):  Default: False.
             managed_by (Union[Literal['code'], None, Unset]):
             publish_status (Union[Unset, StudioFlowOutPublishStatus]):  Default: StudioFlowOutPublishStatus.IDLE.
+            sub_workflow_ids (Union[Unset, list[str]]):
             tags (Union[Unset, list['FlowTagOut']]):
     """
 
@@ -58,6 +59,7 @@ class StudioFlowOut:
     has_subworkflow_trigger: Union[Unset, bool] = False
     managed_by: Union[Literal["code"], None, Unset] = UNSET
     publish_status: Union[Unset, StudioFlowOutPublishStatus] = StudioFlowOutPublishStatus.IDLE
+    sub_workflow_ids: Union[Unset, list[str]] = UNSET
     tags: Union[Unset, list["FlowTagOut"]] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -108,6 +110,10 @@ class StudioFlowOut:
         if not isinstance(self.publish_status, Unset):
             publish_status = self.publish_status.value
 
+        sub_workflow_ids: Union[Unset, list[str]] = UNSET
+        if not isinstance(self.sub_workflow_ids, Unset):
+            sub_workflow_ids = self.sub_workflow_ids
+
         tags: Union[Unset, list[dict[str, Any]]] = UNSET
         if not isinstance(self.tags, Unset):
             tags = []
@@ -139,6 +145,8 @@ class StudioFlowOut:
             field_dict["managed_by"] = managed_by
         if publish_status is not UNSET:
             field_dict["publish_status"] = publish_status
+        if sub_workflow_ids is not UNSET:
+            field_dict["sub_workflow_ids"] = sub_workflow_ids
         if tags is not UNSET:
             field_dict["tags"] = tags
 
@@ -219,6 +227,8 @@ class StudioFlowOut:
         else:
             publish_status = StudioFlowOutPublishStatus(_publish_status)
 
+        sub_workflow_ids = cast(list[str], d.pop("sub_workflow_ids", UNSET))
+
         tags = []
         _tags = d.pop("tags", UNSET)
         for tags_item_data in _tags or []:
@@ -240,6 +250,7 @@ class StudioFlowOut:
             has_subworkflow_trigger=has_subworkflow_trigger,
             managed_by=managed_by,
             publish_status=publish_status,
+            sub_workflow_ids=sub_workflow_ids,
             tags=tags,
         )
 

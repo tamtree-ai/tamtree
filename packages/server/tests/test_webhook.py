@@ -1101,3 +1101,164 @@ def test_a_bodyless_status_never_carries_content() -> None:
         response = _authored_response({"status_code": status, "body": {"ignored": True}}, "run-1")
         assert response.status_code == status
         assert response.body == b""
+
+
+# -- T3.7: listen for a test event ----------------------------------------------
+
+
+async def _draft_flow(api: httpx.AsyncClient) -> dict[str, Any]:
+    """A flow that is **never published** — the state this feature exists for.
+
+    A webhook trigger's payload is the one shape nothing else in the system can
+    know, and the moment an author needs to know it is while they are still
+    building the steps that read it.
+    """
+    created = await api.post(
+        "/api/flows",
+        json={"name": f"draft {uuid.uuid4().hex[:6]}", "definition": _definition(_path())},
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    flow: dict[str, Any] = created.json()
+    return flow
+
+
+async def test_capture_catches_one_delivery_on_a_draft_flow(api: httpx.AsyncClient) -> None:
+    flow = await _draft_flow(api)
+    armed = await api.post(f"/api/flows/{flow['id']}/steps/hook/webhook-capture", headers=CSRF)
+    assert armed.status_code == 200, armed.text
+    state = armed.json()
+    assert state["armed"] is True
+    assert state["captured_at"] is None
+    token = state["url"].rsplit("/", 1)[-1]
+
+    delivered = await api.post(
+        f"/webhook/test/{token}",
+        json={"order_id": "A-1", "customer": {"email": "ada@example.com"}, "note": None},
+    )
+    assert delivered.status_code == 200, delivered.text
+
+    read = await api.get(f"/api/flows/{flow['id']}/steps/hook/webhook-capture")
+    assert read.status_code == 200
+    caught = read.json()
+    assert caught["captured_at"] is not None
+    assert caught["payload"]["customer"]["email"] == "ada@example.com"
+
+
+async def test_capture_never_starts_a_run(api: httpx.AsyncClient) -> None:
+    """The whole point of a separate path: a draft flow reachable from a public
+    URL would be the feature shipping a hole."""
+    flow = await _draft_flow(api)
+    armed = await api.post(f"/api/flows/{flow['id']}/steps/hook/webhook-capture", headers=CSRF)
+    token = armed.json()["url"].rsplit("/", 1)[-1]
+    before = (await api.get("/api/runs")).json()["items"]
+    await api.post(f"/webhook/test/{token}", json={"x": 1})
+    after = (await api.get("/api/runs")).json()["items"]
+    assert len(after) == len(before)
+
+
+async def test_first_delivery_wins(api: httpx.AsyncClient) -> None:
+    """Webhook senders retry constantly. The payload the author is reading must
+    not change under them."""
+    flow = await _draft_flow(api)
+    armed = await api.post(f"/api/flows/{flow['id']}/steps/hook/webhook-capture", headers=CSRF)
+    token = armed.json()["url"].rsplit("/", 1)[-1]
+
+    assert (await api.post(f"/webhook/test/{token}", json={"first": True})).status_code == 200
+    second = await api.post(f"/webhook/test/{token}", json={"second": True})
+    assert second.status_code == 404
+
+    caught = (await api.get(f"/api/flows/{flow['id']}/steps/hook/webhook-capture")).json()
+    assert caught["payload"] == {"first": True}
+
+
+async def test_capture_strips_inbound_credentials(api: httpx.AsyncClient) -> None:
+    """Same rule as the live ingress (P3.2): the caller authenticates the
+    webhook, and a credential visible in an editor panel is one leaked."""
+    flow = await _draft_flow(api)
+    armed = await api.post(f"/api/flows/{flow['id']}/steps/hook/webhook-capture", headers=CSRF)
+    token = armed.json()["url"].rsplit("/", 1)[-1]
+    await api.post(
+        f"/webhook/test/{token}",
+        json={"ok": True},
+        headers={"Authorization": "Bearer super-secret", "X-Api-Key": "also-secret"},
+    )
+    caught = (await api.get(f"/api/flows/{flow['id']}/steps/hook/webhook-capture")).json()
+    assert "super-secret" not in json.dumps(caught)
+    assert "also-secret" not in json.dumps(caught)
+
+
+async def test_rearming_mints_a_new_token_and_clears_the_payload(
+    api: httpx.AsyncClient,
+) -> None:
+    flow = await _draft_flow(api)
+    first = (
+        await api.post(f"/api/flows/{flow['id']}/steps/hook/webhook-capture", headers=CSRF)
+    ).json()
+    old_token = first["url"].rsplit("/", 1)[-1]
+    await api.post(f"/webhook/test/{old_token}", json={"stale": True})
+
+    second = (
+        await api.post(f"/api/flows/{flow['id']}/steps/hook/webhook-capture", headers=CSRF)
+    ).json()
+    assert second["url"] != first["url"]
+    assert second["payload"] is None and second["captured_at"] is None
+    # The old URL stops working the moment a fresh one is asked for — which is
+    # what "I pasted that somewhere I shouldn't have" has to mean.
+    assert (await api.post(f"/webhook/test/{old_token}", json={"late": True})).status_code == 404
+
+
+async def test_stopping_deletes_what_was_caught(api: httpx.AsyncClient) -> None:
+    flow = await _draft_flow(api)
+    armed = (
+        await api.post(f"/api/flows/{flow['id']}/steps/hook/webhook-capture", headers=CSRF)
+    ).json()
+    token = armed["url"].rsplit("/", 1)[-1]
+    await api.post(f"/webhook/test/{token}", json={"personal": "data"})
+
+    stopped = await api.request(
+        "DELETE", f"/api/flows/{flow['id']}/steps/hook/webhook-capture", headers=CSRF
+    )
+    assert stopped.status_code == 204
+    read = (await api.get(f"/api/flows/{flow['id']}/steps/hook/webhook-capture")).json()
+    assert read["armed"] is False and read["payload"] is None
+    assert (await api.post(f"/webhook/test/{token}", json={"late": True})).status_code == 404
+
+
+async def test_a_step_that_never_armed_is_not_an_error(api: httpx.AsyncClient) -> None:
+    flow = await _draft_flow(api)
+    read = await api.get(f"/api/flows/{flow['id']}/steps/hook/webhook-capture")
+    assert read.status_code == 200
+    assert read.json() == {
+        "armed": False,
+        "url": None,
+        "expires_at": None,
+        "expired": False,
+        "captured_at": None,
+        "payload": None,
+    }
+
+
+async def test_an_unknown_token_is_the_error_envelope(api: httpx.AsyncClient) -> None:
+    missing = await api.post(f"/webhook/test/{uuid.uuid4()}", json={"x": 1})
+    assert missing.status_code == 404
+    assert missing.json()["error"]["code"] == "not_found"
+
+
+async def test_a_non_json_body_is_kept_as_text_rather_than_refused(
+    api: httpx.AsyncClient,
+) -> None:
+    """A sender that posts form data has still proved the URL works."""
+    flow = await _draft_flow(api)
+    armed = (
+        await api.post(f"/api/flows/{flow['id']}/steps/hook/webhook-capture", headers=CSRF)
+    ).json()
+    token = armed["url"].rsplit("/", 1)[-1]
+    posted = await api.post(
+        f"/webhook/test/{token}",
+        content=b"name=ada&seats=2",
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    assert posted.status_code == 200
+    caught = (await api.get(f"/api/flows/{flow['id']}/steps/hook/webhook-capture")).json()
+    assert caught["payload"] == {"body": "name=ada&seats=2"}

@@ -5568,6 +5568,11 @@ export interface components {
             /** Published Version */
             published_version: number;
             /**
+             * Sub Workflow Ids
+             * @default []
+             */
+            sub_workflow_ids: string[];
+            /**
              * Tags
              * @default []
              */
@@ -6249,6 +6254,27 @@ export interface components {
         VectorStorePage: {
             /** Items */
             items: components["schemas"]["VectorStoreOut"][];
+        };
+        /**
+         * WebhookCaptureOut
+         * @description T3.7: the state of one step's "listen for a test event" window.
+         */
+        WebhookCaptureOut: {
+            /** Armed */
+            armed: boolean;
+            /** Captured At */
+            captured_at?: string | null;
+            /**
+             * Expired
+             * @default false
+             */
+            expired: boolean;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Payload */
+            payload?: unknown | null;
+            /** Url */
+            url?: string | null;
         };
         /** WidgetCancelIn */
         WidgetCancelIn: {

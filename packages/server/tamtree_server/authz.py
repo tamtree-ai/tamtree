@@ -229,6 +229,15 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # off its last run. Exactly step-output visibility — the samples *are* step
     # output — so it sits on the same rung as the output drawer's read.
     ("GET", "/api/flows/{flow_id}/steps/{node_id}/contract"): _VIEWER,
+    # T3.7 "listen for a test event". Arming mints a public URL that will
+    # accept somebody's real payload, and stopping deletes it — both are edits
+    # to what the workspace is exposing, so both are editor. Reading the caught
+    # delivery is editor too, unusually for a GET: the payload is arbitrary
+    # inbound data that has had no chance to be reviewed, and a viewer can see
+    # step *output* without being handed whatever a stranger posted at a URL.
+    ("POST", "/api/flows/{flow_id}/steps/{node_id}/webhook-capture"): _EDITOR,
+    ("GET", "/api/flows/{flow_id}/steps/{node_id}/webhook-capture"): _EDITOR,
+    ("DELETE", "/api/flows/{flow_id}/steps/{node_id}/webhook-capture"): _EDITOR,
     # CN7 AI codegen: spends the workspace's model budget and produces code for
     # a step the caller must be able to edit anyway.
     ("POST", "/api/flows/{flow_id}/nodes/{node_id}/generate-code"): _EDITOR,

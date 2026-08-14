@@ -469,6 +469,32 @@ export const getRunOutput = (runId: string) => api<RunOutput>(`/api/runs/${runId
  *  against the *draft*, so it describes the flow being edited rather than the
  *  one last published. `runId` pins the samples to a particular run; without
  *  one the server takes the most recent run that produced output. */
+/** T3.7: the state of one step's "listen for a test event" window (server
+ *  `WebhookCaptureOut`). `armed: false` is the resting state, not an error. */
+export interface WebhookCapture {
+  armed: boolean;
+  /** Where a sender should post, while something is armed. */
+  url: string | null;
+  expires_at: string | null;
+  /** The window closed with nothing caught — a different state from not armed. */
+  expired: boolean;
+  captured_at: string | null;
+  /** The delivery, as JSON. `null` until one arrives. */
+  payload: unknown;
+}
+
+const capturePath = (flowId: string, nodeId: string) =>
+  `/api/flows/${flowId}/steps/${encodeURIComponent(nodeId)}/webhook-capture`;
+
+export const armWebhookCapture = (flowId: string, nodeId: string) =>
+  api<WebhookCapture>(capturePath(flowId, nodeId), { method: 'POST' });
+
+export const getWebhookCapture = (flowId: string, nodeId: string) =>
+  api<WebhookCapture>(capturePath(flowId, nodeId));
+
+export const stopWebhookCapture = (flowId: string, nodeId: string) =>
+  api<void>(capturePath(flowId, nodeId), { method: 'DELETE' });
+
 export const getStepContract = (
   flowId: string,
   nodeId: string,

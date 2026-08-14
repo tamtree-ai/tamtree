@@ -52,6 +52,7 @@ import { tileFor } from './tiles';
 import { TONE_DOT, healthBadge } from './trigger-health';
 import { NodeIcon } from './node-icons';
 import { NodeOutputPreview } from './NodeOutputPreview';
+import { WebhookCaptureSection } from './WebhookCaptureSection';
 import { NodeSettingsSection } from './NodeSettingsSection';
 import { SchemaBuilder } from './SchemaBuilder';
 import { KeyValueEditor } from './KeyValueEditor';
@@ -1393,6 +1394,11 @@ export function ParamPanel({
   const isLoadAsset = manifest.name === 'tamtree.load_asset';
   // CN2: the Code node's `input_data` collection renders as key/value rows.
   const isCodeNode = manifest.name === 'tamtree.code';
+  // T3.7: only a webhook trigger can catch a test delivery — it is the one
+  // step whose output nothing else in the system can know (no manifest can
+  // declare it, no inference can guess it, and there is no run until the flow
+  // is published and something fires it).
+  const isWebhookTrigger = manifest.name === 'tamtree.webhook_trigger';
   // P2.2: the RAG node's `alpha` renders as the shared Keywords ↔ Meaning
   // slider. Keyed on the node as well as the field name because `alpha` is a
   // common enough parameter name that a future node could mean something else
@@ -1804,6 +1810,13 @@ export function ParamPanel({
                   Run from here
                 </Button>
               </div>
+            )}
+            {isWebhookTrigger && flowId && (
+              <WebhookCaptureSection
+                flowId={flowId}
+                nodeId={instance.id}
+                onUseFields={(schema) => onChange('input_schema', schema)}
+              />
             )}
             <NodeOutputPreview
               nodeId={instance.id}

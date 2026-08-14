@@ -225,13 +225,23 @@ class ChunkWriter:
         graph_enabled: bool = False,
         graph_profile: str = "",
         report_stage: Callable[[str], Awaitable[None]] | None = None,
+        heartbeat: Callable[[], None] | None = None,
     ) -> StoredChunks:
         """Resolve → guard → embed → replace → record → graph. In that order, and
         the order is load-bearing: the guard runs before the embedding call so a
         drifted KB never pays for vectors it is about to refuse to store, the
         provenance is stamped only once the vectors have actually landed, and the
         graph is built last because it is the one step whose failure must not
-        cost the user a document that is already searchable."""
+        cost the user a document that is already searchable.
+
+        `heartbeat` is the ingest activity's, handed down the `Ingestor` seam
+        (§6.5). It is separate from `report_stage` — which beats too, via the
+        ingest context — because the stages here are the long ones: embedding a
+        few thousand chunks blows the 90 s heartbeat window inside a single
+        stage, so the beat has to reach *inside* the loops, not just their
+        boundaries. `None` on the `knowledge_upsert` node path, which runs under
+        a pipeline activity with its own heartbeat.
+        """
         from tamtree_ai.embeddings import embed_texts
 
         profile = await self._models.resolve_profile(workspace_id, embed_profile or None)
@@ -250,6 +260,8 @@ class ChunkWriter:
 
         if report_stage is not None:
             await report_stage(STAGE_INDEXING)
+        if heartbeat is not None:
+            heartbeat()
         await adapter.ensure_collection(workspace_id, kb_id, batch.dim)
         # Replace, never append: a re-run of the same document (a reingest, a
         # workflow re-firing on the same doc_key) must leave the KB holding one
@@ -269,6 +281,8 @@ class ChunkWriter:
             for ordinal, (piece, vector) in enumerate(zip(pieces, batch.vectors, strict=True))
         ]
         await adapter.upsert(workspace_id, kb_id, chunks)
+        if heartbeat is not None:
+            heartbeat()
         await self._record_embedding(workspace_id, kb_id, batch)
         await self.ledger_embedding(
             workspace_id, batch, node_id=ledger_node_id, run_id=run_id or None
@@ -291,6 +305,7 @@ class ChunkWriter:
                 chunks=[GraphChunk(id=chunk.id, text=chunk.text) for chunk in chunks],
                 graph_profile=graph_profile,
                 run_id=run_id or None,
+                heartbeat=heartbeat,
             )
             graph_warning = result.warning
         return StoredChunks(

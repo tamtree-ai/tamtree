@@ -153,6 +153,66 @@ async def test_ingest_upload_end_to_end(
     assert docrow.source_version == 1
 
 
+async def test_ingest_beats_the_heartbeat_through_every_stage(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """The whole point of W1: the activity's heartbeat reaches the pipeline.
+
+    `KbIngestWorkflow` runs this activity with `heartbeat_timeout=90s`, and for
+    the whole of P6.1 nothing in the ingest path called it — so one document had
+    90 seconds of wall clock for fetch → parse → chunk → embed → upsert, not the
+    30 minutes the workflow declares beside it.
+
+    Asserted as a count across stages rather than a single call, because one beat
+    at the top would satisfy "it heartbeats" and still time out on anything
+    large. The stages that must each produce at least one: fetching, parsing,
+    embedding, indexing.
+    """
+    ws, _kb, doc = await _seed(admin_engine)
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", (" ".join(f"word{i}" for i in range(100))).encode())
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+
+    beats = 0
+
+    def beat() -> None:
+        nonlocal beats
+        beats += 1
+
+    ingestor = ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    )
+    result = await ingestor.ingest(plan, heartbeat=beat)
+
+    assert result.chunk_count > 1
+    assert beats >= 4, f"expected a beat per stage at least, got {beats}"
+
+
+async def test_ingest_survives_a_heartbeat_that_raises(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """A failed beat must not lose an ingest that has already done the work.
+
+    Same contract as `report_stage` (D-K6), and for a stronger reason: by the
+    time the later stages beat, the document has been fetched, parsed and
+    embedded. Dropping all of that because a liveness signal lost a race would
+    be the pipeline defeating itself.
+    """
+    ws, _kb, doc = await _seed(admin_engine)
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", (" ".join(f"word{i}" for i in range(100))).encode())
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+
+    def beat() -> None:
+        raise RuntimeError("activity is not registered on this worker")
+
+    ingestor = ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    )
+    result = await ingestor.ingest(plan, heartbeat=beat)
+    assert result.chunk_count > 1
+
+
 async def test_reingest_replaces_chunks(
     engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
 ) -> None:

@@ -860,6 +860,10 @@ class ServerIngestor:
                     f"source yielded {doc.uri!r} with no content_ref; `fetch` must return fetched "
                     "documents — use `ctx.emit_child` to record something discovered but unread"
                 )
+            # Per document, not just at the stage boundary: a source yielding
+            # many parts spends the whole fetch inside this one loop, and the
+            # `fetching` beat fired before it started.
+            ctx.beat()
             data = await self._object_store.get_bytes(doc.content_ref)
             if data is None:
                 raise RuntimeError(f"content {doc.content_ref!r} missing from the object store")
@@ -903,6 +907,10 @@ class ServerIngestor:
         # both answer the same way for every part of one document.
         redactor = self._redactor(prep, plan.workspace_id)
         for doc, data in fetched:
+            # Same reason as the fetch loop: parse, redact, prep and chunk all
+            # happen per document inside this body, and the `parsing` beat fired
+            # once before any of it.
+            ctx.beat()
             # P4.1: rows or prose. The record route needs a field map *and* a
             # format it recognises — a mapped document served as `text/html` is
             # not silently reinterpreted, it just takes the prose path, because
@@ -1023,6 +1031,10 @@ class ServerIngestor:
             graph_enabled=plan.graph_enabled,
             graph_profile=plan.graph_profile,
             report_stage=_ingest_stage_reporter(ctx),
+            # The raw callable as well as the reporter: the tail's stages are
+            # the long ones, so the beat has to reach inside its loops, not only
+            # the boundaries `report_stage` already covers.
+            heartbeat=ctx.beat,
         )
         # P10.1: an incomplete graph is advisory, not an error — the document is
         # indexed and searchable either way — so it joins the same note the DOM

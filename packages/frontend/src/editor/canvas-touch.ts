@@ -24,6 +24,8 @@
 
 import { useStore } from '@xyflow/react';
 
+import { FRAME_HEADER } from './subflow-projection';
+
 /** Past this the control would grow without bound as the canvas zooms out —
  *  2.2 is zoom ≈ 0.45, below which the tile is a chip and its controls are
  *  hidden anyway. */
@@ -32,17 +34,34 @@ export const MAX_COUNTER_SCALE = 2.2;
 /** How much to grow a canvas control so it lands at its declared size on
  *  screen. Never shrinks anything: above zoom 1 a control is already over the
  *  floor, and growing it there would make a zoomed-in canvas look broken. */
-export function counterScale(zoom: number): number {
+export function counterScale(zoom: number, cap: number = MAX_COUNTER_SCALE): number {
   if (!Number.isFinite(zoom) || zoom >= 1) return 1;
-  if (zoom <= 0) return MAX_COUNTER_SCALE;
-  return Math.min(1 / zoom, MAX_COUNTER_SCALE);
+  if (zoom <= 0) return cap;
+  return Math.min(1 / zoom, cap);
 }
 
 /** The live counter-scale for the canvas this component is rendered inside.
- *  One hook so `TamtreeNode` and `SubflowGroupNode` cannot drift apart. */
-export function useCanvasCounterScale(): number {
-  return useStore((state) => counterScale(state.transform[2]));
+ *  One hook so `TamtreeNode` and `SubflowGroupNode` cannot drift apart.
+ *
+ *  `cap` is for a control inside a box it must not outgrow: the sub-workflow
+ *  frame's header is a fixed 56px, so its buttons can only grow to 56/44 before
+ *  they hang out of the bar they sit in. Capping is the honest trade — those
+ *  two controls stop short of the floor at deep zoom-out rather than spilling
+ *  over the frame — and it beats raising `FRAME_HEADER`, which is shared with
+ *  the projection's geometry and would move the frame's contents for everyone,
+ *  mouse users included. */
+export function useCanvasCounterScale(cap?: number): number {
+  return useStore((state) => counterScale(state.transform[2], cap));
 }
+
+/** The touch floor phase 1 set — Apple's HIG minimum. */
+export const TAP_FLOOR_PX = 44;
+
+/** The cap for a control inside the sub-workflow frame's header: the header's
+ *  own height over the floor the control is trying to reach. Derived from
+ *  `FRAME_HEADER` rather than from a copy of 56, so raising the frame header
+ *  raises this with it. */
+export const FRAME_HEADER_COUNTER_CAP = FRAME_HEADER / TAP_FLOOR_PX;
 
 /** The inline style a counter-scaled control carries. Paired with the
  *  `canvas-counter` utility, which applies it only on a coarse pointer.
@@ -56,5 +75,33 @@ export function counterScaleStyle(
   return {
     ['--canvas-counter' as string]: String(scale),
     ['--canvas-counter-origin' as string]: origin,
+  };
+}
+
+/**
+ * F3 — make a canvas control respond to a real tap.
+ *
+ * A tap on a canvas control did nothing in an emulated-touch context while
+ * clicking worked everywhere; phase 2 recorded it as a harness limitation and
+ * weakened the test around it. It is not one. Chromium synthesizes a `click`
+ * from a touch sequence only when nothing calls `preventDefault` on the way —
+ * and React Flow's pane and node handlers do exactly that to own panning and
+ * dragging, so the synthetic click never arrives for an element inside the
+ * canvas. `nodrag`/`nopan` stop the *gesture*; they do not put the click back.
+ *
+ * So a canvas control activates on `pointerup` as well, for touch pointers
+ * only — a mouse still goes through `click`, which is what keyboard activation
+ * produces too, so neither route fires twice.
+ */
+export function canvasTapProps(handler: () => void): {
+  onPointerUp: (event: React.PointerEvent) => void;
+} {
+  return {
+    onPointerUp: (event) => {
+      if (event.pointerType !== 'touch') return;
+      event.stopPropagation();
+      event.preventDefault();
+      handler();
+    },
   };
 }

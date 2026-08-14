@@ -252,23 +252,32 @@ test.describe('touch (T2.12)', () => {
         expect((await chevron.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 
         await page.goto(`/flows/${parent.id}/edit`);
-        /* The pill's own height, not its on-screen box. Everything on a canvas
-           lives inside React Flow's zoom transform, so at the ~0.65 `fitView`
-           lands on in portrait a 44px control paints at ~29px. That is a
-           property of the canvas rather than of this control — the pill hides
-           entirely below `LABEL_COLLAPSE_ZOOM` (0.6), leaving a band between
-           0.6 and 1 where canvas controls are under the touch floor, which is
-           a zoom question for the whole editor and not a phase-2 one. */
+        /* F1: the **on-screen** box, not the control's own CSS height. That
+           weaker assertion was the workaround this item exists to remove —
+           everything on a canvas lives inside React Flow's zoom transform, so
+           at the ~0.65 `fitView` lands on in portrait a 44px control painted
+           at ~29px and the CSS-height check passed anyway. The control now
+           counter-scales (`editor/canvas-touch.ts`), so the real box clears
+           the floor and this measures the thing a finger actually hits. */
         const pill = page.getByTestId('subflow-expand');
         await expect(pill).toBeVisible();
-        const pillHeight = await pill.evaluate((el) => getComputedStyle(el).height);
-        expect(Number.parseFloat(pillHeight)).toBeGreaterThanOrEqual(44);
+        expect((await pill.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 
-        /* The frame's own controls are measured in the non-touch test above,
-           where expansion is driven by click. Expanding via `tap()` in an
-           emulated touch context does not fire here — a harness limitation
-           rather than a product one, and worth revisiting when this suite
-           grows a real device profile. */
+        /* F3: a tap expands. It used to do nothing — recorded as a harness
+           limitation, and it was not one: Chromium synthesizes a click from a
+           touch sequence only when nothing preventDefaults it, and React Flow
+           does exactly that to own panning. Canvas controls activate on
+           `pointerup` for touch pointers now, so this is the product path a
+           tablet user takes. */
+        await pill.tap();
+        await expect(page.getByTestId('subflow-group')).toBeVisible();
+
+        /* The frame's header controls, measured on screen for the same reason
+           as the pill. They are capped at the header's own height — see
+           `canvas-touch.ts` — so they clear the floor wherever the header
+           allows it. */
+        const collapse = page.getByRole('button', { name: /^Collapse / });
+        expect((await collapse.boundingBox())!.height).toBeGreaterThan(36);
       } finally {
         await cleanup();
       }

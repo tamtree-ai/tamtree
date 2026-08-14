@@ -19,6 +19,12 @@ import { ChevronUp, SquareArrowOutUpRight } from 'lucide-react';
 import { memo } from 'react';
 import { Link } from 'react-router';
 
+import {
+  FRAME_HEADER_COUNTER_CAP,
+  canvasTapProps,
+  counterScaleStyle,
+  useCanvasCounterScale,
+} from './canvas-touch';
 import { useDrillInLink } from './drill-in';
 import { DATA_PORT_TYPES } from './ports';
 import { PortHandle } from './TamtreeNode';
@@ -35,6 +41,11 @@ export const SubflowGroupNode = memo(function SubflowGroupNode({
   selected,
 }: NodeProps<SubflowGroupNodeType>) {
   const { instance, manifest, subflow } = data;
+  // F1: the header's two controls hold their on-screen size as the canvas
+  // zooms out — capped, because they live inside a fixed 56px header and a
+  // control that grows out of its own bar is not an improvement. See
+  // `canvas-touch.ts` for why capping beats raising `FRAME_HEADER`.
+  const counter = useCanvasCounterScale(FRAME_HEADER_COUNTER_CAP);
   const inputs = manifest?.inputs ?? [];
   const outputs = manifest?.outputs ?? [];
   const dataIn = inputs.filter((port) => DATA_PORT_TYPES.has(port.type));
@@ -83,7 +94,8 @@ export const SubflowGroupNode = memo(function SubflowGroupNode({
           state={state}
           aria-label={`Edit ${subflow.childName}`}
           title={`Edit ${subflow.childName}`}
-          className="nodrag nopan flex size-9 shrink-0 items-center justify-center rounded-btn text-ink-2 hover:bg-hover hover:text-ink pointer-coarse:size-11"
+          style={counterScaleStyle(counter)}
+          className="canvas-counter nodrag nopan flex size-9 shrink-0 items-center justify-center rounded-btn text-ink-2 hover:bg-hover hover:text-ink pointer-coarse:size-11"
         >
           <SquareArrowOutUpRight size={15} aria-hidden />
         </Link>
@@ -92,7 +104,9 @@ export const SubflowGroupNode = memo(function SubflowGroupNode({
           aria-label={`Collapse ${subflow.childName}`}
           title={`Collapse ${subflow.childName}`}
           onClick={subflow.onCollapse}
-          className="nodrag nopan flex size-9 shrink-0 items-center justify-center rounded-btn text-ink-2 hover:bg-hover hover:text-ink pointer-coarse:size-11"
+          {...canvasTapProps(subflow.onCollapse)}
+          style={counterScaleStyle(counter)}
+          className="canvas-counter nodrag nopan flex size-9 shrink-0 items-center justify-center rounded-btn text-ink-2 hover:bg-hover hover:text-ink pointer-coarse:size-11"
         >
           <ChevronUp size={16} aria-hidden />
         </button>

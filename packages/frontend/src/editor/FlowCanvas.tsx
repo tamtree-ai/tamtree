@@ -53,6 +53,7 @@ import { CanvasFurniture } from './CanvasFurniture';
 import { CommandPalette, type Command } from './CommandPalette';
 import { EmptyCanvasState } from './EmptyCanvasState';
 import { AddStepDialog } from './AddStepDialog';
+import { CanvasActionsProvider } from './canvas-actions';
 import { DrillInProvider, drillInTarget, type TrailStep } from './drill-in';
 import { SubflowGroupNode, SUBFLOW_HEADER_CLASS } from './SubflowGroupNode';
 import { childFlowId, isChildFlowStep } from './subflow-nodes';
@@ -1027,6 +1028,10 @@ function FlowCanvasInner({
      arming the canvas; the blur/visibility reset stops the class sticking when
      the tab is switched away mid-hold. */
   const [pickerOpen, setPickerOpen] = useState(false);
+  /* The step a `+` on a tile was pressed on, so the dialog appends after *that*
+     step rather than after whatever happened to be selected. Null for every
+     other route into the dialog, which keeps their behaviour unchanged. */
+  const [addAfterId, setAddAfterId] = useState<string | null>(null);
   /* Search text the picker opens with — ⌘K hands over a query that matched no
      command rather than dead-ending on it. Cleared with the picker. */
   const [pickerQuery, setPickerQuery] = useState<string | undefined>(undefined);
@@ -1747,6 +1752,26 @@ function FlowCanvasInner({
       });
     },
     [addNode, appendAfter, composerBusy, nodes, screenToFlowPosition, selectedId],
+  );
+
+  /* The tile's trailing `+`: append after the step it belongs to, whatever is
+     selected. `appendAfter` already does the placement and the main→main wire;
+     this only supplies a different anchor. */
+  const addAfterStep = useCallback(
+    (nodeId: string, manifest: NodeManifest) => {
+      if (composerBusy) return;
+      const anchor = nodes.find((node) => node.id === nodeId);
+      if (anchor) appendAfter(anchor, manifest);
+      setAddAfterId(null);
+    },
+    [appendAfter, composerBusy, nodes],
+  );
+
+  /* Handed to the tiles by context — see `canvas-actions.tsx` for why not
+     through node data. */
+  const canvasActions = useMemo(
+    () => ({ onAddAfter: composerBusy ? undefined : (nodeId: string) => setAddAfterId(nodeId) }),
+    [composerBusy],
   );
 
   const onDragOver = useCallback(
@@ -2816,6 +2841,7 @@ function FlowCanvasInner({
             props. `null` while the composer holds the freeze — the affordance
             is already hidden, this is the second lock. */}
         <EdgeInsertContext.Provider value={composerBusy ? null : setInsertTarget}>
+        <CanvasActionsProvider value={canvasActions}>
         <ReactFlow
           // Member nodes are dispatched to `MemberNode` by their `type` string
           // at runtime; the cast keeps React Flow's node generic as `CanvasNode`
@@ -2913,6 +2939,7 @@ function FlowCanvasInner({
           <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--canvas-dot)" />
           <CanvasFurniture selectedId={selectedId} showMiniMap={showMiniMap} />
         </ReactFlow>
+        </CanvasActionsProvider>
         </EdgeInsertContext.Provider>
         {/* Pipeline only: a crew keeps its sidebar palette, which carries its
             own "Build your crew" empty state, and two competing empty states
@@ -2989,11 +3016,12 @@ function FlowCanvasInner({
           second browsing UI for the second question is how you end up with two
           things to learn and two places for a bug to live. */}
       <AddStepDialog
-        open={pickerOpen || insertTarget !== null}
+        open={pickerOpen || insertTarget !== null || addAfterId !== null}
         onClose={() => {
           setPickerOpen(false);
           setPickerQuery(undefined);
           setInsertTarget(null);
+          setAddAfterId(null);
         }}
         manifests={manifests}
         excludeTypes={CREW_LEAD_TYPES}
@@ -3005,7 +3033,11 @@ function FlowCanvasInner({
         }
         eligibility={insertTarget ? insertEligibility : undefined}
         onPick={
-          insertTarget ? (manifest) => insertIntoEdge(insertTarget, manifest) : onPaletteAdd
+          insertTarget
+            ? (manifest) => insertIntoEdge(insertTarget, manifest)
+            : addAfterId
+              ? (manifest) => addAfterStep(addAfterId, manifest)
+              : onPaletteAdd
         }
       />
       <CommandPalette

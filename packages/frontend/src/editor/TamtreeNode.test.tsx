@@ -10,10 +10,11 @@
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReactFlow, ReactFlowProvider } from '@xyflow/react';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
+import { CanvasActionsProvider, type CanvasActions } from './canvas-actions';
 import type { CanvasNode, TamtreeNodeData } from './convert';
 import { TamtreeNode } from './TamtreeNode';
 import { LABEL_COLLAPSE_ZOOM, TILE_SIZE } from './tiles';
@@ -61,6 +62,7 @@ function renderNode(
   selected = false,
   zoom = 1,
   seedFlows?: SeedFlow[],
+  actions?: CanvasActions,
 ) {
   const node: CanvasNode = {
     id: 'each_ticket',
@@ -85,6 +87,7 @@ function renderNode(
     <QueryClientProvider client={client}>
       <MemoryRouter>
         <ReactFlowProvider>
+          <CanvasActionsProvider value={actions ?? {}}>
           <ReactFlow
             nodes={[node]}
             edges={[]}
@@ -92,6 +95,7 @@ function renderNode(
             defaultViewport={{ x: 0, y: 0, zoom }}
             minZoom={0.1}
           />
+          </CanvasActionsProvider>
         </ReactFlowProvider>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -344,5 +348,35 @@ describe('child-flow subtitle (workflow-v3 T2.1)', () => {
       { id: 'flow-1', name: 'Enrich leads', steps: 7 },
     ]);
     expect(within(container).queryByText('Enrich leads · 7 steps')).toBeNull();
+  });
+});
+
+/* The trailing `+` (phase 4 follow-on). Adding a step is `+`-driven since
+   T4.3, but every `+` was a *global* one whose anchor was whatever happened to
+   be selected — a guess on a canvas with a branch. */
+describe('the trailing +', () => {
+  it('adds after the step it belongs to, not after the selection', () => {
+    const onAddAfter = vi.fn();
+    renderNode({}, true, 1, undefined, { onAddAfter });
+    fireEvent.click(screen.getByRole('button', { name: /Add a step after each_ticket/ }));
+    expect(onAddAfter).toHaveBeenCalledWith('each_ticket');
+  });
+
+  it('is absent when the canvas offers no add action (a read-only render)', () => {
+    renderNode({}, true);
+    expect(screen.queryByTestId('add-after')).toBeNull();
+  });
+
+  it('is absent on a step with no main output — every choice would fail to wire', () => {
+    const noOutputs = { ...LOOP_MANIFEST, outputs: [] };
+    renderNode({ manifest: noOutputs }, true, 1, undefined, { onAddAfter: vi.fn() });
+    expect(screen.queryByTestId('add-after')).toBeNull();
+  });
+
+  it('carries the counter-scale so it stays tappable at low zoom (F1)', () => {
+    renderNode({}, true, 0.65, undefined, { onAddAfter: vi.fn() });
+    const plus = screen.getByTestId('add-after');
+    expect(plus.className).toContain('canvas-counter');
+    expect(plus.style.getPropertyValue('--canvas-counter')).toBe(String(1 / 0.65));
   });
 });

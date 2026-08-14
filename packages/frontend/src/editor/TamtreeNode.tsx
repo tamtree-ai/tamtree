@@ -51,6 +51,8 @@ import { Link } from 'react-router';
 import { listFlows } from '../lib/flows';
 import { listKnowledgeBases } from '../lib/knowledge';
 import { cn } from '../lib/utils';
+import { useCanvasActions } from './canvas-actions';
+import { canvasTapProps, counterScaleStyle, useCanvasCounterScale } from './canvas-touch';
 import type { CanvasNode } from './convert';
 import { isKnowledgeBound, knowledgeSubtitle } from './knowledge-nodes';
 import { isChildFlowStep, subflowSubtitle, type SubflowSummary } from './subflow-nodes';
@@ -235,6 +237,12 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
   // store is already the source of truth and only re-renders on change.
   const zoom = useStore((store) => store.transform[2]);
   const collapsed = zoom < LABEL_COLLAPSE_ZOOM;
+  // F1: a control declared at 44px paints at `44 × zoom`, so at the ~0.65
+  // `fitView` lands on in iPad portrait it is 28.6px — under the floor. The
+  // control counter-scales; the tile does not, because the tile shrinking is
+  // the whole point of zooming out.
+  const counter = useCanvasCounterScale();
+  const { onAddAfter } = useCanvasActions();
 
   // P12.2 TR10e: only registered triggers carry health, so the dot's presence
   // is itself the "this is live" signal.
@@ -294,6 +302,10 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
   const dataIn = inputs.filter((port) => DATA_PORT_TYPES.has(port.type));
   const aiIn = inputs.filter((port) => !DATA_PORT_TYPES.has(port.type));
   const dataOut = outputs.filter((port) => DATA_PORT_TYPES.has(port.type));
+  // Only a step that can feed another one offers to add one after it. A
+  // Respond to Webhook has no main output, and a `+` there would open a picker
+  // whose every choice fails to connect.
+  const hasMainOut = outputs.some((port) => port.name === 'main');
   const aiOut = outputs.filter((port) => !DATA_PORT_TYPES.has(port.type));
 
   return (
@@ -301,7 +313,7 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
        positioned and so contributes nothing to React Flow's measured node
        size — which is what keeps edges anchored to the tile's edges and keeps
        a long name from changing where a connection lands. */
-    <div className="relative" style={{ width: TILE_SIZE, height: TILE_SIZE }}>
+    <div className="group relative" style={{ width: TILE_SIZE, height: TILE_SIZE }}>
       <div
         data-state={state}
         title={tooltip}
@@ -373,6 +385,45 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
         {/* bottom-left is reserved for the note affordance — see header. */}
       </div>
 
+      {/* The trailing `+`: add the next step from the step it follows.
+          T4.3 made adding `+`-driven, but every `+` was a *global* one — the
+          floating Add step, ⌘K, an edge's insert — and the anchor was
+          whatever happened to be selected. On a canvas with a branch that is
+          a guess. Here the anchor is the tile you pressed, so "and then…" is
+          one gesture from the step you are reading.
+
+          Visible on the selected tile always, and on hover for a mouse. Not
+          on every tile at rest: a canvas of twelve steps would carry twelve
+          plus buttons, which is the node-library rail's clutter in a new
+          place. Counter-scaled like every other canvas control (F1). */}
+      {onAddAfter && hasMainOut && !collapsed && (
+        <button
+          type="button"
+          data-testid="add-after"
+          aria-label={`Add a step after ${label}`}
+          title={`Add a step after ${label}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            onAddAfter(instance.id);
+          }}
+          {...canvasTapProps(() => onAddAfter(instance.id))}
+          style={{
+            left: TILE_SIZE + 10,
+            top: TILE_SIZE / 2 - 14,
+            ...counterScaleStyle(counter, 'left center'),
+          }}
+          className={cn(
+            'canvas-counter nodrag nopan absolute z-[4] flex size-7 items-center justify-center rounded-full',
+            'border border-line-2 bg-surface text-ink-2 shadow-pop',
+            'transition-opacity duration-short ease-standard hover:bg-hover hover:text-ink',
+            'pointer-coarse:size-11',
+            selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
+          )}
+        >
+          <span className="text-base leading-none">+</span>
+        </button>
+      )}
+
       {/* -- the name, on a pill below the tile ---------------------------- */}
       <div
         className="pointer-events-none absolute left-1/2 z-[3] flex -translate-x-1/2 flex-col items-center gap-[5px]"
@@ -439,7 +490,11 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
               event.stopPropagation();
               expansion.onToggle();
             }}
-            className="nodrag nopan pointer-events-auto rounded-sm bg-surface-2 px-[7px] py-[2px] text-xs font-medium text-ink-2 hover:bg-hover hover:text-ink pointer-coarse:h-11 pointer-coarse:px-3"
+            // F3: a tap never became a click inside the canvas — React Flow
+            // preventDefaults the touch sequence to own panning.
+            {...canvasTapProps(expansion.onToggle)}
+            style={counterScaleStyle(counter, 'top center')}
+            className="canvas-counter nodrag nopan pointer-events-auto rounded-sm bg-surface-2 px-[7px] py-[2px] text-xs font-medium text-ink-2 hover:bg-hover hover:text-ink pointer-coarse:h-11 pointer-coarse:px-3"
           >
             {expansion.expanded ? 'Collapse ▴' : 'Expand ▾'}
           </button>

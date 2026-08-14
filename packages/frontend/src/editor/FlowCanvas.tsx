@@ -22,7 +22,7 @@ import {
   type IsValidConnection,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { PanelRightClose, PanelRightOpen, Repeat2, SlidersHorizontal } from 'lucide-react';
+import { PanelRightClose, PanelRightOpen, Plus, Repeat2, SlidersHorizontal } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -51,8 +51,7 @@ import type { UpstreamRef } from './InsertDataMenu';
 import { CanvasFurniture } from './CanvasFurniture';
 import { CommandPalette, type Command } from './CommandPalette';
 import { EmptyCanvasState } from './EmptyCanvasState';
-import { NodeLibraryRail } from './NodeLibraryRail';
-import { NodePickerPopover } from './NodePickerPopover';
+import { AddStepDialog } from './AddStepDialog';
 import { EDGE_TYPES } from './DataEdge';
 import {
   downstreamOf,
@@ -974,7 +973,6 @@ function FlowCanvasInner({
   const [paletteOpen, setPaletteOpen] = useState(false);
   /* Two pieces of canvas furniture ⌘K can toggle. Both live here rather than
      inside their components so a command and a click are the same edit. */
-  const [railOpen, setRailOpen] = useState(true);
   const [showMiniMap, setShowMiniMap] = useState(true);
   /* The connection a "+" was clicked on. Non-null puts the one picker into
      insert mode rather than opening a second one — same surface, different
@@ -1560,12 +1558,6 @@ function FlowCanvasInner({
         run: () => void fitView({ padding: 0.18, maxZoom: 1, duration: 200 }),
       },
       {
-        id: 'toggle-rail',
-        group: 'Actions',
-        label: railOpen ? 'Hide the node library' : 'Show the node library',
-        run: () => setRailOpen((value) => !value),
-      },
-      {
         id: 'toggle-minimap',
         group: 'Actions',
         label: showMiniMap ? 'Hide the minimap' : 'Show the minimap',
@@ -1604,7 +1596,6 @@ function FlowCanvasInner({
   }, [
     onTestRun,
     runPending,
-    railOpen,
     showMiniMap,
     dockOpen,
     toggleDock,
@@ -1632,6 +1623,26 @@ function FlowCanvasInner({
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [pickerOpen, insertTarget]);
+
+  /* T4.3: `/` opens the add-step dialog with the current selection as context —
+     the keyboard's own `+`, and the shortcut every canvas tool has trained
+     people to expect. Unmodified, so unlike ⌘K it *must* stand aside for text
+     input: a slash typed into a param field is a slash, and `isEditableTarget`
+     is the same guard undo/redo uses. It also stands aside for an open dialog,
+     including this one — reopening the picker from inside its own search box is
+     how you lose what you typed. */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (pickerOpen || insertTarget || paletteOpen) return;
+      if (isEditableTarget(event.target)) return;
+      if (composerBusy) return; // soft freeze (§20.3)
+      event.preventDefault();
+      setPickerOpen(true);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [pickerOpen, insertTarget, paletteOpen, composerBusy]);
 
   /* The prompt has done its job the moment the step is wired to anything, and
      it must not outlive the step itself (undo of the splice). Watching the
@@ -2278,17 +2289,11 @@ function FlowCanvasInner({
           read-through strip wrapped to two rows — its bottom row then sat below
           the viewport, and after 3.2b those tiles are the only way to reach
           persona/memory/guardrails config. */}
+      {/* T4.3: the node library rail used to sit here, between the toolbar and
+          the canvas — ~170px of header row, wrapping tab row and tile strip,
+          open whether or not you were adding a step. It is gone; adding is
+          `+`-driven and every `+` opens `AddStepDialog`. */}
       <div className="flex min-h-0 min-w-0 flex-col">
-        {!showCrewChat && (
-          <NodeLibraryRail
-            manifests={manifests}
-            excludeTypes={CREW_LEAD_TYPES}
-            onAdd={onPaletteAdd}
-            onBrowseAll={() => setPickerOpen(true)}
-            open={railOpen}
-            onOpenChange={setRailOpen}
-          />
-        )}
         <div
           ref={wrapper}
           className="relative min-h-0 min-w-0 flex-1"
@@ -2306,6 +2311,28 @@ function FlowCanvasInner({
             focusMode ? 'bottom-3 left-3' : 'left-3 top-3',
           )}
         >
+          {/* T4.3: with the rail gone this is the standing "add a step"
+              affordance — the one that does not require an edge to hover or an
+              empty canvas to be looking at. It rides the existing cluster
+              rather than becoming a second floating thing: the canvas already
+              has a pill here in both modes, and two competing floating clusters
+              is how a chrome diet grows its own chrome back. Pipeline only —
+              a crew builds from its palette column, not from the catalogue. */}
+          {definition.flow_type === 'pipeline' && (
+            <>
+              <button
+                type="button"
+                title="Add a step (/)"
+                disabled={composerBusy}
+                onClick={() => setPickerOpen(true)}
+                className="flex items-center gap-1.5 rounded px-2 py-1 text-sm font-semibold text-brand-ink hover:bg-brand-soft disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent pointer-coarse:min-h-[44px]"
+              >
+                <Plus className="h-4 w-4" aria-hidden />
+                Add step
+              </button>
+              <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />
+            </>
+          )}
           <button
             type="button"
             aria-label="Undo"
@@ -2552,12 +2579,14 @@ function FlowCanvasInner({
         )}
         </div>
       </div>
-      {/* One popup, two questions. The rail's "More" tile asks "what can I
-          add?"; an edge's "+" asks "what goes *here*?" — same catalogue, same
-          search, same keyboard, plus the eligibility rule for the position.
-          A second browsing UI for the second question is how you end up with
-          two things to learn and two places for a bug to live. */}
-      <NodePickerPopover
+      {/* T4.3: one dialog, every question. "What can I add?" (the floating Add
+          step, the empty-canvas CTA, ⌘K) and "what goes *here*?" (an edge's +)
+          are the same catalogue, the same search and the same keyboard, plus
+          the eligibility rule for the position — and where the step lands comes
+          from which affordance opened this, not from a second component. A
+          second browsing UI for the second question is how you end up with two
+          things to learn and two places for a bug to live. */}
+      <AddStepDialog
         open={pickerOpen || insertTarget !== null}
         onClose={() => {
           setPickerOpen(false);

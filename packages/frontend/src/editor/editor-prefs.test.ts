@@ -2,8 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   FOCUS_MODE_DEFAULT,
+  pushRecentStep,
   readDockOpen,
   readFocusMode,
+  readRecentSteps,
+  RECENT_STEPS_MAX,
   writeDockOpen,
   writeFocusMode,
 } from './editor-prefs';
@@ -58,6 +61,40 @@ describe('the focus-mode preference', () => {
     writeFocusMode('flow-1', false);
     expect(localStorage.getItem('tamtree.editor.focus.flow-1')).toBe('0');
     expect(readFocusMode('flow-1')).toBe(false);
+  });
+});
+
+describe('recently used steps', () => {
+  it('starts empty and records most-recent-first', () => {
+    expect(readRecentSteps()).toEqual([]);
+    pushRecentStep('tamtree.set');
+    pushRecentStep('tamtree.sort');
+    expect(readRecentSteps()).toEqual(['tamtree.sort', 'tamtree.set']);
+  });
+
+  it('moves a repeat pick to the front rather than duplicating it', () => {
+    pushRecentStep('tamtree.set');
+    pushRecentStep('tamtree.sort');
+    pushRecentStep('tamtree.set');
+    expect(readRecentSteps()).toEqual(['tamtree.set', 'tamtree.sort']);
+  });
+
+  it('never grows past the row it has to fit in', () => {
+    for (let i = 0; i < RECENT_STEPS_MAX + 4; i++) pushRecentStep(`tamtree.step${i}`);
+    const recent = readRecentSteps();
+    expect(recent).toHaveLength(RECENT_STEPS_MAX);
+    // The oldest fall off the end, not the front.
+    expect(recent[0]).toBe(`tamtree.step${RECENT_STEPS_MAX + 3}`);
+  });
+
+  it('reads a corrupt or wrongly-shaped entry as "no recents"', () => {
+    // No shortcut beats a dialog that will not open.
+    localStorage.setItem('tamtree.editor.recent-steps', 'not json');
+    expect(readRecentSteps()).toEqual([]);
+    localStorage.setItem('tamtree.editor.recent-steps', '{"nope":1}');
+    expect(readRecentSteps()).toEqual([]);
+    localStorage.setItem('tamtree.editor.recent-steps', '["ok", 7, null]');
+    expect(readRecentSteps()).toEqual(['ok']);
   });
 });
 

@@ -654,6 +654,23 @@ const CANVAS_MANIFESTS = new Map<string, NodeManifest>([
   [SET_MANIFEST.name, SET_MANIFEST],
 ]);
 
+/**
+ * Adds a step the way an author does since T4.3: the node library rail is
+ * deleted, so there is no tile to click on the canvas — every add opens
+ * `AddStepDialog` and picks from it. The card is disambiguated from the
+ * category row of the same name by ruling out the dialog's `nav`.
+ */
+function addStep(displayName: string) {
+  fireEvent.click(screen.getByRole('button', { name: 'Add step' }));
+  const dialog = screen.getByRole('dialog', { name: 'Add a step' });
+  // A card's accessible name is its display name *and* its description, so the
+  // match is a prefix rather than the whole string.
+  const card = within(dialog)
+    .getAllByRole('button', { name: new RegExp(`^${displayName}`) })
+    .find((button) => button.closest('nav') === null);
+  fireEvent.click(card!);
+}
+
 function triggerOnlyDefinition(): FlowDefinition {
   return {
     api_version: 'tamtree.dev/v1',
@@ -709,7 +726,7 @@ describe('FlowCanvas undo/redo', () => {
     expect(redoButton).toBeDisabled();
 
     // Add a node from the palette → one undo entry.
-    fireEvent.click(screen.getByRole('button', { name: 'Set fields' }));
+    addStep('Set fields');
     await waitFor(() => expect(undoButton).toBeEnabled());
     await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
 
@@ -760,7 +777,7 @@ describe('FlowCanvas undo/redo', () => {
 
     // The trigger is selected (via focusNodeId), so this click-add goes
     // through appendAfter, not the unattached-drop addNode path.
-    fireEvent.click(screen.getByRole('button', { name: 'Set fields' }));
+    addStep('Set fields');
     await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
 
     const draft = drafts.at(-1)!;
@@ -791,7 +808,7 @@ describe('FlowCanvas undo/redo', () => {
       </QueryClientProvider>,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Set fields' }));
+    addStep('Set fields');
     await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
 
     // A Cmd-Z whose target is a text input inside the canvas must not undo —
@@ -983,10 +1000,13 @@ describe('the Composer on the canvas (§20.3)', () => {
     const stream = await startTurn();
     await screen.findByText('Composer is editing');
 
-    // The palette is inert: clicking a node type adds nothing to the draft.
+    // T4.3: adding is refused at the affordance rather than swallowed after the
+    // click — the Add step button is disabled, so the dialog never opens and
+    // there is nothing to pick from. `/` is held off for the same reason.
     const before = drafts.length;
-    fireEvent.click(screen.getByRole('button', { name: 'Set fields' }));
-    await waitFor(() => expect(screen.getByText('Composer is editing')).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Add step' })).toBeDisabled();
+    fireEvent.keyDown(document, { key: '/' });
+    expect(screen.queryByRole('dialog', { name: 'Add a step' })).toBeNull();
     expect(drafts.length).toBe(before);
     expect(drafts.at(-1)!.nodes).toHaveLength(1);
 
@@ -1000,8 +1020,8 @@ describe('the Composer on the canvas (§20.3)', () => {
     stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
     await waitFor(() => expect(screen.queryByText('Composer is editing')).toBeNull());
 
-    // Thawed: the same palette click now lands.
-    fireEvent.click(screen.getByRole('button', { name: 'Set fields' }));
+    // Thawed: the same add now lands.
+    addStep('Set fields');
     await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
   });
 
@@ -1012,7 +1032,7 @@ describe('the Composer on the canvas (§20.3)', () => {
     const { container } = mountCanvas(drafts);
 
     // Give the user something to undo: one palette add is one history entry.
-    fireEvent.click(screen.getByRole('button', { name: 'Set fields' }));
+    addStep('Set fields');
     await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
     const undoButton = screen.getByRole('button', { name: 'Undo' });
     await waitFor(() => expect(undoButton).toBeEnabled());
@@ -1064,7 +1084,7 @@ describe('the Composer on the canvas (§20.3)', () => {
     });
     // Nothing applied, and the canvas is editable again.
     expect(drafts.at(-1)!.nodes).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Set fields' }));
+    addStep('Set fields');
     await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
   });
 
@@ -2021,17 +2041,41 @@ describe('canvas empty state and command palette', () => {
     expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
   });
 
-  it('toggles the node library, and says which way it will go', async () => {
+  /* T4.3: the node library rail is gone — ~170px of header row, wrapping tab
+     row and tile strip between the toolbar and the canvas, open whether or not
+     you were adding anything. Nothing takes its vertical space now, and the
+     command that used to toggle it has nothing left to toggle. */
+  it('reserves nothing above the canvas for a library', async () => {
     renderCanvas(triggerOnlyDefinition());
     await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
-    expect(screen.getAllByRole('tab').length).toBeGreaterThan(0); // rail is open
-
-    fireEvent.keyDown(document, { key: 'k', metaKey: true });
-    fireEvent.click(screen.getByRole('button', { name: 'Hide the node library' }));
     expect(screen.queryAllByRole('tab')).toHaveLength(0);
 
     fireEvent.keyDown(document, { key: 'k', metaKey: true });
-    expect(screen.getByRole('button', { name: 'Show the node library' })).toBeInTheDocument();
+    const palette = screen.getByRole('dialog', { name: 'Command palette' });
+    expect(within(palette).queryByRole('button', { name: /node library/i })).toBeNull();
+  });
+
+  it('opens the add-step dialog from the canvas button', async () => {
+    renderCanvas(triggerOnlyDefinition());
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Add step' }));
+    expect(screen.getByRole('dialog', { name: 'Add a step' })).toBeInTheDocument();
+  });
+
+  it('opens it on "/" too, and leaves a slash typed into a field alone', async () => {
+    renderCanvas(triggerOnlyDefinition());
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+
+    // Unmodified, so unlike ⌘K it must stand aside for text input — a slash
+    // typed into a param field is a slash.
+    const field = document.createElement('input');
+    document.body.appendChild(field);
+    fireEvent.keyDown(field, { key: '/' });
+    expect(screen.queryByRole('dialog', { name: 'Add a step' })).toBeNull();
+    field.remove();
+
+    fireEvent.keyDown(document, { key: '/' });
+    expect(screen.getByRole('dialog', { name: 'Add a step' })).toBeInTheDocument();
   });
 
   it('toggles the minimap', async () => {

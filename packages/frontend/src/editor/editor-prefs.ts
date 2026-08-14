@@ -22,6 +22,12 @@ import { useCallback, useState } from 'react';
 
 const DOCK_KEY = 'tamtree.editor.dock';
 const FOCUS_PREFIX = 'tamtree.editor.focus.';
+const RECENT_KEY = 'tamtree.editor.recent-steps';
+
+/** How many steps the "Recently used" row carries. Six is one row of cards at
+ *  the dialog's width, and a "recent" list long enough to scroll is a second
+ *  catalogue to search rather than a shortcut. */
+export const RECENT_STEPS_MAX = 6;
 
 /**
  * Focus mode is the **landing state** (user decision, 2026-08-14, overriding
@@ -59,6 +65,43 @@ export function readDockOpen(): boolean {
 
 export function writeDockOpen(open: boolean): void {
   write(DOCK_KEY, open);
+}
+
+/**
+ * The step types this author reached for last, most recent first (T4.3).
+ *
+ * Per user rather than per flow: "the six nodes I actually use" is a fact about
+ * how someone builds, and the shortcut is worth most on a workflow they have
+ * not opened before. Stored as type names, never manifests — a name that no
+ * longer resolves (a plugin uninstalled since) is dropped at render time rather
+ * than pinned here, so the list cannot outlive what is installed.
+ */
+export function readRecentSteps(): string[] {
+  try {
+    const raw = localStorage.getItem(RECENT_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((entry): entry is string => typeof entry === 'string');
+  } catch {
+    // Unreadable or corrupt: no shortcut beats a dialog that will not open.
+    return [];
+  }
+}
+
+/** Records a pick. Moves an existing entry to the front rather than duplicating
+ *  it, and never grows past `RECENT_STEPS_MAX`. */
+export function pushRecentStep(typeName: string): string[] {
+  const next = [typeName, ...readRecentSteps().filter((name) => name !== typeName)].slice(
+    0,
+    RECENT_STEPS_MAX,
+  );
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+  } catch {
+    // storage unavailable: the pick still lands, it just is not remembered
+  }
+  return next;
 }
 
 /** Whether this flow opens in focus mode. */

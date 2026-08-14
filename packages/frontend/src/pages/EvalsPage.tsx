@@ -7,11 +7,10 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ListChecks } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button, Modal, fieldClass } from '../components/ui';
+import { Button, Field, Input, Label, Modal, PageHeader, TableSkeleton, Textarea, fieldClass } from '../components/ui';
 import {
   createEvalCase,
   createEvalSuite,
@@ -32,7 +31,6 @@ import { listFlows, listGates, removeGate, upsertGate, type StudioFlow } from '.
 import { formatTimestamp } from '../lib/format';
 import { listModelProfiles } from '../lib/models';
 import { cn } from '../lib/utils';
-import { usePageHeader } from '../layouts/AppShell';
 
 const RUN_POLL_MS = 1500;
 const TERMINAL_EVAL_RUN = new Set(['succeeded', 'failed']);
@@ -85,29 +83,32 @@ function NewSuiteDialog({ onClose, onCreated }: { onClose: () => void; onCreated
       }
     >
       <div className="space-y-3">
-        <div>
-          <label className="mb-1.5 block text-sm font-semibold text-ink-2" htmlFor="suite-name">
-            Name
-          </label>
-          <input
-            id="suite-name"
-            className={fieldClass}
-            placeholder="Refund answers"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-          />
-        </div>
-        <div>
-          <label className="mb-1.5 block text-sm font-semibold text-ink-2" htmlFor="suite-desc">
-            What does it protect? <span className="font-normal text-ink-3">(optional)</span>
-          </label>
-          <input
-            id="suite-desc"
-            className={fieldClass}
-            value={description}
-            onChange={(event) => setDescription(event.target.value)}
-          />
-        </div>
+        <Field htmlFor="suite-name" label="Name">
+          {(field) => (
+            <Input
+              {...field}
+              placeholder="Refund answers"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+            />
+          )}
+        </Field>
+        <Field
+          htmlFor="suite-desc"
+          label={
+            <>
+              What does it protect? <span className="font-normal normal-case">(optional)</span>
+            </>
+          }
+        >
+          {(field) => (
+            <Input
+              {...field}
+              value={description}
+              onChange={(event) => setDescription(event.target.value)}
+            />
+          )}
+        </Field>
         {create.isError && (
           <p className="text-sm text-danger-ink">
             {create.error instanceof Error ? create.error.message : 'Couldn’t create the suite.'}
@@ -173,37 +174,36 @@ function NewCaseDialog({ suite, onClose }: { suite: EvalSuite; onClose: () => vo
       }
     >
       <div className="space-y-3">
+        <Field htmlFor="case-name" label="Name">
+          {(field) => (
+            <Input
+              {...field}
+              placeholder="EU order — who pays duties?"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+            />
+          )}
+        </Field>
+        <Field
+          htmlFor="case-message"
+          label="What does the customer say?"
+          hint="Tip: the best checks come from real runs — open any run and press “Add to eval suite”."
+        >
+          {(field) => (
+            <Textarea
+              {...field}
+              rows={3}
+              value={message}
+              onChange={(event) => setMessage(event.target.value)}
+            />
+          )}
+        </Field>
         <div>
-          <label className="mb-1.5 block text-sm font-semibold text-ink-2" htmlFor="case-name">
-            Name
-          </label>
-          <input
-            id="case-name"
-            className={fieldClass}
-            placeholder="EU order — who pays duties?"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-          />
-        </div>
-        <div>
-          <label className="mb-1.5 block text-sm font-semibold text-ink-2" htmlFor="case-message">
-            What does the customer say?
-          </label>
-          <textarea
-            id="case-message"
-            rows={3}
-            className={fieldClass}
-            value={message}
-            onChange={(event) => setMessage(event.target.value)}
-          />
-          <p className="mt-1 text-sm text-ink-3">
-            Tip: the best checks come from real runs — open any run and press “Add to eval suite”.
-          </p>
-        </div>
-        <div>
-          <p className="mb-1.5 text-sm font-semibold text-ink-2">
+          {/* A group of rule rows, not one control — `Label as="span"` rather
+              than a label element pointing at nothing. */}
+          <Label as="span" className="mb-1.5 block">
             What must be true about the answer?
-          </p>
+          </Label>
           <div className="space-y-2">
             {rules.map((rule, index) => (
               <div key={index} className="flex items-center gap-2">
@@ -217,9 +217,8 @@ function NewCaseDialog({ suite, onClose }: { suite: EvalSuite; onClose: () => vo
                   <option value="contains">must say</option>
                   <option value="not_contains">must not say</option>
                 </select>
-                <input
+                <Input
                   aria-label={`Rule ${index + 1} text`}
-                  className={fieldClass}
                   value={rule.text}
                   onChange={(event) => setRule(index, { text: event.target.value })}
                 />
@@ -434,7 +433,7 @@ function RunsCard({ suite }: { suite: EvalSuite }) {
               {opened && (
                 <div className="space-y-1.5 px-6 pb-3">
                   {run.error && <p className="text-sm text-danger-ink">{run.error}</p>}
-                  {detail.isLoading && <p className="text-sm text-ink-3">Loading…</p>}
+                  {detail.isLoading && <TableSkeleton rows={2} columns={3} />}
                   {(detail.data?.results ?? []).map((outcome) => (
                     <div key={outcome.case_id} className="flex items-start gap-2">
                       <span
@@ -554,12 +553,12 @@ function GatesCard({ suite }: { suite: EvalSuite }) {
               </option>
             ))}
           </select>
-          <input
+          <Input
             aria-label="Pass threshold percent"
             type="number"
             min={0}
             max={100}
-            className={cn(fieldClass, 'w-20 shrink-0')}
+            className="w-20 shrink-0"
             value={threshold}
             onChange={(event) => setThreshold(event.target.value)}
           />
@@ -592,9 +591,7 @@ function SuiteSettings({ suite }: { suite: EvalSuite }) {
 
   return (
     <div className="flex items-center gap-3">
-      <label className="text-sm text-ink-3" htmlFor="suite-judge">
-        Grading model
-      </label>
+      <Label htmlFor="suite-judge">Grading model</Label>
       <select
         id="suite-judge"
         className={cn(fieldClass, 'w-56')}
@@ -619,7 +616,6 @@ function SuiteSettings({ suite }: { suite: EvalSuite }) {
 // -- page ---------------------------------------------------------------------
 
 export function EvalsPage() {
-  usePageHeader({ title: 'Evaluations', icon: ListChecks });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
 
@@ -629,15 +625,11 @@ export function EvalsPage() {
 
   return (
     <div className="p-8">
-      <div className="flex items-start justify-between">
-        <div>
-          <p className="mt-1 max-w-2xl text-sm text-ink-3">
-            Test conversations that keep your agents honest. Before a new version can go live it
-            must pass its checks — like tests for software, but written in plain language.
-          </p>
-        </div>
-        <Button onClick={() => setCreating(true)}>+ New suite</Button>
-      </div>
+      <PageHeader
+        title="Evaluations"
+        lede="Test conversations that keep your agents honest. Before a new version can go live it must pass its checks — like tests for software, but written in plain language."
+        actions={<Button onClick={() => setCreating(true)}>New suite</Button>}
+      />
 
       {items.length === 0 && !suites.isLoading && (
         <div className="mt-8 rounded border border-dashed border-line-2 bg-surface p-10 text-center">

@@ -29,7 +29,7 @@ import { AgentConfigSections } from '../components/attachments/AgentConfigSectio
 import { useAgentEditor } from '../components/attachments/useAgentEditor';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
 import { TemplateOriginChip } from '../components/TemplateOriginChip';
-import { Button, MetaBar, PageHeader, Skeleton, StickyActionBar, useToast } from '../components/ui';
+import { Button, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, MetaBar, PageHeader, Skeleton, StickyActionBar, useToast } from '../components/ui';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { getAgentInsights } from '../lib/agents';
 import { AgentHeaderActions } from './AgentHeaderActions';
@@ -96,26 +96,14 @@ function DescriptionLede({
   );
 }
 
-/**
- * Task 7.5: the page centres its content but caps it — issue 12 was that the
- * cap (1080px) left a wide monitor mostly empty. Raised to 1280px, shared by
- * both branches below (skeleton and loaded) so they can't drift apart.
- */
-const DETAIL_PAGE_WRAPPER = 'mx-auto flex max-w-[1280px] flex-col gap-6';
-
-/**
- * Task 7.5: the extra width goes to the rail, not the editor column — long
- * prose lines hurt readability, so the instructions measure shouldn't grow
- * much past its old effective width. The editor track's max (760px) is a
- * fixed length, so the grid "maximizes" it first, up to that cap; only once
- * it's maxed does the leftover free space reach the rail's `1fr` track.
- * `minmax(0, …)` stays on the editor track, not a bare length — a bare
- * length still forces min-content sizing from an attachment row's `nowrap`
- * description and blew this layout to ~7700px at a 1440px viewport once
- * already (handover §4); `minmax(0, 760px)` keeps that fix while adding the
- * cap.
- */
-const DETAIL_GRID_COLUMNS = 'minmax(0, 760px) minmax(320px, 1fr)';
+/* Task 7.5's wrapper and grid were private constants here, shadowing the
+   exported ones by the same names — same measurements, separately maintained,
+   which is how two detail pages end up 40px apart and nobody can say which is
+   right. The exports carry the same reasoning (the 1280px cap, the extra width
+   going to the rail rather than the editor, and the mandatory `minmax(0, …)`
+   that keeps an attachment row's `nowrap` description from blowing the layout
+   to ~7700px), plus the one thing the fork could not: the grid is a class, so
+   it stacks under a container query below 880px of wrapper. */
 
 /**
  * Task 3.4 — a loading placeholder shaped like the real two-column layout
@@ -125,21 +113,21 @@ const DETAIL_GRID_COLUMNS = 'minmax(0, 760px) minmax(320px, 1fr)';
  */
 function AgentDetailPageSkeleton() {
   return (
-    <div className="p-8 pb-28">
+    <div className={DETAIL_PAGE_FRAME_STICKY}>
       <div className={DETAIL_PAGE_WRAPPER}>
         <div className="flex flex-col gap-3">
           <Skeleton className="h-4 w-16" />
           <Skeleton className="h-8 w-64" />
         </div>
-        <div className="grid gap-6" style={{ gridTemplateColumns: DETAIL_GRID_COLUMNS }}>
-          <div className="flex flex-col gap-5">
+        <div className={DETAIL_GRID}>
+          <div className={DETAIL_COLUMN}>
             <Skeleton className="h-48 rounded" />
             <Skeleton className="h-32 rounded" />
             <Skeleton className="h-32 rounded" />
             <Skeleton className="h-32 rounded" />
             <Skeleton className="h-40 rounded" />
           </div>
-          <div className="flex flex-col gap-4">
+          <div className={DETAIL_RAIL_SCROLLING}>
             <Skeleton className="h-32 rounded" />
             <Skeleton className="h-24 rounded" />
             <Skeleton className="h-32 rounded" />
@@ -199,9 +187,10 @@ export function AgentDetailPage() {
   const agent = agentQuery.data;
 
   return (
-    <div className="p-8 pb-28">
+    <div className={DETAIL_PAGE_FRAME_STICKY}>
       <div className={DETAIL_PAGE_WRAPPER}>
         <PageHeader
+          sticky
           eyebrow={
             <div className="flex flex-wrap items-center gap-2">
               <MetaBar
@@ -222,10 +211,29 @@ export function AgentDetailPage() {
               onChange={(value) => set('description', value)}
             />
           }
-          actions={<AgentHeaderActions agentId={id} form={form} />}
+          actions={
+            /* Cluster order: `AgentHeaderActions` is Duplicate plus the overflow
+               menu, then the one primary last. Save is `disabled` while the form
+               is clean rather than absent — a button that appears when you touch
+               a field is a button you cannot find before you touch one. */
+            <>
+              <AgentHeaderActions agentId={id} form={form} />
+              <Button
+                disabled={!dirty || save.isPending || form.name.trim() === ''}
+                onClick={() =>
+                  save.mutate(undefined, {
+                    onSuccess: () => toast('Saved.', 'success'),
+                    onError: () => toast('Could not save. Try again.', 'error'),
+                  })
+                }
+              >
+                {save.isPending ? 'Saving…' : 'Save'}
+              </Button>
+            </>
+          }
         />
 
-        <div className="grid gap-6" style={{ gridTemplateColumns: DETAIL_GRID_COLUMNS }}>
+        <div className={DETAIL_GRID}>
           <AgentConfigSections
             form={form}
             set={set}
@@ -236,7 +244,7 @@ export function AgentDetailPage() {
             catalogs={catalogs}
             variant="page"
           />
-          <div className="sticky top-20 flex flex-col gap-4 self-start">
+          <div className={DETAIL_RAIL_SCROLLING}>
             <AgentInsightsRail
               agent={agent}
               insights={insightsQuery.data}
@@ -265,22 +273,11 @@ export function AgentDetailPage() {
           )
         }
         actions={
-          <>
-            <Button variant="ghost" onClick={discard} disabled={save.isPending}>
-              Discard
-            </Button>
-            <Button
-              disabled={save.isPending || form.name.trim() === ''}
-              onClick={() =>
-                save.mutate(undefined, {
-                  onSuccess: () => toast('Saved.', 'success'),
-                  onError: () => toast('Could not save. Try again.', 'error'),
-                })
-              }
-            >
-              {save.isPending ? 'Saving…' : 'Save'}
-            </Button>
-          </>
+          /* No Save here — it lives in the sticky hero. This bar is what its
+             name says: notice that you have unsaved work, and the way out. */
+          <Button variant="ghost" onClick={discard} disabled={save.isPending}>
+            Discard
+          </Button>
         }
       />
     </div>

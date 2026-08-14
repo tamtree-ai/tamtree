@@ -29,7 +29,15 @@ export function AuthLayout({ children }: { children: ReactNode }) {
     <div className="grid min-h-screen min-[900px]:grid-cols-2">
       <div
         className="hidden flex-col p-14 text-white min-[900px]:flex"
-        style={{ background: 'linear-gradient(160deg, #3f1a06, #db5210 90%)' }}
+        /* Derived from `--brand`, not from two literals: this gradient was
+           `#3f1a06 → #db5210`, the pre-Meridian brand orange, so the one
+           full-bleed panel a signed-out visitor sees was the only surface in
+           the product still wearing the old colour. `color-mix` keeps the dark
+           stop tied to the token, so re-branding is one variable again. */
+        style={{
+          background:
+            'linear-gradient(160deg, color-mix(in oklab, var(--brand) 32%, black), var(--brand) 90%)',
+        }}
       >
         <div className="flex items-center gap-3">
           <SideLogo />

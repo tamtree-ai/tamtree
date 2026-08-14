@@ -129,12 +129,12 @@ describe('PolicyDetailPage', () => {
     mount();
 
     const editor = await screen.findByLabelText(/Policy text/);
-    // The save bar is not a permanent fixture — it appears when there is
-    // something to save, so there is nothing to click until the form is dirty.
-    expect(screen.queryByText('Save as v5')).toBeNull();
+    // Save lives in the sticky hero now, so it is on screen from the start and
+    // an edit is what makes it pressable rather than what makes it exist.
+    expect(screen.getByRole('button', { name: 'Save as v5' })).toBeDisabled();
 
     fireEvent.change(editor, { target: { value: 'Never invent discounts or dates.' } });
-    fireEvent.click(screen.getByText('Save as v5'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save as v5' }));
 
     await waitFor(() => {
       const patch = fetchMock.mock.calls.find(
@@ -152,14 +152,18 @@ describe('PolicyDetailPage', () => {
     mount();
 
     await screen.findByLabelText(/Policy text/);
-    // Nothing changed yet, so the bar — and with it the only way to save —
-    // is absent rather than present-and-disabled.
-    expect(screen.queryByText('Save as v5')).toBeNull();
+    // Nothing changed yet, so the only way to save is present-and-disabled —
+    // the guarantee is unchanged, it is the affordance that moved. The bar is
+    // still absent: it is the unsaved-changes notice, and there are none.
+    const save = screen.getByRole('button', { name: 'Save as v5' });
+    expect(save).toBeDisabled();
+    expect(screen.queryByText('You have unsaved changes.')).toBeNull();
 
     fireEvent.change(screen.getByLabelText(/Policy text/), { target: { value: 'changed' } });
-    const save = screen.getByText('Save as v5').closest('button') as HTMLButtonElement;
-    expect(save.disabled).toBe(false);
+    expect(save).toBeEnabled();
     expect(screen.getByText('You have unsaved changes.')).toBeTruthy();
+    // …and no second Save down in the bar.
+    expect(screen.getAllByRole('button', { name: /^Save/ })).toHaveLength(1);
   });
 
   it('lists the history and marks the live version', async () => {

@@ -191,7 +191,9 @@ function FieldControl(props: FieldControlProps) {
       return <CrewReferenceControl value={value} onChange={onChange} />;
 
     case 'loop_body_reference':
-      return <LoopBodyReferenceControl value={value} onChange={onChange} />;
+      // The label comes from the field: the same picker is "Loop body" on the
+      // Loop node and "Sub-workflow" on Run Sub-workflow.
+      return <LoopBodyReferenceControl value={value} onChange={onChange} label={field.label} />;
 
     case 'notice':
       return null; // rendered as a callout by the row, no control

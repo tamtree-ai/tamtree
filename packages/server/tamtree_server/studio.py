@@ -55,6 +55,7 @@ from tamtree_engine import (
     run_options_key,
     trigger_input_key,
 )
+from tamtree_engine.activities.pipeline import SUBWORKFLOW_TRIGGER_TYPES
 from tamtree_sdk import FlowDefinition, Item, PluginRegistry, ToolLimits, ToolSpec, WorkspaceContext
 from tamtree_sdk.ids import uuid7
 from temporalio.exceptions import WorkflowAlreadyStartedError
@@ -186,6 +187,10 @@ class StudioFlowOut(BaseModel):
     published_version: int
     is_active: bool
     publish_status: Literal["idle", "pending_gate", "blocked"] = "idle"
+    # P9.2/§WS2: does this flow carry a Sub-workflow Trigger, i.e. can a parent
+    # run it as a Run Sub-workflow target or a Loop body? Read from the
+    # published definition when there is one, else the draft (see `_FLOW_SELECT`).
+    has_subworkflow_trigger: bool = False
     folder_id: str | None = None  # flow organization (P9.3)
     description: str | None = None  # EntityCard's description slot (listing conformance)
     tags: list[FlowTagOut] = []
@@ -478,12 +483,37 @@ class RunOutputOut(BaseModel):
     ports: dict[str, list[dict[str, Any]]]
 
 
+# P9.2/§WS2: a flow is callable as a sub-workflow (Run Sub-workflow's target,
+# a Loop's body) only if it carries a Sub-workflow Trigger — the same test
+# `stage_subflow_input`/`stage_loop_iteration` apply to the child before they
+# start it. Computing it here is what lets the editor's picker offer only the
+# flows that can actually run, instead of letting the author pick any pipeline
+# and learn at run time. Node type names are code constants, never user input,
+# so inlining them as literals carries no injection surface — and keeping them
+# out of the bind params leaves every `_FLOW_SELECT` caller's params dict alone.
+_SUBFLOW_TRIGGER_LITERALS = ", ".join(f"'{name}'" for name in sorted(SUBWORKFLOW_TRIGGER_TYPES))
+
+# The *published* definition is what a parent actually loads and runs, so that
+# is what the flag reports; an unpublished flow is judged by its draft instead,
+# so a body still being built shows up in the picker as "publish first" rather
+# than vanishing from it. `jsonb_typeof` guards a definition whose `nodes` is
+# missing or malformed — `jsonb_array_elements` errors on a non-array.
+_SUBFLOW_DEFINITION = "COALESCE(v.definition, f.draft_definition)"
+_HAS_SUBWORKFLOW_TRIGGER = (
+    " EXISTS (SELECT 1 FROM jsonb_array_elements("
+    f"   CASE WHEN jsonb_typeof({_SUBFLOW_DEFINITION} -> 'nodes') = 'array'"
+    f"        THEN {_SUBFLOW_DEFINITION} -> 'nodes' ELSE '[]'::jsonb END) AS node(value)"
+    f"  WHERE node.value ->> 'type' IN ({_SUBFLOW_TRIGGER_LITERALS}))"
+    " AS has_subworkflow_trigger,"
+)
+
 _FLOW_SELECT = (
     "SELECT f.id, f.name, f.flow_type, f.draft_definition, f.task_queue, f.is_active,"
     " f.created_at, f.updated_at, f.folder_id, f.description,"
     " COALESCE(v.version, 0) AS published_version,"
     " (SELECT lv.status FROM flow_versions lv WHERE lv.flow_id = f.id"
     "  ORDER BY lv.version DESC LIMIT 1) AS latest_status,"
+    f"{_HAS_SUBWORKFLOW_TRIGGER}"
     " (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', t.id, 'name', t.name)"
     "   ORDER BY t.name), '[]'::jsonb) FROM flow_tags ft JOIN tags t ON t.id = ft.tag_id"
     "  WHERE ft.flow_id = f.id) AS tags, f.managed_by"
@@ -517,6 +547,7 @@ def _flow_out(row: Any) -> StudioFlowOut:
         published_version=row.published_version,
         is_active=row.is_active,
         publish_status=_publish_status(getattr(row, "latest_status", None)),
+        has_subworkflow_trigger=bool(row.has_subworkflow_trigger),
         folder_id=str(row.folder_id) if row.folder_id is not None else None,
         description=row.description,
         tags=[FlowTagOut(id=str(t["id"]), name=t["name"]) for t in row.tags],

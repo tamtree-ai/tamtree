@@ -77,6 +77,29 @@ def importable(tmp_path: Path) -> Iterator[Path]:
         sys.path.remove(str(tmp_path))
 
 
+@pytest.fixture(scope="module")
+def mypy_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """One mypy cache for the whole family matrix.
+
+    Each family renders a different package, but every one of them imports the
+    same SDK and the same stdlib behind it, and analysing *those* is ~95% of an
+    invocation. On a per-test `tmp_path` the cache is empty every time and all
+    thirteen families re-analyse them from cold: 30s, against 4s shared.
+
+    Module-scoped, not session-scoped, and that is load-bearing: mypy does not
+    lock its cache directory, so two workers writing one cache would corrupt it.
+    `--dist loadfile` (see the addopts note in pyproject.toml) keeps a file's
+    tests on a single worker, which is what makes one cache per *file* safe.
+    Sharing this across files would not be.
+
+    The render directory must stay per-test for the same reason it is safe to
+    share this: distinct source paths per family. Two families rendering to one
+    path would mean same-path-different-content, where mtime granularity decides
+    whether mypy notices — and a stale pass here defeats the point of the test.
+    """
+    return tmp_path_factory.mktemp("mypy_cache")
+
+
 def _load(family: str, root: Path, *, name: str) -> Any:
     _write(render_plugin_scaffold(name, family=family), root)
     module = importlib.import_module(name.replace("-", "_"))
@@ -265,7 +288,9 @@ def test_the_rendered_contract_suite_passes(family: str, tmp_path: Path) -> None
 
 
 @pytest.mark.parametrize("family", sorted(FAMILIES))
-def test_the_rendered_plugin_type_checks_under_strict_mypy(family: str, tmp_path: Path) -> None:
+def test_the_rendered_plugin_type_checks_under_strict_mypy(
+    family: str, tmp_path: Path, mypy_cache: Path
+) -> None:
     """The boot check verifies member *presence*; only mypy over the rendered
     implementation-plus-contract-test pair verifies **shape**. That pair is why
     the scaffold emits the test by default, so it is checked rather than assumed.
@@ -285,7 +310,7 @@ def test_the_rendered_plugin_type_checks_under_strict_mypy(family: str, tmp_path
             "--explicit-package-bases",
             "--namespace-packages",
             "--cache-dir",
-            str(tmp_path / ".mypy_cache"),
+            str(mypy_cache),
             str(root / pkg),
             str(root / "tests"),
         ],

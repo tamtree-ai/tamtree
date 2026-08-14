@@ -48,6 +48,16 @@ DRAFT_DEFINITION: dict[str, Any] = {
     "nodes_in_order": ["start", "greet"],
 }
 
+# The same flow rooted in a Sub-workflow Trigger — what makes it callable as a
+# Run Sub-workflow target or a Loop body (P9.2/§WS2).
+SUBFLOW_DEFINITION: dict[str, Any] = dict(
+    DRAFT_DEFINITION,
+    nodes=[
+        {"id": "start", "type": "tamtree.subworkflow_trigger", "position": [0.0, 0.0]},
+        DRAFT_DEFINITION["nodes"][1],
+    ],
+)
+
 
 @pytest.fixture(scope="module")
 async def temporal_env() -> AsyncIterator[WorkflowEnvironment]:
@@ -164,6 +174,46 @@ async def test_flow_draft_crud_roundtrip(api: httpx.AsyncClient) -> None:
     deleted = await api.delete(f"/api/flows/{flow['id']}", headers=CSRF)
     assert deleted.status_code == 204
     assert (await api.get(f"/api/flows/{flow['id']}")).status_code == 404
+
+
+async def test_flow_reports_whether_it_is_callable_as_a_subworkflow(
+    api: httpx.AsyncClient,
+) -> None:
+    """P9.2/§WS2: `has_subworkflow_trigger` is what lets the Loop/Run
+    Sub-workflow picker offer only the flows the engine will accept, instead of
+    every pipeline — the failure it replaces was "flow … has no Sub-workflow
+    Trigger" raised after the parent run had already started."""
+    plain = await _create_flow(api, name="ordinary flow")
+    assert plain["has_subworkflow_trigger"] is False
+
+    created = await api.post(
+        "/api/flows", json={"name": "loop body", "definition": SUBFLOW_DEFINITION}, headers=CSRF
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    # An unpublished sub-workflow still reports true (draft), so the picker can
+    # list it as "publish first" rather than hide a body still being built.
+    assert body["published_version"] == 0
+    assert body["has_subworkflow_trigger"] is True
+
+    published = await api.post(f"/api/flows/{body['id']}/publish", headers=CSRF)
+    assert published.status_code == 200, published.text
+    assert published.json()["has_subworkflow_trigger"] is True
+
+    # Draft edits do not change what a parent loads: the published version
+    # still carries the trigger, so the flag holds until the next publish.
+    edited = await api.put(
+        f"/api/flows/{body['id']}",
+        json={"name": "loop body", "definition": DRAFT_DEFINITION},
+        headers=CSRF,
+    )
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["has_subworkflow_trigger"] is True
+
+    listed = (await api.get("/api/flows")).json()["items"]
+    flags = {item["id"]: item["has_subworkflow_trigger"] for item in listed}
+    assert flags[body["id"]] is True
+    assert flags[plain["id"]] is False
 
 
 async def test_code_managed_flow_requires_override_to_hand_edit(

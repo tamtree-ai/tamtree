@@ -5423,6 +5423,11 @@ export interface components {
             flow_type: string;
             /** Folder Id */
             folder_id?: string | null;
+            /**
+             * Has Subworkflow Trigger
+             * @default false
+             */
+            has_subworkflow_trigger: boolean;
             /** Id */
             id: string;
             /** Is Active */

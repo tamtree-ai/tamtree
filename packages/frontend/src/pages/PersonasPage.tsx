@@ -7,7 +7,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Button, Table, TableFrame, Td, Th, Tr } from '../components/ui';
+import { Button, PageHeader, Table, TableFrame, TableSkeleton, Td, Th, Tr } from '../components/ui';
 import { EMPTY_PERSONA_FORM, PersonaFields, personaFormCanSave } from '../components/create/PersonaFields';
 import { formatTimestamp } from '../lib/format';
 import {
@@ -49,17 +49,15 @@ export function PersonasPage() {
 
   return (
     <div className="p-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold text-ink">Personas</h1>
-          <p className="mt-1 text-sm text-ink-3">
-            Voice and brand profiles your agents can use — tone, style, language, and examples.
-          </p>
-        </div>
-        <Button onClick={() => setAdding((open) => !open)}>
-          {adding ? 'Cancel' : 'Add persona'}
-        </Button>
-      </div>
+      <PageHeader
+        title="Personas"
+        lede="Voice and brand profiles your agents can use — tone, style, language, and examples. Write one here and attach it to any agent that should sound like it."
+        actions={
+          <Button onClick={() => setAdding((open) => !open)}>
+            {adding ? 'Cancel' : 'Add persona'}
+          </Button>
+        }
+      />
 
       {adding && (
         <div className="mt-6 rounded border border-line bg-surface p-5">
@@ -84,7 +82,7 @@ export function PersonasPage() {
         </div>
       )}
 
-      {personas.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
+      {personas.isLoading && <TableSkeleton className="mt-6" columns={4} />}
       {personas.isError && (
         <p className="mt-6 text-sm text-danger-ink">
           Couldn’t load your personas — refresh to try again.

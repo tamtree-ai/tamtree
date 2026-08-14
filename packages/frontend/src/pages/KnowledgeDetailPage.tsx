@@ -33,7 +33,7 @@ import {
 import { GraphProfileSelect } from '../components/knowledge/GraphProfileSelect';
 import { KnowledgeGraph } from '../components/knowledge/KnowledgeGraph';
 import { RerankProfileSelect } from '../components/knowledge/RerankProfileSelect';
-import { Button, ConfirmDialog, Disclosure, EmptyState, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, MetaBar, PageHeader, RailEmpty, RailStat, RailWidget, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton, Slider, StickyActionBar, Table, TagInput, Td, Th, Tr, useToast } from '../components/ui';
+import { Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, Disclosure, EmptyState, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, MetaBar, PageHeader, RailEmpty, RailStat, RailWidget, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton, Slider, StickyActionBar, Table, TagInput, Td, Th, Tr, useToast } from '../components/ui';
 import { usePageHeader, useLeaveGuard } from '../layouts/AppShell';
 import { ExtensionConfigForm, type ExtensionConfigValue } from '../components/knowledge/ExtensionConfigForm';
 import { TemplateOriginChip } from '../components/TemplateOriginChip';
@@ -357,13 +357,14 @@ export function patchFromDraft(kb: KnowledgeBase, draft: SettingsDraft): Knowled
   return patch;
 }
 
-/** The page frame, hoisted so the skeleton branch and the loaded branch cannot
- *  drift apart. `pb-28` clears the sticky save bar. */
-const FRAME = 'p-8 pb-28';
-const WRAPPER = 'mx-auto flex max-w-[1280px] flex-col gap-6';
-/** `minmax(0, …)` on the editor track is mandatory: a bare length takes its
- *  minimum from content min-width, and this page is full of `truncate` cells. */
-const GRID = 'minmax(0, 760px) minmax(320px, 1fr)';
+/* The frame, wrapper and grid were private constants here — the same three
+   measurements as the exports, hoisted for the same good reason (the skeleton
+   branch and the loaded branch cannot drift apart) and then maintained
+   separately from the other four detail pages, which is the drift that reason
+   was meant to prevent one level up. The exports carry the mandatory
+   `minmax(0, …)` this page needs for its `truncate` cells, and one thing the
+   fork could not: `DETAIL_GRID` is a class, so it stacks under a container
+   query below 880px of wrapper. */
 
 export function KnowledgeDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -375,11 +376,11 @@ export function KnowledgeDetailPage() {
     // Shaped like the real layout, so the page's proportions do not jump when
     // content swaps in.
     return (
-      <div className={FRAME}>
-        <div className={WRAPPER}>
+      <div className={DETAIL_PAGE_FRAME_STICKY}>
+        <div className={DETAIL_PAGE_WRAPPER}>
           <Skeleton className="h-9 w-64" />
-          <div className="grid gap-6" style={{ gridTemplateColumns: GRID }}>
-            <div className="flex flex-col gap-5">
+          <div className={DETAIL_GRID}>
+            <div className={DETAIL_COLUMN}>
               <Skeleton className="h-48 w-full" />
               <Skeleton className="h-64 w-full" />
             </div>
@@ -394,7 +395,7 @@ export function KnowledgeDetailPage() {
 
   if (!kb) {
     return (
-      <div className={FRAME}>
+      <div className={DETAIL_PAGE_FRAME_STICKY}>
         <p className="text-sm text-ink-3">This knowledge base doesn’t exist, or it was removed.</p>
       </div>
     );
@@ -510,9 +511,10 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
   }, [dirty]);
 
   return (
-    <div className={FRAME}>
-      <div className={WRAPPER}>
+    <div className={DETAIL_PAGE_FRAME_STICKY}>
+      <div className={DETAIL_PAGE_WRAPPER}>
         <PageHeader
+          sticky
           eyebrow={
             <div className="flex flex-wrap items-center gap-2">
               <MetaBar
@@ -572,6 +574,12 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                   </MenuItem>
                 </MenuContent>
               </Menu>
+              {/* Last in the cluster, and `disabled` rather than absent while
+                  the form is clean — a save button that appears when you touch
+                  a field is one you cannot find before you touch one. */}
+              <Button disabled={!dirty || save.isPending || !valid} onClick={() => save.mutate()}>
+                {save.isPending ? 'Saving…' : 'Save'}
+              </Button>
             </>
           }
         />
@@ -595,8 +603,8 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
           </Section>
         )}
 
-        <div className="grid gap-6" style={{ gridTemplateColumns: GRID }}>
-          <div className="flex flex-col gap-5">
+        <div className={DETAIL_GRID}>
+          <div className={DETAIL_COLUMN}>
             {/* Content first: the documents are what this page is about, and
                 they used to sit below the playground in a half-width column. */}
             <Section
@@ -781,7 +789,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
             </Disclosure>
           </div>
 
-          <div className="sticky top-20 flex flex-col gap-4 self-start">
+          <div className={DETAIL_RAIL_SCROLLING}>
             <SearchPlayground kb={kb} prefill={graphQuery} />
 
             <RailWidget icon={Boxes} label="Indexed with">
@@ -815,18 +823,13 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
           )
         }
         actions={
-          <>
-            <Button
-              variant="ghost"
-              disabled={save.isPending}
-              onClick={() => setDraft(draftFromKb(kb))}
-            >
-              Discard
-            </Button>
-            <Button disabled={save.isPending || !valid} onClick={() => save.mutate()}>
-              {save.isPending ? 'Saving…' : 'Save'}
-            </Button>
-          </>
+          <Button
+            variant="ghost"
+            disabled={save.isPending}
+            onClick={() => setDraft(draftFromKb(kb))}
+          >
+            Discard
+          </Button>
         }
       />
 

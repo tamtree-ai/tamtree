@@ -14,7 +14,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Button, Modal, fieldClass } from '../components/ui';
+import { Button, Input, Label, Modal, fieldClass } from '../components/ui';
 import { listFlows } from '../lib/flows';
 import { oppositeKind, type ConversionEligibility } from './conversion';
 import type { FlowSettings, VariableSpec } from './types';
@@ -87,12 +87,9 @@ export function FlowSettingsDialog({
     >
       <div className="space-y-5">
         <div>
-          <label
-            className="mb-1.5 block text-sm font-semibold text-ink-2"
-            htmlFor="error-flow"
-          >
+          <Label htmlFor="error-flow" className="mb-1.5 block">
             If this flow fails
-          </label>
+          </Label>
           <select
             id="error-flow"
             className={fieldClass}
@@ -168,9 +165,8 @@ function VariablesSection({
         {rows.map((row, index) => (
           <div key={index} className="rounded border border-line bg-surface-2 p-2.5">
             <div className="flex gap-2">
-              <input
+              <Input
                 aria-label={`Variable ${index + 1} name`}
-                className={fieldClass}
                 placeholder="draft_ready"
                 value={row.name}
                 onChange={(event) => update(index, { name: event.target.value })}
@@ -199,9 +195,9 @@ function VariablesSection({
                 Remove
               </Button>
             </div>
-            <input
+            <Input
               aria-label={`Variable ${index + 1} starting value`}
-              className={`${fieldClass} mt-2`}
+              className="mt-2"
               placeholder="Starting value (optional)"
               value={startingValueText(row.default)}
               onChange={(event) =>

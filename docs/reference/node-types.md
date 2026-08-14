@@ -420,7 +420,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `flow_id` | `string` | yes | — | The published flow to run at this step; it must start with a Sub-workflow Trigger. |
+| `flow_id` | `loop_body_reference` | yes | — | The published flow to run at this step; it must start with a Sub-workflow Trigger. |
 
 ## Human
 

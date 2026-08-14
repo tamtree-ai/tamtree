@@ -7,16 +7,15 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, LayoutTemplate } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button, Input, Modal, fieldClass } from '../components/ui';
+import { Button, Checkbox, Field, Input, Modal, PageHeader, TableSkeleton, fieldClass } from '../components/ui';
 import { ApiError } from '../lib/api';
 import { listCredentials } from '../lib/credentials';
 import { relativeTime } from '../lib/format';
 import { listModelProfiles } from '../lib/models';
-import { usePageHeader } from '../layouts/AppShell';
 import {
   fileToBase64,
   getInstall,
@@ -224,14 +223,12 @@ function ImportWizard({
             </p>
           )}
           {needsAcknowledgement && (
-            <label className="mr-auto flex items-center gap-2 text-sm text-ink-2">
-              <input
-                type="checkbox"
-                checked={acknowledged}
-                onChange={(event) => setAcknowledged(event.target.checked)}
-              />
-              I understand what this package can do
-            </label>
+            <Checkbox
+              className="mr-auto"
+              label="I understand what this package can do"
+              checked={acknowledged}
+              onChange={(event) => setAcknowledged(event.target.checked)}
+            />
           )}
           <Button variant="ghost" size="sm" onClick={onClose}>
             Cancel
@@ -287,37 +284,46 @@ function ImportWizard({
                     (credential) => credential.type === slot.type,
                   );
                   return (
-                    <div key={slot.slot} className="mt-2">
-                      <label
-                        htmlFor={`cred-${slot.slot}`}
-                        className="text-sm text-ink-2"
-                      >
-                        {slot.slot} <span className="text-ink-3">({slot.type})</span>
-                      </label>
-                      <select
-                        id={`cred-${slot.slot}`}
-                        className={`${fieldClass} mt-1`}
-                        value={credentialMap[slot.slot] ?? ''}
-                        onChange={(event) =>
-                          setCredentialMap((current) => ({
-                            ...current,
-                            [slot.slot]: event.target.value,
-                          }))
-                        }
-                      >
-                        <option value="">Choose a credential…</option>
-                        {matching.map((credential) => (
-                          <option key={credential.id} value={credential.id}>
-                            {credential.name}
-                          </option>
-                        ))}
-                      </select>
-                      {matching.length === 0 && (
-                        <p className="mt-1 text-sm text-warn-ink">
-                          No {slot.type} credential yet — add one under Credentials first.
-                        </p>
+                    <Field
+                      key={slot.slot}
+                      className="mt-2"
+                      htmlFor={`cred-${slot.slot}`}
+                      label={
+                        <>
+                          {slot.slot} <span className="text-ink-3">({slot.type})</span>
+                        </>
+                      }
+                      hint={
+                        matching.length === 0
+                          ? `No ${slot.type} credential yet — add one under Credentials first.`
+                          : undefined
+                      }
+                    >
+                      {/* A native `<select>`, which is what `fieldClass` is
+                          exported for. Radix `Select` is the richer control but
+                          it is not a drop-in for every one of these — see the
+                          class's own docstring. */}
+                      {(field) => (
+                        <select
+                          {...field}
+                          className={fieldClass}
+                          value={credentialMap[slot.slot] ?? ''}
+                          onChange={(event) =>
+                            setCredentialMap((current) => ({
+                              ...current,
+                              [slot.slot]: event.target.value,
+                            }))
+                          }
+                        >
+                          <option value="">Choose a credential…</option>
+                          {matching.map((credential) => (
+                            <option key={credential.id} value={credential.id}>
+                              {credential.name}
+                            </option>
+                          ))}
+                        </select>
                       )}
-                    </div>
+                    </Field>
                   );
                 })}
               </div>
@@ -327,29 +333,37 @@ function ImportWizard({
               <div>
                 <p className="text-sm font-semibold text-ink">Choose models</p>
                 {report.models.map((slot) => (
-                  <div key={slot.slot} className="mt-2">
-                    <label htmlFor={`model-${slot.slot}`} className="text-sm text-ink-2">
-                      {slot.slot} <span className="text-ink-3">({slot.capability})</span>
-                    </label>
-                    <select
-                      id={`model-${slot.slot}`}
-                      className={`${fieldClass} mt-1`}
-                      value={modelMap[slot.slot] ?? ''}
-                      onChange={(event) =>
-                        setModelMap((current) => ({
-                          ...current,
-                          [slot.slot]: event.target.value,
-                        }))
-                      }
-                    >
-                      <option value="">Choose a model profile…</option>
-                      {(profiles.data?.items ?? []).map((profile) => (
-                        <option key={profile.id} value={profile.id}>
-                          {profile.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  <Field
+                    key={slot.slot}
+                    className="mt-2"
+                    htmlFor={`model-${slot.slot}`}
+                    label={
+                      <>
+                        {slot.slot} <span className="text-ink-3">({slot.capability})</span>
+                      </>
+                    }
+                  >
+                    {(field) => (
+                      <select
+                        {...field}
+                        className={fieldClass}
+                        value={modelMap[slot.slot] ?? ''}
+                        onChange={(event) =>
+                          setModelMap((current) => ({
+                            ...current,
+                            [slot.slot]: event.target.value,
+                          }))
+                        }
+                      >
+                        <option value="">Choose a model profile…</option>
+                        {(profiles.data?.items ?? []).map((profile) => (
+                          <option key={profile.id} value={profile.id}>
+                            {profile.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </Field>
                 ))}
               </div>
             )}
@@ -420,17 +434,16 @@ function ImportSourceDialog({
             if (url.trim()) onPick({ url: url.trim() });
           }}
         >
-          <div className="flex flex-1 flex-col gap-1.5">
-            <label htmlFor="template-url" className="text-sm font-medium text-ink-2">
-              Or import from a URL
-            </label>
-            <Input
-              id="template-url"
-              placeholder="https://example.com/support-crew-template.zip"
-              value={url}
-              onChange={(event) => setUrl(event.target.value)}
-            />
-          </div>
+          <Field className="flex-1" htmlFor="template-url" label="Or import from a URL">
+            {(field) => (
+              <Input
+                {...field}
+                placeholder="https://example.com/support-crew-template.zip"
+                value={url}
+                onChange={(event) => setUrl(event.target.value)}
+              />
+            )}
+          </Field>
           <Button type="submit" variant="ghost" disabled={!url.trim()}>
             Fetch
           </Button>
@@ -465,7 +478,7 @@ function InstallResourceRow({ resource }: { resource: TemplateInstallResource })
   const label = resource.exists ? (resource.display_name ?? resource.slug) : resource.slug;
   const linkTo = resource.exists ? KIND_LINK[resource.kind]?.(resource.resource_id) : undefined;
   return (
-    <li className="flex items-center gap-2 py-1 text-[12.5px]">
+    <li className="flex items-center gap-2 py-1 text-xs">
       <span className="w-28 shrink-0 text-ink-3">{resource.kind}</span>
       {linkTo ? (
         <Link
@@ -478,7 +491,7 @@ function InstallResourceRow({ resource }: { resource: TemplateInstallResource })
         <span className={resource.exists ? 'text-ink-2' : 'text-ink-3 line-through'}>{label}</span>
       )}
       {!resource.exists && (
-        <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-[11px] text-ink-3">
+        <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-xs text-ink-3">
           deleted
         </span>
       )}
@@ -509,20 +522,20 @@ function InstallRow({
         aria-expanded={expanded}
         className="flex w-full items-center gap-3 px-4.5 py-3 text-left hover:bg-surface-2"
       >
-        <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-ink">
+        <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
           {install.package_name}{' '}
           <span className="font-normal text-ink-3">v{install.package_version}</span>
         </span>
-        <span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-[11.5px] text-ink-2">
+        <span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-xs text-ink-2">
           {sourceBadgeLabel(install.source_kind)}
         </span>
-        <span className="w-20 shrink-0 text-right text-[12px] text-ink-3">
+        <span className="w-20 shrink-0 text-right text-xs text-ink-3">
           {relativeTime(install.created_at)}
         </span>
-        <span className="w-28 shrink-0 truncate text-right text-[12px] text-ink-3">
+        <span className="w-28 shrink-0 truncate text-right text-xs text-ink-3">
           {install.imported_by_name ?? 'Unknown'}
         </span>
-        <span className="w-20 shrink-0 text-right text-[12px] tabular-nums text-ink-3">
+        <span className="w-20 shrink-0 text-right text-xs tabular-nums text-ink-3">
           {install.resource_count} {install.resource_count === 1 ? 'resource' : 'resources'}
         </span>
         <ChevronDown
@@ -532,9 +545,9 @@ function InstallRow({
       </button>
       {expanded && (
         <div className="border-t border-line bg-surface-2 px-4.5 py-3">
-          {detail.isLoading && <p className="text-[12.5px] text-ink-3">Loading…</p>}
+          {detail.isLoading && <TableSkeleton rows={2} columns={3} />}
           {detail.isError && (
-            <p className="text-[12.5px] text-danger-ink">
+            <p className="text-xs text-danger-ink">
               Couldn’t load this package’s resources.
             </p>
           )}
@@ -573,7 +586,7 @@ function InstalledPackages({
   if (installs.isError) {
     return (
       <div className="mb-8">
-        <h2 className="text-[14px] font-semibold text-ink">Installed packages</h2>
+        <h2 className="text-base font-semibold text-ink">Installed packages</h2>
         <p className="mt-3 text-sm text-danger-ink">Couldn’t load your installed packages.</p>
       </div>
     );
@@ -584,7 +597,7 @@ function InstalledPackages({
 
   return (
     <div className="mb-8">
-      <h2 className="text-[14px] font-semibold text-ink">Installed packages</h2>
+      <h2 className="text-base font-semibold text-ink">Installed packages</h2>
       <div className="mt-3 overflow-hidden rounded border border-line bg-surface">
         <ul>
           {items.map((install) => (
@@ -602,7 +615,6 @@ function InstalledPackages({
 }
 
 export function TemplatesPage() {
-  usePageHeader({ title: 'Templates', icon: LayoutTemplate });
   const gallery = useQuery({ queryKey: ['template-gallery'], queryFn: listGallery });
   const [picking, setPicking] = useState(false);
   const [source, setSource] = useState<TemplateSource | null>(null);
@@ -610,19 +622,15 @@ export function TemplatesPage() {
 
   return (
     <div className="p-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <p className="mt-1 text-sm text-ink-3">
-            Ready-made setups — install one, connect your own credentials and models, then make
-            it yours. Everything arrives as drafts.
-          </p>
-        </div>
-        <Button onClick={() => setPicking(true)}>Import from file or URL</Button>
-      </div>
+      <PageHeader
+        title="Templates"
+        lede="Ready-made setups — install one, connect your own credentials and models, then make it yours. Everything arrives as drafts."
+        actions={<Button onClick={() => setPicking(true)}>Import from file or URL</Button>}
+      />
 
       <InstalledPackages highlightInstallId={highlightInstallId} />
 
-      {gallery.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
+      {gallery.isLoading && <TableSkeleton className="mt-6" rows={4} columns={3} />}
       {gallery.isError && (
         <p className="mt-6 text-sm text-danger-ink">Couldn’t load the gallery.</p>
       )}

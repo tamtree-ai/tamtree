@@ -25,16 +25,17 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, LayoutGrid, MoreVertical, Pin, Plus, ShieldCheck, Sparkles, Table2 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { Download, MoreVertical, Pin, Plus, ShieldCheck } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { NewSkillDialog } from '../components/skills/NewSkillDialog';
 import { SkillImportDialog } from '../components/skills/SkillImportDialog';
 import { SkillStatusBadge, UpdateAvailableChip } from '../components/skills/SkillStatusBadge';
 import { useUpstreamSweep } from '../components/skills/useUpstreamSweep';
-import { Button, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, FilterChip, Identifier, IdentityTile, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
-import { usePageHeader } from '../layouts/AppShell';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterRow, Identifier, IdentityTile, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, PageHeader, Pagination, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { useListPipeline } from '../lib/list-pipeline';
+import { useListView } from '../lib/list-view';
 import { ApiError } from '../lib/api';
 import { formatTimestamp } from '../lib/format';
 import { usePinned } from '../lib/pinned';
@@ -51,32 +52,6 @@ import {
 } from '../lib/skill-card';
 import { deleteSkill, listSkills, type Skill } from '../lib/skills';
 import { cn } from '../lib/utils';
-
-type ViewMode = 'cards' | 'table';
-
-const VIEW_KEY = 'tamtree.skills.view';
-
-function storedView(): ViewMode {
-  try {
-    const value = localStorage.getItem(VIEW_KEY);
-    return value === 'cards' || value === 'table' ? value : 'cards';
-  } catch {
-    return 'cards';
-  }
-}
-
-function persistView(view: ViewMode) {
-  try {
-    localStorage.setItem(VIEW_KEY, view);
-  } catch {
-    // storage unavailable: the choice still applies for this page view
-  }
-}
-
-const VIEW_OPTIONS: { value: ViewMode; label: string; icon: typeof LayoutGrid }[] = [
-  { value: 'cards', label: 'Cards', icon: LayoutGrid },
-  { value: 'table', label: 'Table', icon: Table2 },
-];
 
 /** How often the list re-checks while a scan is outstanding. */
 const SCAN_POLL_MS = 5000;
@@ -138,6 +113,11 @@ function matchesTab(skill: Skill, tab: TabKey): boolean {
 }
 
 type SortKey = 'name' | 'updated' | 'attached';
+
+/** Sort always has a value; `defaultValue` is what stops the chip sitting
+ *  permanently brand-lit beside filters you genuinely have not touched. */
+const DEFAULT_SORT: SortKey = 'name';
+const PAGE_SIZE = 24;
 
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: 'name', label: 'Name' },
@@ -436,31 +416,6 @@ function SkillsStatStrip({ skills, loading }: { skills: Skill[]; loading: boolea
   );
 }
 
-function SkillCardSkeleton() {
-  return (
-    <div
-      aria-hidden
-      className="flex min-h-[128px] flex-col gap-3 rounded border border-line bg-surface p-4"
-    >
-      <div className="flex items-start gap-3">
-        <Skeleton className="h-10 w-10 shrink-0 rounded-md" />
-        <div className="min-w-0 flex-1 space-y-1.5 pt-0.5">
-          <Skeleton className="h-3.5 w-2/3" />
-          <Skeleton className="h-3 w-full" />
-        </div>
-      </div>
-      <div className="flex gap-1.5">
-        <Skeleton className="h-5 w-20 rounded-full" />
-        <Skeleton className="h-5 w-14 rounded-full" />
-      </div>
-      <div className="mt-auto flex items-center justify-between gap-2">
-        <Skeleton className="h-3 w-24" />
-        <Skeleton className="h-3 w-16" />
-      </div>
-    </div>
-  );
-}
-
 const LOADING_CARD_COUNT = 6;
 
 export function SkillsPage() {
@@ -482,8 +437,10 @@ export function SkillsPage() {
   const [status, setStatus] = useState<SkillFilter>('all');
   const [source, setSource] = useState<SourceFilter>('all');
   const [tab, setTab] = useState<TabKey>('all');
-  const [sort, setSort] = useState<SortKey>('name');
-  const [view, setView] = useState<ViewMode>(storedView);
+  const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
+  const [view, setView] = useListView('skills');
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [page, setPage] = useState(1);
   const [confirming, setConfirming] = useState<Skill | null>(null);
   const { pinned, toggle: togglePin, prune: prunePinned } = usePinned('skills');
 
@@ -497,25 +454,6 @@ export function SkillsPage() {
       toast('Skill deleted.', 'success');
     },
   });
-
-  const headerAction = useMemo(
-    () => (
-      <div className="flex items-center gap-2">
-        <Button
-          variant="ghost"
-          onClick={() => setImporting(true)}
-          icon={<Download className="h-4 w-4" aria-hidden />}
-        >
-          Import
-        </Button>
-        <Button onClick={() => setAdding(true)} icon={<Plus className="h-4 w-4" aria-hidden />}>
-          New skill
-        </Button>
-      </div>
-    ),
-    [],
-  );
-  usePageHeader({ title: 'Skills', icon: Sparkles, action: headerAction });
 
   const allSkills = useMemo(() => skills.data?.items ?? [], [skills.data]);
 
@@ -536,38 +474,52 @@ export function SkillsPage() {
     [allSkills],
   );
 
-  function compareSkills(a: Skill, b: Skill): number {
-    switch (sort) {
-      case 'name':
-        return a.name.localeCompare(b.name);
-      case 'updated':
-        return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
-      case 'attached':
-        return b.attached_agents - a.attached_agents;
-    }
-  }
+  const compareSkills = useCallback(
+    (a: Skill, b: Skill): number => {
+      switch (sort) {
+        case 'name':
+          return a.name.localeCompare(b.name);
+        case 'updated':
+          return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
+        case 'attached':
+          return b.attached_agents - a.attached_agents;
+      }
+    },
+    [sort],
+  );
 
   function clearFilters() {
     setSearch('');
     setStatus('all');
     setSource('all');
     setTab('all');
+    setPage(1);
   }
 
   const needle = search.trim().toLowerCase();
-  const visibleSkills = useMemo(() => {
-    const filtered = allSkills.filter(
-      (skill) =>
+  const {
+    visible: visibleSkills,
+    pageRows,
+    page: currentPage,
+    pageCount,
+    total,
+  } = useListPipeline(allSkills, {
+    id: (skill) => skill.id,
+    match: useCallback(
+      (skill: Skill) =>
         matchesSkillSearch(skill, needle) &&
         matchesSkillFilter(skill, status) &&
         matchesSource(skill, source) &&
         matchesTab(skill, tab),
-    );
-    const pinnedSkills = filtered.filter((skill) => pinned.has(skill.id)).sort(compareSkills);
-    const rest = filtered.filter((skill) => !pinned.has(skill.id)).sort(compareSkills);
-    return [...pinnedSkills, ...rest];
-    // `sort` is in the dep list because `compareSkills` closes over it.
-  }, [allSkills, needle, status, source, tab, sort, pinned]);
+      [needle, status, source, tab],
+    ),
+    compare: compareSkills,
+    pinned,
+    page,
+    pageSize: PAGE_SIZE,
+  });
+
+  const activeFilters = (status !== 'all' ? 1 : 0) + (source !== 'all' ? 1 : 0);
 
   const deleteError =
     remove.error instanceof ApiError && remove.error.code === 'skill_attached'
@@ -578,10 +530,24 @@ export function SkillsPage() {
 
   return (
     <div className="p-8">
-      <p className="max-w-2xl text-sm text-ink-3">
-        Reusable instructions your agents can attach — a SKILL.md document saying what to do and
-        when to do it. Write one here, generate one, or import one from a repository.
-      </p>
+      <PageHeader
+        title="Skills"
+        lede="Reusable instructions your agents can attach — a SKILL.md document saying what to do and when to do it. Write one here, generate one, or import one from a repository."
+        actions={
+          <>
+            <Button
+              variant="ghost"
+              onClick={() => setImporting(true)}
+              icon={<Download className="h-4 w-4" aria-hidden />}
+            >
+              Import
+            </Button>
+            <Button onClick={() => setAdding(true)} icon={<Plus className="h-4 w-4" aria-hidden />}>
+              New skill
+            </Button>
+          </>
+        }
+      />
 
       <Notice
         className="mt-6"
@@ -598,7 +564,7 @@ export function SkillsPage() {
           <SkillsStatStrip skills={[]} loading />
           <CardGrid className="mt-6">
             {Array.from({ length: LOADING_CARD_COUNT }).map((_, index) => (
-              <SkillCardSkeleton key={index} />
+              <EntityCardSkeleton key={index} />
             ))}
           </CardGrid>
         </>
@@ -632,45 +598,72 @@ export function SkillsPage() {
             className="mt-6"
             search={{
               value: search,
-              onChange: setSearch,
+              onChange: (value) => {
+                setSearch(value);
+                setPage(1);
+              },
               placeholder: 'Search skills…',
               label: 'Search skills',
             }}
             trailing={
               <>
+                <FilterButton
+                  open={filtersOpen}
+                  onToggle={() => setFiltersOpen((open) => !open)}
+                  count={activeFilters}
+                  controls="skill-filters"
+                />
                 <ViewToggle
                   value={view}
-                  onChange={(value) => {
-                    setView(value);
-                    persistView(value);
-                  }}
-                  options={VIEW_OPTIONS}
+                  onChange={setView}
+                  options={CARD_TABLE_VIEW_OPTIONS}
+                  withLabels
                   aria-label="Skills view"
                 />
                 <FilterChip
                   label={`Sort: ${SORT_OPTIONS.find((option) => option.value === sort)?.label}`}
                   options={SORT_OPTIONS}
                   selected={sort}
+                  defaultValue={DEFAULT_SORT}
                   onSelect={(value) => setSort(value as SortKey)}
                 />
               </>
             }
+          />
+
+          <FilterRow
+            id="skill-filters"
+            open={filtersOpen}
+            onClear={activeFilters > 0 ? clearFilters : undefined}
           >
             <FilterChip
               label="Status"
               options={SKILL_FILTER_OPTIONS}
               selected={status === 'all' ? undefined : status}
-              onSelect={(value) => setStatus(value as SkillFilter)}
+              onSelect={(value) => {
+                setStatus(value as SkillFilter);
+                setPage(1);
+              }}
             />
             <FilterChip
               label="Source"
               options={SOURCE_OPTIONS}
               selected={source === 'all' ? undefined : source}
-              onSelect={(value) => setSource(value as SourceFilter)}
+              onSelect={(value) => {
+                setSource(value as SourceFilter);
+                setPage(1);
+              }}
             />
-          </ListToolbar>
+          </FilterRow>
 
-          <Tabs className="mt-3" value={tab} onValueChange={(value) => setTab(value as TabKey)}>
+          <Tabs
+            className="mt-3"
+            value={tab}
+            onValueChange={(value) => {
+              setTab(value as TabKey);
+              setPage(1);
+            }}
+          >
             <TabsList aria-label="Skill status" variant="underline">
               {TABS.map((entry) => (
                 <TabsTrigger key={entry.key} value={entry.key}>
@@ -683,7 +676,8 @@ export function SkillsPage() {
           {visibleSkills.length === 0 ? (
             <EmptyState
               className="mt-6"
-              title="No skills match these filters."
+              variant="results"
+              title={needle ? `No skills match “${search.trim()}”.` : 'No skills match these filters.'}
               detail="Try a different search, tab, or filter."
               action={
                 <Button className="mt-4" variant="secondary" onClick={clearFilters}>
@@ -693,7 +687,7 @@ export function SkillsPage() {
             />
           ) : view === 'cards' ? (
             <CardGrid className="mt-4">
-              {visibleSkills.map((skill) => (
+              {pageRows.map((skill) => (
                 <SkillCard
                   key={skill.id}
                   skill={skill}
@@ -706,11 +700,22 @@ export function SkillsPage() {
             </CardGrid>
           ) : (
             <SkillsTable
-              skills={visibleSkills}
+              skills={pageRows}
               pinned={pinned}
               onTogglePin={togglePin}
               onRemove={setConfirming}
               removingId={remove.isPending ? remove.variables : undefined}
+            />
+          )}
+
+          {visibleSkills.length > 0 && (
+            <Pagination
+              className="mt-6"
+              page={currentPage}
+              pageCount={pageCount}
+              onPageChange={setPage}
+              total={total}
+              pageSize={PAGE_SIZE}
             />
           )}
         </>

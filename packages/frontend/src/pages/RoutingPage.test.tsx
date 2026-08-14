@@ -57,6 +57,18 @@ const putBody = (fetchMock: ReturnType<typeof vi.fn>) => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('RoutingPage', () => {
+  /* The header flip, at runtime. The source rule in `page-conformance.test.ts`
+     says this page renders its own `PageHeader` and never calls `usePageHeader`;
+     this says what that buys — the shell bar is left showing a breadcrumb, so
+     there is exactly one `<h1>` on screen rather than two saying the same thing. */
+  it('renders exactly one <h1> — the shell bar keeps its breadcrumb', async () => {
+    stubApi([{ tier: 'balanced', profile_names: ['Haiku'] }]);
+    mount();
+    await screen.findByText('Fast');
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+  });
+
+
   it('renders the three tiers with saved models in order', async () => {
     stubApi([{ tier: 'balanced', profile_names: ['Haiku', 'Sonnet'] }]);
     mount();

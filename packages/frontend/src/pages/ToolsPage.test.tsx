@@ -1,30 +1,15 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { useState, type ReactNode } from 'react';
+
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui';
-import { PageHeaderContext } from '../layouts/AppShell';
+
 import type { McpServerRollup, McpServerRollupItem } from '../lib/mcp-rollup';
 import type { McpServer, Tool } from '../lib/tools';
 import { ToolsPage } from './ToolsPage';
-
-// ToolsPage hands its title + "Connect MCP server" action to the shell
-// header via `usePageHeader` (AgentsPage.test.tsx precedent) — a bare mount
-// renders neither without this harness.
-function HeaderHarness({ children }: { children: ReactNode }) {
-  const [header, setHeader] = useState<{ title: string; action?: ReactNode } | null>(null);
-  return (
-    <PageHeaderContext.Provider value={setHeader}>
-      <header>
-        {header && <h1>{header.title}</h1>}
-        {header?.action}
-      </header>
-      {children}
-    </PageHeaderContext.Provider>
-  );
-}
+import { HeaderHarness } from '../test/header-harness';
 
 // Radix Tabs switches on mousedown, not click.
 function selectTab(name: RegExp) {
@@ -175,6 +160,18 @@ afterEach(() => {
 });
 
 describe('ToolsPage', () => {
+  /* The header flip, at runtime. The source rule in `page-conformance.test.ts`
+     says this page renders its own `PageHeader` and never calls `usePageHeader`;
+     this says what that buys — the shell bar is left showing a breadcrumb, so
+     there is exactly one `<h1>` on screen rather than two saying the same thing. */
+  it('renders exactly one <h1> — the shell bar keeps its breadcrumb', async () => {
+    stubApi({ servers: [server({})] });
+    mount();
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+  });
+
+
   it('lists MCP servers as cards with their key facts', async () => {
     stubApi({
       servers: [
@@ -447,7 +444,7 @@ describe('ToolsPage', () => {
     mount();
     await screen.findByText('CRM tools');
     fireEvent.change(screen.getByLabelText('Search servers'), { target: { value: 'nothing matches this' } });
-    expect(await screen.findByText('No servers match these filters.')).toBeTruthy();
+    expect(await screen.findByText('No servers match “nothing matches this”.')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(await screen.findByText('CRM tools')).toBeTruthy();

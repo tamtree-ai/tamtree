@@ -1,41 +1,16 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { useRef, useState, type ReactNode } from 'react';
-import { Link, MemoryRouter, Route, Routes } from 'react-router';
+
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AGENT_SECTION_ANCHORS } from '../components/attachments/agent-anchors';
 import { ToastProvider } from '../components/ui';
-import { LeaveGuardContext, PageHeaderContext } from '../layouts/AppShell';
+
 import type { Agent, AgentInsights, AgentUsageFlow } from '../lib/agents';
 import { AgentDetailPage } from './AgentDetailPage';
-
-// Same harness style as AgentsPage.test.tsx/TrustPage.test.tsx: AgentDetailPage
-// hands its title + back link to the shell header via `usePageHeader`/
-// `useLeaveGuard` (task 7.9 follow-up), so a bare mount renders neither —
-// mirror just enough of `AppShell`'s header to exercise the back link and its
-// unsaved-changes guard the way a real click would.
-function HeaderHarness({ children }: { children: ReactNode }) {
-  const [header, setHeader] = useState<{ title: string; back?: string } | null>(null);
-  const leaveGuardRef = useRef<((e: React.MouseEvent) => void) | null>(null);
-  const setLeaveGuard = (guard: ((e: React.MouseEvent) => void) | null) => {
-    leaveGuardRef.current = guard;
-  };
-  return (
-    <PageHeaderContext.Provider value={setHeader}>
-      <LeaveGuardContext.Provider value={setLeaveGuard}>
-        <header>
-          {header?.back && (
-            <Link to={header.back} onClick={(e) => leaveGuardRef.current?.(e)}>
-              {header.title}
-            </Link>
-          )}
-        </header>
-        {children}
-      </LeaveGuardContext.Provider>
-    </PageHeaderContext.Provider>
-  );
-}
+import { DETAIL_GRID } from '../components/ui';
+import { HeaderHarness } from '../test/header-harness';
 
 const AGENT: Agent = {
   id: 'a1',
@@ -265,11 +240,18 @@ describe('AgentDetailPage', () => {
     // the page cap and capped the editor column instead of the rail, so the
     // extra width goes to the rail's now-flexible track — the editor track
     // keeps `minmax(0, …)`, the fix this test guards.
+    //
+    // The declaration is a class now, not an inline `gridTemplateColumns`: the
+    // page used to carry a private fork of the string precisely because an
+    // inline style is unreachable by any breakpoint. Asserting the shared
+    // constant is on the element is the stronger check — `detail-layout.test.ts`
+    // owns what that constant says, so the two cannot drift.
     stubApi();
     const { container } = mount();
     await screen.findByRole('heading', { name: 'Support Lead' });
     const grid = container.querySelector<HTMLElement>('div.grid');
-    expect(grid?.style.gridTemplateColumns).toBe('minmax(0, 760px) minmax(320px, 1fr)');
+    expect(grid?.className).toBe(DETAIL_GRID);
+    expect(DETAIL_GRID).toContain('minmax(0,760px)');
   });
 
   it('shows the save bar only once something changed, with no version chrome (D-AI10)', async () => {

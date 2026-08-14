@@ -75,6 +75,18 @@ function mount() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('ModelsPage', () => {
+  /* The header flip, at runtime. The source rule in `page-conformance.test.ts`
+     says this page renders its own `PageHeader` and never calls `usePageHeader`;
+     this says what that buys — the shell bar is left showing a breadcrumb, so
+     there is exactly one `<h1>` on screen rather than two saying the same thing. */
+  it('renders exactly one <h1> — the shell bar keeps its breadcrumb', async () => {
+    stubApi([profile({})]);
+    mount();
+    await screen.findByText('FakeModel (dev)');
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+  });
+
+
   it('lists profiles with provider, key status, and default toggle', async () => {
     stubApi([
       profile({}),

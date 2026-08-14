@@ -12447,6 +12447,11 @@
             ],
             "title": "Folder Id"
           },
+          "has_subworkflow_trigger": {
+            "default": false,
+            "title": "Has Subworkflow Trigger",
+            "type": "boolean"
+          },
           "id": {
             "title": "Id",
             "type": "string"

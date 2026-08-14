@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
-import { EntityCard } from './entity-card';
+import { EntityCard, EntityCardSkeleton } from './entity-card';
 
 function renderCard(props: Partial<Parameters<typeof EntityCard>[0]> = {}) {
   return render(
@@ -114,5 +114,66 @@ describe('EntityCard', () => {
     const html = card?.innerHTML ?? '';
     expect(html.indexOf('Chips row')).toBeLessThan(html.indexOf('Sparkline'));
     expect(html.indexOf('Sparkline')).toBeLessThan(html.indexOf('Footer row'));
+  });
+});
+
+describe('EntityCard, on names that do not fit', () => {
+  const LONG = 'Quarterly cross-border VAT reconciliation and refund eligibility assessor';
+
+  it('gives the title two lines, because the name is the card identity', () => {
+    // Single-line `truncate` rendered a 90-character name as about 28
+    // characters, with no tooltip and no second line — and the title is the
+    // card's own link text. Names here are user-chosen and frequently long.
+    render(
+      <MemoryRouter>
+        <EntityCard to="/x" title={LONG} />
+      </MemoryRouter>,
+    );
+    const link = screen.getByRole('link', { name: LONG });
+    expect(link.className).toContain('line-clamp-2');
+    expect(link.className).not.toContain('truncate');
+  });
+
+  it('hands the rest to a hover when two lines still are not enough', () => {
+    render(
+      <MemoryRouter>
+        <EntityCard to="/x" title={LONG} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('link', { name: LONG })).toHaveAttribute('title', LONG);
+  });
+
+  it('sets no title attribute when the title is not plain text to put in one', () => {
+    render(
+      <MemoryRouter>
+        <EntityCard to="/x" title={<span>Composed</span>} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('link')).not.toHaveAttribute('title');
+  });
+
+  it('wraps the footer rather than squeezing whichever child can shrink', () => {
+    const { container } = render(
+      <MemoryRouter>
+        <EntityCard to="/x" title="X" footer={<span>Footer row</span>} />
+      </MemoryRouter>,
+    );
+    const footer = screen.getByText('Footer row').parentElement;
+    expect(footer?.className).toContain('flex-wrap');
+    expect(container).toBeTruthy();
+  });
+});
+
+/* The skeleton lives in the same file as the card because the only thing that
+   keeps the two shapes in step is editing them together — five listing pages
+   had each drifted their own copy. Its job is that the loading→loaded swap
+   does not reflow, so what matters is the box, not the contents. */
+describe('EntityCardSkeleton', () => {
+  it('reserves the card box so the swap does not reflow', () => {
+    const { container } = render(<EntityCardSkeleton />);
+    const box = container.firstElementChild as HTMLElement;
+    expect(box.className).toContain('min-h-[128px]');
+    expect(box.className).toContain('rounded');
+    expect(box.className).toContain('border-line');
   });
 });

@@ -24,13 +24,20 @@ import { TrustStatusBadge } from '../trust/TrustStatusBadge';
 import { RunTimeline } from '../components/runs/RunTimeline';
 import {
   Button,
+  ConfirmDialog,
   DETAIL_PAGE_FRAME,
   DETAIL_PAGE_WRAPPER,
+  Field,
+  Input,
+  Label,
   LogBlock,
   MetaBar,
   Modal,
+  Skeleton,
   PageHeader,
+  Section,
   StatStrip,
+  Textarea,
   buttonClass,
   fieldClass,
 } from '../components/ui';
@@ -193,9 +200,7 @@ function AddToSuiteDialog({
           </p>
         ) : (
           <>
-            <label className="block text-sm font-semibold text-ink-2" htmlFor="case-suite">
-              Which suite should test it?
-            </label>
+            <Label htmlFor="case-suite">Which suite should test it?</Label>
             <select
               id="case-suite"
               className={fieldClass}
@@ -276,37 +281,34 @@ function SuggestFixDialog({
           </p>
         ) : (
           <>
-            <div>
-              <label
-                className="mb-1.5 block text-sm font-semibold text-ink-2"
-                htmlFor="fix-proposed"
-              >
-                What should {target.label} say instead?
-              </label>
-              <textarea
-                id="fix-proposed"
-                rows={6}
-                className={fieldClass}
-                value={proposed}
-                onChange={(event) => setProposed(event.target.value)}
-              />
-            </div>
-            <div>
-              <label
-                className="mb-1.5 block text-sm font-semibold text-ink-2"
-                htmlFor="fix-why"
-              >
-                Why? <span className="font-normal text-ink-3">(optional)</span>
-              </label>
-              <textarea
-                id="fix-why"
-                rows={2}
-                className={fieldClass}
-                placeholder="What went wrong in this run?"
-                value={why}
-                onChange={(event) => setWhy(event.target.value)}
-              />
-            </div>
+            <Field htmlFor="fix-proposed" label={`What should ${target.label} say instead?`}>
+              {(field) => (
+                <Textarea
+                  {...field}
+                  rows={6}
+                  value={proposed}
+                  onChange={(event) => setProposed(event.target.value)}
+                />
+              )}
+            </Field>
+            <Field
+              htmlFor="fix-why"
+              label={
+                <>
+                  Why? <span className="font-normal normal-case">(optional)</span>
+                </>
+              }
+            >
+              {(field) => (
+                <Textarea
+                  {...field}
+                  rows={2}
+                  placeholder="What went wrong in this run?"
+                  value={why}
+                  onChange={(event) => setWhy(event.target.value)}
+                />
+              )}
+            </Field>
             {suggest.isError && (
               <p className="text-sm text-danger-ink">
                 {suggest.error instanceof Error
@@ -403,8 +405,9 @@ function ApprovalBanner({
           </Button>
         </div>
       </div>
-      <input
-        className={cn(fieldClass, 'mt-3')}
+      <Input
+        className="mt-3"
+        aria-label="Note on this decision"
         placeholder="Add a note (optional) — it travels with the decision"
         value={note}
         disabled={decide.isPending}
@@ -581,12 +584,12 @@ function RunOutputSection({ runId, ready }: { runId: string; ready: boolean }) {
   if (output.isError || ports.length === 0) return null;
 
   return (
-    <div className="mt-6 rounded border border-line bg-surface">
-      <div className="flex items-center justify-between border-b border-line px-6 py-4">
-        <h2 className="text-base font-[650] text-ink">Output</h2>
-        <span className="text-sm text-ink-3">what this run produced</span>
-      </div>
-      <div className="p-4.5">
+    <Section
+      className="mt-6"
+      title="Output"
+      description="What this run produced."
+    >
+      <div className="p-5">
         {ports.map(([port, portItems]) => (
           <div key={port} className={port === 'main' && ports.length === 1 ? '' : 'mt-2'}>
             {!(port === 'main' && ports.length === 1) && (
@@ -604,7 +607,7 @@ function RunOutputSection({ runId, ready }: { runId: string; ready: boolean }) {
           </div>
         ))}
       </div>
-    </div>
+    </Section>
   );
 }
 
@@ -648,10 +651,12 @@ export function RunDetailPage() {
   const [confirmingStop, setConfirmingStop] = useState(false);
   const cancel = useMutation({
     mutationFn: () => cancelRun(id),
-    onSettled: () => {
-      setConfirmingStop(false);
-      void refetchRun();
-    },
+    /* Close on success only. The old inline popover could close on *settled*
+       because its error rendered outside it, beside the trigger; the dialog
+       carries its own error, so closing on failure would take the explanation
+       with it and leave the run looking untouched. */
+    onSuccess: () => setConfirmingStop(false),
+    onSettled: () => void refetchRun(),
   });
 
   // OB-T6: one fetch per run, sliced per step in the panel. Pre-feature runs
@@ -716,7 +721,23 @@ export function RunDetailPage() {
   );
 
   if (runQuery.isLoading) {
-    return <div className="p-8 text-sm text-ink-3">Loading…</div>;
+    /* Same frame and wrapper as the loaded page, so the swap cannot reflow.
+       This page is read-only with no measurable rail content, so per the
+       detail-page skill's zone 4 it is a single column inside the wrapper —
+       no `DETAIL_GRID`. That is conformance, not an exception. */
+    return (
+      <div className={DETAIL_PAGE_FRAME}>
+        <div className={DETAIL_PAGE_WRAPPER}>
+          <div className="flex flex-col gap-3">
+            <Skeleton className="h-4 w-40" />
+            <Skeleton className="h-8 w-72" />
+          </div>
+          <Skeleton className="h-24 w-full rounded" />
+          <Skeleton className="h-64 w-full rounded" />
+          <Skeleton className="h-40 w-full rounded" />
+        </div>
+      </div>
+    );
   }
   if (runQuery.isError || !runQuery.data) {
     return (
@@ -780,36 +801,20 @@ export function RunDetailPage() {
             {/* P0: a runaway or simply wrong run can now be stopped — only
                 while it is still live; a terminal run has nothing left to ask
                 Temporal to cancel. */}
-            {!terminal &&
-              (confirmingStop ? (
-                <span className="flex items-center gap-1.5 rounded-md border border-danger-ink/25 bg-danger-soft px-2 py-1">
-                  <span className="text-sm text-danger-ink">Stop this run?</span>
-                  <Button
-                    variant="danger"
-                    size="sm"
-                    disabled={cancel.isPending}
-                    onClick={() => cancel.mutate()}
-                  >
-                    {cancel.isPending ? 'Stopping…' : 'Stop'}
-                  </Button>
-                  <Button variant="ghost" size="sm" onClick={() => setConfirmingStop(false)}>
-                    Cancel
-                  </Button>
-                </span>
-              ) : (
-                <Button
-                  variant="danger"
-                  size="sm"
-                  icon={<CircleStop className="h-4 w-4" aria-hidden />}
-                  onClick={() => setConfirmingStop(true)}
-                >
-                  Stop run
-                </Button>
-              ))}
-            {cancel.isError && (
-              <span className="text-sm text-danger-ink">
-                {cancel.error instanceof Error ? cancel.error.message : 'Couldn’t stop this run.'}
-              </span>
+            {/* A `ConfirmDialog`, not the inline popover this had: that one
+                grew inside the action cluster and pushed everything beside it
+                sideways as it appeared, and it trapped no focus, so the
+                destructive button it revealed was reachable by a Tab that had
+                no idea a question had been asked. */}
+            {!terminal && (
+              <Button
+                variant="danger"
+                size="sm"
+                icon={<CircleStop className="h-4 w-4" aria-hidden />}
+                onClick={() => setConfirmingStop(true)}
+              >
+                Stop run
+              </Button>
             )}
             {/* OB2-T14: only the platforms this workspace actually exports to,
                 and only where the vendor's trace page can be addressed — the
@@ -879,21 +884,41 @@ export function RunDetailPage() {
         />
       )}
 
+      <ConfirmDialog
+        isOpen={confirmingStop}
+        title="Stop this run?"
+        description="Temporal cancels it where it stands. Steps that already finished keep their output; nothing after this point runs."
+        confirmLabel="Stop"
+        danger
+        isConfirming={cancel.isPending}
+        // The server's own words when it can be specific — a 409 here means
+        // the run finished underneath the request, which is worth saying.
+        error={
+          cancel.isError
+            ? cancel.error instanceof Error
+              ? cancel.error.message
+              : 'Couldn’t stop this run.'
+            : null
+        }
+        onClose={() => setConfirmingStop(false)}
+        onConfirm={() => cancel.mutate()}
+      />
+
       <RunOutputSection runId={run.id} ready={run.status === 'succeeded'} />
 
       {steps.length > 0 && (
-        <div className="mt-6 rounded border border-line bg-surface">
-          <div className="flex items-center justify-between border-b border-line px-6 py-3">
-            <h2 className="text-base font-[650] text-ink">Where the time went</h2>
-            <span className="text-sm text-ink-3">each bar is one step, to scale</span>
-          </div>
+        <Section
+          className="mt-6"
+          title="Where the time went"
+          description="Each bar is one step, to scale."
+        >
           <RunTimeline
             steps={steps}
             label={stepLabel}
             selectedNodeId={selected?.node_id ?? null}
             onSelect={setPicked}
           />
-        </div>
+        </Section>
       )}
 
       {/* A crew run records no steps — a crew flow only runs through a
@@ -901,12 +926,12 @@ export function RunDetailPage() {
           has no step to hang off. Without this the agent's whole story would
           be unreachable for exactly the runs it was written for. */}
       {steps.length === 0 && traceEvents.length > 0 && (
-        <div className="mt-6 rounded border border-line bg-surface">
-          <div className="flex items-center justify-between border-b border-line px-6 py-3">
-            <h2 className="text-base font-[650] text-ink">What the agent did</h2>
-            <span className="text-sm text-ink-3">this run worked as one agent, not steps</span>
-          </div>
-          <div className="p-4.5">
+        <Section
+          className="mt-6"
+          title="What the agent did"
+          description="This run worked as one agent rather than as steps."
+        >
+          <div className="p-5">
             <AgentTracePanel
               runId={run.id}
               step={null}
@@ -915,15 +940,11 @@ export function RunDetailPage() {
               standalone
             />
           </div>
-        </div>
+        </Section>
       )}
 
       <div className="mt-6 grid items-start gap-4 lg:grid-cols-[1.1fr_0.9fr]">
-        <div className="rounded border border-line bg-surface">
-          <div className="flex items-center justify-between border-b border-line px-6 py-3">
-            <h2 className="text-base font-[650] text-ink">What happened, step by step</h2>
-            <span className="text-sm text-ink-3">click a step for its output</span>
-          </div>
+        <Section title="What happened, step by step" description="Click a step for its output.">
           {steps.length === 0 && (
             <p className="px-6 py-6 text-sm text-ink-3">
               {!terminal
@@ -977,7 +998,7 @@ export function RunDetailPage() {
               );
             })}
           </div>
-        </div>
+        </Section>
 
         {selected ? (
           <StepInspector

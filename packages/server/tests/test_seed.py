@@ -20,6 +20,9 @@ from tamtree_server.seed import (
     DEV_API_KEY_NAME,
     DEV_EMAIL,
     DEV_PASSWORD,
+    HIL_CREW_NAME,
+    HIL_SCRIPTED_PROFILE,
+    HIL_TOOL_NAME,
     default_examples_dir,
     seed_dev,
 )
@@ -88,6 +91,80 @@ async def test_seed_twice_creates_no_duplicates(
 
     users, memberships, flows, profiles = await _dev_rows(admin_engine, first.workspace_id)
     assert (users, memberships, flows, profiles) == (1, 1, total_flows, 3)
+
+
+@pytest.mark.parametrize(
+    "deleted",
+    [
+        "DELETE FROM flows WHERE workspace_id = :ws AND name = :flow",
+        "DELETE FROM tools WHERE workspace_id = :ws",
+        "DELETE FROM model_profiles WHERE workspace_id = :ws AND name = :profile",
+    ],
+)
+async def test_seed_reconverges_after_a_hand_deleted_fixture_row(
+    admin_engine: AsyncEngine, registry: PluginRegistry, deleted: str
+) -> None:
+    """A dev sandbox is where things get deleted by hand. Each piece of the
+    crew-HiL fixture is keyed on its own name, so removing any one of them
+    leaves the rest reusable — the flow-name-only guard used to re-insert the
+    lead agent and hit `agents_workspace_id_name_key`, wedging `make
+    bootstrap`."""
+    first = await seed_dev(admin_engine, registry, out=io.StringIO())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": first.workspace_id}
+        )
+        await conn.execute(
+            text(deleted),
+            {"ws": first.workspace_id, "flow": HIL_CREW_NAME, "profile": HIL_SCRIPTED_PROFILE},
+        )
+
+    await seed_dev(admin_engine, registry, out=io.StringIO())
+
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": first.workspace_id}
+        )
+        counts = (
+            await conn.execute(
+                text(
+                    "SELECT (SELECT count(*) FROM flows WHERE workspace_id = :ws AND name = :flow)"
+                    " AS flows,"
+                    " (SELECT count(*) FROM agents WHERE workspace_id = :ws AND name = :agent)"
+                    " AS agents,"
+                    " (SELECT count(*) FROM tools WHERE workspace_id = :ws AND name = :tool)"
+                    " AS tools,"
+                    " (SELECT count(*) FROM model_profiles WHERE workspace_id = :ws"
+                    " AND name = :profile) AS profiles"
+                ),
+                {
+                    "ws": first.workspace_id,
+                    "flow": HIL_CREW_NAME,
+                    "agent": f"{HIL_CREW_NAME} lead",
+                    "tool": HIL_TOOL_NAME,
+                    "profile": HIL_SCRIPTED_PROFILE,
+                },
+            )
+        ).one()
+        # The lead still runs on the scripted profile and still holds the tool
+        # its script calls, whichever row was removed.
+        wiring = (
+            await conn.execute(
+                text(
+                    "SELECT p.name AS profile, t.name AS tool"
+                    " FROM agents a"
+                    " JOIN agent_versions v ON v.id = a.active_version_id"
+                    " JOIN model_profiles p ON p.id = v.model_profile_id"
+                    " JOIN agent_tools at ON at.agent_version_id = v.id"
+                    " JOIN tools t ON t.id = at.tool_id"
+                    " WHERE a.workspace_id = :ws AND a.name = :agent"
+                ),
+                {"ws": first.workspace_id, "agent": f"{HIL_CREW_NAME} lead"},
+            )
+        ).all()
+
+    assert tuple(counts) == (1, 1, 1, 1)
+    assert [(row.profile, row.tool) for row in wiring] == [(HIL_SCRIPTED_PROFILE, HIL_TOOL_NAME)]
 
 
 @pytest.fixture
@@ -162,3 +239,116 @@ def test_examples_dir_falls_back_to_source(monkeypatch: pytest.MonkeyPatch) -> N
     resolved = default_examples_dir()
     assert resolved.name == "examples"
     assert (resolved / "kernel-smoke.flow.json").exists()
+
+
+async def test_seeded_corpus_is_published_so_child_flow_steps_can_reference_it(
+    admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """A Loop body, a Run Sub-workflow target and a Crew step each resolve
+    against `resolve_published`, so a corpus of pure drafts leaves all three
+    steps with nothing to point at — the editor's pickers offer every seeded
+    flow disabled as "publish first". Version 1, active, on the first run."""
+    summary = await seed_dev(admin_engine, registry, out=io.StringIO())
+
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": summary.workspace_id}
+        )
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT f.name, v.version, v.status FROM flows f"
+                    " JOIN flow_versions v ON v.id = f.active_version_id"
+                    " WHERE f.workspace_id = :ws"
+                ),
+                {"ws": summary.workspace_id},
+            )
+        ).all()
+
+    published = {row.name: (row.version, row.status) for row in rows}
+    corpus = len(list(default_examples_dir().glob("*.flow.json")))
+    assert len(published) == corpus  # every example; the HiL crew is not one
+    assert published["Loop body"] == (1, "published")
+    assert published["Support Assistant (crew)"] == (1, "published")
+
+
+async def test_seed_resolves_a_corpus_stem_reference_to_the_real_flow_id(
+    admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """`loop-while.flow.json` names its body the only way a flat JSON file can
+    — `"flow_id": "loop-body"`, the other file's stem. Left unrewritten it is a
+    flow id that never existed, and the run dies at plan time."""
+    summary = await seed_dev(admin_engine, registry, out=io.StringIO())
+
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": summary.workspace_id}
+        )
+        body_id = (
+            await conn.execute(
+                text("SELECT id FROM flows WHERE workspace_id = :ws AND name = 'Loop body'"),
+                {"ws": summary.workspace_id},
+            )
+        ).scalar_one()
+        loop = (
+            await conn.execute(
+                text(
+                    "SELECT f.draft_definition AS draft, v.definition AS published FROM flows f"
+                    " JOIN flow_versions v ON v.id = f.active_version_id"
+                    " WHERE f.workspace_id = :ws AND f.name = 'Loop while'"
+                ),
+                {"ws": summary.workspace_id},
+            )
+        ).one()
+
+    def loop_target(definition: dict[str, object]) -> str:
+        nodes = definition["nodes"]
+        assert isinstance(nodes, list)
+        node = next(n for n in nodes if n["type"] == "tamtree.loop")
+        return str(node["params"]["flow_id"])
+
+    assert loop_target(loop.draft) == str(body_id)
+    # v1 must carry the resolved id too — the published copy is what runs.
+    assert loop_target(loop.published) == str(body_id)
+
+
+async def test_seed_repairs_a_sandbox_installed_before_the_rewrite(
+    admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """The rewrite runs against pre-existing flows, not only ones created on
+    this pass, so an older sandbox converges on the next `seed --dev` instead
+    of needing its database dropped."""
+    summary = await seed_dev(admin_engine, registry, out=io.StringIO())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": summary.workspace_id}
+        )
+        await conn.execute(
+            text(
+                "UPDATE flows SET draft_definition = jsonb_set(draft_definition,"
+                " '{nodes,1,params,flow_id}', '\"loop-body\"')"
+                " WHERE workspace_id = :ws AND name = 'Loop while'"
+            ),
+            {"ws": summary.workspace_id},
+        )
+
+    await seed_dev(admin_engine, registry, out=io.StringIO())
+
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": summary.workspace_id}
+        )
+        target = (
+            await conn.execute(
+                text(
+                    "SELECT n->'params'->>'flow_id' FROM flows f,"
+                    " jsonb_array_elements(f.draft_definition->'nodes') n"
+                    " WHERE f.workspace_id = :ws AND f.name = 'Loop while'"
+                    " AND n->>'type' = 'tamtree.loop'"
+                ),
+                {"ws": summary.workspace_id},
+            )
+        ).scalar_one()
+
+    assert target != "loop-body"
+    assert uuid.UUID(target)  # a real id, not the corpus stem

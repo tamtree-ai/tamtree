@@ -10,7 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { Button, EmptyState, Input, Label, Modal, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, fieldClass } from '../components/ui';
+import { Button, Checkbox, ConfirmDialog, EmptyState, Field, Input, Label, Section, Table, TableFrame, Textarea, Tabs, TabsList, TabsTrigger, Td, Th, Tr, fieldClass } from '../components/ui';
 import { ApiError } from '../lib/api';
 import {
   clearCodeEgressPolicy,
@@ -84,31 +84,6 @@ async function copyToClipboard(value: string): Promise<void> {
   } catch {
     // clipboard unavailable (insecure context / tests) — the value stays visible
   }
-}
-
-function Section({
-  title,
-  subtitle,
-  action,
-  children,
-}: {
-  title: string;
-  subtitle?: string;
-  action?: React.ReactNode;
-  children: React.ReactNode;
-}) {
-  return (
-    <section className="rounded border border-line bg-surface p-5">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold text-ink">{title}</h2>
-          {subtitle && <p className="mt-1 text-sm text-ink-3">{subtitle}</p>}
-        </div>
-        {action}
-      </div>
-      {children}
-    </section>
-  );
 }
 
 /** The copy-now-shown-once reveal used for both invite links and API keys. */
@@ -193,38 +168,40 @@ function WorkspaceTab() {
   const canSave = name.trim() !== '' && name.trim() !== workspace.data.name;
 
   return (
-    <Section title="Workspace" subtitle="The name your team sees across Tamtree.">
-      <form
-        className="mt-4 max-w-md space-y-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (canSave) save.mutate();
-        }}
-      >
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="workspace-name">Name</Label>
-          <Input
-            id="workspace-name"
-            value={name}
-            onChange={(event) => {
-              setName(event.target.value);
-              setDirty(true);
-            }}
-          />
-        </div>
-        {save.isError && (
-          <p className="text-sm text-danger-ink">
-            {errorMessage(save.error, 'Could not rename the workspace.')}
-          </p>
-        )}
-        {save.isSuccess && !dirty && <p className="text-sm text-good-ink">Saved.</p>}
-        <div className="flex justify-end">
-          <Button type="submit" disabled={!canSave || save.isPending}>
-            {save.isPending ? 'Saving…' : 'Save changes'}
-          </Button>
-        </div>
-      </form>
-      {me?.role === 'owner' && <DeleteWorkspaceZone name={workspace.data.name} />}
+    <Section title="Workspace" description="The name your team sees across Tamtree.">
+      <div className="p-5">
+        <form
+          className="mt-4 max-w-md space-y-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (canSave) save.mutate();
+          }}
+        >
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="workspace-name">Name</Label>
+            <Input
+              id="workspace-name"
+              value={name}
+              onChange={(event) => {
+                setName(event.target.value);
+                setDirty(true);
+              }}
+            />
+          </div>
+          {save.isError && (
+            <p className="text-sm text-danger-ink">
+              {errorMessage(save.error, 'Could not rename the workspace.')}
+            </p>
+          )}
+          {save.isSuccess && !dirty && <p className="text-sm text-good-ink">Saved.</p>}
+          <div className="flex justify-end">
+            <Button type="submit" disabled={!canSave || save.isPending}>
+              {save.isPending ? 'Saving…' : 'Save changes'}
+            </Button>
+          </div>
+        </form>
+        {me?.role === 'owner' && <DeleteWorkspaceZone name={workspace.data.name} />}
+      </div>
     </Section>
   );
 }
@@ -252,17 +229,16 @@ function DeleteWorkspaceZone({ name }: { name: string }) {
 function DeleteWorkspaceDialog({ name, onClose }: { name: string; onClose: () => void }) {
   const { deleteWorkspace } = useSessionActions();
   const navigate = useNavigate();
-  const [confirm, setConfirm] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function submit(event: React.FormEvent) {
-    event.preventDefault();
-    if (confirm !== name) return;
+  async function submit() {
     setBusy(true);
     setError(null);
     try {
-      const hasRemaining = await deleteWorkspace(confirm);
+      // `requireTypedConfirmation` has already checked the typed value against
+      // this exact string — Confirm cannot fire until they match.
+      const hasRemaining = await deleteWorkspace(name);
       navigate(hasRemaining ? '/dashboard' : '/login');
     } catch (cause) {
       setError(cause instanceof ApiError ? cause.message : 'Could not delete the workspace.');
@@ -271,37 +247,22 @@ function DeleteWorkspaceDialog({ name, onClose }: { name: string; onClose: () =>
   }
 
   return (
-    <Modal
+    <ConfirmDialog
       isOpen
       onClose={onClose}
+      onConfirm={() => void submit()}
       title="Delete workspace"
       description="This permanently removes everything."
-      maxWidth={480}
+      confirmLabel="Delete workspace"
+      danger
+      isConfirming={busy}
+      error={error}
+      requireTypedConfirmation={name}
     >
-      <form className="space-y-4" onSubmit={submit}>
-        <p className="text-sm text-ink-2">
-          This deletes all flows, runs, credentials and history — no export, no undo. Type{' '}
-          <b className="text-ink">{name}</b> to confirm.
-        </p>
-        <input
-          className={fieldClass}
-          value={confirm}
-          autoFocus
-          placeholder={name}
-          aria-label="Type the workspace name to confirm"
-          onChange={(event) => setConfirm(event.target.value)}
-        />
-        {error && <p className="text-sm text-danger-ink">{error}</p>}
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button type="submit" variant="danger" disabled={confirm !== name || busy}>
-            {busy ? 'Deleting…' : 'Delete workspace'}
-          </Button>
-        </div>
-      </form>
-    </Modal>
+      <p className="text-sm text-ink-2">
+        This deletes all flows, runs, credentials and history — no export, no undo.
+      </p>
+    </ConfirmDialog>
   );
 }
 
@@ -536,79 +497,81 @@ function InvitesPanel({ isOwner }: { isOwner: boolean }) {
   return (
     <Section
       title="Invite links"
-      subtitle="Send a one-time link that lets someone create an account and join this workspace."
+      description="Send a one-time link that lets someone create an account and join this workspace."
     >
-      <form
-        className="mt-4 flex flex-wrap items-end gap-3"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (email.trim()) create.mutate();
-        }}
-      >
-        <div className="flex flex-1 flex-col gap-1.5" style={{ minWidth: 200 }}>
-          <Label htmlFor="invite-email">Email</Label>
-          <Input
-            id="invite-email"
-            type="email"
-            placeholder="new.teammate@company.com"
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-          />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="invite-role">Role</Label>
-          <div className="w-[140px]">
-            <RoleSelect label="Role for the invite" value={role} roles={roles} onChange={setRole} />
+      <div className="p-5">
+        <form
+          className="mt-4 flex flex-wrap items-end gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (email.trim()) create.mutate();
+          }}
+        >
+          <div className="flex flex-1 flex-col gap-1.5" style={{ minWidth: 200 }}>
+            <Label htmlFor="invite-email">Email</Label>
+            <Input
+              id="invite-email"
+              type="email"
+              placeholder="new.teammate@company.com"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+            />
           </div>
-        </div>
-        <Button type="submit" disabled={create.isPending || !email.trim()}>
-          Create invite
-        </Button>
-        {create.isError && (
-          <p className="w-full text-sm text-danger-ink">
-            {errorMessage(create.error, 'Could not create the invite.')}
-          </p>
-        )}
-      </form>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="invite-role">Role</Label>
+            <div className="w-[140px]">
+              <RoleSelect label="Role for the invite" value={role} roles={roles} onChange={setRole} />
+            </div>
+          </div>
+          <Button type="submit" disabled={create.isPending || !email.trim()}>
+            Create invite
+          </Button>
+          {create.isError && (
+            <p className="w-full text-sm text-danger-ink">
+              {errorMessage(create.error, 'Could not create the invite.')}
+            </p>
+          )}
+        </form>
 
-      {created && (
-        <SecretReveal
-          label={`Invite link for ${created.email}`}
-          value={inviteLink}
-          hint="Copy it now — this link is shown only once. It expires and can be used a single time."
-          onDismiss={() => setCreated(null)}
-        />
-      )}
+        {created && (
+          <SecretReveal
+            label={`Invite link for ${created.email}`}
+            value={inviteLink}
+            hint="Copy it now — this link is shown only once. It expires and can be used a single time."
+            onDismiss={() => setCreated(null)}
+          />
+        )}
 
-      <div className="mt-5">
-        <h3 className="text-sm font-semibold text-ink-2">Pending invites</h3>
-        {invites.isLoading && <p className="mt-2 text-sm text-ink-3">Loading…</p>}
-        {!invites.isLoading && pending.length === 0 && (
-          <p className="mt-2 text-sm text-ink-3">No pending invites.</p>
-        )}
-        {pending.length > 0 && (
-          <ul className="mt-2 divide-y divide-line rounded border border-line">
-            {pending.map((invite) => (
-              <li key={invite.id} className="flex items-center justify-between gap-3 px-4 py-2.5">
-                <div>
-                  <span className="text-sm font-medium text-ink">{invite.email}</span>
-                  <span className="ml-2 text-sm text-ink-3">
-                    {ROLE_LABELS[invite.role]} · {inviteStatus(invite)} · expires{' '}
-                    {new Date(invite.expires_at).toLocaleDateString()}
-                  </span>
-                </div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={revoke.isPending}
-                  onClick={() => revoke.mutate(invite.id)}
-                >
-                  Revoke
-                </Button>
-              </li>
-            ))}
-          </ul>
-        )}
+        <div className="mt-5">
+          <h3 className="text-sm font-semibold text-ink-2">Pending invites</h3>
+          {invites.isLoading && <p className="mt-2 text-sm text-ink-3">Loading…</p>}
+          {!invites.isLoading && pending.length === 0 && (
+            <p className="mt-2 text-sm text-ink-3">No pending invites.</p>
+          )}
+          {pending.length > 0 && (
+            <ul className="mt-2 divide-y divide-line rounded border border-line">
+              {pending.map((invite) => (
+                <li key={invite.id} className="flex items-center justify-between gap-3 px-4 py-2.5">
+                  <div>
+                    <span className="text-sm font-medium text-ink">{invite.email}</span>
+                    <span className="ml-2 text-sm text-ink-3">
+                      {ROLE_LABELS[invite.role]} · {inviteStatus(invite)} · expires{' '}
+                      {new Date(invite.expires_at).toLocaleDateString()}
+                    </span>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={revoke.isPending}
+                    onClick={() => revoke.mutate(invite.id)}
+                  >
+                    Revoke
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+      </div>
       </div>
     </Section>
   );
@@ -621,20 +584,22 @@ function MembersTab({ isOwner }: { isOwner: boolean }) {
     <div className="space-y-6">
       <Section
         title="Members"
-        subtitle="Who can see and change things in this workspace, and what they’re allowed to do."
+        description="Who can see and change things in this workspace, and what they’re allowed to do."
       >
-        {members.isLoading && <p className="mt-4 text-sm text-ink-3">Loading…</p>}
-        {members.isError && (
-          <p className="mt-4 text-sm text-danger-ink">Couldn’t load members.</p>
-        )}
-        {members.data && <MembersList members={members.data.items} isOwner={isOwner} />}
-        <div className="mt-6 border-t border-line pt-4">
-          <h3 className="text-sm font-semibold text-ink-2">Add an existing account</h3>
-          <p className="mt-0.5 text-sm text-ink-3">
-            Already has a Tamtree account on this instance? Add them straight away. Otherwise, send
-            an invite link below.
-          </p>
-          <AddMemberForm isOwner={isOwner} />
+        <div className="p-5">
+          {members.isLoading && <p className="mt-4 text-sm text-ink-3">Loading…</p>}
+          {members.isError && (
+            <p className="mt-4 text-sm text-danger-ink">Couldn’t load members.</p>
+          )}
+          {members.data && <MembersList members={members.data.items} isOwner={isOwner} />}
+          <div className="mt-6 border-t border-line pt-4">
+            <h3 className="text-sm font-semibold text-ink-2">Add an existing account</h3>
+            <p className="mt-0.5 text-sm text-ink-3">
+              Already has a Tamtree account on this instance? Add them straight away. Otherwise, send
+              an invite link below.
+            </p>
+            <AddMemberForm isOwner={isOwner} />
+        </div>
         </div>
       </Section>
       <InvitesPanel isOwner={isOwner} />
@@ -685,21 +650,19 @@ function CreateKeyForm({ onCreated }: { onCreated: (key: ApiKeyCreated) => void 
         <legend className="text-sm font-semibold text-ink">What can this key do?</legend>
         <div className="mt-2 grid gap-2 sm:grid-cols-2">
           {KEY_SCOPES.map((scope) => (
-            <label
+            <Checkbox
               key={scope}
-              className="flex items-center gap-2.5 rounded border border-line px-3 py-2 text-sm text-ink"
-            >
-              <input
-                type="checkbox"
-                checked={scopes.includes(scope)}
-                onChange={() => toggleScope(scope)}
-                aria-label={SCOPE_LABELS[scope]}
-              />
-              <span>
-                <span className="font-medium">{SCOPE_LABELS[scope]}</span>{' '}
-                <code className="font-mono text-sm text-ink-3">{scope}</code>
-              </span>
-            </label>
+              className="rounded border border-line px-3 py-2"
+              checked={scopes.includes(scope)}
+              onChange={() => toggleScope(scope)}
+              aria-label={SCOPE_LABELS[scope]}
+              label={
+                <>
+                  {SCOPE_LABELS[scope]}{' '}
+                  <code className="font-mono text-sm text-ink-3">{scope}</code>
+                </>
+              }
+            />
           ))}
         </div>
       </fieldset>
@@ -738,63 +701,65 @@ function KeysTab() {
   return (
     <Section
       title="API keys"
-      subtitle="Keys authenticate your own apps and scripts against the Tamtree API. Each key is shown once at creation and scoped to exactly what it needs."
+      description="Keys authenticate your own apps and scripts against the Tamtree API. Each key is shown once at creation and scoped to exactly what it needs."
     >
-      {created && (
-        <SecretReveal
-          label={`Key “${created.name}” created`}
-          value={created.key}
-          hint="Copy it now — the full key is shown only once and can’t be retrieved later."
-          onDismiss={() => setCreated(null)}
-        />
-      )}
+      <div className="p-5">
+        {created && (
+          <SecretReveal
+            label={`Key “${created.name}” created`}
+            value={created.key}
+            hint="Copy it now — the full key is shown only once and can’t be retrieved later."
+            onDismiss={() => setCreated(null)}
+          />
+        )}
 
-      {keys.isLoading && <p className="mt-4 text-sm text-ink-3">Loading…</p>}
-      {keys.isError && <p className="mt-4 text-sm text-danger-ink">Couldn’t load keys.</p>}
-      {keys.data && keys.data.items.length === 0 && (
-        <p className="mt-4 text-sm text-ink-3">No API keys yet.</p>
-      )}
-      {keys.data && keys.data.items.length > 0 && (
-        <ul className="mt-4 divide-y divide-line rounded border border-line">
-          {keys.data.items.map((key) => {
-            const revoked = key.revoked_at !== null;
-            return (
-              <li key={key.id} className="flex items-center justify-between gap-3 px-4 py-3">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-medium text-ink">{key.name}</span>
-                    <code className="font-mono text-sm text-ink-3">{key.prefix}…</code>
-                    {revoked ? (
-                      <span className="rounded-full bg-neutral-soft px-2 py-0.5 text-sm font-semibold text-ink-2">
-                        Revoked
-                      </span>
-                    ) : (
-                      <span className="rounded-full bg-good-soft px-2 py-0.5 text-sm font-semibold text-good-ink">
-                        Active
-                      </span>
-                    )}
+        {keys.isLoading && <p className="mt-4 text-sm text-ink-3">Loading…</p>}
+        {keys.isError && <p className="mt-4 text-sm text-danger-ink">Couldn’t load keys.</p>}
+        {keys.data && keys.data.items.length === 0 && (
+          <p className="mt-4 text-sm text-ink-3">No API keys yet.</p>
+        )}
+        {keys.data && keys.data.items.length > 0 && (
+          <ul className="mt-4 divide-y divide-line rounded border border-line">
+            {keys.data.items.map((key) => {
+              const revoked = key.revoked_at !== null;
+              return (
+                <li key={key.id} className="flex items-center justify-between gap-3 px-4 py-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-medium text-ink">{key.name}</span>
+                      <code className="font-mono text-sm text-ink-3">{key.prefix}…</code>
+                      {revoked ? (
+                        <span className="rounded-full bg-neutral-soft px-2 py-0.5 text-sm font-semibold text-ink-2">
+                          Revoked
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-good-soft px-2 py-0.5 text-sm font-semibold text-good-ink">
+                          Active
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 text-sm text-ink-3">{keyLine(key)}</div>
                   </div>
-                  <div className="mt-0.5 text-sm text-ink-3">{keyLine(key)}</div>
-                </div>
-                {!revoked && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={revoke.isPending}
-                    onClick={() => revoke.mutate(key.id)}
-                  >
-                    Revoke
-                  </Button>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
+                  {!revoked && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={revoke.isPending}
+                      onClick={() => revoke.mutate(key.id)}
+                    >
+                      Revoke
+                    </Button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
 
-      <div className="mt-6 border-t border-line pt-4">
-        <h3 className="text-sm font-semibold text-ink-2">Create a key</h3>
-        <CreateKeyForm onCreated={setCreated} />
+        <div className="mt-6 border-t border-line pt-4">
+          <h3 className="text-sm font-semibold text-ink-2">Create a key</h3>
+          <CreateKeyForm onCreated={setCreated} />
+      </div>
       </div>
     </Section>
   );
@@ -856,83 +821,80 @@ function CodeSecurityTab() {
   return (
     <Section
       title="Code internet access"
-      subtitle="Limit what the internet a Code step can reach across this workspace. A step still chooses its own level — this caps what it’s allowed to pick."
+      description="Limit what the internet a Code step can reach across this workspace. A step still chooses its own level — this caps what it’s allowed to pick."
     >
-      <div className="mt-4 max-w-xl space-y-5">
-        <div
-          className={`rounded border px-3 py-2 text-sm ${
-            restricted
-              ? 'border-line bg-surface-2 text-ink-2'
-              : 'border-warn bg-warn-soft text-ink-2'
-          }`}
-        >
-          {restricted
-            ? 'A bound is set. New or edited steps must stay within it.'
-            : 'No bound is set yet — steps may request full internet access. Set one below to restrict them.'}
-        </div>
+      <div className="p-5">
+        <div className="mt-4 max-w-xl space-y-5">
+          <div
+            className={`rounded border px-3 py-2 text-sm ${
+              restricted
+                ? 'border-line bg-surface-2 text-ink-2'
+                : 'border-warn bg-warn-soft text-ink-2'
+            }`}
+          >
+            {restricted
+              ? 'A bound is set. New or edited steps must stay within it.'
+              : 'No bound is set yet — steps may request full internet access. Set one below to restrict them.'}
+          </div>
 
-        <label className="flex items-start gap-2.5">
-          <input
-            type="checkbox"
-            className="mt-0.5 accent-brand"
+          {/* `accent-brand` on a raw box hands the drawing to the browser and
+              gives up the border, radius and focus halo the rest of the form
+              uses — the exact case `Checkbox` was extracted for. */}
+          <Checkbox
+            label="Allow full internet access"
+            description="When off, a step can only reach the websites you list below — the “Full access” option is refused when a flow is saved or run."
             checked={allowFull}
             onChange={(event) => {
               setAllowFull(event.target.checked);
               setDirty(true);
             }}
           />
-          <span>
-            <span className="text-sm font-medium text-ink">Allow full internet access</span>
-            <span className="mt-0.5 block text-sm text-ink-3">
-              When off, a step can only reach the websites you list below — the “Full access”
-              option is refused when a flow is saved or run.
-            </span>
-          </span>
-        </label>
 
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="egress-hosts">Allowed websites</Label>
-          <textarea
-            id="egress-hosts"
-            rows={4}
-            value={hosts}
-            onChange={(event) => {
-              setHosts(event.target.value);
-              setDirty(true);
-            }}
-            placeholder={'api.example.com\nhooks.slack.com'}
-            className={`${fieldClass} font-mono text-sm`}
-          />
-          <p className="text-sm text-ink-3">
-            One host per line. A step’s allow-list may only use these (a subdomain of a listed
-            domain counts). Leave empty to allow any host a step lists.
-          </p>
-        </div>
+          <Field
+            htmlFor="egress-hosts"
+            label="Allowed websites"
+            hint="One host per line. A step’s allow-list may only use these (a subdomain of a listed domain counts). Leave empty to allow any host a step lists."
+          >
+            {(field) => (
+              <Textarea
+                {...field}
+                rows={4}
+                value={hosts}
+                onChange={(event) => {
+                  setHosts(event.target.value);
+                  setDirty(true);
+                }}
+                placeholder={'api.example.com\nhooks.slack.com'}
+                className="font-mono"
+              />
+            )}
+          </Field>
 
-        {save.isError && (
-          <p className="text-sm text-danger-ink">
-            {errorMessage(save.error, 'Could not save the policy.')}
-          </p>
-        )}
-        {save.isSuccess && !dirty && <p className="text-sm text-good-ink">Saved.</p>}
-
-        <div className="flex items-center justify-between">
-          {restricted ? (
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => clear.mutate()}
-              disabled={clear.isPending}
-            >
-              {clear.isPending ? 'Removing…' : 'Remove restriction'}
-            </Button>
-          ) : (
-            <span />
+          {save.isError && (
+            <p className="text-sm text-danger-ink">
+              {errorMessage(save.error, 'Could not save the policy.')}
+            </p>
           )}
-          <Button type="button" onClick={() => save.mutate()} disabled={!dirty || save.isPending}>
-            {save.isPending ? 'Saving…' : 'Save policy'}
-          </Button>
-        </div>
+          {save.isSuccess && !dirty && <p className="text-sm text-good-ink">Saved.</p>}
+
+          <div className="flex items-center justify-between">
+            {restricted ? (
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => clear.mutate()}
+                disabled={clear.isPending}
+              >
+                {clear.isPending ? 'Removing…' : 'Remove restriction'}
+              </Button>
+            ) : (
+              <span />
+            )}
+            <Button type="button" onClick={() => save.mutate()} disabled={!dirty || save.isPending}>
+              {save.isPending ? 'Saving…' : 'Save policy'}
+            </Button>
+          </div>
+      </div>
       </div>
     </Section>
   );
@@ -971,67 +933,69 @@ function AuditTab() {
   return (
     <Section
       title="Audit log"
-      subtitle="Every configuration change and approval in this workspace, newest first."
+      description="Every configuration change and approval in this workspace, newest first."
     >
-      {first.isLoading && <p className="mt-4 text-sm text-ink-3">Loading…</p>}
-      {first.isError && <p className="mt-4 text-sm text-danger-ink">Couldn’t load the audit log.</p>}
-      {first.data && entries.length === 0 && (
-        <p className="mt-4 text-sm text-ink-3">Nothing recorded yet.</p>
-      )}
-      {entries.length > 0 && (
-        <TableFrame className="mt-4">
-          <Table>
-            <thead>
-              <Tr>
-                <Th>Action</Th>
-                <Th>Who</Th>
-                <Th>Target</Th>
-                <Th>Outcome</Th>
-                <Th>When</Th>
-              </Tr>
-            </thead>
-            <tbody>
-              {entries.map((entry) => (
-                <Tr key={entry.id}>
-                  <Td className="font-mono text-ink">{entry.action}</Td>
-                  <Td className="text-ink-2">
-                    {entry.actor_name || entry.actor_user_id || 'System'}
-                    {entry.actor_role && (
-                      <span className="ml-1 text-sm text-ink-3">({entry.actor_role})</span>
-                    )}
-                  </Td>
-                  <Td>
-                    {entry.target_type}
-                    {entry.target_id ? ` · ${entry.target_id.slice(0, 8)}` : ''}
-                  </Td>
-                  <Td>
-                    <span
-                      className={
-                        entry.outcome === 'denied' || entry.outcome === 'error'
-                          ? 'text-danger-ink'
-                          : 'text-ink-2'
-                      }
-                    >
-                      {entry.outcome}
-                    </span>
-                  </Td>
-                  <Td>{formatTimestamp(entry.created_at)}</Td>
+      <div className="p-5">
+        {first.isLoading && <p className="mt-4 text-sm text-ink-3">Loading…</p>}
+        {first.isError && <p className="mt-4 text-sm text-danger-ink">Couldn’t load the audit log.</p>}
+        {first.data && entries.length === 0 && (
+          <p className="mt-4 text-sm text-ink-3">Nothing recorded yet.</p>
+        )}
+        {entries.length > 0 && (
+          <TableFrame className="mt-4">
+            <Table>
+              <thead>
+                <Tr>
+                  <Th>Action</Th>
+                  <Th>Who</Th>
+                  <Th>Target</Th>
+                  <Th>Outcome</Th>
+                  <Th>When</Th>
                 </Tr>
-              ))}
-            </tbody>
-          </Table>
-        </TableFrame>
-      )}
-      {moreError && (
-        <p className="mt-3 text-sm text-danger-ink">Couldn’t load more — try again.</p>
-      )}
-      {before && (
-        <div className="mt-4">
-          <Button variant="ghost" size="sm" disabled={loadingMore} onClick={() => void loadMore()}>
-            {loadingMore ? 'Loading…' : 'Load more'}
-          </Button>
-        </div>
-      )}
+              </thead>
+              <tbody>
+                {entries.map((entry) => (
+                  <Tr key={entry.id}>
+                    <Td className="font-mono text-ink">{entry.action}</Td>
+                    <Td className="text-ink-2">
+                      {entry.actor_name || entry.actor_user_id || 'System'}
+                      {entry.actor_role && (
+                        <span className="ml-1 text-sm text-ink-3">({entry.actor_role})</span>
+                      )}
+                    </Td>
+                    <Td>
+                      {entry.target_type}
+                      {entry.target_id ? ` · ${entry.target_id.slice(0, 8)}` : ''}
+                    </Td>
+                    <Td>
+                      <span
+                        className={
+                          entry.outcome === 'denied' || entry.outcome === 'error'
+                            ? 'text-danger-ink'
+                            : 'text-ink-2'
+                        }
+                      >
+                        {entry.outcome}
+                      </span>
+                    </Td>
+                    <Td>{formatTimestamp(entry.created_at)}</Td>
+                  </Tr>
+                ))}
+              </tbody>
+            </Table>
+          </TableFrame>
+        )}
+        {moreError && (
+          <p className="mt-3 text-sm text-danger-ink">Couldn’t load more — try again.</p>
+        )}
+        {before && (
+          <div className="mt-4">
+            <Button variant="ghost" size="sm" disabled={loadingMore} onClick={() => void loadMore()}>
+              {loadingMore ? 'Loading…' : 'Load more'}
+            </Button>
+          </div>
+        )}
+      </div>
     </Section>
   );
 }

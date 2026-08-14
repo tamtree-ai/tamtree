@@ -16,9 +16,16 @@ import { cn } from '../../lib/utils';
    looks like one.
 
    `size` is listed before `variant` so the self-sizing `icon` variant wins over
-   the default padding through tailwind-merge. */
+   the default padding through tailwind-merge.
+
+   Relief — the raise, glow and inset emboss on hover, the pressed-in inset on
+   active, and the focus ring — is `btn-emboss` plus one `btn-emboss-*` palette
+   per variant, both defined in index.css. It has to be real CSS rather than
+   utilities so hover, active and focus-visible settle in source order; see the
+   comment there. `focus-visible` is no longer set here for the same reason:
+   the ring composes with the glow in that block instead of fighting it. */
 const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-btn border border-transparent text-sm font-[560] transition-[background-color,border-color,color] duration-[110ms] ease-[cubic-bezier(0.2,0.6,0.3,1)] disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-ring)]',
+  'btn-emboss inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-btn border border-transparent text-sm font-[560] transition-[background-color,border-color,color,box-shadow,transform] duration-[110ms] ease-[cubic-bezier(0.2,0.6,0.3,1)] disabled:pointer-events-none disabled:opacity-45',
   {
     variants: {
       size: {
@@ -27,13 +34,14 @@ const buttonVariants = cva(
         lg: 'h-10 px-4 text-base',
       },
       variant: {
-        primary: 'bg-brand-solid text-ink-inv hover:bg-brand-hover active:bg-brand-press',
+        primary:
+          'btn-emboss-brand bg-brand-solid text-ink-inv hover:bg-brand-hover active:bg-brand-press',
         secondary:
-          'border-line-2 bg-surface text-ink hover:border-line-strong hover:bg-surface-2',
-        ghost: 'text-ink-2 hover:bg-surface-2 hover:text-ink',
+          'btn-emboss-neutral border-line-2 bg-surface text-ink hover:border-line-strong hover:bg-surface-2',
+        ghost: 'btn-emboss-quiet text-ink-2 hover:bg-surface-2 hover:text-ink',
         danger:
-          'border-line-2 bg-surface text-danger-ink hover:border-danger hover:bg-danger-soft',
-        icon: 'h-[34px] w-[34px] p-0 text-ink-2 hover:bg-surface-2 hover:text-ink',
+          'btn-emboss-danger border-line-2 bg-surface text-danger-ink hover:border-danger hover:bg-danger-soft',
+        icon: 'btn-emboss-quiet h-[34px] w-[34px] p-0 text-ink-2 hover:bg-surface-2 hover:text-ink',
       },
     },
     defaultVariants: { variant: 'primary', size: 'md' },

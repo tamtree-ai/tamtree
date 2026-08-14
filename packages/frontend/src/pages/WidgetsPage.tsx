@@ -9,7 +9,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 
-import { Button, Input, Label, LogBlock, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Table, TableFrame, Td, Th, Tr } from '../components/ui';
+import { Button, Input, Card, Label, LogBlock, PageHeader, RailWidget, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Table, TableFrame, TableSkeleton, Td, Th, Tr } from '../components/ui';
 import { listFlows } from '../lib/flows';
 import { cn } from '../lib/utils';
 import {
@@ -118,20 +118,17 @@ export function WidgetsPage() {
 
   return (
     <div className="p-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold text-ink">Widgets</h1>
-          <p className="mt-1 text-sm text-ink-3">
-            Embed a crew as a chat widget on your website. Paste the snippet once — edits here go
-            live without re-pasting.
-          </p>
-        </div>
-        {!editing && (
-          <Button onClick={() => open('new')} disabled={crewFlows.length === 0}>
-            New widget
-          </Button>
-        )}
-      </div>
+      <PageHeader
+        title="Widgets"
+        lede="Embed a crew as a chat widget on your website. Paste the snippet once — edits here go live without re-pasting."
+        actions={
+          !editing && (
+            <Button onClick={() => open('new')} disabled={crewFlows.length === 0}>
+              New widget
+            </Button>
+          )
+        }
+      />
 
       {widgets.isError && (
         <p className="mt-6 text-sm text-danger-ink">
@@ -182,7 +179,7 @@ function WidgetList({
   noCrewFlows: boolean;
   onOpen: (target: Widget | 'new') => void;
 }) {
-  if (loading) return <p className="mt-6 text-sm text-ink-3">Loading…</p>;
+  if (loading) return <TableSkeleton className="mt-6" rows={3} columns={4} />;
 
   if (noCrewFlows) {
     return (
@@ -275,13 +272,18 @@ function WidgetEditor({
 
   return (
     <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[1fr_360px]">
-      <form
-        className="rounded border border-line bg-surface p-5"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (canSave) onSave();
-        }}
-      >
+      {/* The panel is a `Card`; the form is a `<form>` inside it. Making the
+          panel itself the form needs `Card` to accept a third element type and
+          the ref union that comes with it — and `onSubmit` on a `<div>` does
+          not fire, so getting that wrong stops the submit button submitting
+          with no error anywhere. */}
+      <Card as="section" className="p-5">
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (canSave) onSave();
+          }}
+        >
         <h2 className="text-sm font-semibold text-ink">{isNew ? 'New widget' : 'Settings'}</h2>
         <div className="mt-4 grid grid-cols-2 gap-4">
           <div className="flex flex-col gap-1.5">
@@ -453,7 +455,8 @@ function WidgetEditor({
             </Button>
           </div>
         </div>
-      </form>
+        </form>
+      </Card>
 
       <div className="flex flex-col gap-6">
         <WidgetPreview form={form} />
@@ -476,9 +479,8 @@ function WidgetPreview({ form }: { form: WidgetForm }) {
   const title = form.config.title || form.name || 'Chat';
   const greeting = form.config.greeting || 'Hi! How can I help?';
   return (
-    <div className="rounded border border-line bg-surface p-5">
-      <p className="text-xs font-semibold uppercase tracking-wide text-ink-3">Preview</p>
-      <div className="mt-3 overflow-hidden rounded-md border border-line">
+    <RailWidget label="Preview">
+      <div className="overflow-hidden rounded-md border border-line">
         <div className="px-4 py-3 text-sm font-semibold text-white" style={{ background: accent }}>
           {title}
         </div>
@@ -500,7 +502,7 @@ function WidgetPreview({ form }: { form: WidgetForm }) {
           </div>
         </div>
       </div>
-    </div>
+    </RailWidget>
   );
 }
 
@@ -531,13 +533,14 @@ function EmbedPanel({ widget, form }: { widget: Widget; form: WidgetForm }) {
     variant === 'iframe' && !originsSet.includes('*') && !originsSet.includes(origin);
 
   return (
-    <div className="rounded border border-line bg-surface p-5">
-      <div className="flex items-center justify-between">
-        <p className="text-sm font-semibold text-ink">Embed snippet</p>
+    <RailWidget
+      label="Embed snippet"
+      right={
         <Button variant="ghost" size="sm" onClick={copy}>
           {copied ? 'Copied' : 'Copy'}
         </Button>
-      </div>
+      }
+    >
       <div className="mt-3 inline-flex rounded-btn border border-line-2 p-0.5">
         {VARIANTS.map((option) => (
           <button
@@ -567,6 +570,6 @@ function EmbedPanel({ widget, form }: { widget: Widget; form: WidgetForm }) {
           This widget is paused — visitors can&apos;t connect until it&apos;s active.
         </p>
       )}
-    </div>
+    </RailWidget>
   );
 }

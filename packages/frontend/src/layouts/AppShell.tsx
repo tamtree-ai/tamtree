@@ -24,6 +24,7 @@ import {
   KeyRound,
   LayoutTemplate,
   Lightbulb,
+  List,
   ListChecks,
   Loader2,
   LogOut,
@@ -36,6 +37,7 @@ import {
   Settings,
   ShieldCheck,
   Sparkles,
+  SquarePen,
   Sun,
   Theater,
   Wallet,
@@ -51,7 +53,6 @@ import {
   useEffect,
   useRef,
   useState,
-  type ReactNode,
 } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 
@@ -65,7 +66,7 @@ import {
   useWorkspaces,
 } from '../lib/session';
 import { useTheme } from '../lib/theme';
-import { Button, Modal, Popover, PopoverContent, PopoverTrigger, fieldClass } from '../components/ui';
+import { Button, Field, Input, Modal, Popover, PopoverContent, PopoverTrigger } from '../components/ui';
 
 const ROLE_LABEL: Record<string, string> = {
   owner: 'Owner',
@@ -176,6 +177,9 @@ function crumbFor(pathname: string): string {
   if (pathname.startsWith('/settings')) return 'Settings';
   if (pathname.startsWith('/budgets')) return 'Budgets';
   if (pathname.startsWith('/credentials')) return 'Credentials';
+  // The foundations pages carry their own in-page <h1> (they don't call
+  // `usePageHeader`), so the bar shows where you are and nothing more.
+  if (pathname.startsWith('/foundations')) return 'Foundations';
   for (const group of NAV_GROUPS) {
     for (const item of group.items) {
       if (pathname === item.to || pathname.startsWith(`${item.to}/`)) return item.label;
@@ -185,19 +189,26 @@ function crumbFor(pathname: string): string {
 }
 
 /**
- * Lets a route replace the shell header's breadcrumb with a real `<h1>` plus
- * a page-specific action (e.g. "Add a rule"), instead of duplicating both as
- * an in-page title. Opt-in per page — pages that don't call `usePageHeader`
- * keep today's breadcrumb + own `<h1>` unchanged. `action` must be a stable
- * reference (wrap it in `useMemo`/`useCallback`): the effect below re-fires
- * whenever it changes identity, and a fresh node on every render would loop.
+ * Turns the shell header's breadcrumb into a **detail page's back link**.
+ *
+ * It used to do more: a page could hand the shell a title *and* a primary
+ * action, and 21 of them did. Both came back in — a page's primary action is
+ * not app chrome, and up there it shared a row with the global search and the
+ * theme switch, which belong to every page equally. Every listing now renders
+ * its own in-page `PageHeader` (the `/foundations/list` benchmark), and the
+ * `listing-shell-header` rule in `pages/page-conformance.test.ts` keeps it
+ * that way.
+ *
+ * So the remaining callers are detail pages, which set `back` and get the
+ * "← Agents" link the header renders in place of the crumb. There is no
+ * `action` any more, and with it went the `useMemo` every caller needed to
+ * satisfy its stable-reference contract.
  */
 interface PageHeaderState {
   title: string;
   /** Same icon as the page's own sidebar nav entry (e.g. `ShieldCheck` for
    * Trust) — ties the shell's title back to the nav item it came from. */
   icon?: LucideIcon;
-  action?: ReactNode;
   /** Task 7.9 follow-up: a detail page (e.g. `/agents/:id`) that already has
    *  its own in-page `<h1>` (the record's name) sets this instead of letting
    *  the shell title double as one — turns the shell title into a "← back"
@@ -214,7 +225,7 @@ export function usePageHeader(state: PageHeaderState) {
   useEffect(() => {
     setPageHeader(state);
     return () => setPageHeader(null);
-  }, [setPageHeader, state.title, state.icon, state.action, state.back]);
+  }, [setPageHeader, state.title, state.icon, state.back]);
 }
 
 /**
@@ -331,19 +342,17 @@ function CreateWorkspaceDialog({ onClose }: { onClose: () => void }) {
       maxWidth={480}
     >
       <form className="space-y-4" onSubmit={submit}>
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="new-workspace-name" className="text-sm font-medium text-ink">
-            Name
-          </label>
-          <input
-            id="new-workspace-name"
-            className={fieldClass}
-            value={name}
-            autoFocus
-            placeholder="e.g. Acme Marketing"
-            onChange={(event) => setName(event.target.value)}
-          />
-        </div>
+        <Field htmlFor="new-workspace-name" label="Name">
+          {(field) => (
+            <Input
+              {...field}
+              value={name}
+              autoFocus
+              placeholder="e.g. Acme Marketing"
+              onChange={(event) => setName(event.target.value)}
+            />
+          )}
+        </Field>
         {error && <p className="text-sm text-danger-ink">{error}</p>}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>
@@ -578,7 +587,20 @@ export function AppShell() {
               guard as its route in App.tsx, so neither the link nor the page
               exists in a production build. */}
           {import.meta.env.DEV && (
-            <SidebarLink item={{ to: '/foundations', label: 'Foundations', icon: Palette }} />
+            <SidebarLink
+              item={{
+                to: '/foundations',
+                label: 'Foundations',
+                icon: Palette,
+                excludes: ['/foundations/list', '/foundations/form'],
+              }}
+            />
+          )}
+          {import.meta.env.DEV && (
+            <SidebarLink item={{ to: '/foundations/list', label: 'Sample listing', icon: List }} />
+          )}
+          {import.meta.env.DEV && (
+            <SidebarLink item={{ to: '/foundations/form', label: 'Sample form', icon: SquarePen }} />
           )}
           <div className="flex items-center gap-2.5 px-2.5 pt-2.5">
             <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-brand text-sm font-bold text-white">
@@ -632,7 +654,6 @@ export function AppShell() {
             </span>
           )}
           <span className="flex-1" />
-          {pageHeader?.action}
           <span className="flex h-8 w-[300px] items-center gap-2.5 rounded-md border border-line-2 bg-nested px-3 text-sm font-medium text-ink-3">
             <Search className="h-4 w-4" aria-hidden />
             Search flows, agents, runs…

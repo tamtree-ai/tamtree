@@ -84,11 +84,16 @@ async def test_each_invocation_gets_its_own_temp_dir() -> None:
     assert first.stdout != second.stdout
 
 
-async def test_temp_dir_is_removed_even_when_the_code_is_killed() -> None:
-    before = set(glob.glob(os.path.join(tempfile.gettempdir(), "tamtree-code-*")))
+async def test_temp_dir_is_removed_even_when_the_code_is_killed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A private temp root, because the claim is about *this* run's workdir. The
+    # shared one also holds sandbox dirs from whatever else is running, so under
+    # `-n` a sibling worker's live run reads here as a leak.
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     run = await _python("import time; time.sleep(60)", timeout_s=1)
     assert run.timed_out
-    assert set(glob.glob(os.path.join(tempfile.gettempdir(), "tamtree-code-*"))) == before
+    assert not glob.glob(os.path.join(tempfile.gettempdir(), "tamtree-code-*"))
 
 
 @linux_only

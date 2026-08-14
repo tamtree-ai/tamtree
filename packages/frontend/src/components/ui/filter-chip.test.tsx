@@ -47,3 +47,32 @@ describe('FilterChip', () => {
     expect(onSelect).toHaveBeenCalledWith('claude');
   });
 });
+
+describe('FilterChip, on a control with no neutral position', () => {
+  const SORTS = [
+    { value: 'updated', label: 'Recently updated' },
+    { value: 'name', label: 'Name' },
+  ];
+
+  it('rests neutral while the selection is the default', () => {
+    // Sort always has a value, so `selected !== undefined` lit the chip
+    // permanently — the loudest thing in the toolbar was the one control the
+    // user had not touched.
+    const { container } = render(
+      <FilterChip label="Sort" options={SORTS} selected="updated" defaultValue="updated" />,
+    );
+    expect(container.querySelector('button')?.className).not.toContain('bg-brand-soft');
+  });
+
+  it('lights up once the selection moves off the default', () => {
+    const { container } = render(
+      <FilterChip label="Sort" options={SORTS} selected="name" defaultValue="updated" />,
+    );
+    expect(container.querySelector('button')?.className).toContain('bg-brand-soft');
+  });
+
+  it('still lights up on any selection when there is no stated default', () => {
+    const { container } = render(<FilterChip label="Model" options={SORTS} selected="name" />);
+    expect(container.querySelector('button')?.className).toContain('bg-brand-soft');
+  });
+});

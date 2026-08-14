@@ -7,11 +7,12 @@
 
 import type { Edge, Node } from '@xyflow/react';
 
+import { isProjectedId } from './projection-ids';
+
 import type { TriggerHealth } from '../lib/flows';
 import { CREW_LEAD_TYPES } from './flow-lint';
 import {
   DELEGATE_EDGE_LABEL,
-  isSyntheticMemberId,
   projectMembers,
   type SyntheticMemberNode,
 } from './members-projection';
@@ -170,15 +171,14 @@ export function graphToFlow(
   // rather than losing it silently.
   onDroppedConnections?: (dropped: Connection[]) => void,
 ): FlowDefinition {
-  // IC1 guard: synthetic crew-member nodes/edges are an editor-side projection
+  // IC1 guard: synthetic crew-member and sub-workflow nodes/edges are an
+  // editor-side projection
   // and must never reach `definition.nodes`. The canvas merges them only into
   // the React Flow display graph, so in practice they don't arrive here — but
   // stripping them unconditionally makes the invariant hold no matter how a
   // caller wires the merge, and pins it with a test.
-  nodes = nodes.filter((node) => !isSyntheticMemberId(node.id));
-  edges = edges.filter(
-    (edge) => !isSyntheticMemberId(edge.id) && !isSyntheticMemberId(edge.target),
-  );
+  nodes = nodes.filter((node) => !isProjectedId(node.id));
+  edges = edges.filter((edge) => !isProjectedId(edge.id) && !isProjectedId(edge.target));
   const nodeIds = new Set(nodes.map((node) => node.id));
   const dangling = edges.filter((edge) => !nodeIds.has(edge.source) || !nodeIds.has(edge.target));
   if (dangling.length > 0) {

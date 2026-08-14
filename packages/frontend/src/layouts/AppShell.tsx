@@ -48,6 +48,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import {
   createContext,
+  Fragment,
   useCallback,
   useContext,
   useEffect,
@@ -172,10 +173,8 @@ function isEditorRoute(pathname: string): boolean {
 }
 
 /** The sidebar label a route sits under — the bar's own crumb when a page sets
- *  no header, and the parent crumb of every `back` page's breadcrumb. Exported
- *  because `test/header-harness` renders the same trail, and a harness that
- *  labels its crumbs differently tests the harness. */
-export function crumbFor(pathname: string): string {
+ *  no header, and the listing crumb of every `back` page's breadcrumb. */
+function crumbFor(pathname: string): string {
   // Before the `/settings` prefix, which would otherwise claim it.
   if (pathname.startsWith('/settings/observability')) return 'Observability';
   if (pathname.startsWith('/settings')) return 'Settings';
@@ -192,6 +191,33 @@ export function crumbFor(pathname: string): string {
   return 'Tamtree';
 }
 
+export interface Crumb {
+  to: string;
+  label: string;
+}
+
+/** The route every trail starts from — the same entry as the sidebar's first
+ *  nav item, by the same name. */
+const HOME: Crumb = { to: '/dashboard', label: 'Home' };
+
+/**
+ * The crumbs *in front of* the page's own — Home, then the listing the page
+ * hangs under. Every one of them is a link; the page's own crumb is not, and
+ * is appended by whoever renders this.
+ *
+ * Home leads because a breadcrumb that starts at the listing says where you
+ * came from but not where that sits, and the trail is the one place in the
+ * shell that says so. A page whose `back` *is* Home stops at one crumb rather
+ * than rendering "Home › Home".
+ *
+ * Exported because `test/header-harness` renders the same trail, and a harness
+ * that builds its crumbs differently tests the harness.
+ */
+export function parentCrumbs(back: string): Crumb[] {
+  if (back === HOME.to) return [HOME];
+  return [HOME, { to: back, label: crumbFor(back) }];
+}
+
 /**
  * Tells the shell header what to put in its **breadcrumb**.
  *
@@ -204,8 +230,8 @@ export function crumbFor(pathname: string): string {
  * that way.
  *
  * So the remaining callers are detail and form pages, which set `back` and get
- * a two-crumb trail — `Agents › New Agent`, the listing linked and the page
- * itself bold. That replaced a title-sized "← Agents" link: at `text-xl` the
+ * the trail `parentCrumbs` builds from it, ending in this `title` — `Home ›
+ * Agents › New Agent`, the parents linked and the page itself bold. That replaced a title-sized "← Agents" link: at `text-xl` the
  * bar competed with the page's own `<h1>` one line below it, and an arrow says
  * only "there is a way out", not where out is. There is no `action` any more,
  * and with it went the `useMemo` every caller needed to satisfy its
@@ -643,20 +669,25 @@ export function AppShell() {
                record came from, then the record. Only the parent is a link —
                the current page is plain text, because a crumb that navigates
                to the page you are already on is the one crumb nobody clicks.
-               It is also the leave guard's exit, the role the old "← Agents"
-               link played, so the guard stays wired to the same anchor. */
+               Every parent carries the leave guard, the role the old "← Agents"
+               link played alone — a dirty form has to confirm whichever crumb
+               you leave by. */
             <nav
               aria-label="Breadcrumb"
               className="flex min-w-0 items-center gap-1.5 text-sm text-ink-3"
             >
-              <Link
-                to={pageHeader.back}
-                onClick={(e) => leaveGuardRef.current?.(e)}
-                className="shrink-0 hover:text-brand-ink"
-              >
-                {crumbFor(pageHeader.back)}
-              </Link>
-              <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              {parentCrumbs(pageHeader.back).map((crumb) => (
+                <Fragment key={crumb.to}>
+                  <Link
+                    to={crumb.to}
+                    onClick={(e) => leaveGuardRef.current?.(e)}
+                    className="shrink-0 hover:text-brand-ink"
+                  >
+                    {crumb.label}
+                  </Link>
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                </Fragment>
+              ))}
               <b className="truncate font-semibold text-ink">{pageHeader.title}</b>
             </nav>
           ) : pageHeader ? (

@@ -208,7 +208,10 @@ describe('AgentDetailPage', () => {
     const crumb = screen.getByLabelText('Breadcrumb');
     expect(crumb).toHaveTextContent('Support Lead');
     expect(within(crumb).queryByText('Agent Details')).toBeNull();
+    // Home leads every trail, then the listing; both are links, the record is not.
+    expect(within(crumb).getByRole('link', { name: 'Home' })).toHaveAttribute('href', '/dashboard');
     expect(within(crumb).getByRole('link', { name: 'Agents' })).toHaveAttribute('href', '/agents');
+    expect(within(crumb).getByText('Support Lead').closest('a')).toBeNull();
   });
 
   it('scans as "Instructions (System Prompt)" with a leading icon, aria-hidden (task 7.7)', async () => {

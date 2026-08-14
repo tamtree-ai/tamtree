@@ -11,13 +11,13 @@
  * So this mirrors `AppShell`'s three branches rather than any one page's needs:
  * `back` wins and renders the breadcrumb, otherwise a set header renders the
  * `<h1>`, otherwise nothing. `LeaveGuardContext` is wired too, so a dirty-form
- * guard fires on the parent crumb here the way it does in the app.
+ * guard fires on the parent crumbs here the way it does in the app.
  */
 
 import { useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 
-import { crumbFor, LeaveGuardContext, PageHeaderContext } from '../layouts/AppShell';
+import { LeaveGuardContext, PageHeaderContext, parentCrumbs } from '../layouts/AppShell';
 
 interface HarnessHeader {
   title: string;
@@ -41,9 +41,15 @@ export function HeaderHarness({ children }: { children: ReactNode }) {
               stays the only one. */}
           {header?.back ? (
             <nav aria-label="Breadcrumb">
-              <Link to={header.back} onClick={(event) => leaveGuardRef.current?.(event)}>
-                {crumbFor(header.back)}
-              </Link>
+              {parentCrumbs(header.back).map((crumb) => (
+                <Link
+                  key={crumb.to}
+                  to={crumb.to}
+                  onClick={(event) => leaveGuardRef.current?.(event)}
+                >
+                  {crumb.label}
+                </Link>
+              ))}
               <b>{header.title}</b>
             </nav>
           ) : (

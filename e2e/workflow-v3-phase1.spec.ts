@@ -28,8 +28,15 @@ async function newPipeline(page: import('@playwright/test').Page) {
   await page.getByRole('button', { name: 'New workflow' }).click();
   await page.getByRole('button', { name: 'Create & open canvas' }).click();
   await page.waitForURL('**/flows/*/edit');
-  // A new pipeline opens empty; the library rail adds the step this drives.
-  await page.getByRole('region', { name: 'Node library' }).getByRole('button', { name: 'Manual Trigger' }).click();
+  // A new pipeline opens empty. T4.3 deleted the library rail that used to add
+  // this step, so it comes from the add-step dialog — the card's accessible
+  // name carries the description too, hence the prefix match.
+  await page.getByRole('button', { name: 'Add step' }).click();
+  const picker = page.getByRole('dialog', { name: 'Add a step' });
+  await expect(picker).toBeVisible();
+  await picker.getByLabel('Search all steps').fill('Manual Trigger');
+  await picker.getByRole('button', { name: /^Manual Trigger/ }).first().click();
+  await expect(picker).toBeHidden();
   const trigger = page.locator('.react-flow__node').first();
   await expect(trigger).toBeVisible();
   return trigger;

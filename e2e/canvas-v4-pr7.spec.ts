@@ -20,7 +20,24 @@ const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
 const SHOT_DIR = process.env.SHOT_DIR ?? '/tmp/canvas-v4-pr7';
 
-const rail = (page: Page) => page.getByRole('region', { name: 'Node library' });
+/**
+ * T4.3: the node library rail is deleted — every add goes through
+ * `AddStepDialog`, opened here from the canvas's own "Add step" button. The
+ * card's accessible name is its display name *and* its description, so the
+ * match is a prefix; `.first()` covers the step also appearing in the
+ * recently-used row.
+ */
+async function addStep(page: Page, name: string) {
+  await page.getByRole('button', { name: 'Add step' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add a step' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel('Search all steps').fill(name);
+  await dialog.getByRole('button', { name: new RegExp(`^${name}`, 'i') }).first().click();
+  await expect(dialog).toBeHidden();
+}
+
+/** The editor is ready once its standing add affordance is on screen. */
+const addStepButton = (page: Page) => page.getByRole('button', { name: 'Add step' });
 const nodes = (page: Page) => page.locator('.react-flow__node');
 const edges = (page: Page) => page.locator('.react-flow__edge-path');
 
@@ -35,11 +52,10 @@ async function twoStepFlow(page: Page) {
   await page.getByRole('button', { name: 'New workflow' }).click();
   await page.getByRole('button', { name: 'Create & open canvas' }).click();
   await page.waitForURL('**/flows/*/edit');
-  await expect(rail(page)).toBeVisible();
+  await expect(addStepButton(page)).toBeVisible();
 
   await nodes(page).first().click();
-  await rail(page).getByLabel('Search steps').fill('set fields');
-  await rail(page).getByRole('button', { name: /Set Fields/ }).click();
+  await addStep(page, 'Set Fields');
   await expect(nodes(page)).toHaveCount(2);
   await expect(edges(page)).toHaveCount(1);
 }

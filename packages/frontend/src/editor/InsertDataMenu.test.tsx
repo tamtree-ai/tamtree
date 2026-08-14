@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { filterFields, InsertDataMenu } from './InsertDataMenu';
 import type { ContractField, StepContract } from '../lib/flows';
@@ -148,7 +148,11 @@ describe('InsertDataMenu (T3.8)', () => {
         onPick={vi.fn()}
       />,
     );
-    expect(screen.getByText(/1 changed since/)).toBeInTheDocument();
+    // Visible text, not a tooltip: a hover title says nothing on a tablet,
+    // and drift is the finding this whole pipeline exists to surface.
+    expect(
+      screen.getByText('id was declared string but the last run produced integer.'),
+    ).toBeInTheDocument();
   });
 
   it('tells a bare trigger what to do instead of "run a test"', () => {
@@ -160,6 +164,30 @@ describe('InsertDataMenu (T3.8)', () => {
       />,
     );
     expect(screen.getByText(/nothing has come through this trigger yet/i)).toBeInTheDocument();
+  });
+
+  it('counts the differences it did not have room to show', () => {
+    const entry = (path: string) => ({
+      path,
+      kind: 'missing' as const,
+      expected: 'string',
+      observed: null,
+      detail: `${path} is declared but the last run did not produce it.`,
+    });
+    open(
+      <InsertDataMenu
+        steps={[{ id: 'n1', name: 'HTTP Request' }]}
+        contracts={{
+          n1: contract({
+            provenance: 'declared',
+            fields: [field({ name: 'id' })],
+            drift: [entry('a'), entry('b'), entry('c')],
+          }),
+        }}
+        onPick={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/\+2 more/)).toBeInTheDocument();
   });
 
   it('fetches only once the author reaches for data', () => {
@@ -231,5 +259,54 @@ describe('filterFields', () => {
 
   it('an empty query is not a filter', () => {
     expect(filterFields(tree, '  ')).toEqual(tree);
+  });
+});
+
+describe('the tablet frame (T3.11)', () => {
+  /** Pin the viewport query the menu reads. */
+  function setNarrow(narrow: boolean) {
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn().mockImplementation((query: string) => ({
+        matches: narrow,
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    );
+  }
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  const menu = (
+    <InsertDataMenu
+      steps={[{ id: 'n1', name: 'Webhook' }]}
+      contracts={{ n1: contract({ fields: [field({ name: 'email' })] }) }}
+      onPick={vi.fn()}
+    />
+  );
+
+  it('becomes a bottom sheet under 1024px', () => {
+    // A 300px popover anchored inside a panel that is itself an overlay is a
+    // box you cannot reach the bottom of on a tablet.
+    setNarrow(true);
+    render(menu);
+    fireEvent.click(screen.getByRole('button', { name: /insert data/i }));
+    const sheet = screen.getByRole('dialog', { name: 'Insert data' });
+    expect(sheet).toBeInTheDocument();
+    expect(screen.getByText('email')).toBeInTheDocument();
+    // Tappable dismissal, not just Escape.
+    fireEvent.click(screen.getByRole('button', { name: 'Close insert data' }));
+    expect(screen.queryByRole('dialog', { name: 'Insert data' })).toBeNull();
+  });
+
+  it('stays an anchored popover on a desktop-width window', () => {
+    // Radix labels its popover `dialog` too, so the sheet's own furniture —
+    // the backdrop you tap to dismiss — is what tells the two apart.
+    setNarrow(false);
+    render(menu);
+    fireEvent.click(screen.getByRole('button', { name: /insert data/i }));
+    expect(screen.queryByRole('button', { name: 'Close insert data' })).toBeNull();
+    expect(screen.getByText('email')).toBeInTheDocument();
   });
 });

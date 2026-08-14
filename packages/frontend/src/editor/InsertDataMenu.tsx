@@ -24,8 +24,14 @@
  *
  *  Samples and keys are rendered as text (never innerHTML) — they carry run
  *  data, which is hostile input.
+ *
+ *  T3.11: under 1024px the popover becomes a **bottom sheet**. A 300px popover
+ *  anchored to a field inside a panel that is itself an overlay is a box you
+ *  cannot reach the bottom of on a tablet, and Radix's anchoring has nowhere
+ *  to put it. The sheet is the same tree with a different frame — same rows,
+ *  same search, same tap-to-insert.
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { Input, Popover, PopoverContent, PopoverTrigger, Skeleton } from '../components/ui';
 import type { ContractField, StepContract } from '../lib/flows';
@@ -50,6 +56,27 @@ interface InsertDataMenuProps {
   /** Told when the popover opens, so the caller can start fetching then and
    *  not on every node select. */
   onOpen?: () => void;
+}
+
+/** Below this the menu is a bottom sheet rather than an anchored popover.
+ *  A width query, unlike the `pointer: coarse` floor on tap targets: this one
+ *  is about *space*, and a narrow window on a laptop has the same problem. */
+const SHEET_BELOW_PX = 1024;
+
+function useIsNarrow(): boolean {
+  const [narrow, setNarrow] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      window.matchMedia?.(`(max-width: ${SHEET_BELOW_PX - 1}px)`).matches,
+  );
+  useEffect(() => {
+    const query = window.matchMedia?.(`(max-width: ${SHEET_BELOW_PX - 1}px)`);
+    if (!query) return;
+    const onChange = () => setNarrow(query.matches);
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+  }, []);
+  return narrow;
 }
 
 /** How a row's provenance reads in the header line. Named rather than shown as
@@ -91,8 +118,95 @@ export function InsertDataMenu({
 }: InsertDataMenuProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const anyFields = steps.some((step) => (contracts[step.id]?.fields.length ?? 0) > 0);
+  const narrow = useIsNarrow();
 
+  const change = (next: boolean) => {
+    setOpen(next);
+    if (next) onOpen?.();
+    else setQuery('');
+  };
+
+  const panel = (
+    <MenuBody
+      steps={steps}
+      contracts={contracts}
+      loading={loading}
+      query={query}
+      onQuery={setQuery}
+      onPick={(nodeId, expression) => {
+        onPick(nodeId, expression);
+        change(false);
+      }}
+    />
+  );
+
+  const trigger = (
+    <button
+      type="button"
+      onClick={narrow ? () => change(!open) : undefined}
+      className="touch-target inline-flex items-center gap-1 rounded-sm border border-line-2 bg-surface px-[8px] py-[3px] text-sm text-ink-2 hover:bg-surface-2"
+    >
+      <span aria-hidden className="text-sm leading-none">
+        ＋
+      </span>
+      Insert data
+    </button>
+  );
+
+  if (narrow) {
+    // A sheet, not an anchored popover: see the header note. Rendered inline
+    // rather than through Radix so the frame is the only thing that differs.
+    return (
+      <>
+        {trigger}
+        {open && (
+          <div className="fixed inset-0 z-50 flex flex-col justify-end">
+            <button
+              type="button"
+              aria-label="Close insert data"
+              className="flex-1 bg-black/30"
+              onClick={() => change(false)}
+            />
+            <div
+              role="dialog"
+              aria-label="Insert data"
+              className="max-h-[70vh] overflow-hidden rounded-t-[16px] border-t border-line-2 bg-popover shadow-pop motion-safe:animate-[slideUp_200ms_ease-out]"
+            >
+              <div className="flex justify-center py-2">
+                <span aria-hidden className="h-1 w-10 rounded-full bg-line-2" />
+              </div>
+              {panel}
+            </div>
+          </div>
+        )}
+      </>
+    );
+  }
+
+  return (
+    <Popover open={open} onOpenChange={change}>
+      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+      <PopoverContent aria-label="Insert data">{panel}</PopoverContent>
+    </Popover>
+  );
+}
+
+function MenuBody({
+  steps,
+  contracts,
+  loading,
+  query,
+  onQuery,
+  onPick,
+}: {
+  steps: UpstreamRef[];
+  contracts: Record<string, StepContract | undefined>;
+  loading: boolean;
+  query: string;
+  onQuery: (query: string) => void;
+  onPick: (nodeId: string, expression: string) => void;
+}) {
+  const anyFields = steps.some((step) => (contracts[step.id]?.fields.length ?? 0) > 0);
   const filtered = useMemo(
     () =>
       steps.map((step) => ({
@@ -104,103 +218,82 @@ export function InsertDataMenu({
   );
 
   return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (next) onOpen?.();
-        else setQuery('');
-      }}
-    >
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          className="inline-flex items-center gap-1 rounded-sm border border-line-2 bg-surface px-[8px] py-[3px] text-sm text-ink-2 hover:bg-surface-2"
-        >
-          <span aria-hidden className="text-sm leading-none">
-            ＋
-          </span>
-          Insert data
-        </button>
-      </PopoverTrigger>
-      <PopoverContent aria-label="Insert data">
-        <div className="border-b border-line px-3 py-2">
-          <p className="text-sm font-semibold text-ink">Insert data</p>
-          <p className="text-xs text-ink-3">
-            The fields the steps before this one produce. Tap one to insert it.
-          </p>
+    <>
+      <div className="border-b border-line px-3 py-2">
+        <p className="text-sm font-semibold text-ink">Insert data</p>
+        <p className="text-xs text-ink-3">
+          The fields the steps before this one produce. Tap one to insert it.
+        </p>
+      </div>
+      {anyFields && (
+        <div className="border-b border-line px-2 py-2">
+          <Input
+            aria-label="Search fields"
+            placeholder="Search fields"
+            className="touch-target text-sm"
+            value={query}
+            onChange={(event) => onQuery(event.target.value)}
+          />
         </div>
-        {anyFields && (
-          <div className="border-b border-line px-2 py-2">
-            <Input
-              aria-label="Search fields"
-              placeholder="Search fields"
-              className="text-sm"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-          </div>
-        )}
-        <div className="max-h-[320px] overflow-y-auto py-1">
-          {steps.length === 0 ? (
-            <p className="px-3 py-3 text-sm text-ink-3">
-              Connect a step before this one to insert its data.
-            </p>
-          ) : (
-            filtered.map(({ step, contract, fields }) => (
-              <div key={step.id} className="py-1">
-                <div className="px-3 py-1">
-                  <p className="text-xs font-semibold tracking-[.06em] text-ink-3 uppercase">
-                    {step.name}
+      )}
+      <div className="max-h-[320px] overflow-y-auto py-1 sm:max-h-[320px]">
+        {steps.length === 0 ? (
+          <p className="px-3 py-3 text-sm text-ink-3">
+            Connect a step before this one to insert its data.
+          </p>
+        ) : (
+          filtered.map(({ step, contract, fields }) => (
+            <div key={step.id} className="py-1">
+              <div className="px-3 py-1">
+                <p className="text-xs font-semibold tracking-[.06em] text-ink-3 uppercase">
+                  {step.name}
+                </p>
+                {contract?.provenance && (
+                  <p className="text-xs text-ink-3">
+                    {PROVENANCE_LABEL[contract.provenance] ?? contract.provenance}
                   </p>
-                  {contract?.provenance && (
-                    <p className="text-xs text-ink-3">
-                      {PROVENANCE_LABEL[contract.provenance] ?? contract.provenance}
-                      {contract.drift.length > 0 && (
-                        <span className="ml-1 text-warn-ink" title={contract.drift[0].detail}>
-                          · {contract.drift.length} changed since
-                        </span>
-                      )}
-                    </p>
-                  )}
-                </div>
-                {!contract ? (
-                  loading ? (
-                    // Rows rather than the word: the shape that is arriving is
-                    // a list, and a skeleton says how much of one (A4).
-                    <div className="flex flex-col gap-1.5 px-3 py-1.5" aria-label="Loading fields">
-                      <Skeleton className="h-3 w-2/3" />
-                      <Skeleton className="h-3 w-1/2" />
-                    </div>
-                  ) : (
-                    <p className="px-3 py-1 text-sm text-ink-3">
-                      Nothing to show for this step yet.
-                    </p>
-                  )
-                ) : contract.fields.length === 0 ? (
-                  <p className="px-3 py-1 text-sm text-ink-3">
-                    {step.isTrigger
-                      ? 'Nothing has come through this trigger yet. Describe its fields on the trigger, or let it run once.'
-                      : "Nothing known about this step's output yet — run a test, or declare its fields."}
+                )}
+                {contract && contract.drift.length > 0 && (
+                  // Visible, not a tooltip: drift is the finding this pipeline
+                  // exists to surface, and a hover title says it to nobody on a
+                  // tablet. One line, the first difference, the rest counted.
+                  <p className="text-xs text-warn-ink">
+                    {contract.drift[0].detail}
+                    {contract.drift.length > 1 && ` +${contract.drift.length - 1} more`}
                   </p>
-                ) : fields.length === 0 ? (
-                  <p className="px-3 py-1 text-sm text-ink-3">No field matches “{query}”.</p>
-                ) : (
-                  <FieldRows
-                    fields={fields}
-                    depth={0}
-                    onPick={(expression) => {
-                      onPick(step.id, expression);
-                      setOpen(false);
-                    }}
-                  />
                 )}
               </div>
-            ))
-          )}
-        </div>
-      </PopoverContent>
-    </Popover>
+              {!contract ? (
+                loading ? (
+                  // Rows rather than the word: the shape that is arriving is
+                  // a list, and a skeleton says how much of one (A4).
+                  <div className="flex flex-col gap-1.5 px-3 py-1.5" aria-label="Loading fields">
+                    <Skeleton className="h-3 w-2/3" />
+                    <Skeleton className="h-3 w-1/2" />
+                  </div>
+                ) : (
+                  <p className="px-3 py-1 text-sm text-ink-3">Nothing to show for this step yet.</p>
+                )
+              ) : contract.fields.length === 0 ? (
+                <p className="px-3 py-1 text-sm text-ink-3">
+                  {step.isTrigger
+                    ? 'Nothing has come through this trigger yet. Describe its fields on the trigger, or let it run once.'
+                    : "Nothing known about this step's output yet — run a test, or declare its fields."}
+                </p>
+              ) : fields.length === 0 ? (
+                <p className="px-3 py-1 text-sm text-ink-3">No field matches “{query}”.</p>
+              ) : (
+                <FieldRows
+                  fields={fields}
+                  depth={0}
+                  onPick={(expression) => onPick(step.id, expression)}
+                />
+              )}
+            </div>
+          ))
+        )}
+      </div>
+    </>
   );
 }
 
@@ -224,7 +317,7 @@ function FieldRows({
           <button
             type="button"
             onClick={() => onPick(field.expression)}
-            className="flex w-full items-baseline gap-2 px-3 py-[7px] text-left hover:bg-surface-2"
+            className="touch-row flex w-full items-baseline gap-2 px-3 py-[7px] text-left hover:bg-surface-2"
           >
             <span className="text-sm font-medium text-ink">{field.name}</span>
             <span className="text-xs text-ink-3">{field.type}</span>

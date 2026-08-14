@@ -140,7 +140,7 @@ function TabButton({
       aria-pressed={active}
       onClick={onClick}
       className={cn(
-        'rounded-sm border px-2 py-1 text-sm font-semibold',
+        'touch-target rounded-sm border px-2 py-1 text-sm font-semibold transition-colors',
         active
           ? 'border-brand-soft-2 bg-brand-soft text-brand-ink'
           : 'border-transparent text-ink-3 hover:bg-surface-2',
@@ -176,12 +176,14 @@ function PayloadField({
 
   if (field.type === 'boolean') {
     return (
-      <Checkbox
-        label={field.name}
-        aria-label={field.name}
-        checked={current === true}
-        onChange={(event) => set(event.target.checked ? true : undefined)}
-      />
+      <span className="touch-check">
+        <Checkbox
+          label={field.name}
+          aria-label={field.name}
+          checked={current === true}
+          onChange={(event) => set(event.target.checked ? true : undefined)}
+        />
+      </span>
     );
   }
 
@@ -201,6 +203,7 @@ function PayloadField({
       <Input
         type={numeric ? 'number' : 'text'}
         aria-label={field.name}
+        className="touch-target"
         placeholder={field.example || (numeric ? '0' : 'value')}
         value={current == null ? '' : String(current)}
         onChange={(event) => {

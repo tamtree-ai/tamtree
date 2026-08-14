@@ -114,14 +114,14 @@ export function SchemaBuilder({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              className="rounded-btn border border-line-2 px-2.5 py-1.5 text-sm font-semibold text-ink-2 hover:bg-surface-2"
+              className="touch-target rounded-btn border border-line-2 px-2.5 py-1.5 text-sm font-semibold text-ink-2 hover:bg-surface-2"
               onClick={() => commit([...rows, emptyRow()])}
             >
               + Add field
             </button>
             <button
               type="button"
-              className="rounded-btn px-2 py-1.5 text-sm font-semibold text-brand-ink hover:bg-brand-soft"
+              className="touch-target rounded-btn px-2 py-1.5 text-sm font-semibold text-brand-ink hover:bg-brand-soft"
               onClick={() => setSampleOpen((open) => !open)}
             >
               {sampleOpen ? 'Cancel' : 'Generate from sample'}
@@ -166,7 +166,7 @@ function ModeTab({
       aria-pressed={active}
       onClick={onClick}
       className={cn(
-        'rounded-sm border px-2 py-1 text-sm font-semibold',
+        'touch-target rounded-sm border px-2 py-1 text-sm font-semibold transition-colors',
         active
           ? 'border-brand-soft-2 bg-brand-soft text-brand-ink'
           : 'border-transparent text-ink-3 hover:bg-surface-2',
@@ -202,18 +202,18 @@ function RowList({
         const clash = row.name.trim() !== '' && duplicates.has(row.name.trim());
         return (
           <div key={row.id} className="flex flex-col gap-1">
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5 gap-y-2">
               <Input
                 aria-label={`Field name ${label}`}
                 placeholder="field name"
-                className="min-w-[8rem] flex-1 font-mono text-sm"
+                className="touch-target min-w-[8rem] flex-1 font-mono text-sm"
                 value={row.name}
                 spellCheck={false}
                 onChange={(event) => patch(index, { name: event.target.value })}
               />
               <select
                 aria-label={`Type of ${label}`}
-                className={cn(CONTROL_CLASS, 'w-[7.5rem]')}
+                className={cn(CONTROL_CLASS, 'touch-target w-[7.5rem]')}
                 value={row.type}
                 onChange={(event) => patch(index, { type: event.target.value as RowType })}
               >
@@ -227,23 +227,24 @@ function RowList({
                 <Input
                   aria-label={`Example for ${label}`}
                   placeholder="example"
-                  className="min-w-[6rem] flex-1 font-mono text-sm"
+                  className="touch-target min-w-[6rem] flex-1 font-mono text-sm"
                   value={row.example}
                   spellCheck={false}
                   onChange={(event) => patch(index, { example: event.target.value })}
                 />
               )}
-              <Checkbox
-                label="always"
-                aria-label={`${label} is always sent`}
-                className="shrink-0"
-                checked={row.required}
-                onChange={(event) => patch(index, { required: event.target.checked })}
-              />
+              <span className="touch-check shrink-0">
+                <Checkbox
+                  label="always"
+                  aria-label={`${label} is always sent`}
+                  checked={row.required}
+                  onChange={(event) => patch(index, { required: event.target.checked })}
+                />
+              </span>
               <button
                 type="button"
                 aria-label={`Remove ${label}`}
-                className="shrink-0 rounded-sm border border-line-2 px-2 py-[7px] text-sm text-ink-3 hover:bg-surface-2"
+                className="touch-target shrink-0 rounded-sm border border-line-2 px-2 py-[7px] text-sm text-ink-3 hover:bg-surface-2"
                 onClick={() => onChange(rows.filter((_, i) => i !== index))}
               >
                 ✕
@@ -260,7 +261,7 @@ function RowList({
                 />
                 <button
                   type="button"
-                  className="self-start rounded-btn border border-line-2 px-2 py-1 text-sm font-semibold text-ink-2 hover:bg-surface-2"
+                  className="touch-target self-start rounded-btn border border-line-2 px-2 py-1 text-sm font-semibold text-ink-2 hover:bg-surface-2"
                   onClick={() => patch(index, { children: [...row.children, emptyRow()] })}
                 >
                   {row.type === 'array' ? '+ Add field to each item' : '+ Add nested field'}

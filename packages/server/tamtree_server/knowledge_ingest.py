@@ -4,6 +4,7 @@ boot so `KbIngestWorkflow` can run them as activities — the engine stays free 
 the nodes/AI stacks (§20.2); this module composes them here in the server.
 """
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -921,7 +922,8 @@ class ServerIngestor:
                 # sentences worth respecting, so there is nothing for
                 # `extract_title` to read and it falls through to the filename.
                 blocks: list[Block] = []
-                piece_batch = chunk_records(
+                piece_batch = await asyncio.to_thread(
+                    chunk_records,
                     data,
                     response_format=records_as,
                     field_map=field_map,
@@ -953,7 +955,11 @@ class ServerIngestor:
                 # warning has somewhere to go — a parser that returns blocks has
                 # no channel for "I did something other than what you asked".
                 if is_html(doc.mime_type) and (content_selector or exclude_selectors):
-                    scoped, warning = scope_html(
+                    # Same reason as the parse below: a selector walk over a
+                    # large DOM is sync CPU, and it runs before the parse rather
+                    # than instead of it.
+                    scoped, warning = await asyncio.to_thread(
+                        scope_html,
                         data.decode("utf-8", errors="replace"),
                         content_selector=content_selector,
                         exclude_selectors=exclude_selectors,
@@ -961,7 +967,16 @@ class ServerIngestor:
                     data = scoped.encode("utf-8")
                     if warning:
                         warnings.append(warning)
-                blocks = parse_blocks(data, doc.mime_type)
+                # Off the event loop (W1/T1.3). `_pdf_blocks` is synchronous
+                # pypdf, and on a several-thousand-page manual it is minutes of
+                # pure CPU during which this worker's loop runs *nothing* —
+                # including the heartbeats T1.1 and T1.2 just added, which is
+                # what made those two decorative on their own.
+                #
+                # At the call site rather than inside `parse_blocks` so
+                # `packages/nodes` stays sync-agnostic and the `knowledge_upsert`
+                # node path is unaffected.
+                blocks = await asyncio.to_thread(parse_blocks, data, doc.mime_type)
                 # P7.3 (D-K16): redact the *blocks*, before prep and before
                 # chunking. Before prep so a raw secret never reaches a remote
                 # summarizer or a user's script; before chunking so a value
@@ -974,7 +989,12 @@ class ServerIngestor:
                         plan, prep, blocks, doc, redactor=redactor
                     )
                     prepared_metadata.update(prep_metadata)
-                piece_batch = chunk_document(
+                # Also off the loop: splitting a manual into several thousand
+                # overlapping pieces is the second-heaviest sync step here, and
+                # it sits between the parse and the embed with no await of its
+                # own to yield on.
+                piece_batch = await asyncio.to_thread(
+                    chunk_document,
                     blocks,
                     strategy=plan.chunk_strategy,
                     target_tokens=plan.chunk_target_tokens,

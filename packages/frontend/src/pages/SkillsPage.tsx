@@ -18,10 +18,11 @@
  * Git-imported skills get one upstream check per page load (`useUpstreamSweep`,
  * T12) — throttled server-side to a day, and never a background poller.
  *
- * Creating goes through `NewSkillDialog` (T11): a blank page asks for a name
- * and a description and lands you on the detail page to write the body, and
- * "Describe it" hands a model the same job. Both end as an ordinary create —
- * scanned like anything else, with `origin` recording which was which.
+ * Creating is `/skills/new` (T11) — the same form the detail page renders,
+ * with the generator offered above the fields it writes to. It used to be a
+ * four-step modal whose first step made you declare blank-vs-describe before
+ * showing you anything. Either way it ends as an ordinary create, scanned like
+ * anything else, with `origin` recording which was which.
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -29,7 +30,6 @@ import { Download, MoreVertical, Pin, Plus, ShieldCheck } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { NewSkillDialog } from '../components/skills/NewSkillDialog';
 import { SkillImportDialog } from '../components/skills/SkillImportDialog';
 import { SkillStatusBadge, UpdateAvailableChip } from '../components/skills/SkillStatusBadge';
 import { useUpstreamSweep } from '../components/skills/useUpstreamSweep';
@@ -431,7 +431,6 @@ export function SkillsPage() {
       anyScanPending(query.state.data?.items ?? []) ? SCAN_POLL_MS : false,
   });
 
-  const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<SkillFilter>('all');
@@ -543,7 +542,7 @@ export function SkillsPage() {
             >
               Import
             </Button>
-            <Button onClick={() => setAdding(true)} icon={<Plus className="h-4 w-4" aria-hidden />}>
+            <Button onClick={() => navigate('/skills/new')} icon={<Plus className="h-4 w-4" aria-hidden />}>
               New skill
             </Button>
           </>
@@ -583,7 +582,7 @@ export function SkillsPage() {
           detail="A skill is a reusable procedure you write once — a refund policy, a house style, a checklist — and attach to any agent that needs it."
           action={
             <div className="mt-4 flex flex-col items-center gap-2">
-              <Button variant="secondary" onClick={() => setAdding(true)}>
+              <Button variant="secondary" onClick={() => navigate('/skills/new')}>
                 Create your first skill
               </Button>
             </div>
@@ -721,17 +720,6 @@ export function SkillsPage() {
           )}
         </>
       )}
-
-      <NewSkillDialog
-        isOpen={adding}
-        onClose={() => setAdding(false)}
-        onCreated={(created) => {
-          setAdding(false);
-          invalidate();
-          toast(`Created “${created.name}” — it's being safety-checked now.`, 'success');
-          navigate(`/skills/${created.id}`); // land on the detail page to write it
-        }}
-      />
 
       <SkillImportDialog isOpen={importing} onClose={() => setImporting(false)} />
 

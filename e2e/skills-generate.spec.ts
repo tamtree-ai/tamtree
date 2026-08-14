@@ -124,22 +124,20 @@ test('Generate a skill from a prompt, edit the draft, save it, and attach it', a
   await expect(page.getByRole('heading', { name: 'Skills' })).toBeVisible();
   await page.getByRole('button', { name: 'New skill' }).click();
 
-  const dialog = page.getByRole('dialog', { name: 'Start a new skill' });
-  await expect(dialog).toBeVisible();
-  await dialog.getByRole('button', { name: /Describe it/ }).click();
+  // `/skills/new` is a page, not a modal, and there is no blank-vs-describe
+  // fork any more: the form is on screen and the generator fills it in.
+  await page.waitForURL('**/skills/new');
   await page
     .getByLabel('What should this skill teach your agents?')
     .fill(
       'How to answer a refund request for our EU store, including the 14-day window and what to do when it has passed.',
     );
-  await page.getByRole('button', { name: 'Generate' }).click();
+  await page.getByRole('button', { name: /Generate draft/ }).click();
 
   // -- the draft, which does not exist yet (IS5) -----------------------
-  const draft = page.getByRole('dialog', { name: 'Review your draft' });
-  await expect(draft).toBeVisible();
-  await expect(draft.getByText('AI-generated draft — review it, then save')).toBeVisible();
-  await expect(draft.getByLabel('Name')).toHaveValue(SKILL_NAME);
-  await expect(draft.getByLabel('When should agents use this?')).toHaveValue(/14-day rule/);
+  await expect(page.getByText('AI-generated draft — review it, then create')).toBeVisible();
+  await expect(page.getByLabel('Name')).toHaveValue(SKILL_NAME);
+  await expect(page.getByLabel('When should agents use this?')).toHaveValue(/14-day rule/);
   // Nothing is stored until Save — the draft is text in the browser (IS5).
   const listed = await page.request.get('/api/skills').then((response) => response.json());
   expect(listed.items.map((item: { name: string }) => item.name)).not.toContain(SKILL_NAME);
@@ -171,9 +169,8 @@ test('Generate a skill from a prompt, edit the draft, save it, and attach it', a
   await expect(instructions(page).getByText(TYPED_LINE)).toBeVisible();
 
   // -- save: an ordinary create, scanned like anything else (IS3) ------
-  await draft.getByRole('button', { name: 'Save & re-check' }).click();
-  await expect(draft).toBeHidden();
-  await page.waitForURL('**/skills/*');
+  await page.getByRole('button', { name: 'Create skill' }).click();
+  await page.waitForURL(/\/skills\/[0-9a-f-]{36}$/);
   await expect(page.getByRole('heading', { name: SKILL_NAME })).toBeVisible();
 
   // The interim verdict lands on the create response; the async

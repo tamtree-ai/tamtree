@@ -136,15 +136,21 @@ export function InstructionsEditor({
   }, [editor, value, raw]);
 
   const rawRef = useRef<HTMLTextAreaElement>(null);
-  const firstRender = useRef(true);
-  // On a toggle (not on mount) put the caret in whichever editor just appeared.
+  /* On a toggle (not on mount) put the caret in whichever editor just appeared.
+     Keyed on the previous `raw` rather than on "have we rendered yet": `useEditor`
+     returns `null` on the first render and the instance on the next, so a
+     first-render flag is already spent by the time this effect can do anything,
+     and it focused the body **on mount** on every page carrying an editor. The
+     browser then scrolled that editor into view, which on a long create page
+     means landing part-scrolled with the sticky hero over the first heading. */
+  const prevRaw = useRef(raw);
   useEffect(() => {
-    if (firstRender.current) {
-      firstRender.current = false;
-      return;
-    }
+    if (!editor) return;
+    const toggled = prevRaw.current !== raw;
+    prevRaw.current = raw;
+    if (!toggled) return;
     if (raw) rawRef.current?.focus();
-    else editor?.commands.focus('end');
+    else editor.commands.focus('end');
   }, [raw, editor]);
 
   /** Convert (D-AI2): the WYSIWYG normalization applied as an explicit user

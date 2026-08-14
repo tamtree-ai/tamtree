@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui';
@@ -90,6 +90,12 @@ function stubApi({
   return fetchMock;
 }
 
+/** Prints the current path, so a test can assert where a button navigated to
+ *  without mounting the real destination page and its whole query surface. */
+function LocationProbe() {
+  return <span data-testid="location">{useLocation().pathname}</span>;
+}
+
 function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -97,6 +103,7 @@ function mount() {
       <ToastProvider>
         <MemoryRouter initialEntries={['/skills']}>
           <HeaderHarness>
+            <LocationProbe />
             <SkillsPage />
           </HeaderHarness>
         </MemoryRouter>
@@ -282,31 +289,29 @@ describe('SkillsPage', () => {
     expect(await screen.findByText('refund-policy')).toBeInTheDocument();
   });
 
-  it('creates from the header action with a name and a description, then opens the new skill', async () => {
+  /* The listing no longer creates anything — the header primary and the empty
+     state's button both route to `/skills/new`, whose form is covered by
+     `SkillNewPage.test.tsx`. What matters here is that neither writes. */
+  it('routes to /skills/new from the header action without posting', async () => {
     const fetchMock = stubApi({ items: [] });
     mount();
     await screen.findByText('No skills yet.');
 
     fireEvent.click(screen.getByRole('button', { name: 'New skill' }));
-    fireEvent.click(await screen.findByRole('button', { name: /Blank page/ }));
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'refund-policy' } });
-    fireEvent.change(screen.getByLabelText('When should agents use this?'), {
-      target: { value: 'When a customer asks for a refund.' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Create skill' }));
 
-    await waitFor(() =>
-      expect(
-        fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === 'POST'),
-      ).toBe(true),
-    );
-    const post = fetchMock.mock.calls.find(
-      ([, init]) => (init as RequestInit | undefined)?.method === 'POST',
-    );
-    const body = JSON.parse(String((post?.[1] as RequestInit).body));
-    expect(body.origin).toBe('inline');
-    expect(body.content_md).toContain('name: refund-policy');
-    expect(body.content_md).toContain('description: When a customer asks for a refund.');
+    expect(await screen.findByTestId('location')).toHaveTextContent('/skills/new');
+    expect(
+      fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === 'POST'),
+    ).toBe(false);
+  });
+
+  it('routes to /skills/new from the empty state', async () => {
+    stubApi({ items: [] });
+    mount();
+
+    fireEvent.click(await screen.findByText('Create your first skill'));
+
+    expect(await screen.findByTestId('location')).toHaveTextContent('/skills/new');
   });
 
   it('opens the import dialog from the header — the one external intake (T10)', async () => {

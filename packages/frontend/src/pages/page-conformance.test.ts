@@ -142,6 +142,8 @@ const EDITABLE_DETAIL_PAGES = [
   'src/pages/McpServerDetailPage.tsx',
   'src/pages/PolicyDetailPage.tsx',
   'src/pages/SkillDetailPage.tsx',
+  /* `/skills/new` — the same form before the record exists. */
+  'src/pages/SkillNewPage.tsx',
 ];
 
 /**
@@ -302,7 +304,6 @@ const ALLOW: Record<string, string[]> = {
     'src/components/editor/InstructionsEditor.tsx',
     'src/components/fields/paramFields.tsx',
     'src/components/knowledge/NewKnowledgeBaseWizard.tsx',
-    'src/components/skills/NewSkillDialog.tsx',
     'src/components/skills/SkillImportDialog.tsx',
     'src/editor/CodeGenSection.tsx',
     'src/editor/ExpressionModeField.tsx',

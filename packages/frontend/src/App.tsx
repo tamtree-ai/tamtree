@@ -1,6 +1,6 @@
 /**
  * WS5 route map: /login /dashboard /flows /flows/{id}/edit /runs /runs/{id}
- * /agents /agents/new /agents/{id} /tools /tools/servers/{id} /models /skills /skills/{id} /personas /trust
+ * /agents /agents/new /agents/{id} /tools /tools/servers/{id} /models /skills /skills/new /skills/{id} /personas /trust
  * /trust/policies/{id} /knowledge /evals /budgets /settings/* — everything
  * except /login and /register
  * sits behind the session gate inside the studio shell. `/policies`,
@@ -49,6 +49,7 @@ import { RunDetailPage } from './pages/RunDetailPage';
 import { RunsPage } from './pages/RunsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SkillDetailPage } from './pages/SkillDetailPage';
+import { SkillNewPage } from './pages/SkillNewPage';
 import { SkillsPage } from './pages/SkillsPage';
 import { TemplatesPage } from './pages/TemplatesPage';
 import { ToolsPage } from './pages/ToolsPage';
@@ -83,6 +84,7 @@ export function App() {
           <Route path="/models" element={<ModelsPage />} />
           <Route path="/routing" element={<RoutingPage />} />
           <Route path="/skills" element={<SkillsPage />} />
+          <Route path="/skills/new" element={<SkillNewPage />} />
           <Route path="/skills/:id" element={<SkillDetailPage />} />
           <Route path="/personas" element={<PersonasPage />} />
           <Route path="/trust" element={<TrustPage />} />

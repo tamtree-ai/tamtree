@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { ExpressionModeField } from './ExpressionModeField';
-import type { PinnedData } from './types';
+import type { ContractField, StepContract } from '../lib/flows';
 
 beforeAll(() => {
   window.HTMLElement.prototype.scrollIntoView = vi.fn();
@@ -12,6 +12,33 @@ beforeAll(() => {
 });
 
 const MIXED = 'Hello {{ $node("n1").json["x"] }} and {{ $json["y"] }}';
+
+function contractField(name: string, overrides: Partial<ContractField> = {}): ContractField {
+  return {
+    name,
+    path: name,
+    expression: `["${name}"]`,
+    type: 'string',
+    required: false,
+    sample: null,
+    children: [],
+    ...overrides,
+  };
+}
+
+function stepContract(fields: ContractField[]): StepContract {
+  return {
+    node_id: 'n1',
+    port: 'main',
+    provenance: 'observed',
+    json_schema: {},
+    fields,
+    drift: [],
+    sources: ['observed'],
+    sample_source: 'run',
+    run_id: 'run-1',
+  };
+}
 
 function renderField(props: Partial<Parameters<typeof ExpressionModeField>[0]> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -53,12 +80,11 @@ describe('ExpressionModeField', () => {
   });
 
   it('4. insert-data in ƒx mode splices the canonical ref at the caret', async () => {
-    const pinnedData: PinnedData = { n1: [{ json: { greeting: 'hi' } }] };
     const { onChange } = renderField({
       fxMode: true,
       value: 'AB',
       upstreamSteps: [{ id: 'n1', name: 'Trigger' }],
-      pinnedData,
+      contracts: { n1: stepContract([contractField('greeting', { sample: 'hi' })]) },
     });
     const box = screen.getByRole('textbox', { name: 'Prompt' }) as HTMLTextAreaElement;
     box.focus();

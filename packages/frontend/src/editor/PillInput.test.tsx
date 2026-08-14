@@ -98,7 +98,7 @@ describe('PillInput imperative + input constraints', () => {
     render(
       <PillInput ref={ref} value="Hi " onChange={onChange} ariaLabel="Prompt" nodeNames={{ n1: 'Manual Trigger' }} />,
     );
-    ref.current!.insertRef('n1', 'email_body');
+    ref.current!.insertRef('n1', '["email_body"]');
     expect(onChange).toHaveBeenCalledTimes(1);
     // no automatic surrounding spaces (invariant I3)
     expect(onChange).toHaveBeenCalledWith('Hi {{ $node("n1").json["email_body"] }}');
@@ -147,5 +147,94 @@ describe('PillInput imperative + input constraints', () => {
     const p2 = new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertParagraph' });
     multiBox.dispatchEvent(p2);
     expect(p2.defaultPrevented).toBe(false);
+  });
+});
+
+describe('typed pills (T3.9)', () => {
+  const lookup = (nodeId: string, expression: string) =>
+    nodeId === 'n1' && expression === '["email_body"]'
+      ? { known: true, type: 'string', path: 'email_body' }
+      : nodeId === 'n1'
+        ? { known: false, path: expression }
+        : undefined;
+
+  it('shows the field type on the pill', () => {
+    const { container } = render(
+      <PillInput
+        value={REF}
+        onChange={() => {}}
+        ariaLabel="Prompt"
+        nodeNames={{ n1: 'Manual Trigger' }}
+        lookup={lookup}
+      />,
+    );
+    expect(container.querySelector('[data-kind="ref"]')?.textContent).toBe(
+      'Manual Trigger · email_body · string',
+    );
+  });
+
+  it('warns on a field the step does not produce, and says so', () => {
+    const { container } = render(
+      <PillInput
+        value={'{{ $node("n1").json["gone"] }}'}
+        onChange={() => {}}
+        ariaLabel="Prompt"
+        nodeNames={{ n1: 'Manual Trigger' }}
+        lookup={lookup}
+      />,
+    );
+    const pill = container.querySelector('[data-kind="ref"]') as HTMLElement;
+    expect(pill.className).toContain('warn');
+    expect(pill.title).toContain("Manual Trigger doesn't produce gone");
+  });
+
+  it('stays plain while nothing is known about the step', () => {
+    // A pill must not turn red because the contract has not loaded yet.
+    const { container } = render(
+      <PillInput
+        value={'{{ $node("other").json["x"] }}'}
+        onChange={() => {}}
+        ariaLabel="Prompt"
+        nodeNames={{ other: 'Other' }}
+        lookup={lookup}
+      />,
+    );
+    const pill = container.querySelector('[data-kind="ref"]') as HTMLElement;
+    expect(pill.className).not.toContain('warn');
+    expect(pill.textContent).toBe('Other · x');
+  });
+
+  it('gains the type when the contract arrives, without an onChange', () => {
+    const onChange = vi.fn();
+    const props = {
+      value: REF,
+      onChange,
+      ariaLabel: 'Prompt',
+      nodeNames: { n1: 'Manual Trigger' },
+    };
+    const { container, rerender } = render(<PillInput {...props} />);
+    expect(container.querySelector('[data-kind="ref"]')?.textContent).toBe(
+      'Manual Trigger · email_body',
+    );
+    rerender(<PillInput {...props} lookup={lookup} />);
+    expect(container.querySelector('[data-kind="ref"]')?.textContent).toBe(
+      'Manual Trigger · email_body · string',
+    );
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('renders a nested path as one pill', () => {
+    const { container } = render(
+      <PillInput
+        value={'{{ $node("n1").json["customer"]["name"] }}'}
+        onChange={() => {}}
+        ariaLabel="Prompt"
+        nodeNames={{ n1: 'Webhook' }}
+      />,
+    );
+    expect(container.querySelectorAll('[data-kind="ref"]')).toHaveLength(1);
+    expect(container.querySelector('[data-kind="ref"]')?.textContent).toBe(
+      'Webhook · customer.name',
+    );
   });
 });

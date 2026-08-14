@@ -5470,7 +5470,7 @@ export interface components {
             /** Run Id */
             run_id?: string | null;
             /** Sample Source */
-            sample_source?: ("pinned" | "run") | null;
+            sample_source?: ("pinned" | "run" | "trigger") | null;
             /**
              * Sources
              * @default []

@@ -155,7 +155,12 @@ describe('ParamPanel field rendering', () => {
   }
 
   it('shows the empty state when no node is selected', () => {
-    render(<ParamPanel instance={null} manifest={null} upstreamNames={[]} onChange={vi.fn()} />);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ParamPanel instance={null} manifest={null} upstreamNames={[]} onChange={vi.fn()} />
+      </QueryClientProvider>,
+    );
     expect(screen.getByText(/select a step to configure/i)).toBeInTheDocument();
   });
 

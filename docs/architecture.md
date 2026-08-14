@@ -1927,6 +1927,19 @@ Viewer-visible — the samples are step output, so it sits exactly where the
 output-drawer read does. It degrades rather than fails: a step nobody has
 described and nothing has run returns an empty contract.
 
+`sample_source` names where the values came from: `pinned` (the author's
+pinned data), `run` (the last run inside a 30-day window), or `trigger` — a
+trigger's last *real* delivery (`trigger_state.last_sample`, P12.2 TR10e).
+The third exists because a test run hands a trigger an empty item, so the one
+step that starts every flow is the one a run tells you nothing about.
+
+The editor consumes only this: the `{{ }}` pill menu offers the contract's
+fields (nested paths included, which is why a reference pill's vocabulary
+covers chained subscripts), a pill shows its field's type and warns when the
+contract does not mention it, and a string path feeding a number param gets a
+hint. All hints, never blocks — a descriptive contract must not be able to
+refuse an author's expression.
+
 ---
 
 ## 18. Configuration Reference

@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { makeRef, parseSegments, serializeSegments, type Segment } from './expression-pills';
+import {
+  makePathRef,
+  makeRef,
+  parseSegments,
+  readablePath,
+  serializeSegments,
+  type Segment,
+} from './expression-pills';
 
 describe('parseSegments — classification', () => {
   it('1. plain text with no tokens is one text segment', () => {
@@ -14,6 +21,7 @@ describe('parseSegments — classification', () => {
         kind: 'ref',
         nodeId: 'n1',
         field: 'email_body',
+        expression: '["email_body"]',
         raw: '{{ $node("n1").json["email_body"] }}',
       },
     ]);
@@ -22,7 +30,7 @@ describe('parseSegments — classification', () => {
   it('2b. ref with extra internal whitespace is still a ref, raw preserved', () => {
     const raw = '{{   $node("n1").json["x"]   }}';
     const segs = parseSegments(raw);
-    expect(segs).toEqual([{ kind: 'ref', nodeId: 'n1', field: 'x', raw }]);
+    expect(segs).toEqual([{ kind: 'ref', nodeId: 'n1', field: 'x', expression: '["x"]', raw }]);
   });
 
   it('3. $json["field"] is an expr chip, not a ref', () => {
@@ -40,9 +48,13 @@ describe('parseSegments — classification', () => {
     expect(parseSegments(raw)).toEqual([{ kind: 'expr', raw }]);
   });
 
-  it('5b. nested subscript is an expr chip (out of ref scope)', () => {
+  it('5b. a nested subscript is a ref (widened by T3.8, was an expr chip)', () => {
+    // The contract offers `customer.name`; a pill vocabulary that stopped at
+    // top-level keys would render every nested insert as an anonymous ƒx chip.
     const raw = '{{ $node("id").json["a"]["b"] }}';
-    expect(parseSegments(raw)).toEqual([{ kind: 'expr', raw }]);
+    expect(parseSegments(raw)).toEqual([
+      { kind: 'ref', nodeId: 'id', field: 'a.b', expression: '["a"]["b"]', raw },
+    ]);
   });
 
   it('5c. arithmetic around a ref is an expr chip', () => {
@@ -95,8 +107,47 @@ describe('parseSegments — classification', () => {
   it('14. nodeId containing an escaped quote round-trips and decodes', () => {
     const raw = '{{ $node("a\\"b").json["f"] }}';
     const segs = parseSegments(raw);
-    expect(segs).toEqual([{ kind: 'ref', nodeId: 'a"b', field: 'f', raw }]);
+    expect(segs).toEqual([
+      { kind: 'ref', nodeId: 'a"b', field: 'f', expression: '["f"]', raw },
+    ]);
     expect(serializeSegments(segs)).toBe(raw);
+  });
+});
+
+describe('nested paths (T3.8)', () => {
+  it('a chained subscript is a ref, not an expression chip', () => {
+    const raw = '{{ $node("n1").json["customer"]["name"] }}';
+    expect(parseSegments(raw)).toEqual([
+      {
+        kind: 'ref',
+        nodeId: 'n1',
+        field: 'customer.name',
+        expression: '["customer"]["name"]',
+        raw,
+      },
+    ]);
+  });
+
+  it('an array index reads as one', () => {
+    expect(readablePath('["items"][0]["sku"]')).toBe('items[0].sku');
+  });
+
+  it('builds a pill from the path a contract carries', () => {
+    const seg = makePathRef('n1', '["customer"]["name"]');
+    expect(seg.raw).toBe('{{ $node("n1").json["customer"]["name"] }}');
+    expect(parseSegments(seg.raw)).toEqual([seg]);
+  });
+
+  it('leaves anything outside the shape as an expression chip', () => {
+    // Slices, calls and attribute access are expressions, and rendering one as
+    // a named field would claim we know which field it is.
+    for (const raw of [
+      '{{ $node("n1").json["a"]["b"].c }}',
+      '{{ $node("n1").json["a"][1:2] }}',
+      '{{ $node("n1").json[$json["k"]] }}',
+    ]) {
+      expect(parseSegments(raw)).toEqual([{ kind: 'expr', raw }]);
+    }
   });
 });
 

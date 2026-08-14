@@ -1823,6 +1823,37 @@ async def _last_step_output(
     return str(row.run_id), str(row.output_ref)
 
 
+async def _trigger_sample(
+    conn: AsyncConnection, flow_id: str, node_id: str
+) -> dict[str, Any] | None:
+    """A trigger's last *real* fire, as a port payload (P12.2 TR10e).
+
+    A trigger is the one step a test run tells you nothing about — it is handed
+    an empty item — so without this the first step of a flow has a contract
+    built from a payload nobody ever sent. `trigger_state.last_sample` is the
+    real delivery, stored as `{item: {...}}`; an oversized one is stored as a
+    `{truncated: true, bytes: n}` marker instead, which describes the storage
+    rather than the payload and is skipped for the reason `fieldsFromSample`
+    skips it — offering `truncated` and `bytes` as fields is worse than
+    offering none.
+    """
+    row = (
+        await conn.execute(
+            text(
+                "SELECT ts.last_sample FROM triggers t"
+                " JOIN trigger_state ts ON ts.trigger_id = t.id"
+                " WHERE t.flow_id = :flow AND t.config->>'node_id' = :node"
+                " AND ts.last_sample IS NOT NULL LIMIT 1"
+            ),
+            {"flow": flow_id, "node": node_id},
+        )
+    ).first()
+    sample = row.last_sample if row is not None else None
+    if not isinstance(sample, dict) or not isinstance(sample.get("item"), dict):
+        return None
+    return {"main": [{"json": sample["item"]}]}
+
+
 @studio_flows_router.get("/flows/{flow_id}/steps/{node_id}/contract")
 async def step_contract(
     flow_id: str,
@@ -1856,9 +1887,16 @@ async def step_contract(
         if definition is not None and node is None:
             raise ApiError(404, "not_found", f"flow {flow_id} has no step {node_id}")
         found = await _last_step_output(conn, ctx.workspace_id, flow_id, node_id, run_id)
+        # Only when no run answered: a real delivery describes the trigger, but
+        # a run this author just watched describes what they are working on.
+        fired = (
+            await _trigger_sample(conn, flow_id, node_id)
+            if found is None and run_id is None
+            else None
+        )
 
     # Object-store read outside the transaction, as the output drawer's does.
-    payload: dict[str, Any] | None = None
+    payload: dict[str, Any] | None = fired
     observed_run_id: str | None = None
     if found is not None and deps.object_store is not None:
         observed_run_id, output_ref = found
@@ -1868,7 +1906,9 @@ async def step_contract(
     manifests = await resolve_node_manifests(
         deps.registry, workspace_id=ctx.workspace_id, engine=deps.db
     )
-    items, sample_source = observed_items(definition, node_id, payload, port)
+    items, sample_source = observed_items(
+        definition, node_id, payload, port, "trigger" if fired is not None else "run"
+    )
     return resolve_step_contract(
         node_id=node_id,
         port=port,

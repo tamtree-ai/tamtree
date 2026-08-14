@@ -12437,7 +12437,8 @@
               {
                 "enum": [
                   "pinned",
-                  "run"
+                  "run",
+                  "trigger"
                 ],
                 "type": "string"
               },

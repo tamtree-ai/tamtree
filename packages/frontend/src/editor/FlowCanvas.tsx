@@ -1690,10 +1690,10 @@ function FlowCanvasInner({
       .map((node) => ({
         id: node.id,
         name: node.data.manifest?.display_name ?? node.id,
-        // P12.2 TR10e (c): a trigger upstream can offer fields from its own
-        // declaration/last fire when there is no run data to read.
+        // Only the empty-state wording depends on this now: since T3.8 the
+        // server resolves a trigger's declared schema and last real fire into
+        // the same contract every other step gets.
         isTrigger: node.data.manifest?.kind === 'trigger',
-        triggerSchema: node.data.instance.params.input_schema,
       }));
   }, [selected, edges, nodes]);
   const upstreamNames = useMemo(() => upstreamSteps.map((step) => step.name), [upstreamSteps]);

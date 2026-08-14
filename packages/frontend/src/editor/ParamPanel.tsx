@@ -27,7 +27,7 @@ import { isKnowledgeBound } from './knowledge-nodes';
 import { assetKindLabel, listAssets } from '../lib/assets';
 import { importSnippet, listFlowPackages, type PackageSet } from '../lib/packages';
 import { listCredentialTypes } from '../lib/credentials';
-import type { TriggerHealth } from '../lib/flows';
+import type { StepContract, TriggerHealth } from '../lib/flows';
 import { AgentReferenceControl } from './AgentReferenceControl';
 import { CrewReferenceControl } from './CrewReferenceControl';
 import { LoopBodyReferenceControl } from './LoopBodyReferenceControl';
@@ -51,6 +51,7 @@ import { TONE_DOT, healthBadge } from './trigger-health';
 import { NodeIcon } from './node-icons';
 import { NodeSettingsSection } from './NodeSettingsSection';
 import { SchemaBuilder } from './SchemaBuilder';
+import { useStepContracts } from './use-step-contract';
 import { groupParams } from './param-groups';
 import { formatElapsed } from './run-progress';
 import type { NodeRunState } from './run';
@@ -79,9 +80,14 @@ interface FieldControlProps {
   nodeNames?: Record<string, string>;
   upstreamSteps?: UpstreamRef[];
   runId?: string;
-  /** P12.2 TR10e (c): lets the pill menu read a trigger's payload sample. */
   flowId?: string;
   pinnedData?: PinnedData;
+  /** T3.8: the upstream steps' resolved contracts, keyed by node id — what the
+   *  pill menu offers and what a pill's type is checked against. */
+  contracts?: Record<string, StepContract | undefined>;
+  contractsLoading?: boolean;
+  /** Told when a data surface opens, so the panel fetches then. */
+  onWantContracts?: () => void;
   /** CN1: language for a `code` param, read from the node's sibling `language`
    *  value (defaults to python). Only the Code node threads this. */
   codeLanguage?: CodeLanguage;
@@ -962,15 +968,16 @@ function FieldRow(props: FieldControlProps) {
   ) : isString ? (
     <ExpressionModeField
       ariaLabel={field.label}
+      paramType={field.type}
       value={props.value}
       onChange={props.onChange}
       fxMode={fxMode}
       nodeNames={props.nodeNames}
       upstreamSteps={props.upstreamSteps}
       upstreamNames={props.upstreamNames}
-      runId={props.runId}
-      flowId={props.flowId}
-      pinnedData={props.pinnedData}
+      contracts={props.contracts}
+      contractsLoading={props.contractsLoading}
+      onWantContracts={props.onWantContracts}
     />
   ) : (
     <FieldControl {...props} />
@@ -1174,6 +1181,36 @@ export function ParamPanel({
     () => Object.fromEntries(upstreamSteps.map((step) => [step.id, step.name])),
     [upstreamSteps],
   );
+  // T3.8/T3.9: the resolved contract of every upstream step, fetched once per
+  // panel rather than once per field — a node with eight string params would
+  // otherwise ask eight times for the same answer. Deferred until the author
+  // reaches for data (`Insert data` opening, or a pill already needing a type
+  // to validate against), so merely selecting a node costs nothing.
+  const [wantsContracts, setWantsContracts] = useState(false);
+  const needsValidation = useMemo(
+    () =>
+      Object.values(instance?.params ?? {}).some(
+        (value) => typeof value === 'string' && value.includes('$node('),
+      ),
+    [instance?.params],
+  );
+  const contractQueries = useStepContracts(
+    upstreamSteps.map((step) => ({
+      flowId,
+      nodeId: step.id,
+      runId,
+      enabled: wantsContracts || needsValidation,
+    })),
+  );
+  const contracts = useMemo(() => {
+    const byNode: Record<string, StepContract | undefined> = {};
+    upstreamSteps.forEach((step, index) => {
+      byNode[step.id] = contractQueries[index]?.data;
+    });
+    return byNode;
+  }, [upstreamSteps, contractQueries]);
+  const contractsLoading = contractQueries.some((query) => query.isFetching);
+
   // CN3 Run Code: declared before the early return so hook order stays
   // unconditional. Inert for every node but the Code node — it only calls the
   // endpoint when `run` fires.
@@ -1332,6 +1369,9 @@ export function ParamPanel({
                 runId={runId}
                 flowId={flowId}
                 pinnedData={pinnedData}
+                contracts={contracts}
+                contractsLoading={contractsLoading}
+                onWantContracts={() => setWantsContracts(true)}
                 codeLanguage={values.language === 'javascript' ? 'javascript' : 'python'}
                 codeOnRun={isCodeNode ? codeRun.run : undefined}
                 codeOnGenerate={

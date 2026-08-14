@@ -59,7 +59,10 @@ AUTHORED_PARAM = "input_schema"
 #: from the day the writer lands, rather than needing this route reopened.
 INFERRED_PARAM = "output_schema"
 
-SampleSource = Literal["pinned", "run"]
+#: Where the sample values came from. `trigger` is a real delivery the trigger
+#: recorded (P12.2 TR10e's `last_sample`) — worth naming apart from a run,
+#: because a test run hands a trigger an empty item and tells you nothing.
+SampleSource = Literal["pinned", "run", "trigger"]
 
 
 class StepContractOut(BaseModel):
@@ -125,6 +128,7 @@ def observed_items(
     node_id: str,
     port_payload: dict[str, Any] | None,
     port: str,
+    payload_source: SampleSource = "run",
 ) -> tuple[list[dict[str, Any]], SampleSource | None]:
     """The data behind the observed provenance: pinned first, then the run.
 
@@ -138,7 +142,7 @@ def observed_items(
         return [item.model_dump(mode="json", by_alias=True) for item in items], "pinned"
     rows = (port_payload or {}).get(port)
     if isinstance(rows, list) and rows:
-        return [row for row in rows if isinstance(row, dict)], "run"
+        return [row for row in rows if isinstance(row, dict)], payload_source
     return [], None
 
 

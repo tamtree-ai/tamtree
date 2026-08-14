@@ -16,7 +16,12 @@
 
 export type Segment =
   | { kind: 'text'; text: string }
-  | { kind: 'ref'; nodeId: string; field: string; raw: string } // {{ $node("id").json["field"] }}
+  /** `{{ $node("id").json["a"]["b"][0] }}` — a step reference and the path into
+   *  its item. `field` is that path as a person reads it (`a.b[0]`, and just
+   *  `a` for the single-key case every ref used to be); `expression` is the
+   *  subscript chain verbatim, which is what a contract's `ContractField`
+   *  carries and what `makePathRef` takes back. */
+  | { kind: 'ref'; nodeId: string; field: string; expression: string; raw: string }
   | { kind: 'expr'; raw: string }; // any other {{ … }}
 
 /** Index just past the string literal opening at `text[start]`. Mirrors
@@ -55,10 +60,36 @@ function findClose(text: string, start: number): number {
   return -1;
 }
 
-/** A token is a `ref` when its inner text is exactly one `$node("id").json["field"]`
- *  access (double quotes only, no nesting). Anything else — `$json[...]`, single
- *  quotes, attribute access, arithmetic, nested subscripts — is an `expr`. */
-const REF_RE = /^\s*\$node\("((?:[^"\\]|\\.)+)"\)\.json\["((?:[^"\\]|\\.)+)"\]\s*$/;
+/** A token is a `ref` when its inner text is exactly a `$node("id").json` access
+ *  followed by one or more subscripts — `["field"]`, `["a"]["b"]`, `["a"][0]`
+ *  (double quotes for keys, bare digits for indexes). Anything else —
+ *  `$json[...]`, single quotes, attribute access, arithmetic — is an `expr`.
+ *
+ *  Nested paths joined the ref family with the schema pipeline (T3.8): the
+ *  contract offers `customer.name`, and a pill menu that can only insert
+ *  top-level keys would leave the nested half of every payload unmappable.
+ *  §6.7 has chained subscripts, so this is only ever about what the *editor*
+ *  can show — the engine has always evaluated them. */
+const REF_RE = /^\s*\$node\("((?:[^"\\]|\\.)+)"\)\.json((?:\[(?:"(?:[^"\\]|\\.)+"|\d+)\])+)\s*$/;
+
+/** Every `["key"]` / `[0]` step of a subscript chain, in order. */
+const STEP_RE = /\[(?:"((?:[^"\\]|\\.)+)"|(\d+))\]/g;
+
+/** A subscript chain as a person reads it: `["a"]["b"][0]` → `a.b[0]`. A chain
+ *  of one key is just that key, which is what every pill showed before nested
+ *  paths existed — so no existing pill's label changes. */
+export function readablePath(expression: string): string {
+  let out = '';
+  for (const match of expression.matchAll(STEP_RE)) {
+    if (match[1] !== undefined) {
+      const key = unescapeLiteral(match[1]);
+      out += out === '' ? key : `.${key}`;
+    } else {
+      out += `[${match[2]}]`;
+    }
+  }
+  return out;
+}
 
 /** Undo the `\`-escaping inside a matched string-literal group so `nodeId` /
  *  `field` carry their real values (the raw slice stays verbatim for
@@ -102,7 +133,8 @@ export function parseSegments(value: string): Segment[] {
       segments.push({
         kind: 'ref',
         nodeId: unescapeLiteral(match[1]),
-        field: unescapeLiteral(match[2]),
+        field: readablePath(match[2]),
+        expression: match[2],
         raw,
       });
     } else {
@@ -135,6 +167,20 @@ export function serializeSegments(segments: Segment[]): string {
  *  `\`-escaped so the emitted syntax is always a valid engine reference even
  *  when a field key carries a quote or backslash. */
 export function makeRef(nodeId: string, field: string): Extract<Segment, { kind: 'ref' }> {
-  const raw = `{{ $node("${escapeLiteral(nodeId)}").json["${escapeLiteral(field)}"] }}`;
-  return { kind: 'ref', nodeId, field, raw };
+  return makePathRef(nodeId, `["${escapeLiteral(field)}"]`);
+}
+
+/** The same, from a subscript chain a contract already wrote — the path
+ *  `ContractField.expression` carries (`["customer"]["name"]`). The chain is
+ *  emitted verbatim: it came from `contract.py`, which builds it with
+ *  `json.dumps` on the key, so it is already valid, already escaped, and
+ *  re-escaping it here would double every backslash. A chain this does not
+ *  recognize round-trips as an `expr` pill rather than a ref, which is the
+ *  honest rendering of "this is an expression we cannot name a field for". */
+export function makePathRef(
+  nodeId: string,
+  expression: string,
+): Extract<Segment, { kind: 'ref' }> {
+  const raw = `{{ $node("${escapeLiteral(nodeId)}").json${expression} }}`;
+  return { kind: 'ref', nodeId, field: readablePath(expression), expression, raw };
 }

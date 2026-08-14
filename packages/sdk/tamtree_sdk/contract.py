@@ -47,14 +47,18 @@ from pydantic import BaseModel, ConfigDict
 
 SchemaProvenance = Literal["declared", "authored", "inferred", "observed"]
 
-#: Precedence for the *structure* of a resolved contract, strongest first. A
-#: declaration describes every run; an observation describes one of them (and
-#: the newest one may be atypical) — the same rule P12.2 TR10e already applies
-#: to a trigger's fields, generalized to every step. Samples run the other way:
-#: only observed data has values, so it always supplies them.
+#: Precedence for the *structure* of a resolved contract, strongest first.
+#: A statement about the shape beats a sighting of it: a declaration describes
+#: every run, an observation describes one of them, and the newest one may be
+#: atypical — the rule P12.2 TR10e already applies to a trigger's fields,
+#: generalized to every step. Authored leads declared because the person editing
+#: this flow is closer to this webhook's payload than the node's author is, and
+#: someone who types a schema over a manifest's is correcting it on purpose.
+#: Samples run the other way: only observed data has values, so it always
+#: supplies them (`tamtree_server.step_contract` is where this is applied).
 PROVENANCE_ORDER: Final[tuple[SchemaProvenance, ...]] = (
-    "declared",
     "authored",
+    "declared",
     "inferred",
     "observed",
 )

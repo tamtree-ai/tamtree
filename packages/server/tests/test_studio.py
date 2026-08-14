@@ -973,6 +973,74 @@ async def test_test_run_on_unknown_flow_is_404(api: httpx.AsyncClient) -> None:
     assert response.status_code == 404
 
 
+# -- resolved output contract (T3.3) ---------------------------------------------
+
+
+async def test_contract_offers_a_triggers_fields_before_it_has_ever_run(
+    api: httpx.AsyncClient,
+) -> None:
+    """The whole point of a declared/authored contract: a fresh flow can be
+    mapped without executing anything."""
+    definition = dict(
+        DRAFT_DEFINITION,
+        nodes=[
+            {
+                "id": "start",
+                "type": "tamtree.manual_trigger",
+                "position": [0.0, 0.0],
+                "params": {
+                    "input_schema": {
+                        "type": "object",
+                        "properties": {"topic": {"type": "string"}},
+                        "required": ["topic"],
+                    }
+                },
+            },
+            DRAFT_DEFINITION["nodes"][1],
+        ],
+    )
+    created = await api.post(
+        "/api/flows", json={"name": "contract flow", "definition": definition}, headers=CSRF
+    )
+    assert created.status_code == 201, created.text
+    flow = created.json()
+
+    contract = (await api.get(f"/api/flows/{flow['id']}/steps/start/contract")).json()
+    assert contract["provenance"] == "authored"
+    assert contract["sources"] == ["authored"]
+    assert [(f["name"], f["type"], f["required"]) for f in contract["fields"]] == [
+        ("topic", "string", True)
+    ]
+    assert contract["sample_source"] is None  # a declaration has no values
+    assert contract["drift"] == []
+
+
+async def test_contract_reads_the_shape_the_last_run_produced(api: httpx.AsyncClient) -> None:
+    flow = await _create_flow(api)
+    started = await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)
+    run = started.json()
+    assert (await _wait_terminal(api, run["id"]))["status"] == "succeeded"
+
+    contract = (await api.get(f"/api/flows/{flow['id']}/steps/greet/contract")).json()
+    assert contract["provenance"] == "observed"
+    assert (contract["sample_source"], contract["run_id"]) == ("run", run["id"])
+    greeting = next(f for f in contract["fields"] if f["name"] == "greeting")
+    # §6.7 is subscript-only, so the row carries the path a pill can paste.
+    assert (greeting["type"], greeting["sample"], greeting["expression"]) == (
+        "string",
+        "hello",
+        '["greeting"]',
+    )
+
+
+async def test_contract_for_a_step_that_is_not_in_the_draft_is_404(
+    api: httpx.AsyncClient,
+) -> None:
+    flow = await _create_flow(api)
+    response = await api.get(f"/api/flows/{flow['id']}/steps/absent/contract")
+    assert response.status_code == 404
+
+
 async def test_preview_run_simulate_flag_reaches_the_workflow(
     api: httpx.AsyncClient, temporal_env: WorkflowEnvironment
 ) -> None:

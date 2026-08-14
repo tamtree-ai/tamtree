@@ -71,6 +71,7 @@ from .connector_out import ConnectorOut
 from .connector_out_options import ConnectorOutOptions
 from .connector_patch import ConnectorPatch
 from .connector_patch_options_type_0 import ConnectorPatchOptionsType0
+from .contract_field import ContractField
 from .conversation_create import ConversationCreate
 from .conversation_out import ConversationOut
 from .credential_create import CredentialCreate
@@ -387,6 +388,8 @@ from .scaffold_family_out import ScaffoldFamilyOut
 from .scaffold_family_page import ScaffoldFamilyPage
 from .scaffold_tier_out import ScaffoldTierOut
 from .scan_finding_out import ScanFindingOut
+from .schema_drift import SchemaDrift
+from .schema_drift_kind import SchemaDriftKind
 from .search_chunk_out import SearchChunkOut
 from .search_chunk_out_metadata import SearchChunkOutMetadata
 from .security_summary import SecuritySummary
@@ -409,6 +412,11 @@ from .skill_update import SkillUpdate
 from .skill_version_detail_out import SkillVersionDetailOut
 from .skill_version_out import SkillVersionOut
 from .skill_version_page import SkillVersionPage
+from .step_contract_out import StepContractOut
+from .step_contract_out_json_schema import StepContractOutJsonSchema
+from .step_contract_out_provenance_type_0 import StepContractOutProvenanceType0
+from .step_contract_out_sample_source_type_0 import StepContractOutSampleSourceType0
+from .step_contract_out_sources_item import StepContractOutSourcesItem
 from .step_out import StepOut
 from .step_out_error_type_0 import StepOutErrorType0
 from .step_page import StepPage
@@ -473,8 +481,10 @@ from .variable_spec import VariableSpec
 from .variable_spec_type import VariableSpecType
 from .vector_store_out import VectorStoreOut
 from .vector_store_page import VectorStorePage
+from .widget_cancel_in import WidgetCancelIn
 from .widget_config_out import WidgetConfigOut
 from .widget_config_out_config import WidgetConfigOutConfig
+from .widget_conversation_in import WidgetConversationIn
 from .widget_conversation_out import WidgetConversationOut
 from .widget_create import WidgetCreate
 from .widget_create_config import WidgetCreateConfig
@@ -563,6 +573,7 @@ __all__ = (
     "ConnectorOutOptions",
     "ConnectorPatch",
     "ConnectorPatchOptionsType0",
+    "ContractField",
     "ConversationCreate",
     "ConversationOut",
     "CredentialCreate",
@@ -879,6 +890,8 @@ __all__ = (
     "ScaffoldFamilyPage",
     "ScaffoldTierOut",
     "ScanFindingOut",
+    "SchemaDrift",
+    "SchemaDriftKind",
     "SearchChunkOut",
     "SearchChunkOutMetadata",
     "SecuritySummary",
@@ -901,6 +914,11 @@ __all__ = (
     "SkillVersionDetailOut",
     "SkillVersionOut",
     "SkillVersionPage",
+    "StepContractOut",
+    "StepContractOutJsonSchema",
+    "StepContractOutProvenanceType0",
+    "StepContractOutSampleSourceType0",
+    "StepContractOutSourcesItem",
     "StepOut",
     "StepOutErrorType0",
     "StepPage",
@@ -965,8 +983,10 @@ __all__ = (
     "VariableSpecType",
     "VectorStoreOut",
     "VectorStorePage",
+    "WidgetCancelIn",
     "WidgetConfigOut",
     "WidgetConfigOutConfig",
+    "WidgetConversationIn",
     "WidgetConversationOut",
     "WidgetCreate",
     "WidgetCreateConfig",

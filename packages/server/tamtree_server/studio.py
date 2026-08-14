@@ -36,7 +36,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, cast
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -82,6 +82,11 @@ from tamtree_server.events import run_sse_frames
 from tamtree_server.publishing import dispatch_promotion, stage_publish
 from tamtree_server.ratelimit import KeyLimits, RateLimited
 from tamtree_server.settings import Settings
+from tamtree_server.step_contract import (
+    StepContractOut,
+    observed_items,
+    resolve_step_contract,
+)
 from tamtree_server.telemetry import run_trace_id_hex
 from tamtree_server.triggers import deregister_flow_triggers, register_flow_triggers
 from tamtree_server.trust import TRUST_STATUSES
@@ -1764,6 +1769,115 @@ async def flow_packages(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Packa
             )
         )
     return PackageSetPage(items=items)
+
+
+#: How far back a step's last output is looked for. `run_steps` is partitioned by
+#: `created_at`, so an unbounded scan reads every partition on a route the editor
+#: calls on every node select; a month is well past the point where "the shape it
+#: produced last time" is the shape anyone is still mapping against.
+_OBSERVED_WINDOW_DAYS = 30
+
+
+async def _last_step_output(
+    conn: AsyncConnection,
+    workspace_id: str,
+    flow_id: str,
+    node_id: str,
+    run_id: str | None,
+) -> tuple[str, str] | None:
+    """`(run_id, output_ref)` of the most recent run that produced output for
+    this node — the observed provenance's source. `None` when it has never run
+    inside the window, which is the normal state of a flow being built."""
+    if run_id:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT run_id, output_ref FROM run_steps"
+                    " WHERE workspace_id = :ws AND run_id = :run AND node_id = :node"
+                    " AND output_ref IS NOT NULL"
+                    " ORDER BY created_at DESC LIMIT 1"
+                ),
+                {"ws": workspace_id, "run": run_id, "node": node_id},
+            )
+        ).first()
+    else:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT s.run_id, s.output_ref FROM run_steps s"
+                    " JOIN runs r ON r.id = s.run_id AND r.workspace_id = s.workspace_id"
+                    " WHERE s.workspace_id = :ws AND r.flow_id = :flow AND s.node_id = :node"
+                    " AND s.output_ref IS NOT NULL AND s.created_at >= :floor"
+                    " ORDER BY s.created_at DESC LIMIT 1"
+                ),
+                {
+                    "ws": workspace_id,
+                    "flow": flow_id,
+                    "node": node_id,
+                    "floor": datetime.now(UTC) - timedelta(days=_OBSERVED_WINDOW_DAYS),
+                },
+            )
+        ).first()
+    if row is None or not row.output_ref:
+        return None
+    return str(row.run_id), str(row.output_ref)
+
+
+@studio_flows_router.get("/flows/{flow_id}/steps/{node_id}/contract")
+async def step_contract(
+    flow_id: str,
+    node_id: str,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    port: str = Query("main", description="Which output port to describe"),
+    run_id: str | None = Query(None, description="Read samples from this run, not the latest"),
+) -> StepContractOut:
+    """T3.3: what this step emits — one contract merged from every provenance
+    there is (`step_contract.py` holds the precedence and the reasoning).
+
+    Read against the **draft**, like every other editor read here: the shape
+    being mapped is the one the author is editing, not the one last published.
+
+    Degrades rather than fails. A node with no declaration, no author-typed
+    schema and no run yields an empty contract, which is honestly "nothing is
+    known about this step yet" — the state the editor was permanently in before
+    this route existed."""
+    from tamtree_server.declarative_extensions import resolve_node_manifests
+
+    async with _tx(deps, ctx.workspace_id) as conn:
+        flow = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        definition: FlowDefinition | None = None
+        if flow.draft_definition:
+            # A draft that no longer parses is a draft mid-edit; the save path
+            # is what reports why, not a read the panel makes on every click.
+            with contextlib.suppress(Exception):
+                definition = FlowDefinition.model_validate(flow.draft_definition)
+        node = next((n for n in (definition.nodes if definition else []) if n.id == node_id), None)
+        if definition is not None and node is None:
+            raise ApiError(404, "not_found", f"flow {flow_id} has no step {node_id}")
+        found = await _last_step_output(conn, ctx.workspace_id, flow_id, node_id, run_id)
+
+    # Object-store read outside the transaction, as the output drawer's does.
+    payload: dict[str, Any] | None = None
+    observed_run_id: str | None = None
+    if found is not None and deps.object_store is not None:
+        observed_run_id, output_ref = found
+        stored = await deps.object_store.get_json(output_ref)
+        if isinstance(stored, dict):
+            payload = stored
+    manifests = await resolve_node_manifests(
+        deps.registry, workspace_id=ctx.workspace_id, engine=deps.db
+    )
+    items, sample_source = observed_items(definition, node_id, payload, port)
+    return resolve_step_contract(
+        node_id=node_id,
+        port=port,
+        node=node,
+        manifest=manifests.get(node.type) if node is not None else None,
+        items=items,
+        sample_source=sample_source,
+        run_id=observed_run_id,
+    )
 
 
 @studio_flows_router.post("/flows/{flow_id}/nodes/{node_id}/test-code")

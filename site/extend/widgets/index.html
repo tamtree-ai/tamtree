@@ -1291,6 +1291,67 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#human-in-the-loop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Human-in-the-loop
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Human-in-the-loop">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#input-the-crew-asking-the-visitor" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        input — the crew asking the visitor
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#approval-an-operator-reviewing-a-tool-call" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        approval — an operator reviewing a tool call
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cancel-the-visitors-own-stop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cancel — the visitor's own stop
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#look-and-feel" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Look and feel
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#safety" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2800,6 +2861,67 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#human-in-the-loop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Human-in-the-loop
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Human-in-the-loop">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#input-the-crew-asking-the-visitor" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        input — the crew asking the visitor
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#approval-an-operator-reviewing-a-tool-call" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        approval — an operator reviewing a tool call
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cancel-the-visitors-own-stop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cancel — the visitor's own stop
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#look-and-feel" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Look and feel
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#safety" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2904,11 +3026,68 @@ with a named reference for PDFs and anything else.</p>
 <li><strong>Ownership.</strong> A stored upload is namespaced by workspace + widget + visitor, so
   one visitor can never reference another visitor's (or another widget's) file.</li>
 </ul>
+<h2 id="human-in-the-loop">Human-in-the-loop<a class="headerlink" href="#human-in-the-loop" title="Permanent link">&para;</a></h2>
+<p>A crew run can pause for a person in two different ways, and the widget treats
+them differently because <strong>they are not addressed to the same person</strong>. Getting
+this distinction right is the difference between a good confirmation step and a
+security hole, so it is worth reading before you design a flow that pauses.</p>
+<h3 id="input-the-crew-asking-the-visitor"><code>input</code> — the crew asking the visitor<a class="headerlink" href="#input-the-crew-asking-the-visitor" title="Permanent link">&para;</a></h3>
+<p><code>request_human_input()</code> asks the person in the chat. The question appears as an
+ordinary assistant message and the composer stays open for a free-text reply.</p>
+<p>Pass <code>choices</code> to offer tappable options instead of making them type:</p>
+<div class="highlight"><pre><span></span><code><span class="n">request_human_input</span><span class="p">(</span>
+    <span class="s2">&quot;Before I look that up — is this for general reference, or are you &quot;</span>
+    <span class="s2">&quot;describing your own situation?&quot;</span><span class="p">,</span>
+    <span class="n">choices</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;General reference&quot;</span><span class="p">,</span> <span class="s2">&quot;My own situation&quot;</span><span class="p">],</span>
+<span class="p">)</span>
+</code></pre></div>
+<p>Each option renders as a button; tapping one sends that text as the visitor's
+reply. <strong>The reply is still free text</strong> — <code>choices</code> is a UI affordance, not a
+constraint, and a visitor can always type something that is not on the list. Your
+flow must handle an off-list answer. Omit <code>choices</code> entirely and you get today's
+free-text behavior, unchanged.</p>
+<h3 id="approval-an-operator-reviewing-a-tool-call"><code>approval</code> — an operator reviewing a tool call<a class="headerlink" href="#approval-an-operator-reviewing-a-tool-call" title="Permanent link">&para;</a></h3>
+<p>When a flow gates a side-effecting tool, the run parks for an <strong>operator</strong>, in
+the inbox. The visitor sees only that a review is happening ("Checking with our
+team before going ahead…") and never what is being reviewed — the tool name and
+its arguments stay operator-side.</p>
+<p>The widget offers the visitor <strong>no way to approve, reject, or edit</strong> such a call,
+at any configuration, and this is not a gap waiting to be filled. The approval
+gate exists to put a <em>second, trusted</em> party between an untrusted request and a
+side effect. On a widget run the visitor is that untrusted party by definition:
+their message is what triggered the tool call. Letting them wave it through would
+not merely look worse, it would remove the control entirely (SEC-F3).</p>
+<div class="admonition warning">
+<p class="admonition-title">Do not rebuild approval out of <code>input</code></p>
+<p>It is tempting to skip the inbox by asking the visitor for approval directly
+— <code>request_human_input("Shall I issue the refund?", choices=["Yes", "No"])</code>
+— and then calling the tool on a "Yes". This hands the untrusted party the
+exact authority the gate was there to withhold, while <em>looking</em> like a
+review happened. If a tool needs approval, gate the tool; use <code>input</code> for
+things that are genuinely the visitor's own to decide, such as what they
+meant or what they want.</p>
+</div>
+<h3 id="cancel-the-visitors-own-stop">Cancel — the visitor's own stop<a class="headerlink" href="#cancel-the-visitors-own-stop" title="Permanent link">&para;</a></h3>
+<p>While a run is working or parked, the visitor can withdraw <strong>their own</strong> request.
+The approval banner offers this as <em>Cancel this request</em>, and it works for either
+pause kind — someone may want out of a slow turn generally, not only a pending
+review. It is served by <code>POST /v1/widgets/{id}/cancel</code>, which re-checks origin
+and visitor token and confirms the run belongs to that visitor's own thread; a
+run they do not own is indistinguishable from one that does not exist.</p>
+<p>This is a genuinely different authority from approving a tool call. Stopping
+something you asked for is yours; letting a side effect through is not.</p>
+<h2 id="look-and-feel">Look and feel<a class="headerlink" href="#look-and-feel" title="Permanent link">&para;</a></h2>
+<p>Beyond the accent color and header text, the widget's presentation needs no
+configuration. Panel open/close, message entrance, launcher pulse, the unread
+badge, smooth scrolling and hover/press feedback are always on, and all of it
+respects <code>prefers-reduced-motion</code> — a visitor who has asked their system for
+less motion gets a plain, instant shell instead. There is nothing to enable and
+no motion setting to get wrong.</p>
 <h2 id="safety">Safety<a class="headerlink" href="#safety" title="Permanent link">&para;</a></h2>
 <p>The widget is an untrusted channel (§6.8): it is subject to the same guardrails
 and human-in-the-loop rules as any crew run — risky actions route through the
-inbox, and per-flow guardrails apply to every message. Set a per-visitor rate
-limit on the widget to bound abuse.</p>
+inbox (see above), and per-flow guardrails apply to every message. Set a
+per-visitor rate limit on the widget to bound abuse.</p>
 
 
 

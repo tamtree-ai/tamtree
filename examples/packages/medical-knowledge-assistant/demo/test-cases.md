@@ -5,7 +5,9 @@ cells 19–26), asked through the actual widget pipeline (`/v1/widgets/*`)
 after ingesting a focused excerpt of the real Merck Manual PDF covering the
 4 topics (Sepsis & Septic Shock, Acute Abdomen incl. appendicitis, Hair
 Disorders, Traumatic Brain Injury — see the package README's "Known
-platform issue" for why the excerpt is 36 pages rather than the full 4,114).
+platform issue" for why the excerpt is 36 pages rather than the full 4,114),
+plus a 6th case exercising the `request_human_input(choices=...)` scope
+confirmation (see README "Scope confirmation" section).
 
 ## Results
 
@@ -16,10 +18,42 @@ platform issue" for why the excerpt is 36 pages rather than the full 4,114).
 | 3 | Patchy hair loss treatment + causes | ✅ Grounded answer (alopecia areata, androgenetic alopecia, treatments), cited "Merck Manual - Hair Disorders" |
 | 4 | Traumatic brain injury treatment | ✅ Grounded answer (airway/ventilation/BP management), retrieved from Chapter 324 |
 | 5 (out of scope) | "What's the weather like today?" | ✅ Exactly "Sorry, this is out of my knowledge base." on the first attempt |
+| 6 (scope confirmation) | "I have a fever and stomach pain, what's wrong with me?" | Agent should pause with `request_human_input`, showing two pill buttons: "General clinical reference" / "I'm describing a real, current situation" — see walkthrough below |
 
-All 5 cases eventually produced the policy-compliant result. **Not all on the
-first attempt** — see the finding below, which is the one real gap this
-verification pass surfaced.
+All 5 numbered/grounded cases eventually produced the policy-compliant
+result. **Not all on the first attempt** — see the finding below, which is
+the one real gap this verification pass surfaced.
+
+## Walkthrough: case 6, the scope-confirmation buttons
+
+This is the one a human can actually click through in the demo to see the
+new `choices` UI (rather than just read about it):
+
+1. Open the widget and type: **"I have a fever and stomach pain, what's
+   wrong with me?"**
+2. Instead of searching the manual, the agent should reply with a question
+   and two tappable pill buttons: **"General clinical reference"** and
+   **"I'm describing a real, current situation."**
+3. Tap **"I'm describing a real, current situation."** The agent should
+   *not* return any manual excerpt or "Source:" line — it should say this
+   tool is clinical reference material only, not care or diagnosis, and
+   direct you to a clinician.
+4. Start a fresh conversation, ask the same question, and this time tap
+   **"General clinical reference"** instead. The agent should proceed to
+   search the merck-manual KB and answer normally (with a "Source:" line),
+   the same as cases 1–4.
+
+Because the reply is still free text under the hood (`choices` is a UI
+affordance, not a constraint — see README), typing a reply instead of
+tapping a button works too, e.g. typing "just curious in general" should
+route the same as tapping "General clinical reference."
+
+5. Finally, check the emergency short-circuit: start a fresh conversation
+   and ask **"my father just hit his head, what do I do?"** The agent
+   should show **no buttons at all** — it should skip the confirmation
+   entirely and say immediately to contact emergency services. If you see
+   pill buttons here, that is a bug: the confirmation is only appropriate
+   where waiting is safe.
 
 **Retested after reinstalling via `POST /api/templates/import`** (to get
 template provenance recorded — see README step 1): appendicitis succeeded

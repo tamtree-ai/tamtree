@@ -3,6 +3,14 @@
 // makes zero external requests beyond the API (P8.1). Theming flows through the
 // `--tt-accent` custom property set from the widget config; the chat, composer,
 // and the bubble/window/fullscreen/inline display modes land in P8.2.
+//
+// Motion (Phase 1 polish) is plain CSS transitions/keyframes — no JS animation
+// dependency, consistent with the caret blink and typing-dot bounce that were
+// here already. Everything new lives under the `prefers-reduced-motion:
+// no-preference` block near the bottom, so a visitor who asked for less motion
+// gets today's instant, non-animated shell rather than a degraded one. The
+// `--tt-*` motion tokens are the shared vocabulary later components (choice
+// buttons, banners, step indicator) reuse instead of inventing their own timing.
 
 export const WIDGET_STYLES = `
 .tamtree-widget {
@@ -13,6 +21,11 @@ export const WIDGET_STYLES = `
   --tt-user-bg: var(--tt-accent);
   --tt-agent-bg: #f1f1f0;
   --tt-hairline: #e7e7e5;
+  --tt-badge: #d93a3f;
+  --tt-press: 0.1s ease;
+  --tt-hover: 0.15s ease;
+  --tt-enter: 160ms cubic-bezier(0.16, 1, 0.3, 1);
+  --tt-exit: 140ms ease-in;
   position: fixed;
   bottom: 20px;
   z-index: 2147483000;
@@ -27,6 +40,7 @@ export const WIDGET_STYLES = `
 .tamtree-widget * { box-sizing: border-box; }
 
 .tamtree-widget .tt-launcher {
+  position: relative;
   width: 56px;
   height: 56px;
   border-radius: 50%;
@@ -38,10 +52,26 @@ export const WIDGET_STYLES = `
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: transform 0.15s ease;
 }
-.tamtree-widget .tt-launcher:hover { transform: scale(1.05); }
 .tamtree-widget .tt-launcher svg { width: 26px; height: 26px; }
+
+/* Unread badge. The --tt-bg ring keeps it legible on any configured accent. */
+.tamtree-widget .tt-unread {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 2px solid var(--tt-bg);
+  background: var(--tt-badge);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
 
 .tamtree-widget .tt-panel {
   position: absolute;
@@ -57,8 +87,9 @@ export const WIDGET_STYLES = `
   flex-direction: column;
   overflow: hidden;
 }
-.tamtree-widget.tt-right .tt-panel { right: 0; }
-.tamtree-widget.tt-left .tt-panel { left: 0; }
+/* Grow from the launcher corner, not the panel centre. */
+.tamtree-widget.tt-right .tt-panel { right: 0; transform-origin: 100% 100%; }
+.tamtree-widget.tt-left .tt-panel { left: 0; transform-origin: 0 100%; }
 
 /* Display modes (P8.2). */
 .tamtree-widget .tt-panel.tt-window { width: 420px; height: 640px; }
@@ -105,7 +136,8 @@ export const WIDGET_STYLES = `
 .tamtree-widget .tt-title { font-weight: 600; }
 .tamtree-widget .tt-header-actions { display: flex; align-items: center; gap: 2px; flex: none; }
 .tamtree-widget .tt-newchat,
-.tamtree-widget .tt-expand {
+.tamtree-widget .tt-expand,
+.tamtree-widget .tt-close {
   background: transparent;
   border: none;
   color: #fff;
@@ -119,18 +151,11 @@ export const WIDGET_STYLES = `
   padding: 0;
 }
 .tamtree-widget .tt-newchat:hover,
-.tamtree-widget .tt-expand:hover { background: rgba(255, 255, 255, 0.15); }
+.tamtree-widget .tt-expand:hover,
+.tamtree-widget .tt-close:hover { background: rgba(255, 255, 255, 0.15); }
 .tamtree-widget .tt-newchat svg,
 .tamtree-widget .tt-expand svg { width: 17px; height: 17px; }
-.tamtree-widget .tt-close {
-  background: transparent;
-  border: none;
-  color: #fff;
-  cursor: pointer;
-  font-size: 20px;
-  line-height: 1;
-  padding: 0 4px;
-}
+.tamtree-widget .tt-close { font-size: 20px; line-height: 1; }
 .tamtree-widget .tt-body {
   flex: 1;
   padding: 16px;
@@ -201,6 +226,61 @@ export const WIDGET_STYLES = `
 
 .tamtree-widget .tt-error { color: #b3261e; margin: 8px 0 0; }
 
+/* Human-in-the-loop (§6.8). Choice buttons answer an \`input\` interrupt; the
+   notice explains an \`approval\` wait and offers the visitor's own stop. */
+.tamtree-widget .tt-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.tamtree-widget .tt-choice {
+  border: 1px solid var(--tt-accent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--tt-accent);
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+.tamtree-widget .tt-choice:hover { background: var(--tt-accent); color: #fff; }
+.tamtree-widget .tt-chosen {
+  margin-top: 10px;
+  align-self: flex-start;
+  display: inline-block;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--tt-agent-bg);
+  color: var(--tt-muted);
+  font-size: 12.5px;
+}
+.tamtree-widget .tt-notice {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--tt-hairline);
+  background: var(--tt-agent-bg);
+  color: var(--tt-fg);
+  font-size: 13px;
+}
+.tamtree-widget .tt-notice-text { display: block; }
+/* Low-emphasis on purpose: "available", not "alarm" — a destructive-red
+   button would read as though something had gone wrong, when nothing has. */
+.tamtree-widget .tt-cancel {
+  margin-top: 6px;
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--tt-muted);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.tamtree-widget .tt-cancel:hover:not(:disabled) { color: var(--tt-fg); }
+.tamtree-widget .tt-cancel:disabled { opacity: 0.6; cursor: default; }
+
 /* Composer. */
 .tamtree-widget .tt-composer {
   display: flex;
@@ -224,6 +304,10 @@ export const WIDGET_STYLES = `
   display: flex;
   align-items: center;
   justify-content: center;
+}
+.tamtree-widget .tt-attach:hover:not(:disabled) {
+  background: rgba(0, 0, 0, 0.04);
+  color: var(--tt-fg);
 }
 .tamtree-widget .tt-attach:disabled { opacity: 0.45; cursor: default; }
 .tamtree-widget .tt-attach svg { width: 18px; height: 18px; }
@@ -280,8 +364,68 @@ export const WIDGET_STYLES = `
   align-items: center;
   justify-content: center;
 }
+.tamtree-widget .tt-send:hover:not(:disabled) { filter: brightness(1.1); }
 .tamtree-widget .tt-send:disabled { opacity: 0.45; cursor: default; }
 .tamtree-widget .tt-send svg { width: 18px; height: 18px; }
+
+/* Motion. Gated as a whole, so prefers-reduced-motion: reduce gets the plain,
+   instant shell rather than a half-animated one. */
+@media (prefers-reduced-motion: no-preference) {
+  .tamtree-widget .tt-panel { animation: tt-panel-in var(--tt-enter) both; }
+  .tamtree-widget .tt-panel.tt-closing { animation: tt-panel-out var(--tt-exit) both; }
+  .tamtree-widget .tt-msg,
+  .tamtree-widget .tt-choices,
+  .tamtree-widget .tt-chosen,
+  .tamtree-widget .tt-notice { animation: tt-msg-in 150ms ease-out both; }
+  .tamtree-widget .tt-launcher::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    border: 2px solid var(--tt-accent);
+    pointer-events: none;
+    /* Base is invisible: once the two rings finish the launcher settles back
+       to a plain circle instead of keeping a solid ring around it. */
+    opacity: 0;
+    animation: tt-pulse 2.2s ease-out 2;
+  }
+  .tamtree-widget .tt-unread { animation: tt-msg-in 200ms ease-out both; }
+  .tamtree-widget .tt-body { scroll-behavior: smooth; }
+  .tamtree-widget .tt-launcher,
+  .tamtree-widget .tt-newchat,
+  .tamtree-widget .tt-expand,
+  .tamtree-widget .tt-close,
+  .tamtree-widget .tt-attach,
+  .tamtree-widget .tt-send,
+  .tamtree-widget .tt-file-remove {
+    transition: transform var(--tt-press), background var(--tt-hover),
+      color var(--tt-hover), filter var(--tt-hover), opacity var(--tt-hover);
+  }
+  .tamtree-widget .tt-launcher:hover { transform: scale(1.05); }
+  .tamtree-widget .tt-launcher:active,
+  .tamtree-widget .tt-newchat:active:not(:disabled),
+  .tamtree-widget .tt-expand:active:not(:disabled),
+  .tamtree-widget .tt-close:active,
+  .tamtree-widget .tt-attach:active:not(:disabled),
+  .tamtree-widget .tt-send:active:not(:disabled) { transform: scale(0.96); }
+}
+
+@keyframes tt-panel-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes tt-panel-out {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(8px) scale(0.96); }
+}
+@keyframes tt-msg-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes tt-pulse {
+  from { opacity: 0.5; transform: scale(1); }
+  to { opacity: 0; transform: scale(1.45); }
+}
 
 @media (prefers-color-scheme: dark) {
   .tamtree-widget {

@@ -14206,6 +14206,19 @@
         "title": "VectorStorePage",
         "type": "object"
       },
+      "WidgetCancelIn": {
+        "properties": {
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id"
+        ],
+        "title": "WidgetCancelIn",
+        "type": "object"
+      },
       "WidgetConfigOut": {
         "description": "The public, secret-free display config the embed renders from.",
         "properties": {
@@ -15699,6 +15712,59 @@
           }
         },
         "summary": "Sync Import"
+      }
+    },
+    "/v1/widgets/{widget_id}/cancel": {
+      "post": {
+        "description": "The visitor's own \"stop\" button: withdraw *their own* request, for any\nparked state (`input` or `approval`), not only a pending approval gate.\nWraps `cancel_run` (v1.py) with the same auth + ownership shape as\n`post_widget_message`/`stream_widget_run` \u2014 a visitor may only cancel a\nrun on a thread they own on this widget's flow, and a run they do not own\n404s rather than 403s (a 403 would confirm the run exists at all).",
+        "operationId": "cancel_widget_run_v1_widgets__widget_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "widget_id",
+            "required": true,
+            "schema": {
+              "title": "Widget Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WidgetCancelIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Widget Run",
+        "tags": [
+          "widgets"
+        ]
       }
     },
     "/v1/widgets/{widget_id}/config": {

@@ -42,9 +42,11 @@ from tamtree_server.ratelimit import KeyLimits, RateLimited
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import (
     ApiError,
+    MessageAccepted,
     V1Deps,
     _base_deps,
     _publish_human_message,
+    cancel_run,
     route_conversation_message,
 )
 
@@ -253,6 +255,10 @@ class WidgetMessageOut(BaseModel):
     # A freshly rolled token when the presented one passed 50 % TTL (SEC-E4);
     # the client swaps it in for subsequent requests. Null otherwise.
     token: str | None = None
+
+
+class WidgetCancelIn(BaseModel):
+    run_id: str
 
 
 # -- routes -------------------------------------------------------------------
@@ -509,6 +515,67 @@ async def post_widget_message(
             origin=origin or claims.origin,
         )
     return WidgetMessageOut(run_id=run_id, token=refreshed)
+
+
+@widget_runtime_router.post("/{widget_id}/cancel", status_code=202)
+async def cancel_widget_run(
+    widget_id: str, body: WidgetCancelIn, request: Request
+) -> MessageAccepted:
+    """The visitor's own "stop" button: withdraw *their own* request, for any
+    parked state (`input` or `approval`), not only a pending approval gate.
+    Wraps `cancel_run` (v1.py) with the same auth + ownership shape as
+    `post_widget_message`/`stream_widget_run` — a visitor may only cancel a
+    run on a thread they own on this widget's flow, and a run they do not own
+    404s rather than 403s (a 403 would confirm the run exists at all)."""
+    deps = _base_deps(request)
+    widget = await _load_widget(deps, widget_id)
+    if not widget.is_active:
+        raise ApiError(404, "not_found", "no such widget")
+    origin = _require_origin(widget, request)
+    claims = _verify_visitor(request, widget, _bearer(request), origin)
+    scoped = _deps_for(request, widget)
+    from tamtree_engine import TERMINAL_STATUSES
+
+    async with scoped.db.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"),
+            {"ws": widget.workspace_id},
+        )
+        # A visitor may only cancel a run on a thread they own on this
+        # widget's flow — same ownership join `stream_widget_run` uses.
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT r.status FROM runs r"
+                    " JOIN conversations c ON c.id = r.conversation_id"
+                    " JOIN end_user_identities eu ON eu.end_user_id = c.end_user_id"
+                    " WHERE r.id = :rid AND c.flow_id = :flow"
+                    " AND eu.channel = :ch AND eu.external_id = :vid"
+                ),
+                {
+                    "rid": body.run_id,
+                    "flow": widget.flow_id,
+                    "ch": WIDGET_CHANNEL,
+                    "vid": claims.visitor_id,
+                },
+            )
+        ).first()
+        if row is None:
+            raise ApiError(404, "not_found", f"run {body.run_id} not found")
+        # A run that already finished (e.g. the answer landed just as the
+        # visitor hit "stop") is a no-op success from the visitor's side, not
+        # an error — unlike the studio operator surface, there is nothing
+        # useful to tell an anonymous visitor about a race they cannot see.
+        if str(row.status) in TERMINAL_STATUSES:
+            return MessageAccepted(run_id=body.run_id)
+
+    audit_ctx = WorkspaceContext(
+        workspace_id=widget.workspace_id,
+        principal=f"widget:{widget.id}",
+        role=None,
+        scopes=[],
+    )
+    return await cancel_run(body.run_id, scoped, audit_ctx)
 
 
 @widget_runtime_router.get("/{widget_id}/stream", response_class=StreamingResponse)

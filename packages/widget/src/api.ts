@@ -121,6 +121,29 @@ export async function sendMessage(
   return { runId: out.run_id, token: out.token };
 }
 
+/** Withdraw the visitor's own in-flight request. This is the visitor's "stop",
+ * and the only authority they have over a parked run — it works whatever the
+ * run is waiting on (their own answer, or an operator's tool review), because
+ * bailing out of a slow turn is theirs to decide either way. The server
+ * re-checks origin and the visitor token, and that the run belongs to this
+ * visitor's own conversation, before cancelling. */
+export async function cancelRun(
+  apiBase: string,
+  widgetId: string,
+  token: string,
+  runId: string,
+): Promise<void> {
+  await request<unknown>(endpoint(apiBase, widgetId, 'cancel'), {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+      accept: 'application/json',
+    },
+    body: JSON.stringify({ run_id: runId }),
+  });
+}
+
 /** Upload one file for the chat (P8.7). The file rides as the raw request body
  * (its `Content-Type` is the file's type; `X-Filename` carries the name); the
  * server validates the type/size and secret-scans text before storing, then

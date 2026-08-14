@@ -113,7 +113,11 @@ examples/packages/medical-knowledge-assistant/demo/serve.sh
 ```
 
 Open http://127.0.0.1:8767/medical-desk.html and ask the notebook's own 4
-demo questions (listed on the page).
+demo questions (listed on the page). Then try a first-person question like
+"I have a fever and stomach pain, what's wrong with me?" — the agent should
+pause and ask you to confirm scope with two tappable buttons before it does
+anything else (`request_human_input(choices=...)`; see README "Scope
+confirmation" and `demo/test-cases.md` case 6).
 
 ## Sanity checks along the way
 

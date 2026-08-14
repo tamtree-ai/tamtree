@@ -44,6 +44,7 @@ function mockApi(): void {
       }
       if (url.endsWith('/conversation')) return json({ conversation_id: 'conv-1' });
       if (url.endsWith('/message')) return json({ run_id: 'run-1', token: null });
+      if (url.endsWith('/cancel')) return json({ status: 'cancelled' });
       if (url.endsWith('/upload')) {
         return json({
           id: 'att-1',
@@ -249,6 +250,183 @@ describe('Widget expand + new chat (shipped by default)', () => {
     expect(conversationCalls).toHaveLength(2);
     expect(JSON.parse((conversationCalls[0][1] as RequestInit).body as string)).toEqual({ new: false });
     expect(JSON.parse((conversationCalls[1][1] as RequestInit).body as string)).toEqual({ new: true });
+  });
+});
+
+describe('Widget shell polish (Phase 1)', () => {
+  it('holds the panel mounted in a closing state, then unmounts it', async () => {
+    vi.useFakeTimers();
+    try {
+      mockApi();
+      const target = await mountAndOpen();
+      expect(target.querySelector('.tt-panel')).not.toBeNull();
+
+      (target.querySelector('.tt-close') as HTMLButtonElement).click();
+      await Promise.resolve();
+      // Still mounted — this is the window the exit animation plays in.
+      const panel = target.querySelector('.tt-panel');
+      expect(panel).not.toBeNull();
+      expect(panel?.classList.contains('tt-closing')).toBe(true);
+
+      vi.advanceTimersByTime(200);
+      await Promise.resolve();
+      expect(target.querySelector('.tt-panel')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reopens immediately when the launcher is clicked mid-close', async () => {
+    vi.useFakeTimers();
+    try {
+      mockApi();
+      const target = await mountAndOpen();
+      (target.querySelector('.tt-close') as HTMLButtonElement).click();
+      await Promise.resolve();
+      expect(target.querySelector('.tt-panel')?.classList.contains('tt-closing')).toBe(true);
+
+      (target.querySelector('.tt-launcher') as HTMLButtonElement).click();
+      await Promise.resolve();
+      expect(target.querySelector('.tt-panel')?.classList.contains('tt-closing')).toBe(false);
+
+      // The cancelled close must not fire later and yank the panel away.
+      vi.advanceTimersByTime(500);
+      await Promise.resolve();
+      expect(target.querySelector('.tt-panel')).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('badges the launcher when a turn completes while closed, and clears it on open', async () => {
+    mockApi();
+    const target = await mountAndOpen();
+
+    await typeAndSend(target, 'are you there?');
+    await vi.waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
+    const stream = MockEventSource.instances[0];
+
+    // Completing while the panel is open must not badge anything.
+    stream.emit('token', { event: 'token', delta: 'yes' });
+    stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+    await vi.waitFor(() => expect(target.querySelector('.tt-msg-assistant')).not.toBeNull());
+    expect(target.querySelector('.tt-unread')).toBeNull();
+
+    // Close, then let a second turn finish behind the visitor's back.
+    (target.querySelector('.tt-close') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(target.querySelector('.tt-panel')).toBeNull());
+
+    stream.emit('token', { event: 'token', delta: ' — still here' });
+    stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+    await vi.waitFor(() => expect(target.querySelector('.tt-unread')).not.toBeNull());
+    expect(target.querySelector('.tt-unread')?.textContent).toBe('1');
+
+    (target.querySelector('.tt-launcher') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(target.querySelector('.tt-panel')).not.toBeNull());
+    expect(target.querySelector('.tt-unread')).toBeNull();
+  });
+});
+
+describe('Widget human-in-the-loop (Phase 2)', () => {
+  /** Send a turn and hand back the stream driving it. */
+  async function turnInFlight(): Promise<{ target: HTMLElement; stream: MockEventSource }> {
+    mockApi();
+    const target = await mountAndOpen();
+    await typeAndSend(target, 'I need help with an order');
+    await vi.waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
+    return { target, stream: MockEventSource.instances[0] };
+  }
+
+  it('answers an input interrupt by tapping a choice', async () => {
+    const { target, stream } = await turnInFlight();
+    stream.emit('awaiting_human', {
+      event: 'awaiting_human',
+      kind: 'input',
+      prompt: 'Should I file this as urgent?',
+      payload: { choices: ['Yes, urgent', 'No, standard'] },
+    });
+
+    await vi.waitFor(() => expect(target.querySelectorAll('.tt-choice')).toHaveLength(2));
+    // The question is visible, not hidden behind a typing indicator.
+    expect(target.textContent).toContain('Should I file this as urgent?');
+    expect(target.querySelector('.tt-typing')).toBeNull();
+
+    (target.querySelectorAll('.tt-choice')[0] as HTMLButtonElement).click();
+
+    // Buttons retire immediately, leaving a record rather than a stale control.
+    await vi.waitFor(() => expect(target.querySelector('.tt-choice')).toBeNull());
+    expect(target.querySelector('.tt-chosen')?.textContent).toContain('Yes, urgent');
+
+    // And the choice goes out as an ordinary message on the run.
+    const fetchMock = fetch as unknown as ReturnType<typeof vi.fn>;
+    const sent = fetchMock.mock.calls.filter((c) => String(c[0]).endsWith('/message'));
+    expect(JSON.parse((sent.at(-1)![1] as RequestInit).body as string).content).toBe('Yes, urgent');
+  });
+
+  it('leaves the composer to it when an input interrupt offers no choices', async () => {
+    const { target, stream } = await turnInFlight();
+    stream.emit('awaiting_human', {
+      event: 'awaiting_human',
+      kind: 'input',
+      prompt: 'Which order number?',
+      payload: null,
+    });
+    await vi.waitFor(() => expect(target.textContent).toContain('Which order number?'));
+    expect(target.querySelector('.tt-choice')).toBeNull();
+    expect((target.querySelector('.tt-input') as HTMLTextAreaElement).disabled).toBe(false);
+  });
+
+  it('explains an approval wait and never offers to approve it (SEC-F3)', async () => {
+    const { target, stream } = await turnInFlight();
+    stream.emit('awaiting_human', {
+      event: 'awaiting_human',
+      kind: 'approval',
+      prompt: 'call refund_customer(order=A-1, amount=500)',
+      payload: { tool: 'refund_customer' },
+    });
+
+    await vi.waitFor(() => expect(target.querySelector('.tt-notice')).not.toBeNull());
+    expect(target.querySelector('.tt-notice')?.textContent).toContain('Checking with our team');
+
+    // The one authority the visitor has here is withdrawing their own request.
+    expect(target.querySelector('.tt-cancel')).not.toBeNull();
+    // Everything the gate is actually about stays operator-side.
+    expect(target.textContent).not.toContain('refund_customer');
+    expect(target.querySelector('.tt-choice')).toBeNull();
+    const labels = [...target.querySelectorAll('button')].map((b) =>
+      `${b.textContent} ${b.getAttribute('aria-label') ?? ''}`.toLowerCase(),
+    );
+    for (const forbidden of ['approve', 'reject', 'deny', 'allow', 'edit']) {
+      expect(labels.some((l) => l.includes(forbidden))).toBe(false);
+    }
+  });
+
+  it('cancels the visitor’s own run from the approval banner', async () => {
+    const { target, stream } = await turnInFlight();
+    stream.emit('awaiting_human', {
+      event: 'awaiting_human',
+      kind: 'approval',
+      prompt: 'ok?',
+      payload: null,
+    });
+    await vi.waitFor(() => expect(target.querySelector('.tt-cancel')).not.toBeNull());
+
+    (target.querySelector('.tt-cancel') as HTMLButtonElement).click();
+
+    const fetchMock = fetch as unknown as ReturnType<typeof vi.fn>;
+    await vi.waitFor(() => {
+      const calls = fetchMock.mock.calls.filter((c) => String(c[0]).endsWith('/cancel'));
+      expect(calls).toHaveLength(1);
+      const init = calls[0][1] as RequestInit;
+      expect(init.method).toBe('POST');
+      expect(JSON.parse(init.body as string)).toEqual({ run_id: 'run-1' });
+      expect((init.headers as Record<string, string>).authorization).toBe('Bearer vt_test');
+    });
+
+    // The banner clears when the cancelled run reports back.
+    stream.emit('run_complete', { event: 'run_complete', status: 'cancelled' });
+    await vi.waitFor(() => expect(target.querySelector('.tt-notice')).toBeNull());
+    expect(target.querySelector('.tt-error')).toBeNull();
   });
 });
 

@@ -459,6 +459,9 @@ async def test_request_human_input_interrupts_and_resumes() -> None:
     first = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
     assert first["kind"] == "awaiting_human"
     assert first["prompt"] == "Which region?"
+    # T2.1 backward-compat: no `choices` arg → `pending_tool` stays exactly
+    # `None`, byte-identical to the pre-T2.1 payload.
+    assert first["pending_tool"] is None
     assert len(model.calls) == 1
 
     second = await runner.run_segment(_segment(resume_value="eu-west"), heartbeat=_noop_heartbeat)
@@ -472,6 +475,60 @@ async def test_request_human_input_interrupts_and_resumes() -> None:
         if isinstance(message, ToolMessage) and message.tool_call_id == "call-hil"
     ]
     assert tool_replies and "eu-west" in str(tool_replies[-1].content)
+
+
+async def test_request_human_input_threads_choices() -> None:
+    """T2.1: an optional `choices` list rides the `input` interrupt through
+    to `pending_tool` — the structured shape a widget/inbox client renders
+    as a multi-choice prompt. The visitor may still resume with free text
+    (§ answering is unchanged; choices are a UI affordance, not a
+    constraint)."""
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "request_human_input",
+                        "args": {
+                            "question": "Should I file this as urgent?",
+                            "choices": ["Yes", "No"],
+                        },
+                        "id": "call-hil",
+                    }
+                ],
+            ),
+            AIMessage(content="Filed as requested."),
+        ]
+    )
+    runner, _ = _runner(model, crew_flow())
+    first = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert first["kind"] == "awaiting_human"
+    assert first["prompt"] == "Should I file this as urgent?"
+    assert first["pending_tool"] == {"choices": ["Yes", "No"]}
+
+    # Free text still resumes the run — choices are not a server-side
+    # constraint on the reply.
+    second = await runner.run_segment(
+        _segment(resume_value="actually, let's hold off"), heartbeat=_noop_heartbeat
+    )
+    assert second["kind"] == "final_answer"
+    tool_replies = [
+        message
+        for call in model.calls
+        for message in call
+        if isinstance(message, ToolMessage) and message.tool_call_id == "call-hil"
+    ]
+    assert tool_replies and "actually, let's hold off" in str(tool_replies[-1].content)
+
+
+async def test_request_human_input_rejects_empty_choices() -> None:
+    """T2.1: an empty `choices` list is a caller bug (a prompt with no way
+    to answer) — reject it rather than silently rendering free text."""
+    from tamtree_ai.harness import request_human_input
+
+    with pytest.raises(ValueError, match="choices"):
+        request_human_input("Pick one", choices=[])
 
 
 async def test_run_pipeline_interrupts_and_resumes_with_result() -> None:
@@ -1308,6 +1365,38 @@ async def test_event_adapter_emits_lifecycle_and_tokens() -> None:
     second = await runner.run_segment(_segment(resume_value="eu-west"), heartbeat=_noop_heartbeat)
     assert second["kind"] == "final_answer"
     assert "".join(token.delta for token in events.tokens) == "Done in eu-west."
+
+
+async def test_event_adapter_carries_choices_on_awaiting_human_payload() -> None:
+    """T2.1: `choices` reaches the wire as `AwaitingHumanEvent.payload ==
+    {"choices": [...]}` — the shape a widget/inbox client renders as a
+    multi-choice prompt. Without `choices`, `payload` stays `None`
+    (asserted in `test_event_adapter_emits_lifecycle_and_tokens`)."""
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "request_human_input",
+                        "args": {
+                            "question": "Should I go ahead and file this as urgent?",
+                            "choices": ["Yes", "No"],
+                        },
+                        "id": "call-hil",
+                    }
+                ],
+            ),
+            AIMessage(content="Done."),
+        ]
+    )
+    events = RecordingEvents()
+    runner, _ = _runner(model, crew_flow(), events=events)
+    first = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert first["kind"] == "awaiting_human"
+    awaiting = [event for event in events.lifecycle if event.event == "awaiting_human"]
+    assert awaiting and awaiting[-1].kind == "input"
+    assert awaiting[-1].payload == {"choices": ["Yes", "No"]}
 
 
 # -- P-AGENTS: crew config from a referenced standalone agent -----------------

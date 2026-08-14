@@ -89,6 +89,31 @@ class AnswerImmediatelyRunner:
         return None
 
 
+class ParkingRunner:
+    """Parks the very first segment on `awaiting_human` (kind `input`) so a
+    run stays live (status `awaiting_human`, not terminal) long enough to be
+    cancelled mid-flight — mirrors `_parked_run` in `test_studio.py`, which
+    parks via an approval-gate *pipeline* node; a widget conversation must
+    run a *crew* flow (`open_widget_conversation` 409s otherwise), so here
+    the segment result itself reports the park instead."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    async def run_segment(
+        self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+    ) -> dict[str, Any]:
+        heartbeat()
+        self.calls.append(segment)
+        return {"kind": "awaiting_human", "turns_used": 1, "human_kind": "input", "prompt": "?"}
+
+    async def extract_memory(self, payload: dict[str, Any]) -> None:  # SegmentRunner protocol
+        return None
+
+    async def erase_threads(self, workspace_id: str, conversation_ids: list[str]) -> None:
+        return None
+
+
 @pytest.fixture(scope="module")
 async def temporal_env() -> AsyncIterator[WorkflowEnvironment]:
     environment = await WorkflowEnvironment.start_time_skipping(
@@ -162,6 +187,47 @@ async def stack(
         yield client, engine_role_engine, workspace_id, runner, app
 
 
+@pytest.fixture
+async def parked_stack(
+    temporal_env: WorkflowEnvironment,
+    registry: PluginRegistry,
+    engine_role_engine: AsyncEngine,
+    redis_client: Redis,
+    workspace_id: str,
+) -> AsyncIterator[tuple[httpx.AsyncClient, AsyncEngine, str, FastAPI]]:
+    """Same wiring as `stack`, but the crew always parks its first segment on
+    `awaiting_human` (see `ParkingRunner`), so a run started here stays live
+    long enough to exercise cancelling a non-terminal run."""
+    runner = ParkingRunner()
+    object_store = InMemoryObjectStore()
+    worker_ctx = RuntimeContext(
+        registry=registry,
+        settings=EngineSettings(),
+        object_store=object_store,
+        flows=PostgresFlowProvider(engine_role_engine),
+        runs=PostgresRunStore(engine_role_engine),
+        crew=runner,
+        events=RedisRunEventStream(redis_client),
+    )
+    app = create_app(
+        V1Deps(
+            db=engine_role_engine,
+            registry=registry,
+            workspace_id=workspace_id,
+            temporal=temporal_env.client,
+            events=RedisRunEventStream(redis_client),
+            object_store=object_store,
+        ),
+    )
+    app.state.widget_jwt_secret = JWT_SECRET
+    transport = httpx.ASGITransport(app=app)
+    async with (
+        create_worker(temporal_env.client, worker_ctx, TQ_CREW),
+        httpx.AsyncClient(transport=transport, base_url="http://test") as client,
+    ):
+        yield client, engine_role_engine, workspace_id, app
+
+
 async def _crew_flow(api: httpx.AsyncClient) -> str:
     flow = await api.post("/v1/flows", json={"name": "crew", "definition": CREW_DEFINITION})
     assert flow.status_code == 201, flow.text
@@ -201,6 +267,23 @@ async def _make_widget(
             },
         )
     return widget_id
+
+
+async def _wait_run_status(
+    engine: AsyncEngine, workspace_id: str, run_id: str, status: str
+) -> None:
+    for _ in range(200):
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            row = (
+                await conn.execute(text("SELECT status FROM runs WHERE id = :id"), {"id": run_id})
+            ).first()
+        if row is not None and row.status == status:
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"run {run_id} never reached status {status!r}")
 
 
 def _parse_sse(payload: str) -> list[dict[str, str]]:
@@ -703,3 +786,167 @@ async def test_message_carries_own_attachment_to_crew(stack: Any) -> None:
     assert isinstance(resume, dict)
     assert resume["message"] == "look at this"
     assert resume["attachments"][0]["key"] == ref["key"]
+
+
+# -- T2.3 visitor cancel -------------------------------------------------------
+
+
+async def test_cancel_accepts_owning_visitor_and_stops_a_parked_run(
+    parked_stack: Any, temporal_env: WorkflowEnvironment
+) -> None:
+    """The visitor's own "stop" button: a run this visitor owns, still live
+    (parked on `awaiting_human`, not just an approval gate), cancels and
+    finishes `cancelled`.
+
+    A crew's `awaiting_human` park is a workflow-level wait with a 24 h
+    default timeout (`human_input_timeout_s`) — it is never itself written to
+    `runs.status` (only the pipeline approval-gate path does that); the
+    time-skipping test server would otherwise race straight through that
+    timeout to `succeeded` before the test gets to cancel, so the park is
+    held open with `auto_time_skipping_disabled` and confirmed non-terminal
+    via `runs.status` (`running`, not `awaiting_human`) instead."""
+    api, engine, ws, _app = parked_stack
+    flow_id = await _crew_flow(api)
+    widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
+    token = await _session(api, widget_id)
+    auth = {"Origin": ORIGIN, "Authorization": f"Bearer {token}"}
+
+    conv = await api.post(f"/v1/widgets/{widget_id}/conversation", headers=auth)
+    assert conv.status_code == 201, conv.text
+    conversation_id = conv.json()["conversation_id"]
+
+    with temporal_env.auto_time_skipping_disabled():
+        message = await api.post(
+            f"/v1/widgets/{widget_id}/message",
+            json={"conversation_id": conversation_id, "content": "hang on"},
+            headers=auth,
+        )
+        assert message.status_code == 202, message.text
+        run_id = message.json()["run_id"]
+        await _wait_run_status(engine, ws, run_id, "running")
+
+        resp = await api.post(
+            f"/v1/widgets/{widget_id}/cancel", json={"run_id": run_id}, headers=auth
+        )
+        assert resp.status_code == 202, resp.text
+        assert resp.json()["run_id"] == run_id
+        await _wait_run_status(engine, ws, run_id, "cancelled")
+
+
+async def test_cancel_rejects_run_from_a_different_visitor(stack: Any) -> None:
+    """The important one: a run belonging to another visitor's conversation
+    404s — not 403, which would confirm the run exists at all."""
+    api, engine, ws, _runner, _app = stack
+    flow_id = await _crew_flow(api)
+    widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
+
+    owner_session = await api.post(
+        f"/v1/widgets/{widget_id}/session", json={"visitor_id": "owner"}, headers={"Origin": ORIGIN}
+    )
+    assert owner_session.status_code == 201, owner_session.text
+    owner_auth = {"Origin": ORIGIN, "Authorization": f"Bearer {owner_session.json()['token']}"}
+
+    conv = await api.post(f"/v1/widgets/{widget_id}/conversation", headers=owner_auth)
+    conversation_id = conv.json()["conversation_id"]
+    message = await api.post(
+        f"/v1/widgets/{widget_id}/message",
+        json={"conversation_id": conversation_id, "content": "hi"},
+        headers=owner_auth,
+    )
+    assert message.status_code == 202, message.text
+    run_id = message.json()["run_id"]
+
+    intruder_session = await api.post(
+        f"/v1/widgets/{widget_id}/session",
+        json={"visitor_id": "intruder"},
+        headers={"Origin": ORIGIN},
+    )
+    assert intruder_session.status_code == 201, intruder_session.text
+    intruder_auth = {
+        "Origin": ORIGIN,
+        "Authorization": f"Bearer {intruder_session.json()['token']}",
+    }
+
+    resp = await api.post(
+        f"/v1/widgets/{widget_id}/cancel", json={"run_id": run_id}, headers=intruder_auth
+    )
+    assert resp.status_code == 404, resp.text
+
+    # An unknown run id 404s the same way — no existence oracle either way.
+    unknown = await api.post(
+        f"/v1/widgets/{widget_id}/cancel",
+        json={"run_id": str(uuid.uuid4())},
+        headers=owner_auth,
+    )
+    assert unknown.status_code == 404, unknown.text
+
+
+async def test_cancel_rejects_disallowed_origin(stack: Any) -> None:
+    api, engine, ws, _runner, _app = stack
+    flow_id = await _crew_flow(api)
+    widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
+    token = await _session(api, widget_id)
+    auth = {"Origin": ORIGIN, "Authorization": f"Bearer {token}"}
+
+    conv = await api.post(f"/v1/widgets/{widget_id}/conversation", headers=auth)
+    conversation_id = conv.json()["conversation_id"]
+    message = await api.post(
+        f"/v1/widgets/{widget_id}/message",
+        json={"conversation_id": conversation_id, "content": "hi"},
+        headers=auth,
+    )
+    run_id = message.json()["run_id"]
+
+    resp = await api.post(
+        f"/v1/widgets/{widget_id}/cancel",
+        json={"run_id": run_id},
+        headers={"Origin": "https://evil.example.com", "Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["error"]["code"] == "forbidden"
+
+
+async def test_cancel_rejects_missing_or_invalid_token(stack: Any) -> None:
+    api, engine, ws, _runner, _app = stack
+    flow_id = await _crew_flow(api)
+    widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
+    body = {"run_id": str(uuid.uuid4())}
+
+    no_token = await api.post(
+        f"/v1/widgets/{widget_id}/cancel", json=body, headers={"Origin": ORIGIN}
+    )
+    assert no_token.status_code == 401, no_token.text
+
+    bad_token = await api.post(
+        f"/v1/widgets/{widget_id}/cancel",
+        json=body,
+        headers={"Origin": ORIGIN, "Authorization": "Bearer vt_not-a-jwt"},
+    )
+    assert bad_token.status_code == 401, bad_token.text
+
+
+async def test_cancel_of_already_finished_run_is_noop_success(stack: Any) -> None:
+    """Cancelling a run that finished right before the visitor's "stop"
+    landed is a success from the visitor's side, not a 409/500 — there is
+    nothing useful to tell an anonymous visitor about a race they cannot
+    see."""
+    api, engine, ws, _runner, _app = stack
+    flow_id = await _crew_flow(api)
+    widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
+    token = await _session(api, widget_id)
+    auth = {"Origin": ORIGIN, "Authorization": f"Bearer {token}"}
+
+    conv = await api.post(f"/v1/widgets/{widget_id}/conversation", headers=auth)
+    conversation_id = conv.json()["conversation_id"]
+    message = await api.post(
+        f"/v1/widgets/{widget_id}/message",
+        json={"conversation_id": conversation_id, "content": "hi"},
+        headers=auth,
+    )
+    assert message.status_code == 202, message.text
+    run_id = message.json()["run_id"]
+    await _wait_run_status(engine, ws, run_id, "succeeded")
+
+    resp = await api.post(f"/v1/widgets/{widget_id}/cancel", json={"run_id": run_id}, headers=auth)
+    assert resp.status_code == 202, resp.text
+    assert resp.json()["run_id"] == run_id

@@ -34,11 +34,11 @@ ships **zero code**.
 | `template/personas/clinical-voice.yaml` | Voice, separate from task instructions |
 | `template/policies/clinical-grounding.yaml` | The mandatory grounding/refusal rule |
 | `template/knowledge/merck-manual.yaml` | KB config — ships empty, no documents (§17.9) |
-| `template/agents/clinical-desk.yaml` | The agent — ties persona, policy, KB together, bound to the `primary` model slot |
+| `template/agents/clinical-desk.yaml` | The agent — ties persona, policy, KB together, bound to the `primary` model slot; confirms scope with `request_human_input(choices=...)` before answering an ambiguous question (see "Scope confirmation" below) |
 | `template/flows/clinical-desk-crew.yaml` | The crew flow (Agent root) you talk to |
 | `scripts/ingest-manual.sh` | Uploads a Merck Manual PDF you have the rights to into the KB |
 | `demo/medical-desk.html`, `demo/widget.js`, `demo/serve.sh` | The demo storefront page + widget bundle + local server |
-| `demo/test-cases.md` | The notebook's 4 demo questions + refusal case, expected outcomes, and what this package's own verification pass observed |
+| `demo/test-cases.md` | The notebook's 4 demo questions + refusal case + a scope-confirmation case, expected outcomes, and what this package's own verification pass observed |
 
 ## Install it yourself
 
@@ -249,6 +249,48 @@ run exhausts its iteration budget without ever producing an answer), and
 mandatory-policy enforcement for a `policy_compliance`-type violation runs
 **async** — logged accurately, but after the violating answer already
 reached the visitor.
+
+## Scope confirmation: a `request_human_input(choices=...)` worked example
+
+`template/agents/clinical-desk.yaml` is the first adopter of
+`request_human_input`'s new optional `choices` argument (the harness change
+that shipped alongside this update). Before searching, the agent checks
+whether the question reads as the asker describing their **own or someone
+else's current symptoms or situation** (e.g. "I have a fever and stomach
+pain, what's wrong with me?") rather than asking for **general clinical
+reference** (e.g. "what are the symptoms of appendicitis?"). If that's
+ambiguous, it pauses and asks:
+
+```python
+request_human_input(
+    "Are you looking for general clinical reference information, or "
+    "describing a real, current situation?",
+    choices=["General clinical reference", "I'm describing a real, current situation"],
+)
+```
+
+The visitor sees this as a normal chat message with two tappable pill
+buttons (the reply is still free text underneath — a visitor can type
+something else entirely). If they confirm it's a real situation, the agent
+does **not** search the manual or answer from it: it says plainly that this
+tool is clinical reference material only, not care or diagnosis, and to
+contact a clinician directly.
+
+Note the ordering in the agent's instructions: an apparent **emergency**
+(severe or sudden symptoms, head injury, chest pain, trouble breathing,
+loss of consciousness, heavy bleeding) short-circuits *before* the
+confirmation and goes straight to "contact emergency services now." A
+confirmation step is a delay, and that is the one situation where a delay
+costs something. Worth copying if you adapt this pattern: a
+`request_human_input` gate is only appropriate where waiting is safe.
+
+This is deliberately a **scope/routing** confirmation, not a clinical one —
+the button never stands in for a medical decision (that would violate the
+clinical-grounding policy's "never present a reply as a diagnosis for an
+actual patient" rule and the clinical-voice persona's "never addressed to a
+patient directly" boundary). It only decides which of two paths the
+conversation takes: hand back manual excerpts, or hand back "see a
+clinician." See `demo/test-cases.md` case 6 to try it.
 
 ## Known platform issue: `is_default` isn't scoped by modality
 

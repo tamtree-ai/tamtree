@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 
 import {
+  cancelRun,
   createSession,
   openConversation,
   sendMessage,
@@ -12,8 +13,10 @@ import {
   appendUserMessage,
   applyWidgetEvent,
   initialChatState,
+  resolveInterrupt,
   type WidgetChatMessage,
   type WidgetChatState,
+  type WidgetInterrupt,
 } from './chat';
 import { renderMarkdown } from './markdown';
 import { followRun, type RunFollower } from './stream';
@@ -24,6 +27,12 @@ interface WidgetProps {
   config: WidgetConfig;
   apiBase: string;
 }
+
+/** How long the panel stays mounted after a close so its exit animation can
+ *  play. Must match `--tt-exit` in `styles.ts`. Under
+ *  `prefers-reduced-motion: reduce` nothing animates and this is just an
+ *  imperceptible delay before the unmount. */
+const PANEL_EXIT_MS = 140;
 
 /** The full P8.2 chat: a launcher + panel (or an inline region) that mints a
  * visitor session, opens the crew thread, and streams replies over SSE. The
@@ -39,6 +48,12 @@ export function Widget({ config, apiBase }: WidgetProps) {
 
   const [open, setOpen] = useState(inline);
   const [expanded, setExpanded] = useState(false);
+  // The panel stays mounted for `PANEL_EXIT_MS` after a close so its exit
+  // animation has something to animate; without this the unmount is a
+  // jump-cut. Same shape as `expanded` — pure presentation, no session effect.
+  const [closing, setClosing] = useState(false);
+  const [unread, setUnread] = useState(0);
+  const [cancelling, setCancelling] = useState(false);
   const [chat, setChat] = useState<WidgetChatState>(initialChatState);
   const [sending, setSending] = useState(false);
   const [sessionError, setSessionError] = useState<string | null>(null);
@@ -48,6 +63,9 @@ export function Widget({ config, apiBase }: WidgetProps) {
   const tokenRef = useRef<string | null>(null);
   const conversationRef = useRef<string | null>(null);
   const followerRef = useRef<RunFollower | null>(null);
+  // The run currently being streamed, so the visitor's "stop" has something to
+  // cancel. Off the render path like the rest of the session state.
+  const runIdRef = useRef<string | null>(null);
   // Set by "New chat" (below); consumed by the next `ensureSession` call so
   // the reopened thread is genuinely new rather than the visitor's latest.
   const forceNewConversationRef = useRef(false);
@@ -57,8 +75,53 @@ export function Widget({ config, apiBase }: WidgetProps) {
   // reset the transcript must not write a stale token/conversation/reply
   // into the fresh thread once its now-irrelevant network calls resolve.
   const chatEpochRef = useRef(0);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => () => followerRef.current?.close(), []);
+  useEffect(() => () => { if (closeTimerRef.current) clearTimeout(closeTimerRef.current); }, []);
+
+  // Unread badge: an assistant turn finished while the panel was closed. Keyed
+  // off the identity of the newest *finished* assistant bubble rather than off
+  // a raw `run_complete` — a replayed or duplicated event folds into the same
+  // message and so cannot inflate the count, and a status edge would be missed
+  // entirely when several SSE events land in one render batch. Streaming
+  // bubbles are excluded so the badge appears once, when the turn is actually
+  // readable, not on its first token.
+  const lastFinishedRef = useRef<string | null>(null);
+  useEffect(() => {
+    let finishedId: string | null = null;
+    for (let i = chat.messages.length - 1; i >= 0; i -= 1) {
+      const message = chat.messages[i];
+      if (message.role === 'assistant' && !message.streaming) {
+        finishedId = message.id;
+        break;
+      }
+    }
+    if (finishedId === lastFinishedRef.current) return;
+    lastFinishedRef.current = finishedId;
+    if (!open && finishedId !== null) setUnread((n) => n + 1);
+  }, [chat.messages, open]);
+
+  const openPanel = useCallback(() => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    setClosing(false);
+    setUnread(0);
+    setOpen(true);
+  }, []);
+
+  const closePanel = useCallback(() => {
+    if (closeTimerRef.current) return; // a close is already animating out
+    setClosing(true);
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null;
+      setClosing(false);
+      setOpen(false);
+      setExpanded(false);
+    }, PANEL_EXIT_MS);
+  }, []);
 
   const ensureSession = useCallback(async (): Promise<{ token: string; conversationId: string }> => {
     if (tokenRef.current && conversationRef.current) {
@@ -92,6 +155,7 @@ export function Widget({ config, apiBase }: WidgetProps) {
     followerRef.current?.close();
     followerRef.current = null;
     conversationRef.current = null;
+    runIdRef.current = null;
     forceNewConversationRef.current = true;
     setSending(false);
     setSessionError(null);
@@ -120,6 +184,7 @@ export function Widget({ config, apiBase }: WidgetProps) {
         );
         if (chatEpochRef.current !== epoch) return; // superseded by "New chat"
         if (result.token) tokenRef.current = result.token;
+        runIdRef.current = result.runId;
         followerRef.current?.close();
         followerRef.current = followRun(
           streamUrl(apiBase, widgetId, tokenRef.current ?? token, result.runId),
@@ -153,10 +218,40 @@ export function Widget({ config, apiBase }: WidgetProps) {
     [apiBase, widgetId, ensureSession],
   );
 
+  // Answering an `input` interrupt by tapping a choice: retire the buttons
+  // first so a double-tap cannot fire twice, then send the choice down the
+  // ordinary path — it is a real message on the run, no different from the
+  // visitor having typed those words themselves.
+  const chooseAnswer = useCallback(
+    (choice: string) => {
+      setChat((current) => resolveInterrupt(current, choice));
+      void send(choice, []);
+    },
+    [send],
+  );
+
+  // The visitor's "stop". Withdrawing their own request is an authority they
+  // genuinely hold, unlike approving the tool call the run may be parked on.
+  const cancel = useCallback(async () => {
+    const token = tokenRef.current;
+    const runId = runIdRef.current;
+    if (!token || !runId) return;
+    setCancelling(true);
+    try {
+      await cancelRun(apiBase, widgetId, token, runId);
+    } catch {
+      // The run keeps streaming and `run_complete` will land normally; a failed
+      // stop is not worth an error bubble the visitor cannot act on.
+    } finally {
+      setCancelling(false);
+    }
+  }, [apiBase, widgetId]);
+
   const last = chat.messages[chat.messages.length - 1];
   const streamingAssistant = last?.role === 'assistant' && last.streaming === true;
   const showTyping =
     !sessionError &&
+    !chat.interrupt &&
     (sending || chat.status === 'running' || chat.status === 'awaiting') &&
     !streamingAssistant;
 
@@ -173,7 +268,12 @@ export function Widget({ config, apiBase }: WidgetProps) {
         sending={sending}
         onSend={send}
         onUpload={upload}
+        interrupt={chat.interrupt}
+        onChoose={chooseAnswer}
+        onCancel={cancel}
+        cancelling={cancelling}
         onClose={null}
+        closing={false}
         expanded={expanded}
         onToggleExpand={toggleExpand}
         onNewChat={startNewChat}
@@ -195,10 +295,12 @@ export function Widget({ config, apiBase }: WidgetProps) {
           sending={sending}
           onSend={send}
           onUpload={upload}
-          onClose={() => {
-            setOpen(false);
-            setExpanded(false);
-          }}
+          interrupt={chat.interrupt}
+          onChoose={chooseAnswer}
+          onCancel={cancel}
+          cancelling={cancelling}
+          onClose={closePanel}
+          closing={closing}
           expanded={expanded}
           onToggleExpand={toggleExpand}
           onNewChat={startNewChat}
@@ -208,9 +310,14 @@ export function Widget({ config, apiBase }: WidgetProps) {
         class="tt-launcher"
         aria-label={open ? 'Close chat' : `Open ${title}`}
         aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => (open && !closing ? closePanel() : openPanel())}
       >
         <ChatIcon />
+        {!open && unread > 0 && (
+          <span class="tt-unread" aria-label={`${unread} new ${unread === 1 ? 'message' : 'messages'}`}>
+            {unread > 9 ? '9+' : unread}
+          </span>
+        )}
       </button>
     </>
   );
@@ -227,7 +334,12 @@ interface PanelProps {
   sending: boolean;
   onSend: (content: string, attachments: AttachmentRef[]) => void;
   onUpload: (file: File) => Promise<AttachmentRef>;
+  interrupt: WidgetInterrupt | null;
+  onChoose: (choice: string) => void;
+  onCancel: () => void;
+  cancelling: boolean;
   onClose: (() => void) | null;
+  closing: boolean;
   expanded: boolean;
   onToggleExpand: () => void;
   onNewChat: () => void;
@@ -235,7 +347,10 @@ interface PanelProps {
 
 function Panel(props: PanelProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const panelClass = `tt-panel tt-${props.mode}${props.expanded ? ' tt-expanded' : ''}`;
+  const panelClass =
+    `tt-panel tt-${props.mode}` +
+    (props.expanded ? ' tt-expanded' : '') +
+    (props.closing ? ' tt-closing' : '');
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -294,6 +409,14 @@ function Panel(props: PanelProps) {
             )}
           </div>
         )}
+        {props.interrupt && (
+          <InterruptView
+            interrupt={props.interrupt}
+            onChoose={props.onChoose}
+            onCancel={props.onCancel}
+            cancelling={props.cancelling}
+          />
+        )}
         {props.showTyping && <TypingIndicator />}
         {props.error && <p class="tt-error">{props.error}</p>}
       </div>
@@ -316,6 +439,47 @@ function AssistantMessage({ message }: { message: WidgetChatMessage }) {
       class={`tt-msg tt-msg-assistant${message.streaming ? ' tt-streaming' : ''}`}
       dangerouslySetInnerHTML={{ __html: html }}
     />
+  );
+}
+
+interface InterruptViewProps {
+  interrupt: WidgetInterrupt;
+  onChoose: (choice: string) => void;
+  onCancel: () => void;
+  cancelling: boolean;
+}
+
+/** What a parked run looks like to a visitor. Both kinds get an honest,
+ *  specific affordance instead of the generic typing dot they shared before —
+ *  but only the `input` kind gets a way to *answer*. An `approval` gate is an
+ *  operator reviewing a side-effecting tool call that this visitor's own
+ *  message triggered; letting them wave it through would defeat the control
+ *  (SEC-F3), so there is deliberately no approve/reject/edit affordance here
+ *  at any transparency tier. What they do get is the truth about the wait and
+ *  a way out of it. */
+function InterruptView({ interrupt, onChoose, onCancel, cancelling }: InterruptViewProps) {
+  if (interrupt.kind === 'approval') {
+    return (
+      <div class="tt-notice" role="status">
+        <span class="tt-notice-text">Checking with our team before going ahead — this may take a moment.</span>
+        <button type="button" class="tt-cancel" disabled={cancelling} onClick={onCancel}>
+          {cancelling ? 'Cancelling…' : 'Cancel this request'}
+        </button>
+      </div>
+    );
+  }
+  if (interrupt.chosen !== undefined) {
+    return <div class="tt-chosen">You chose: {interrupt.chosen}</div>;
+  }
+  if (!interrupt.choices) return null; // free-text answer; the composer has it
+  return (
+    <div class="tt-choices">
+      {interrupt.choices.map((choice) => (
+        <button key={choice} type="button" class="tt-choice" onClick={() => onChoose(choice)}>
+          {choice}
+        </button>
+      ))}
+    </div>
   );
 }
 

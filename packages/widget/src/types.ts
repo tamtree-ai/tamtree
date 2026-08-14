@@ -24,6 +24,17 @@ export interface WidgetDisplayConfig {
   position?: 'bottom-right' | 'bottom-left';
   /** Placeholder shown in the composer input. */
   placeholder?: string;
+  /** How much of the crew's working is shown to the visitor:
+   *  - `minimal` (default) — replies only; a typing indicator covers the gaps;
+   *  - `grounded` — the crew's current step is named while it works
+   *    ("Searching Merck Manual…") and a corrected answer says so.
+   *
+   *  This tier governs *transparency* only. It never governs authority: the
+   *  human-in-the-loop affordances (choice buttons on an `input` interrupt,
+   *  the "checking with our team" banner and its cancel on an `approval` one)
+   *  ship at both tiers, and tool-approval authority reaches the visitor at
+   *  neither — that stays with an operator in the Inbox (§6.8, SEC-F3). */
+  transparency?: 'minimal' | 'grounded';
   [key: string]: unknown;
 }
 

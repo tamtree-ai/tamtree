@@ -863,7 +863,7 @@ describe('error handling & retries', () => {
   });
 });
 
-describe('the header and the footer', () => {
+describe('the header action bar', () => {
   it('says a step has not run yet, rather than showing nothing', () => {
     panel([]);
     expect(screen.getByText('Hasn’t run yet')).toBeInTheDocument();
@@ -903,21 +903,38 @@ describe('the header and the footer', () => {
     expect(screen.getByText(/credential expired/)).toBeInTheDocument();
   });
 
-  it('collects the step actions into one persistent footer', () => {
+  /* T1.2: the run is the header's primary — it is this panel's "test step" and
+     belongs where the eye starts, not at the bottom of a full-height panel. */
+  it('runs from here off the header primary', () => {
     const onRunFrom = vi.fn();
+    panel([], {}, [], { props: { onRunFrom, onDuplicate: vi.fn(), onDelete: vi.fn() } });
+    fireEvent.click(screen.getByRole('button', { name: /Run from here/ }));
+    expect(onRunFrom).toHaveBeenCalled();
+  });
+
+  /* Rare and destructive-adjacent: they get a menu, not two permanent slots.
+     Radix DropdownMenu opens on pointerdown, not click (AgentsPage.test.tsx
+     precedent) — a plain `fireEvent.click` never opens it in jsdom. */
+  it('keeps Duplicate and Delete behind the ⋯ menu', async () => {
     const onDuplicate = vi.fn();
     const onDelete = vi.fn();
-    panel([], {}, [], { props: { onRunFrom, onDuplicate, onDelete } });
-    fireEvent.click(screen.getByRole('button', { name: /Run from here/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Duplicate' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
-    expect(onRunFrom).toHaveBeenCalled();
+    panel([], {}, [], { props: { onRunFrom: vi.fn(), onDuplicate, onDelete } });
+    const more = screen.getByRole('button', { name: 'More actions for this step' });
+
+    expect(screen.queryByRole('menuitem', { name: /Duplicate step/ })).not.toBeInTheDocument();
+    fireEvent.pointerDown(more, { button: 0, pointerType: 'mouse' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Duplicate step/ }));
     expect(onDuplicate).toHaveBeenCalled();
+
+    fireEvent.pointerDown(more, { button: 0, pointerType: 'mouse' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Delete step/ }));
     expect(onDelete).toHaveBeenCalled();
   });
 
-  /* A control that refuses without explaining is worse than no control. */
-  it('says why Run from here is unavailable', () => {
+  /* A control that refuses without explaining is worse than no control — and a
+     `title=` tooltip does not exist on the tablet this panel now has to work
+     on, so the reason is text in the header. */
+  it('says why Run from here is unavailable, in words on the panel', () => {
     panel([], {}, [], {
       props: {
         onRunFrom: vi.fn(),
@@ -925,14 +942,23 @@ describe('the header and the footer', () => {
         runFromDisabledReason: 'A run is already in flight',
       },
     });
-    const button = screen.getByRole('button', { name: /Run from here/ });
-    expect(button).toBeDisabled();
-    expect(button).toHaveAttribute('title', 'A run is already in flight');
+    expect(screen.getByRole('button', { name: /Run from here/ })).toBeDisabled();
+    expect(screen.getByText('A run is already in flight')).toBeInTheDocument();
   });
 
-  it('shows no footer at all when there are no actions to offer', () => {
-    const { container } = panel([]);
+  it('has no footer left to steal vertical space', () => {
+    const { container } = panel([], {}, [], {
+      props: { onRunFrom: vi.fn(), onDuplicate: vi.fn(), onDelete: vi.fn() },
+    });
     expect(container.querySelector('footer')).toBeNull();
+  });
+
+  it('offers no actions at all when the caller supplies none', () => {
+    panel([]);
+    expect(screen.queryByRole('button', { name: /Run from here/ })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'More actions for this step' }),
+    ).not.toBeInTheDocument();
   });
 });
 

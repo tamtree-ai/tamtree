@@ -172,6 +172,46 @@ function isEditorRoute(pathname: string): boolean {
   return /^\/flows\/[^/]+\/edit\/?$/.test(pathname);
 }
 
+/**
+ * How much application the shell shows (phase-4 T4.1).
+ *
+ * The editor was the only route paying the full shell's price — a 232px rail of
+ * twenty destinations and a 52px header of global search/theme/help — while the
+ * thing you came for, the canvas, got what was left. Every comparable builder
+ * (n8n, Zapier, Make) treats its editor as a **takeover**: app navigation goes
+ * away, one slim bar stays, every panel is on demand.
+ *
+ * - `full` — every other route, unchanged.
+ * - `editor` — 60px icon rail (`--rail-w-collapsed`, defined for this since the
+ *   shell was written and referenced by nothing until now), no header row. The
+ *   header's contents are not lost: the editor's own toolbar grows a back-crumb
+ *   and folds theme/help into its ⋯ menu.
+ * - `focus` — no rail and no header at all. The editor's landing state
+ *   (T4.7): chrome becomes floating pills over the canvas.
+ *
+ * Route-driven, with the page able to override — the same opt-in-context shape
+ * as `usePageHeader`, deliberately not a per-page CSS hack. A page that never
+ * calls `useShellMode` gets the route's answer, which for `/flows/:id/edit` is
+ * `editor` and everywhere else is `full`.
+ */
+export type ShellMode = 'full' | 'editor' | 'focus';
+
+function routeShellMode(pathname: string): ShellMode {
+  return isEditorRoute(pathname) ? 'editor' : 'full';
+}
+
+export const ShellModeContext = createContext<(mode: ShellMode | null) => void>(() => {});
+
+/** Override the route's shell mode for as long as the calling page is mounted.
+ *  `null` hands it back. */
+export function useShellMode(mode: ShellMode | null) {
+  const setShellMode = useContext(ShellModeContext);
+  useEffect(() => {
+    setShellMode(mode);
+    return () => setShellMode(null);
+  }, [setShellMode, mode]);
+}
+
 /** The sidebar label a route sits under — the bar's own crumb when a page sets
  *  no header, and the listing crumb of every `back` page's breadcrumb. */
 function crumbFor(pathname: string): string {
@@ -351,7 +391,7 @@ function matchesPath(pathname: string, path: string): boolean {
  * veto it — NavLink's own `isActive` (and the `aria-current` it sets) is
  * prefix-only, with no way to carve a nested route back out.
  */
-function SidebarLink({ item }: { item: NavItem }) {
+function SidebarLink({ item, collapsed }: { item: NavItem; collapsed?: boolean }) {
   const Icon = item.icon;
   const { pathname } = useLocation();
   const isActive =
@@ -361,9 +401,13 @@ function SidebarLink({ item }: { item: NavItem }) {
     <Link
       to={item.to}
       aria-current={isActive ? 'page' : undefined}
+      /* Collapsed, the label is the only thing that says where this goes, so it
+         has to survive as both a pointer tooltip and an accessible name. */
+      title={collapsed ? item.label : undefined}
       className={cn(
-        'relative flex items-center gap-2.5 rounded-sm px-3 py-[7px] text-sm font-medium text-ink-2',
+        'relative flex items-center rounded-sm text-sm font-medium text-ink-2',
         'transition-[background-color,color] hover:bg-surface-2 hover:text-ink',
+        collapsed ? 'h-9 justify-center' : 'gap-2.5 px-3 py-[7px]',
         // The active item takes a brand wash, brand text, a brand icon *and* a
         // 2px edge in the rail's own padding. The wash alone is easy to lose
         // against a scrolled list of twenty destinations; the edge is what you
@@ -379,7 +423,7 @@ function SidebarLink({ item }: { item: NavItem }) {
         strokeWidth={1.6}
         aria-hidden
       />
-      {item.label}
+      <span className={cn(collapsed && 'sr-only')}>{item.label}</span>
     </Link>
   );
 }
@@ -452,7 +496,7 @@ function CreateWorkspaceDialog({ onClose }: { onClose: () => void }) {
  * single-membership user still gets the menu — consistency over cleverness.
  * "Create workspace" shows only when the instance allows it (D-WM2 capability).
  */
-export function WorkspaceSwitcher() {
+export function WorkspaceSwitcher({ collapsed }: { collapsed?: boolean } = {}) {
   const { data: user } = useSession();
   const workspaces = useWorkspaces();
   const { switchWorkspace, leaveWorkspace } = useSessionActions();
@@ -508,18 +552,28 @@ export function WorkspaceSwitcher() {
         <button
           type="button"
           aria-label="Switch workspace"
-          className="flex w-full items-center gap-2.5 rounded-sm px-2.5 pt-1.5 pb-4 text-left hover:bg-surface-2"
+          /* Collapsed the wordmark goes and the logo stays: the mark is the
+             identity, the name beside it is the thing 60px has no room for. */
+          title={collapsed ? user?.workspace_name : undefined}
+          className={cn(
+            'flex w-full items-center rounded-sm text-left hover:bg-surface-2',
+            collapsed ? 'justify-center py-1.5' : 'gap-2.5 px-2.5 pt-1.5 pb-4',
+          )}
         >
           <TreeLogo />
-          <span className="min-w-0 flex-1">
-            <span className="block text-lg font-bold tracking-[-.01em] text-ink">
-              Tamtree
-            </span>
-            <span className="-mt-0.5 block truncate text-xs text-ink-3">
-              {user?.workspace_name}
-            </span>
-          </span>
-          <ChevronsUpDown className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
+          {!collapsed && (
+            <>
+              <span className="min-w-0 flex-1">
+                <span className="block text-lg font-bold tracking-[-.01em] text-ink">
+                  Tamtree
+                </span>
+                <span className="-mt-0.5 block truncate text-xs text-ink-3">
+                  {user?.workspace_name}
+                </span>
+              </span>
+              <ChevronsUpDown className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
+            </>
+          )}
         </button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-[248px] p-1.5">
@@ -607,6 +661,12 @@ export function AppShell() {
   const setLeaveGuard = useCallback((guard: ((e: React.MouseEvent) => void) | null) => {
     leaveGuardRef.current = guard;
   }, []);
+  const [requestedMode, setRequestedMode] = useState<ShellMode | null>(null);
+  /* The route decides unless the page on it says otherwise (T4.1). */
+  const shellMode = requestedMode ?? routeShellMode(location.pathname);
+  const railCollapsed = shellMode === 'editor';
+  const showRail = shellMode !== 'focus';
+  const showHeader = shellMode === 'full';
 
   return (
     // overflow-hidden: the shell is exactly one viewport tall and owns every
@@ -629,31 +689,54 @@ export function AppShell() {
        * absolutely-positioned descendants (Tailwind's `sr-only` is one). A
        * static aside leaves them anchored to #root (`position: relative` in
        * index.css), where its own overflow-y-auto can't clip them. */}
-      <aside className="relative flex w-(--rail-w) shrink-0 flex-col overflow-y-auto border-r border-line bg-surface px-2.5 pt-3.5 pb-5">
-        <WorkspaceSwitcher />
+      {showRail && (
+      <aside
+        data-shell-mode={shellMode}
+        className={cn(
+          'relative flex shrink-0 flex-col overflow-y-auto border-r border-line bg-surface pt-3.5 pb-5',
+          railCollapsed ? 'w-(--rail-w-collapsed) px-2' : 'w-(--rail-w) px-2.5',
+        )}
+      >
+        <WorkspaceSwitcher collapsed={railCollapsed} />
         <nav className="flex-1" aria-label="Primary">
           {NAV_GROUPS.map((group) => (
             <div key={group.label} className="mt-3.5">
-              <div className="px-3 pb-2 text-xs font-bold tracking-[0.14em] text-ink-3 uppercase">
-                {group.label}
-              </div>
+              {/* Collapsed there is no room for the group label, and dropping it
+                  outright would run twenty icons together — a rule is the
+                  cheapest thing that keeps the grouping legible. The label stays
+                  in the tree for screen readers either way. */}
+              {railCollapsed ? (
+                <div
+                  aria-hidden
+                  className="mx-2 mb-2 border-t border-line first:border-0"
+                />
+              ) : (
+                <div className="px-3 pb-2 text-xs font-bold tracking-[0.14em] text-ink-3 uppercase">
+                  {group.label}
+                </div>
+              )}
               <div className="space-y-0.5">
                 {group.items.map((item) => (
-                  <SidebarLink key={item.to} item={item} />
+                  <SidebarLink key={item.to} item={item} collapsed={railCollapsed} />
                 ))}
               </div>
             </div>
           ))}
         </nav>
         <div className="mt-auto border-t border-line pt-3.5">
-          <SidebarLink item={{ to: '/budgets', label: 'Budgets', icon: Wallet }} />
+          <SidebarLink
+            item={{ to: '/budgets', label: 'Budgets', icon: Wallet }}
+            collapsed={railCollapsed}
+          />
           {/* Not admin-gated: a viewer may read what this workspace records
               about its runs, they just cannot change it (OB-T8). */}
           <SidebarLink
             item={{ to: '/settings/observability', label: 'Observability', icon: Activity }}
+            collapsed={railCollapsed}
           />
           {(user?.role === 'admin' || user?.role === 'owner') && (
             <SidebarLink
+              collapsed={railCollapsed}
               item={{
                 to: '/settings',
                 label: 'Settings',
@@ -665,6 +748,10 @@ export function AppShell() {
           {/* Meridian's reference page. Same static `import.meta.env.DEV`
               guard as its route in App.tsx, so neither the link nor the page
               exists in a production build. */}
+          {/* `item` stays the first attribute on every one of these: the
+              tree-shaking guard in `foundations/foundations-dev-only.test.ts`
+              fingerprints the DEV check *and* the link it wraps, and reads them
+              as source text. */}
           {import.meta.env.DEV && (
             <SidebarLink
               item={{
@@ -673,40 +760,71 @@ export function AppShell() {
                 icon: Palette,
                 excludes: ['/foundations/list', '/foundations/form'],
               }}
+              collapsed={railCollapsed}
             />
           )}
           {import.meta.env.DEV && (
-            <SidebarLink item={{ to: '/foundations/list', label: 'Sample listing', icon: List }} />
+            <SidebarLink
+              item={{ to: '/foundations/list', label: 'Sample listing', icon: List }}
+              collapsed={railCollapsed}
+            />
           )}
           {import.meta.env.DEV && (
-            <SidebarLink item={{ to: '/foundations/form', label: 'Sample form', icon: SquarePen }} />
+            <SidebarLink
+              item={{ to: '/foundations/form', label: 'Sample form', icon: SquarePen }}
+              collapsed={railCollapsed}
+            />
           )}
-          <div className="flex items-center gap-2.5 px-2.5 pt-2.5">
-            <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-brand text-sm font-bold text-white">
-              {user ? initialsOf(user.name, user.email) : ''}
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-semibold text-ink">
-                {user?.name || user?.email}
+          {/* Collapsed, the avatar *is* the user block and sign-out moves into
+              its title — two 30px controls stacked in a 60px rail would be a
+              column of anonymous circles. */}
+          {railCollapsed ? (
+            <div className="flex justify-center pt-2.5">
+              <button
+                type="button"
+                /* An explicit label, not the initials plus an sr-only word:
+                   the visible text is two letters, and "AD Sign out" is not a
+                   name anybody would go looking for. */
+                aria-label={`${user?.name || user?.email} — sign out`}
+                title={`${user?.name || user?.email} — sign out`}
+                className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-brand text-sm font-bold text-white hover:opacity-90"
+                onClick={() => {
+                  void logout().then(() => navigate('/login'));
+                }}
+              >
+                <span aria-hidden>{user ? initialsOf(user.name, user.email) : ''}</span>
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2.5 px-2.5 pt-2.5">
+              <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-brand text-sm font-bold text-white">
+                {user ? initialsOf(user.name, user.email) : ''}
               </span>
-              <span className="block text-xs text-ink-3 capitalize">{user?.role}</span>
-            </span>
-            <button
-              type="button"
-              title="Sign out"
-              className="rounded-sm p-1.5 text-ink-3 hover:bg-surface-2 hover:text-ink"
-              onClick={() => {
-                void logout().then(() => navigate('/login'));
-              }}
-            >
-              <LogOut className="h-4 w-4" aria-hidden />
-              <span className="sr-only">Sign out</span>
-            </button>
-          </div>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-semibold text-ink">
+                  {user?.name || user?.email}
+                </span>
+                <span className="block text-xs text-ink-3 capitalize">{user?.role}</span>
+              </span>
+              <button
+                type="button"
+                title="Sign out"
+                className="rounded-sm p-1.5 text-ink-3 hover:bg-surface-2 hover:text-ink"
+                onClick={() => {
+                  void logout().then(() => navigate('/login'));
+                }}
+              >
+                <LogOut className="h-4 w-4" aria-hidden />
+                <span className="sr-only">Sign out</span>
+              </button>
+            </div>
+          )}
         </div>
       </aside>
+      )}
 
       <div className="flex min-w-0 flex-1 flex-col">
+        {showHeader && (
         <header className="flex h-(--bar-h) shrink-0 items-center gap-3.5 border-b border-line bg-surface px-6">
           {pageHeader?.back ? (
             /* A detail or form page: the trail runs to the record, through the
@@ -767,6 +885,7 @@ export function AppShell() {
             Help
           </a>
         </header>
+        )}
         <main
           id="main-content"
           tabIndex={-1}
@@ -775,7 +894,9 @@ export function AppShell() {
           <PageHeaderContext.Provider value={setPageHeader}>
             <AskDrawerContext.Provider value={openAsk}>
               <LeaveGuardContext.Provider value={setLeaveGuard}>
-                <Outlet />
+                <ShellModeContext.Provider value={setRequestedMode}>
+                  <Outlet />
+                </ShellModeContext.Provider>
               </LeaveGuardContext.Provider>
             </AskDrawerContext.Provider>
           </PageHeaderContext.Provider>

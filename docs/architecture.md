@@ -1895,7 +1895,7 @@ Four provenances, strongest first (`PROVENANCE_ORDER`):
 |---|---|---|
 | `authored` | a node param the user filled in — a trigger's `input_schema`, and a Code node's adopted shape | the person editing this flow |
 | `declared` | `PortSpec.output_schema` on the manifest | the node's author, for every instance everywhere |
-| `inferred` | worked out from the step's own configuration | the product |
+| `inferred` | worked out from the step's own configuration — the Code node's `output_schema`, filled by "Use this shape" after a run | the product, reviewed by the author |
 | `observed` | the last run's actual output, inferred from the data | the run |
 
 **Structure follows that order; samples always come from observed data**, because

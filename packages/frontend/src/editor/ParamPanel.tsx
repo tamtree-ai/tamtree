@@ -97,6 +97,10 @@ interface FieldControlProps {
   codeOnGenerate?: () => void;
 }
 
+/** The params that hold a schema (§17.12) and render as the typed-row builder
+ *  rather than a JSON textarea: what a trigger sends, and what a step produces. */
+const SCHEMA_PARAMS = new Set(['input_schema', 'output_schema']);
+
 /** Param types whose control fires once per user action (select / switch /
  *  checkbox, or a textarea that already batches to blur): the change is its own
  *  undo entry. Every other type (string / code / number / unknown) edits text
@@ -1333,18 +1337,19 @@ export function ParamPanel({
                 nodeId={instance.id}
                 onChange={(next) => onChange('packages', next)}
               />
-            ) : field.name === 'input_schema' && field.type === 'json' ? (
-              // T3.4: the one param whose payoff is entirely downstream —
-              // describing a trigger's fields is what lets every later step
-              // offer them before it has ever fired — and the control for it
-              // used to be a textarea you hand-wrote JSON Schema into.
+            ) : SCHEMA_PARAMS.has(field.name) && field.type === 'json' ? (
+              // T3.4/T3.10: the params whose payoff is entirely downstream —
+              // what a trigger sends, and what a Code node produces — are what
+              // let every later step offer real fields before anything runs.
+              // The control for them used to be a textarea you hand-wrote JSON
+              // Schema into, which is why almost nobody filled one in.
               <SchemaBuilder
                 key={`${instance.id}:${field.name}`}
                 label={field.label}
                 description={field.description}
                 required={field.required}
-                value={values.input_schema ?? field.default ?? null}
-                onChange={(next) => onChange('input_schema', next)}
+                value={values[field.name] ?? field.default ?? null}
+                onChange={(next) => onChange(field.name, next)}
               />
             ) : isCodeNode && field.name === 'input_data' ? (
               <div key={`${instance.id}:${field.name}`} className="flex flex-col gap-1.5">
@@ -1488,6 +1493,7 @@ export function ParamPanel({
             {...codeRun}
             runButtonRef={runButtonRef}
             onFixWithAi={codeGen.disabled ? undefined : () => codeGen.start('fix')}
+            onAdoptShape={(schema) => onChange('output_schema', schema)}
           />
         )}
         {manifest.tier === 'declarative' && (

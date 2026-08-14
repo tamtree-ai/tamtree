@@ -162,7 +162,10 @@ def resolve_step_contract(
     candidates: dict[SchemaProvenance, dict[str, Any]] = {
         "authored": param_schema(node, AUTHORED_PARAM) if _is_trigger(manifest) else {},
         "declared": port_schema(manifest, port),
-        "inferred": param_schema(node, INFERRED_PARAM),
+        # The param describes what the step *produces*, which is the main port.
+        # An error port carries an error, and claiming otherwise would offer the
+        # wrong fields on exactly the branch someone is debugging.
+        "inferred": param_schema(node, INFERRED_PARAM) if port == "main" else {},
         "observed": infer_schema_from_items(items) if items else {},
     }
     # One precedence, declared once, in the SDK the whole pipeline shares.

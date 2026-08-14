@@ -115,9 +115,24 @@ def test_an_author_beats_the_manifest() -> None:
 
 
 def test_a_worked_out_shape_fills_in_where_nobody_declared_one() -> None:
-    """The slot T3.10's "adopt last run's shape" writes into."""
+    """T3.10's "Use this shape" writes here, and this is what reads it."""
     contract = _resolve(node=_node(output_schema=CUSTOMER_SCHEMA), manifest=_manifest())
     assert contract.provenance == "inferred"
+
+
+def test_a_worked_out_shape_describes_the_main_port_only() -> None:
+    """An error port carries an error, not the step's output — and offering the
+    output's fields on the branch someone is debugging is worse than none."""
+    contract = resolve_step_contract(
+        node_id="step",
+        port="error",
+        node=_node(output_schema=CUSTOMER_SCHEMA),
+        manifest=_manifest(outputs=[PortSpec(), PortSpec(name="error", type="error")]),
+        items=[],
+        sample_source=None,
+        run_id=None,
+    )
+    assert contract.provenance is None
 
 
 def test_observation_is_the_last_resort_and_carries_its_own_samples() -> None:

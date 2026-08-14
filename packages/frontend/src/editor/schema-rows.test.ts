@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest';
 import {
   coerceExample,
   emptyRow,
+  rowsFromItems,
   rowsFromSample,
   rowsFromSchema,
+  schemaFromItems,
   schemaFromRows,
   schemaText,
   type SchemaRow,
@@ -183,5 +185,50 @@ describe('schemaText', () => {
     expect(schemaText({ type: 'object' })).toBe('{\n  "type": "object"\n}');
     expect(schemaText('half typed {')).toBe('half typed {');
     expect(schemaText(null)).toBe('');
+  });
+});
+
+describe('rowsFromItems (T3.10)', () => {
+  const items = [
+    { json: { id: 1, note: 'first' } },
+    { json: { id: 2, note: null, extra: true } },
+  ];
+
+  it('merges every item, not just the first', () => {
+    // A field the second item carries is a field the step produces; a contract
+    // built from item one breaks on the next run.
+    expect(rowsFromItems(items).map((row) => row.name)).toEqual(['id', 'note', 'extra']);
+  });
+
+  it('widens a type that disagrees across items rather than picking one', () => {
+    const [row] = rowsFromItems([{ json: { v: 1 } }, { json: { v: 'x' } }]);
+    expect(row.type).toBe('any');
+  });
+
+  it('keeps a type when the other sighting was a null', () => {
+    const rows = rowsFromItems(items);
+    expect(rows.find((row) => row.name === 'note')?.type).toBe('string');
+  });
+
+  it('promotes nothing to required', () => {
+    expect(rowsFromItems(items).every((row) => !row.required)).toBe(true);
+  });
+
+  it('produces the dialect the drift check compares against', () => {
+    expect(schemaFromItems([{ json: { id: 1 } }])).toEqual({
+      type: 'object',
+      properties: { id: { type: 'integer', examples: [1] } },
+    });
+  });
+
+  it('accepts bare payloads as well as {json} items', () => {
+    expect(schemaFromItems([{ id: 'x' }])).toEqual({
+      type: 'object',
+      properties: { id: { type: 'string', examples: ['x'] } },
+    });
+  });
+
+  it('describes nothing when the run returned nothing', () => {
+    expect(schemaFromItems([])).toBeUndefined();
   });
 });

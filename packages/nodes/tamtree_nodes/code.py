@@ -875,6 +875,26 @@ class CodeNode:
                 ),
             },
             {
+                # T3.10: the *inferred* provenance of this step's output
+                # contract (§17.12). Windmill infers a code step's parameter
+                # types from its signature; nobody infers a code step's
+                # *output*, which is why a substring node's downstream fields
+                # are a mystery everywhere. Filled by "Use this shape" after a
+                # run — the observed schema promoted to a statement the author
+                # has looked at — and editable as typed rows after that.
+                #
+                # Descriptive, never enforced, like every other schema here: a
+                # code step whose output stops matching gets a drift badge, not
+                # a failed run.
+                "name": "output_schema",
+                "label": "What this step produces",
+                "type": "json",
+                "description": (
+                    "The fields later steps can offer from this one, before it has run. "
+                    "Run your code and use “Use this shape” to fill it in."
+                ),
+            },
+            {
                 "name": "materialize_binaries",
                 "label": "Work with binary files",
                 "type": "boolean",

@@ -276,3 +276,64 @@ export function schemaText(value: unknown): string {
   if (!schema) return typeof value === 'string' ? value : '';
   return JSON.stringify(schema, null, 2);
 }
+
+/**
+ * T3.10 — the items a Code node just returned → rows, merged across all of
+ * them.
+ *
+ * Every item, not just the first: a step whose second item carries a field the
+ * first did not is a step that produces that field, and a contract built from
+ * item one breaks on the next run. Mirrors the server's
+ * `infer_schema_from_items` deliberately — same merge, same "a null is an
+ * untyped field", same "nothing is required" — because the promoted schema has
+ * to be the one the drift check will later compare against.
+ *
+ * Types that disagree across items widen to `any` rather than picking a
+ * winner: "sometimes a number, sometimes a string" is a fact, and a row that
+ * claimed one of them would be a lie the author has no reason to doubt.
+ */
+export function rowsFromItems(items: readonly unknown[]): SchemaRow[] {
+  const merged: SchemaRow[] = [];
+  const byName = new Map<string, SchemaRow>();
+  for (const item of items.slice(0, 20)) {
+    const payload = isObject(item) ? item['json'] : undefined;
+    for (const row of rowsFromSample(isObject(payload) ? payload : item)) {
+      const seen = byName.get(row.name);
+      if (!seen) {
+        byName.set(row.name, row);
+        merged.push(row);
+        continue;
+      }
+      if (seen.type !== row.type && row.type !== 'any') {
+        seen.type = seen.type === 'any' ? row.type : 'any';
+      }
+      if (!seen.example) seen.example = row.example;
+      seen.children = mergeRows(seen.children, row.children);
+    }
+  }
+  return merged;
+}
+
+function mergeRows(left: SchemaRow[], right: SchemaRow[]): SchemaRow[] {
+  const out = [...left];
+  const byName = new Map(out.map((row) => [row.name, row]));
+  for (const row of right) {
+    const seen = byName.get(row.name);
+    if (!seen) {
+      out.push(row);
+      byName.set(row.name, row);
+      continue;
+    }
+    if (seen.type !== row.type && row.type !== 'any') {
+      seen.type = seen.type === 'any' ? row.type : 'any';
+    }
+    if (!seen.example) seen.example = row.example;
+    seen.children = mergeRows(seen.children, row.children);
+  }
+  return out;
+}
+
+/** The one-click promotion: run output → the schema saved on the step. */
+export function schemaFromItems(items: readonly unknown[]): JsonObject | undefined {
+  return schemaFromRows(rowsFromItems(items));
+}

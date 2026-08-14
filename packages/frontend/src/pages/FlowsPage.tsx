@@ -22,8 +22,8 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MoreVertical, Pin, Plus } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ChevronRight, CornerDownRight, MoreVertical, Pin, Plus } from 'lucide-react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { FlowInitialTile } from '../components/flows/FlowInitialTile';
@@ -35,6 +35,7 @@ import type { FlowDefinition, NodeManifest } from '../editor/types';
 import { useNow } from '../hooks/useNow';
 import { api, ApiError } from '../lib/api';
 import { flowChips, flowStatus, flowTypeLabel } from '../lib/flow-card';
+import { buildFlowHierarchy, type FlowChild } from '../lib/flow-hierarchy';
 import {
   createFlow,
   deleteFlow,
@@ -570,6 +571,103 @@ function FlowPinToggle({
   );
 }
 
+/** What a row needs to draw its half of the parent/child tree. Absent when
+ *  nesting is off (a search is running), which is what flattens the list. */
+interface NestState {
+  readonly children: readonly FlowChild[];
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+  /** A sub-workflow nobody runs. Marked rather than hidden — hiding a flow
+   *  with no visible parent would strand it. */
+  readonly orphan: boolean;
+}
+
+/** The chevron + count that opens a parent's children. Always visible, never
+ *  hover-revealed, and ≥44px on a coarse pointer: this is the only way to
+ *  reach a nested child, so a tablet must not have to guess it is there. */
+function SubflowToggle({
+  count,
+  expanded,
+  onToggle,
+  flowName,
+}: {
+  count: number;
+  expanded: boolean;
+  onToggle: () => void;
+  flowName: string;
+}) {
+  return (
+    <button
+      type="button"
+      aria-expanded={expanded}
+      aria-label={`${expanded ? 'Hide' : 'Show'} the ${count} sub-workflow${count === 1 ? '' : 's'} ${flowName} runs`}
+      onClick={(event) => {
+        // The whole card is a stretched link; without this the chevron
+        // navigates instead of expanding.
+        event.preventDefault();
+        event.stopPropagation();
+        onToggle();
+      }}
+      className="relative z-10 -mx-1.5 flex items-center gap-1 rounded-btn px-1.5 py-1 text-xs font-medium text-ink-2 hover:bg-hover hover:text-ink pointer-coarse:min-h-11"
+    >
+      <ChevronRight
+        size={14}
+        aria-hidden
+        className={cn(
+          'shrink-0 transition-transform duration-short ease-standard',
+          expanded && 'rotate-90',
+        )}
+      />
+      {count} sub-workflow{count === 1 ? '' : 's'}
+    </button>
+  );
+}
+
+/** A child row, in the card's drawer and the table alike. `⤷` and the indent
+ *  carry "this is run by the row above"; the shared badge says the child has
+ *  more than one owner, so editing it changes both. */
+function SubflowChildRow({ child, onOpen }: { child: FlowChild; onOpen: () => void }) {
+  const status = flowStatus(child.flow);
+  return (
+    <Link
+      to={`/flows/${child.flow.id}/edit`}
+      onClick={(event) => {
+        event.stopPropagation();
+        onOpen();
+      }}
+      className="relative z-10 flex items-center gap-2 rounded-btn px-2 py-1.5 text-xs text-ink-2 hover:bg-hover hover:text-ink pointer-coarse:min-h-11"
+    >
+      <CornerDownRight size={13} aria-hidden className="shrink-0 text-ink-3" />
+      <span className="min-w-0 flex-1 truncate font-medium text-ink">{child.flow.name}</span>
+      {child.parentCount > 1 && (
+        <Badge tone="neutral">Shared · {child.parentCount} parents</Badge>
+      )}
+      <Badge tone={status.tone}>{status.label}</Badge>
+    </Link>
+  );
+}
+
+/** The ⤷ chip on a sub-workflow shown at the top level — either an orphan
+ *  nobody runs, or any child while a search has flattened the tree. */
+function SubflowChip({ parents }: { parents?: readonly StudioFlow[] }) {
+  if (parents && parents.length > 0) {
+    const label =
+      parents.length === 1 ? `in ${parents[0].name}` : `in ${parents.length} workflows`;
+    return (
+      <Badge tone="neutral">
+        <CornerDownRight size={11} aria-hidden className="mr-1 inline shrink-0" />
+        {label}
+      </Badge>
+    );
+  }
+  return (
+    <Badge tone="neutral">
+      <CornerDownRight size={11} aria-hidden className="mr-1 inline shrink-0" />
+      Sub-workflow
+    </Badge>
+  );
+}
+
 function FlowCard({
   flow,
   entry,
@@ -583,9 +681,16 @@ function FlowCard({
   onRename,
   onRemove,
   removing,
+  nest,
+  parents,
 }: {
   flow: StudioFlow;
   entry: FlowRollupEntry | undefined;
+  /** Absent while a search flattens the tree. */
+  nest?: NestState;
+  /** The parents this flow is run by, when it is showing at the top level
+   *  because search flattened the list. */
+  parents?: readonly StudioFlow[];
   pinned: boolean;
   onTogglePin: () => void;
   onDuplicate: () => void;
@@ -617,10 +722,35 @@ function FlowCard({
         <>
           <Badge tone={status.tone}>{status.label}</Badge>
           {flow.managed_by === 'code' && <Badge tone="neutral">Code-managed</Badge>}
+          {parents && parents.length > 0 && <SubflowChip parents={parents} />}
+          {nest?.orphan && <SubflowChip />}
           {flowChips(flow, entry).map((chip) => (
             <CountChip key={chip.label} count={chip.count} label={chip.label} tone={chip.tone} />
           ))}
         </>
+      }
+      metrics={
+        nest && nest.children.length > 0 ? (
+          <div className="flex flex-col gap-1">
+            <SubflowToggle
+              count={nest.children.length}
+              expanded={nest.expanded}
+              onToggle={nest.onToggle}
+              flowName={flow.name}
+            />
+            {nest.expanded && (
+              <div className="flex flex-col border-l border-line pl-2">
+                {nest.children.map((child) => (
+                  <SubflowChildRow
+                    key={child.flow.id}
+                    child={child}
+                    onOpen={() => navigate(`/flows/${child.flow.id}/edit`)}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        ) : undefined
       }
       footer={
         <>
@@ -672,9 +802,15 @@ function FlowsTable({
   onRename,
   onRemove,
   removingId,
+  nestOf,
+  parentsOf,
 }: {
   flows: StudioFlow[];
   pinned: Set<string>;
+  /** Per-parent nesting state, or `undefined` per row when nesting is off. */
+  nestOf?: (flow: StudioFlow) => NestState | undefined;
+  /** The parents of a child surfaced at the top level by a search. */
+  parentsOf?: (flow: StudioFlow) => readonly StudioFlow[] | undefined;
   onTogglePin: (id: string) => void;
   onDuplicate: (flow: StudioFlow) => void;
   duplicatingId: string | undefined;
@@ -692,6 +828,7 @@ function FlowsTable({
       <Table>
         <thead>
           <Tr>
+            <Th aria-label="Expand" className="w-8" />
             <Th>Name</Th>
             <Th>Description</Th>
             <Th>Type</Th>
@@ -703,14 +840,40 @@ function FlowsTable({
         <tbody>
           {flows.map((flow) => {
             const status = flowStatus(flow);
+            const nest = nestOf?.(flow);
+            const parents = parentsOf?.(flow);
+            const children = nest && nest.expanded ? nest.children : [];
             return (
-              <Tr key={flow.id} interactive 
+              <Fragment key={flow.id}>
+              <Tr interactive 
                 onClick={() => navigate(`/flows/${flow.id}/edit`)}
               >
+                <Td onClick={(event) => event.stopPropagation()}>
+                  {nest && nest.children.length > 0 && (
+                    <button
+                      type="button"
+                      aria-expanded={nest.expanded}
+                      aria-label={`${nest.expanded ? 'Hide' : 'Show'} the ${nest.children.length} sub-workflow${nest.children.length === 1 ? '' : 's'} ${flow.name} runs`}
+                      onClick={nest.onToggle}
+                      className="flex items-center justify-center rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink pointer-coarse:size-11"
+                    >
+                      <ChevronRight
+                        size={14}
+                        aria-hidden
+                        className={cn(
+                          'transition-transform duration-short ease-standard',
+                          nest.expanded && 'rotate-90',
+                        )}
+                      />
+                    </button>
+                  )}
+                </Td>
                 <Td className="font-medium text-ink">
                   <div className="flex items-center gap-2.5">
                     <FlowInitialTile flow={flow} size="sm" />
                     <span className="truncate">{flow.name}</span>
+                    {parents && parents.length > 0 && <SubflowChip parents={parents} />}
+                    {nest?.orphan && <SubflowChip />}
                     {pinned.has(flow.id) && (
                       <>
                         <Pin size={13} aria-hidden fill="currentColor" className="shrink-0 text-brand" />
@@ -743,6 +906,60 @@ function FlowsTable({
                   />
                 </Td>
               </Tr>
+              {/* Children are their own rows rather than one colSpan drawer, so
+                  every column still lines up and a child reads as a row of the
+                  same table — indented, and marked with ⤷ so the indent is not
+                  the only cue. */}
+              {children.map((child) => {
+                const childStatus = flowStatus(child.flow);
+                return (
+                  <Tr
+                    key={`${flow.id}:${child.flow.id}`}
+                    interactive
+                    onClick={() => navigate(`/flows/${child.flow.id}/edit`)}
+                  >
+                    <Td />
+                    <Td className="font-medium text-ink">
+                      <div className="flex items-center gap-2.5 pl-4">
+                        <CornerDownRight
+                          size={13}
+                          aria-hidden
+                          className="shrink-0 text-ink-3"
+                        />
+                        <FlowInitialTile flow={child.flow} size="sm" />
+                        <span className="truncate">{child.flow.name}</span>
+                        {child.parentCount > 1 && (
+                          <Badge tone="neutral">Shared · {child.parentCount} parents</Badge>
+                        )}
+                      </div>
+                    </Td>
+                    <Td className="max-w-xs truncate text-ink-3">{child.flow.description}</Td>
+                    <Td className="text-ink-2">{flowTypeLabel(child.flow)}</Td>
+                    <Td>
+                      <Badge tone={childStatus.tone}>{childStatus.label}</Badge>
+                    </Td>
+                    <Td className="text-ink-2">{relativeTime(child.flow.updated_at, now)}</Td>
+                    <Td numeric onClick={(event) => event.stopPropagation()}>
+                      <FlowActionsMenu
+                        flow={child.flow}
+                        pinned={pinned.has(child.flow.id)}
+                        onOpen={() => navigate(`/flows/${child.flow.id}/edit`)}
+                        onTogglePin={() => onTogglePin(child.flow.id)}
+                        onDuplicate={() => onDuplicate(child.flow)}
+                        duplicating={duplicatingId === child.flow.id}
+                        onExport={() => onExport(child.flow)}
+                        exporting={exportingId === child.flow.id}
+                        onOrganize={() => onOrganize(child.flow)}
+                        onRename={() => onRename(child.flow)}
+                        onRemove={() => onRemove(child.flow.id)}
+                        removing={removingId === child.flow.id}
+                        triggerClassName="rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+                      />
+                    </Td>
+                  </Tr>
+                );
+              })}
+              </Fragment>
             );
           })}
         </tbody>
@@ -832,6 +1049,20 @@ export function FlowsPage() {
   // with a `Plus` icon (no `Plus`/`X` toggle, since nothing inline opens).
   const allFlows = useMemo(() => flows.data?.items ?? [], [flows.data]);
 
+  /* Which parents are open. Per-visit `useState` rather than localStorage: the
+     tree is small, the chevron is always visible, and a remembered open state
+     that no longer matches the roster is more confusing than a closed one. */
+  const [expandedParents, setExpandedParents] = useState<ReadonlySet<string>>(new Set());
+  const toggleParent = useCallback((id: string) => {
+    setExpandedParents((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }, []);
+
+  const hierarchy = useMemo(() => buildFlowHierarchy(allFlows), [allFlows]);
+
   // A pin surviving the flow it points to is harmless (it just never
   // matches), but worth sweeping once the real roster is known.
   useEffect(() => {
@@ -866,16 +1097,6 @@ export function FlowsPage() {
     [rollup7ById, rollup30ById],
   );
 
-  const tabCounts = useMemo(
-    () => ({
-      all: allFlows.length,
-      recent: allFlows.filter((f) => matchesTab(f, 'recent')).length,
-      updated: allFlows.filter((f) => matchesTab(f, 'updated')).length,
-      stale: allFlows.filter((f) => matchesTab(f, 'stale')).length,
-    }),
-    [allFlows, matchesTab],
-  );
-
   const compareFlows = useCallback(
     (a: StudioFlow, b: StudioFlow): number => {
       switch (sort) {
@@ -904,13 +1125,35 @@ export function FlowsPage() {
   }
 
   const needle = search.trim().toLowerCase();
+
+  /* A search flattens the tree. A child hidden under a collapsed parent is
+     still a flow somebody is looking for, and making them guess which parent
+     owns it — or open every one — is worse than losing the nesting for as long
+     as the search box has something in it. Matched children say which parent
+     they belong to instead, via the "in ‹parent›" chip. */
+  const nesting = needle === '';
+  const rootFlows = nesting ? hierarchy.topLevel : allFlows;
+
+  /* Counted over the rows the page actually shows, not every flow: while
+     nesting is on a child is not a row, and a tab reading "All 12" above eight
+     visible cards is the arithmetic nobody can reproduce. */
+  const tabCounts = useMemo(
+    () => ({
+      all: rootFlows.length,
+      recent: rootFlows.filter((f) => matchesTab(f, 'recent')).length,
+      updated: rootFlows.filter((f) => matchesTab(f, 'updated')).length,
+      stale: rootFlows.filter((f) => matchesTab(f, 'stale')).length,
+    }),
+    [rootFlows, matchesTab],
+  );
+
   const {
     visible: visibleFlows,
     pageRows,
     page: currentPage,
     pageCount,
     total,
-  } = useListPipeline(allFlows, {
+  } = useListPipeline(rootFlows, {
     id: (flow) => flow.id,
     match: useCallback(
       (flow: StudioFlow) =>
@@ -925,6 +1168,27 @@ export function FlowsPage() {
     page,
     pageSize: PAGE_SIZE,
   });
+
+  const nestOf = useCallback(
+    (flow: StudioFlow): NestState | undefined =>
+      nesting
+        ? {
+            children: hierarchy.childrenOf.get(flow.id) ?? [],
+            expanded: expandedParents.has(flow.id),
+            onToggle: () => toggleParent(flow.id),
+            orphan: hierarchy.orphanIds.has(flow.id),
+          }
+        : undefined,
+    [nesting, hierarchy, expandedParents, toggleParent],
+  );
+
+  /** Only while a search has flattened the tree: a child showing at the top
+   *  level needs to say whose it is. */
+  const parentsOf = useCallback(
+    (flow: StudioFlow): readonly StudioFlow[] | undefined =>
+      nesting ? undefined : hierarchy.parentsOf.get(flow.id),
+    [nesting, hierarchy],
+  );
 
   const activeFilters = (folderFilter !== '' ? 1 : 0) + (tagFilter !== '' ? 1 : 0);
 
@@ -1108,6 +1372,8 @@ export function FlowsPage() {
                   onRename={() => setRenaming(flow)}
                   onRemove={() => remove.mutate(flow.id)}
                   removing={remove.isPending && remove.variables === flow.id}
+                  nest={nestOf(flow)}
+                  parents={parentsOf(flow)}
                 />
               ))}
             </CardGrid>
@@ -1124,6 +1390,8 @@ export function FlowsPage() {
               onRename={setRenaming}
               onRemove={(id) => remove.mutate(id)}
               removingId={remove.isPending ? remove.variables : undefined}
+              nestOf={nestOf}
+              parentsOf={parentsOf}
             />
           )}
 

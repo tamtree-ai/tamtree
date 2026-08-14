@@ -104,8 +104,10 @@ test('agent lifecycle: create, WYSIWYG, attach, save, version history, restore, 
   // -- create ---------------------------------------------------------
   await page.goto('/agents');
   await page.getByRole('button', { name: 'New agent' }).click();
-  await page.fill('#agent-name', agentName);
-  await page.fill('#agent-instructions', 'Answer customer questions.');
+  // `/agents/new` renders the same form this page does — `#name` is that form's
+  // Name field. Instructions are set below, through the WYSIWYG this spec is
+  // actually about.
+  await page.fill('#name', agentName);
   await page.getByRole('button', { name: 'Create agent' }).click();
   await page.waitForURL('**/agents/*');
   await expect(page.getByRole('heading', { name: agentName })).toBeVisible();

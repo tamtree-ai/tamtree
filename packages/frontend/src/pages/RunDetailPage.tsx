@@ -612,9 +612,6 @@ function RunOutputSection({ runId, ready }: { runId: string; ready: boolean }) {
 }
 
 export function RunDetailPage() {
-  /* The shell owns the header; `back` is what turns its title into the
-     ← Runs link, which is why this page renders no in-page one. */
-  usePageHeader({ title: 'Run Details', icon: Gauge, back: '/runs' });
   const { id = '' } = useParams();
   const [picked, setPicked] = useState<string | null>(null);
   // Flips on any stream error, and never back: once we have fallen back to
@@ -630,6 +627,13 @@ export function RunDetailPage() {
     },
   });
   const terminal = TERMINAL_RUN.has(runQuery.data?.status ?? '');
+
+  /* The shell owns the header; `back` is what makes its bar the "Runs › …"
+     breadcrumb, which is why this page renders no in-page one. A run has no
+     name of its own, so the flow it ran is the closest thing to one — the
+     same label the in-page hero carries. Declared after `runQuery` because it
+     reads from it. */
+  usePageHeader({ title: runQuery.data?.flow_name || 'Run Details', icon: Gauge, back: '/runs' });
 
   const stepsQuery = useQuery({
     queryKey: ['run-steps', id],
@@ -779,6 +783,7 @@ export function RunDetailPage() {
     <div className={DETAIL_PAGE_FRAME}>
       <div className={DETAIL_PAGE_WRAPPER}>
       <PageHeader
+        back={{ to: '/runs', label: 'Runs' }}
         eyebrow={
           <MetaBar
             items={[

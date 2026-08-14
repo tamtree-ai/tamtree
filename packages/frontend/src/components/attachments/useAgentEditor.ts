@@ -67,34 +67,20 @@ export interface AgentEditor {
   dirty: boolean;
 }
 
-export function useAgentEditor(agentId: string, enabled = true): AgentEditor {
-  const queryClient = useQueryClient();
-  const agentQuery = useQuery({
-    queryKey: ['agent', agentId],
-    queryFn: () => getAgent(agentId),
-    enabled: enabled && Boolean(agentId),
-  });
-
-  const [form, setForm] = useState<AgentFormState | null>(null);
+/**
+ * The form half of `useAgentEditor`, without the record: `form` state plus the
+ * three editors that write to it.
+ *
+ * Split out for `/agents/new`, which has every field and no `agentId` to load,
+ * save or diff against. Both callers going through one implementation is the
+ * point — `attach`'s two-step (name the row in `picked`, then append the id to
+ * the list) is subtle enough that a second copy would drift, and the create
+ * page needs it for exactly the same reason the detail page does: a
+ * just-picked tool has no server summary to be named by yet.
+ */
+export function useAgentFormState(initial: AgentFormState | null = null) {
+  const [form, setForm] = useState<AgentFormState | null>(initial);
   const [picked, setPicked] = useState<Map<string, AttachmentItem>>(new Map());
-  useEffect(() => {
-    if (agentQuery.data) setForm(toForm(agentQuery.data));
-  }, [agentQuery.data]);
-
-  const invalidateAgent = () => {
-    void queryClient.invalidateQueries({ queryKey: ['agent', agentId] });
-    void queryClient.invalidateQueries({ queryKey: ['agents'] });
-  };
-
-  const save = useMutation({
-    mutationFn: () => updateAgent(agentId, form ? toUpdate(form) : {}),
-    onSuccess: invalidateAgent,
-  });
-
-  const restore = useMutation({
-    mutationFn: (update: AgentUpdate) => updateAgent(agentId, update),
-    onSuccess: invalidateAgent,
-  });
 
   const { set, toggle, attach } = useMemo(
     () => ({
@@ -129,6 +115,37 @@ export function useAgentEditor(agentId: string, enabled = true): AgentEditor {
     }),
     [],
   );
+
+  return { form, setForm, picked, set, toggle, attach };
+}
+
+export function useAgentEditor(agentId: string, enabled = true): AgentEditor {
+  const queryClient = useQueryClient();
+  const agentQuery = useQuery({
+    queryKey: ['agent', agentId],
+    queryFn: () => getAgent(agentId),
+    enabled: enabled && Boolean(agentId),
+  });
+
+  const { form, setForm, picked, set, toggle, attach } = useAgentFormState();
+  useEffect(() => {
+    if (agentQuery.data) setForm(toForm(agentQuery.data));
+  }, [agentQuery.data, setForm]);
+
+  const invalidateAgent = () => {
+    void queryClient.invalidateQueries({ queryKey: ['agent', agentId] });
+    void queryClient.invalidateQueries({ queryKey: ['agents'] });
+  };
+
+  const save = useMutation({
+    mutationFn: () => updateAgent(agentId, form ? toUpdate(form) : {}),
+    onSuccess: invalidateAgent,
+  });
+
+  const restore = useMutation({
+    mutationFn: (update: AgentUpdate) => updateAgent(agentId, update),
+    onSuccess: invalidateAgent,
+  });
 
   const discard = () => {
     if (agentQuery.data) setForm(toForm(agentQuery.data));

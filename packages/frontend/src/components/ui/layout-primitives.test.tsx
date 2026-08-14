@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 
@@ -89,6 +89,178 @@ describe('PageHeader', () => {
       </MemoryRouter>,
     );
     expect(screen.getByRole('link', { name: /Agents/ })).toHaveAttribute('href', '/agents');
+  });
+
+  /* A scrolled hero narrows: the eyebrow and the lede fold away and the title
+     steps down, because on a scrolled form the only parts still working are
+     "which record am I in" and "save it".
+
+     jsdom lays nothing out, so the harness plays the browser: the hero rests
+     32px down (the page frame's padding), it sticks at the top, and — the part
+     that matters — scroll anchoring takes the height the collapse gave back out
+     of `scrollTop`, exactly as Chrome does. That is the feedback loop that made
+     the first version of this flicker: collapse on contact, and the pullback
+     un-sticks the hero, which expands it, which pushes `scrollTop` back up. The
+     `flips` count is what holds the fix honest — a settle is one change of
+     height, and the bug was thirty-two. */
+  const scrollHarness = async () => {
+    render(
+      <MemoryRouter>
+        <div data-testid="scroller" style={{ overflowY: 'auto' }}>
+          <PageHeader
+            sticky
+            eyebrow={<MetaBar items={['v3']} />}
+            title="Refund Assistant"
+            lede="Reads a refund request and decides."
+            actions={<button type="button">Save</button>}
+          />
+        </div>
+      </MemoryRouter>,
+    );
+    const REST = 32; // the page frame's padding, i.e. how far it falls before it sticks
+    const FULL = 140;
+    const BAR = 85;
+
+    const scroller = screen.getByTestId('scroller');
+    const header = screen.getByRole('banner');
+    const condensed = () => header.className.includes('py-2.5');
+    const height = () => (condensed() ? BAR : FULL);
+    const seen: number[] = [];
+    let top = 0;
+
+    scroller.getBoundingClientRect = () => ({ top: 0, height: 900 }) as DOMRect;
+    header.getBoundingClientRect = () =>
+      ({ top: Math.max(0, REST - top), height: height() }) as DOMRect;
+    Object.defineProperty(scroller, 'scrollTop', { get: () => top, configurable: true });
+
+    // One `act` per frame, not one around the loop: React flushes at the act
+    // boundary, and a harness that cannot see the height change it caused
+    // cannot model the browser reacting to it either.
+    const frame = async (work: () => void) => {
+      await act(async () => {
+        work();
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+    };
+
+    const scrollTo = async (to: number) => {
+      top = to;
+      seen.push(height()); // the height it starts this scroll at
+      await frame(() => scroller.dispatchEvent(new Event('scroll')));
+      for (let i = 0; i < 12; i++) {
+        const prev = seen[seen.length - 1];
+        const now = height();
+        seen.push(now);
+        if (now === prev) {
+          await frame(() => {});
+          continue;
+        }
+        // Scroll anchoring: the browser holds the content still by taking the
+        // height the hero just gave up back out of the offset. Settling means
+        // surviving this, which is the whole point of the harness.
+        top = Math.max(0, top - (prev - now));
+        await frame(() => scroller.dispatchEvent(new Event('scroll')));
+      }
+    };
+
+    // One measuring tick at rest, now that the box has a size. The component
+    // takes this reading on mount against a real layout; jsdom has none until
+    // the stubs above are in place, and without it the hero never learns where
+    // it comes to rest. (Degrading gracefully when that reading is unavailable
+    // is deliberate — it condenses a frame's-worth early and re-measures the
+    // next time it is expanded and unstuck — but it is not what is under test
+    // here.)
+    await frame(() => scroller.dispatchEvent(new Event('scroll')));
+    seen.length = 0;
+
+    return {
+      header,
+      scrollTo,
+      condensed,
+      offset: () => top,
+      flips: () => seen.filter((h, i) => i > 0 && h !== seen[i - 1]).length,
+    };
+  };
+
+  it('is the full hero until the page has scrolled a hero past it', async () => {
+    const { header, scrollTo, flips } = await scrollHarness();
+    expect(header.className).toContain('sticky');
+    // Stuck, but only just. The band exists so that the collapse cannot undo
+    // the scroll that caused it, and 171 is inside it.
+    await scrollTo(171);
+    expect(screen.getByRole('heading', { level: 1 }).className).toContain('text-2xl');
+    expect(screen.getByText('v3').closest('.grid')?.className).toContain('grid-rows-[1fr]');
+    expect(flips()).toBe(0);
+  });
+
+  it('narrows to a bar, once, when the page is a hero-height past it', async () => {
+    const { header, scrollTo, flips } = await scrollHarness();
+    await scrollTo(173);
+
+    expect(header.className).toContain('py-2.5');
+    expect(header.className).not.toContain('py-4');
+    // One step down the scale, not two: 16px is what a card title is set at.
+    expect(screen.getByRole('heading', { level: 1 }).className).toContain('text-xl');
+    expect(screen.getByRole('heading', { level: 1 }).className).not.toContain('text-2xl');
+    // Folded, not unmounted: the facts and the prose stay in the DOM and in the
+    // a11y tree, so tabbing back into them scrolls the hero open again.
+    const fold = (text: string) => screen.getByText(text).closest('.grid')?.className;
+    expect(fold('v3')).toContain('grid-rows-[0fr]');
+    expect(fold('Reads a refund request and decides.')).toContain('grid-rows-[0fr]');
+    // The cluster is the whole point of pinning it — it never folds.
+    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+    expect(flips()).toBe(1);
+  });
+
+  it('does not flicker in the band the collapse itself could undo', async () => {
+    // The regression, and the reason the band is a hero tall. 40 is eight
+    // pixels past the point the hero sticks — collapse there and anchoring
+    // drags the offset back below it, un-sticking the hero, which expands it,
+    // which pushes the offset up, at 60fps. Measured in Chrome before the fix:
+    // 32 changes of height and no settle. The hero stays whole here instead.
+    const { scrollTo, condensed, flips } = await scrollHarness();
+    await scrollTo(40);
+    expect(condensed()).toBe(false);
+    expect(flips()).toBe(0);
+  });
+
+  it('holds the bar through the pullback the collapse itself causes', async () => {
+    // The other edge of the same band: once it does collapse, anchoring takes
+    // back the height it gave up, and the hero has to still be condensed at the
+    // far end of that or the loop starts from the other side.
+    const { scrollTo, condensed, offset, flips } = await scrollHarness();
+    await scrollTo(173);
+    expect(offset()).toBeLessThan(173);
+    expect(condensed()).toBe(true);
+    expect(flips()).toBe(1);
+  });
+
+  it('opens back up at the top, and does not bounce there either', async () => {
+    const { header, scrollTo, flips } = await scrollHarness();
+    await scrollTo(173);
+    await scrollTo(0);
+
+    expect(header.className).toContain('py-4');
+    expect(screen.getByRole('heading', { level: 1 }).className).toContain('text-2xl');
+    expect(screen.getByText('v3').closest('.grid')?.className).toContain('grid-rows-[1fr]');
+    expect(flips()).toBe(2);
+  });
+
+  it('never condenses a header that was not asked to stick', async () => {
+    render(
+      <MemoryRouter>
+        <div data-testid="plain" style={{ overflowY: 'auto' }}>
+          <PageHeader title="Refund Assistant" lede="Reads a refund request." />
+        </div>
+      </MemoryRouter>,
+    );
+    const scroller = screen.getByTestId('plain');
+    Object.defineProperty(scroller, 'scrollTop', { value: 4000, configurable: true });
+    await act(async () => {
+      scroller.dispatchEvent(new Event('scroll'));
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    expect(screen.getByRole('heading', { level: 1 }).className).toContain('text-2xl');
   });
 });
 

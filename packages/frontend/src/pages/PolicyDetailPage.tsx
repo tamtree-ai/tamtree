@@ -51,14 +51,15 @@ export function PolicyDetailPage() {
   const { data: session } = useSession();
   const canGovern = session?.role === 'owner' || session?.role === 'admin';
 
-  /* The shell owns the header, and `back` is what turns its title into the
-     back link — which is why the page renders no in-page one. The icon is the
-     same lucide glyph as /trust's sidebar entry, so a policy reads as having
-     come from there. */
-  usePageHeader({ title: 'Policy Details', icon: ShieldCheck, back: '/trust' });
-
   const policies = useQuery({ queryKey: ['policies'], queryFn: listPolicies });
   const policy = policies.data?.items.find((entry) => entry.id === id) ?? null;
+
+  /* The shell owns the header, and `back` is what makes its bar a breadcrumb —
+     which is why the page renders no in-page one. The icon is the same lucide
+     glyph as /trust's sidebar entry, so a policy reads as having come from
+     there, and the last crumb is the policy's own name. It sits below the
+     query for that name; both are unconditional, so the hook order holds. */
+  usePageHeader({ title: policy?.name || 'Policy Details', icon: ShieldCheck, back: '/trust' });
 
   const [draft, setDraft] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
@@ -90,13 +91,16 @@ export function PolicyDetailPage() {
   /* `beforeunload` covers leaving the tab; this covers the shell header's back
      link, which is a client-side navigation the browser never sees. Both, or
      the guard only works when you close the window. */
-  useLeaveGuard(
-    dirty
-      ? (event) => {
-          if (!window.confirm('Discard unsaved changes?')) event.preventDefault();
-        }
-      : null,
-  );
+  // Named rather than inline: the hero's own back control is a plain
+  // `<Link>`, which the leave-guard context never sees, so it takes the
+  // same function through `PageHeader`'s `back.onClick`.
+  const guardLeave = dirty
+    ? (event: React.MouseEvent) => {
+        if (!window.confirm('Discard unsaved changes?')) event.preventDefault();
+      }
+    : null;
+
+  useLeaveGuard(guardLeave);
 
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const remove = useMutation({
@@ -147,6 +151,7 @@ export function PolicyDetailPage() {
     <div className={DETAIL_PAGE_FRAME_STICKY}>
       <div className={DETAIL_PAGE_WRAPPER}>
         <PageHeader
+          back={{ to: '/trust', label: 'Trust', onClick: guardLeave ?? undefined }}
           sticky
           eyebrow={
             <div className="flex flex-wrap items-center gap-2">

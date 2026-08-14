@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
 
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui';
@@ -154,6 +154,12 @@ function stubApi({
   return fetchMock;
 }
 
+/** Prints the current path, so a test can assert where a button navigated to
+ *  without mounting the real destination page and its whole query surface. */
+function LocationProbe() {
+  return <span data-testid="location">{useLocation().pathname}</span>;
+}
+
 function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -161,6 +167,7 @@ function mount() {
       <ToastProvider>
         <MemoryRouter initialEntries={['/agents']}>
           <HeaderHarness>
+            <LocationProbe />
             <AgentsPage />
           </HeaderHarness>
         </MemoryRouter>
@@ -284,25 +291,26 @@ describe('AgentsPage', () => {
     expect(screen.queryByRole('img')).toBeNull(); // Sparkline renders role="img"; none when all-zero
   });
 
-  it('creates an agent from the header action and inline form', async () => {
+  /* The listing no longer creates anything — the header primary and the empty
+     state's button both route to `/agents/new`, whose form is covered by
+     `AgentNewPage.test.tsx`. What matters here is that neither writes. */
+  it('routes to /agents/new from the header action without posting', async () => {
     const fetchMock = stubApi({ items: [] });
     mount();
     fireEvent.click(await screen.findByText('New agent'));
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Returns Helper' } });
-    fireEvent.change(screen.getByLabelText('What should this agent do?'), {
-      target: { value: 'Handle returns.' },
-    });
-    fireEvent.click(screen.getByText('Create agent'));
 
-    const post = await vi.waitFor(() => {
-      const call = fetchMock.mock.calls.find(
-        ([, init]) => (init as RequestInit)?.method === 'POST',
-      );
-      expect(call).toBeTruthy();
-      return call!;
-    });
-    const body = JSON.parse(String((post[1] as RequestInit).body));
-    expect(body).toEqual({ name: 'Returns Helper', instructions: 'Handle returns.' });
+    expect(await screen.findByTestId('location')).toHaveTextContent('/agents/new');
+    expect(
+      fetchMock.mock.calls.some(([, init]) => (init as RequestInit)?.method === 'POST'),
+    ).toBe(false);
+  });
+
+  it('routes to /agents/new from the empty state', async () => {
+    stubApi({ items: [] });
+    mount();
+    fireEvent.click(await screen.findByText('Create your first agent'));
+
+    expect(await screen.findByTestId('location')).toHaveTextContent('/agents/new');
   });
 
   it('removes an agent only after confirming', async () => {

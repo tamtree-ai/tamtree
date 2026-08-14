@@ -42,20 +42,16 @@ test('Skills: add a SKILL.md, it scans clean, then remove it', async ({ page }) 
   const skillName = `verify-skill-${Date.now()}`;
   await page.getByRole('button', { name: /^(New skill|Create your first skill)$/ }).first().click();
 
-  await expect(page.getByRole('dialog', { name: 'Start a new skill' })).toBeVisible();
-  await page.getByRole('button', { name: /Blank page/ }).click();
-
-  // The modal retitles itself per step, so its accessible name changes with it
-  // — re-scope rather than holding the locator from the previous step.
-  const blank = page.getByRole('dialog', { name: 'New skill' });
-  await blank.getByLabel('Name').fill(skillName);
-  await blank
+  // `/skills/new` is a page now — the form is on screen with no fork first.
+  await page.waitForURL('**/skills/new');
+  await page.getByLabel('Name').fill(skillName);
+  await page
     .getByLabel('When should agents use this?')
     .fill('When the P4.11 browser verify asks for a word back.');
-  await blank.getByRole('button', { name: 'Create skill' }).click();
+  await page.getByRole('button', { name: 'Create skill' }).click();
 
   // Creating lands on the detail page to write the body.
-  await page.waitForURL('**/skills/*');
+  await page.waitForURL(/\/skills\/[0-9a-f-]{36}$/);
   await expect(page.getByRole('heading', { name: skillName })).toBeVisible();
   await page
     .getByRole('textbox', { name: 'Instructions' })

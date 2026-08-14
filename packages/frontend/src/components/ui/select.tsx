@@ -52,7 +52,7 @@ export const SelectTrigger = forwardRef<
     className={cn(
       // DS field recipe (matches the Input primitive) + trigger layout.
       'flex w-full items-center justify-between gap-2 rounded-sm border border-line-2 bg-surface px-2.5 py-[7px] text-base text-ink',
-      'transition-[border-color,box-shadow] hover:border-line-strong focus:border-brand focus:shadow-[0_0_0_3px_var(--brand-ring)] focus:outline-none',
+      'transition-[border-color,box-shadow] hover:border-line-strong focus:border-focus focus:shadow-[0_0_0_3px_var(--focus-ring)] focus:outline-none',
       'disabled:bg-surface-2 disabled:text-ink-3 disabled:cursor-not-allowed data-[placeholder]:text-ink-3',
       className,
     )}

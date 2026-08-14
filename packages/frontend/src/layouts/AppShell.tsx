@@ -8,12 +8,12 @@
 
 import {
   Activity,
-  ArrowLeft,
   BookOpen,
   Bot,
   Boxes,
   Brain,
   Check,
+  ChevronRight,
   ChevronsUpDown,
   CircleHelp,
   Cpu,
@@ -48,6 +48,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import {
   createContext,
+  Fragment,
   useCallback,
   useContext,
   useEffect,
@@ -171,6 +172,8 @@ function isEditorRoute(pathname: string): boolean {
   return /^\/flows\/[^/]+\/edit\/?$/.test(pathname);
 }
 
+/** The sidebar label a route sits under — the bar's own crumb when a page sets
+ *  no header, and the listing crumb of every `back` page's breadcrumb. */
 function crumbFor(pathname: string): string {
   // Before the `/settings` prefix, which would otherwise claim it.
   if (pathname.startsWith('/settings/observability')) return 'Observability';
@@ -188,8 +191,79 @@ function crumbFor(pathname: string): string {
   return 'Tamtree';
 }
 
+export interface Crumb {
+  to: string;
+  label: string;
+}
+
+/** The route every trail starts from — the same entry as the sidebar's first
+ *  nav item, by the same name. */
+const HOME: Crumb = { to: '/dashboard', label: 'Home' };
+
 /**
- * Turns the shell header's breadcrumb into a **detail page's back link**.
+ * The crumbs *in front of* the page's own — Home, then the listing the page
+ * hangs under. Every one of them is a link; the page's own crumb is not, and
+ * is appended by whoever renders this.
+ *
+ * Home leads because a breadcrumb that starts at the listing says where you
+ * came from but not where that sits, and the trail is the one place in the
+ * shell that says so. A page whose `back` *is* Home stops at one crumb rather
+ * than rendering "Home › Home".
+ *
+ * Exported because `test/header-harness` renders the same trail, and a harness
+ * that builds its crumbs differently tests the harness.
+ */
+export function parentCrumbs(back: string): Crumb[] {
+  if (back === HOME.to) return [HOME];
+  return [HOME, { to: back, label: crumbFor(back) }];
+}
+
+/** The same, for a page the shell knows only by its URL — a listing. One crumb
+ *  shorter, since the listing *is* the leaf. Home is already home, so it does
+ *  not precede itself. */
+function routeCrumbs(pathname: string): Crumb[] {
+  return pathname.startsWith(HOME.to) ? [] : [HOME];
+}
+
+/**
+ * The bar's trail, wherever it appears. Two branches of the header build the
+ * crumbs differently — a detail page from its `back` route, a listing from the
+ * URL — but both render *this*, so the two cannot drift into different-looking
+ * breadcrumbs. `test/header-harness` renders it too, for the same reason.
+ *
+ * `current` is the page you are on and is never a link: a crumb that navigates
+ * to where you already are is the one crumb nobody clicks.
+ */
+export function Breadcrumb({
+  crumbs,
+  current,
+  onLeave,
+}: {
+  crumbs: Crumb[];
+  current: string;
+  /** A dirty form's confirm, fired by whichever crumb you leave by. */
+  onLeave?: (event: React.MouseEvent) => void;
+}) {
+  return (
+    <nav
+      aria-label="Breadcrumb"
+      className="flex min-w-0 items-center gap-1.5 text-sm text-ink-3"
+    >
+      {crumbs.map((crumb) => (
+        <Fragment key={crumb.to}>
+          <Link to={crumb.to} onClick={onLeave} className="shrink-0 hover:text-brand-ink">
+            {crumb.label}
+          </Link>
+          <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        </Fragment>
+      ))}
+      <b className="truncate font-semibold text-ink">{current}</b>
+    </nav>
+  );
+}
+
+/**
+ * Tells the shell header what to put in its **breadcrumb**.
  *
  * It used to do more: a page could hand the shell a title *and* a primary
  * action, and 21 of them did. Both came back in — a page's primary action is
@@ -199,22 +273,27 @@ function crumbFor(pathname: string): string {
  * `listing-shell-header` rule in `pages/page-conformance.test.ts` keeps it
  * that way.
  *
- * So the remaining callers are detail pages, which set `back` and get the
- * "← Agents" link the header renders in place of the crumb. There is no
- * `action` any more, and with it went the `useMemo` every caller needed to
- * satisfy its stable-reference contract.
+ * So the remaining callers are detail and form pages, which set `back` and get
+ * the trail `parentCrumbs` builds from it, ending in this `title` — `Home ›
+ * Agents › New Agent`, the parents linked and the page itself bold. That replaced a title-sized "← Agents" link: at `text-xl` the
+ * bar competed with the page's own `<h1>` one line below it, and an arrow says
+ * only "there is a way out", not where out is. There is no `action` any more,
+ * and with it went the `useMemo` every caller needed to satisfy its
+ * stable-reference contract.
  */
 interface PageHeaderState {
   title: string;
   /** Same icon as the page's own sidebar nav entry (e.g. `ShieldCheck` for
-   * Trust) — ties the shell's title back to the nav item it came from. */
+   * Trust) — ties the shell's title back to the nav item it came from. Only
+   * the plain-title bar draws it; a `back` page's breadcrumb is text alone,
+   * the way a trail of crumbs reads everywhere else. */
   icon?: LucideIcon;
   /** Task 7.9 follow-up: a detail page (e.g. `/agents/:id`) that already has
    *  its own in-page `<h1>` (the record's name) sets this instead of letting
-   *  the shell title double as one — turns the shell title into a "← back"
-   *  link to this route, styled the same as the plain heading so Agents (the
-   *  list) and Agent Details (a record) read as the same header, and the
-   *  back affordance costs no extra line the way an in-page back link would. */
+   *  the shell title double as one — the route becomes the breadcrumb's parent
+   *  crumb, labelled by `crumbFor` so it reads as the sidebar entry the page
+   *  sits under, and the way back costs no extra line the way an in-page back
+   *  link would. */
   back?: string;
 }
 
@@ -630,17 +709,15 @@ export function AppShell() {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-(--bar-h) shrink-0 items-center gap-3.5 border-b border-line bg-surface px-6">
           {pageHeader?.back ? (
-            <Link
-              to={pageHeader.back}
-              onClick={(e) => leaveGuardRef.current?.(e)}
-              className="flex items-center gap-2 text-xl font-[620] tracking-[-0.01em] text-ink hover:text-brand-ink"
-            >
-              <ArrowLeft className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
-              {pageHeader.icon && (
-                <pageHeader.icon className="h-[18px] w-[18px] shrink-0 text-brand-ink" aria-hidden />
-              )}
-              {pageHeader.title}
-            </Link>
+            /* A detail or form page: the trail runs to the record, through the
+               listing it came from. Every crumb carries the leave guard, the
+               role the old "← Agents" link played alone — a dirty form has to
+               confirm whichever crumb you leave by. */
+            <Breadcrumb
+              crumbs={parentCrumbs(pageHeader.back)}
+              current={pageHeader.title}
+              onLeave={(e) => leaveGuardRef.current?.(e)}
+            />
           ) : pageHeader ? (
             <h1 className="flex items-center gap-2 text-xl font-[620] tracking-[-0.01em] text-ink">
               {pageHeader.icon && (
@@ -649,9 +726,12 @@ export function AppShell() {
               {pageHeader.title}
             </h1>
           ) : (
-            <span className="text-sm text-ink-3">
-              <b className="font-semibold text-ink">{crumbFor(location.pathname)}</b>
-            </span>
+            /* A listing, which hands the shell nothing because its own
+               `PageHeader` is the heading (the `listing-shell-header` rule).
+               The bar is pure orientation here, so it is the same trail a
+               detail page gets, one level shorter — `Home › Agents`, and the
+               listing itself is where you are, so it is not a link. */
+            <Breadcrumb crumbs={routeCrumbs(location.pathname)} current={crumbFor(location.pathname)} />
           )}
           <span className="flex-1" />
           <span className="flex h-8 w-[300px] items-center gap-2.5 rounded-md border border-line-2 bg-nested px-3 text-sm font-medium text-ink-3">

@@ -65,10 +65,8 @@ async function openAgent(page: Page, scheme: string) {
     await expect(page.getByText('No agents yet.')).toBeVisible();
     await page.screenshot({ path: `${SHOTS}/${SCALE}-0-agents-empty-${scheme}.png` });
     await page.getByRole('button', { name: 'Create your first agent' }).click();
+    // Lands on `/agents/new`, the full form — only the name is required.
     await page.getByLabel('Name').fill('Support Lead');
-    await page
-      .getByLabel('What should this agent do?')
-      .fill('Answer customer questions about orders, refunds and delivery.');
     await page.getByRole('button', { name: 'Create agent' }).click();
   } else {
     await page.getByRole('cell', { name: /./ }).first().click();

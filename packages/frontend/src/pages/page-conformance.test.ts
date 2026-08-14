@@ -134,10 +134,16 @@ const LISTING_PAGES = [
  */
 const EDITABLE_DETAIL_PAGES = [
   'src/pages/AgentDetailPage.tsx',
+  /* `/agents/new` — the same form before the record exists. It has no
+     `StickyActionBar` (nothing saved to be dirty against), which `no-save-in-bar`
+     reads as conforming, and it carries the `back:` header the same way. */
+  'src/pages/AgentNewPage.tsx',
   'src/pages/KnowledgeDetailPage.tsx',
   'src/pages/McpServerDetailPage.tsx',
   'src/pages/PolicyDetailPage.tsx',
   'src/pages/SkillDetailPage.tsx',
+  /* `/skills/new` — the same form before the record exists. */
+  'src/pages/SkillNewPage.tsx',
 ];
 
 /**
@@ -174,6 +180,26 @@ function stickyBarActions(src: string): string {
 }
 
 /**
+ * The opening `<PageHeader …>` tag, braces balanced.
+ *
+ * Same reason as `stickyBarActions`: the tag spans a dozen lines of JSX whose
+ * `actions={…}` contains its own `>` characters inside arrow functions and
+ * comparisons, so "up to the first `>`" stops in the middle of the props. Depth
+ * counting is what makes the terminator the tag's own.
+ */
+function pageHeaderTag(src: string): string {
+  const open = src.indexOf('<PageHeader');
+  if (open === -1) return '';
+  let depth = 0;
+  for (let i = open; i < src.length; i++) {
+    if (src[i] === '{') depth++;
+    else if (src[i] === '}') depth--;
+    else if (src[i] === '>' && depth === 0) return src.slice(open, i + 1);
+  }
+  return src.slice(open);
+}
+
+/**
  * A rule about a page's shape rather than a token in it, scoped to the pages it
  * governs. Each lands with the wave that makes it true and an **empty**
  * allowlist, so it never has to ratchet down.
@@ -187,6 +213,20 @@ const STRUCTURAL: Record<string, { files: string[]; offends: (src: string) => bo
   'listing-shell-header': {
     files: LISTING_PAGES,
     offends: (src) => !/<PageHeader[\s/>]/.test(src) || /usePageHeader\(/.test(src),
+  },
+  /* The title row pins. A listing is the longest scroll in the product, and its
+     primary — the one button that adds to the collection — used to be reachable
+     only by scrolling back to the top of it. `sticky` narrows the hero to a bar
+     on the way down, keeping the two things still doing work down there: which
+     collection you are in, and the button that adds to it.
+
+     Only this row. There is deliberately no companion rule pinning the toolbar
+     or the tabs: a second sticky bar has to agree on an offset that changes the
+     moment this one condenses, and three stacked bars leave a card grid reading
+     through a letterbox. */
+  'listing-sticky-header': {
+    files: LISTING_PAGES,
+    offends: (src) => !/\bsticky\b/.test(pageHeaderTag(src)),
   },
   /* Save belongs in the sticky hero, where it is on screen before you have made
      a change. A `StickyActionBar` holding one too is the shape this replaced:
@@ -206,6 +246,24 @@ const STRUCTURAL: Record<string, { files: string[]; offends: (src: string) => bo
   'detail-shell-header': {
     files: EDITABLE_DETAIL_PAGES,
     offends: (src) => !/usePageHeader\(\{[^}]*\bback:/.test(src),
+  },
+  /* The hero carries a back control of its own, on the title line.
+
+     This reverses what the detail-page skill said until this wave — "never
+     render an in-page back link", on the grounds that the shell bar's link is
+     enough. What that bar has since become (`07a20f1`) is a breadcrumb: 13px,
+     grey, and deliberately no longer title-sized, because at that size it
+     competed with the page's own `<h1>`. It says where the record sits. It is
+     still required by `detail-shell-header` above and it is still the leave
+     guard's exit — what it is not is *near*, and "take me back" is a different
+     question from "where am I".
+
+     Scoped to the `<PageHeader>` tag rather than the file: a `Back to skills`
+     button in a not-found state is a recovery action, not a hero control, and
+     a file-wide match would read it as conformance. */
+  'detail-hero-back': {
+    files: [...EDITABLE_DETAIL_PAGES, 'src/pages/RunDetailPage.tsx'],
+    offends: (src) => !/\bback=\{/.test(pageHeaderTag(src)),
   },
 };
 
@@ -246,7 +304,6 @@ const ALLOW: Record<string, string[]> = {
     'src/components/editor/InstructionsEditor.tsx',
     'src/components/fields/paramFields.tsx',
     'src/components/knowledge/NewKnowledgeBaseWizard.tsx',
-    'src/components/skills/NewSkillDialog.tsx',
     'src/components/skills/SkillImportDialog.tsx',
     'src/editor/CodeGenSection.tsx',
     'src/editor/ExpressionModeField.tsx',
@@ -254,7 +311,6 @@ const ALLOW: Record<string, string[]> = {
     'src/editor/ParamPanel.tsx',
     'src/editor/TestInputDialog.tsx',
     'src/editor/chat/ChatBubbles.tsx',
-    'src/pages/AgentsPage.tsx',
     'src/pages/KnowledgeDetailPage.tsx',
     'src/pages/MemoriesPage.tsx',
     'src/pages/ToolDetailDrawer.tsx',
@@ -320,6 +376,7 @@ const ALLOW: Record<string, string[]> = {
   /* Structural rules land with the wave that makes them true, so this stays
      empty — there is nothing to ratchet down. */
   'listing-shell-header': [],
+  'listing-sticky-header': [],
   /* Empty. It landed with one entry — `KnowledgeDetailPage`, whose own wave was
      four waves out — and the ratchet failed by name until that wave deleted the
      line. Which is the whole design working, on the one case it was written

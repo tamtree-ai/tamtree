@@ -232,6 +232,7 @@ export function BudgetsPage() {
   return (
     <div className="p-8">
       <PageHeader
+        sticky
         title="Budgets"
         lede="See what this workspace has spent on AI this month, and set a monthly cap so new runs pause when you reach it."
       />

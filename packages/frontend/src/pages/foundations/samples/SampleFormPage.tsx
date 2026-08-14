@@ -161,19 +161,26 @@ export function SampleFormPage() {
     [form, baseline],
   );
 
+  /* The bar is a breadcrumb: "Foundations › Refund assessor". Editing a record
+     puts the record's own name in the last crumb — `baseline`, not `form`, so
+     typing in the name field does not rewrite the trail behind you. Adding one
+     has no name to show yet, so it stays generic. */
   usePageHeader({
-    title: mode === 'add' ? 'New record' : 'Record details',
+    title: mode === 'add' ? 'New record' : baseline.name || 'Record details',
     icon: SquarePen,
     back: '/foundations/list',
   });
 
-  useLeaveGuard(
-    dirty
-      ? (event) => {
-          if (!window.confirm('Discard unsaved changes?')) event.preventDefault();
-        }
-      : null,
-  );
+  // One guard, two exits: the shell's own back link (through `useLeaveGuard`)
+  // and the hero's, which is a plain `<Link>` the leave-guard context never
+  // sees — so `PageHeader` takes the same function through `back.onClick`.
+  const guardLeave = dirty
+    ? (event: React.MouseEvent) => {
+        if (!window.confirm('Discard unsaved changes?')) event.preventDefault();
+      }
+    : null;
+
+  useLeaveGuard(guardLeave);
 
   useEffect(() => {
     if (!dirty) return;
@@ -303,6 +310,7 @@ export function SampleFormPage() {
       <div className={DETAIL_PAGE_WRAPPER}>
         <PageHeader
           sticky
+          back={{ to: '/foundations/list', label: 'records', onClick: guardLeave ?? undefined }}
           eyebrow={
             <MetaBar
               items={[

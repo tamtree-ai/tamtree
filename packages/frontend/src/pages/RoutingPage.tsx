@@ -38,6 +38,7 @@ export function RoutingPage() {
   return (
     <div className="p-8">
       <PageHeader
+        sticky
         title="Routing"
         lede="Group your models into three tiers. Agents and workflow steps pick a tier instead of a single model — a tier tries its models in order, moving to the next if one fails."
       />

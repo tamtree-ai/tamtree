@@ -969,6 +969,7 @@ export function ExtensionsPage() {
   return (
     <div className="p-8">
       <PageHeader
+        sticky
         title="Extensions"
         lede="Everything that extends this instance — nodes, tools, guardrails, and every other family Tamtree can load. This page shows what&rsquo;s installed; it never installs anything itself."
       />

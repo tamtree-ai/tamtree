@@ -159,17 +159,28 @@ export function AgentDetailPage() {
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
 
-  // Task 7.9 follow-up: same icon + style as the Agents list's shell title
-  // (`AgentsPage`'s `usePageHeader`), turned into a "← back" link via `back` —
-  // the record's own name is the in-page hero's `<h1>` below, not this one.
-  usePageHeader({ title: 'Agent Details', icon: Bot, back: '/agents' });
-  useLeaveGuard(
-    dirty
-      ? (event) => {
-          if (!window.confirm('Discard unsaved changes?')) event.preventDefault();
-        }
-      : null,
-  );
+  // Task 7.9 follow-up: the shell bar is this page's breadcrumb, `back`
+  // naming the listing it hangs under. The last crumb is the record itself —
+  // "Agents › Support Lead", not "Agents › Agent Details", because a crumb
+  // that says only what *kind* of page this is repeats the crumb before it.
+  // The saved name, not the draft: retitling the trail on every keystroke in
+  // the name field is motion, not information. `Agent Details` stands in for
+  // the one render before the query lands.
+  usePageHeader({
+    title: agentQuery.data?.name || 'Agent Details',
+    icon: Bot,
+    back: '/agents',
+  });
+  // Named rather than inline: the hero's own back control is a plain
+  // `<Link>`, which the leave-guard context never sees, so it takes the
+  // same function through `PageHeader`'s `back.onClick`.
+  const guardLeave = dirty
+    ? (event: React.MouseEvent) => {
+        if (!window.confirm('Discard unsaved changes?')) event.preventDefault();
+      }
+    : null;
+
+  useLeaveGuard(guardLeave);
 
   if (agentQuery.isError) {
     return (
@@ -190,6 +201,7 @@ export function AgentDetailPage() {
     <div className={DETAIL_PAGE_FRAME_STICKY}>
       <div className={DETAIL_PAGE_WRAPPER}>
         <PageHeader
+          back={{ to: '/agents', label: 'Agents', onClick: guardLeave ?? undefined }}
           sticky
           eyebrow={
             <div className="flex flex-wrap items-center gap-2">

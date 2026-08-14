@@ -1,6 +1,24 @@
 /**
- * The hero at the top of a detail page: an optional back link, a metadata
- * eyebrow, the display title, a prose lede, and an action row.
+ * The hero at the top of a page: an optional back control, a metadata eyebrow,
+ * the display title, a prose lede, and an action row.
+ *
+ * **Back sits on the title line, not above it.** It used to render "← {label}"
+ * on its own row, and in that position it was unusable on the page it was for:
+ * this hero condenses when scrolled, and the row folded away with the eyebrow,
+ * so the affordance vanished at exactly the point in a long form where you
+ * reach for it. Nothing in the tree passed the prop. Inline it survives the
+ * collapse, costs no vertical space, and reads as part of the title it returns
+ * from.
+ *
+ * It sits alongside the shell bar's breadcrumb (`usePageHeader({ back })`),
+ * knowingly, and the two are not the same control. The trail says where this
+ * record sits — "Agents › Support Lead" — at 13px, in grey, in app chrome,
+ * three zones from the record; only its parent crumb is a link, and `07a20f1`
+ * shrank it to that size precisely because a title-sized "← Agents" competed
+ * with the page's own `<h1>` one line below. Which leaves the trail answering
+ * "where am I" and nothing answering "take me back" at the size or the position
+ * of the thing being read. This is that. The hook's `back` stays required — it
+ * is what keeps `AppShell` from rendering a second `<h1>`.
  *
  * Task 5.1 (C1). Every detail page in the app rolls its own header today; this
  * is the shape the mock prescribes and the one they should all converge on.
@@ -10,41 +28,186 @@
  * here — and the lede is `text-lg` (18px), because there is no 16px step and
  * adding one to fit a single paragraph is not justified.
  *
- * `sticky` pins the whole hero to the top of the scrolling region. An editor
- * page is long enough that the primary action scrolls off it, and a save button
- * you have to go looking for is a save button people stop pressing — so the
- * title, the lede and the action cluster travel with the page. It bleeds
- * `-mx-8 px-8` over the 8pt frame's padding so nothing shows through beside the
- * bar as content passes under it, and pairs with `DETAIL_RAIL_SCROLLING`: two
- * sticky columns fight over the same strip of viewport, and the hero wins
- * because it is the one holding the primary.
+ * `sticky` pins the whole hero to the top of the scrolling region. Any page
+ * frame long enough to scroll has the same problem: the primary leaves the
+ * viewport, and a button you have to go looking for is a button people stop
+ * pressing — so the title, the lede and the action cluster travel with the page.
+ * On an editor that button is Save; on a listing it is `New {thing}`, and the
+ * title is what still says which collection the rows under it belong to. It
+ * bleeds `-mx-8 px-8` over the 8pt frame's padding so nothing shows through
+ * beside the bar as content passes under it, and pairs with
+ * `DETAIL_RAIL_SCROLLING`: two sticky columns fight over the same strip of
+ * viewport, and the hero wins because it is the one holding the primary.
+ *
+ * A listing pins its title row and **nothing below it**. The stat strip, the
+ * toolbar and the tabs scroll away underneath: pinning those too means a second
+ * bar agreeing on an offset that changes the moment this one condenses, and
+ * three stacked bars leave a card grid reading through a letterbox.
+ *
+ * **A scrolled hero narrows.** At rest it is the full hero — eyebrow, title,
+ * lede, actions. Once the page has moved a hero's height past it, it collapses
+ * to a single bar: the eyebrow and the lede fold away, the title steps down one
+ * notch, the padding halves. A form page spends most of its life scrolled, and
+ * so does a listing a few pages deep; at full height this bar eats ~140px of
+ * the viewport you are trying to read — while the only parts of it still doing
+ * work down there are the title (which record, or which collection, am I in)
+ * and the cluster (save it / make another one). The facts and the prose are
+ * orientation you read once, on arrival.
+ *
+ * The collapse is animated rather than snapped because it is a size change on
+ * something the eye is resting on. The page under it does *not* jump: a sticky
+ * box still occupies its flow height, so losing 55px of hero would drag every
+ * field upward — except that scroll anchoring takes that same 55px back out of
+ * `scrollTop`, and the content stays exactly where it was. That compensation is
+ * also the reason for the threshold in `useCondensed`; see there.
  */
 
-import type { ReactNode } from 'react';
+import { ChevronLeft } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link } from 'react-router';
 
 import { cn } from '../../lib/utils';
+import { buttonClass } from './button';
 import { PageActions } from './page-actions';
 
 export interface PageHeaderProps {
-  /** Renders "← {label}" above the title. `onClick` wins over `to` when both
-   *  are given — a dirty-form page needs to confirm before it navigates. */
+  /** A `<` control on the title line itself, before the record's name.
+   *
+   *  `label` is not drawn — it names the destination for the accessible name
+   *  ("Back to Agents"), because at this size the glyph is the whole control.
+   *  `onClick` runs before navigation, which is where a dirty-form page puts
+   *  its confirm. */
   back?: { to: string; label: string; onClick?: (e: React.MouseEvent) => void };
-  /** Small facts above the title — usually a `MetaBar`. */
+  /** Small facts above the title — usually a `MetaBar`. Folds away once the
+   *  hero has been scrolled past. */
   eyebrow?: ReactNode;
   title: ReactNode;
-  /** One or two sentences in plain language. Constrained to a readable measure. */
+  /** One or two sentences in plain language. Constrained to a readable measure.
+   *  Folds away once the hero has been scrolled past. */
   lede?: ReactNode;
   /** Buttons, right-aligned on wide viewports and wrapped underneath on narrow.
    *  Rendered through `PageActions`, whose cluster order they must follow:
    *  secondaries, then any overflow menu, then the one primary, last. */
   actions?: ReactNode;
   /** Pin the hero to the top of the scroll region while the page moves under
-   *  it. Detail/editor pages only — a listing's header has nothing on it worth
-   *  the vertical space. */
+   *  it, narrowing it to a bar once the page has scrolled past it. Detail,
+   *  editor and listing pages all want it; on a listing it pins the title row
+   *  and nothing below it. */
   sticky?: boolean;
   className?: string;
 }
+
+/** Every scroll container in the app scrolls its own box, not the document —
+ *  `AppShell`'s `<main>` is the one under most pages — so "has the sticky
+ *  header reached the top" is measured against that box, not the viewport. */
+function nearestScroller(el: HTMLElement): HTMLElement | null {
+  for (let node = el.parentElement; node; node = node.parentElement) {
+    const { overflowY } = getComputedStyle(node);
+    if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') return node;
+  }
+  return null;
+}
+
+/**
+ * True while the hero should be showing as a bar rather than as the full hero.
+ *
+ * The obvious rule — "condense as soon as it sticks" — flickers, and the reason
+ * is worth writing down because it will catch the next person too.
+ *
+ * Collapsing removes ~55px of flow height from *above* the viewport, so the
+ * browser's scroll anchoring compensates: it takes the same 55px back out of
+ * `scrollTop` to hold the content still. That is exactly what we want visually,
+ * and it is a feedback loop. Condense the moment the hero sticks and the
+ * pullback drops `scrollTop` back below the point it sticks at — so it
+ * un-sticks, expands, anchoring pushes `scrollTop` up again, and it sticks. At
+ * 60fps. Measured on /agents/:id: 32 unstable frames and no settle anywhere in
+ * the 55px band above the stick point, which is precisely "scrolling a little".
+ *
+ * So the two edges are held apart by more than the loop can move them:
+ *
+ *   condense once `scrollTop` is a **full hero height** past where it sticks
+ *   expand    once it is not stuck at all
+ *
+ * The band is the whole hero, not the 55px it actually loses, because the hero
+ * is the one number available without collapsing it first — and it is provably
+ * enough: what the collapse gives back is always less than the full height (the
+ * bar keeps some of it), so neither edge can ever be crossed by the pullback.
+ * The leftover margin either way is the height of the bar, ~85px.
+ *
+ * Both numbers are measured, not declared. `stick` is how far the hero sits
+ * from the top of its scroller, which is the page frame's padding plus whatever
+ * a page puts above the hero — a constant this component does not own and
+ * should not keep a second copy of. It is read while the hero is expanded and
+ * not yet stuck, the only state in which it is visible. `full` is kept as a
+ * high-water mark so a frame sampled mid-animation cannot shrink it: reading it
+ * too large only delays the collapse, reading it too small is what would
+ * reopen the loop.
+ */
+function useCondensed(ref: RefObject<HTMLElement | null>, enabled: boolean) {
+  const [condensed, setCondensed] = useState(false);
+
+  useEffect(() => {
+    if (!enabled) {
+      setCondensed(false);
+      return;
+    }
+    const el = ref.current;
+    if (!el) return;
+
+    const scroller = nearestScroller(el);
+    const target: HTMLElement | Window = scroller ?? window;
+    let frame = 0;
+    let stick = 0;
+    let full = 0;
+    let on = false;
+
+    const measure = () => {
+      frame = 0;
+      const offset = scroller ? scroller.scrollTop : window.scrollY;
+      const edge = scroller ? scroller.getBoundingClientRect().top : 0;
+      const rect = el.getBoundingClientRect();
+
+      if (!on) {
+        // Both readings mean something only on the full hero, before it has
+        // travelled: once it is stuck its top *is* the edge, and once it is a
+        // bar its height is the bar's.
+        if (rect.top - edge > 1) stick = offset + rect.top - edge;
+        full = Math.max(full, rect.height);
+      }
+
+      // `full > 0` is not a formality. Anything that reports every rect as zero
+      // — jsdom, a header rendered display:none — would otherwise satisfy
+      // `offset >= stick + full` at rest and start out condensed.
+      const next = on ? offset > stick : full > 0 && offset >= stick + full;
+      if (next !== on) {
+        on = next;
+        setCondensed(next);
+      }
+    };
+    // Scroll fires per frame; the read is a layout flush, so coalesce it.
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(measure);
+    };
+
+    measure();
+    target.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll, { passive: true });
+    return () => {
+      target.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [ref, enabled]);
+
+  return condensed;
+}
+
+/** The grid-rows 0fr↔1fr collapse, which is the only way to transition to and
+ *  from a content height nobody has measured. */
+const HERO_FOLD =
+  'grid transition-[grid-template-rows,opacity] duration-[var(--base)] [transition-timing-function:var(--ease)]';
+const HERO_FOLD_OPEN = 'grid-rows-[1fr] opacity-100';
+const HERO_FOLD_SHUT = 'grid-rows-[0fr] opacity-0';
 
 export function PageHeader({
   back,
@@ -55,33 +218,75 @@ export function PageHeader({
   sticky = false,
   className,
 }: PageHeaderProps) {
+  const ref = useRef<HTMLElement>(null);
+  const condensed = useCondensed(ref, sticky);
+
   return (
     <header
+      ref={ref}
       className={cn(
         'flex flex-wrap items-start justify-between gap-x-6 gap-y-4',
         // The hairline is there at rest too, rather than appearing on scroll:
         // a border that arrives needs a sentinel and an observer to know when,
-        // and under a hero it is a reasonable thing to draw either way.
-        sticky && 'sticky top-0 z-30 -mx-8 border-b border-line bg-page px-8 py-4',
+        // and under a hero it is a reasonable thing to draw either way. It is
+        // also all the separation the stuck bar gets — the system ships two
+        // shadows, both of them pointing the wrong way for a top edge, and the
+        // narrowing is itself the signal that the page is moving underneath.
+        sticky &&
+          'sticky top-0 z-30 -mx-8 border-b border-line bg-page px-8 transition-[padding] duration-[var(--base)] [transition-timing-function:var(--ease)]',
+        sticky && (condensed ? 'py-2.5' : 'py-4'),
         className,
       )}
     >
       <div className="min-w-0 flex-1">
-        {back && (
-          <Link
-            to={back.to}
-            onClick={back.onClick}
-            className="mb-3 inline-flex items-center gap-1 text-sm text-brand hover:underline"
-          >
-            <span aria-hidden>←</span>
-            {back.label}
-          </Link>
+        {/* The folds keep their spacing as padding *inside* the clip — a margin
+            out here would survive the collapse and leave a gap under nothing.
+            `-mx-1.5 px-1.5` buys a focus ring room inside that clip and hands
+            the space straight back: the lede is click-to-edit on two pages, and
+            `overflow-hidden` would otherwise shave its outline.
+
+            Folded content stays in the DOM and in the a11y tree. Tabbing to the
+            lede's edit control while it is folded scrolls it into view, which
+            scrolls the hero off its stuck edge, which opens the fold. */}
+        {eyebrow && (
+          <div className={cn(HERO_FOLD, condensed ? HERO_FOLD_SHUT : HERO_FOLD_OPEN)}>
+            <div className="-mx-1.5 overflow-hidden px-1.5 pb-3">{eyebrow}</div>
+          </div>
         )}
-        {eyebrow && <div className="mb-3">{eyebrow}</div>}
-        <h1 className="text-2xl leading-tight font-semibold tracking-tight text-ink">
-          {title}
-        </h1>
-        {lede && <p className="mt-3 max-w-[640px] text-lg text-ink-2">{lede}</p>}
+        {/* The control is the `<h1>`'s sibling, not its child. Inside it, the
+            link's `aria-label` would be folded into the heading's own
+            accessible name — "Back to Agents Refund assessor" — and the
+            heading has one job, which is to say which record this is. */}
+        <div className="flex items-center gap-3">
+          {back && (
+            <Link
+              to={back.to}
+              onClick={back.onClick}
+              aria-label={`Back to ${back.label}`}
+              className={buttonClass({ variant: 'icon' }, '-ml-1.5 shrink-0')}
+            >
+              <ChevronLeft className="h-[18px] w-[18px]" aria-hidden />
+            </Link>
+          )}
+          <h1
+            className={cn(
+              'min-w-0 font-semibold tracking-tight text-ink transition-[font-size,line-height] duration-[var(--base)] [transition-timing-function:var(--ease)]',
+              // One step down the six-step scale, 28px → 20px. Two steps lands
+              // on --t-lead, which is the size a *card* title is set at, and a
+              // page title that reads as a card title has stopped being one.
+              condensed ? 'text-xl leading-snug' : 'text-2xl leading-tight',
+            )}
+          >
+            {title}
+          </h1>
+        </div>
+        {lede && (
+          <div className={cn(HERO_FOLD, condensed ? HERO_FOLD_SHUT : HERO_FOLD_OPEN)}>
+            <div className="-mx-1.5 -mb-1.5 overflow-hidden px-1.5 pt-3 pb-1.5">
+              <p className="max-w-[640px] text-lg text-ink-2">{lede}</p>
+            </div>
+          </div>
+        )}
       </div>
       {actions && <PageActions>{actions}</PageActions>}
     </header>

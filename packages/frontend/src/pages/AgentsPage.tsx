@@ -1,8 +1,10 @@
 /**
  * /agents — WS3/WS9 reusable agents (P-AGENTS). Each agent is a job description
  * (instructions), a model, and the tools/knowledge/skills it may use; build one
- * once and reference it from any crew. This page lists them and creates new
- * ones; full configuration (attachments) happens on the detail page.
+ * once and reference it from any crew. This page only lists them — creating
+ * one is `/agents/new`, which renders the same `AgentConfigSections` form the
+ * detail page does. The header primary used to toggle a two-field box here,
+ * which meant the fields you were offered were never the fields you needed.
  *
  * Task 6.7: rebuilt onto the shared listing primitives (IA11 — nothing here
  * is hand-rolled). Two rollup fetches, not one: `rollup7` (`days=7`) backs the
@@ -20,23 +22,21 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MoreVertical, Pin, Plus, X } from 'lucide-react';
+import { MoreVertical, Pin, Plus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { AgentInitialTile } from '../components/agents/AgentInitialTile';
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterRow, Identifier, Input, Label, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, ModelChip, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, TdTitle, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterRow, Identifier, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, ModelChip, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, TdTitle, Th, Tr, ViewToggle, useToast } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { agentAttentionTone, agentCapabilityChips } from '../lib/agent-card';
 import { getAgentsRollup, type AgentRollupEntry, type AgentRollupTotals } from '../lib/agent-rollup';
-import { type Agent, createAgent, deleteAgent, listAgents } from '../lib/agents';
+import { type Agent, deleteAgent, listAgents } from '../lib/agents';
 import { formatTimestamp } from '../lib/format';
 import { listModelProfiles, type ModelProfile } from '../lib/models';
 import { usePinned } from '../lib/pinned';
 import { cn } from '../lib/utils';
-
-const EMPTY_FORM = { name: '', instructions: '' };
 
 const nf = new Intl.NumberFormat('en-US');
 const money = (value: string | number) => `$${Number(value).toFixed(2)}`;
@@ -439,8 +439,6 @@ export function AgentsPage() {
   // which the agent payload itself doesn't carry (only its resolved name).
   const models = useQuery({ queryKey: ['models'], queryFn: listModelProfiles });
 
-  const [adding, setAdding] = useState(false);
-  const [form, setForm] = useState(EMPTY_FORM);
   const [search, setSearch] = useState('');
   const [model, setModel] = useState(ANY_MODEL);
   const [capability, setCapability] = useState<CapabilityFilter>('all');
@@ -453,22 +451,6 @@ export function AgentsPage() {
 
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['agents'] });
 
-  const create = useMutation({
-    mutationFn: () =>
-      createAgent({
-        name: form.name.trim(),
-        instructions: form.instructions.trim() || undefined,
-      }),
-    onSuccess: (agent: Agent) => {
-      setForm(EMPTY_FORM);
-      setAdding(false);
-      invalidate();
-      toast(`Created “${agent.name}”.`, 'success');
-      navigate(`/agents/${agent.id}`); // land on the detail page to configure it
-    },
-    onError: () => toast('Could not create this agent.', 'error'),
-  });
-
   const remove = useMutation({
     mutationFn: (id: string) => deleteAgent(id),
     onSuccess: () => {
@@ -477,8 +459,6 @@ export function AgentsPage() {
     },
     onError: () => toast('Could not delete this agent.', 'error'),
   });
-
-  const canSave = form.name.trim() !== '';
 
   const allAgents = useMemo(() => agents.data?.items ?? [], [agents.data]);
 
@@ -605,63 +585,18 @@ export function AgentsPage() {
   return (
     <div className="p-8">
       <PageHeader
+        sticky
         title="Agents"
         lede="Your reusable AI teammates — a job description, a model, and the tools and knowledge each may use. Build one once and reference it from any crew."
         actions={
           <Button
-            onClick={() => setAdding((open) => !open)}
-            icon={adding ? <X className="h-4 w-4" aria-hidden /> : <Plus className="h-4 w-4" aria-hidden />}
+            onClick={() => navigate('/agents/new')}
+            icon={<Plus className="h-4 w-4" aria-hidden />}
           >
-            {adding ? 'Cancel' : 'New agent'}
+            New agent
           </Button>
         }
       />
-
-      {adding && (
-        <form
-          className="mt-6 rounded border border-line bg-surface p-5"
-          onSubmit={(event) => {
-            event.preventDefault();
-            create.mutate();
-          }}
-        >
-          <div className="grid gap-4">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="agent-name">Name</Label>
-              <Input
-                id="agent-name"
-                placeholder="e.g. Support Lead"
-                value={form.name}
-                onChange={(event) => setForm({ ...form, name: event.target.value })}
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="agent-instructions">What should this agent do?</Label>
-              <textarea
-                id="agent-instructions"
-                rows={5}
-                placeholder="Write it like you'd brief a new teammate…"
-                value={form.instructions}
-                onChange={(event) => setForm({ ...form, instructions: event.target.value })}
-                className={cn(
-                  'w-full rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] text-sm text-ink',
-                  'placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
-                )}
-              />
-            </div>
-          </div>
-          {create.isError && (
-            <p className="mt-3 text-sm text-danger-ink">
-              {create.error instanceof Error ? create.error.message : 'Something went wrong.'}
-            </p>
-          )}
-          <div className="mt-4 flex justify-end">
-            <Button type="submit" disabled={!canSave || create.isPending}>
-              Create agent
-            </Button>
-          </div>
-        </form>
-      )}
 
       {agents.isLoading && (
         <>
@@ -679,14 +614,14 @@ export function AgentsPage() {
         </p>
       )}
 
-      {agents.data && allAgents.length === 0 && !adding && (
+      {agents.data && allAgents.length === 0 && (
         <EmptyState
           className="mt-6"
           title="No agents yet."
           detail="An agent is a reusable job description — build one once, then reference it from any crew or workflow."
           action={
             <div className="mt-4 flex flex-col items-center gap-2">
-              <Button variant="secondary" onClick={() => setAdding(true)}>
+              <Button variant="secondary" onClick={() => navigate('/agents/new')}>
                 Create your first agent
               </Button>
               <Link to="/templates" className="text-xs text-ink-3 underline hover:text-ink-2">

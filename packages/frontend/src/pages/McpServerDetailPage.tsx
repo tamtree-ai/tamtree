@@ -264,14 +264,21 @@ export function McpServerDetailPage() {
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
 
-  usePageHeader({ title: 'MCP Server Details', icon: Wrench, back: '/tools' });
-  useLeaveGuard(
-    dirty
-      ? (event) => {
-          if (!window.confirm('Discard unsaved changes?')) event.preventDefault();
-        }
-      : null,
-  );
+  usePageHeader({
+    title: serverQuery.data?.name || 'MCP Server Details',
+    icon: Wrench,
+    back: '/tools',
+  });
+  // Named rather than inline: the hero's own back control is a plain
+  // `<Link>`, which the leave-guard context never sees, so it takes the
+  // same function through `PageHeader`'s `back.onClick`.
+  const guardLeave = dirty
+    ? (event: React.MouseEvent) => {
+        if (!window.confirm('Discard unsaved changes?')) event.preventDefault();
+      }
+    : null;
+
+  useLeaveGuard(guardLeave);
 
   if (serverQuery.isError) {
     return (
@@ -295,6 +302,7 @@ export function McpServerDetailPage() {
     <div className={DETAIL_PAGE_FRAME_STICKY}>
       <div className={DETAIL_PAGE_WRAPPER}>
         <PageHeader
+          back={{ to: '/tools', label: 'Tools', onClick: guardLeave ?? undefined }}
           sticky
           eyebrow={
             <MetaBar

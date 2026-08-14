@@ -181,6 +181,7 @@ export function ProposalsPage() {
   return (
     <div className="p-8">
       <PageHeader
+        sticky
         title="Suggested fixes"
         lede="Instruction changes suggested from real runs. Applying one edits the workflow’s draft — nothing goes live until the workflow is published, and publishing runs its eval gate."
       />

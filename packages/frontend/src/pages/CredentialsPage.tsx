@@ -137,6 +137,7 @@ export function CredentialsPage() {
   return (
     <div className="p-8">
       <PageHeader
+        sticky
         title="Credentials"
         lede="Connected accounts and API keys — the logins your agents use to reach the services you already pay for. Stored encrypted, and never shown again after saving."
         actions={<Button onClick={() => setAdding(true)}>Add credential</Button>}

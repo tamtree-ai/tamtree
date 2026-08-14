@@ -50,6 +50,7 @@ export function PersonasPage() {
   return (
     <div className="p-8">
       <PageHeader
+        sticky
         title="Personas"
         lede="Voice and brand profiles your agents can use — tone, style, language, and examples. Write one here and attach it to any agent that should sound like it."
         actions={

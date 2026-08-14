@@ -51,6 +51,7 @@ export function MemoriesPage() {
   return (
     <div className="p-8">
       <PageHeader
+        sticky
         title="Memory"
         lede="The durable facts your agents remember about the people they talk to. Inspect, correct, or remove what&rsquo;s stored — nothing here is written by hand."
       />

@@ -1,6 +1,6 @@
 /**
  * WS5 route map: /login /dashboard /flows /flows/{id}/edit /runs /runs/{id}
- * /agents /agents/{id} /tools /tools/servers/{id} /models /skills /skills/{id} /personas /trust
+ * /agents /agents/new /agents/{id} /tools /tools/servers/{id} /models /skills /skills/new /skills/{id} /personas /trust
  * /trust/policies/{id} /knowledge /evals /budgets /settings/* — everything
  * except /login and /register
  * sits behind the session gate inside the studio shell. `/policies`,
@@ -17,6 +17,7 @@ import { AppShell } from './layouts/AppShell';
 import './lib/load-options';
 import { RequireSession } from './lib/session';
 import { AgentDetailPage } from './pages/AgentDetailPage';
+import { AgentNewPage } from './pages/AgentNewPage';
 import { AgentsPage } from './pages/AgentsPage';
 import { AssetsPage } from './pages/AssetsPage';
 import { BudgetsPage } from './pages/BudgetsPage';
@@ -48,6 +49,7 @@ import { RunDetailPage } from './pages/RunDetailPage';
 import { RunsPage } from './pages/RunsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SkillDetailPage } from './pages/SkillDetailPage';
+import { SkillNewPage } from './pages/SkillNewPage';
 import { SkillsPage } from './pages/SkillsPage';
 import { TemplatesPage } from './pages/TemplatesPage';
 import { ToolsPage } from './pages/ToolsPage';
@@ -69,6 +71,9 @@ export function App() {
           <Route path="/runs" element={<RunsPage />} />
           <Route path="/runs/:id" element={<RunDetailPage />} />
           <Route path="/agents" element={<AgentsPage />} />
+          {/* Before `:id` for readability; the router ranks the static
+              segment higher either way, so /agents/new is never an agent. */}
+          <Route path="/agents/new" element={<AgentNewPage />} />
           <Route path="/agents/:id" element={<AgentDetailPage />} />
           <Route path="/tools" element={<ToolsPage />} />
           <Route path="/tools/servers/:id" element={<McpServerDetailPage />} />
@@ -79,6 +84,7 @@ export function App() {
           <Route path="/models" element={<ModelsPage />} />
           <Route path="/routing" element={<RoutingPage />} />
           <Route path="/skills" element={<SkillsPage />} />
+          <Route path="/skills/new" element={<SkillNewPage />} />
           <Route path="/skills/:id" element={<SkillDetailPage />} />
           <Route path="/personas" element={<PersonasPage />} />
           <Route path="/trust" element={<TrustPage />} />

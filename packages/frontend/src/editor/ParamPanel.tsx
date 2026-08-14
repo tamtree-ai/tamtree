@@ -50,6 +50,7 @@ import { tileFor } from './tiles';
 import { TONE_DOT, healthBadge } from './trigger-health';
 import { NodeIcon } from './node-icons';
 import { NodeSettingsSection } from './NodeSettingsSection';
+import { SchemaBuilder } from './SchemaBuilder';
 import { groupParams } from './param-groups';
 import { formatElapsed } from './run-progress';
 import type { NodeRunState } from './run';
@@ -1294,6 +1295,19 @@ export function ParamPanel({
                 flowId={flowId}
                 nodeId={instance.id}
                 onChange={(next) => onChange('packages', next)}
+              />
+            ) : field.name === 'input_schema' && field.type === 'json' ? (
+              // T3.4: the one param whose payoff is entirely downstream —
+              // describing a trigger's fields is what lets every later step
+              // offer them before it has ever fired — and the control for it
+              // used to be a textarea you hand-wrote JSON Schema into.
+              <SchemaBuilder
+                key={`${instance.id}:${field.name}`}
+                label={field.label}
+                description={field.description}
+                required={field.required}
+                value={values.input_schema ?? field.default ?? null}
+                onChange={(next) => onChange('input_schema', next)}
               />
             ) : isCodeNode && field.name === 'input_data' ? (
               <div key={`${instance.id}:${field.name}`} className="flex flex-col gap-1.5">

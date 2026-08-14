@@ -930,3 +930,37 @@ describe('the header and the footer', () => {
     expect(container.querySelector('footer')).toBeNull();
   });
 });
+
+describe('the trigger payload schema (T3.4)', () => {
+  const INPUT_SCHEMA: ParamField = {
+    name: 'input_schema',
+    label: 'Fields this trigger sends',
+    type: 'json',
+    description: 'Optional JSON Schema describing the data this trigger produces.',
+  };
+
+  it('renders typed rows instead of a JSON textarea', () => {
+    panel([INPUT_SCHEMA], {
+      input_schema: { type: 'object', properties: { topic: { type: 'string' } } },
+    });
+    expect(screen.getByLabelText('Field name topic')).toHaveValue('topic');
+    expect(screen.getByLabelText('Type of topic')).toHaveValue('string');
+    // The raw schema is still reachable — as the second view, not the only one.
+    expect(screen.getByRole('button', { name: 'JSON' })).toBeInTheDocument();
+  });
+
+  it('writes the edited schema back to the param', () => {
+    const { onChange } = panel([INPUT_SCHEMA], {});
+    fireEvent.click(screen.getByRole('button', { name: '+ Add field' }));
+    fireEvent.change(screen.getByLabelText(/^Field name/), { target: { value: 'topic' } });
+    expect(onChange).toHaveBeenLastCalledWith('input_schema', {
+      type: 'object',
+      properties: { topic: { type: 'string' } },
+    });
+  });
+
+  it('leaves other json params on the plain textarea', () => {
+    panel([{ name: 'body', label: 'Body', type: 'json' }], { body: { a: 1 } });
+    expect(screen.queryByRole('button', { name: 'JSON' })).not.toBeInTheDocument();
+  });
+});

@@ -1,0 +1,187 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  coerceExample,
+  emptyRow,
+  rowsFromSample,
+  rowsFromSchema,
+  schemaFromRows,
+  schemaText,
+  type SchemaRow,
+} from './schema-rows';
+
+/** Rows without their disposable ids — what the round-trip law is about. */
+function shape(rows: SchemaRow[]): unknown[] {
+  return rows.map(({ name, type, required, example, children }) => ({
+    name,
+    type,
+    required,
+    example,
+    children: shape(children),
+  }));
+}
+
+function row(overrides: Partial<SchemaRow>): SchemaRow {
+  return emptyRow(overrides);
+}
+
+describe('rows ⇄ schema', () => {
+  it('reads a schema into typed rows', () => {
+    const rows = rowsFromSchema({
+      type: 'object',
+      properties: {
+        email: { type: 'string', examples: ['ada@example.com'] },
+        seats: { type: 'integer' },
+      },
+      required: ['email'],
+    });
+    expect(shape(rows)).toEqual([
+      { name: 'email', type: 'string', required: true, example: 'ada@example.com', children: [] },
+      { name: 'seats', type: 'integer', required: false, example: '', children: [] },
+    ]);
+  });
+
+  it('round-trips rows → schema → rows', () => {
+    // The law the builder rests on: anything it can show, it can save and
+    // read back. The moment it fails, saving silently eats fields.
+    const rows = [
+      row({ name: 'email', type: 'string', required: true, example: 'ada@example.com' }),
+      row({
+        name: 'customer',
+        type: 'object',
+        children: [row({ name: 'name', type: 'string', example: 'Ada' })],
+      }),
+      row({
+        name: 'lines',
+        type: 'array',
+        children: [
+          row({ name: 'sku', type: 'string', example: 'A-1' }),
+          row({ name: 'qty', type: 'integer', required: true, example: '2' }),
+        ],
+      }),
+      row({ name: 'tag', type: 'any' }),
+    ];
+    expect(shape(rowsFromSchema(schemaFromRows(rows)))).toEqual(shape(rows));
+  });
+
+  it('writes the dialect the server validates', () => {
+    const schema = schemaFromRows([
+      row({ name: 'email', type: 'string', required: true }),
+      row({ name: 'lines', type: 'array', children: [row({ name: 'sku', type: 'string' })] }),
+    ]);
+    expect(schema).toEqual({
+      type: 'object',
+      properties: {
+        email: { type: 'string' },
+        lines: { type: 'array', items: { type: 'object', properties: { sku: { type: 'string' } } } },
+      },
+      required: ['email'],
+    });
+  });
+
+  it('leaves an unnamed row out — it is not a field yet', () => {
+    const schema = schemaFromRows([row({ name: 'ok', type: 'string' }), row({ name: '  ' })]);
+    expect(Object.keys((schema?.properties ?? {}) as object)).toEqual(['ok']);
+  });
+
+  it('describes nothing as nothing, not as an empty object', () => {
+    // `undefined` clears the param. `{"type": "object"}` would tell the
+    // contract endpoint "this trigger sends an object with no fields".
+    expect(schemaFromRows([])).toBeUndefined();
+    expect(schemaFromRows([row({ name: '' })])).toBeUndefined();
+  });
+
+  it('renders `any` as a row with no type', () => {
+    expect(schemaFromRows([row({ name: 'tag', type: 'any' })])).toEqual({
+      type: 'object',
+      properties: { tag: {} },
+    });
+  });
+
+  it('accepts a schema still stored as text', () => {
+    const rows = rowsFromSchema('{"type":"object","properties":{"a":{"type":"string"}}}');
+    expect(rows.map((r) => r.name)).toEqual(['a']);
+  });
+
+  it('yields no rows for something that is not a schema', () => {
+    expect(rowsFromSchema('{{ $json["schema"] }}')).toEqual([]);
+    expect(rowsFromSchema(null)).toEqual([]);
+    expect(rowsFromSchema({ type: 'object' })).toEqual([]);
+  });
+});
+
+describe('coerceExample', () => {
+  it('types the example by the row', () => {
+    expect(coerceExample('3', 'integer')).toBe(3);
+    expect(coerceExample('true', 'boolean')).toBe(true);
+    expect(coerceExample('{"a":1}', 'object')).toEqual({ a: 1 });
+    expect(coerceExample('  spaced  ', 'string')).toBe('  spaced  ');
+  });
+
+  it('drops an example that does not match its type', () => {
+    // A wrong example is worse than none: it is the value the test-input form
+    // will seed, and the one a reader takes as fact.
+    expect(coerceExample('lots', 'number')).toBeUndefined();
+    expect(coerceExample('yes', 'boolean')).toBeUndefined();
+    expect(coerceExample('not json', 'object')).toBeUndefined();
+    expect(coerceExample('', 'string')).toBeUndefined();
+  });
+});
+
+describe('rowsFromSample (T3.5)', () => {
+  it('types every field from one pasted payload', () => {
+    const rows = rowsFromSample({
+      email: 'ada@example.com',
+      seats: 3,
+      ratio: 0.5,
+      active: true,
+      customer: { name: 'Ada' },
+      lines: [{ sku: 'A-1' }],
+    });
+    expect(shape(rows)).toEqual([
+      { name: 'email', type: 'string', required: false, example: 'ada@example.com', children: [] },
+      { name: 'seats', type: 'integer', required: false, example: '3', children: [] },
+      { name: 'ratio', type: 'number', required: false, example: '0.5', children: [] },
+      { name: 'active', type: 'boolean', required: false, example: 'true', children: [] },
+      {
+        name: 'customer',
+        type: 'object',
+        required: false,
+        example: '',
+        children: [
+          { name: 'name', type: 'string', required: false, example: 'Ada', children: [] },
+        ],
+      },
+      {
+        name: 'lines',
+        type: 'array',
+        required: false,
+        example: '',
+        children: [{ name: 'sku', type: 'string', required: false, example: 'A-1', children: [] }],
+      },
+    ]);
+  });
+
+  it('keeps a null field as an untyped row', () => {
+    // Power Automate's generator drops it, and the author is then mapping a
+    // field their own schema denies exists.
+    expect(shape(rowsFromSample({ nickname: null }))).toEqual([
+      { name: 'nickname', type: 'any', required: false, example: '', children: [] },
+    ]);
+  });
+
+  it('marks nothing required', () => {
+    // One payload is not a promise — the author ticks what is guaranteed.
+    const rows = rowsFromSample({ a: 1, b: 'x', c: { d: true } });
+    expect(rows.every((r) => !r.required)).toBe(true);
+    expect(rows[2].children.every((r) => !r.required)).toBe(true);
+  });
+});
+
+describe('schemaText', () => {
+  it('pretty-prints a schema and passes text through', () => {
+    expect(schemaText({ type: 'object' })).toBe('{\n  "type": "object"\n}');
+    expect(schemaText('half typed {')).toBe('half typed {');
+    expect(schemaText(null)).toBe('');
+  });
+});

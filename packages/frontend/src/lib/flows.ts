@@ -211,6 +211,9 @@ export interface ContractField {
   required: boolean;
   /** A value off observed data, truncated; `null` for a pure declaration. */
   sample: string | null;
+  /** T3.21b: what the schema's author said this field is (JSON Schema
+   *  `description`), `null` when they said nothing. */
+  description?: string | null;
   children: ContractField[];
 }
 

@@ -141,6 +141,33 @@ def test_declared_fields_survive_a_run_that_did_not_send_them() -> None:
     ]
 
 
+def test_a_field_carries_the_description_its_author_wrote() -> None:
+    """T3.21b: `email` and `billing_email` differ by this line and nothing else
+    in the pill menu's row — the name and the type are identical."""
+    schema = {
+        "type": "object",
+        "properties": {
+            "email": {"type": "string", "description": "  Where the receipt goes  "},
+            "billing_email": {"type": "string"},
+            "customer": {
+                "type": "object",
+                "properties": {"id": {"type": "string", "description": "Stripe id"}},
+            },
+        },
+    }
+    email, billing, customer = contract_fields(schema)
+    assert email.description == "Where the receipt goes"
+    assert billing.description is None
+    # Nested rows carry it too — the flattening is one walk, not two.
+    assert customer.children[0].description == "Stripe id"
+
+
+def test_a_non_string_description_is_ignored_rather_than_rendered() -> None:
+    schema = {"type": "object", "properties": {"a": {"type": "string", "description": {"x": 1}}}}
+    (row,) = contract_fields(schema)
+    assert row.description is None
+
+
 def test_samples_are_truncated_and_single_line() -> None:
     (row,) = contract_fields(infer_schema({"body": ""}), sample={"body": "a\nb" + "x" * 400})
     assert row.sample is not None

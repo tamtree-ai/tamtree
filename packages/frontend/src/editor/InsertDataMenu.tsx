@@ -317,7 +317,7 @@ function FieldRows({
           <button
             type="button"
             onClick={() => onPick(field.expression)}
-            className="touch-row flex w-full items-baseline gap-2 px-3 py-[7px] text-left hover:bg-surface-2"
+            className="touch-row flex w-full flex-wrap items-baseline gap-x-2 px-3 py-[7px] text-left hover:bg-surface-2"
           >
             <span className="text-sm font-medium text-ink">{field.name}</span>
             <span className="text-xs text-ink-3">{field.type}</span>
@@ -326,9 +326,17 @@ function FieldRows({
                 ·
               </span>
             )}
-            {field.sample !== null && (
+            {field.sample != null && (
               <span className="ml-auto truncate font-mono text-xs text-ink-3" title={field.sample}>
                 {truncate(field.sample)}
+              </span>
+            )}
+            {/* T3.21b: the author's own sentence about the field. `email` and
+                `billing_email` are told apart by this line and by nothing else
+                in the row — the name and the type are identical. */}
+            {field.description && (
+              <span className="w-full truncate text-xs text-ink-3" title={field.description}>
+                {field.description}
               </span>
             )}
           </button>

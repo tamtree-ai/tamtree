@@ -1578,6 +1578,8 @@ export interface components {
              * @default []
              */
             children: components["schemas"]["ContractField"][];
+            /** Description */
+            description?: string | null;
             /** Expression */
             expression: string;
             /** Name */

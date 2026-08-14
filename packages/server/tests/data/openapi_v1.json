@@ -2695,6 +2695,17 @@
             "title": "Children",
             "type": "array"
           },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
           "expression": {
             "title": "Expression",
             "type": "string"

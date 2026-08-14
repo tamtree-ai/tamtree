@@ -195,12 +195,21 @@ describe('ParamPanel field rendering', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: /add input/i }));
     fireEvent.change(screen.getByLabelText('Input name 1'), { target: { value: 'who' } });
-    const valueBox = screen.getByLabelText('Input value 1');
-    fireEvent.change(valueBox, { target: { value: '{{ steps.a }}' } });
-    fireEvent.blur(valueBox);
+    // T3.14: the value control is the pill editor now, not a bare input — a
+    // Code step's inputs are exactly where an upstream reference belongs.
+    const valueBox = screen.getByRole('textbox', { name: 'Input value 1' });
+    valueBox.textContent = '{{ steps.a }}';
+    fireEvent.input(valueBox);
     expect(onChange).toHaveBeenLastCalledWith('input_data', [
       { key: 'who', value: '{{ steps.a }}' },
     ]);
+  });
+
+  it('offers Insert data on an Input Data row (T3.14)', () => {
+    panel([inputDataField], { input_data: [{ key: 'who', value: '' }] }, [], {
+      name: 'tamtree.code',
+    });
+    expect(screen.getByRole('button', { name: /insert data/i })).toBeInTheDocument();
   });
 
   it('offers Run code on the Code node (CN3)', () => {

@@ -55,7 +55,12 @@ from tamtree_engine import (
     run_options_key,
     trigger_input_key,
 )
-from tamtree_engine.activities.pipeline import SUBWORKFLOW_TRIGGER_TYPES
+from tamtree_engine.activities.pipeline import (
+    CREW_NODE_TYPES,
+    LOOP_NODE_TYPES,
+    SUBFLOW_NODE_TYPES,
+    SUBWORKFLOW_TRIGGER_TYPES,
+)
 from tamtree_sdk import FlowDefinition, Item, PluginRegistry, ToolLimits, ToolSpec, WorkspaceContext
 from tamtree_sdk.ids import uuid7
 from temporalio.exceptions import WorkflowAlreadyStartedError
@@ -191,6 +196,12 @@ class StudioFlowOut(BaseModel):
     # run it as a Run Sub-workflow target or a Loop body? Read from the
     # published definition when there is one, else the draft (see `_FLOW_SELECT`).
     has_subworkflow_trigger: bool = False
+    # Workflow-v3 phase 2 (T2.2): the ids of the flows this one runs as children
+    # (Loop bodies, Run Sub-workflow targets, Crews), so `/flows` can nest them
+    # under their parent. Draft-first, deliberately unlike the flag above — see
+    # `_SUB_WORKFLOW_IDS`. Ids of deleted flows are not filtered out here; the
+    # listing tolerates a dangling id rather than paying for a join.
+    sub_workflow_ids: list[str] = []
     folder_id: str | None = None  # flow organization (P9.3)
     description: str | None = None  # EntityCard's description slot (listing conformance)
     tags: list[FlowTagOut] = []
@@ -507,6 +518,40 @@ _HAS_SUBWORKFLOW_TRIGGER = (
     " AS has_subworkflow_trigger,"
 )
 
+# Workflow-v3 phase 2 (T2.2): which flows this one runs as children, so `/flows`
+# can nest a loop body under the flow that owns it instead of listing it as an
+# indistinguishable sibling. Derived rather than stored for the same reason the
+# flag above is: a `parent_flow_id` column would need a backfill plus a hook in
+# every create/update/duplicate/rollback/import path, and would still drift on
+# whichever path was missed. This cannot drift — it *is* the definition.
+_CHILD_FLOW_NODE_LITERALS = ", ".join(
+    f"'{name}'" for name in sorted(CREW_NODE_TYPES | SUBFLOW_NODE_TYPES | LOOP_NODE_TYPES)
+)
+
+# Deliberately **draft-first**, the opposite of `_HAS_SUBWORKFLOW_TRIGGER` above.
+# The flag answers "what would run", so it reads the published definition; this
+# answers "what is the author building", and the listing must nest a Loop added
+# five minutes ago and not yet published. `NULLIF` treats the `'{}'` seed as
+# "no draft yet" — the same reading `_flow_out` gives it — and falls back to the
+# published definition so a code-managed flow with no studio draft still nests.
+_SUBFLOW_PARENT_DEFINITION = "COALESCE(NULLIF(f.draft_definition, '{}'::jsonb), v.definition)"
+
+# The child's id lives under `crew_flow_id` for a Crew step and `flow_id` for
+# Loop and Sub-workflow; `COALESCE` takes whichever the node carries. `DISTINCT`
+# because one parent may run the same child from several steps and the listing
+# wants the set, not the multiset; `ORDER BY` so the array is stable across
+# reads and a test can assert it literally.
+_SUB_WORKFLOW_IDS = (
+    " (SELECT COALESCE(jsonb_agg(DISTINCT child.id ORDER BY child.id), '[]'::jsonb)"
+    "  FROM jsonb_array_elements("
+    f"   CASE WHEN jsonb_typeof({_SUBFLOW_PARENT_DEFINITION} -> 'nodes') = 'array'"
+    f"        THEN {_SUBFLOW_PARENT_DEFINITION} -> 'nodes' ELSE '[]'::jsonb END) AS node(value)"
+    "  CROSS JOIN LATERAL (SELECT COALESCE(node.value -> 'params' ->> 'flow_id',"
+    "    node.value -> 'params' ->> 'crew_flow_id') AS id) AS child"
+    f"  WHERE node.value ->> 'type' IN ({_CHILD_FLOW_NODE_LITERALS})"
+    "    AND child.id IS NOT NULL) AS sub_workflow_ids,"
+)
+
 _FLOW_SELECT = (
     "SELECT f.id, f.name, f.flow_type, f.draft_definition, f.task_queue, f.is_active,"
     " f.created_at, f.updated_at, f.folder_id, f.description,"
@@ -514,6 +559,7 @@ _FLOW_SELECT = (
     " (SELECT lv.status FROM flow_versions lv WHERE lv.flow_id = f.id"
     "  ORDER BY lv.version DESC LIMIT 1) AS latest_status,"
     f"{_HAS_SUBWORKFLOW_TRIGGER}"
+    f"{_SUB_WORKFLOW_IDS}"
     " (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', t.id, 'name', t.name)"
     "   ORDER BY t.name), '[]'::jsonb) FROM flow_tags ft JOIN tags t ON t.id = ft.tag_id"
     "  WHERE ft.flow_id = f.id) AS tags, f.managed_by"
@@ -548,6 +594,7 @@ def _flow_out(row: Any) -> StudioFlowOut:
         is_active=row.is_active,
         publish_status=_publish_status(getattr(row, "latest_status", None)),
         has_subworkflow_trigger=bool(row.has_subworkflow_trigger),
+        sub_workflow_ids=[str(child) for child in (row.sub_workflow_ids or [])],
         folder_id=str(row.folder_id) if row.folder_id is not None else None,
         description=row.description,
         tags=[FlowTagOut(id=str(t["id"]), name=t["name"]) for t in row.tags],

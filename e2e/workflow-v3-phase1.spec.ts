@@ -64,7 +64,8 @@ test('the expanded panel covers the canvas, and closing it keeps the step', asyn
   // Close: the panel goes, the selection stays, and the pill offers the way in.
   await panel.getByRole('button', { name: 'Close the step panel' }).click();
   await expect(panel).not.toHaveAttribute('data-open', 'true');
-  await expect(trigger).toHaveClass(/selected/);
+  // Closing is not deselecting — the tile stays lit (`tileState` → selected).
+  await expect(trigger.locator('[data-state="selected"]')).toBeVisible();
   const pill = page.getByRole('button', { name: /Configure step/ });
   await expect(pill).toBeVisible();
   await page.screenshot({ path: `${SHOT_DIR}/closed.png` });

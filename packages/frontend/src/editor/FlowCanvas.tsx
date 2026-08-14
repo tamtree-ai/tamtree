@@ -54,12 +54,14 @@ import { CommandPalette, type Command } from './CommandPalette';
 import { EmptyCanvasState } from './EmptyCanvasState';
 import { NodeLibraryRail } from './NodeLibraryRail';
 import { NodePickerPopover } from './NodePickerPopover';
-import { DrillInProvider, type TrailStep } from './drill-in';
+import { DrillInProvider, drillInTarget, type TrailStep } from './drill-in';
 import { SubflowGroupNode, SUBFLOW_HEADER_CLASS } from './SubflowGroupNode';
 import { childFlowId, isChildFlowStep } from './subflow-nodes';
-import { projectSubflow, type SubflowRefusal } from './subflow-projection';
+import { parseSubflowNodeId, projectSubflow, type SubflowRefusal } from './subflow-projection';
 import { readExpandedSteps, writeExpandedSteps } from './subflow-expansion';
 import type { SubflowGroupNodeType } from './subflow-types';
+import { useNavigate } from 'react-router';
+
 import { EDGE_TYPES } from './DataEdge';
 import {
   downstreamOf,
@@ -149,6 +151,14 @@ const NODE_TYPES = { tamtree: TamtreeNode, member: MemberNode, subflowGroup: Sub
 /** A stable identity for "no trail", so the drill-in context's memo does not
  *  see a new array on every render. */
 const EMPTY_TRAIL: readonly TrailStep[] = [];
+
+/** Why a frame refused to open, in the words the canvas uses. Short, because
+ *  it sits on a 72px tile; the reason is the useful half, not the apology. */
+const REFUSAL_TEXT: Record<SubflowRefusal, string> = {
+  cycle: 'runs this flow',
+  'too-large': 'too big to preview',
+  empty: 'no steps yet',
+};
 
 /** Half a tile, so a click or drop lands the step *centred* on the pointer.
  *  Was `{95, 24}` — half the old 190px card. */
@@ -664,6 +674,7 @@ function FlowCanvasInner({
   const [pinnedData, setPinnedData] = useState<PinnedData>(definition.pinned_data ?? {});
   const { screenToFlowPosition, fitView, getViewport, setViewport } = useReactFlow();
   const { toast } = useToast();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const wrapper = useRef<HTMLDivElement>(null);
   const clickDrops = useRef(0);
@@ -1806,6 +1817,7 @@ function FlowCanvasInner({
                       expansion: {
                         expanded: expandedSteps.has(node.id),
                         onToggle: () => toggleExpanded(node.id),
+                        refused: frame?.kind === 'refused' ? REFUSAL_TEXT[frame.reason] : undefined,
                       },
                     },
                   }
@@ -2317,6 +2329,32 @@ function FlowCanvasInner({
     return childFlowId(step.data.instance.type, step.data.instance.params) ? step : null;
   }, [menuAt, selectedIds, nodes]);
 
+  /* T2.10: tapping a step inside an expanded frame opens the child editor with
+     that step selected. The preview is read-only, so a tap has nothing else it
+     could mean — and landing on the step you pointed at is the difference
+     between "open the child" and "find it again in the child". */
+  const onProjectedNodeClick = useCallback(
+    (stepId: string, childNodeId: string) => {
+      const step = nodes.find((node) => node.id === stepId);
+      if (!step) return;
+      const childId = childFlowId(step.data.instance.type, step.data.instance.params);
+      if (!childId) return;
+      const { to, state } = drillInTarget({
+        from: {
+          flowId,
+          flowName: flowName ?? 'Workflow',
+          trail: trail ?? EMPTY_TRAIL,
+          stepId,
+          getViewport,
+        },
+        childFlowId: childId,
+        childNodeId,
+      });
+      void navigate(to, { state });
+    },
+    [nodes, flowId, flowName, trail, getViewport, navigate],
+  );
+
   const openMenu = useCallback(
     (event: ReactMouseEvent, nodeId?: string) => {
       if (definition.flow_type !== 'pipeline') return;
@@ -2525,8 +2563,15 @@ function FlowCanvasInner({
           onSelectionContextMenu={(event) => openMenu(event)}
           onPaneContextMenu={(event) => openMenu(event as ReactMouseEvent)}
           onPaneClick={() => setMenuAt(null)}
-          onNodeClick={() => {
+          onNodeClick={(_event, node) => {
             setMenuAt(null);
+            /* T2.10: a step inside an expanded frame is a link into the child,
+               not something to select here — the preview is read-only. */
+            const projected = parseSubflowNodeId(node.id);
+            if (projected) {
+              onProjectedNodeClick(projected.stepId, projected.childNodeId);
+              return;
+            }
             // T1.1: clicking the lit tile is the way back into a panel you
             // closed. Re-clicking the same step changes no other prop, so the
             // click itself is the signal.

@@ -89,17 +89,45 @@ export function useDrillInLink(
   childNodeId?: string,
 ): { to: string; state?: DrillInState } {
   const context = useContext(DrillInContext);
-  const to = childNodeId
+  if (!context) return { to: drillInPath(childFlowId, childNodeId) };
+  return drillInTarget({ from: context, childFlowId, childNodeId });
+}
+
+function drillInPath(childFlowId: string, childNodeId?: string): string {
+  return childNodeId
     ? `/flows/${childFlowId}/edit?node=${encodeURIComponent(childNodeId)}`
     : `/flows/${childFlowId}/edit`;
-  if (!context) return { to };
-  const step: TrailStep = {
-    flowId: context.flowId,
-    flowName: context.flowName,
-    stepId: context.stepId,
-    viewport: context.getViewport(),
+}
+
+/**
+ * The same target, built without a hook.
+ *
+ * `FlowCanvas` needs this for a *tapped projected node* — it holds the trail
+ * pieces itself (it is what provides them), and it cannot call a hook once per
+ * node in a click handler.
+ */
+export function drillInTarget({
+  from,
+  childFlowId,
+  childNodeId,
+}: {
+  from: {
+    flowId: string;
+    flowName: string;
+    trail: readonly TrailStep[];
+    stepId?: string;
+    getViewport: () => TrailStep['viewport'];
   };
-  return { to, state: { trail: [...context.trail, step] } };
+  childFlowId: string;
+  childNodeId?: string;
+}): { to: string; state: DrillInState } {
+  const step: TrailStep = {
+    flowId: from.flowId,
+    flowName: from.flowName,
+    stepId: from.stepId,
+    viewport: from.getViewport(),
+  };
+  return { to: drillInPath(childFlowId, childNodeId), state: { trail: [...from.trail, step] } };
 }
 
 /**

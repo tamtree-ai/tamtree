@@ -62,6 +62,19 @@ export function subflowNodeId(stepId: string, childNodeId: string): string {
   return `sub:${stepId}:${childNodeId}`;
 }
 
+/** The inverse of `subflowNodeId`, for a click handler that has only the id.
+ *  Step ids cannot contain `:` (they are `{base}_{n}`), so the first two
+ *  segments are unambiguous and the rest is the child's own id. */
+export function parseSubflowNodeId(
+  id: string,
+): { stepId: string; childNodeId: string } | null {
+  if (!id.startsWith('sub:')) return null;
+  const rest = id.slice('sub:'.length);
+  const split = rest.indexOf(':');
+  if (split <= 0) return null;
+  return { stepId: rest.slice(0, split), childNodeId: rest.slice(split + 1) };
+}
+
 export function subflowEdgeId(stepId: string, childEdgeId: string): string {
   return `subedge:${stepId}:${childEdgeId}`;
 }

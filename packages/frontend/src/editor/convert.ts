@@ -54,6 +54,9 @@ export interface TamtreeNodeData {
   expansion?: {
     readonly expanded: boolean;
     readonly onToggle: () => void;
+    /** Why this step will not expand, when it will not. Shown in place of the
+     *  frame, because an affordance that does nothing reads as broken. */
+    readonly refused?: string;
   };
   /** This step was just spliced into a connection — play the entrance once.
    *  Presentation only; never serialised (only `data.instance` is), so it does

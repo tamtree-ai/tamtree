@@ -424,15 +424,22 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
             a feature to whoever guesses to double-tap has not shipped it.
             ≥44px on a coarse pointer, and `nodrag`/`nopan` so tapping it never
             starts a canvas gesture. */}
-        {expansion && !collapsed && (
+        {expansion?.refused && !collapsed && (
+          <span className="max-w-[150px] truncate rounded-sm bg-warn-soft px-[7px] py-[2px] text-xs font-medium text-warn-ink">
+            {expansion.refused}
+          </span>
+        )}
+
+        {expansion && !expansion.refused && !collapsed && (
           <button
             type="button"
             aria-expanded={expansion.expanded}
+            data-testid="subflow-expand"
             onClick={(event) => {
               event.stopPropagation();
               expansion.onToggle();
             }}
-            className="nodrag nopan pointer-events-auto rounded-sm bg-surface-2 px-[7px] py-[2px] text-xs font-medium text-ink-2 hover:bg-hover hover:text-ink pointer-coarse:min-h-11 pointer-coarse:px-3"
+            className="nodrag nopan pointer-events-auto rounded-sm bg-surface-2 px-[7px] py-[2px] text-xs font-medium text-ink-2 hover:bg-hover hover:text-ink pointer-coarse:h-11 pointer-coarse:px-3"
           >
             {expansion.expanded ? 'Collapse ▴' : 'Expand ▾'}
           </button>

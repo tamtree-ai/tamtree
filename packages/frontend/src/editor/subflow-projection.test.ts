@@ -4,6 +4,7 @@ import { graphToFlow } from './convert';
 import { isProjectedId } from './projection-ids';
 import {
   isSubflowProjectionId,
+  parseSubflowNodeId,
   projectSubflow,
   subflowNodeId,
   FRAME_HEADER,
@@ -142,5 +143,31 @@ describe('the IC1 invariant: projections never serialize (T2.7)', () => {
     expect(saved.nodes.map((n) => n.id)).toEqual(['each']);
     expect(saved.nodes.some((n) => isProjectedId(n.id))).toBe(false);
     expect(saved.connections).toEqual([]);
+  });
+});
+
+describe('parseSubflowNodeId (T2.10)', () => {
+  it('round-trips the id a tapped child node carries', () => {
+    // The click handler has only the id, and needs both halves to open the
+    // right child on the right step.
+    expect(parseSubflowNodeId(subflowNodeId('each', 'shape'))).toEqual({
+      stepId: 'each',
+      childNodeId: 'shape',
+    });
+  });
+
+  it('keeps a child id that contains a colon intact', () => {
+    // Step ids are `{base}_{n}` and cannot contain a colon, so the split is
+    // unambiguous however exotic the child's own id gets.
+    expect(parseSubflowNodeId('sub:each:member:0')).toEqual({
+      stepId: 'each',
+      childNodeId: 'member:0',
+    });
+  });
+
+  it('ignores anything that is not a projected node', () => {
+    expect(parseSubflowNodeId('each')).toBeNull();
+    expect(parseSubflowNodeId('member:agent:0')).toBeNull();
+    expect(parseSubflowNodeId('sub:')).toBeNull();
   });
 });

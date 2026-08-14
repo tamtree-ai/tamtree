@@ -171,6 +171,84 @@ function renderEditor() {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  localStorage.clear();
+});
+
+// -- phase-4 T4.7: focus mode ------------------------------------------------
+
+describe('FlowEditorPage focus mode', () => {
+  /** The toolbar as a docked 46px bar — the thing focus mode replaces with
+   *  floating pills. Identified by the border it is the only thing to carry. */
+  const dockedBar = () => document.querySelector('.border-b.border-line.bg-surface.px-3');
+
+  it('lands in focus mode, with the toolbar floating instead of docked', async () => {
+    stubApi(flow('pipeline'));
+    renderEditor();
+    await screen.findByRole('button', { name: /test run/i });
+    expect(dockedBar()).toBeNull();
+  });
+
+  it('keeps every control that carries trust, rather than hiding it', async () => {
+    // The I6 objection to a canvas-only default: Publish, run state, the way
+    // out and (once autosave lands) the save receipt lose their home. They are
+    // floated, not hidden — that is the whole answer, so it is asserted.
+    stubApi(flow('pipeline'));
+    renderEditor();
+    expect(await screen.findByRole('button', { name: 'Publish' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /test run/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Workflows/ })).toBeInTheDocument();
+  });
+
+  it('restores the docked toolbar from the overflow menu, and remembers it', async () => {
+    stubApi(flow('pipeline'));
+    const { unmount } = renderEditor();
+    await screen.findByRole('button', { name: /test run/i });
+
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'More actions' }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Show the toolbar/ }));
+    await waitFor(() => expect(dockedBar()).not.toBeNull());
+
+    // Remembered per flow, so re-opening this one keeps the toolbar.
+    unmount();
+    stubApi(flow('pipeline'));
+    renderEditor();
+    await screen.findByRole('button', { name: /test run/i });
+    expect(dockedBar()).not.toBeNull();
+  });
+
+  it('remembers the choice per flow, not for the whole editor', async () => {
+    stubApi(flow('pipeline'));
+    const { unmount } = renderEditor();
+    await screen.findByRole('button', { name: /test run/i });
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'More actions' }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Show the toolbar/ }));
+    await waitFor(() => expect(dockedBar()).not.toBeNull());
+    unmount();
+
+    // A different workflow has made no such choice, so it lands in focus mode.
+    const second: StudioFlow = { ...flow('pipeline'), id: 'flow-2', name: 'Another' };
+    stubApi(second, undefined, undefined, [second]);
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/flows/flow-2/edit']}>
+            <Routes>
+              <Route path="/flows/:id/edit" element={<FlowEditorPage />} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    await screen.findByRole('button', { name: /test run/i });
+    expect(dockedBar()).toBeNull();
+  });
 });
 
 describe('FlowEditorPage run affordance (Task 1.1, DoD-2)', () => {
@@ -219,8 +297,34 @@ describe('FlowEditorPage test input', () => {
     return typeof body === 'string' ? JSON.parse(body) : undefined;
   }
 
+  /** T4.2: the test payload is a menu item on the run control's split button,
+   *  not a slot of its own. Radix opens on pointerdown, not click. */
+  async function openRunMenu() {
+    fireEvent.pointerDown(await screen.findByRole('button', { name: 'Run options' }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+  }
+
+  /** Whether the run control says a payload is waiting — the dot beside "Set
+   *  test input…", which is what replaced the old "Test input •" label. Leaves
+   *  the menu closed so it can be called twice in a row. */
+  async function payloadIsSet(): Promise<boolean> {
+    await openRunMenu();
+    const item = await screen.findByRole('menuitem', { name: /Set test input/ });
+    const set = within(item).queryByRole('img', { name: 'set' }) !== null;
+    fireEvent.keyDown(item, { key: 'Escape' });
+    // Wait for it to actually go: a pointerdown that lands while the menu is
+    // still open *toggles it shut*, so a caller asking twice would find nothing.
+    await waitFor(() =>
+      expect(screen.queryByRole('menuitem', { name: /Set test input/ })).not.toBeInTheDocument(),
+    );
+    return set;
+  }
+
   async function setPayload(text: string) {
-    fireEvent.click(await screen.findByRole('button', { name: /test input/i }));
+    await openRunMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Set test input/ }));
     // Scoped to the dialog: the editor header has a Save button of its own.
     const dialog = within(screen.getByRole('dialog'));
     fireEvent.change(dialog.getByLabelText('Test input payload'), { target: { value: text } });
@@ -270,27 +374,31 @@ describe('FlowEditorPage test input', () => {
     );
 
     await setPayload('{"topic": "the water cycle"}');
-    expect(await screen.findByRole('button', { name: 'Test input •' })).toBeInTheDocument();
+    expect(await payloadIsSet()).toBe(true);
 
     await router.navigate('/flows/flow-2/edit');
+    // The page does not remount, so wait for the *second* flow to be on screen
+    // before asking its run control anything.
+    await screen.findByText('Another');
 
-    expect(await screen.findByRole('button', { name: 'Test input' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Test input •' })).not.toBeInTheDocument();
+    expect(await payloadIsSet()).toBe(false);
   });
 
   it('marks the control once a payload is set, and never offers it on a crew', async () => {
     stubApi(flow('pipeline'));
     const { unmount } = renderEditor();
 
-    expect(await screen.findByRole('button', { name: 'Test input' })).toBeInTheDocument();
+    expect(await payloadIsSet()).toBe(false);
     await setPayload('{"topic": "erosion"}');
-    expect(await screen.findByRole('button', { name: 'Test input •' })).toBeInTheDocument();
+    expect(await payloadIsSet()).toBe(true);
     unmount();
 
     stubApi(flow('crew'));
     renderEditor();
     await screen.findByRole('button', { name: /test chat/i });
-    expect(screen.queryByRole('button', { name: /test input/i })).not.toBeInTheDocument();
+    // A crew has no test run, so it has no split half to hang a payload on.
+    expect(screen.queryByRole('button', { name: 'Run options' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /Set test input/ })).not.toBeInTheDocument();
   });
 });
 
@@ -416,12 +524,19 @@ describe('FlowEditorPage code-managed guard (DP-B/B4)', () => {
     expect(screen.queryByText(/managed by code/i)).not.toBeInTheDocument();
   });
 
-  it('a code-managed flow shows the warning banner', async () => {
+  it('a code-managed flow is chipped, and the chip carries the full warning', async () => {
+    // T4.5: this was a permanent full-width alert strip above the canvas. It is
+    // not an event — the flow has been code-managed since it was compiled — and
+    // a permanent alert is one the reader stops seeing. Now: a chip beside the
+    // name, with the same sentence one click away.
     stubApi(codeManaged('pipeline'));
     renderEditor();
-    const banner = await screen.findByRole('alert');
-    expect(banner).toHaveTextContent(/managed by code/i);
-    expect(banner).toHaveTextContent(/tamtree push/i);
+    const chip = await screen.findByRole('button', { name: /managed by code/i });
+    fireEvent.click(chip);
+    // The sentence and the command it names — the two halves of the retired
+    // banner, both still reachable.
+    expect(await screen.findByText(/repository is its source of truth/i)).toBeInTheDocument();
+    expect(screen.getByText('tamtree push')).toBeInTheDocument();
   });
 
   it('Save on a code-managed flow confirms before persisting, then overrides', async () => {

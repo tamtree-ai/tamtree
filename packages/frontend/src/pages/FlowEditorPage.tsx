@@ -6,11 +6,41 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  ArrowLeft,
+  Braces,
+  ChevronDown,
+  CircleHelp,
+  FileCode2,
+  History,
+  Maximize2,
+  Minimize2,
+  Moon,
+  MoreHorizontal,
+  Settings,
+  Sun,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 
 import { TemplateOriginChip } from '../components/TemplateOriginChip';
-import { Button, Modal, useToast } from '../components/ui';
+import {
+  Button,
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuSeparator,
+  MenuTrigger,
+  Modal,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  useToast,
+} from '../components/ui';
+import { useShellMode } from '../layouts/AppShell';
+import { useTheme } from '../lib/theme';
+import { AUTOSAVE_ENABLED, SaveStatus, type SaveState } from '../editor/SaveStatus';
+import { useFocusMode } from '../editor/editor-prefs';
 import { FlowCanvas } from '../editor/FlowCanvas';
 import { FlowSettingsDialog } from '../editor/FlowSettingsDialog';
 import { GateStatusBanner } from '../editor/GateStatusBanner';
@@ -115,12 +145,64 @@ function EditableFlowName({
   );
 }
 
+/**
+ * T4.5 — "this workflow is managed by code", as a chip rather than a banner.
+ *
+ * It used to be a full-width warning strip, permanently on, above the canvas.
+ * Two things were wrong with that. It is not an event — nothing just happened,
+ * the flow has been code-managed since it was compiled — and a permanent alert
+ * is one the reader stops seeing, which is the opposite of what a guard rail is
+ * for. And it cost ~40px of canvas to shout a fact at the one person who
+ * already knows it, forever.
+ *
+ * So: a chip beside the flow name (glanceable, permanent, cheap) with the
+ * banner's full sentence one click away. Nothing is lost — the sentence that
+ * actually matters, the one about `tamtree push` overwriting your edit, is also
+ * repeated verbatim in the override-confirm dialog you must pass to save.
+ */
+function CodeManagedChip() {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label="This workflow is managed by code — what that means"
+          className="flex shrink-0 items-center gap-1 rounded-full bg-warn-soft px-2 py-0.5 text-sm font-semibold text-warn-ink hover:opacity-80"
+        >
+          <FileCode2 className="h-3.5 w-3.5" aria-hidden />
+          Code-managed
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-[340px] p-3">
+        <p className="text-sm leading-snug text-ink-2">
+          This workflow is managed by code — the repository is its source of truth. Edit it in
+          code and run <code className="font-mono text-ink">tamtree push</code>. Saving here
+          overrides that, and the next push will overwrite your change.
+        </p>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 export function FlowEditorPage() {
   const { id = '' } = useParams();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
   const { toast } = useToast();
+  const { theme, toggle: toggleTheme } = useTheme();
+  const ThemeIcon = theme === 'dark' ? Sun : Moon;
+  /* T4.7: focus mode is the landing state (user decision) and is remembered per
+     flow, so a workflow you keep publishing can keep its toolbar while one you
+     are drafting gets the whole screen. */
+  const [focusMode, setFocusMode] = useFocusMode(id);
+  const toggleFocusMode = useCallback(() => setFocusMode(!focusMode), [focusMode, setFocusMode]);
+  /* T4.1/T4.7: the route takes the editor shell — 60px icon rail, no header
+     row — and focus mode drops the rail too. The rail's twenty destinations and
+     the header's global search are what you use to *find* a workflow; you are
+     past that, you are editing one. */
+  useShellMode(focusMode ? 'focus' : 'editor');
 
   // T3.2: `?node=` is how a failed run's banner says "the problem is here".
   // A search param rather than router state, so the link survives being sent
@@ -245,6 +327,12 @@ export function FlowEditorPage() {
   const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
   const isManagedByCode = flowQuery.data?.managed_by === 'code';
 
+  /* T4.6: when the last save landed, for the status slot. Held here rather than
+     read off `save.submittedAt` because a publish and a test run persist the
+     draft too — every one of them is a save the author's status label should
+     count, and only this page can see all three. */
+  const [savedAt, setSavedAt] = useState<number | null>(null);
+
   const save = useMutation({
     mutationFn: (override: boolean) => {
       const definition = draft.current ?? flowQuery.data?.definition ?? undefined;
@@ -252,6 +340,7 @@ export function FlowEditorPage() {
     },
     onSuccess: (flow) => {
       setRefusal(null);
+      setSavedAt(Date.now());
       onFlowChanged(flow);
     },
     onError: setRefusal,
@@ -455,64 +544,113 @@ export function FlowEditorPage() {
   const refusalIssues = parseFlowIssues(refusal);
   const refusalMessage =
     refusal instanceof Error && refusalIssues.length === 0 ? refusal.message : null;
-  return (
-    <div className="flex h-full flex-col">
-      <div className="flex items-center gap-3 border-b border-line bg-surface px-4 py-2">
-        <EditableFlowName name={flow!.name} onRename={(name) => renameFlow.mutate(name)} />
-        <span
-          className={
-            flow!.flow_type === 'crew'
-              ? 'rounded-full bg-brand-soft px-2 py-0.5 text-sm font-semibold text-brand-ink'
-              : 'rounded-full bg-running-soft px-2 py-0.5 text-sm font-semibold text-running-ink'
-          }
-        >
-          {flow!.flow_type === 'crew' ? 'AI crew' : 'Step-by-step'}
+  /* T4.6. `error` outranks a past success: the label's job is to say whether
+     what is on screen is safe, and a failed save means it is not, however
+     recently an earlier one worked. */
+  const saveState: SaveState = save.isPending
+    ? 'saving'
+    : save.isError
+      ? 'error'
+      : savedAt !== null
+        ? 'saved'
+        : 'idle';
+
+  /* T4.7: the toolbar has two renderings and one set of controls. In `editor`
+     mode it is the 46px bar it has always been; in focus mode the same three
+     clusters float over the canvas as pills, and the canvas runs full-bleed
+     underneath them.
+     What does *not* change between the two is which controls exist. The I6
+     analysis' objection to a canvas-only default was that Publish, run state
+     and autosave status lose their home; floating that cluster answers it,
+     hiding it would not. Building them as three consts rather than two toolbars
+     is what guarantees the two states cannot drift apart. */
+  const identityCluster = (
+    <>
+      {/* T4.1: the app-shell header row is gone on this route, so the way out
+          comes back here. It is the crumb that header used to carry, not a new
+          control — the shell's own `pageHeader.back` link in the same words. */}
+      <Link
+        to="/flows"
+        title="Back to workflows"
+        className="flex shrink-0 items-center gap-1.5 rounded-sm px-1.5 py-1 text-sm font-medium text-ink-2 hover:bg-surface-2 hover:text-ink"
+      >
+        <ArrowLeft className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
+        <span className="max-md:sr-only">Workflows</span>
+      </Link>
+      <span className="h-5 w-px shrink-0 bg-line" aria-hidden />
+      <EditableFlowName name={flow!.name} onRename={(name) => renameFlow.mutate(name)} />
+      <span
+        className={
+          flow!.flow_type === 'crew'
+            ? 'shrink-0 rounded-full bg-brand-soft px-2 py-0.5 text-sm font-semibold text-brand-ink'
+            : 'shrink-0 rounded-full bg-running-soft px-2 py-0.5 text-sm font-semibold text-running-ink'
+        }
+      >
+        {flow!.flow_type === 'crew' ? 'AI crew' : 'Step-by-step'}
+      </span>
+      <TemplateOriginChip kind="Flow" resourceId={id} />
+      {isManagedByCode && <CodeManagedChip />}
+      {/* T4.2: the crew hint sentence is gone. The chip immediately to its
+          left already says "AI crew", and a permanent line of explanation is
+          the most expensive way in the bar to say something twice. */}
+      {flowLevelLint.map((issue) => (
+        <span key={issue.message} className="truncate text-sm font-medium text-warn-ink">
+          ⚠ {issue.message}
         </span>
-        <TemplateOriginChip kind="Flow" resourceId={id} />
-        {flow!.flow_type === 'crew' && (
-          <span className="hidden text-sm text-ink-3 sm:inline">
-            Runs through conversations — test it in the chat panel.
-          </span>
-        )}
-        {flowLevelLint.map((issue) => (
-          <span key={issue.message} className="truncate text-sm font-medium text-warn-ink">
-            ⚠ {issue.message}
-          </span>
-        ))}
-        {progress && <RunChip progress={progress} />}
-        {progress?.status === 'running' && (
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={cancelTestRun.isPending}
-            onClick={() => cancelTestRun.mutate()}
-          >
-            {cancelTestRun.isPending ? 'Stopping…' : 'Stop'}
+      ))}
+    </>
+  );
+
+  /* Run state. Its own cluster because in focus mode it belongs with the
+     actions on the right, and in the bar it belongs beside the identity — it is
+     the answer to "what is this thing doing right now", which sits differently
+     in the two layouts. */
+  const runCluster = (
+    <>
+      {progress && <RunChip progress={progress} />}
+      {progress?.status === 'running' && (
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={cancelTestRun.isPending}
+          onClick={() => cancelTestRun.mutate()}
+        >
+          {cancelTestRun.isPending ? 'Stopping…' : 'Stop'}
+        </Button>
+      )}
+      {progress?.error && (
+        <span className="max-w-[22ch] truncate text-sm text-danger-ink">{progress.error}</span>
+      )}
+      {run.isError && (
+        <span className="max-w-[22ch] truncate text-sm text-danger-ink">
+          {runTriggerErrorMessage(run.error)}
+        </span>
+      )}
+      {progress && progress.status !== 'running' && (
+        <Link
+          to={`/runs/${progress.runId}`}
+          className="shrink-0 text-sm font-medium text-brand-ink hover:underline"
+        >
+          View details
+        </Link>
+      )}
+    </>
+  );
+
+  const actionCluster = (
+    <>
+      {/* T4.6: the slot autosave will own. Silent today except while a save is
+          in flight or has just failed — see SaveStatus. */}
+      <SaveStatus state={saveState} savedAt={savedAt} />
+        {/* T4.2: Save sits *in* the publish cluster rather than beside the run
+            control. Both are "commit what I typed"; the run control is "show me
+            what it does". It stays a visible button and does not move into a
+            menu — until autosave lands this is the most-pressed thing here. */}
+        {!AUTOSAVE_ENABLED && (
+          <Button variant="ghost" size="sm" onClick={onSave} disabled={save.isPending}>
+            {save.isPending ? 'Saving…' : 'Save'}
           </Button>
         )}
-        {progress?.error && (
-          <span className="truncate text-sm text-danger-ink">{progress.error}</span>
-        )}
-        {run.isError && (
-          <span className="truncate text-sm text-danger-ink">
-            {runTriggerErrorMessage(run.error)}
-          </span>
-        )}
-        {progress && progress.status !== 'running' && (
-          <Link
-            to={`/runs/${progress.runId}`}
-            className="text-sm font-medium text-brand-ink hover:underline"
-          >
-            View details
-          </Link>
-        )}
-        <span className="ml-auto" />
-        <Button variant="ghost" size="sm" onClick={() => setHistoryOpen(true)}>
-          History
-        </Button>
-        <Button variant="ghost" size="sm" onClick={() => setSettingsOpen(true)}>
-          Settings
-        </Button>
         <PublishControls
           publishedVersion={flow!.published_version}
           isActive={flow!.is_active}
@@ -524,41 +662,134 @@ export function FlowEditorPage() {
             mandatoryDependsOnUnusableJudge ? setConfirmPublishOpen(true) : publish.mutate()
           }
           onToggleActive={(next) => toggleActive.mutate(next)}
+          onOpenHistory={() => setHistoryOpen(true)}
         />
-        <Button variant="ghost" size="sm" onClick={onSave} disabled={save.isPending}>
-          {save.isPending ? 'Saving…' : 'Save'}
-        </Button>
-        {/* The payload the next test run starts with. Next to the run control
-            because that is what it belongs to — a crew has no test run, so no
-            payload either. */}
-        {affordance.kind === 'test_run' && (
-          <Button variant="ghost" size="sm" onClick={() => setTestInputOpen(true)}>
-            {hasTestInput ? 'Test input •' : 'Test input'}
+        {/* T4.2: the run control is a split button, and the test payload is its
+            menu. "Test input" was a top-level slot for something that only ever
+            modifies the run beside it — a setting on an action, which is what a
+            split button is for. A crew has no test run, so it gets the plain
+            button and no menu. */}
+        <div className="flex shrink-0 items-center">
+          <Button
+            size="sm"
+            className={affordance.kind === 'test_run' ? 'rounded-r-none' : undefined}
+            onClick={() =>
+              affordance.kind === 'test_chat'
+                ? setChatFocusSignal((signal) => signal + 1)
+                : run.mutate(undefined)
+            }
+            disabled={!affordance.enabled}
+          >
+            {affordance.label}
           </Button>
-        )}
-        <Button
-          size="sm"
-          onClick={() =>
-            affordance.kind === 'test_chat'
-              ? setChatFocusSignal((signal) => signal + 1)
-              : run.mutate(undefined)
-          }
-          disabled={!affordance.enabled}
-        >
-          {affordance.label}
-        </Button>
-      </div>
-      {isManagedByCode && (
-        <div
-          role="alert"
-          className="flex items-center gap-2 border-b border-line bg-warn-soft px-4 py-2 text-sm font-medium text-warn-ink"
-        >
-          <span aria-hidden>⚠</span>
-          <span>
-            This workflow is managed by code — the repository is its source of truth.
-            Edit it in code and run <code className="font-mono">tamtree push</code>. Saving here
-            overrides that, and the next push will overwrite your change.
-          </span>
+          {affordance.kind === 'test_run' && (
+            <Menu>
+              <MenuTrigger asChild>
+                <Button
+                  size="sm"
+                  /* Deliberately not "Test run options": the primary half is
+                     named "Test run", and two buttons whose accessible names
+                     both contain it is one ambiguous match for every caller
+                     that asks for the run control by name. */
+                  aria-label="Run options"
+                  className="-ml-px rounded-l-none px-1.5"
+                >
+                  <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+                </Button>
+              </MenuTrigger>
+              <MenuContent className="min-w-[260px]">
+                <MenuItem
+                  icon={<Braces className="h-4 w-4" />}
+                  onSelect={() => setTestInputOpen(true)}
+                >
+                  <span className="flex-1">Set test input…</span>
+                  {/* The dot is the whole point of leaving this discoverable:
+                      "will this run see a payload?" has to be answerable
+                      without opening the dialog to look. */}
+                  {hasTestInput && (
+                    <span className="size-1.5 rounded-full bg-brand" aria-label="set" role="img" />
+                  )}
+                </MenuItem>
+              </MenuContent>
+            </Menu>
+          )}
+        </div>
+        {/* T4.2: History, Settings and the app header's theme/Help all land
+            here. Every one of them opens a dialog or a new tab, none is reached
+            more than a few times a session, and between them they were four
+            permanent slots in an eleven-slot bar. */}
+        <Menu>
+          <MenuTrigger asChild>
+            <Button variant="ghost" size="sm" aria-label="More actions" className="px-1.5">
+              <MoreHorizontal className="h-4 w-4" aria-hidden />
+            </Button>
+          </MenuTrigger>
+          <MenuContent>
+            <MenuItem
+              icon={<History className="h-4 w-4" />}
+              onSelect={() => setHistoryOpen(true)}
+            >
+              Version history
+            </MenuItem>
+            <MenuItem
+              icon={<Settings className="h-4 w-4" />}
+              onSelect={() => setSettingsOpen(true)}
+            >
+              Workflow settings
+            </MenuItem>
+            <MenuSeparator />
+            {/* Both were in the app-shell header T4.1 removed. They are global,
+                not editor actions, which is exactly why they belong in the
+                overflow rather than back in the bar. */}
+            <MenuItem icon={<ThemeIcon className="h-4 w-4" />} onSelect={() => toggleTheme()}>
+              {theme === 'dark' ? 'Light theme' : 'Dark theme'}
+            </MenuItem>
+            <MenuItem
+              icon={<CircleHelp className="h-4 w-4" />}
+              onSelect={() => window.open('https://tamtree.dev/docs', '_blank', 'noreferrer')}
+            >
+              Help &amp; docs
+            </MenuItem>
+            <MenuSeparator />
+            {/* T4.7: focus mode is the default, so this item is mostly the way
+                *back* — and the only discoverable one, since ⌘. is a keystroke
+                nobody has been taught. It stays in both renderings for that
+                reason. */}
+            <MenuItem
+              icon={
+                focusMode ? (
+                  <Minimize2 className="h-4 w-4" />
+                ) : (
+                  <Maximize2 className="h-4 w-4" />
+                )
+              }
+              onSelect={toggleFocusMode}
+            >
+              <span className="flex-1">{focusMode ? 'Show the toolbar' : 'Focus mode'}</span>
+              <kbd className="rounded-sm border border-line-2 px-1 font-mono text-xs text-ink-3">
+                ⌘.
+              </kbd>
+            </MenuItem>
+          </MenuContent>
+        </Menu>
+    </>
+  );
+
+  /* The pill the two floating clusters share. Translucent over the canvas so it
+     reads as chrome laid on the workflow rather than a bar the workflow was cut
+     to fit, which is the whole point of the mode. */
+  const PILL =
+    'pointer-events-auto absolute top-3 z-40 flex items-center gap-2 rounded-full ' +
+    'border border-line-2 bg-surface/95 px-2 py-1 shadow-pop backdrop-blur';
+
+  return (
+    <div className="flex h-full flex-col">
+      {!focusMode && (
+        <div className="flex items-center gap-2.5 border-b border-line bg-surface px-3 py-2">
+          {identityCluster}
+          {runCluster}
+          <span className="ml-auto" />
+          {actionCluster}
         </div>
       )}
       <FlowIssuesBanner
@@ -572,7 +803,18 @@ export function FlowEditorPage() {
         publishStatus={flow!.publish_status}
         onSettled={onGateSettled}
       />
-      <div className="min-h-0 flex-1">
+      <div className="relative min-h-0 flex-1">
+        {focusMode && (
+          /* `pointer-events-none` on the layer, `auto` on each pill: the canvas
+              underneath must stay pannable everywhere the pills are not. */
+          <div className="pointer-events-none absolute inset-x-0 top-0 z-40">
+            <div className={`${PILL} left-3 max-w-[48%]`}>{identityCluster}</div>
+            <div className={`${PILL} right-3`}>
+              {runCluster}
+              {actionCluster}
+            </div>
+          </div>
+        )}
         <FlowCanvas
           key={flow!.flow_type}
           flowId={id}
@@ -596,6 +838,11 @@ export function FlowEditorPage() {
           onTestRun={affordance.kind === 'test_run' ? () => run.mutate(undefined) : undefined}
           runPending={run.isPending || running}
           focusNodeId={issueFocusNodeId ?? focusNodeId}
+          /* The canvas owns the keyboard and the command palette, so ⌘. and the
+             "show the chrome" command live there; the state lives here because
+             it also drives the app shell. */
+          focusMode={focusMode}
+          onToggleFocusMode={toggleFocusMode}
         />
       </div>
       {historyOpen && (

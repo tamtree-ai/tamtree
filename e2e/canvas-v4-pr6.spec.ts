@@ -2,9 +2,15 @@
  * Canvas v4, PR 6 — the step picker, in the app.
  *
  * The unit tests own the behaviour; these check the things that need a real
- * browser: the panel is the one browsing surface (opened from the rail's "More"
- * tile, not a second UI), it sits above every other overlay, its bands don't
- * collapse under `max-height`, and Escape gets you out.
+ * browser: the panel is the one browsing surface, it sits above every other
+ * overlay, its bands don't collapse under a fixed height, and Escape gets you
+ * out.
+ *
+ * Phase-4 T4.3 deleted the rail this used to open from, and with it the "More"
+ * tile — the dialog is now reached from the canvas's standing "Add step"
+ * button, an edge's `+`, `/`, ⌘K and the empty-canvas CTA. The assertions are
+ * unchanged: it was always meant to be the single browsing surface, and now it
+ * is the only one.
  */
 
 import { expect, test, type Page } from '@playwright/test';
@@ -23,18 +29,18 @@ async function newFlow(page: Page) {
   await page.getByRole('button', { name: 'New workflow' }).click();
   await page.getByRole('button', { name: 'Create & open canvas' }).click();
   await page.waitForURL('**/flows/*/edit');
-  await expect(page.getByRole('region', { name: 'Node library' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add step' })).toBeVisible();
 }
 
 async function openPicker(page: Page) {
-  await page.getByRole('region', { name: 'Node library' }).getByRole('button', { name: /More/ }).click();
+  await page.getByRole('button', { name: 'Add step' }).click();
   const panel = page.getByRole('dialog', { name: 'Add a step' });
   await expect(panel).toBeVisible();
   return panel;
 }
 
 test.describe('canvas v4 step picker', () => {
-  test('opens from the rail’s More tile and shows the whole catalogue', async ({ page }) => {
+  test('opens from the canvas Add step button and shows the whole catalogue', async ({ page }) => {
     await newFlow(page);
     const panel = await openPicker(page);
 

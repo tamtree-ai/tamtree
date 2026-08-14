@@ -63,6 +63,7 @@ dev = [
     "pytest",
     "pytest-asyncio",
     "pytest-cov",
+    "pytest-xdist>=3.6",
     "testcontainers>=4.14.2",
     "import-linter>=2.13",
     "pip-licenses>=5.5.5",
@@ -264,7 +265,21 @@ forbidden_modules = [
 
 [tool.pytest.ini_options]
 testpaths = ["packages", "plugins"]
-addopts = ["--import-mode=importlib"]
+# `-n auto` because the suite is ~4.8k mostly-small tests whose cost is spread
+# thin rather than concentrated in a few slow ones: serially it pins one core at
+# ~76% for 7.5 minutes, and fanning it out returns the wall clock to ~2 minutes.
+# Past ~8 workers it regresses — each worker pays its own container + migration
+# startup, and that overhead outgrows the parallelism it buys.
+#
+# `--dist loadfile` (not the default per-test `load`) for two reasons: it keeps
+# module-scoped fixtures to one setup per worker, and it keeps a file's tests on
+# one worker, which is what the session-scoped `pg_container` isolation assumes.
+# Each worker gets its *own* Postgres, so the handful of suites that clear a
+# table outright (`DELETE FROM plugin_set_revisions`, `alembic_version`) cannot
+# reach another worker's rows.
+#
+# Override with `-n0` for a serial run when using `--pdb` or reading raw output.
+addopts = ["--import-mode=importlib", "-n", "auto", "--dist", "loadfile"]
 asyncio_mode = "auto"
 markers = [
     "live_smoke: nightly live-model smoke — real network; gated on TAMTREE_LIVE_SMOKE=1 (P4.11)",

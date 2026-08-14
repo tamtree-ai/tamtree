@@ -618,7 +618,14 @@ class SubworkflowNode:
             {
                 "name": "flow_id",
                 "label": "Sub-workflow",
-                "type": "string",
+                # The Loop node's picker, verbatim: both params name a
+                # *published pipeline* carrying a Sub-workflow Trigger, and
+                # `build_plan` resolves both statically at plan time, so an
+                # expression here never resolved anyway. Same key, same stored
+                # value (the flow id string) — only the control changes, so
+                # every stored definition, golden and template keeps working,
+                # exactly as the Crew node's `crew_reference` switch did.
+                "type": "loop_body_reference",
                 "required": True,
                 "description": (
                     "The published flow to run at this step; it must start "

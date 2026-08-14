@@ -1,11 +1,15 @@
 /**
- * Loop-body param: pick the published pipeline flow the Loop node runs each
- * pass, instead of pasting its flow id.
+ * Child-pipeline param: pick the published pipeline flow a step runs, instead
+ * of pasting its flow id. Two params use it — the Loop node's body (once per
+ * pass) and Run Sub-workflow's `flow_id` (once) — because both name the same
+ * thing: a published pipeline starting with a Sub-workflow Trigger. The type
+ * keeps its `loop_body_reference` spelling; renaming it would be a breaking
+ * `ParamType` change for every plugin manifest, for a picker that is already
+ * the right one.
  *
  * Mirrors `CrewReferenceControl` (same shape of picker, same "list unpublished
- * and say why" reasoning) but filters on `flow_type === 'pipeline'` — the
- * Loop's body is a pipeline flow starting with a Sub-workflow Trigger, never
- * a crew.
+ * and say why" reasoning) but filters on `flow_type === 'pipeline'` — a body is
+ * a pipeline flow, never a crew.
  */
 
 import { useQuery } from '@tanstack/react-query';
@@ -37,7 +41,7 @@ export function LoopBodyReferenceControl({
   const selectedId = value == null ? '' : String(value);
   /* A stored id whose flow is gone: keep it and say so, same as the crew
      picker — clearing it silently would destroy the author's only record of
-     what this loop pointed at. */
+     what this step pointed at. */
   const dangling = selectedId !== '' && !pipelines.some((flow) => flow.id === selectedId);
   const selected = pipelines.find((flow) => flow.id === selectedId);
 
@@ -62,7 +66,7 @@ export function LoopBodyReferenceControl({
       )}
       {dangling && (
         <p className="text-xs text-danger-ink">
-          This loop points at a flow that no longer exists ({selectedId}). Pick another.
+          This step points at a flow that no longer exists ({selectedId}). Pick another.
         </p>
       )}
       {!flows.isPending && runnable.length === 0 && (

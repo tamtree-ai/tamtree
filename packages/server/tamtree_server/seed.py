@@ -6,6 +6,15 @@ installs the `examples/` corpus as editable drafts so the WS9 first-run
 gallery is populated on first login. The Playwright journey signs in with
 the same printed credentials — one fixture path, not two.
 
+The corpus is installed **and published at version 1** (`_publish_seeded`),
+and its cross-flow references are resolved from corpus stems to the real
+flow ids (`_resolve_child_flow_refs`). Both exist for the same reason: a
+child-flow reference (`tamtree.loop.flow_id`, `tamtree.subworkflow.flow_id`)
+only ever resolves against a *published* flow, so a corpus of pure drafts
+holding placeholder slugs left the Loop and Run Sub-workflow steps
+undemonstrable — their pickers offered nothing but "publish first", and
+`loop-while` pointed at a flow id that never existed.
+
 Dev/test only: the CLI refuses under `TAMTREE_ENV=prod` before a single
 connection is opened (the SEC-A3 boot-refusal pattern). Idempotency keys:
 `users.email`, `workspaces.slug`, the membership PK, and `(workspace,
@@ -127,19 +136,38 @@ async def _ensure_workspace(conn: AsyncConnection) -> str:
     return str(row.id)
 
 
+async def _lookup_id(conn: AsyncConnection, table: str, workspace_id: str, name: str) -> str | None:
+    """The id of a workspace-scoped row with this name, or None.
+
+    `table` is always a literal from this module — never user input."""
+    row = (
+        await conn.execute(
+            text(f"SELECT id FROM {table} WHERE workspace_id = :ws AND name = :name"),
+            {"ws": workspace_id, "name": name},
+        )
+    ).first()
+    return str(row.id) if row else None
+
+
 async def _attach_seed_agent(
     conn: AsyncConnection, workspace_id: str, flow_name: str, definition: FlowDefinition
 ) -> None:
     """Create a reusable lead agent for a seeded crew and point its Agent-root
     node at it (P-AGENTS), so a fresh install shows the reference model rather
-    than inline config."""
+    than inline config. Reuses the agent when one of that name survives a
+    hand-deleted flow — `agents(workspace_id, name)` is unique."""
     root = next((node for node in definition.nodes if node.type == "tamtree.agent"), None)
     if root is None or root.params.get("agent_id"):
+        return
+    agent_name = f"{flow_name} lead"
+    existing = await _lookup_id(conn, "agents", workspace_id, agent_name)
+    if existing is not None:
+        root.params["agent_id"] = existing
         return
     agent_id, version_id = str(uuid7()), str(uuid7())
     await conn.execute(
         text("INSERT INTO agents (id, workspace_id, name) VALUES (:id, :ws, :name)"),
-        {"id": agent_id, "ws": workspace_id, "name": f"{flow_name} lead"},
+        {"id": agent_id, "ws": workspace_id, "name": agent_name},
     )
     await conn.execute(
         text(
@@ -198,40 +226,38 @@ async def _ensure_profile(
 
 async def _ensure_hil_demo_crew(
     conn: AsyncConnection, workspace_id: str, registry: PluginRegistry
-) -> bool:
-    """Install the P10.11/CW6 crew-HiL fixture (idempotent by flow name).
+) -> tuple[bool, bool]:
+    """Install the P10.11/CW6 crew-HiL fixture. Returns (flow, profile) created.
 
     Wires, in one transaction: a `dev.action` side-effecting tool, a scripted
     `fake` model profile whose `scripted_tool` block drives a tool call →
     final-answer sequence against that tool, a reusable lead agent bound to
     both, and a crew flow referencing the agent. On an untrusted-channel run
     (the editor's "As customer" preview, or a real widget channel) the lead's
-    scripted tool call lands on the §6.8 approval gate. Returns True when it
-    created the crew on this run."""
-    exists = (
-        await conn.execute(
-            text("SELECT 1 FROM flows WHERE workspace_id = :ws AND name = :name"),
-            {"ws": workspace_id, "name": HIL_CREW_NAME},
-        )
-    ).first()
-    if exists:
-        return False
+    scripted tool call lands on the §6.8 approval gate.
 
-    tool_id = str(uuid7())
-    await conn.execute(
-        text(
-            "INSERT INTO tools (id, workspace_id, name, description, kind, side_effecting,"
-            " entrypoint, review_status)"
-            " VALUES (:id, :ws, :name, :desc, 'native', true, :entrypoint, 'approved')"
-        ),
-        {
-            "id": tool_id,
-            "ws": workspace_id,
-            "name": HIL_TOOL_NAME,
-            "desc": "Dev-only echo action used to demo the human-in-the-loop approval gate.",
-            "entrypoint": DEV_ACTION_ENTRYPOINT,
-        },
-    )
+    Every piece is keyed independently by `(workspace, name)` rather than the
+    whole fixture by the flow name: a dev sandbox is a place where things get
+    deleted by hand, and a flow-name-only guard re-ran all four inserts against
+    the surviving rows — a hard `agents_workspace_id_name_key` violation that
+    left `make bootstrap` unable to finish until the agent was deleted too."""
+    tool_id = await _lookup_id(conn, "tools", workspace_id, HIL_TOOL_NAME)
+    if tool_id is None:
+        tool_id = str(uuid7())
+        await conn.execute(
+            text(
+                "INSERT INTO tools (id, workspace_id, name, description, kind, side_effecting,"
+                " entrypoint, review_status)"
+                " VALUES (:id, :ws, :name, :desc, 'native', true, :entrypoint, 'approved')"
+            ),
+            {
+                "id": tool_id,
+                "ws": workspace_id,
+                "name": HIL_TOOL_NAME,
+                "desc": "Dev-only echo action used to demo the human-in-the-loop approval gate.",
+                "entrypoint": DEV_ACTION_ENTRYPOINT,
+            },
+        )
 
     scripted = {
         "tool_name": tool_id,  # the crew binds the tool by its id
@@ -240,51 +266,99 @@ async def _ensure_hil_demo_crew(
         "final_text": "Done — the refund has been sent.",
         "reject_text": "Understood — I won't send the refund without your approval.",
     }
-    profile_id = str(uuid7())
-    await conn.execute(
-        text(
-            "INSERT INTO model_profiles (id, workspace_id, name, provider, model, params,"
-            " is_default)"
-            " VALUES (:id, :ws, :name, 'fake', 'fakemodel', CAST(:params AS jsonb), false)"
-        ),
-        {
-            "id": profile_id,
-            "ws": workspace_id,
-            "name": HIL_SCRIPTED_PROFILE,
-            "params": json.dumps({"scripted_tool": scripted}),
-        },
-    )
+    params = json.dumps({"scripted_tool": scripted})
+    profile_id = await _lookup_id(conn, "model_profiles", workspace_id, HIL_SCRIPTED_PROFILE)
+    profile_created = profile_id is None
+    if profile_id is None:
+        profile_id = str(uuid7())
+        await conn.execute(
+            text(
+                "INSERT INTO model_profiles (id, workspace_id, name, provider, model, params,"
+                " is_default)"
+                " VALUES (:id, :ws, :name, 'fake', 'fakemodel', CAST(:params AS jsonb), false)"
+            ),
+            {
+                "id": profile_id,
+                "ws": workspace_id,
+                "name": HIL_SCRIPTED_PROFILE,
+                "params": params,
+            },
+        )
+    else:
+        # A hand-deleted tool comes back with a fresh id; repoint the script at
+        # it, but leave a profile that already agrees untouched.
+        await conn.execute(
+            text(
+                "UPDATE model_profiles SET params = CAST(:params AS jsonb)"
+                " WHERE id = :id AND workspace_id = :ws"
+                " AND params -> 'scripted_tool' ->> 'tool_name' IS DISTINCT FROM :tool_id"
+            ),
+            {"id": profile_id, "ws": workspace_id, "params": params, "tool_id": tool_id},
+        )
 
-    agent_id, version_id = str(uuid7()), str(uuid7())
-    await conn.execute(
-        text("INSERT INTO agents (id, workspace_id, name) VALUES (:id, :ws, :name)"),
-        {"id": agent_id, "ws": workspace_id, "name": f"{HIL_CREW_NAME} lead"},
-    )
-    await conn.execute(
-        text(
-            "INSERT INTO agent_versions (id, workspace_id, agent_id, version, instructions,"
-            " model_profile_id)"
-            " VALUES (:id, :ws, :aid, 1, :ins, :mp)"
-        ),
-        {
-            "id": version_id,
-            "ws": workspace_id,
-            "aid": agent_id,
-            "ins": "You are a support agent. Use your tool to take the requested action.",
-            "mp": profile_id,
-        },
-    )
+    agent_name = f"{HIL_CREW_NAME} lead"
+    agent = (
+        await conn.execute(
+            text("SELECT id, active_version_id FROM agents WHERE workspace_id = :ws AND name = :n"),
+            {"ws": workspace_id, "n": agent_name},
+        )
+    ).first()
+    agent_id = str(agent.id) if agent else str(uuid7())
+    version_id = str(agent.active_version_id) if agent and agent.active_version_id else None
+    if agent is None:
+        await conn.execute(
+            text("INSERT INTO agents (id, workspace_id, name) VALUES (:id, :ws, :name)"),
+            {"id": agent_id, "ws": workspace_id, "name": agent_name},
+        )
+    if version_id is None:
+        version_id = str(uuid7())
+        await conn.execute(
+            text(
+                "INSERT INTO agent_versions (id, workspace_id, agent_id, version, instructions,"
+                " model_profile_id)"
+                " SELECT :id, :ws, :aid, COALESCE(MAX(version), 0) + 1, :ins, :mp"
+                " FROM agent_versions WHERE agent_id = :aid"
+            ),
+            {
+                "id": version_id,
+                "ws": workspace_id,
+                "aid": agent_id,
+                "ins": "You are a support agent. Use your tool to take the requested action.",
+                "mp": profile_id,
+            },
+        )
+        await conn.execute(
+            text("UPDATE agents SET active_version_id = :vid WHERE id = :id"),
+            {"vid": version_id, "id": agent_id},
+        )
+    else:
+        # `ON DELETE SET NULL` on the profile FK means a deleted profile leaves
+        # the surviving version modelless — rebind it to the one above.
+        await conn.execute(
+            text(
+                "UPDATE agent_versions SET model_profile_id = :mp"
+                " WHERE id = :vid AND workspace_id = :ws"
+                " AND model_profile_id IS DISTINCT FROM :mp"
+            ),
+            {"mp": profile_id, "ws": workspace_id, "vid": version_id},
+        )
     await conn.execute(
         text(
             "INSERT INTO agent_tools (workspace_id, agent_version_id, tool_id, attach_order)"
             " VALUES (:ws, :vid, :tid, 0)"
+            " ON CONFLICT (agent_version_id, tool_id) DO NOTHING"
         ),
         {"ws": workspace_id, "vid": version_id, "tid": tool_id},
     )
-    await conn.execute(
-        text("UPDATE agents SET active_version_id = :vid WHERE id = :id"),
-        {"vid": version_id, "id": agent_id},
-    )
+
+    flow_exists = (
+        await conn.execute(
+            text("SELECT 1 FROM flows WHERE workspace_id = :ws AND name = :name"),
+            {"ws": workspace_id, "name": HIL_CREW_NAME},
+        )
+    ).first()
+    if flow_exists:
+        return False, profile_created
 
     definition = FlowDefinition.model_validate(
         {
@@ -315,7 +389,106 @@ async def _ensure_hil_demo_crew(
             "definition": json.dumps(definition.model_dump(mode="json", by_alias=True)),
         },
     )
-    return True
+    return True, profile_created
+
+
+#: Params that name another flow by id. Both are resolved statically when the
+#: run's plan is built (`build_plan`), against published flows only — which is
+#: why the seeder has to rewrite the corpus slugs and publish what they point at.
+CHILD_FLOW_PARAMS = {
+    "tamtree.loop": "flow_id",
+    "tamtree.subworkflow": "flow_id",
+}
+
+
+async def _resolve_child_flow_refs(
+    conn: AsyncConnection, workspace_id: str, ids_by_stem: dict[str, str]
+) -> int:
+    """Rewrite corpus-stem child-flow references to the ids just installed.
+
+    The corpus is hand-written JSON, so `loop-while` names its body the only
+    way a file can — `"flow_id": "loop-body"`, the other file's stem. Nothing
+    rewrote it, so the seeded flow pointed at a flow id that does not exist and
+    the run failed at plan time. The template importer already does this for
+    packaged flows (`template_io`, slug→id); this is the same rewrite for the
+    flat corpus, and it runs on every seed so a sandbox seeded before the fix
+    repairs itself rather than needing a re-`make bootstrap`.
+
+    Unknown values are left alone: a reference that is already a real id (a
+    re-seed) or points outside the corpus is not ours to guess at."""
+    rows = (
+        await conn.execute(
+            text("SELECT id, draft_definition FROM flows WHERE workspace_id = :ws"),
+            {"ws": workspace_id},
+        )
+    ).all()
+    rewritten = 0
+    for row in rows:
+        definition = row.draft_definition or {}
+        nodes = definition.get("nodes") or []
+        changed = False
+        for node in nodes:
+            param = CHILD_FLOW_PARAMS.get(node.get("type", ""))
+            if param is None:
+                continue
+            target = ids_by_stem.get(str((node.get("params") or {}).get(param) or ""))
+            if target is None or node["params"][param] == target:
+                continue
+            node["params"][param] = target
+            changed = True
+        if not changed:
+            continue
+        await conn.execute(
+            text(
+                "UPDATE flows SET draft_definition = CAST(:definition AS jsonb),"
+                " updated_at = now() WHERE id = :id AND workspace_id = :ws"
+            ),
+            {"definition": json.dumps(definition), "id": str(row.id), "ws": workspace_id},
+        )
+        rewritten += 1
+    return rewritten
+
+
+async def _publish_seeded(conn: AsyncConnection, workspace_id: str, flow_ids: list[str]) -> int:
+    """Publish each seeded flow at version 1, skipping any that already has one.
+
+    The ungated half of `stage_publish`, inlined rather than called: the seeder
+    is one raw-SQL transaction with no `WorkspaceContext`, and the checks
+    `stage_publish` adds around these two statements (entitlements, budget,
+    skill re-scan) are about *user* publishes of drafts that may have changed
+    since — the corpus was validated by `_validate_definition` moments ago and
+    has no gate suites. Trigger registration is skipped for a reason too, not
+    an omission: seeded flows are `is_active = false`, so the ungated path
+    would register nothing anyway, and the seeder holds no Temporal client.
+
+    Publishing at all is the point: `resolve_published` is what a Loop body, a
+    Run Sub-workflow target and a Crew step each resolve against, so a corpus
+    of drafts cannot demonstrate any of the three."""
+    published = 0
+    for flow_id in flow_ids:
+        existing = (
+            await conn.execute(
+                text("SELECT 1 FROM flow_versions WHERE flow_id = :id AND workspace_id = :ws"),
+                {"id": flow_id, "ws": workspace_id},
+            )
+        ).first()
+        if existing:
+            continue
+        version_id = str(uuid7())
+        await conn.execute(
+            text(
+                "INSERT INTO flow_versions (id, workspace_id, flow_id, version, definition,"
+                " status) SELECT :vid, :ws, :id, 1, draft_definition, 'published'"
+                " FROM flows WHERE id = :id AND workspace_id = :ws"
+            ),
+            {"vid": version_id, "ws": workspace_id, "id": flow_id},
+        )
+        await conn.execute(
+            text("UPDATE flows SET active_version_id = :vid WHERE id = :id AND workspace_id = :ws"),
+            {"vid": version_id, "id": flow_id, "ws": workspace_id},
+        )
+        published += 1
+    return published
 
 
 async def seed_dev(
@@ -382,6 +555,11 @@ async def seed_dev(
             profiles_created += created
             profiles_existing += not created
 
+        # stem -> flow id, for the reference rewrite and the publish pass below.
+        # Pre-existing flows go in it too: a re-seed then repairs a sandbox
+        # installed before either pass existed, instead of only ever helping a
+        # brand-new one.
+        ids_by_stem: dict[str, str] = {}
         for path in flow_files:
             stem = path.name.removesuffix(".flow.json")
             name = FLOW_NAMES.get(stem, stem.replace("-", " ").capitalize())
@@ -389,11 +567,12 @@ async def seed_dev(
             _validate_definition(definition, registry)
             exists = (
                 await conn.execute(
-                    text("SELECT 1 FROM flows WHERE workspace_id = :ws AND name = :name"),
+                    text("SELECT id FROM flows WHERE workspace_id = :ws AND name = :name"),
                     {"ws": workspace_id, "name": name},
                 )
             ).first()
             if exists:
+                ids_by_stem[stem] = str(exists.id)
                 flows_existing += 1
                 continue
             if definition.flow_type == "crew":
@@ -402,13 +581,16 @@ async def seed_dev(
                 await _attach_seed_agent(conn, workspace_id, name, definition)
             flow_type = definition.flow_type
             task_queue = TQ_CREW if flow_type == "crew" else TQ_DEFAULT
+            flow_id = str(uuid7())
             await conn.execute(
                 text(
-                    "INSERT INTO flows (workspace_id, name, flow_type, task_queue,"
+                    "INSERT INTO flows (id, workspace_id, name, flow_type, task_queue,"
                     " draft_definition)"
-                    " VALUES (:ws, :name, :flow_type, :task_queue, CAST(:definition AS jsonb))"
+                    " VALUES (:id, :ws, :name, :flow_type, :task_queue,"
+                    " CAST(:definition AS jsonb))"
                 ),
                 {
+                    "id": flow_id,
                     "ws": workspace_id,
                     "name": name,
                     "flow_type": flow_type,
@@ -416,16 +598,21 @@ async def seed_dev(
                     "definition": json.dumps(definition.model_dump(mode="json", by_alias=True)),
                 },
             )
+            ids_by_stem[stem] = flow_id
             flows_created += 1
+
+        # Order matters: resolve the slugs first, so the version published below
+        # carries the real id rather than freezing the placeholder into v1.
+        await _resolve_child_flow_refs(conn, workspace_id, ids_by_stem)
+        await _publish_seeded(conn, workspace_id, list(ids_by_stem.values()))
 
         # P10.11/CW6: the crew-HiL browser-verify fixture (its own profile +
         # tool + agent, so it lives outside the examples corpus / prod gallery).
-        if await _ensure_hil_demo_crew(conn, workspace_id, registry):
-            flows_created += 1
-            profiles_created += 1
-        else:
-            flows_existing += 1
-            profiles_existing += 1
+        hil_flow, hil_profile = await _ensure_hil_demo_crew(conn, workspace_id, registry)
+        flows_created += hil_flow
+        flows_existing += not hil_flow
+        profiles_created += hil_profile
+        profiles_existing += not hil_profile
 
         # A ready-to-use /v1 key (SEC-A5). The plaintext is recoverable only
         # at creation, so idempotency here means: print it on the first run,

@@ -66,6 +66,9 @@ export function ContainersSection() {
             <Button variant="icon" aria-label="Edit">
               <Pencil size={16} />
             </Button>
+            <Button variant="accent" size="sm" icon={<Plus size={14} />}>
+              Add step
+            </Button>
           </Row>
           <Row className="mt-5 border-t border-line pt-5">
             <Button size="sm" icon={<Plus size={14} />}>
@@ -89,6 +92,12 @@ export function ContainersSection() {
           scannable without reading it — and because a glyph survives a label translated into a
           language that runs 40% longer. Dismissals are the exception: there is no icon for “no”
           that is clearer than the word.
+          <br />
+          <br />
+          <strong className="font-[640] text-ink">Accent is not a fourth emphasis level.</strong>{' '}
+          It's the canvas's floating Add-step chip — full radius and a brand fill so it reads as
+          the one actionable thing in a cluster of neutral icon buttons, never placed beside a
+          primary where it would compete for the same attention.
         </StageNote>
       </Specimen>
     </FSection>

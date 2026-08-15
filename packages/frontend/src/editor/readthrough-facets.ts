@@ -1,13 +1,17 @@
 /**
  * readthrough-facets — the primitives both capability strips are built from:
- * the label/glyph table, the count phrasing, and the side-effecting ("needs
- * approval") enrichment. Extracted from `agent-readthrough.ts` at Task 3.3 so
- * the member strip reuses these derivations instead of growing a second copy
- * that could drift on the one thing that matters — the approval count (§6.8).
+ * the label/glyph/ink table, the count phrasing, and the side-effecting
+ * ("needs approval") enrichment. Extracted from `agent-readthrough.ts` at
+ * Task 3.3 so the member strip reuses these derivations instead of growing a
+ * second copy that could drift on the one thing that matters — the approval
+ * count (§6.8).
  *
  * Pure and React-free (IC5). Everything here is phrased for the canvas reader,
- * not the schema (IM6): "3 tools · 1 needs approval", never `side_effecting`.
+ * not the schema (IM6): "3 · approval", never `side_effecting`.
  */
+
+import { Brain, Cpu, GraduationCap, ShieldCheck, UserRound, Wrench, BookOpen } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 
 import type { AgentFacet } from '../components/attachments/agent-anchors';
 import type { Tool } from '../lib/tools';
@@ -20,9 +24,14 @@ export interface ReadthroughTile {
   kind: ReadthroughKind;
   /** The facet name, e.g. "Tools". */
   label: string;
-  /** Plain-language specifics, e.g. "3 tools · 1 needs approval". */
+  /** Plain-language specifics, e.g. "3 · approval". */
   detail: string;
-  glyph: string;
+  glyph: LucideIcon;
+  /** The icon's colour (`mock/agent-rail-footer` option 1a — `tokens.css`'s
+   *  `--facet-*` tokens). Model/Tools/Memory each carry the mock's own hue;
+   *  the four facets it never shows configured (Skills/Knowledge/Persona/
+   *  Guardrails) share `--facet-accent`, its own empty-chip hover colour. */
+  ink: string;
   /** Deep link into the agent-detail section that edits this facet, or `null`
    *  when there is no agent page behind the facet — a crew member's own inline
    *  tools live in the inspector, not on any agent (Task 3.3). */
@@ -51,24 +60,28 @@ export interface FacetDetail {
   empty: boolean;
 }
 
-export const FACET_META: Record<ReadthroughKind, { label: string; glyph: string }> = {
-  model: { label: 'Model', glyph: '⚙️' },
-  tools: { label: 'Tools', glyph: '🔧' },
-  skills: { label: 'Skills', glyph: '📎' },
-  knowledge: { label: 'Knowledge', glyph: '📚' },
-  persona: { label: 'Persona', glyph: '🎭' },
-  memory: { label: 'Memory', glyph: '🧠' },
-  guardrails: { label: 'Guardrails', glyph: '🛡️' },
+export const FACET_META: Record<ReadthroughKind, { label: string; glyph: LucideIcon; ink: string }> = {
+  model: { label: 'Model', glyph: Cpu, ink: 'var(--facet-model)' },
+  tools: { label: 'Tools', glyph: Wrench, ink: 'var(--facet-tools)' },
+  skills: { label: 'Skills', glyph: GraduationCap, ink: 'var(--facet-accent)' },
+  knowledge: { label: 'Knowledge', glyph: BookOpen, ink: 'var(--facet-accent)' },
+  persona: { label: 'Persona', glyph: UserRound, ink: 'var(--facet-accent)' },
+  memory: { label: 'Memory', glyph: Brain, ink: 'var(--facet-memory)' },
+  guardrails: { label: 'Guardrails', glyph: ShieldCheck, ink: 'var(--facet-accent)' },
 };
 
 export function plural(count: number, noun: string, plate = `${noun}s`): string {
   return `${count} ${count === 1 ? noun : plate}`;
 }
 
-/** `"3 tools · 1 needs approval"` — the approval count is the whole reason the
- *  tools tile takes a catalog. Ids the catalog does not know are counted as
- *  tools (they still bind if the catalog is merely still loading) but never as
- *  risky: claiming "needs approval" from missing data would be the wrong lie. */
+/** `"3 · approval"` when any attached tool is side-effecting, else `"3 tools"`
+ *  — the approval count is the whole reason the tools tile takes a catalog,
+ *  but the strip only needs to flag *that* something needs approval (the
+ *  icon's warn dot is the same signal); the specific how-many lives on the
+ *  agent page this tile links to. Ids the catalog does not know are counted
+ *  as tools (they still bind if the catalog is merely still loading) but
+ *  never as risky: claiming approval from missing data would be the wrong
+ *  lie. */
 export function toolsDetail(
   toolIds: readonly string[],
   catalogs: ReadthroughCatalogs = {},
@@ -79,9 +92,8 @@ export function toolsDetail(
   const risky = risk
     ? toolIds.filter((id) => risk.find((tool) => tool.id === id)?.side_effecting).length
     : 0;
-  const base = plural(count, 'tool');
   return {
-    detail: risky > 0 ? `${base} · ${risky} need${risky === 1 ? 's' : ''} approval` : base,
+    detail: risky > 0 ? `${count} · approval` : plural(count, 'tool'),
     empty: false,
   };
 }

@@ -9,13 +9,13 @@
  *
  * Pure and React-free (IC5): the tile derivation is unit-tested here and the
  * strip component just renders what this returns. The shared primitives — the
- * label/glyph table, the count phrasing, the side-effecting ("needs approval")
- * count — moved to `readthrough-facets.ts` at Task 3.3, where the member strip
- * reuses them.
+ * label/glyph/ink table, the count phrasing, the side-effecting ("needs
+ * approval") count — moved to `readthrough-facets.ts` at Task 3.3, where the
+ * member strip reuses them.
  */
 
 import type { Agent } from '../lib/agents';
-import { MEMORY_MODE_LABEL } from '../lib/memories';
+import type { MemoryMode } from '../lib/memories';
 import { MODEL_TIER_LABEL } from '../lib/routing';
 import { AGENT_SECTION_ANCHORS } from '../components/attachments/agent-anchors';
 import {
@@ -57,6 +57,18 @@ const READTHROUGH_ORDER: readonly ReadthroughKind[] = [
   'guardrails',
 ];
 
+/** The strip's own compact phrasing for each memory mode — shorter than
+ *  `MEMORY_MODE_LABEL` (the agent page's Advanced-settings Select uses the
+ *  fuller "Full long-term memory" wording; that Select is untouched). Kept
+ *  local to this module: the member strip has no memory facet to share it
+ *  with. */
+const STRIP_MEMORY_LABEL: Record<MemoryMode, string> = {
+  none: 'Off',
+  conversation: 'This chat only',
+  summary: 'Summary',
+  long_term: 'Long-term',
+};
+
 /** `{detail, empty}` for one facet, given the agent + catalogs. */
 function facet(
   kind: ReadthroughKind,
@@ -86,7 +98,10 @@ function facet(
         ? { detail: agent.persona_name, empty: false }
         : { detail: 'No persona', empty: true };
     case 'memory':
-      return { detail: MEMORY_MODE_LABEL[agent.memory_mode], empty: agent.memory_mode === 'none' };
+      return {
+        detail: STRIP_MEMORY_LABEL[agent.memory_mode],
+        empty: agent.memory_mode === 'none',
+      };
     case 'guardrails':
       return countDetail(agent.policy_ids.length, 'guardrail', 'No guardrails');
   }
@@ -107,6 +122,7 @@ export function agentReadthrough(
       kind,
       label: FACET_META[kind].label,
       glyph: FACET_META[kind].glyph,
+      ink: FACET_META[kind].ink,
       detail,
       empty,
       href: agentFacetHref(agent.id, AGENT_SECTION_ANCHORS[kind]),

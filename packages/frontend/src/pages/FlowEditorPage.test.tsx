@@ -185,7 +185,7 @@ describe('FlowEditorPage focus mode', () => {
   it('lands in focus mode, with the toolbar floating instead of docked', async () => {
     stubApi(flow('pipeline'));
     renderEditor();
-    await screen.findByRole('button', { name: /test run/i });
+    await screen.findByRole('button', { name: /^Run$/ });
     expect(dockedBar()).toBeNull();
   });
 
@@ -196,7 +196,7 @@ describe('FlowEditorPage focus mode', () => {
     stubApi(flow('pipeline'));
     renderEditor();
     expect(await screen.findByRole('button', { name: 'Publish' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /test run/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Run$/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Workflows/ })).toBeInTheDocument();
   });
@@ -204,7 +204,7 @@ describe('FlowEditorPage focus mode', () => {
   it('restores the docked toolbar from the overflow menu, and remembers it', async () => {
     stubApi(flow('pipeline'));
     const { unmount } = renderEditor();
-    await screen.findByRole('button', { name: /test run/i });
+    await screen.findByRole('button', { name: /^Run$/ });
 
     fireEvent.pointerDown(screen.getByRole('button', { name: 'More actions' }), {
       button: 0,
@@ -217,14 +217,14 @@ describe('FlowEditorPage focus mode', () => {
     unmount();
     stubApi(flow('pipeline'));
     renderEditor();
-    await screen.findByRole('button', { name: /test run/i });
+    await screen.findByRole('button', { name: /^Run$/ });
     expect(dockedBar()).not.toBeNull();
   });
 
   it('remembers the choice per flow, not for the whole editor', async () => {
     stubApi(flow('pipeline'));
     const { unmount } = renderEditor();
-    await screen.findByRole('button', { name: /test run/i });
+    await screen.findByRole('button', { name: /^Run$/ });
     fireEvent.pointerDown(screen.getByRole('button', { name: 'More actions' }), {
       button: 0,
       pointerType: 'mouse',
@@ -247,24 +247,24 @@ describe('FlowEditorPage focus mode', () => {
         </ToastProvider>
       </QueryClientProvider>,
     );
-    await screen.findByRole('button', { name: /test run/i });
+    await screen.findByRole('button', { name: /^Run$/ });
     expect(dockedBar()).toBeNull();
   });
 });
 
 describe('FlowEditorPage run affordance (Task 1.1, DoD-2)', () => {
-  it('a pipeline offers Test run', async () => {
+  it('a pipeline offers Run', async () => {
     stubApi(flow('pipeline'));
     renderEditor();
-    expect(await screen.findByRole('button', { name: /test run/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /^Run$/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /test chat/i })).not.toBeInTheDocument();
   });
 
-  it('a crew offers Test chat and never a Test run', async () => {
+  it('a crew offers Test chat and never a Run', async () => {
     stubApi(flow('crew'));
     renderEditor();
     expect(await screen.findByRole('button', { name: /test chat/i })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /test run/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Run$/ })).not.toBeInTheDocument();
   });
 
   it('Test chat focuses the crew chat input', async () => {
@@ -337,7 +337,7 @@ describe('FlowEditorPage test input', () => {
     renderEditor();
 
     await setPayload('{"topic": "the water cycle"}');
-    fireEvent.click(screen.getByRole('button', { name: /test run/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Run$/ }));
 
     await waitFor(() => expect(testRunBody()).toEqual({ input: { topic: 'the water cycle' } }));
   });
@@ -346,7 +346,7 @@ describe('FlowEditorPage test input', () => {
     stubApi(flow('pipeline'));
     renderEditor();
 
-    fireEvent.click(await screen.findByRole('button', { name: /test run/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Run$/ }));
 
     await waitFor(() =>
       expect((globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls).toContainEqual(

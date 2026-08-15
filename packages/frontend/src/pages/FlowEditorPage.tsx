@@ -1,7 +1,7 @@
 /**
  * /flows/:id/edit — the WS5 pipeline canvas over a persisted draft (P2.6).
  * Loads the flow's draft definition, saves edits back with PUT, and runs
- * the draft ("Test run", §6.2): POST …/test-run then live §17.4 events over
+ * the draft ("Run", §6.2): POST …/test-run then live §17.4 events over
  * SSE drive the node status rings and the per-node output drawer.
  */
 
@@ -17,6 +17,8 @@ import {
   Minimize2,
   Moon,
   MoreHorizontal,
+  Play,
+  Save,
   Settings,
   Sun,
 } from 'lucide-react';
@@ -554,7 +556,7 @@ export function FlowEditorPage() {
   }
 
   const running = progress?.status === 'running';
-  /* The header run control, decided by flow type: pipelines get "Test run"
+  /* The header run control, decided by flow type: pipelines get "Run"
      (fires the draft), crews get "Test chat" (opens the chat panel — a crew
      has no test run, the backend 409s). Keeping the mutation behind this helper
      is what guarantees a crew editor can never reach `startTestRun` (DoD-2). */
@@ -640,7 +642,12 @@ export function FlowEditorPage() {
      in the two layouts. */
   const runCluster = (
     <>
-      {progress && <RunChip progress={progress} />}
+      {(progress || run.isError) && (
+        <RunChip
+          progress={progress}
+          triggerError={run.isError ? runTriggerErrorMessage(run.error) : null}
+        />
+      )}
       {progress?.status === 'running' && (
         <Button
           variant="ghost"
@@ -650,22 +657,6 @@ export function FlowEditorPage() {
         >
           {cancelTestRun.isPending ? 'Stopping…' : 'Stop'}
         </Button>
-      )}
-      {progress?.error && (
-        <span className="max-w-[22ch] truncate text-sm text-danger-ink">{progress.error}</span>
-      )}
-      {run.isError && (
-        <span className="max-w-[22ch] truncate text-sm text-danger-ink">
-          {runTriggerErrorMessage(run.error)}
-        </span>
-      )}
-      {progress && progress.status !== 'running' && (
-        <Link
-          to={`/runs/${progress.runId}`}
-          className="shrink-0 text-sm font-medium text-brand-ink hover:underline"
-        >
-          View details
-        </Link>
       )}
     </>
   );
@@ -680,7 +671,13 @@ export function FlowEditorPage() {
             what it does". It stays a visible button and does not move into a
             menu — until autosave lands this is the most-pressed thing here. */}
         {!AUTOSAVE_ENABLED && (
-          <Button variant="ghost" size="sm" onClick={onSave} disabled={save.isPending}>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onSave}
+            disabled={save.isPending}
+            icon={<Save className="h-4 w-4" aria-hidden />}
+          >
             {save.isPending ? 'Saving…' : 'Save'}
           </Button>
         )}
@@ -712,6 +709,11 @@ export function FlowEditorPage() {
                 : run.mutate(undefined)
             }
             disabled={!affordance.enabled}
+            icon={
+              affordance.kind === 'test_run' ? (
+                <Play className="h-4 w-4 fill-current" aria-hidden />
+              ) : undefined
+            }
           >
             {affordance.label}
           </Button>
@@ -720,10 +722,11 @@ export function FlowEditorPage() {
               <MenuTrigger asChild>
                 <Button
                   size="sm"
-                  /* Deliberately not "Test run options": the primary half is
-                     named "Test run", and two buttons whose accessible names
-                     both contain it is one ambiguous match for every caller
-                     that asks for the run control by name. */
+                  /* Deliberately not "Run options" containing the primary
+                     name: the primary half is named "Run", and two buttons
+                     whose accessible names both contain it is one ambiguous
+                     match for every caller that asks for the run control
+                     by name. */
                   aria-label="Run options"
                   className="-ml-px rounded-l-none px-1.5"
                 >

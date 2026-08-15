@@ -1,6 +1,6 @@
 /**
  * run-affordance — the editor header's run control, decided by flow type
- * (Task 1.1, DoD-2). A pipeline offers "Test run" (POST …/test-run); a crew
+ * (Task 1.1, DoD-2). A pipeline offers "Run" (POST …/test-run); a crew
  * has no test run — the backend 409s (studio.py) because crews execute through
  * conversations — so its control is "Test chat", which focuses the always-mounted
  * crew chat panel instead of firing a run.
@@ -41,5 +41,5 @@ export function runAffordance(
     return { kind: 'test_chat', enabled: true, label: '💬 Test chat' };
   }
   const busy = Boolean(state.running || state.pending);
-  return { kind: 'test_run', enabled: !busy, label: '▶ Test run' };
+  return { kind: 'test_run', enabled: !busy, label: 'Run' };
 }

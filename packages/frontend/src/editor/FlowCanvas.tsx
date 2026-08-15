@@ -25,7 +25,15 @@ import {
   type IsValidConnection,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { PanelRightClose, PanelRightOpen, Plus, Repeat2, SlidersHorizontal } from 'lucide-react';
+import {
+  PanelRightClose,
+  PanelRightOpen,
+  Plus,
+  Redo2,
+  Repeat2,
+  SlidersHorizontal,
+  Undo2,
+} from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -41,7 +49,7 @@ import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useAttachedTools } from '../components/attachments/useAttachedTools';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
-import { useToast } from '../components/ui';
+import { Button, useToast } from '../components/ui';
 import {
   createFlow,
   getFlow,
@@ -178,6 +186,27 @@ const REFUSAL_TEXT: Record<SubflowRefusal, string> = {
 /** Half a tile, so a click or drop lands the step *centred* on the pointer.
  *  Was `{95, 24}` — half the old 190px card. */
 const DROP_OFFSET = { x: TILE_SIZE / 2, y: TILE_SIZE / 2 };
+
+/** The canvas toolbar cluster's rendered width (Add step/Undo/Redo/Move-into-
+ *  loop, below) — measured live (Playwright `boundingBox()`), not derived from
+ *  CSS: its buttons are icon-only and fixed per `flow_type`, so a documented
+ *  constant is the same trade `CanvasFurniture.tsx`'s own `MINIMAP_W`/
+ *  `CANVAS_TOP_PAD` already make for their neighbouring floating chrome.
+ *  Re-measure if a button is added/removed from the cluster. Keyed on
+ *  `flow_type` because a crew has neither Add step nor Move into loop (both
+ *  pipeline-only) — its cluster is just Undo/Redo, much narrower. */
+const TOOLBAR_CLUSTER_WIDTH_PX = { pipeline: 222, crew: 70 } as const;
+
+/** `CanvasFurniture`'s zoom-bar row width — the minimap sits *above* it and is
+ *  narrower (148px, `MINIMAP_W`), so the bar is the one that sets how far the
+ *  capability strip needs to stay clear of that corner. Same measured-not-
+ *  derived trade as `TOOLBAR_CLUSTER_WIDTH_PX`. */
+const FURNITURE_ROW_WIDTH_PX = 188;
+
+/** Breathing room between the capability strip and whichever neighbour
+ *  (toolbar cluster or `CanvasFurniture`) it's centred against — the same
+ *  scale the strip's own tiles use for their internal `gap-1.5`. */
+const READTHROUGH_NEIGHBOUR_GAP_PX = 8;
 
 function handleName(handle: string | null | undefined, prefix: 'in-' | 'out-'): string {
   if (!handle) return 'main';
@@ -374,11 +403,12 @@ const DRAWER_PAN = { duration: DRAWER_MS, ease: EASE_STANDARD } as const;
  * collapse — an in-flight composer turn or a crew-chat stream must not be
  * killed by someone asking for room.
  *
- * One control in two positions rather than two controls: collapsed it sits at
- * the top of the 40px strip, open it hangs off the panel's left edge. Both are
- * ≥44px on a coarse pointer (phase-1's touch baseline) and neither is a
- * hover-only reveal, because a control you cannot find on a tablet is a column
- * you can never get back.
+ * One control in two positions rather than two controls: both sit below the
+ * floating run rail (`top-16` / `pt-16`, the same clearance the banners use).
+ * Collapsed it is in the 40px strip; open it hangs off the panel's left edge.
+ * Both are ≥44px on a coarse pointer (phase-1's touch baseline) and neither
+ * is a hover-only reveal, because a control you cannot find on a tablet is a
+ * column you can never get back.
  */
 function DockHandle({ open, onClick }: { open: boolean; onClick: () => void }) {
   const Icon = open ? PanelRightClose : PanelRightOpen;
@@ -393,9 +423,11 @@ function DockHandle({ open, onClick }: { open: boolean; onClick: () => void }) {
         'z-30 flex items-center justify-center rounded-md border border-line-2 bg-surface text-ink-3 shadow-sm',
         'hover:border-brand hover:text-brand-ink pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]',
         open
-          ? // Hangs off the panel's left edge, over the canvas, so it reads as
-            // belonging to the panel it closes rather than to the canvas.
-            'absolute -left-3 top-3 h-7 w-7'
+          ? // Hangs entirely over the canvas, flush with the panel's left edge.
+            // `-left-3` on a 28px control left 16px sitting on the Composer
+            // lede ("Describe…"). `-translate-x-full` keeps the whole button
+            // out of the panel at both the 28px and the 44px coarse sizes.
+            'absolute left-0 top-16 h-7 w-7 -translate-x-full'
           : 'h-8 w-8',
       )}
     >
@@ -658,7 +690,7 @@ export function EditorSidePanel({
           canvas does not jump by a hair when it opens. A `display:none` panel is
           not a grid item, so exactly one of these two ever holds the column. */}
       {chatCell && !dockOpen && !configFacet && !selected && !selectedMember && onToggleDock && (
-        <div className="relative flex min-h-0 flex-col items-center border-l border-line bg-surface pt-2">
+        <div className="relative flex min-h-0 flex-col items-center border-l border-line bg-surface pt-16">
           <DockHandle open={false} onClick={onToggleDock} />
         </div>
       )}
@@ -777,7 +809,7 @@ export interface FlowCanvasProps {
   onRunFrom?: (nodeId: string) => void;
   /** Disables "Run from here" while a run is already in flight. */
   runPending?: boolean;
-  /** Fires the whole draft — the header's "Test run", reachable from ⌘K so a
+  /** Fires the whole draft — the header's "Run", reachable from ⌘K so a
    *  build/run loop never needs the mouse. Undefined for a crew, which has no
    *  test run at all (the backend 409s); the command is then absent, not
    *  disabled, because it is not a thing a crew can do. */
@@ -1822,7 +1854,7 @@ function FlowCanvasInner({
   /* What ⌘K can do right now. Built here because only the canvas knows: a crew
      has no test run, a run already in flight can't start another, and the list
      of steps is the graph. `disabledReason` rather than omission wherever the
-     command *exists* but can't fire — "why isn't Test run here?" has to have an
+     command *exists* but can't fire — "why isn't Run here?" has to have an
      answer, and a list that changes length as you work is one you stop
      trusting. */
   const commands = useMemo<Command[]>(() => {
@@ -1839,7 +1871,7 @@ function FlowCanvasInner({
       actions.push({
         id: 'test-run',
         group: 'Actions',
-        label: 'Test run',
+        label: 'Run',
         disabledReason: runPending ? 'a run is already in flight' : null,
         run: onTestRun,
       });
@@ -2355,6 +2387,17 @@ function FlowCanvasInner({
     const id = selected.data.instance.params.agent_id;
     return typeof id === 'string' && id.trim() ? id : null;
   }, [definition.flow_type, selected]);
+
+  /* The capability strip centres between the canvas toolbar cluster and
+     `CanvasFurniture`'s zoom/minimap cluster, not across the full canvas
+     width — see `ReadthroughStrip.tsx`'s `StripShell` doc. The toolbar only
+     joins the bottom row in focus mode (otherwise it docks at the top, same
+     as the ternary at its own render site below); when it's not there,
+     `leftInset` falls back to `StripShell`'s own default (no reservation). */
+  const readthroughLeftInset = focusMode
+    ? `${FLOAT_INSET_PX + TOOLBAR_CLUSTER_WIDTH_PX[definition.flow_type === 'pipeline' ? 'pipeline' : 'crew'] + READTHROUGH_NEIGHBOUR_GAP_PX}px`
+    : undefined;
+  const readthroughRightInset = `calc(${panelOpen ? 'var(--inspector-w)' : `${FLOAT_INSET_PX}px`} + ${FURNITURE_ROW_WIDTH_PX + READTHROUGH_NEIGHBOUR_GAP_PX}px)`;
 
   const showCrewChat = definition.flow_type === 'crew';
 
@@ -2996,7 +3039,7 @@ function FlowCanvasInner({
             bottom-left is the one corner nothing else in this editor claims. */}
         <div
           className={cn(
-            'absolute z-10 flex items-center gap-1 rounded-md border border-line bg-surface/95 p-1 backdrop-blur',
+            'absolute z-10 flex items-center gap-1 rounded-full border border-line bg-surface/95 p-1 backdrop-blur',
             focusMode ? 'bottom-3 left-3' : `left-3 ${FLOAT_TOP_CLASS}`,
           )}
         >
@@ -3009,16 +3052,18 @@ function FlowCanvasInner({
               a crew builds from its palette column, not from the catalogue. */}
           {definition.flow_type === 'pipeline' && (
             <>
-              <button
+              <Button
                 type="button"
+                variant="accent"
+                size="sm"
                 title="Add a step (/)"
                 disabled={composerBusy}
                 onClick={() => setPickerOpen(true)}
-                className="flex items-center gap-1.5 rounded px-2 py-1 text-sm font-semibold text-brand-ink hover:bg-brand-soft disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent pointer-coarse:min-h-[44px]"
+                icon={<Plus className="h-4 w-4" aria-hidden />}
+                className="pointer-coarse:min-h-[44px]"
               >
-                <Plus className="h-4 w-4" aria-hidden />
                 Add step
-              </button>
+              </Button>
               <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />
             </>
           )}
@@ -3028,9 +3073,9 @@ function FlowCanvasInner({
             title="Undo (⌘Z)"
             disabled={composerBusy || !canUndo(history)}
             onClick={undo}
-            className="rounded px-2 py-1 text-sm font-medium text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+            className="rounded-full p-1.5 text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
           >
-            ↶
+            <Undo2 className="h-4 w-4" aria-hidden />
           </button>
           <button
             type="button"
@@ -3038,30 +3083,32 @@ function FlowCanvasInner({
             title="Redo (⇧⌘Z)"
             disabled={composerBusy || !canRedo(history)}
             onClick={redo}
-            className="rounded px-2 py-1 text-sm font-medium text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+            className="rounded-full p-1.5 text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
           >
-            ↷
+            <Redo2 className="h-4 w-4" aria-hidden />
           </button>
           {/* T3.1. Always on a pipeline canvas, never hidden when it can't
               fire: the disabled tooltip is how an author finds out the action
               exists at all, and then why this particular selection isn't a loop
-              body yet. `title` carries the reason verbatim from the pure rule. */}
+              body yet. `title` carries the reason verbatim from the pure rule.
+              Icon-only (title carries the label) to keep this cluster from
+              growing as wide as its longest verb. */}
           {definition.flow_type === 'pipeline' && (
             <>
               <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />
               <button
                 type="button"
+                aria-label={extracting ? 'Moving into a loop…' : 'Move into a loop'}
                 title={
                   extraction.ok
-                    ? 'Run these steps once per item, in a loop of their own'
+                    ? 'Move into a loop — run these steps once per item, in a loop of their own'
                     : extraction.reason
                 }
                 disabled={composerBusy || extracting || !extraction.ok}
                 onClick={() => void moveIntoLoop()}
-                className="flex items-center gap-1.5 rounded px-2 py-1 text-sm font-medium text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+                className="rounded-full p-1.5 text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
               >
-                <Repeat2 className="h-[14px] w-[14px]" aria-hidden />
-                {extracting ? 'Moving…' : 'Move into a loop'}
+                <Repeat2 className="h-4 w-4" aria-hidden />
               </button>
             </>
           )}
@@ -3307,6 +3354,10 @@ function FlowCanvasInner({
                 ? (facet) => setConfigFacet({ agentId: readthroughAgentId, facet })
                 : undefined
             }
+            // Centres between the toolbar cluster and CanvasFurniture — see
+            // `readthroughLeftInset`/`readthroughRightInset` above.
+            leftInset={readthroughLeftInset}
+            rightInset={readthroughRightInset}
           />
         )}
         {/* Task 3.3: a selected member gets the same strip. The two can never
@@ -3322,6 +3373,8 @@ function FlowCanvasInner({
               }))
             }
             onOpenAgentFacet={(agentId, tile) => setConfigFacet({ agentId, facet: tile.kind })}
+            leftInset={readthroughLeftInset}
+            rightInset={readthroughRightInset}
           />
         )}
         </div>

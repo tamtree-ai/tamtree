@@ -66,10 +66,10 @@ describe('agentReadthrough', () => {
         { id: 'tickets', side_effecting: false },
       ],
     });
-    expect(detailFor(tiles, 'tools')).toBe('3 tools · 1 needs approval');
+    expect(detailFor(tiles, 'tools')).toBe('3 · approval');
   });
 
-  it('pluralizes the approval clause and omits it at zero', () => {
+  it('collapses to "count · approval" regardless of how many are risky, and omits it at zero', () => {
     const twoRisky = agentReadthrough(agent(), {
       tools: [
         { id: 'orders', side_effecting: true },
@@ -77,7 +77,7 @@ describe('agentReadthrough', () => {
         { id: 'tickets', side_effecting: false },
       ],
     });
-    expect(detailFor(twoRisky, 'tools')).toBe('3 tools · 2 need approval');
+    expect(detailFor(twoRisky, 'tools')).toBe('3 · approval');
 
     const noneRisky = agentReadthrough(agent(), {
       tools: [
@@ -94,12 +94,12 @@ describe('agentReadthrough', () => {
     expect(detailFor(agentReadthrough(agent({ tool_ids: ['only'] })), 'tools')).toBe('1 tool');
   });
 
-  it('uses the shared plain-language memory label', () => {
+  it('uses the strip’s own compact memory phrasing, not the Select’s fuller labels', () => {
     expect(detailFor(agentReadthrough(agent({ memory_mode: 'long_term' })), 'memory')).toBe(
-      'Full long-term memory',
+      'Long-term',
     );
     expect(detailFor(agentReadthrough(agent({ memory_mode: 'conversation' })), 'memory')).toBe(
-      'This conversation only',
+      'This chat only',
     );
   });
 
@@ -121,7 +121,7 @@ describe('agentReadthrough', () => {
     expect(byKind.knowledge.detail).toBe('No knowledge yet');
     expect(byKind.persona.detail).toBe('No persona');
     expect(byKind.guardrails.detail).toBe('No guardrails');
-    expect(byKind.memory.detail).toBe('No memory');
+    expect(byKind.memory.detail).toBe('Off');
     expect(byKind.memory.empty).toBe(true);
     for (const kind of ['tools', 'skills', 'knowledge', 'persona', 'guardrails', 'memory'] as const) {
       expect(byKind[kind].empty).toBe(true);

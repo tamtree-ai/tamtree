@@ -132,7 +132,7 @@ test.describe('canvas v4 tiles', () => {
   /* PR 2's named gate: every functional signal from the old card survives.
      The run outcome is the one that can only be checked by running. */
   test('a real run drives the badge and the outcome border', async ({ page }) => {
-    await page.getByRole('button', { name: /Test run/ }).click();
+    await page.getByRole('button', { name: /^Run$/ }).click();
     // Wait for any tile to leave `idle` — running or straight to an outcome.
     await expect
       .poll(async () => tiles(page).evaluateAll((els) => els.map((e) => e.getAttribute('data-state'))), {

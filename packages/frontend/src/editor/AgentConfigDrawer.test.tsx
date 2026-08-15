@@ -242,7 +242,7 @@ describe('AgentConfigDrawer', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
     expect(
-      await screen.findByRole('link', { name: /Tools: 2 tools · 1 needs approval/ }),
+      await screen.findByRole('link', { name: /Tools: 2 · approval/ }),
     ).toBeInTheDocument();
   });
 });

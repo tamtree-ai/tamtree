@@ -51,6 +51,7 @@
 
 import { Handle, Position, useStore, type NodeProps } from '@xyflow/react';
 import { useQuery } from '@tanstack/react-query';
+import { Pin, TriangleAlert } from 'lucide-react';
 import { memo, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 
@@ -63,7 +64,7 @@ import type { CanvasNode } from './convert';
 import { isKnowledgeBound, knowledgeSubtitle } from './knowledge-nodes';
 import { formatStepDuration } from './last-run';
 import { isChildFlowStep, subflowSubtitle, type SubflowSummary } from './subflow-nodes';
-import { Glyph, NodeIcon } from './node-icons';
+import { NodeIcon } from './node-icons';
 import { DATA_PORT_TYPES, PORT_COLORS } from './ports';
 import { splitTags, tileTags } from './tile-tags';
 import { LABEL_COLLAPSE_ZOOM, TILE_RADIUS, TILE_SIZE, tileFor, tileWash } from './tiles';
@@ -453,7 +454,7 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
             role="img"
             className="border-page bg-surface text-ink-3"
           >
-            <Glyph name="pin" size={11} strokeWidth={2} />
+            <Pin size={11} strokeWidth={2} aria-hidden />
           </Badge>
         )}
         {runStatus === 'running' && <StatusDot color="var(--brand)" label="Running" pulse />}
@@ -467,7 +468,7 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
             ariaLabel={lintMessage}
             className="bg-warn text-white"
           >
-            <Glyph name="warn" size={11} strokeWidth={2.4} />
+            <TriangleAlert size={11} strokeWidth={2.4} aria-hidden />
           </Badge>
         )}
         {/* bottom-left is reserved for the note affordance — see header. */}

@@ -1,13 +1,13 @@
 import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { Glyph, ICON_NAMES, NodeIcon, hasOwnIcon, iconNameFor } from './node-icons';
+import { NodeIcon, hasOwnIcon } from './node-icons';
 import { CATEGORY_TILE } from './tiles';
 
 /* The registered first-party node types, as of this branch. Not imported from
    anywhere — the manifests live in Python — so this list is the frontend's
-   record of what it has drawings for. A type added to the product without an
-   icon still renders (its category's glyph), and this test says so out loud
+   record of what it has an icon for. A type added to the product without an
+   icon still renders (its category's icon), and this test says so out loud
    rather than failing mysteriously. */
 const REGISTERED_TYPES = [
   'tamtree.manual_trigger',
@@ -61,37 +61,34 @@ const REGISTERED_TYPES = [
   'tamtree.respond_to_webhook',
 ];
 
-describe('node icons', () => {
+/* The eight connector types with a real vendored brand mark — Slack, GitHub
+   and Notion resolve through the brand map alone (no lucide fallback), so
+   `hasOwnIcon` covering them is what proves the brand-only path is wired,
+   not just the lucide one. */
+const BRAND_TYPES = [
+  'tamtree.slack_post_message',
+  'tamtree.gmail_send',
+  'tamtree.github_create_issue',
+  'tamtree.telegram_send_message',
+  'tamtree.notion_create_page',
+  'tamtree.google_sheets_append',
+  'tamtree.postgres_query',
+  'tamtree.s3_put_object',
+];
+
+describe('hasOwnIcon', () => {
   it('has its own drawing for every registered node type', () => {
     const missing = REGISTERED_TYPES.filter((type) => !hasOwnIcon(type));
     expect(missing).toEqual([]);
   });
 
-  it('resolves every icon name it hands out', () => {
-    for (const type of REGISTERED_TYPES) {
-      const name = iconNameFor(type);
-      expect(name, type).not.toBeNull();
-      expect(ICON_NAMES, type).toContain(name);
-    }
-  });
-
-  /* A plugin node in a category we ship still gets something meaningful,
-     rather than a hole where the icon should be. */
-  it('falls back to the category glyph for an unknown type', () => {
-    for (const category of Object.keys(CATEGORY_TILE)) {
-      const name = iconNameFor('acme.crm.sync', category);
-      expect(name, category).not.toBeNull();
-      expect(ICON_NAMES, category).toContain(name);
-    }
-  });
-
-  it('has nothing to draw for an unknown type in an unknown category', () => {
-    expect(iconNameFor('acme.crm.sync', 'Acme CRM')).toBeNull();
+  it('is false for a type this module has never heard of', () => {
+    expect(hasOwnIcon('acme.crm.sync')).toBe(false);
   });
 });
 
 describe('<NodeIcon>', () => {
-  it('renders an svg at the requested size', () => {
+  it('renders a lucide svg at the requested size', () => {
     const { container } = render(<NodeIcon type="tamtree.loop" size={44} />);
     const svg = container.querySelector('svg')!;
     expect(svg.getAttribute('width')).toBe('44');
@@ -100,9 +97,32 @@ describe('<NodeIcon>', () => {
     expect(svg.getAttribute('stroke')).toBe('currentColor');
   });
 
+  it.each(BRAND_TYPES)('renders the vendored brand mark for %s, sized via width/height', (type) => {
+    const { container } = render(<NodeIcon type={type} size={26} />);
+    const svg = container.querySelector('svg')!;
+    expect(svg.getAttribute('width'), type).toBe('26');
+    expect(svg.getAttribute('height'), type).toBe('26');
+  });
+
+  it('prefers the brand mark over the lucide fallback when both exist', () => {
+    // tamtree.gmail_send has both a brand slug (gmail) and a lucide fallback
+    // (Mail) in TYPE_ICON — the brand mark must win.
+    const { container } = render(<NodeIcon type="tamtree.gmail_send" size={26} />);
+    // The vendored Gmail mark has no `stroke="currentColor"` (it's a fixed
+    // multicolour drawing) — a lucide Mail icon would.
+    expect(container.querySelector('svg')!.getAttribute('stroke')).not.toBe('currentColor');
+  });
+
   it('never renders blank, even with no manifest and no drawing', () => {
     const { container } = render(<NodeIcon type="acme.crm.sync" size={44} />);
     expect(container.textContent).not.toBe('');
+  });
+
+  it('falls back to the category icon for an unknown type in a known category', () => {
+    for (const category of Object.keys(CATEGORY_TILE)) {
+      const { container } = render(<NodeIcon type="acme.crm.sync" manifest={{ category, kind: 'action' }} />);
+      expect(container.querySelector('svg'), category).not.toBeNull();
+    }
   });
 
   it('uses the kind glyph when the category is unknown', () => {
@@ -110,12 +130,5 @@ describe('<NodeIcon>', () => {
       <NodeIcon type="acme.crm.sync" manifest={{ category: 'Acme CRM', kind: 'trigger' }} />,
     );
     expect(container.textContent).toBe('⚡');
-  });
-});
-
-describe('<Glyph>', () => {
-  it('renders nothing for a name it does not know, rather than throwing', () => {
-    const { container } = render(<Glyph name="not-a-real-icon" />);
-    expect(container.innerHTML).toBe('');
   });
 });

@@ -351,17 +351,31 @@ const ALLOW: Record<string, string[]> = {
   /* Empty and staying that way: the D7 scale is six steps and only six. */
   'arbitrary-type': [],
   'arbitrary-radius': [],
-  /* All three are permanent, and all three are the same kind of thing: a hex
-     that is not a theme colour.
+  /* All permanent, and all the same kind of thing: a hex that is not a theme
+     colour.
        - `AppShell` and `AuthLayout` — `fill`/`stroke="#fff"` inside the brand
          mark. White on the logo, which does not follow the theme.
        - `WidgetsPage` — `DEFAULT_ACCENT`, the starting value of a colour the
          *customer* picks for their embedded widget. It is data with a hex
-         shape, not a token, and it ships to someone else's website. */
+         shape, not a token, and it ships to someone else's website.
+       - `editor/brand-marks/*` (W2.6) — the same reasoning as `AppShell`'s
+         logo, at canvas scale: eight vendored, official multicolour SVGs
+         (Slack, Gmail, GitHub, Telegram, Notion, Google Sheets, PostgreSQL,
+         AWS). Their colours are the brand, not the theme — recolouring them
+         would be the bug, not the fix (and AWS's mark is CC BY-ND, so it
+         legally can't be altered at all — see that file's header). */
   'raw-hex': [
     'src/components/auth/AuthLayout.tsx',
     'src/layouts/AppShell.tsx',
     'src/pages/WidgetsPage.tsx',
+    'src/editor/brand-marks/aws.tsx',
+    'src/editor/brand-marks/github.tsx',
+    'src/editor/brand-marks/gmail.tsx',
+    'src/editor/brand-marks/google-sheets.tsx',
+    'src/editor/brand-marks/notion.tsx',
+    'src/editor/brand-marks/postgresql.tsx',
+    'src/editor/brand-marks/slack.tsx',
+    'src/editor/brand-marks/telegram.tsx',
   ],
   /* Empty: the barrel is the only door into `components/ui`. */
   'deep-ui-import': [],

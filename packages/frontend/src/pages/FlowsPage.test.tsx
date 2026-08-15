@@ -1175,3 +1175,75 @@ describe('FlowsPage results', () => {
     );
   });
 });
+
+describe('FlowsPage sub-workflow nesting (workflow-v3 T2.4/T2.5)', () => {
+  const parent = { id: 'p', name: 'Support triage', sub_workflow_ids: ['c'] };
+  const child = { id: 'c', name: 'Enrich leads', has_subworkflow_trigger: true };
+
+  it('hides a child from the top level and reveals it under its parent', async () => {
+    // The whole point: a loop body used to sit as an indistinguishable sibling
+    // of the flow that owns it.
+    stubListingApi({ flows: [flow(parent), flow(child)] });
+    await mountFlowsPage();
+    await screen.findByText('Support triage');
+    expect(screen.queryByText('Enrich leads')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /Show the 1 sub-workflow/ }));
+    expect(await screen.findByText('Enrich leads')).toBeTruthy();
+  });
+
+  it('counts only the rows it shows', async () => {
+    // "All 2" above one visible card is arithmetic nobody can reproduce.
+    stubListingApi({ flows: [flow(parent), flow(child)] });
+    await mountFlowsPage();
+    await screen.findByText('Support triage');
+    const allTab = screen.getByRole('tab', { name: /All/ });
+    expect(allTab.textContent).toContain('1');
+  });
+
+  it('badges a child that more than one parent runs', async () => {
+    stubListingApi({
+      flows: [
+        flow({ id: 'a', name: 'Parent A', sub_workflow_ids: ['c'] }),
+        flow({ id: 'b', name: 'Parent B', sub_workflow_ids: ['c'] }),
+        flow(child),
+      ],
+    });
+    await mountFlowsPage();
+    await screen.findByText('Parent A');
+    fireEvent.click(screen.getAllByRole('button', { name: /Show the 1 sub-workflow/ })[0]);
+    expect(await screen.findByText(/Shared · 2 parents/)).toBeTruthy();
+  });
+
+  it('keeps a sub-workflow nobody runs visible, chipped', async () => {
+    // Hiding a flow with no visible parent would strand it.
+    stubListingApi({ flows: [flow({ id: 'o', name: 'Stray body', has_subworkflow_trigger: true })] });
+    await mountFlowsPage();
+    expect(await screen.findByText('Stray body')).toBeTruthy();
+    expect(screen.getByText('Sub-workflow')).toBeTruthy();
+  });
+
+  it('flattens the tree while a search is running, saying whose child is whose', async () => {
+    // A child hidden under a collapsed parent is still a flow somebody is
+    // looking for.
+    stubListingApi({ flows: [flow(parent), flow(child)] });
+    await mountFlowsPage();
+    await screen.findByText('Support triage');
+
+    fireEvent.change(screen.getByPlaceholderText(/Search/i), { target: { value: 'Enrich' } });
+    expect(await screen.findByText('Enrich leads')).toBeTruthy();
+    expect(screen.getByText(/in Support triage/)).toBeTruthy();
+  });
+
+  it('nests in table view too', async () => {
+    stubListingApi({ flows: [flow(parent), flow(child)] });
+    await mountFlowsPage();
+    await screen.findByText('Support triage');
+    fireEvent.click(screen.getByRole('radio', { name: 'Table' }));
+    await screen.findByRole('table');
+    expect(screen.queryByText('Enrich leads')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /Show the 1 sub-workflow/ }));
+    expect(await screen.findByText('Enrich leads')).toBeTruthy();
+  });
+});

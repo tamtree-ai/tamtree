@@ -44,6 +44,28 @@ function open(ui: React.ReactElement) {
   return result;
 }
 
+describe('a field’s own description (T3.21b)', () => {
+  it('shows the sentence the schema’s author wrote, under the field', () => {
+    open(
+      <InsertDataMenu
+        steps={[{ id: 'n1', name: 'Manual Trigger' }]}
+        contracts={{
+          n1: contract({
+            fields: [
+              field({ name: 'email', description: 'Where the receipt goes' }),
+              field({ name: 'billing_email' }),
+            ],
+          }),
+        }}
+        onPick={vi.fn()}
+      />,
+    );
+    // Two same-typed string fields whose names nearly match: the description is
+    // the only thing in the row that tells them apart.
+    expect(screen.getByText('Where the receipt goes')).toBeInTheDocument();
+  });
+});
+
 describe('InsertDataMenu (T3.8)', () => {
   it('shows the empty state when there are no upstream steps', () => {
     open(<InsertDataMenu steps={[]} contracts={{}} onPick={vi.fn()} />);

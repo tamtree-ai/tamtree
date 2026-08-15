@@ -301,6 +301,11 @@ class ContractField(BaseModel):
     #: A value from observed data, truncated. `None` where the contract is a
     #: declaration with nothing to show.
     sample: str | None = None
+    #: T3.21b: what the schema's author said this field is, carried through from
+    #: JSON Schema `description`. A name and a type answer "what shape is it";
+    #: only this answers "which one of the three ids is this", which is the
+    #: question an author picking a field from a menu is actually asking.
+    description: str | None = None
     children: list["ContractField"] = []
 
 
@@ -353,6 +358,7 @@ def _fields(
                 type=type_label(child),
                 required=name in required,
                 sample=render_sample(value),
+                description=_description(child),
                 children=_children(
                     child,
                     sample=value,
@@ -404,6 +410,19 @@ def _children(
                 budget=budget,
             )
     return []
+
+
+def _description(schema: Mapping[str, Any]) -> str | None:
+    """T3.21b: JSON Schema `description`, when it is a non-empty string.
+
+    Kept narrow on purpose — a `description` that is a dict or a number is a
+    hand-written schema's mistake, and rendering `str(...)` of it into a menu
+    would be worse than showing nothing.
+    """
+    value = schema.get("description")
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
 
 
 def type_label(schema: Mapping[str, Any]) -> str:

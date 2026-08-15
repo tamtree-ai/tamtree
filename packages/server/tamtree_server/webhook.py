@@ -39,6 +39,7 @@ from tamtree_server.events import TERMINAL_EVENTS
 from tamtree_server.runstore import CREW_TRIGGER_REFUSED, write_trigger_state
 from tamtree_server.studio import _tx
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps, check_budget, check_concurrency
+from tamtree_server.webhook_capture import parse_body, record_delivery
 
 __all__ = ["webhook_router"]
 
@@ -568,3 +569,54 @@ async def receive_webhook(path: str, request: Request, deps: DepsDep) -> Respons
         if isinstance(doc, dict):
             output = [item.get("json") for item in doc.get("main", [])]
     return JSONResponse({"run_id": run_id, "status": "succeeded", "output": output})
+
+
+@webhook_router.post("/webhook/test/{token}")
+async def receive_test_capture(token: str, request: Request, deps: DepsDep) -> Response:
+    """T3.7 "listen for a test event": catch one delivery, start nothing.
+
+    A deliberately separate path from the live ingress above. This one exists
+    while a flow is still a **draft** — which is the whole point, since the
+    author is describing a payload in order to build the steps that read it —
+    and it therefore must never start a run: there is no published version to
+    run, and a half-built flow reachable from a public URL is not a feature.
+
+    Answers 200 for a stored delivery, 404 for a token that is unknown,
+    expired, or has already caught one. A sender needs to see success to
+    consider the delivery made; it must not see success for a payload nobody
+    kept. `webhook_capture.py` holds the arming window and the storage rules.
+    """
+    gone = ApiError(404, "not_found", "this test URL is not listening")
+    async with deps.db.begin() as conn:
+        # The 0090 escape hatch, mirroring 0004's for the live ingress: this
+        # setting makes exactly the one requested row readable before any
+        # workspace context exists.
+        await conn.execute(
+            text("SELECT set_config('app.webhook_capture_token', :token, true)"),
+            {"token": token},
+        )
+        row = (
+            await conn.execute(
+                text("SELECT workspace_id FROM webhook_captures WHERE token = :token"),
+                {"token": token},
+            )
+        ).first()
+    if row is None:
+        raise gone
+    workspace_id = str(row.workspace_id)
+
+    body = await request.body()
+    content_type = request.headers.get("content-type")
+    payload = parse_body(body, content_type)
+    async with _tx(deps, workspace_id) as conn:
+        stored = await record_delivery(
+            conn,
+            workspace_id=workspace_id,
+            token=token,
+            payload=payload,
+            headers=dict(request.headers),
+            content_type=content_type,
+        )
+    if not stored:
+        raise gone
+    return JSONResponse({"ok": True, "captured": True}, status_code=200)

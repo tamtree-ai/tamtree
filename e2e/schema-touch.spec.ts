@@ -1,5 +1,9 @@
 /**
  * T3.11 — the schema surfaces under a finger, at the two tablet sizes.
+ * T3.22 extends the same floor onto the plan3.4 field-card redesign: the
+ * type chip, the `⋯` row menu (both its trigger and its items — Always sent,
+ * Add nested field, description, Move up/down, Duplicate, Remove all moved
+ * off the resting row and behind a tap), and the collapse chevron.
  *
  * Phase 1's touch baseline is testable on purpose: tap targets ≥ 44×44 (Apple's
  * HIG floor), no affordance that exists only on hover, and at portrait-tablet
@@ -39,6 +43,10 @@ const DEFINITION = {
           properties: {
             topic: { type: 'string', examples: ['the water cycle'] },
             seats: { type: 'integer' },
+            config: {
+              type: 'object',
+              properties: { model: { type: 'string', examples: ['claude-sonnet'] } },
+            },
           },
           required: ['topic'],
         },
@@ -110,22 +118,36 @@ for (const viewport of VIEWPORTS) {
       // The canvas labels a node by its id when the definition names none.
       await page.locator('.react-flow__node', { hasText: 'start' }).first().tap();
 
-      // The declared shape renders as rows, not a JSON textarea (T3.4).
+      // The declared shape renders as rows, not a JSON textarea (T3.4);
+      // T3.16 turns the type control into a labelled chip, not a <select>.
       const name = page.getByLabel('Field name topic');
       await expect(name).toBeVisible();
-      await expect(page.getByLabel('Type of topic')).toHaveValue('string');
+      await expect(page.getByRole('button', { name: 'Type of topic' })).toHaveText('Text');
 
       await assertTapTargets(page, '[aria-label^="Field name"]', 'field name inputs');
-      await assertTapTargets(page, '[aria-label^="Type of"]', 'type selects');
+      await assertTapTargets(page, '[aria-label^="Type of"]', 'type chips');
+      await assertTapTargets(page, '[aria-label^="More actions for"]', '⋯ menu triggers');
+      await assertTapTargets(page, '[aria-label^="Expand "], [aria-label^="Collapse "]', 'collapse chevrons');
       await assertTapTargets(page, 'button:has-text("+ Add field")', 'add field');
-      await assertTapTargets(page, 'button[aria-label^="Remove"]', 'remove buttons');
+
+      // T3.16: the destructive control moved off the resting row and into the
+      // ⋯ menu (D3) — its trigger and every item inside clear the floor too.
+      await page.getByRole('button', { name: 'More actions for seats' }).tap();
+      await assertTapTargets(page, '[role="menuitem"], [role="menuitemcheckbox"]', '⋯ menu items');
+      await page.getByRole('menuitem', { name: 'Remove' }).tap();
+      await expect(page.getByLabel('Field name seats')).toHaveCount(0);
+
+      // The type chip's own menu clears the floor too.
+      await page.getByRole('button', { name: 'Type of topic' }).tap();
+      await assertTapTargets(page, '[role="menuitem"]', 'type picker items');
+      await page.keyboard.press('Escape');
 
       // Adding a field is a tap, and the row it produces is tappable too.
       await page.getByRole('button', { name: '+ Add field' }).tap();
       const rows = page.locator('[aria-label^="Field name"]');
       await expect(rows).toHaveCount(3);
       await rows.last().fill('urgent');
-      await expect(page.getByLabel('Type of urgent')).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Type of urgent' })).toBeVisible();
     });
 
     test('the field picker fits the screen it is on', async ({ page }) => {

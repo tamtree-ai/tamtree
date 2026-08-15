@@ -60,8 +60,11 @@ export function GateStatusBanner({ flowId, publishStatus, onSettled }: GateStatu
       : 'Promotion gate passed.';
 
   return (
+    /* I5 (phase 4): floats over the canvas with the issues banner rather than
+       pushing it down — see `FlowIssuesBanner` for why. */
     <div
-      className={`flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-4 py-2 text-sm ${
+      data-testid="gate-status-banner"
+      className={`pointer-events-auto flex w-full max-w-2xl flex-wrap items-center gap-x-4 gap-y-1 rounded-btn border border-line px-4 py-2 text-sm shadow-pop backdrop-blur ${
         blocked ? 'bg-danger-soft text-danger-ink' : 'bg-warn-soft text-warn-ink'
       }`}
     >

@@ -55,7 +55,12 @@ from tamtree_engine import (
     run_options_key,
     trigger_input_key,
 )
-from tamtree_engine.activities.pipeline import SUBWORKFLOW_TRIGGER_TYPES
+from tamtree_engine.activities.pipeline import (
+    CREW_NODE_TYPES,
+    LOOP_NODE_TYPES,
+    SUBFLOW_NODE_TYPES,
+    SUBWORKFLOW_TRIGGER_TYPES,
+)
 from tamtree_sdk import FlowDefinition, Item, PluginRegistry, ToolLimits, ToolSpec, WorkspaceContext
 from tamtree_sdk.ids import uuid7
 from temporalio.exceptions import WorkflowAlreadyStartedError
@@ -81,6 +86,12 @@ from tamtree_server.code_run import (
 from tamtree_server.events import run_sse_frames
 from tamtree_server.publishing import dispatch_promotion, stage_publish
 from tamtree_server.ratelimit import KeyLimits, RateLimited
+from tamtree_server.schema_gen import (
+    SchemaGenIn,
+    SchemaGenOut,
+    build_schema_messages,
+    parse_schema_reply,
+)
 from tamtree_server.settings import Settings
 from tamtree_server.step_contract import (
     StepContractOut,
@@ -113,6 +124,12 @@ from tamtree_server.v1 import (
     post_conversation_message,
     post_run_decision,
     validate_definition_for_workspace,
+)
+from tamtree_server.webhook_capture import (
+    arm_capture,
+    capture_url,
+    read_capture,
+    release_capture,
 )
 
 __all__ = ["studio_flows_router"]
@@ -196,6 +213,12 @@ class StudioFlowOut(BaseModel):
     # run it as a Run Sub-workflow target or a Loop body? Read from the
     # published definition when there is one, else the draft (see `_FLOW_SELECT`).
     has_subworkflow_trigger: bool = False
+    # Workflow-v3 phase 2 (T2.2): the ids of the flows this one runs as children
+    # (Loop bodies, Run Sub-workflow targets, Crews), so `/flows` can nest them
+    # under their parent. Draft-first, deliberately unlike the flag above — see
+    # `_SUB_WORKFLOW_IDS`. Ids of deleted flows are not filtered out here; the
+    # listing tolerates a dangling id rather than paying for a join.
+    sub_workflow_ids: list[str] = []
     folder_id: str | None = None  # flow organization (P9.3)
     description: str | None = None  # EntityCard's description slot (listing conformance)
     tags: list[FlowTagOut] = []
@@ -512,6 +535,40 @@ _HAS_SUBWORKFLOW_TRIGGER = (
     " AS has_subworkflow_trigger,"
 )
 
+# Workflow-v3 phase 2 (T2.2): which flows this one runs as children, so `/flows`
+# can nest a loop body under the flow that owns it instead of listing it as an
+# indistinguishable sibling. Derived rather than stored for the same reason the
+# flag above is: a `parent_flow_id` column would need a backfill plus a hook in
+# every create/update/duplicate/rollback/import path, and would still drift on
+# whichever path was missed. This cannot drift — it *is* the definition.
+_CHILD_FLOW_NODE_LITERALS = ", ".join(
+    f"'{name}'" for name in sorted(CREW_NODE_TYPES | SUBFLOW_NODE_TYPES | LOOP_NODE_TYPES)
+)
+
+# Deliberately **draft-first**, the opposite of `_HAS_SUBWORKFLOW_TRIGGER` above.
+# The flag answers "what would run", so it reads the published definition; this
+# answers "what is the author building", and the listing must nest a Loop added
+# five minutes ago and not yet published. `NULLIF` treats the `'{}'` seed as
+# "no draft yet" — the same reading `_flow_out` gives it — and falls back to the
+# published definition so a code-managed flow with no studio draft still nests.
+_SUBFLOW_PARENT_DEFINITION = "COALESCE(NULLIF(f.draft_definition, '{}'::jsonb), v.definition)"
+
+# The child's id lives under `crew_flow_id` for a Crew step and `flow_id` for
+# Loop and Sub-workflow; `COALESCE` takes whichever the node carries. `DISTINCT`
+# because one parent may run the same child from several steps and the listing
+# wants the set, not the multiset; `ORDER BY` so the array is stable across
+# reads and a test can assert it literally.
+_SUB_WORKFLOW_IDS = (
+    " (SELECT COALESCE(jsonb_agg(DISTINCT child.id ORDER BY child.id), '[]'::jsonb)"
+    "  FROM jsonb_array_elements("
+    f"   CASE WHEN jsonb_typeof({_SUBFLOW_PARENT_DEFINITION} -> 'nodes') = 'array'"
+    f"        THEN {_SUBFLOW_PARENT_DEFINITION} -> 'nodes' ELSE '[]'::jsonb END) AS node(value)"
+    "  CROSS JOIN LATERAL (SELECT COALESCE(node.value -> 'params' ->> 'flow_id',"
+    "    node.value -> 'params' ->> 'crew_flow_id') AS id) AS child"
+    f"  WHERE node.value ->> 'type' IN ({_CHILD_FLOW_NODE_LITERALS})"
+    "    AND child.id IS NOT NULL) AS sub_workflow_ids,"
+)
+
 _FLOW_SELECT = (
     "SELECT f.id, f.name, f.flow_type, f.draft_definition, f.task_queue, f.is_active,"
     " f.created_at, f.updated_at, f.folder_id, f.description,"
@@ -519,6 +576,7 @@ _FLOW_SELECT = (
     " (SELECT lv.status FROM flow_versions lv WHERE lv.flow_id = f.id"
     "  ORDER BY lv.version DESC LIMIT 1) AS latest_status,"
     f"{_HAS_SUBWORKFLOW_TRIGGER}"
+    f"{_SUB_WORKFLOW_IDS}"
     " (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', t.id, 'name', t.name)"
     "   ORDER BY t.name), '[]'::jsonb) FROM flow_tags ft JOIN tags t ON t.id = ft.tag_id"
     "  WHERE ft.flow_id = f.id) AS tags, f.managed_by"
@@ -553,6 +611,7 @@ def _flow_out(row: Any) -> StudioFlowOut:
         is_active=row.is_active,
         publish_status=_publish_status(getattr(row, "latest_status", None)),
         has_subworkflow_trigger=bool(row.has_subworkflow_trigger),
+        sub_workflow_ids=[str(child) for child in (row.sub_workflow_ids or [])],
         folder_id=str(row.folder_id) if row.folder_id is not None else None,
         description=row.description,
         tags=[FlowTagOut(id=str(t["id"]), name=t["name"]) for t in row.tags],
@@ -1920,6 +1979,87 @@ async def step_contract(
     )
 
 
+class WebhookCaptureOut(BaseModel):
+    """T3.7: the state of one step's "listen for a test event" window."""
+
+    #: False when nothing is armed — the resting state, and not an error.
+    armed: bool
+    #: Where a sender should post. `None` once nothing is armed.
+    url: str | None = None
+    expires_at: str | None = None
+    #: True once the window has closed with nothing caught — a different
+    #: sentence from "not armed", and the one the author needs.
+    expired: bool = False
+    captured_at: str | None = None
+    #: The delivery, as JSON. `None` until one arrives.
+    payload: Any | None = None
+
+
+def _capture_out(row: dict[str, Any] | None, public_url: str) -> WebhookCaptureOut:
+    if row is None:
+        return WebhookCaptureOut(armed=False)
+    expires_at = row["expires_at"]
+    captured_at = row["captured_at"]
+    expired = captured_at is None and expires_at is not None and expires_at <= datetime.now(UTC)
+    return WebhookCaptureOut(
+        armed=True,
+        url=capture_url(public_url, str(row["token"])),
+        expires_at=expires_at.isoformat() if expires_at else None,
+        expired=expired,
+        captured_at=captured_at.isoformat() if captured_at else None,
+        payload=row["payload"],
+    )
+
+
+@studio_flows_router.post("/flows/{flow_id}/steps/{node_id}/webhook-capture")
+async def arm_webhook_capture(
+    flow_id: str, node_id: str, ctx: WorkspaceDep, deps: DepsDep
+) -> WebhookCaptureOut:
+    """T3.7: start listening for one test delivery, on a disposable URL.
+
+    Editor-only and draft-only by design — the whole point is to describe a
+    payload *before* the flow is published. Nothing here registers a webhook,
+    and a delivery to this URL never starts a run
+    (`webhook_capture.py` carries the reasoning and the two product calls).
+
+    Editor role is enforced centrally by `enforce_studio_authz` via the route's
+    `STUDIO_AUTHZ_MATRIX` entry, like every other write here."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        row = await arm_capture(
+            conn, workspace_id=ctx.workspace_id, flow_id=flow_id, node_id=node_id
+        )
+    return _capture_out(row, Settings().public_url)
+
+
+@studio_flows_router.get("/flows/{flow_id}/steps/{node_id}/webhook-capture")
+async def get_webhook_capture(
+    flow_id: str, node_id: str, ctx: WorkspaceDep, deps: DepsDep
+) -> WebhookCaptureOut:
+    """T3.7: has anything arrived yet? Polled by the editor while a window is
+    open; answers `armed: false` for a step that never armed one, which is the
+    resting state rather than a 404."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        row = await read_capture(
+            conn, workspace_id=ctx.workspace_id, flow_id=flow_id, node_id=node_id
+        )
+    return _capture_out(row, Settings().public_url)
+
+
+@studio_flows_router.delete("/flows/{flow_id}/steps/{node_id}/webhook-capture", status_code=204)
+async def stop_webhook_capture(
+    flow_id: str, node_id: str, ctx: WorkspaceDep, deps: DepsDep
+) -> Response:
+    """T3.7: stop listening, and drop what was caught. Deleting the payload is
+    the point, not a side effect — a webhook body is usually somebody's real
+    data, and "I'm done with this" has to mean it is gone."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        await release_capture(conn, workspace_id=ctx.workspace_id, flow_id=flow_id, node_id=node_id)
+    return Response(status_code=204)
+
+
 @studio_flows_router.post("/flows/{flow_id}/nodes/{node_id}/test-code")
 async def test_code(
     flow_id: str,
@@ -2163,6 +2303,113 @@ async def generate_code(
 
     return CodeGenOut(
         code=code,
+        summary=sanitize_error(summary) if summary else "",
+        model_profile_id=str(raw.get("id")) if raw.get("id") else None,
+        usage=usage,
+    )
+
+
+@studio_flows_router.post("/flows/{flow_id}/nodes/{node_id}/infer-output-schema")
+async def infer_output_schema(
+    flow_id: str,
+    node_id: str,
+    body: SchemaGenIn,
+    request: Request,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+) -> SchemaGenOut:
+    """T3.10 (AI half): guess what a Code step produces by reading its source.
+
+    The deterministic half is the better answer whenever it applies — run the
+    step and adopt the shape that actually came out. This is the fallback for a
+    step with no run to adopt: one needing a credential nobody has wired, one
+    with side effects, one written before its upstream exists.
+
+    Gate order is `generate_code`'s, for the same reason — it is the same kind of
+    call: authz (centrally, via `STUDIO_AUTHZ_MATRIX`) → budget → rate limit →
+    resolve profile → the call. It shares the codegen rate bucket deliberately:
+    the cap exists because each call spends provider money, and a second endpoint
+    with its own allowance would just widen the hole.
+
+    Executes nothing, so — like `generate_code` and unlike `test-code` — it is
+    not refused on the hosted profile. The result is a *param value*, not code."""
+    if body.language not in ("python", "javascript"):
+        raise ApiError(422, "validation_error", f"unknown language {body.language!r}")
+    if not body.code.strip():
+        raise ApiError(422, "validation_error", "Write some code first — there's nothing to read.")
+
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await check_budget(conn, ctx.workspace_id)  # P4.9: 402 before spending
+    await _check_code_gen_rate(request, ctx.workspace_id)  # TI-6: 429 at the cap
+
+    if deps.crypto is None:
+        raise ApiError(503, "unavailable", "AI generation isn't configured on this deployment.")
+    from tamtree_server.modelresolver import PostgresModelResolver
+
+    resolver = PostgresModelResolver(deps.db, deps.crypto)
+    raw = await resolver.resolve_profile(ctx.workspace_id, body.model_profile)
+    if raw is None:
+        raise ApiError(
+            422,
+            "validation_error",
+            "No model is set up for this workspace yet. Add one under Models first.",
+        )
+
+    input_names, _packages = await _code_node_context(deps, ctx.workspace_id, flow_id, node_id)
+    _, sample_items = await _code_run_scope(deps, ctx.workspace_id, flow_id, node_id, None)
+    # MC-7, exactly as codegen: the sample is redacted before it leaves the
+    # deployment, and the slot is dropped entirely when no PII detector is wired.
+    sample = await apply_redactor(
+        redact_sample(sample_items),
+        deps.registry.guardrails().get("pii"),
+        ctx.workspace_id,
+    )
+    messages = build_schema_messages(
+        body.code, language=body.language, input_names=input_names, sample=sample
+    )
+
+    from tamtree_ai.models import ModelProfile, build_router
+
+    profile = ModelProfile.model_validate(raw)
+    try:
+        # `cast` for the same reason as `generate_code`: LiteLLM types `messages`
+        # as a union of provider TypedDicts.
+        response = await build_router([profile]).acompletion(
+            model=profile.name, messages=cast(Any, messages)
+        )
+    except Exception as error:  # TI-7: a provider error must not carry its payload
+        logger.warning("schema.infer provider call failed", exc_info=True)
+        raise ApiError(
+            502, "upstream_error", "The model couldn't be reached. Try again in a moment."
+        ) from error
+
+    schema, summary = parse_schema_reply(str(response.choices[0].message.content or ""))
+    raw_usage = getattr(response, "usage", None)
+    usage = {
+        "tokens_in": int(getattr(raw_usage, "prompt_tokens", 0) or 0),
+        "tokens_out": int(getattr(raw_usage, "completion_tokens", 0) or 0),
+    }
+
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await record_audit(
+            conn,
+            ctx,
+            # SEC-H1. `found` rather than the schema itself: the audit log is not
+            # where a param value belongs, and whether the assist produced
+            # anything is the part worth being able to ask about later.
+            action="schema.ai_infer",
+            target_type="flow_node",
+            target_id=f"{flow_id}:{node_id}",
+            metadata={
+                "language": body.language,
+                "model_profile_id": raw.get("id"),
+                "found": schema is not None,
+                **usage,
+            },
+        )
+
+    return SchemaGenOut(
+        json_schema=schema,
         summary=sanitize_error(summary) if summary else "",
         model_profile_id=str(raw.get("id")) if raw.get("id") else None,
         usage=usage,

@@ -119,25 +119,19 @@ const UNRESTRICTED_POLICY = {
 // Per-mount policy state so PUT/DELETE round-trip through the stub like the API.
 let egressPolicy: typeof UNRESTRICTED_POLICY = UNRESTRICTED_POLICY;
 
-function mount(role: string) {
+/** The sections are URLs under `/settings` now, not tabs on one page — so a
+ *  test opens one by mounting at it. `/settings` itself is the card hub. */
+function mount(role: string, path = '/settings') {
   const fetchMock = stubApi(role);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/settings']}>
+      <MemoryRouter initialEntries={[path]}>
         <SettingsPage />
       </MemoryRouter>
     </QueryClientProvider>,
   );
   return fetchMock;
-}
-
-// Radix Tabs (task 6.1) switches on mousedown, not click — a bare
-// fireEvent.click never dispatches mousedown.
-async function selectTab(name: string) {
-  const tab = await screen.findByRole('tab', { name });
-  fireEvent.mouseDown(tab, { button: 0 });
-  fireEvent.click(tab);
 }
 
 afterEach(() => {
@@ -146,44 +140,85 @@ afterEach(() => {
 });
 
 describe('SettingsPage', () => {
-  it('shows an admin-only empty state for non-admins', async () => {
-    mount('editor');
-    // Now an EmptyState title, which takes no trailing period.
-    expect(await screen.findByText('Workspace settings are admin-only')).toBeTruthy();
-    expect(screen.queryByRole('tab', { name: 'Members' })).toBeNull();
+  it('gives the hub its own page heading', async () => {
+    mount('admin');
+    expect(await screen.findByRole('heading', { name: 'Settings', level: 1 })).toBeTruthy();
   });
 
-  it('renders the tabs and workspace name for an admin', async () => {
+  it('shows every hub card to an admin', async () => {
     mount('admin');
-    expect(await screen.findByRole('tab', { name: 'Workspace' })).toBeTruthy();
-    expect(screen.getByRole('tab', { name: 'Members' })).toBeTruthy();
-    expect(screen.getByRole('tab', { name: 'API keys' })).toBeTruthy();
-    expect(screen.getByRole('tab', { name: 'Code security' })).toBeTruthy();
-    expect(screen.getByRole('tab', { name: 'Audit log' })).toBeTruthy();
+    for (const name of ['Workspace', 'Members', 'API keys', 'Code security', 'Audit log']) {
+      expect(await screen.findByRole('link', { name })).toBeTruthy();
+    }
+    // Budgets and Observability moved here off the sidebar.
+    expect(screen.getByRole('link', { name: 'Budgets' })).toHaveAttribute('href', '/budgets');
+    expect(screen.getByRole('link', { name: 'Observability' })).toHaveAttribute(
+      'href',
+      '/settings/observability',
+    );
+  });
+
+  /* A viewer still reads spend and traces (OB-T8); the admin surfaces are not
+     offered to them at all, rather than offered and then refused. */
+  it('shows a non-admin only the cards they may open', async () => {
+    mount('editor');
+    expect(await screen.findByRole('link', { name: 'Budgets' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Observability' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Members' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'API keys' })).toBeNull();
+    expect(screen.getByText('The rest of Settings is admin-only')).toBeTruthy();
+  });
+
+  it('shows the admin-only empty state when a non-admin opens a gated section', async () => {
+    mount('editor', '/settings/members');
+    expect(await screen.findByText('This setting is admin-only')).toBeTruthy();
+  });
+
+  it('falls back to the hub for an unknown section', async () => {
+    mount('admin', '/settings/nonsense');
+    expect(await screen.findByRole('link', { name: 'Members' })).toBeTruthy();
+  });
+
+  it('opens the workspace section at its own URL, under its own heading', async () => {
+    mount('admin', '/settings/workspace');
+    expect(await screen.findByRole('heading', { name: 'Workspace', level: 1 })).toBeTruthy();
     await waitFor(() =>
       expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Acme Support'),
     );
   });
 
-  it('hides admin and owner role options from a non-owner admin', async () => {
+  it('offers the design-reference cards', async () => {
     mount('admin');
-    await selectTab('Members');
+    expect(await screen.findByRole('link', { name: 'Foundations' })).toHaveAttribute(
+      'href',
+      '/foundations',
+    );
+    expect(screen.getByRole('link', { name: 'Sample listing' })).toHaveAttribute(
+      'href',
+      '/foundations/list',
+    );
+    expect(screen.getByRole('link', { name: 'Sample form' })).toHaveAttribute(
+      'href',
+      '/foundations/form',
+    );
+  });
+
+  it('hides admin and owner role options from a non-owner admin', async () => {
+    mount('admin', '/settings/members');
     const select = (await screen.findByLabelText('Role for the new member')) as HTMLSelectElement;
     const options = [...select.querySelectorAll('option')].map((o) => o.textContent);
     expect(options).toEqual(['Viewer', 'Editor']);
   });
 
   it('offers admin and owner role options to an owner', async () => {
-    mount('owner');
-    await selectTab('Members');
+    mount('owner', '/settings/members');
     const select = (await screen.findByLabelText('Role for the new member')) as HTMLSelectElement;
     const options = [...select.querySelectorAll('option')].map((o) => o.textContent);
     expect(options).toEqual(['Viewer', 'Editor', 'Admin', 'Owner']);
   });
 
   it('reveals an invite link exactly once after creating an invite', async () => {
-    mount('admin');
-    await selectTab('Members');
+    mount('admin', '/settings/members');
     fireEvent.change(await screen.findByLabelText('Email'), {
       target: { value: 'new@acme.com' },
     });
@@ -194,9 +229,8 @@ describe('SettingsPage', () => {
     expect(screen.getByText(/shown only once/i)).toBeTruthy();
   });
 
-  it('reveals a new API key once on the keys tab', async () => {
-    mount('admin');
-    await selectTab('API keys');
+  it('reveals a new API key once on the API keys section', async () => {
+    mount('admin', '/settings/keys');
     fireEvent.change(await screen.findByLabelText('Name'), {
       target: { value: 'Zapier' },
     });
@@ -207,8 +241,7 @@ describe('SettingsPage', () => {
   });
 
   it('sends the chosen scopes when creating a key', async () => {
-    const fetchMock = mount('admin');
-    await selectTab('API keys');
+    const fetchMock = mount('admin', '/settings/keys');
     fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'CI key' } });
     // default scopes are run:flow, read:runs, write:flows — add admin
     fireEvent.click(screen.getByLabelText('Full access'));
@@ -228,16 +261,14 @@ describe('SettingsPage', () => {
     });
   });
 
-  it('shows the unrestricted default and no Remove button on the Code security tab', async () => {
-    mount('admin');
-    await selectTab('Code security');
+  it('shows the unrestricted default and no Remove button in Code security', async () => {
+    mount('admin', '/settings/code');
     expect(await screen.findByText(/No bound is set yet/i)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /remove restriction/i })).toBeNull();
   });
 
   it('sends the typed hosts and full-access choice when saving a policy', async () => {
-    const fetchMock = mount('admin');
-    await selectTab('Code security');
+    const fetchMock = mount('admin', '/settings/code');
 
     fireEvent.click(await screen.findByLabelText(/allow full internet access/i));
     fireEvent.change(screen.getByLabelText('Allowed websites'), {
@@ -262,8 +293,7 @@ describe('SettingsPage', () => {
   });
 
   it('save is disabled until something is edited', async () => {
-    mount('admin');
-    await selectTab('Code security');
+    mount('admin', '/settings/code');
     expect(await screen.findByRole('button', { name: 'Save policy' })).toBeDisabled();
   });
 });

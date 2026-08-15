@@ -42,7 +42,8 @@ test('WM3/WM6 workspace switch end-to-end', async ({ page, browser }) => {
   // -- A invites B (existing account) as an editor ----------------------------
   await page.getByRole('link', { name: 'Settings' }).click();
   await page.waitForURL('**/settings');
-  await page.getByRole('tab', { name: 'Members' }).click();
+  // Settings is a hub of cards now; Members is its own page under it.
+  await page.getByRole('link', { name: 'Members' }).click();
   await page.getByLabel('Email', { exact: true }).fill(B.email);
   await page.getByLabel('Role for the invite').selectOption('editor');
   await page.getByRole('button', { name: 'Create invite' }).click();
@@ -59,7 +60,10 @@ test('WM3/WM6 workspace switch end-to-end', async ({ page, browser }) => {
 
   // -- B now lands in the inviting workspace (Ada's), as an editor ------------
   await expect(bPage.getByText("Owner Ada's workspace")).toBeVisible();
-  await expect(bPage.getByRole('link', { name: 'Settings' })).toHaveCount(0); // editor: no Settings
+  /* Settings is in the rail for everyone now — the hub carries the two cards a
+     non-admin may read. What an editor does not get is the admin sections. */
+  await expect(bPage.getByRole('link', { name: 'Settings' })).toBeVisible();
+  await expect(bPage.getByRole('link', { name: 'Members', exact: true })).toHaveCount(0);
   await openSwitcher(bPage);
   await expect(bPage.getByText("Owner Ben's workspace")).toBeVisible(); // the other membership
   await bPage.screenshot({ path: `${SHOTS}/1-switcher-open.png` });
@@ -70,11 +74,14 @@ test('WM3/WM6 workspace switch end-to-end', async ({ page, browser }) => {
   await expect(bPage.getByRole('link', { name: 'Settings' })).toBeVisible();
   await expect(bPage.getByText("Owner Ben's workspace")).toBeVisible();
 
-  // -- switch back to Ada's workspace: editor again → Settings link gone -------
+  // -- switch back to Ada's workspace: editor again → the admin cards go -------
   await openSwitcher(bPage);
   await bPage.getByText("Owner Ada's workspace").click();
   await bPage.waitForURL('**/dashboard');
-  await expect(bPage.getByRole('link', { name: 'Settings' })).toHaveCount(0);
+  await bPage.goto('/settings');
+  await expect(bPage.getByRole('link', { name: 'Budgets', exact: true })).toBeVisible();
+  await expect(bPage.getByRole('link', { name: 'Members', exact: true })).toHaveCount(0);
+  await bPage.goto('/dashboard');
 
   // -- reload lands in the last-used workspace (Ada's) ------------------------
   await bPage.reload();

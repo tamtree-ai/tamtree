@@ -39,7 +39,7 @@ const ROUTES = Object.keys(FINGERPRINTS);
 
 describe('foundations pages are dev-only', () => {
   const app = readFileSync(resolve(ROOT, 'src/App.tsx'), 'utf8');
-  const shell = readFileSync(resolve(ROOT, 'src/layouts/AppShell.tsx'), 'utf8');
+  const settings = readFileSync(resolve(ROOT, 'src/pages/SettingsPage.tsx'), 'utf8');
 
   it.each(ROUTES)('guards the %s route with a static DEV check', (route) => {
     // Static, not a variable: `const dev = import.meta.env.DEV` defeats the
@@ -50,16 +50,22 @@ describe('foundations pages are dev-only', () => {
     );
   });
 
-  it.each(ROUTES)('guards the %s nav link with a static DEV check', (route) => {
-    const path = route.replace(/\//g, '\\/');
-    // Whitespace-tolerant on purpose: this pins the *guard* and the route it
-    // wraps, not the formatter's line breaks. Adding an `excludes` array to a
-    // link should not be able to fail a tree-shaking test.
-    expect(shell).toMatch(
-      new RegExp(
-        `\\{import\\.meta\\.env\\.DEV && \\(?\\s*<SidebarLink\\s+item=\\{\\{\\s*to: '${path}'`,
-      ),
-    );
+  /* The three links are Settings hub cards now, not sidebar entries: one
+     `DEV_CARDS` array, rendered from one place, behind one guard. So this pins
+     the route into that array and the array's single render behind the static
+     check — rather than a per-link JSX shape, which is what it used to match and
+     what a reformat could break. */
+  it.each(ROUTES)('guards the %s hub link with a static DEV check', (route) => {
+    const cards = /const DEV_CARDS: HubCard\[\] = \[[\s\S]*?\n\];/.exec(settings);
+    expect(cards, 'no DEV_CARDS array in SettingsPage.tsx').toBeTruthy();
+    expect(cards![0]).toContain(`to: '${route}'`);
+
+    // Exactly one render, and it sits inside the guard. A second, unguarded
+    // `.map` would keep the array — and the links — alive in the bundle.
+    expect(settings.match(/DEV_CARDS\.map/g)).toHaveLength(1);
+    // Static, not a variable: `const dev = import.meta.env.DEV` defeats the
+    // substitution and the subtree survives into the bundle.
+    expect(settings).toMatch(/\{import\.meta\.env\.DEV && \([\s\S]{0,400}?DEV_CARDS\.map/);
   });
 
   it('fingerprints every dev-only page it guards', () => {

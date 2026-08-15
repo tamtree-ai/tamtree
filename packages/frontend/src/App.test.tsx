@@ -18,6 +18,9 @@ function renderAt(path: string) {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  // The sidebar remembers which nav groups are folded (lib/nav-groups), so a
+  // test that opens one must not decide the next test's starting state.
+  localStorage.clear();
 });
 
 describe('App', () => {
@@ -148,18 +151,14 @@ describe('App', () => {
       }),
     );
     renderAt('/dashboard');
-    for (const label of [
-      'Workflows',
-      'Agents',
-      'Skills',
-      'Knowledge',
-      'Runs',
-      'Evaluations',
-      'Trust',
-      'Tools & MCP',
-      'Models',
-      'Settings',
-    ]) {
+    // Overview and Build are always expanded; Advanced, Quality and Connect
+    // fold, and start folded, so their destinations arrive when opened.
+    for (const label of ['Workflows', 'Agents', 'Skills', 'Knowledge', 'Trust', 'Runs', 'Settings']) {
+      expect(await screen.findByRole('link', { name: label })).toBeInTheDocument();
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    for (const label of ['Evaluations', 'Personas', 'Widgets', 'Tools & MCP', 'Models']) {
       expect(await screen.findByRole('link', { name: label })).toBeInTheDocument();
     }
     expect(screen.getByText('Ada')).toBeInTheDocument();
@@ -191,6 +190,10 @@ describe('App', () => {
       }),
     );
     renderAt('/plugins');
+    /* Extensions sits in Connect, which is folded by default and is *not*
+       unfolded by the route — a fold is the user's standing answer (see
+       `lib/nav-groups`). So open the group, then read the link. */
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
     await waitFor(() => {
       expect(screen.getByRole('link', { name: 'Extensions' })).toHaveAttribute(
         'aria-current',

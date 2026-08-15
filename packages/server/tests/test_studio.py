@@ -176,6 +176,69 @@ async def test_flow_draft_crud_roundtrip(api: httpx.AsyncClient) -> None:
     assert (await api.get(f"/api/flows/{flow['id']}")).status_code == 404
 
 
+async def test_flow_reports_the_children_it_runs(api: httpx.AsyncClient) -> None:
+    """Workflow-v3 T2.2: `sub_workflow_ids` is what lets `/flows` nest a loop
+    body under the flow that owns it. Derived from the definition on every
+    read, so it cannot drift the way a stored `parent_flow_id` would."""
+    child = await _create_flow(api, name="enrich leads")
+    crew_child = await _create_flow(api, name="triage crew")
+    plain = await _create_flow(api, name="ordinary flow")
+    assert plain["sub_workflow_ids"] == []
+
+    # All three child-flow step types, and both param spellings: Loop and
+    # Sub-workflow keep the id in `flow_id`, Crew in `crew_flow_id`.
+    parent_definition = dict(
+        DRAFT_DEFINITION,
+        nodes=[
+            DRAFT_DEFINITION["nodes"][0],
+            {
+                "id": "each",
+                "type": "tamtree.loop",
+                "position": [1.0, 0.0],
+                "params": {"flow_id": child["id"]},
+            },
+            {
+                "id": "again",
+                "type": "tamtree.subworkflow",
+                "position": [2.0, 0.0],
+                "params": {"flow_id": child["id"]},
+            },
+            {
+                "id": "crew",
+                "type": "tamtree.crew",
+                "position": [3.0, 0.0],
+                "params": {"crew_flow_id": crew_child["id"]},
+            },
+        ],
+        connections=[],
+        nodes_in_order=["start", "each", "again", "crew"],
+    )
+    created = await api.post(
+        "/api/flows", json={"name": "parent", "definition": parent_definition}, headers=CSRF
+    )
+    assert created.status_code == 201, created.text
+    parent = created.json()
+
+    # Two steps run the same child; the listing wants the set, not the multiset.
+    assert parent["sub_workflow_ids"] == sorted([child["id"], crew_child["id"]])
+
+    # Draft-first, deliberately unlike `has_subworkflow_trigger`: a Loop added
+    # and not yet published must still nest, or `/flows` shows a stale tree.
+    assert parent["published_version"] == 0
+    listed = (await api.get("/api/flows")).json()["items"]
+    children = {item["id"]: item["sub_workflow_ids"] for item in listed}
+    assert children[parent["id"]] == sorted([child["id"], crew_child["id"]])
+    assert children[child["id"]] == []
+    assert children[plain["id"]] == []
+
+    # A reference to a flow that no longer exists is kept, not filtered: the
+    # listing tolerates a dangling id and the canvas card flags it.
+    removed = await api.delete(f"/api/flows/{crew_child['id']}", headers=CSRF)
+    assert removed.status_code in (200, 204), removed.text
+    after = (await api.get(f"/api/flows/{parent['id']}")).json()
+    assert crew_child["id"] in after["sub_workflow_ids"]
+
+
 async def test_flow_reports_whether_it_is_callable_as_a_subworkflow(
     api: httpx.AsyncClient,
 ) -> None:

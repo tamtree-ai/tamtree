@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { useWorkspaceGuard, type SessionUser, type WorkspaceMembership } from '../lib/session';
 import { AppShell, WorkspaceSwitcher } from './AppShell';
@@ -250,18 +250,103 @@ const current = (name: string) =>
   screen.getByRole('link', { name }).getAttribute('aria-current');
 
 describe('AppShell sidebar', () => {
-  it('marks only Observability on /settings/observability', async () => {
+  afterEach(() => localStorage.clear());
+
+  /* Observability used to be a rail entry of its own, carved back out of
+     Settings by `excludes`. It is a Settings card now, so the one entry covers
+     every `/settings/*` page — including its own. */
+  it('marks Settings on /settings/observability', async () => {
     mountShell('/settings/observability');
-    await screen.findByRole('link', { name: 'Settings' });
-    expect(current('Observability')).toBe('page');
-    expect(current('Settings')).toBeNull();
+    expect(await screen.findByRole('link', { name: 'Settings' })).toBeInTheDocument();
+    expect(current('Settings')).toBe('page');
+    expect(screen.queryByRole('link', { name: 'Observability' })).toBeNull();
   });
 
   it('still marks Settings on /settings and its other children', async () => {
     mountShell('/settings/members');
     await screen.findByRole('link', { name: 'Settings' });
     expect(current('Settings')).toBe('page');
-    expect(current('Observability')).toBeNull();
+  });
+
+  it('opens Overview and Build but folds Quality and Connect on a first visit', async () => {
+    mountShell('/dashboard');
+    expect(await screen.findByRole('link', { name: 'Home' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Workflows' })).toBeInTheDocument();
+    // Trust moved into Build, so it is always visible now.
+    expect(screen.getByRole('link', { name: 'Trust' })).toBeInTheDocument();
+    for (const group of ['Advanced', 'Quality', 'Connect']) {
+      expect(screen.getByRole('button', { name: group })).toHaveAttribute(
+        'aria-expanded',
+        'false',
+      );
+    }
+    expect(screen.queryByRole('link', { name: 'Evaluations' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Personas' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Tools & MCP' })).toBeNull();
+  });
+
+  /* Overview and Build are where the work is: always open, with no control to
+     close them and nothing remembered about them. */
+  it('gives Overview and Build no toggle at all', async () => {
+    mountShell('/dashboard');
+    await screen.findByRole('link', { name: 'Home' });
+    expect(screen.queryByRole('button', { name: 'Overview' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Build' })).toBeNull();
+  });
+
+  it('keeps Overview and Build open even against stored state claiming otherwise', async () => {
+    localStorage.setItem('tamtree.nav.collapsed', JSON.stringify(['Overview', 'Build']));
+    mountShell('/dashboard');
+    expect(await screen.findByRole('link', { name: 'Home' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Workflows' })).toBeInTheDocument();
+  });
+
+  it('toggles a foldable group and remembers it', async () => {
+    const view = mountShell('/dashboard');
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+    expect(screen.getByRole('link', { name: 'Models' })).toBeInTheDocument();
+
+    view.unmount();
+    mountShell('/dashboard');
+    expect(await screen.findByRole('link', { name: 'Models' })).toBeInTheDocument();
+
+    // And back the other way, which must be remembered too.
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    expect(screen.queryByRole('link', { name: 'Models' })).toBeNull();
+  });
+
+  /* A fold is the user's standing answer: it holds on the routes inside that
+     group too. An earlier cut auto-unfolded the active group *and wrote it
+     back*, so folding Connect while working inside Connect lasted until the
+     next reload. */
+  it('keeps a folded group folded on a route inside it', async () => {
+    localStorage.setItem('tamtree.nav.collapsed', JSON.stringify(['Advanced', 'Connect']));
+    mountShell('/models');
+    await screen.findByRole('link', { name: 'Settings' });
+    expect(screen.getByRole('button', { name: 'Connect' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    expect(screen.queryByRole('link', { name: 'Models' })).toBeNull();
+    // And nothing was written back over the stored choice.
+    expect(JSON.parse(localStorage.getItem('tamtree.nav.collapsed')!)).toEqual([
+      'Advanced',
+      'Connect',
+    ]);
+  });
+
+  it('unfolds on demand while on a route inside the group, and holds the fold after', async () => {
+    localStorage.setItem('tamtree.nav.collapsed', JSON.stringify(['Connect']));
+    const view = mountShell('/models');
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+    expect(current('Models')).toBe('page');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    expect(screen.queryByRole('link', { name: 'Models' })).toBeNull();
+    view.unmount();
+    mountShell('/models');
+    await screen.findByRole('link', { name: 'Settings' });
+    expect(screen.queryByRole('link', { name: 'Models' })).toBeNull();
   });
 });
 
@@ -292,9 +377,12 @@ describe('AppShell shell modes', () => {
 
   it('keeps every destination reachable and named while collapsed', async () => {
     // The whole point of an icon rail over a hidden one: you can still get
-    // anywhere, and a screen reader still hears where.
+    // anywhere, and a screen reader still hears where. `Personas` earns its
+    // place in this list: it sits in Advanced, which is folded by default, and
+    // the collapsed rail has no chevron to unfold it — so the fold is ignored
+    // here rather than stranding half the rail.
     mountShell('/flows/flow-1/edit');
-    for (const label of ['Home', 'Runs', 'Workflows', 'Agents', 'Budgets']) {
+    for (const label of ['Home', 'Runs', 'Workflows', 'Agents', 'Personas', 'Settings']) {
       expect(screen.getByRole('link', { name: label })).toBeInTheDocument();
     }
     // Active state survives the collapse — it is how you know where you are.

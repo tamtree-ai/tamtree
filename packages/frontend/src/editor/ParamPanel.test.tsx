@@ -109,6 +109,14 @@ function panel(
   return { ...result, onChange, onCredentialChange };
 }
 
+/** T1.5: the body is tabbed, so a section that used to be a disclosure in one
+ *  long scroll now lives behind a tab — and a tab's content is genuinely not
+ *  in the DOM until it is chosen. Tests that assert on Test/Advanced content
+ *  say which tab they mean. */
+function openTab(name: 'Configure' | 'Test' | 'Advanced') {
+  fireEvent.click(screen.getByRole('tab', { name }));
+}
+
 // One field of each ParamField.type, snapshotted in isolation so a control's
 // markup is pinned per type (the P2.5 "snapshot per field type" accept).
 const FIELDS: Record<string, ParamField> = {
@@ -195,16 +203,26 @@ describe('ParamPanel field rendering', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: /add input/i }));
     fireEvent.change(screen.getByLabelText('Input name 1'), { target: { value: 'who' } });
-    const valueBox = screen.getByLabelText('Input value 1');
-    fireEvent.change(valueBox, { target: { value: '{{ steps.a }}' } });
-    fireEvent.blur(valueBox);
+    // T3.14: the value control is the pill editor now, not a bare input — a
+    // Code step's inputs are exactly where an upstream reference belongs.
+    const valueBox = screen.getByRole('textbox', { name: 'Input value 1' });
+    valueBox.textContent = '{{ steps.a }}';
+    fireEvent.input(valueBox);
     expect(onChange).toHaveBeenLastCalledWith('input_data', [
       { key: 'who', value: '{{ steps.a }}' },
     ]);
   });
 
+  it('offers Insert data on an Input Data row (T3.14)', () => {
+    panel([inputDataField], { input_data: [{ key: 'who', value: '' }] }, [], {
+      name: 'tamtree.code',
+    });
+    expect(screen.getByRole('button', { name: /insert data/i })).toBeInTheDocument();
+  });
+
   it('offers Run code on the Code node (CN3)', () => {
     panel([FIELDS.code], {}, [], { name: 'tamtree.code' });
+    openTab('Test'); // T1.5: running the step is what the Test tab is for
     expect(screen.getByRole('button', { name: /run code/i })).toBeInTheDocument();
     expect(screen.getByText(/run your code to see its output here/i)).toBeInTheDocument();
   });
@@ -226,7 +244,8 @@ describe('ParamPanel field rendering', () => {
 
   it('ƒx toggle flips a string field between pill view and a raw textarea (P10.20)', () => {
     const { onChange } = panel([FIELDS.string], { name: '{{ $json["x"] }}' });
-    const toggle = screen.getByRole('button', { name: 'ƒx' });
+    // T1.6: the glyph is the visual; the accessible name says what it does.
+    const toggle = screen.getByRole('button', { name: 'Edit as expression' });
     expect(toggle).toHaveAttribute('aria-pressed', 'false');
     // pill view first: the expression renders as a ƒx chip, not a textarea
     expect(screen.getByRole('textbox', { name: 'Name' }).tagName).not.toBe('TEXTAREA');
@@ -315,6 +334,9 @@ describe('display_options gating', () => {
 
   it('shows the field once the controller value matches', () => {
     panel(gated, { resource: 'message' });
+    // A gated field is Advanced by construction (`param-groups`), and T1.5 put
+    // Advanced behind a tab rather than a closed disclosure.
+    openTab('Advanced');
     expect(screen.getByText('Message text')).toBeInTheDocument();
   });
 
@@ -362,6 +384,7 @@ describe('display_options gating', () => {
       },
     ];
     panel(wait, { seconds: 3600 });
+    openTab('Advanced'); // both gated fields bucket Advanced
     expect(screen.getByText('Seconds')).toBeInTheDocument();
     expect(screen.queryByText('Until')).not.toBeInTheDocument();
     // A controller with neither a stored value nor a default still gates.
@@ -571,6 +594,7 @@ describe('trigger activity (P12.2 TR10e)', () => {
 
   it('reports the trigger status and how many runs it started', () => {
     panel([FIELDS.string], {}, [], { health: health() });
+    openTab('Test');
     expect(screen.getByText('Trigger activity')).toBeTruthy();
     expect(screen.getByText('Working')).toBeTruthy();
     expect(screen.getByText('Runs started')).toBeTruthy();
@@ -581,18 +605,21 @@ describe('trigger activity (P12.2 TR10e)', () => {
     panel([FIELDS.string], {}, [], {
       health: health({ last_status: 'error', last_error: 'the endpoint could not be reached' }),
     });
+    openTab('Test');
     expect(screen.getByText('Not working')).toBeTruthy();
     expect(screen.getByText(/the endpoint could not be reached/)).toBeTruthy();
   });
 
   it('omits the filtered-out count when nothing has been filtered', () => {
     panel([FIELDS.string], {}, [], { health: health() });
+    openTab('Test');
     expect(screen.getByText('Trigger activity')).toBeTruthy();
     expect(screen.queryByText('Filtered out')).toBeNull();
   });
 
   it('counts filtered-out events once there are some', () => {
     panel([FIELDS.string], {}, [], { health: health({ filtered_count: 7 }) });
+    openTab('Test');
     expect(screen.getByText('Filtered out')).toBeTruthy();
     expect(screen.getByText('7')).toBeTruthy();
   });
@@ -659,6 +686,7 @@ describe('knowledge search inspector (P2.2)', () => {
 
   it('renders alpha as the Keywords ↔ Meaning slider in hybrid mode', () => {
     panel([MODE_FIELD, ALPHA_FIELD], { mode: 'hybrid' }, [], RAG);
+    openTab('Advanced'); // gated on `mode`, so it buckets Advanced
     expect(screen.getByLabelText('Keywords to Meaning')).toBeInTheDocument();
     // Unset means "use the KB's own balance", which is a different statement
     // from 50% and has to read as one.
@@ -672,6 +700,7 @@ describe('knowledge search inspector (P2.2)', () => {
 
   it('reports a moved slider as a live edit and commits once on release', () => {
     const { onChange } = panel([MODE_FIELD, ALPHA_FIELD], { mode: 'hybrid' }, [], RAG);
+    openTab('Advanced');
     // The label sits on Radix's root; the thumb is what takes the keystroke.
     fireEvent.keyDown(screen.getByRole('slider'), { key: 'ArrowRight' });
     expect(onChange).toHaveBeenCalledTimes(1);
@@ -682,6 +711,7 @@ describe('knowledge search inspector (P2.2)', () => {
 
   it('offers a way back to the knowledge base default once alpha is set', () => {
     const { onChange } = panel([MODE_FIELD, ALPHA_FIELD], { mode: 'hybrid', alpha: 0.8 }, [], RAG);
+    openTab('Advanced');
     expect(screen.getByText('80% meaning')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /knowledge base’s balance/i }));
     expect(onChange).toHaveBeenCalledWith('alpha', null);
@@ -788,19 +818,19 @@ describe('Setup / Advanced', () => {
     display_options: { show: { mode: ['batch'] } },
   };
 
-  it('shows Setup fields directly and hides Advanced ones behind a disclosure', () => {
+  /* T1.5: Setup is the Configure tab and Advanced is its own tab. The split
+     rule is unchanged — what moved is where each half is rendered. */
+  it('shows Setup fields on Configure and keeps Advanced ones off it', () => {
     panel([required, mode, gated], { mode: 'batch' });
     expect(screen.getByText('Flow')).toBeInTheDocument();
-    const advanced = screen.getByText('Advanced');
-    expect(advanced).toBeInTheDocument();
-    // `<details>`: the content is in the DOM but the section is closed, which
-    // is what "collapsed by default" means for find-in-page and screen readers.
-    expect(advanced.closest('details')!.open).toBe(false);
+    expect(screen.queryByText('Batch size')).toBeNull();
+    openTab('Advanced');
+    expect(screen.getByText('Batch size')).toBeInTheDocument();
   });
 
-  it('renders no Advanced section when there is nothing to put in it', () => {
+  it('offers no Advanced tab when there is nothing to put in it', () => {
     panel([required, mode]);
-    expect(screen.queryByText('Advanced')).toBeNull();
+    expect(screen.queryByRole('tab', { name: 'Advanced' })).toBeNull();
   });
 
   /* Conditional visibility runs first and is untouched: a field the node has
@@ -812,8 +842,18 @@ describe('Setup / Advanced', () => {
 
   it('keeps the empty state for a node with nothing to configure', () => {
     panel([]);
-    expect(screen.getByText('This step has nothing to configure.')).toBeInTheDocument();
-    expect(screen.queryByText('Advanced')).toBeNull();
+    expect(screen.getByText(/This step has nothing to configure/)).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Advanced' })).toBeNull();
+  });
+
+  /* The empty state must not swallow the settings: a node with no params of
+     its own still has retries and a timeout, and a whole class of node lost
+     access to them once already. */
+  it('still offers Advanced when only the settings live there', () => {
+    panel([], {}, [], { props: { onSettingsChange: vi.fn() } });
+    expect(screen.getByText(/retries and timeout are on the Advanced tab/)).toBeInTheDocument();
+    openTab('Advanced');
+    expect(screen.getByLabelText('Retry if it fails')).toBeInTheDocument();
   });
 });
 
@@ -822,8 +862,7 @@ describe('error handling & retries', () => {
 
   it('offers the §17.10 node settings under Advanced', () => {
     panel([], {}, [], { props: { onSettingsChange } });
-    const advanced = screen.getByText('Advanced').closest('details')!;
-    expect(advanced).toBeInTheDocument();
+    openTab('Advanced');
     expect(screen.getByLabelText('Retry if it fails')).toBeInTheDocument();
     expect(screen.getByLabelText('Give up after')).toBeInTheDocument();
   });
@@ -834,16 +873,22 @@ describe('error handling & retries', () => {
     expect(screen.queryByLabelText('Retry if it fails')).toBeNull();
   });
 
-  it('reveals the retry count only once retries are on', () => {
+  it('hides the retry count while retries are off', () => {
     panel([], {}, [], { props: { onSettingsChange } });
+    openTab('Advanced');
     expect(screen.queryByLabelText('How many times')).toBeNull();
+  });
+
+  it('reveals the retry count once retries are on', () => {
     panel([], {}, [], { settings: { retry_on_fail: true }, props: { onSettingsChange } });
+    openTab('Advanced');
     expect(screen.getByLabelText('How many times')).toBeInTheDocument();
   });
 
   it('reports a change as a patch', () => {
     const spy = vi.fn();
     panel([], {}, [], { props: { onSettingsChange: spy } });
+    openTab('Advanced');
     fireEvent.click(screen.getByLabelText('Retry if it fails'));
     expect(spy).toHaveBeenCalledWith({ retry_on_fail: true });
   });
@@ -851,6 +896,7 @@ describe('error handling & retries', () => {
   it('treats an empty timeout as no limit, not zero', () => {
     const spy = vi.fn();
     panel([], {}, [], { settings: { timeout_s: 30 }, props: { onSettingsChange: spy } });
+    openTab('Advanced');
     fireEvent.change(screen.getByLabelText('Give up after'), { target: { value: '' } });
     expect(spy).toHaveBeenCalledWith({ timeout_s: null });
   });
@@ -858,15 +904,141 @@ describe('error handling & retries', () => {
   it('never lets the retry count contradict the switch', () => {
     const spy = vi.fn();
     panel([], {}, [], { settings: { retry_on_fail: true }, props: { onSettingsChange: spy } });
+    openTab('Advanced');
     fireEvent.change(screen.getByLabelText('How many times'), { target: { value: '0' } });
     expect(spy).toHaveBeenCalledWith({ max_retries: 1 });
+  });
+});
+
+describe('the tabbed body (T1.5)', () => {
+  it('lands on Configure, where the fields are', () => {
+    panel([FIELDS.string]);
+    expect(screen.getByRole('tab', { name: 'Configure' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('Name')).toBeInTheDocument();
+  });
+
+  it('puts the run and its output on Test', () => {
+    panel([FIELDS.string], {}, [], { props: { onRunFrom: vi.fn() } });
+    openTab('Test');
+    expect(screen.getByText('What this step produced')).toBeInTheDocument();
+    // The fields are genuinely not rendered — a tab, not a scroll position.
+    expect(screen.queryByText('Name')).toBeNull();
+  });
+
+  it('shows what a run produced, as a table of the fields it emitted', () => {
+    panel([FIELDS.string], {}, [], {
+      props: {
+        runId: 'run-1',
+        pinnedData: { demo_1: [{ json: { sku: 'A-1', qty: 2 } }, { json: { sku: 'B-2' } }] },
+        runState: {
+          status: 'succeeded',
+          outputRef: null,
+          durationMs: 10,
+          stepStatus: 'succeeded',
+          error: null,
+        },
+      },
+    });
+    openTab('Test');
+    expect(screen.getByRole('columnheader', { name: 'sku' })).toBeInTheDocument();
+    // The second item has no `qty`: an em dash, because "absent" and "empty"
+    // are different answers and the difference is usually the bug.
+    expect(screen.getByText('—')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'JSON' }));
+    expect(screen.getByText(/"sku": "A-1"/)).toBeInTheDocument();
+  });
+
+  it('goes back to Configure when another step is selected', () => {
+    const { rerender } = panel([FIELDS.string], {}, [], { props: { onRunFrom: vi.fn() } });
+    openTab('Test');
+    expect(screen.getByRole('tab', { name: 'Test' })).toHaveAttribute('aria-selected', 'true');
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <ParamPanel
+            instance={{
+              id: 'other_1',
+              type: 'tamtree.demo',
+              type_version: 1,
+              params: {},
+              position: [0, 0],
+              settings: { ...DEFAULT_NODE_SETTINGS },
+              credentials: {},
+            }}
+            manifest={{
+              name: 'tamtree.demo',
+              display_name: 'Demo Step',
+              description: '',
+              category: 'Core',
+              kind: 'action',
+              inputs: [],
+              outputs: [],
+              params: [FIELDS.string],
+            }}
+            upstreamNames={[]}
+            onChange={vi.fn()}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole('tab', { name: 'Configure' })).toHaveAttribute('aria-selected', 'true');
+  });
+});
+
+describe('renaming a step in the header (T1.3)', () => {
+  it('is plain text when the panel cannot rename — not a control that does nothing', () => {
+    panel([]);
+    expect(screen.queryByRole('button', { name: /rename this step/i })).toBeNull();
+    expect(screen.getByText('demo_1')).toBeInTheDocument();
+  });
+
+  it('renames on Enter and reports the new name', () => {
+    const onRename = vi.fn();
+    panel([], {}, [], { props: { onRename, nodeIds: ['demo_1', 'gate'] } });
+    fireEvent.click(screen.getByRole('button', { name: /rename this step/i }));
+    const box = screen.getByLabelText('Step name');
+    fireEvent.change(box, { target: { value: 'refund' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(onRename).toHaveBeenCalledWith('refund');
+  });
+
+  it('refuses a name another step already has, and says which rule it broke', () => {
+    const onRename = vi.fn();
+    panel([], {}, [], { props: { onRename, nodeIds: ['demo_1', 'gate'] } });
+    fireEvent.click(screen.getByRole('button', { name: /rename this step/i }));
+    const box = screen.getByLabelText('Step name');
+    fireEvent.change(box, { target: { value: 'gate' } });
+    expect(screen.getByText(/already has this name/i)).toBeInTheDocument();
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(onRename).not.toHaveBeenCalled();
+  });
+
+  it('abandons on Escape, leaving the name as it was', () => {
+    const onRename = vi.fn();
+    panel([], {}, [], { props: { onRename, nodeIds: ['demo_1'] } });
+    fireEvent.click(screen.getByRole('button', { name: /rename this step/i }));
+    const box = screen.getByLabelText('Step name');
+    fireEvent.change(box, { target: { value: 'whatever' } });
+    fireEvent.keyDown(box, { key: 'Escape' });
+    expect(onRename).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: /rename this step/i })).toHaveTextContent('demo_1');
+  });
+
+  /* T1.3: the id was a permanently visible mono row under the title. It is a
+     debugging value — one tap to copy, and a visible button rather than a
+     hover reveal, because hover does not exist on the tablet this has to work
+     on. */
+  it('puts the id behind a copy button rather than a third heading row', () => {
+    panel([], {}, [], { props: { onRename: vi.fn(), nodeIds: ['demo_1'] } });
+    expect(screen.getByRole('button', { name: /copy this step/i })).toBeInTheDocument();
   });
 });
 
 describe('the header action bar', () => {
   it('says a step has not run yet, rather than showing nothing', () => {
     panel([]);
-    expect(screen.getByText('Hasn’t run yet')).toBeInTheDocument();
+    // T1.3: a status chip beside the name, not a third metadata row under it.
+    expect(screen.getByText('Not run yet')).toBeInTheDocument();
   });
 
   /* Only what the run actually recorded. `NodeRunState` has no cost field, so
@@ -975,7 +1147,7 @@ describe('the trigger payload schema (T3.4)', () => {
       input_schema: { type: 'object', properties: { topic: { type: 'string' } } },
     });
     expect(screen.getByLabelText('Field name topic')).toHaveValue('topic');
-    expect(screen.getByLabelText('Type of topic')).toHaveValue('string');
+    expect(screen.getByRole('button', { name: 'Type of topic' })).toHaveTextContent('Text');
     // The raw schema is still reachable — as the second view, not the only one.
     expect(screen.getByRole('button', { name: 'JSON' })).toBeInTheDocument();
   });

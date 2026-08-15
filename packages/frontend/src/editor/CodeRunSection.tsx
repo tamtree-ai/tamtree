@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { runCode, type CodeInputRow, type CodeTestResult } from '../lib/code';
+import { inferOutputSchema, type SchemaInferResult } from '../lib/codegen';
 import { schemaFromItems } from './schema-rows';
 import { cn } from '../lib/utils';
 
@@ -66,6 +67,66 @@ export function useCodeRun(
   return { run, running, result, disabled: !flowId };
 }
 
+export interface SchemaInferState {
+  infer: () => void;
+  inferring: boolean;
+  /** The last guess, or `null` before one has been asked for. */
+  guess: SchemaInferResult | null;
+  error: string | null;
+  /** Cleared when the guess is applied or dismissed — it is about one snapshot
+   *  of the code, so it must not outlive an edit. */
+  dismiss: () => void;
+  /** No flow id, or nothing written yet: there is nothing to read. */
+  disabled: boolean;
+}
+
+/** T3.10's fallback half. Mirrors `useCodeRun` — including reading params
+ *  through a ref, so what is sent is what is on screen. */
+export function useSchemaInfer(
+  flowId: string | undefined,
+  nodeId: string,
+  values: Record<string, unknown>,
+): SchemaInferState {
+  const [inferring, setInferring] = useState(false);
+  const [guess, setGuess] = useState<SchemaInferResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const valuesRef = useRef(values);
+  valuesRef.current = values;
+  const code = typeof values.code === 'string' ? values.code : '';
+
+  const infer = useCallback(() => {
+    if (!flowId) return;
+    const current = valuesRef.current;
+    setInferring(true);
+    setError(null);
+    setGuess(null);
+    inferOutputSchema(flowId, nodeId, {
+      code: typeof current.code === 'string' ? current.code : '',
+      language: current.language === 'javascript' ? 'javascript' : 'python',
+    })
+      .then(setGuess)
+      .catch((cause: unknown) =>
+        setError(cause instanceof Error ? cause.message : 'Something went wrong.'),
+      )
+      .finally(() => setInferring(false));
+  }, [flowId, nodeId]);
+
+  const dismiss = useCallback(() => {
+    setGuess(null);
+    setError(null);
+  }, []);
+
+  // A guess describes one snapshot of the code. Once that changes it is stale,
+  // and a stale guess is the one genuinely harmful outcome here — it would be
+  // applied as the contract for code that no longer exists.
+  useEffect(() => {
+    setGuess(null);
+    setError(null);
+  }, [code]);
+
+  return { infer, inferring, guess, error, dismiss, disabled: !flowId || !code.trim() };
+}
+
 const PANEL_CLASS =
   'max-h-56 overflow-auto rounded-btn border border-line-2 bg-surface-2 p-2.5 font-mono text-sm leading-relaxed whitespace-pre-wrap break-words text-ink';
 
@@ -102,12 +163,15 @@ export function CodeRunSection({
   onFixWithAi,
   runButtonRef,
   onAdoptShape,
+  schemaInfer,
 }: CodeRunState & {
   onFixWithAi?: () => void;
   /** So a Fix-with-AI apply can move focus here (CP-C4 decision 3). */
   runButtonRef?: React.Ref<HTMLButtonElement>;
   /** T3.10: write this run's shape into the step's output contract. */
   onAdoptShape?: (schema: unknown) => void;
+  /** T3.10's AI fallback, for a step with no run to adopt a shape from. */
+  schemaInfer?: SchemaInferState;
 }) {
   // The tab the user picked; until then the result decides (an error opens on
   // Error, a success on Output) so the interesting pane is always in front.
@@ -123,6 +187,12 @@ export function CodeRunSection({
     // must never take the result strip down with it.
     if (result) strip.current?.scrollIntoView?.({ block: 'end', behavior: 'smooth' });
   }, [result]);
+
+  // A finished run with items is the exact answer, free. The AI guess is
+  // offered only where that answer does not exist — no run yet, a run that
+  // failed, or one that produced nothing. Putting a paid guess beside a free
+  // certainty would only invite people to pick the worse one.
+  const canAdopt = Boolean(result?.ok && (result.items?.length ?? 0) > 0);
 
   return (
     <section ref={strip} className="flex flex-col gap-2">
@@ -233,6 +303,93 @@ export function CodeRunSection({
           )}
         </>
       )}
+
+      {schemaInfer && onAdoptShape && !canAdopt && (
+        <InferShapeBlock state={schemaInfer} onAdoptShape={onAdoptShape} />
+      )}
     </section>
+  );
+}
+
+/**
+ * "Work it out from the code" — the fallback for a step whose shape cannot be
+ * observed: one needing a credential nobody has wired, one with side effects,
+ * one written before its upstream exists. Those are exactly the steps whose
+ * downstream mapping is otherwise done blind.
+ *
+ * Everything here is written to say *guess*. It lands in the same param as the
+ * observed shape but resolves at the `inferred` provenance — below what the
+ * author typed and below what the node declared — so applying it can never
+ * overrule a person, and the rows it produces stay editable.
+ */
+function InferShapeBlock({
+  state,
+  onAdoptShape,
+}: {
+  state: SchemaInferState;
+  onAdoptShape: (schema: unknown) => void;
+}) {
+  const { infer, inferring, guess, error, dismiss, disabled } = state;
+
+  return (
+    <div className="flex flex-col gap-2 rounded-btn border border-dashed border-line-2 p-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={infer}
+          disabled={inferring || disabled}
+          title={disabled ? 'Write some code first' : 'Read the code and guess what it produces'}
+          className="rounded-btn border border-line-2 px-2.5 py-1.5 text-sm font-semibold text-brand-ink hover:bg-brand-soft disabled:opacity-50"
+        >
+          {inferring ? 'Reading your code…' : '✦ Work out the shape from the code'}
+        </button>
+        <span className="text-sm text-ink-3">
+          For a step you can’t run yet. Running it gives the real answer.
+        </span>
+      </div>
+
+      {error && <p className="text-sm text-danger-ink">{error}</p>}
+
+      {guess &&
+        (guess.json_schema ? (
+          <>
+            <p className="text-sm font-[650] text-ink-2">
+              A guess from your code — check it before you rely on it.
+            </p>
+            {guess.summary && <p className="text-sm text-ink-3">{guess.summary}</p>}
+            <pre className={PANEL_CLASS}>{JSON.stringify(guess.json_schema, null, 2)}</pre>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onAdoptShape(guess.json_schema);
+                  dismiss();
+                }}
+                className="rounded-btn bg-brand px-2.5 py-1.5 text-sm font-semibold text-white hover:bg-brand-hover"
+              >
+                Use this shape
+              </button>
+              <button
+                type="button"
+                onClick={dismiss}
+                className="rounded-btn border border-line-2 px-2.5 py-1.5 text-sm font-semibold text-ink-2 hover:bg-surface-2"
+              >
+                Discard
+              </button>
+              {/* No field is marked required: reading code cannot tell you
+                  whether one is always there, and a guess presented as a
+                  promise is worse than no guess. */}
+              <span className="text-sm text-ink-3">
+                Fills “What this step produces”. Nothing is marked required.
+              </span>
+            </div>
+          </>
+        ) : (
+          <p className="text-sm text-ink-3">
+            Couldn’t work out a shape from this code. Run the step and use its output instead, or
+            fill the fields in by hand.
+          </p>
+        ))}
+    </div>
   );
 }

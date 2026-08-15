@@ -48,10 +48,14 @@ import { useQuery } from '@tanstack/react-query';
 import { memo } from 'react';
 import { Link } from 'react-router';
 
+import { listFlows } from '../lib/flows';
 import { listKnowledgeBases } from '../lib/knowledge';
 import { cn } from '../lib/utils';
+import { useCanvasActions } from './canvas-actions';
+import { canvasTapProps, counterScaleStyle, useCanvasCounterScale } from './canvas-touch';
 import type { CanvasNode } from './convert';
 import { isKnowledgeBound, knowledgeSubtitle } from './knowledge-nodes';
+import { isChildFlowStep, subflowSubtitle, type SubflowSummary } from './subflow-nodes';
 import { Glyph, NodeIcon } from './node-icons';
 import { DATA_PORT_TYPES, PORT_COLORS } from './ports';
 import { splitTags, tileTags } from './tile-tags';
@@ -102,7 +106,11 @@ function offsetPercent(index: number, count: number): string {
   return `${((index + 1) / (count + 1)) * 100}%`;
 }
 
-function PortHandle({
+/** Exported so `SubflowGroupNode` draws the *same* handles from the same
+ *  manifest: an expanded step keeps its id and its ports, which is what lets
+ *  the frame inherit every edge without a single connection being rewritten.
+ *  Two copies of this convention is how those edges would drift apart. */
+export function PortHandle({
   port,
   index,
   count,
@@ -208,8 +216,18 @@ function Badge({
 }
 
 export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodeProps<CanvasNode>) {
-  const { instance, manifest, runStatus, pinned, health, lintMessage, runError, runId, entering } =
-    data;
+  const {
+    instance,
+    manifest,
+    runStatus,
+    pinned,
+    health,
+    lintMessage,
+    runError,
+    runId,
+    entering,
+    expansion,
+  } = data;
   const tile = manifest ? tileFor(manifest) : tileFor({ category: '', kind: 'action' });
   const state = tileState(runStatus, Boolean(lintMessage), Boolean(selected));
 
@@ -219,6 +237,12 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
   // store is already the source of truth and only re-renders on change.
   const zoom = useStore((store) => store.transform[2]);
   const collapsed = zoom < LABEL_COLLAPSE_ZOOM;
+  // F1: a control declared at 44px paints at `44 × zoom`, so at the ~0.65
+  // `fitView` lands on in iPad portrait it is 28.6px — under the floor. The
+  // control counter-scales; the tile does not, because the tile shrinking is
+  // the whole point of zooming out.
+  const counter = useCanvasCounterScale();
+  const { onAddAfter } = useCanvasActions();
 
   // P12.2 TR10e: only registered triggers carry health, so the dot's presence
   // is itself the "this is live" signal.
@@ -234,13 +258,34 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
     queryFn: listKnowledgeBases,
     enabled: bound,
   });
-  const subtitle = bound
+  const knowledge = bound
     ? knowledgeSubtitle(
         instance.type,
         instance.params.kb_id,
         new Map((bases.data?.items ?? []).map((kb) => [kb.id, kb.name])),
       )
     : null;
+
+  // Phase 2 T2.1: a child-flow step names the flow it runs and how big it is —
+  // "Enrich leads · 7 steps". Until now the child's name was not on the canvas
+  // at all, so a Loop was an anonymous tile. Same `enabled`-gated single-query
+  // shape as the KB read above, and `['flows']` is the key
+  // `LoopBodyReferenceControl` already uses, so this adds no request.
+  const childFlow = isChildFlowStep(instance.type);
+  const flows = useQuery({ queryKey: ['flows'], queryFn: () => listFlows(), enabled: childFlow });
+  const childFlows = flows.data
+    ? new Map<string, SubflowSummary>(
+        flows.data.items.map((item) => [
+          item.id,
+          { name: item.name, steps: item.definition?.nodes?.length ?? 0 },
+        ]),
+      )
+    : null;
+  const subtitle = childFlow
+    ? subflowSubtitle(instance.type, instance.params, childFlows)
+    : knowledge
+      ? { text: knowledge, tone: 'normal' as const }
+      : null;
 
   /* The pill names the *instance*, not the type. Three "Set Fields" steps are
      distinguishable only by their ids — which are also what expressions
@@ -257,6 +302,10 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
   const dataIn = inputs.filter((port) => DATA_PORT_TYPES.has(port.type));
   const aiIn = inputs.filter((port) => !DATA_PORT_TYPES.has(port.type));
   const dataOut = outputs.filter((port) => DATA_PORT_TYPES.has(port.type));
+  // Only a step that can feed another one offers to add one after it. A
+  // Respond to Webhook has no main output, and a `+` there would open a picker
+  // whose every choice fails to connect.
+  const hasMainOut = outputs.some((port) => port.name === 'main');
   const aiOut = outputs.filter((port) => !DATA_PORT_TYPES.has(port.type));
 
   return (
@@ -264,7 +313,7 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
        positioned and so contributes nothing to React Flow's measured node
        size — which is what keeps edges anchored to the tile's edges and keeps
        a long name from changing where a connection lands. */
-    <div className="relative" style={{ width: TILE_SIZE, height: TILE_SIZE }}>
+    <div className="group relative" style={{ width: TILE_SIZE, height: TILE_SIZE }}>
       <div
         data-state={state}
         title={tooltip}
@@ -336,6 +385,45 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
         {/* bottom-left is reserved for the note affordance — see header. */}
       </div>
 
+      {/* The trailing `+`: add the next step from the step it follows.
+          T4.3 made adding `+`-driven, but every `+` was a *global* one — the
+          floating Add step, ⌘K, an edge's insert — and the anchor was
+          whatever happened to be selected. On a canvas with a branch that is
+          a guess. Here the anchor is the tile you pressed, so "and then…" is
+          one gesture from the step you are reading.
+
+          Visible on the selected tile always, and on hover for a mouse. Not
+          on every tile at rest: a canvas of twelve steps would carry twelve
+          plus buttons, which is the node-library rail's clutter in a new
+          place. Counter-scaled like every other canvas control (F1). */}
+      {onAddAfter && hasMainOut && !collapsed && (
+        <button
+          type="button"
+          data-testid="add-after"
+          aria-label={`Add a step after ${label}`}
+          title={`Add a step after ${label}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            onAddAfter(instance.id);
+          }}
+          {...canvasTapProps(() => onAddAfter(instance.id))}
+          style={{
+            left: TILE_SIZE + 10,
+            top: TILE_SIZE / 2 - 14,
+            ...counterScaleStyle(counter, 'left center'),
+          }}
+          className={cn(
+            'canvas-counter nodrag nopan absolute z-[4] flex size-7 items-center justify-center rounded-full',
+            'border border-line-2 bg-surface text-ink-2 shadow-pop',
+            'transition-opacity duration-short ease-standard hover:bg-hover hover:text-ink',
+            'pointer-coarse:size-11',
+            selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
+          )}
+        >
+          <span className="text-base leading-none">+</span>
+        </button>
+      )}
+
       {/* -- the name, on a pill below the tile ---------------------------- */}
       <div
         className="pointer-events-none absolute left-1/2 z-[3] flex -translate-x-1/2 flex-col items-center gap-[5px]"
@@ -362,16 +450,54 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
           )}
         </span>
 
-        {/* The KB a knowledge step is bound to — a second, quieter pill. It is
-            the one subtitle worth the vertical space: which base this step
-            reads or writes is not derivable from anything else on screen. */}
+        {/* The KB a knowledge step is bound to, or the flow a child-flow step
+            runs — a second, quieter pill. It is the one subtitle worth the
+            vertical space: which base this step reads or writes, or which
+            child it runs, is not derivable from anything else on screen. A
+            dangling child reference is the one state that speaks up in danger
+            tone; it will not resolve itself. */}
         {subtitle && !collapsed && (
           <span
-            className="max-w-[150px] truncate rounded-sm bg-surface-2 px-[7px] py-[2px] text-xs font-medium text-ink-2"
-            title={subtitle}
+            className={cn(
+              'max-w-[150px] truncate rounded-sm px-[7px] py-[2px] text-xs font-medium',
+              subtitle.tone === 'danger'
+                ? 'bg-danger-soft text-danger-ink'
+                : 'bg-surface-2 text-ink-2',
+            )}
+            title={subtitle.text}
           >
-            {subtitle}
+            {subtitle.text}
           </span>
+        )}
+
+        {/* T2.9: the visible way to expand a child flow in place. Double-tap
+            and the context menu do the same thing; a canvas that only reveals
+            a feature to whoever guesses to double-tap has not shipped it.
+            ≥44px on a coarse pointer, and `nodrag`/`nopan` so tapping it never
+            starts a canvas gesture. */}
+        {expansion?.refused && !collapsed && (
+          <span className="max-w-[150px] truncate rounded-sm bg-warn-soft px-[7px] py-[2px] text-xs font-medium text-warn-ink">
+            {expansion.refused}
+          </span>
+        )}
+
+        {expansion && !expansion.refused && !collapsed && (
+          <button
+            type="button"
+            aria-expanded={expansion.expanded}
+            data-testid="subflow-expand"
+            onClick={(event) => {
+              event.stopPropagation();
+              expansion.onToggle();
+            }}
+            // F3: a tap never became a click inside the canvas — React Flow
+            // preventDefaults the touch sequence to own panning.
+            {...canvasTapProps(expansion.onToggle)}
+            style={counterScaleStyle(counter, 'top center')}
+            className="canvas-counter nodrag nopan pointer-events-auto rounded-sm bg-surface-2 px-[7px] py-[2px] text-xs font-medium text-ink-2 hover:bg-hover hover:text-ink pointer-coarse:h-11 pointer-coarse:px-3"
+          >
+            {expansion.expanded ? 'Collapse ▴' : 'Expand ▾'}
+          </button>
         )}
 
         {!collapsed && shown.length > 0 && (

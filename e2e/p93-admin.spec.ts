@@ -1,6 +1,6 @@
 /**
  * P9.3 FE admin slice verification (session-scoped, not committed):
- * settings tabs, invite-link journey incl. the spent-invite 410, API-key
+ * the settings hub and its sections, invite-link journey incl. the spent-invite 410, API-key
  * one-time reveal + revoke, flow organize dialog + filters, audit log,
  * and the non-admin gate. Drives the running dev stack at :5173.
  */
@@ -20,17 +20,28 @@ async function login(page: import('@playwright/test').Page, email: string, passw
   await page.waitForURL('**/dashboard');
 }
 
+/** The settings sections are their own URLs behind the `/settings` card hub
+ *  now, so opening one means going back to the hub and clicking its card. */
+async function openSetting(page: import('@playwright/test').Page, name: string) {
+  await page.goto('/settings');
+  await page.getByRole('link', { name, exact: true }).click();
+  await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
+}
+
 test('P9.3 admin surface end-to-end', async ({ page, browser }) => {
-  // -- owner: settings visible in nav, all four tabs render ------------------
+  // -- owner: settings in the nav, every card on the hub ----------------------
   await login(page, OWNER.email, OWNER.password);
   await expect(page.getByRole('link', { name: 'Settings' })).toBeVisible();
   await page.getByRole('link', { name: 'Settings' }).click();
   await page.waitForURL('**/settings');
-  for (const tab of ['Workspace', 'Members', 'API keys', 'Audit log']) {
-    await expect(page.getByRole('tab', { name: tab })).toBeVisible();
+  // Budgets and Observability are cards here now, not sidebar entries.
+  for (const card of ['Workspace', 'Members', 'API keys', 'Audit log', 'Budgets', 'Observability']) {
+    await expect(page.getByRole('link', { name: card, exact: true })).toBeVisible();
   }
+  await page.screenshot({ path: `${SHOTS}/0-settings-hub.png` });
 
   // -- workspace rename -------------------------------------------------------
+  await openSetting(page, 'Workspace');
   const nameInput = page.getByLabel('Name');
   await expect(nameInput).toHaveValue(/./); // loaded
   const originalName = await nameInput.inputValue();
@@ -44,7 +55,7 @@ test('P9.3 admin surface end-to-end', async ({ page, browser }) => {
   await expect(page.getByText('Saved.')).toBeVisible();
 
   // -- members: create an invite, capture the one-time link -------------------
-  await page.getByRole('tab', { name: 'Members' }).click();
+  await openSetting(page, 'Members');
   await expect(page.getByText(OWNER.email)).toBeVisible();
   await page.getByLabel('Email', { exact: true }).fill(INVITEE.email);
   await page.getByLabel('Role for the invite').selectOption('editor');
@@ -68,10 +79,15 @@ test('P9.3 admin surface end-to-end', async ({ page, browser }) => {
   await inviteePage.getByRole('button', { name: 'Create account' }).click();
   await inviteePage.waitForURL('**/dashboard');
 
-  // editor: no Settings nav; /settings shows the admin-only empty state
-  await expect(inviteePage.getByRole('link', { name: 'Settings' })).toHaveCount(0);
+  /* editor: Settings is in the nav (the hub carries the two cards a non-admin
+     may read), the admin cards are absent, and a typed section URL is refused. */
+  await expect(inviteePage.getByRole('link', { name: 'Settings' })).toBeVisible();
   await inviteePage.goto('/settings');
-  await expect(inviteePage.getByText('Workspace settings are admin-only.')).toBeVisible();
+  await expect(inviteePage.getByRole('link', { name: 'Budgets', exact: true })).toBeVisible();
+  await expect(inviteePage.getByRole('link', { name: 'Members', exact: true })).toHaveCount(0);
+  await expect(inviteePage.getByText('The rest of Settings is admin-only')).toBeVisible();
+  await inviteePage.goto('/settings/members');
+  await expect(inviteePage.getByText('This setting is admin-only')).toBeVisible();
   await inviteePage.screenshot({ path: `${SHOTS}/4-editor-admin-only.png` });
 
   // -- spent invite: registering again through the same link → 410 copy -------
@@ -89,8 +105,7 @@ test('P9.3 admin surface end-to-end', async ({ page, browser }) => {
   await spentCtx.close();
 
   // -- owner sees the new member with role Editor ------------------------------
-  await page.reload();
-  await page.getByRole('tab', { name: 'Members' }).click();
+  await openSetting(page, 'Members');
   const memberRow = page.locator('tr', { hasText: INVITEE.email });
   await expect(memberRow.getByLabel(`Role for ${INVITEE.email}`)).toHaveValue('editor');
 
@@ -103,7 +118,7 @@ test('P9.3 admin surface end-to-end', async ({ page, browser }) => {
   await inviteeCtx.close();
 
   // -- API keys: one-time reveal + revoke --------------------------------------
-  await page.getByRole('tab', { name: 'API keys' }).click();
+  await openSetting(page, 'API keys');
   await page.getByLabel('Name').fill(`Verify key ${STAMP}`);
   await page.getByRole('button', { name: 'Create key' }).click();
   const keyCode = page.locator('code', { hasText: /^ttk_/ });
@@ -151,7 +166,9 @@ test('P9.3 admin surface end-to-end', async ({ page, browser }) => {
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText('Organize workflow')).toHaveCount(0);
   // filter by the new folder → exactly one row (the listing shows counts,
-  // not names, on the row/card itself — the filter is the honest check)
+  // not names, on the row/card itself — the filter is the honest check).
+  // The chips live in a collapsed FilterRow now, behind the Filters toggle.
+  await page.getByRole('button', { name: /^Filters/ }).click();
   await page.getByRole('button', { name: /^Folder/ }).click();
   await page.getByRole('menuitem', { name: `Ops ${STAMP}` }).click();
   await expect(page.locator('tbody tr')).toHaveCount(1);
@@ -162,8 +179,7 @@ test('P9.3 admin surface end-to-end', async ({ page, browser }) => {
   await page.getByRole('menuitem', { name: 'Any folder' }).click();
 
   // -- audit log shows this session's actions ----------------------------------
-  await page.getByRole('link', { name: 'Settings' }).click();
-  await page.getByRole('tab', { name: 'Audit log' }).click();
+  await openSetting(page, 'Audit log');
   await expect(page.getByText('workspace.update').first()).toBeVisible();
   await expect(page.getByText('invite.create').first()).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/9-audit-log.png`, fullPage: true });

@@ -1578,6 +1578,8 @@ export interface components {
              * @default []
              */
             children: components["schemas"]["ContractField"][];
+            /** Description */
+            description?: string | null;
             /** Expression */
             expression: string;
             /** Name */
@@ -5159,6 +5161,41 @@ export interface components {
             /** Path */
             path: string;
         };
+        /** SchemaGenIn */
+        SchemaGenIn: {
+            /** Code */
+            code: string;
+            /**
+             * Language
+             * @default python
+             */
+            language: string;
+            /** Model Profile */
+            model_profile?: string | null;
+        };
+        /**
+         * SchemaGenOut
+         * @description The guess, for the author to review. `json_schema` is `None` when the
+         *     model produced nothing usable — an honest empty answer, not a 500, because
+         *     this is an optional assist on a param that is allowed to stay empty.
+         */
+        SchemaGenOut: {
+            /** Json Schema */
+            json_schema?: {
+                [key: string]: unknown;
+            } | null;
+            /** Model Profile Id */
+            model_profile_id?: string | null;
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+            /** Usage */
+            usage?: {
+                [key: string]: number;
+            };
+        };
         /** SearchChunkOut */
         SearchChunkOut: {
             /** Dense Rank */
@@ -5565,6 +5602,11 @@ export interface components {
             publish_status: "idle" | "pending_gate" | "blocked";
             /** Published Version */
             published_version: number;
+            /**
+             * Sub Workflow Ids
+             * @default []
+             */
+            sub_workflow_ids: string[];
             /**
              * Tags
              * @default []
@@ -6247,6 +6289,27 @@ export interface components {
         VectorStorePage: {
             /** Items */
             items: components["schemas"]["VectorStoreOut"][];
+        };
+        /**
+         * WebhookCaptureOut
+         * @description T3.7: the state of one step's "listen for a test event" window.
+         */
+        WebhookCaptureOut: {
+            /** Armed */
+            armed: boolean;
+            /** Captured At */
+            captured_at?: string | null;
+            /**
+             * Expired
+             * @default false
+             */
+            expired: boolean;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Payload */
+            payload?: unknown | null;
+            /** Url */
+            url?: string | null;
         };
         /** WidgetCancelIn */
         WidgetCancelIn: {

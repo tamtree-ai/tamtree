@@ -10,6 +10,7 @@ const state = (status: RunStatus): NodeRunState => ({
   durationMs: null,
   stepStatus: null,
   error: null,
+  startedAt: null,
 });
 
 const edge = { source: 'a', target: 'b' };

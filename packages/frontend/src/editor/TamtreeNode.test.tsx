@@ -10,9 +10,9 @@
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReactFlow, ReactFlowProvider } from '@xyflow/react';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CanvasActionsProvider, type CanvasActions } from './canvas-actions';
 import type { CanvasNode, TamtreeNodeData } from './convert';
@@ -63,6 +63,7 @@ function renderNode(
   zoom = 1,
   seedFlows?: SeedFlow[],
   actions?: CanvasActions,
+  edges: Array<{ id: string; source: string; sourceHandle: string; target: string; targetHandle: string }> = [],
 ) {
   const node: CanvasNode = {
     id: 'each_ticket',
@@ -90,7 +91,7 @@ function renderNode(
           <CanvasActionsProvider value={actions ?? {}}>
           <ReactFlow
             nodes={[node]}
-            edges={[]}
+            edges={edges}
             nodeTypes={{ tamtree: TamtreeNode }}
             defaultViewport={{ x: 0, y: 0, zoom }}
             minZoom={0.1}
@@ -107,16 +108,17 @@ function renderNode(
 const tile = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-state]')!;
 
 describe('tile geometry', () => {
-  it('declares a constant 72×72 box', () => {
+  it('declares a constant 60×60 box', () => {
     const { container } = renderNode();
     const wrapper = tile(container).parentElement!;
-    expect(wrapper.style.width).toBe('72px');
-    expect(wrapper.style.height).toBe('72px');
+    expect(wrapper.style.width).toBe('60px');
+    expect(wrapper.style.height).toBe('60px');
   });
 
-  /* Selection is a ring, a shadow and a GPU scale — never a size change. If it
-     ever became one, every label pill below would reflow and a whole row of
-     tiles would shift the moment you clicked one. */
+  /* Selection is a ring and a shadow — never a size change (W2.5 also drops
+     the GPU `scale()` selection used to carry). If size ever moved, every
+     label line below would reflow and a whole row of tiles would shift the
+     moment you clicked one. */
   it('never changes its declared box across states', () => {
     const states: Partial<TamtreeNodeData>[] = [
       {},
@@ -128,15 +130,16 @@ describe('tile geometry', () => {
     for (const state of states) {
       const { container, unmount } = renderNode(state);
       const wrapper = tile(container).parentElement!;
-      expect(wrapper.style.width).toBe('72px');
-      expect(wrapper.style.height).toBe('72px');
+      expect(wrapper.style.width).toBe('60px');
+      expect(wrapper.style.height).toBe('60px');
       unmount();
     }
     const { container } = renderNode({}, true);
     const wrapper = tile(container).parentElement!;
-    expect(wrapper.style.width).toBe('72px');
-    expect(wrapper.style.height).toBe('72px');
-    expect(tile(container).className).toContain('scale-[1.06]');
+    expect(wrapper.style.width).toBe('60px');
+    expect(wrapper.style.height).toBe('60px');
+    expect(tile(container).className).toContain('border-2');
+    expect(tile(container).className).not.toContain('scale-[1.06]');
   });
 
   /* Chrome floors fractional border widths, so a "bold" 2.5px outcome border
@@ -152,7 +155,10 @@ describe('tile geometry', () => {
 });
 
 describe('badge corners', () => {
-  it('puts pinned top-left, lint top-right and run status bottom-right', () => {
+  /* W2.5: the corner law changed — status moved to top-right (a small dot,
+     per the mock) and lint moved down to bottom-right to make room for it.
+     Pinned stays top-left, now at the mock's 22px/radius-7 geometry. */
+  it('puts pinned top-left, run status top-right and lint bottom-right', () => {
     const { container } = renderNode({
       pinned: true,
       lintMessage: 'this step is unreachable',
@@ -161,14 +167,55 @@ describe('badge corners', () => {
     const pin = screen.getByLabelText('Pinned');
     const lint = screen.getByRole('alert');
     const status = screen.getByLabelText('Succeeded');
-    expect(pin.className).toContain('-left-[7px]');
-    expect(pin.className).toContain('-top-[7px]');
-    expect(lint.className).toContain('-right-[7px]');
-    expect(lint.className).toContain('-top-[7px]');
-    expect(status.className).toContain('-right-[7px]');
-    expect(status.className).toContain('-bottom-[7px]');
-    // One badge per corner, and bottom-left stays free for the future note.
-    expect(within(tile(container)).queryByTestId('note')).toBeNull();
+    expect(pin.className).toContain('-left-[9px]');
+    expect(pin.className).toContain('-top-[9px]');
+    expect(status.className).toContain('-right-[4px]');
+    expect(status.className).toContain('-top-[4px]');
+    expect(lint.className.split(' ')).toContain('right-[4px]');
+    expect(lint.className.split(' ')).toContain('bottom-[4px]');
+    expect(lint.className).not.toContain('border-page');
+    expect(lint.className).not.toContain('rounded-full');
+    expect(lint.className).not.toContain('bg-warn');
+    // No note on this instance, so bottom-left stays empty.
+    expect(within(tile(container)).queryByLabelText(/^Note:/)).toBeNull();
+  });
+
+  /* Status dots keep a native `title` because their label is one word
+     (Ready / Succeeded / Failed). Lint copy is a sentence, so the rich
+     bubble is the only hover surface — a native `title` on the same
+     element would fire a second OS tooltip on top of it. */
+  it('opens a tooltip bubble with the lint message on hover and focus', () => {
+    renderNode({ lintMessage: 'this step is unreachable' });
+    const lint = screen.getByRole('alert');
+    expect(lint).not.toHaveAttribute('title');
+    const bubble = screen.getByRole('tooltip');
+    expect(bubble.textContent).toBe('this step is unreachable');
+    expect(bubble.className).toContain('opacity-0');
+
+    fireEvent.mouseEnter(lint);
+    expect(bubble.className).toContain('opacity-100');
+    fireEvent.mouseLeave(lint);
+    expect(bubble.className).toContain('opacity-0');
+
+    fireEvent.focus(lint);
+    expect(bubble.className).toContain('opacity-100');
+    fireEvent.blur(lint);
+    expect(bubble.className).toContain('opacity-0');
+  });
+
+  /* W4: the note badge fills the bottom-left corner the header long reserved
+     for it — only when `instance.note` is non-empty. */
+  it('shows a note badge bottom-left when the step has a note', () => {
+    const withNote = renderNode({
+      instance: { ...nodeData().instance, note: 'ask finance before changing the threshold' },
+    });
+    const note = screen.getByLabelText('Note: ask finance before changing the threshold');
+    expect(note.className).toContain('-left-[9px]');
+    expect(note.className).toContain('-bottom-[7px]');
+    withNote.unmount();
+
+    renderNode({ instance: { ...nodeData().instance, note: null } });
+    expect(screen.queryByLabelText(/^Note:/)).toBeNull();
   });
 
   it('shows exactly one run-status badge at a time', () => {
@@ -186,14 +233,18 @@ describe('badge corners', () => {
 });
 
 describe('state precedence', () => {
-  /* running > errored > warning > selected > succeeded > hover > idle.
+  /* running > errored > selected > succeeded > hover > idle.
      The ordering is the point: a step that failed while selected reads as
-     failed, because selection is information you already have. */
+     failed, because selection is information you already have. Lint never
+     owns the border — green/red run outcomes still override the category
+     ink; an idle flagged tile stays idle. */
   it('resolves each conflict in favour of the more urgent state', () => {
     const cases: [Partial<TamtreeNodeData>, boolean, string][] = [
       [{ runStatus: 'running', lintMessage: 'x' }, true, 'running'],
       [{ runStatus: 'failed', lintMessage: 'x' }, true, 'errored'],
-      [{ lintMessage: 'x' }, true, 'warn'],
+      [{ runStatus: 'succeeded', lintMessage: 'x' }, false, 'succeeded'],
+      [{ lintMessage: 'x' }, true, 'selected'],
+      [{ lintMessage: 'x' }, false, 'idle'],
       [{ runStatus: 'succeeded' }, true, 'selected'],
       [{ runStatus: 'succeeded' }, false, 'succeeded'],
       [{}, false, 'idle'],
@@ -203,6 +254,21 @@ describe('state precedence', () => {
       expect(tile(container).dataset.state, expected).toBe(expected);
       unmount();
     }
+  });
+
+  it('keeps the category border when linted, and still paints run outcomes', () => {
+    const idle = renderNode({ lintMessage: 'x' });
+    expect(tile(idle.container).className).toContain('border-current');
+    expect(tile(idle.container).className).not.toContain('border-warn');
+    idle.unmount();
+
+    const failed = renderNode({ runStatus: 'failed', lintMessage: 'x' });
+    expect(tile(failed.container).className).toContain('border-danger');
+    failed.unmount();
+
+    const succeeded = renderNode({ runStatus: 'succeeded', lintMessage: 'x' });
+    expect(tile(succeeded.container).className).toContain('border-good');
+    succeeded.unmount();
   });
 });
 
@@ -229,16 +295,17 @@ describe('tags', () => {
     });
   }
 
-  it('renders derived tags under the name', () => {
+  /* W2.5: tags no longer render as separate chips — they fold into the one
+     quiet meta line under the name, joined ' · '. */
+  it('renders derived tags under the name, joined into the meta line', () => {
     loopWith({ mode: 'batch', batch_size: 25 });
-    expect(screen.getByText('batch')).toBeInTheDocument();
-    expect(screen.getByText('batch 25')).toBeInTheDocument();
+    expect(screen.getByText('batch · batch 25')).toBeInTheDocument();
   });
 
-  it('collapses the remainder into a +N chip that lists them', () => {
+  it('folds the remainder into a trailing +N, listing the rest in the title', () => {
     loopWith({ mode: 'batch', batch_size: 25, max_iterations: 100 });
-    const more = screen.getByText('+1');
-    expect(more.title).toBe('max 100');
+    const meta = screen.getByText('batch · batch 25 · +1');
+    expect(meta.title).toBe('batch · batch 25 · max 100');
   });
 
   it('renders no tag strip at all when nothing is derived', () => {
@@ -282,15 +349,22 @@ describe('signals carried over from the old card', () => {
         last_sample: null,
       },
     });
-    expect(screen.getByRole('alert').title).toBe('this step is unreachable');
+    expect(screen.getByRole('alert')).toHaveAttribute(
+      'aria-label',
+      'this step is unreachable',
+    );
+    expect(screen.getByRole('alert')).not.toHaveAttribute('title');
     expect(screen.getByLabelText(/^Trigger:/)).toBeInTheDocument();
   });
 
-  it('labels multi-output ports', () => {
+  it('does not label multi-output data ports near the tile (W2.6)', () => {
     const { container } = renderNode();
-    // Loop declares two outputs, so both are named beside the tile.
-    expect(within(container).getByText('main')).toBeInTheDocument();
-    expect(within(container).getByText('failed')).toBeInTheDocument();
+    // Loop declares two outputs (main/failed). W2.5 named both beside the
+    // tile; W2.6 removes that — the mid-edge chip (DataEdge's `portLabel`)
+    // already carries the same text once the port is wired, so the near-tile
+    // copy was a duplicate. Multi-output data ports render unlabeled now.
+    expect(within(container).queryByText('main')).not.toBeInTheDocument();
+    expect(within(container).queryByText('failed')).not.toBeInTheDocument();
   });
 });
 
@@ -378,5 +452,107 @@ describe('the trailing +', () => {
     const plus = screen.getByTestId('add-after');
     expect(plus.className).toContain('canvas-counter');
     expect(plus.style.getPropertyValue('--canvas-counter')).toBe(String(1 / 0.65));
+  });
+
+  it('is absent once the step already has somewhere to go (W2.6)', () => {
+    // `appendAfter` (what this button calls) always *adds* an edge from
+    // `main` rather than rerouting an existing one — so once a `main`
+    // connection exists, this button and the mid-edge insert `+` on that
+    // same connection would imply the same "continue the chain" action while
+    // doing two different ones (fan out vs. splice). Gated to true dead ends.
+    renderNode({}, true, 1, undefined, { onAddAfter: vi.fn() }, [
+      {
+        id: 'e1',
+        source: 'each_ticket',
+        sourceHandle: 'out-main',
+        target: 'downstream',
+        targetHandle: 'in-main',
+      },
+    ]);
+    expect(screen.queryByTestId('add-after')).toBeNull();
+  });
+});
+
+/* W1: the per-step last-run telemetry pill. Read-only history, so it must
+   never appear while the session's own run owns this tile, must respect the
+   same zoom threshold as every other label-stack element, and is
+   selection-driven first — a mouse hover is only ever an accelerator. */
+describe('last-run telemetry (W1)', () => {
+  const lastRun = { label: 'ran 2m ago · 180ms · $0.002', tone: 'normal' as const };
+
+  it('shows at full opacity once selected', () => {
+    renderNode({ lastRun }, true);
+    const pill = screen.getByText(lastRun.label);
+    expect(pill.className).toContain('opacity-100');
+  });
+
+  it('is present but only a hover accelerator away when not selected', () => {
+    renderNode({ lastRun }, false);
+    const pill = screen.getByText(lastRun.label);
+    expect(pill.className).toContain('opacity-0');
+    expect(pill.className).toContain('group-hover:opacity-100');
+  });
+
+  it('renders nothing for a node the run never reached', () => {
+    renderNode({ lastRun: null }, true);
+    expect(screen.queryByText(/ago/)).toBeNull();
+  });
+
+  it('collapses below the label-collapse zoom, like the others', () => {
+    renderNode({ lastRun }, true, LABEL_COLLAPSE_ZOOM - 0.05);
+    expect(screen.queryByText(lastRun.label)).toBeNull();
+  });
+
+  it('is suppressed while this session is actively running the step', () => {
+    renderNode({ lastRun, runStatus: 'running' }, true);
+    expect(screen.queryByText(lastRun.label)).toBeNull();
+  });
+
+  it('returns once the step is no longer running', () => {
+    renderNode({ lastRun, runStatus: 'succeeded' }, true);
+    expect(screen.getByText(lastRun.label)).toBeInTheDocument();
+  });
+
+  it('reads a failed last step in danger tone', () => {
+    renderNode({ lastRun: { label: 'failed 2m ago · 180ms', tone: 'danger' } }, true);
+    const pill = screen.getByText('failed 2m ago · 180ms');
+    expect(pill.className).toContain('text-danger-ink');
+  });
+});
+
+/* W2: the ticking elapsed pill — "1.2s", live, while the step actually runs.
+   Unlike the W1 history pill this one is not selection-gated: a run in
+   progress is the moment the canvas is meant to be watched. */
+describe('ticking elapsed (W2)', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('ticks once a second while the step is running', () => {
+    const t0 = Date.now();
+    renderNode({ runStatus: 'running', startedAt: t0 });
+    expect(screen.getByText('0ms')).toBeInTheDocument();
+
+    // The interval fires *at* each 1s mark, not continuously — one tick
+    // inside an 1800ms window lands the clock at the 1000ms mark it fired on.
+    act(() => vi.advanceTimersByTime(1_800));
+    expect(screen.getByText('1.0s')).toBeInTheDocument();
+
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(screen.getByText('2.0s')).toBeInTheDocument();
+  });
+
+  it('renders nothing when the step has no startedAt', () => {
+    renderNode({ runStatus: 'running', startedAt: null });
+    expect(screen.queryByLabelText(/^Running for/)).toBeNull();
+  });
+
+  it('is absent once the step is no longer running', () => {
+    renderNode({ runStatus: 'succeeded', startedAt: Date.now() - 5_000 });
+    expect(screen.queryByLabelText(/^Running for/)).toBeNull();
+  });
+
+  it('collapses below the label-collapse zoom, like the others', () => {
+    renderNode({ runStatus: 'running', startedAt: Date.now() }, false, LABEL_COLLAPSE_ZOOM - 0.05);
+    expect(screen.queryByLabelText(/^Running for/)).toBeNull();
   });
 });

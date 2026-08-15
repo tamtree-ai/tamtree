@@ -120,6 +120,9 @@ export interface NodeInstance {
   position: [number, number];
   settings: NodeSettings;
   credentials: Record<string, string>;
+  /** Presentation only — the engine never reads this (same contract as
+   *  `position`). Optional: stored drafts may predate it. */
+  note?: string | null;
 }
 
 export interface Connection {

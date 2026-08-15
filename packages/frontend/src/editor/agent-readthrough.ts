@@ -114,5 +114,6 @@ export function agentReadthrough(
   });
 }
 
-/** The copy shown in place of the strip before a lead agent is chosen. */
-export const READTHROUGH_EMPTY_MESSAGE = 'Pick an agent to see what this crew can do.';
+/** The copy shown in place of the strip before an agent is chosen — the crew
+ *  lead or (W3) a pipeline `agent_step`, so this can't say "crew" specifically. */
+export const READTHROUGH_EMPTY_MESSAGE = 'Pick an agent to see what it can do.';

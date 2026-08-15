@@ -108,6 +108,7 @@ function DiffView({
         if (n.typeChanged) parts.push('type');
         if (n.nameChanged) parts.push('name');
         parts.push(...n.changedParams);
+        if (n.noteChanged) parts.push('note');
         return (
           <li key={`~n${n.id}`} className="text-ink-2">
             ± “{n.label}” — changed: {parts.join(', ')}

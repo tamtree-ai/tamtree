@@ -20,9 +20,14 @@ export function arePortsCompatible(fromType: PortType, toType: PortType): boolea
   return fromType === toType;
 }
 
-/** Handle accent per port type — status colors stay reserved for state. */
+/** Handle accent per port type — status colors stay reserved for state.
+ *  W2.6: `main` moved to the canvas-scoped `--port-in` token (was
+ *  `--ink-3`) — "Workflow Canvas 03"'s own literal port grey, taken as a
+ *  fixed drawing-accent decision rather than bent to match an existing
+ *  text-contrast token. Only the *in* direction ever reads this; the *out*
+ *  data port takes the tile's category ink instead (`TamtreeNode.tsx`). */
 export const PORT_COLORS: Record<PortType, string> = {
-  main: 'var(--ink-3)',
+  main: 'var(--port-in)',
   error: 'var(--danger)',
   ai_model: 'var(--brand)',
   ai_tool: 'var(--brand)',

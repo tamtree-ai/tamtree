@@ -1,10 +1,13 @@
 /**
- * The crew lead's capability strip (Task 2.3): a compact row of read-through
- * tiles shown under the selected Agent root node, each opening the section that
- * edits it — since Task 3.2 in a drawer over the canvas. This component only
- * wires the data (same react-query keys the agent detail page uses, so editing
- * the agent refreshes the strip for free); the tiles are derived by the pure
- * `agent-readthrough` module and rendered by the shared `ReadthroughStrip`.
+ * The capability strip (Task 2.3, widened W3): a compact row of read-through
+ * tiles shown under the selected node, each opening the section that edits
+ * it — since Task 3.2 in a drawer over the canvas. Two callers: the crew
+ * lead's Agent root node, and (W3) a pipeline `agent_step`, which is an
+ * ordinary node with the same `agent_id` param, not crew-gated. This
+ * component only wires the data (same react-query keys the agent detail page
+ * uses, so editing the agent refreshes the strip for free); the tiles are
+ * derived by the pure `agent-readthrough` module and rendered by the shared
+ * `ReadthroughStrip`.
  */
 
 import { useQuery } from '@tanstack/react-query';
@@ -18,10 +21,11 @@ import {
 import { ReadthroughNotice, ReadthroughStrip } from './ReadthroughStrip';
 
 /**
- * The read-through strip for a crew lead. `agentId` is the lead's `agent_id`
- * (null before one is chosen → the single empty-state tile). While the agent
- * loads (or if the fetch fails) the strip renders nothing — the inspector owns
- * error/loading surfacing for the lead node.
+ * The read-through strip for a crew lead or an `agent_step`. `agentId` is the
+ * selected node's own `agent_id` param (null before one is chosen → the
+ * single empty-state tile). While the agent loads (or if the fetch fails) the
+ * strip renders nothing — the inspector owns error/loading surfacing for the
+ * node.
  */
 export function AgentReadthrough({
   agentId,

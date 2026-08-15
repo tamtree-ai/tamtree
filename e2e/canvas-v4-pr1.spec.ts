@@ -67,11 +67,12 @@ test.describe('canvas v4 foundations', () => {
         .first()
         .evaluate((el) => getComputedStyle(el).stroke);
       expect(stroke, theme).not.toBe('rgba(0, 0, 0, 0)');
-      expect(await page.locator('.react-flow__edge-path').first().evaluate((el) => getComputedStyle(el).strokeWidth)).toBe('2px');
+      // W2.5: --edge-w moved to 2.5px ("Workflow Canvas 03"'s idle weight).
+      expect(await page.locator('.react-flow__edge-path').first().evaluate((el) => getComputedStyle(el).strokeWidth)).toBe('2.5px');
     }
   });
 
-  test('the dot grid is on a 24px module', async ({ page }) => {
+  test('the dot grid is on a 22px module', async ({ page }) => {
     const pattern = page.locator('.react-flow__background pattern').first();
     // React Flow renders the gap as the pattern tile size, scaled by zoom.
     const { width, height } = await pattern.evaluate((el) => ({
@@ -82,8 +83,10 @@ test.describe('canvas v4 foundations', () => {
       const vp = document.querySelector('.react-flow__viewport') as HTMLElement;
       return Number(/scale\(([\d.]+)\)/.exec(vp.style.transform)?.[1] ?? 1);
     });
-    expect(width / zoom).toBeCloseTo(24, 1);
-    expect(height / zoom).toBeCloseTo(24, 1);
+    // W2.5: 22px (was 24) — back to "Workflow Canvas 03"'s own grid, now that
+    // the 72px tile module that motivated 24 is gone (tiles are 60px).
+    expect(width / zoom).toBeCloseTo(22, 1);
+    expect(height / zoom).toBeCloseTo(22, 1);
   });
 
   test('furniture sits bottom-right, and the zoom readout tracks the viewport', async ({ page }) => {

@@ -19,6 +19,7 @@
  * never disagree about how far along a run is.
  */
 
+import { formatCostUsd } from './last-run';
 import type { RunProgress } from './run';
 
 export interface RunSummary {
@@ -35,7 +36,9 @@ export interface RunSummary {
   failed: boolean;
   /** Plain-language elapsed, e.g. `4s`, `1m 12s`. */
   elapsed: string;
-  /** The whole chip in one string, e.g. `12s · 3 of 5 steps`. */
+  /** The whole chip in one string, e.g. `12s · 3 of 5 steps`, or
+   *  `Ran in 12s · 5 steps · $0.012` once the run has stopped and spent
+   *  something (W2) — never mid-run, and never when it spent nothing. */
   label: string;
 }
 
@@ -89,6 +92,10 @@ export function runSummary(
         : progress.status === 'succeeded'
           ? `Ran in ${elapsed} · ${steps}`
           : `${elapsed} · ${steps}`;
+  // W2: cost only once the run has actually stopped, and only when it spent
+  // something — a mid-run number would imply a precision the event stream
+  // (cost arrives via `usage`, not per-step) doesn't guarantee.
+  const cost = progress.status !== 'running' ? formatCostUsd(progress.usage?.costUsd ?? 0) : null;
 
   return {
     status: progress.status,
@@ -98,6 +105,6 @@ export function runSummary(
     elapsedMs,
     failed,
     elapsed,
-    label,
+    label: cost ? `${label} · ${cost}` : label,
   };
 }

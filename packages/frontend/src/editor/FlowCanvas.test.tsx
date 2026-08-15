@@ -1392,8 +1392,12 @@ describe('trigger health on the canvas (P12.2 TR10e)', () => {
      jsdom never measures — so canvas nodes are outside the accessibility tree
      here and `getByRole`/`getByLabelText` cannot see them (an accessible name
      computes to "" for a hidden element). The dot is queried off the container
-     instead; a real browser renders it normally. */
-  const dot = (container: HTMLElement) => container.querySelector('[role="status"]');
+     instead; a real browser renders it normally.
+     W2.6: every idle tile now also carries its own `role="status"` "Ready"
+     corner dot (a different signal — run status, not trigger health), so
+     the query is scoped to the `Trigger:`-prefixed `aria-label` this
+     describe block actually cares about. */
+  const dot = (container: HTMLElement) => container.querySelector('[role="status"][aria-label^="Trigger:"]');
 
   function stubHealth(items: unknown[]) {
     vi.stubGlobal(
@@ -1970,6 +1974,337 @@ describe('the live run layer', () => {
     );
     expect(states).toContain('running');
     expect(screen.getByLabelText('Running')).toBeInTheDocument();
+  });
+});
+
+/* W1 — per-step last-run telemetry: "ran 2m ago · 180ms · $0.002" in the
+   tile's label stack. Read-only and draft-safe, so what matters here is the
+   *wiring*: one fetch for the latest run, one for its steps, none of either
+   when the flow has never run, and a refetch when this session's own run
+   finishes (the formatting laws themselves are `last-run.test.ts`'s job). */
+describe('last-run telemetry on the canvas (W1)', () => {
+  function twoStepDefinition(): FlowDefinition {
+    return {
+      api_version: 'tamtree.dev/v1',
+      flow_type: 'pipeline',
+      nodes: [
+        {
+          id: 'trigger_1',
+          type: 'tamtree.manual_trigger',
+          type_version: 1,
+          params: {},
+          position: [0, 0],
+          settings: DEFAULT_NODE_SETTINGS,
+          credentials: {},
+        },
+        {
+          id: 'greet',
+          type: 'tamtree.set',
+          type_version: 1,
+          params: {},
+          position: [200, 0],
+          settings: DEFAULT_NODE_SETTINGS,
+          credentials: {},
+        },
+      ],
+      connections: [
+        { from_node: 'trigger_1', from_port: 'main', to_node: 'greet', to_port: 'main' },
+      ],
+      nodes_in_order: ['trigger_1', 'greet'],
+    } as unknown as FlowDefinition;
+  }
+
+  function runsResponse(items: unknown[]) {
+    return { items, next_cursor: null };
+  }
+
+  function stepOut(overrides: Record<string, unknown> = {}) {
+    return {
+      step_index: 0,
+      node_id: 'greet',
+      node_type: 'tamtree.set',
+      status: 'succeeded',
+      output_ref: null,
+      duration_ms: 180,
+      error: null,
+      tokens_in: 0,
+      tokens_out: 0,
+      cost_usd: 0.002,
+      model: null,
+      provider: null,
+      started_at: null,
+      finished_at: new Date(Date.now() - 120_000).toISOString(),
+      ...overrides,
+    };
+  }
+
+  /** Records every request URL so a test can assert *which* endpoints were
+   *  hit (and how many times), not just what they returned. */
+  function stubRuns(routes: { runs?: unknown; steps?: Record<string, unknown> }) {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        calls.push(url.replace(/^https?:\/\/[^/]+/, ''));
+        if (url.includes('/api/runs/') && url.endsWith('/steps')) {
+          const runId = url.match(/\/api\/runs\/([^/]+)\/steps/)?.[1] ?? '';
+          return Promise.resolve(
+            new Response(JSON.stringify(routes.steps?.[runId] ?? { items: [] }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        }
+        if (url.includes('/api/runs?')) {
+          return Promise.resolve(
+            new Response(JSON.stringify(routes.runs ?? runsResponse([])), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ items: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }),
+    );
+    return calls;
+  }
+
+  function renderWithRuns(routes: { runs?: unknown; steps?: Record<string, unknown> }, run: RunProgress | null = null) {
+    const calls = stubRuns(routes);
+    stubResizeObserver();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const result = render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ToastProvider>
+            <FlowCanvas
+              flowId="flow-1"
+              definition={twoStepDefinition()}
+              manifests={CANVAS_MANIFESTS}
+              run={run}
+            />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    return { ...result, calls, client };
+  }
+
+  it('fetches the latest run and shows the pill on the node it matches', async () => {
+    const { calls } = renderWithRuns({
+      runs: runsResponse([{ id: 'run-9', flow_id: 'flow-1', status: 'succeeded' }]),
+      steps: { 'run-9': { items: [stepOut()] } },
+    });
+    expect(await screen.findByText('ran 2m ago · 180ms · $0.002')).toBeInTheDocument();
+    expect(calls.some((url) => url.includes('/api/runs/run-9/steps'))).toBe(true);
+  });
+
+  it('never asks for steps when the flow has no runs', async () => {
+    const { calls } = renderWithRuns({ runs: runsResponse([]) });
+    await waitFor(() => expect(screen.getByText('greet')).toBeInTheDocument());
+    expect(calls.some((url) => url.includes('/steps'))).toBe(false);
+  });
+
+  it('says nothing for a node the run never reached', async () => {
+    renderWithRuns({
+      runs: runsResponse([{ id: 'run-9', flow_id: 'flow-1', status: 'succeeded' }]),
+      steps: { 'run-9': { items: [stepOut({ node_id: 'trigger_1' })] } },
+    });
+    await waitFor(() => expect(screen.getByText('greet')).toBeInTheDocument());
+    expect(screen.queryByText(/ago/)).toBeNull();
+  });
+
+  it('refetches the latest run once this session’s own run finishes', async () => {
+    const running = newRunProgress('run-live', 2, 1_000);
+    const { calls, rerender, client } = renderWithRuns(
+      { runs: runsResponse([{ id: 'run-9', flow_id: 'flow-1', status: 'succeeded' }]) },
+      running,
+    );
+    await waitFor(() => expect(screen.getByText('greet')).toBeInTheDocument());
+    const before = calls.filter((url) => url.includes('/api/runs?')).length;
+
+    // Same query client, same fetch stub — only `run`'s status moves from
+    // running to terminal, the one edge that should trigger the refetch.
+    const finished = applyRunEvent(running, { event: 'run_complete', status: 'succeeded', seq: 1 });
+    rerender(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ToastProvider>
+            <FlowCanvas
+              flowId="flow-1"
+              definition={twoStepDefinition()}
+              manifests={CANVAS_MANIFESTS}
+              run={finished}
+            />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(calls.filter((url) => url.includes('/api/runs?')).length).toBeGreaterThan(before),
+    );
+  });
+});
+
+/* W3 — the capability strip (crew lead's, since Task 2.3) also targets an
+   ordinary pipeline's `tamtree.agent_step`: same slot, same fetch, no
+   crew-only gate. `agent-readthrough.test.ts` / `AgentReadthrough.test.tsx`
+   already prove the tile derivation and empty/loaded rendering; this proves
+   only what FlowCanvas itself owns — *when* it decides to show the strip,
+   and that it wins over the run-output drawer when both would apply. */
+describe('the capability strip on a pipeline agent_step (W3)', () => {
+  const AGENT_STEP_MANIFEST: NodeManifest = {
+    name: 'tamtree.agent_step',
+    display_name: 'Agent step',
+    description: 'Runs an agent as one pipeline step.',
+    category: 'AI',
+    kind: 'action',
+    inputs: [{ name: 'main', type: 'main', required: false }],
+    outputs: [{ name: 'main', type: 'main', required: false }],
+    params: [{ name: 'agent_id', label: 'Agent', type: 'agent_reference', required: true }],
+  };
+  const STEP_MANIFESTS = new Map<string, NodeManifest>([
+    [TRIGGER_MANIFEST.name, TRIGGER_MANIFEST],
+    [AGENT_STEP_MANIFEST.name, AGENT_STEP_MANIFEST],
+  ]);
+
+  function pipelineWithAgentStep(agentId: string | undefined): FlowDefinition {
+    return {
+      api_version: 'tamtree.dev/v1',
+      flow_type: 'pipeline',
+      nodes: [
+        {
+          id: 'trigger_1',
+          type: 'tamtree.manual_trigger',
+          type_version: 1,
+          params: {},
+          position: [0, 0],
+          settings: DEFAULT_NODE_SETTINGS,
+          credentials: {},
+        },
+        {
+          id: 'agent_step_1',
+          type: 'tamtree.agent_step',
+          type_version: 1,
+          params: agentId ? { agent_id: agentId } : {},
+          position: [200, 0],
+          settings: DEFAULT_NODE_SETTINGS,
+          credentials: {},
+        },
+      ],
+      connections: [
+        { from_node: 'trigger_1', from_port: 'main', to_node: 'agent_step_1', to_port: 'main' },
+      ],
+      nodes_in_order: ['trigger_1', 'agent_step_1'],
+    } as unknown as FlowDefinition;
+  }
+
+  function agentFixture(overrides: Record<string, unknown> = {}) {
+    return {
+      id: 'agent_1',
+      name: 'Researcher',
+      description: null,
+      version: 1,
+      instructions: 'Be helpful.',
+      model_profile_id: null,
+      model_profile_name: null,
+      persona_id: null,
+      persona_name: null,
+      policy_ids: [],
+      allow_general_subagents: false,
+      memory_mode: 'long_term',
+      model_tier: null,
+      skill_version_ids: [],
+      tool_ids: [],
+      knowledge_base_ids: [],
+      tools: [],
+      skills: [],
+      knowledge: [],
+      created_at: '',
+      updated_at: '',
+      ...overrides,
+    };
+  }
+
+  /** `run` lets a test put this session's own run state on the step, to prove
+   *  the strip wins the bottom-anchored slot over `OutputDrawer`. */
+  function renderStep(
+    agentId: string | undefined,
+    { focusNodeId = 'agent_step_1', run = null }: { focusNodeId?: string; run?: RunProgress | null } = {},
+  ) {
+    stubResizeObserver();
+    stubChatApi((url) =>
+      url.endsWith(`/api/agents/${agentId}`)
+        ? Promise.resolve(
+            new Response(JSON.stringify(agentFixture({ id: agentId })), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          )
+        : null,
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ToastProvider>
+            <FlowCanvas
+              flowId="flow-1"
+              definition={pipelineWithAgentStep(agentId)}
+              manifests={STEP_MANIFESTS}
+              focusNodeId={focusNodeId}
+              run={run}
+            />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('shows the strip for a selected agent_step, not just a crew lead', async () => {
+    renderStep('agent_1');
+    expect(await screen.findByRole('link', { name: /Model:/ })).toHaveAttribute(
+      'href',
+      '/agents/agent_1#agent-model',
+    );
+  });
+
+  it('shows the empty-state tile when the step has no agent chosen yet', async () => {
+    renderStep(undefined);
+    expect(await screen.findByText('Pick an agent to see what it can do.')).toBeInTheDocument();
+  });
+
+  it('shows nothing for a selected step that is not an agent_step', async () => {
+    renderStep('agent_1', { focusNodeId: 'trigger_1' });
+    // trigger_1 is selected (its inspector opens, doubling its own label), so
+    // assert readiness via the *other* tile instead of the ambiguous one.
+    await waitFor(() => expect(screen.getByText('agent_step_1')).toBeInTheDocument());
+    expect(screen.queryByText('Pick an agent to see what it can do.')).toBeNull();
+    expect(screen.queryByRole('link', { name: /Model:/ })).toBeNull();
+  });
+
+  it('wins the bottom slot over the run-output drawer for the same node', async () => {
+    const run = applyRunEvent(newRunProgress('run-1', 2, 1_000), {
+      event: 'step_complete',
+      step_id: 'agent_step_1',
+      status: 'succeeded',
+      duration_ms: 5,
+      output_ref: null,
+    });
+    renderStep('agent_1', { run });
+    // The strip renders (proving `readthroughAgentId` resolved for this node)…
+    await screen.findByRole('link', { name: /Model:/ });
+    // …and the drawer that would otherwise own the same node's bottom slot
+    // does not — its status chip text is the drawer's own, nothing else
+    // renders "succeeded" as free text on the canvas.
+    expect(screen.queryByText('succeeded')).toBeNull();
   });
 });
 

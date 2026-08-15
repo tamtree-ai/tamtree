@@ -67,10 +67,12 @@ describe('DataEdge', () => {
     expect(EDGE_TYPES.data).toBe(DataEdge);
   });
 
-  it('draws its own arrowhead', () => {
+  /* W2.5: "Workflow Canvas 03" draws no arrowhead at all — direction is
+     legible from the ports themselves (enter left, leave right). */
+  it('draws no arrowhead', () => {
     const { container } = renderEdge();
-    expect(container.querySelector('marker')).not.toBeNull();
-    expect(path(container).getAttribute('marker-end')).toBe('url(#tamtree-arrow-a->b)');
+    expect(container.querySelector('marker')).toBeNull();
+    expect(path(container).getAttribute('marker-end')).toBeNull();
   });
 
   it('reads the resting edge tokens by default', () => {
@@ -204,12 +206,13 @@ describe('DataEdge', () => {
     expect(path(container).classList.contains('tamtree-edge-flowing')).toBe(true);
   });
 
-  /* Right angles, not a bezier: a workflow is a diagram, and orthogonal
-     routing is what makes parallel branches stay parallel. */
-  it('routes orthogonally', () => {
+  /* W2.5: a smooth curve, not right angles — "Workflow Canvas 03"'s own
+     routing, reversing the orthogonal-routing decision this file used to
+     document (see the header). */
+  it('routes as a bezier', () => {
     const { container } = renderEdge();
     const d = path(container).getAttribute('d')!;
-    expect(d).toContain('L'); // straight runs
-    expect(d).not.toContain('C'); // no cubic bezier
+    expect(d).toContain('C'); // cubic bezier
+    expect(d).not.toContain('L'); // no straight runs
   });
 });

@@ -45,7 +45,9 @@ import { useToast } from '../components/ui';
 import {
   createFlow,
   getFlow,
+  getRunSteps,
   listFlows,
+  listRuns,
   listTriggerHealth,
   publishFlow,
   type StudioFlow,
@@ -78,6 +80,7 @@ import {
 } from './edge-insert';
 import { edgePortLabel, edgeRunState } from './edge-run-state';
 import { useDockOpen } from './editor-prefs';
+import { lastRunTelemetry } from './last-run';
 import { runSummary } from './run-progress';
 import { NODE_SLOT_W, TILE_SIZE } from './tiles';
 import {
@@ -312,6 +315,10 @@ export interface EditorSidePanelProps {
   runPending?: boolean;
   /** §17.10 per-node settings (retries / on_error / timeout). */
   onSettingsChange?: (patch: Partial<NodeSettings>) => void;
+  /** W4: live (per-keystroke) update / blur commit for the note field, same
+   *  batching boundary as `onParamInput`/`onParamCommit`. */
+  onNoteInput?: (note: string | null) => void;
+  onNoteCommit?: () => void;
   /** The selected step's state in the current run, for the inspector header. */
   selectedRunState?: NodeRunState;
   onDuplicateNode?: () => void;
@@ -476,6 +483,8 @@ export function EditorSidePanel({
   onRunFrom,
   runPending,
   onSettingsChange,
+  onNoteInput,
+  onNoteCommit,
   selectedRunState,
   onDuplicateNode,
   onDeleteNode,
@@ -576,6 +585,8 @@ export function EditorSidePanel({
       runFromDisabled={runPending}
       runFromDisabledReason={runPending ? 'A run is already in flight' : undefined}
       onSettingsChange={onSettingsChange}
+      onNoteInput={onNoteInput}
+      onNoteCommit={onNoteCommit}
       runState={selectedRunState}
       onDuplicate={onDuplicateNode}
       onDelete={onDeleteNode}
@@ -1257,14 +1268,19 @@ function FlowCanvasInner({
         const status = state?.status ?? 'idle';
         const runError = state?.error ?? undefined;
         const runId = run?.runId;
+        // W2: only meaningful while `status === 'running'`; carried along here
+        // rather than in its own effect because it always changes in lockstep
+        // with `status` (both come off the same `state`).
+        const startedAt = state?.startedAt;
         if (
           node.data.runStatus === status &&
           node.data.runError === runError &&
-          node.data.runId === runId
+          node.data.runId === runId &&
+          node.data.startedAt === startedAt
         ) {
           return node;
         }
-        return { ...node, data: { ...node.data, runStatus: status, runError, runId } };
+        return { ...node, data: { ...node.data, runStatus: status, runError, runId, startedAt } };
       }),
     );
   }, [run, setNodes]);
@@ -1296,6 +1312,72 @@ function FlowCanvasInner({
       }),
     );
   }, [healthByNode, setNodes]);
+
+  /* W1: per-step last-run telemetry — a quiet history pill in the tile's
+     label stack ("ran 2m ago · 180ms · $0.002"). Read-only and draft-safe: it
+     never touches border/edge state, only `data.lastRun`. One fetch per flow
+     for the latest run id, then that run's steps; a flow with no runs makes
+     the one request and stops — `getRunSteps` stays disabled with no run to
+     ask about, so an empty `items` never turns into a retry loop. */
+  const latestRun = useQuery({
+    queryKey: ['runs', flowId, 'latest'],
+    queryFn: () => listRuns({ flowId, limit: 1 }),
+    enabled: Boolean(flowId),
+    staleTime: 5 * 60_000,
+  });
+  const latestRunId = latestRun.data?.items[0]?.id ?? null;
+  const latestRunSteps = useQuery({
+    queryKey: ['run-steps', latestRunId],
+    queryFn: () => getRunSteps(latestRunId as string),
+    enabled: Boolean(latestRunId),
+    staleTime: 5 * 60_000,
+  });
+
+  /* A live run's terminal transition (this session's `run` prop, from the SSE
+     reducer) invalidates the "latest run" read, so the pill picks up the run
+     that just finished instead of waiting out `staleTime`. Only fires on a
+     running → terminal edge, so mounting on an already-finished run doesn't
+     refetch what it just fetched. */
+  const prevRunStatus = useRef<RunProgress['status'] | undefined>(undefined);
+  useEffect(() => {
+    const status = run?.status;
+    if (prevRunStatus.current === 'running' && status && status !== 'running') {
+      void queryClient.invalidateQueries({ queryKey: ['runs', flowId, 'latest'] });
+    }
+    prevRunStatus.current = status;
+  }, [run?.status, queryClient, flowId]);
+
+  /* Keyed off the run's own steps, not the canvas's node list — so this stays
+     in the same "derived from external data" shape as `lintByNode` below and
+     never needs `nodes` as a dependency (which would feed back into the
+     `setNodes` call right after it). A node absent from the run — added
+     since, or a skipped branch — simply has no entry, and `lastRunTelemetry`
+     already returns `null` for that case. */
+  const lastRunByNode = useMemo(() => {
+    const steps = latestRunSteps.data?.items;
+    if (!steps) return null;
+    const now = Date.now();
+    const byNode = new Map<string, ReturnType<typeof lastRunTelemetry>>();
+    for (const step of steps) {
+      if (!step.node_id || byNode.has(step.node_id)) continue;
+      byNode.set(step.node_id, lastRunTelemetry(steps, step.node_id, now));
+    }
+    return byNode;
+  }, [latestRunSteps.data]);
+
+  useEffect(() => {
+    if (!lastRunByNode) return;
+    setNodes((current) => {
+      let changed = false;
+      const next = current.map((node) => {
+        const lastRun = lastRunByNode.get(node.id) ?? null;
+        if (node.data.lastRun === lastRun) return node;
+        changed = true;
+        return { ...node, data: { ...node.data, lastRun } };
+      });
+      return changed ? next : current;
+    });
+  }, [lastRunByNode, setNodes]);
 
   /* Task 1.2: crew lint mirrored from the server rules (§17.10). Derived from
      the live nodes so a dead step / second lead / trigger flags the moment it
@@ -1895,7 +1977,9 @@ function FlowCanvasInner({
       const center = screenToFlowPosition(screen);
       addNode(manifest, {
         x: center.x - DROP_OFFSET.x + (slot % 4) * NODE_SLOT_W,
-        y: center.y - DROP_OFFSET.y + Math.floor(slot / 4) * (TILE_SIZE + 72),
+        // W2.5: 80 is the mock's own row pitch (its last gap is 170, others
+        // 180-230) — cosmetic, moves with the tile shrink rather than fighting it.
+        y: center.y - DROP_OFFSET.y + Math.floor(slot / 4) * (TILE_SIZE + 80),
       });
     },
     [addNode, appendAfter, composerBusy, nodes, screenToFlowPosition, selectedId],
@@ -2251,13 +2335,23 @@ function FlowCanvasInner({
     [memberGraph, selectedId],
   );
 
-  /* Task 2.3: the read-through capability strip targets the crew lead. `undefined`
-     means "don't show it" (pipeline, or the selected node isn't the lead); `null`
-     means the lead is selected but has no agent yet (empty-state tile); a string
-     is the referenced agent id. */
+  /* Task 2.3 / W3: the read-through capability strip targets the crew lead
+     (crew canvases only) or an `agent_step` (any canvas — it's an ordinary
+     pipeline node, not crew-gated). `undefined` means "don't show it" (no
+     selection, or the selected node is neither); `null` means the node is
+     selected but has no agent configured yet (empty-state tile); a string is
+     the referenced agent id.
+     Deliberately NOT expressed as "widen CREW_LEAD_TYPES" — that set is also
+     used to *exclude* lead types from the pipeline Add-Step palette
+     (`palette-mode.ts`'s `pipelineSections`, this file's `excludeTypes`
+     prop below); adding `tamtree.agent_step` to it would make "Agent step"
+     disappear from every pipeline's own node picker. */
   const readthroughAgentId = useMemo<string | null | undefined>(() => {
-    if (definition.flow_type !== 'crew') return undefined;
-    if (!selected || !CREW_LEAD_TYPES.has(selected.data.instance.type)) return undefined;
+    if (!selected) return undefined;
+    const type = selected.data.instance.type;
+    const isCrewLead = definition.flow_type === 'crew' && CREW_LEAD_TYPES.has(type);
+    const isAgentStep = type === 'tamtree.agent_step';
+    if (!isCrewLead && !isAgentStep) return undefined;
     const id = selected.data.instance.params.agent_id;
     return typeof id === 'string' && id.trim() ? id : null;
   }, [definition.flow_type, selected]);
@@ -2447,6 +2541,24 @@ function FlowCanvasInner({
   const onParamCommit = useCallback(() => {
     dispatchHistory({ type: 'commit', definition: latestDraft.current });
   }, []);
+
+  /* W4: the note field. Free text, presentation-only (the engine never reads
+     it — same contract as `position`), so it follows the identical
+     input/commit split as a param's text control. */
+  const onNoteInput = useCallback(
+    (note: string | null) => {
+      if (!selectedId) return;
+      setNodes((current) =>
+        current.map((node) =>
+          node.id === selectedId
+            ? { ...node, data: { ...node.data, instance: { ...node.data.instance, note } } }
+            : node,
+        ),
+      );
+    },
+    [selectedId, setNodes],
+  );
+  const onNoteCommit = onParamCommit;
 
   /* §17.10 node settings (retries / on_error / timeout). Same shape as a param
      edit — one discrete undo entry per change, since each is a single
@@ -3113,11 +3225,22 @@ function FlowCanvasInner({
              pills collapse in (`LABEL_COLLAPSE_ZOOM`), which is dead code at a
              0.5 floor. */
           minZoom={0.25}
-          className="bg-page"
+          /* W2.6: the canvas ground splits off from `--page` into its own
+             `--canvas-bg` — the mock's backdrop is a hair cooler/darker than
+             every other surface in the app. This has to be an inline style,
+             not a `bg-*` class: React Flow injects its own `<style>` tag at
+             runtime setting `.react-flow { background-color: var(--xy-
+             background-color, ...) }`, which ties with any Tailwind utility
+             class on specificity and wins on DOM order (verified live — a
+             `bg-canvas` class here computed to the default transparent).
+             Inline `style` beats both. */
+          style={{ backgroundColor: 'var(--canvas-bg)' }}
         >
-          {/* 24px grid — one step up from the old 22, so the dots line up with
-              the 72px tile module (3 dots to a tile) instead of drifting. */}
-          <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--canvas-dot)" />
+          {/* W2.5: back to 22px/1.3px — "Workflow Canvas 03"'s own grid. The
+              72px tile module that motivated 24px is gone (tiles are 60px
+              now), so there's no alignment reason left to prefer 24 over the
+              mock's own value. */}
+          <Background variant={BackgroundVariant.Dots} gap={22} size={1.3} color="var(--canvas-dot)" />
           <CanvasFurniture
             selectedId={selectedId}
             showMiniMap={showMiniMap}
@@ -3160,7 +3283,13 @@ function FlowCanvasInner({
             </button>
           </div>
         )}
-        {run && selectedId && run.nodes[selectedId] && (
+        {/* W3: the strip and the run-output drawer both anchor bottom-of-canvas,
+            and now that agent_step can carry a strip too they collide often (a
+            step that just ran is exactly when it's selected). The plan calls
+            this explicitly: the strip wins — capabilities are config-time, the
+            drawer is run-time, and the drawer's information is a click away
+            once selection moves off the strip-bearing node. */}
+        {run && selectedId && run.nodes[selectedId] && readthroughAgentId === undefined && (
           <OutputDrawer
             runId={run.runId}
             nodeId={selectedId}
@@ -3283,6 +3412,8 @@ function FlowCanvasInner({
         onRunFrom={onRunFrom}
         runPending={runPending}
         onSettingsChange={onSettingsChange}
+        onNoteInput={onNoteInput}
+        onNoteCommit={onNoteCommit}
         selectedRunState={selectedId ? run?.nodes[selectedId] : undefined}
         onDuplicateNode={selectedId ? onDuplicateNode : undefined}
         onDeleteNode={selectedId ? onDeleteNode : undefined}

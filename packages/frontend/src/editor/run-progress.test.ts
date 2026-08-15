@@ -13,6 +13,7 @@ const node = (status: RunStatus): NodeRunState => ({
   durationMs: null,
   stepStatus: null,
   error: null,
+  startedAt: null,
 });
 
 function progress(
@@ -116,5 +117,47 @@ describe('runSummary', () => {
   it('is at zero before anything has reported', () => {
     const summary = runSummary(progress({}), 5, T0, T0);
     expect(summary).toMatchObject({ completed: 0, fraction: 0, failed: false, elapsed: '0s' });
+  });
+});
+
+/* W2: the header chip appends spend once the run has actually stopped — a
+   mid-run number would imply a precision the event stream doesn't guarantee
+   (cost arrives via `usage`, not per-step). */
+describe('runSummary — cost (W2)', () => {
+  it('never appends cost while the run is still in flight', () => {
+    const running = progress(
+      { a: 'succeeded' },
+      { usage: { tokensIn: 10, tokensOut: 5, costUsd: 0.012 } },
+    );
+    expect(runSummary(running, 5, T0, T0 + 12_000).label).toBe('12s · 1 of 5 steps');
+  });
+
+  it('appends cost on a succeeded run that spent something', () => {
+    const done = progress(
+      { a: 'succeeded', b: 'succeeded' },
+      { status: 'succeeded', endedAt: T0 + 12_000, usage: { tokensIn: 10, tokensOut: 5, costUsd: 0.012 } },
+    );
+    expect(runSummary(done, 2, T0, T0 + 999_999).label).toBe('Ran in 12s · 2 of 2 steps · $0.012');
+  });
+
+  it('omits the cost segment when the run spent nothing', () => {
+    const done = progress(
+      { a: 'succeeded' },
+      { status: 'succeeded', endedAt: T0 + 8_000, usage: { tokensIn: 0, tokensOut: 0, costUsd: 0 } },
+    );
+    expect(runSummary(done, 1, T0, T0 + 999_999).label).toBe('Ran in 8s · 1 of 1 steps');
+  });
+
+  it('omits the cost segment when no usage event ever arrived', () => {
+    const done = progress({ a: 'succeeded' }, { status: 'succeeded', endedAt: T0 + 8_000 });
+    expect(runSummary(done, 1, T0, T0 + 999_999).label).toBe('Ran in 8s · 1 of 1 steps');
+  });
+
+  it('appends cost on a failed run too', () => {
+    const failed = progress(
+      { a: 'failed' },
+      { status: 'failed', endedAt: T0 + 5_000, usage: { tokensIn: 3, tokensOut: 2, costUsd: 0.0002 } },
+    );
+    expect(runSummary(failed, 1, T0).label).toBe('Run failed · 5s · <$0.001');
   });
 });

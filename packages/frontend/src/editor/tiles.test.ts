@@ -36,7 +36,10 @@ describe('CATEGORY_TILE', () => {
   });
 
   it('anchors AI on the brand and Data on the neutral wash', () => {
-    expect(CATEGORY_TILE.AI.ink).toBe('var(--brand-ink)');
+    // W2.6: ink now reads from the canvas-scoped --node-* tokens
+    // (tokens.css), not --brand-ink directly — --node-ai is itself
+    // `var(--brand)`. `soft` is untouched by that change.
+    expect(CATEGORY_TILE.AI.ink).toBe('var(--node-ai)');
     expect(CATEGORY_TILE.Data.soft).toBe('var(--neutral-soft)');
   });
 });

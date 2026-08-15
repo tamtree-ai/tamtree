@@ -105,11 +105,19 @@ Things the shape of `execute` decides for you:
 Three files in `packages/frontend/src/editor/`, and only the first is
 mandatory:
 
-- **`node-icons.tsx`** — a drawing in `GLYPHS` and an entry in `TYPE_ICON`.
-  These are hand-drawn on one 24-unit grid at one stroke weight because ~50
-  node types at 44px are told apart by nothing but the drawing; a lucide glyph
-  dropped in individually reads as soup collectively. A missing entry degrades
-  to the category glyph rather than breaking.
+- **`node-icons.tsx`** — a lucide component in `TYPE_ICON` (W2.6: this used to
+  be a hand-drawn glyph in a `GLYPHS` record; the tile shrink to 60px gave
+  every category its own ink border and wash, so colour now carries the
+  differentiation the drawings used to carry alone, and lucide is what the
+  rest of the app's chrome already uses — see the module's own header for the
+  full reasoning). If the node type is a real-world brand with an official
+  mark (a new connector, say), add its slug to `BRAND_ICON_TYPE` instead —
+  vendor it first via `npx @thesvg/cli add <slug>` into
+  `packages/frontend/src/editor/brand-marks/`, hand-fix the generated file per
+  that folder's `index.ts` header (it never spreads `{...props}`, and often
+  needs `style="…"` strings converted to objects), then wire it into
+  `BRAND_ICON` there. A missing `TYPE_ICON`/`BRAND_ICON_TYPE` entry degrades
+  to the category icon rather than breaking.
 - **`node-icons.test.tsx`** — add the type to `REGISTERED_TYPES`. The list is
   the frontend's record of what it has drawings for, and adding it there is
   what turns "no icon" from invisible into a failing test.
@@ -126,7 +134,7 @@ mandatory:
 | `packages/nodes/tamtree_nodes/__init__.py` | Import it, add it to the `UtilityNode` union, to `UTILITY_NODES`, and to `__all__` |
 | `packages/nodes/tests/test_<module>.py` | Unit tests against `FakeContext` |
 | `packages/nodes/tests/test_discovery.py` | Its type name in `EXPECTED_NODES` (optional — the assertion is `>=` — but that's the point of the list) |
-| `packages/frontend/src/editor/node-icons.tsx` | Glyph + `TYPE_ICON` entry |
+| `packages/frontend/src/editor/node-icons.tsx` | `TYPE_ICON` entry (or `BRAND_ICON_TYPE` for a real-world brand) |
 | `packages/frontend/src/editor/node-icons.test.tsx` | `REGISTERED_TYPES` entry |
 | `docs/reference/node-types.md` | **Never by hand** — `make docs-reference` |
 | `docs/architecture.md` | The behaviour, per the rule in `CLAUDE.md` |
@@ -151,7 +159,8 @@ entries, all in `packages/frontend/src/editor/`:
   alphabetical. Categories not named there append alphabetically, which is
   deliberately how a *plugin* category behaves: never hard-code one in.
 - `tiles.ts` → `CATEGORY_TILE`, or the section renders in the neutral wash.
-- `node-icons.tsx` → `CATEGORY_ICON`, the fallback for a type with no drawing.
+- `node-icons.tsx` → `CATEGORY_ICON`, the fallback for a type with no icon of
+  its own.
 
 `TILED_CATEGORIES` exists so a test can pin the first two lists together.
 Prefer an existing category: nine sections is already at the limit of what a

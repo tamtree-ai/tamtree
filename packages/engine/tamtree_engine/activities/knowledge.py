@@ -57,9 +57,19 @@ class KbIngestActivities:
     @activity.defn
     @run_error_boundary
     async def run_ingest(self, plan: IngestPlan) -> IngestResult:
-        """The heavy pipeline (fetch → parse → chunk → embed → upsert),
-        heartbeated by the seam via long start-to-close + retries."""
-        return await self._ingestor().ingest(plan)
+        """The heavy pipeline (fetch → parse → chunk → embed → upsert).
+
+        `heartbeat` is handed over the same way `run_composer_turn` and
+        `run_crew_segment` hand theirs (§20.2 / Rule 4): the pipeline lives in
+        the server, so it cannot call `activity.heartbeat` itself.
+
+        This docstring used to claim the pipeline was "heartbeated by the seam"
+        while nothing in the ingest path called it, which made the activity's
+        real ceiling the 90 s heartbeat window rather than the 30-minute
+        `start_to_close` the workflow declares. A 20 MB PDF hit that as a bare
+        `Heartbeat timeout`, three attempts running.
+        """
+        return await self._ingestor().ingest(plan, heartbeat=activity.heartbeat)
 
     @activity.defn
     @run_error_boundary

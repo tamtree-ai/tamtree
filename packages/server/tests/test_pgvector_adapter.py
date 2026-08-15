@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_sdk.vectorstore import Chunk
 from tamtree_server.pgvector_adapter import (
     _HNSW_DIMS,
+    UPSERT_BATCH_ROWS,
     PgVectorAdapter,
     _dense_order_expr,
     _dense_score_expr,
@@ -93,6 +94,79 @@ async def test_upsert_dense_keyword_hybrid(
     hybrid = await adapter.hybrid_search(ws, kb, "cat", [1.0, 0.0, 0.0, 0.0], k=3)
     assert hybrid[0].chunk.ord == 0  # dense + keyword agree on the cat chunk
     assert len(hybrid) >= 1
+
+
+async def test_upsert_spans_multiple_row_batches(
+    adapter: PgVectorAdapter, admin_engine: AsyncEngine
+) -> None:
+    """W3: the per-chunk loop becomes multi-row inserts, and crossing a batch
+    boundary must not lose, duplicate or misorder a chunk.
+
+    Sized just past `UPSERT_BATCH_ROWS` so the last batch is a short remainder —
+    the case an off-by-one in the slicing would drop.
+    """
+    ws, kb, doc = await _seed_kb_and_doc(admin_engine, "Batched KB")
+    await adapter.ensure_collection(ws, kb, dim=2)
+    total = UPSERT_BATCH_ROWS + 3
+    chunks = [_chunk(doc, index, f"chunk number {index}", [1.0, 0.0]) for index in range(total)]
+
+    beats = 0
+
+    def beat() -> None:
+        nonlocal beats
+        beats += 1
+
+    await adapter.upsert(ws, kb, chunks, heartbeat=beat)
+
+    async with admin_engine.connect() as conn:
+        stored = (
+            await conn.execute(
+                text("SELECT count(*), count(DISTINCT ord) FROM kb_chunks WHERE document_id = :d"),
+                {"d": doc},
+            )
+        ).one()
+    assert stored[0] == total, "every chunk stored exactly once across batches"
+    assert stored[1] == total, "and each kept its own ordinal"
+    assert beats == 2, "one beat per batch: a full one and the remainder"
+
+
+async def test_upsert_replaces_on_conflict_across_batches(
+    adapter: PgVectorAdapter, admin_engine: AsyncEngine
+) -> None:
+    """`ON CONFLICT (id) DO UPDATE` still holds now that rows arrive in groups —
+    a re-upsert of the same ids updates in place rather than accumulating."""
+    ws, kb, doc = await _seed_kb_and_doc(admin_engine, "Conflict KB")
+    await adapter.ensure_collection(ws, kb, dim=2)
+    chunks = [
+        _chunk(doc, index, f"first {index}", [1.0, 0.0]) for index in range(UPSERT_BATCH_ROWS + 2)
+    ]
+    await adapter.upsert(ws, kb, chunks)
+
+    rewritten = [
+        Chunk(
+            id=chunk.id,
+            document_id=chunk.document_id,
+            ord=chunk.ord,
+            text=f"second {chunk.ord}",
+            embedding=[0.0, 1.0],
+            metadata=chunk.metadata,
+        )
+        for chunk in chunks
+    ]
+    await adapter.upsert(ws, kb, rewritten)
+
+    async with admin_engine.connect() as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT count(*) FILTER (WHERE text LIKE 'second %') AS updated,"
+                    " count(*) AS total FROM kb_chunks WHERE document_id = :d"
+                ),
+                {"d": doc},
+            )
+        ).one()
+    assert rows.total == len(chunks), "replaced in place, not appended"
+    assert rows.updated == len(chunks)
 
 
 async def test_delete_by_document(adapter: PgVectorAdapter, admin_engine: AsyncEngine) -> None:

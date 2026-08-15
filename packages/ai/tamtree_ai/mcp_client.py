@@ -75,7 +75,9 @@ def _describe_mcp_error(error: BaseException) -> str:
         if status in (401, 403):
             return f"MCP server rejected the credentials ({status} {reason})"
         return f"MCP server returned {status} {reason}"
-    if isinstance(error, (httpx.ConnectTimeout, httpx.ReadTimeout, httpx.PoolTimeout, httpx.WriteTimeout)):
+    if isinstance(
+        error, (httpx.ConnectTimeout, httpx.ReadTimeout, httpx.PoolTimeout, httpx.WriteTimeout)
+    ):
         return "timed out connecting to the MCP server"
     if isinstance(error, httpx.ConnectError):
         return "could not connect to the MCP server (connection refused or DNS failure)"

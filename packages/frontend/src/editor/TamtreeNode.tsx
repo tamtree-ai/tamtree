@@ -59,13 +59,12 @@ import { isChildFlowStep, subflowSubtitle, type SubflowSummary } from './subflow
 import { Glyph, NodeIcon } from './node-icons';
 import { DATA_PORT_TYPES, PORT_COLORS } from './ports';
 import { splitTags, tileTags } from './tile-tags';
-import { LABEL_COLLAPSE_ZOOM, TILE_RADIUS, TILE_SIZE, tileFor } from './tiles';
+import { LABEL_COLLAPSE_ZOOM, TILE_ICON_SIZE, TILE_RADIUS, TILE_SIZE, tileFor } from './tiles';
 import { TONE_DOT, healthBadge } from './trigger-health';
 import type { PortSpec, RunStatus } from './types';
 
 /** The icon:tile ratio. 44 on 72 — an earlier 30px read as timid, a decorative
  *  mark on a coloured square rather than the thing the tile is *of*. */
-const ICON_SIZE = 44;
 
 type TileState =
   | 'running'
@@ -348,7 +347,7 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
             : {}),
         }}
       >
-        <NodeIcon type={instance.type} manifest={manifest} size={ICON_SIZE} />
+        <NodeIcon type={instance.type} manifest={manifest} size={TILE_ICON_SIZE} />
 
         {/* -- badges: one per corner, ever (see header) -------------------- */}
         {pinned && (

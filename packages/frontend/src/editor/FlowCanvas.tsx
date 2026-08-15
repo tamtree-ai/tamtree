@@ -12,11 +12,14 @@ import {
   addEdge,
   Background,
   BackgroundVariant,
+  getNodesBounds,
+  getViewportForBounds,
   ReactFlow,
   ReactFlowProvider,
   useEdgesState,
   useNodesState,
   useReactFlow,
+  useStore,
   type Connection as RFConnection,
   type Edge,
   type IsValidConnection,
@@ -49,7 +52,7 @@ import {
   type TriggerHealth,
 } from '../lib/flows';
 import type { UpstreamRef } from './InsertDataMenu';
-import { CanvasFurniture } from './CanvasFurniture';
+import { CanvasFurniture, FOCUS_VIEW_OPTIONS } from './CanvasFurniture';
 import { CommandPalette, type Command } from './CommandPalette';
 import { EmptyCanvasState } from './EmptyCanvasState';
 import { AddStepDialog } from './AddStepDialog';
@@ -118,9 +121,13 @@ import { AgentConfigDrawer } from './AgentConfigDrawer';
 import { AgentReadthrough } from './AgentReadthrough';
 import { ComposerChatPanel } from './ComposerChatPanel';
 import { CrewChatPanel } from './CrewChatPanel';
+import { EASE_STANDARD } from './easing';
 import {
-  INSPECTOR_PEEK_CLASS,
-  isExpandedInspector,
+  FLOAT_TOP_CLASS,
+  INSPECTOR_DRAWER_CLASS,
+  INSPECTOR_WIDTH_CLASS,
+  inspectorWidthPx,
+  isStepInspector,
   sidePanelOccupant,
 } from './inspector-layout';
 import { MemberInspector } from './MemberInspector';
@@ -316,10 +323,16 @@ export interface EditorSidePanelProps {
    *  "Draft" — 0 or undefined means never published. */
   publishedVersion?: number;
   /** T1.1: bumped when a step is clicked on the canvas, including one that is
-   *  already selected. Re-opens the expanded inspector after it has been closed
+   *  already selected. Re-opens the step panel after it has been closed
    *  — clicking the lit tile is the way back in, and re-clicking the same step
    *  changes no other prop this panel could notice. */
   reopenSignal?: number;
+  /** Told whenever the step panel opens or closes, including the open that
+   *  comes with the panel's own arrival. The canvas moves with the drawer, and
+   *  only this component knows when that happens — the panel's open state is
+   *  its own (a close is a look at the workflow, not a deselection, so it
+   *  cannot be derived from `selected`). */
+  onPanelOpenChange?: (open: boolean) => void;
   /** T4.4: whether the dock holds its full column or is a 40px strip. The
    *  panels inside stay **mounted either way** — an in-flight composer turn or
    *  a crew-chat SSE stream must survive a collapse, which is the same reason
@@ -327,12 +340,21 @@ export interface EditorSidePanelProps {
    *  the tests and non-canvas callers that have no collapse control. */
   dockOpen?: boolean;
   onToggleDock?: () => void;
-  /** T4.7: in focus mode the toolbar floats over the canvas as pills, so the
-   *  expanded inspector starts below that strip instead of at the top edge —
-   *  otherwise it covers Publish, the run control and the way out, which is the
-   *  exact objection I6 raised against a canvas-only default. */
-  focusMode?: boolean;
 }
+
+/** `--motion-duration-short`, which is what the drawer's keyframe and its
+ *  transition both run at. Duplicated here because React Flow's pan takes a
+ *  number of milliseconds, not a custom property — the canvas and the panel
+ *  moving for different lengths of time is exactly the mismatch the eye
+ *  catches, so `tokens.test.ts` holds the two together.
+ *
+ *  Paired with `EASE_STANDARD`, which is `--motion-easing-standard` written as
+ *  a JS function: same length *and* same curve, or the two would agree only at
+ *  the ends and visibly disagree in the middle. */
+export const DRAWER_MS = 200;
+
+/** The drawer's motion, as React Flow takes it. */
+const DRAWER_PAN = { duration: DRAWER_MS, ease: EASE_STANDARD } as const;
 
 /**
  * T4.4 — the dock's collapse/expand control, on the panel's own edge.
@@ -413,11 +435,12 @@ function PanelTabButton({
  * selection does not unmount them: a tab switch mid-turn must not drop an
  * in-flight SSE stream on either side.
  *
- * T1.1: the node inspector is no longer one of those columns. With a step
- * selected it is the **expanded panel** — absolutely positioned over the
- * editor, stopping `INSPECTOR_PEEK_PX` short of the left edge — and it slides
- * out rather than unmounting when closed, so a half-typed field, an open ƒx
- * toggle and the scroll position all survive a look at the canvas.
+ * The node inspector is a column like the rest: with a step selected it takes
+ * the cell at `INSPECTOR_WIDTH_CLASS` and the editor beside it gives up the
+ * width, rather than being covered by it. Closing collapses the column to zero
+ * instead of unmounting the panel, so a half-typed field, an open ƒx toggle and
+ * the scroll position all survive a look at the canvas — and the canvas takes
+ * the width back on the way out.
  */
 export function EditorSidePanel({
   showCrewChat,
@@ -460,7 +483,7 @@ export function EditorSidePanel({
   reopenSignal,
   dockOpen = true,
   onToggleDock,
-  focusMode,
+  onPanelOpenChange,
 }: EditorSidePanelProps) {
   const tabbed = showCrewChat && showComposer;
   const [panelTab, setPanelTab] = useState<'build' | 'test'>('build');
@@ -471,7 +494,7 @@ export function EditorSidePanel({
     showCrewChat,
     showComposer: Boolean(showComposer),
   });
-  const expanded = isExpandedInspector(occupant);
+  const stepPanel = isStepInspector(occupant);
   // T1.1: closing the panel is not deselecting. The step stays lit on the
   // canvas — you closed the panel to *look at* the workflow around the step you
   // are configuring, and losing the selection would take the readthrough strip
@@ -492,6 +515,15 @@ export function EditorSidePanel({
     lastReopenSignal.current = reopenSignal;
     setInspectorOpen(true);
   }, [reopenSignal]);
+
+  // The canvas moves with the drawer, so it has to be told. Reported from an
+  // effect rather than from the close handler because the panel also opens
+  // without anyone pressing anything — a selection, or a re-click on the step
+  // already selected — and a canvas that only moved for one of those two would
+  // be worse than one that never moved.
+  useEffect(() => {
+    onPanelOpenChange?.(stepPanel && inspectorOpen);
+  }, [stepPanel, inspectorOpen, onPanelOpenChange]);
 
   // The header's "Test chat" control names the Test panel, so it has to reach
   // it: focusing an input inside a CSS-hidden tab would otherwise do nothing
@@ -518,9 +550,9 @@ export function EditorSidePanel({
     <CrewChatPanel flowId={flowId} focusSignal={chatFocusSignal} publishedVersion={publishedVersion} />
   );
 
-  // One inspector, rendered either as the expanded panel (a step is selected)
-  // or as the docked placeholder — the props are identical, and building it
-  // twice is how the two drift apart.
+  // One inspector, rendered either as the step panel (a step is selected) or as
+  // the placeholder — the props are identical, and building it twice is how the
+  // two drift apart.
   const inspector = (
     <ParamPanel
       readOnly={composerBusy}
@@ -547,7 +579,7 @@ export function EditorSidePanel({
       onDelete={onDeleteNode}
       onRename={onRenameNode}
       nodeIds={nodeIds}
-      onClose={expanded ? () => setInspectorOpen(false) : undefined}
+      onClose={stepPanel ? () => setInspectorOpen(false) : undefined}
     />
   );
 
@@ -641,49 +673,53 @@ export function EditorSidePanel({
           which is now true for both flow types. The placeholder that remains
           (a caller with neither chat panel) stays a docked column: an empty
           state has nothing to be roomy about. */}
-      {occupant === 'node-empty' && inspector}
-      {expanded && (
+      {/* Same card, same inset — the placeholder is the panel with nothing in
+          it, not a different surface. */}
+      {occupant === 'node-empty' && <div className="min-h-0 p-6">{inspector}</div>}
+      {stepPanel && (
         <>
-          {/* Portrait tablet (<1024px): the panel is the whole width, so it is a
-              sheet over the canvas and takes the scrim that says so. Tapping the
-              scrim closes it — on a touch screen that is the gesture people
-              reach for before they look for a ✕. Above `lg` there is a peek of
-              canvas instead, and no scrim: the canvas behind stays live. */}
-          <div
-            role="presentation"
-            onClick={() => setInspectorOpen(false)}
-            className={cn(
-              'absolute inset-0 z-20 hidden bg-black/35 transition-opacity duration-short ease-standard max-lg:block',
-              !inspectorOpen && 'pointer-events-none opacity-0',
-            )}
-          />
-          {/* Slides out rather than unmounting: a half-typed field, an open ƒx
-              toggle and the scroll position are all worth more than the memory.
-              `inert` while closed keeps the hidden fields out of Tab order —
-              `pointer-events-none` alone stops the mouse and nothing else. */}
+          {/* Floating, not docked. The canvas runs the full width of the editor
+              and its dot grid runs on underneath this — the card is an object
+              laid on the workflow, which is what a panel over a canvas should
+              look like. It used to hold a grid track of its own, and a reserved
+              band down the right of the page reads as a *section* of the app
+              however the card inside it is styled.
+
+              Nothing is hidden by it: `FOCUS_VIEW_OPTIONS` frames the selected
+              step against the width that is left beside the card, so the step
+              being configured is never the part underneath. That measurement is
+              the same one either way — it always asked what the canvas has
+              *usable*, never what it has allocated.
+
+              `pointer-events-none` here, `auto` on the card: the inset around
+              the card is canvas, and canvas you can see through is canvas you
+              should be able to pan.
+
+              The drawer takes two mechanisms for one motion: a keyframe for the
+              arrival (the element mounts already at its width, so a transition
+              has nothing to animate from) and the `transition-[width]` for
+              every later open and close. Anchored right, so a width going to
+              zero is a slide off the edge. The canvas pans over the same
+              duration and the same curve, so the two read as one movement. */}
           <div
             inert={!inspectorOpen || undefined}
             data-testid="inspector-panel"
             data-open={inspectorOpen || undefined}
             className={cn(
-              'absolute bottom-0 right-0 z-30 flex min-h-0 overflow-hidden rounded-l-lg shadow-pop',
-              // T4.7: clear the floating pill strip; otherwise the panel covers
-              // Publish, the run control and the way out of focus mode.
-              focusMode ? 'top-[56px]' : 'top-0',
-              INSPECTOR_PEEK_CLASS,
-              // Two different movements, and they need different mechanisms.
-              // Closing is a class change on a mounted element, so it
-              // transitions. *Opening on selection* mounts the element already
-              // in place — a transition has nothing to animate from — so the
-              // arrival is a keyframe. Without it the panel appears in one
-              // frame, which reads as a page swap rather than a panel.
-              'transition-transform duration-moderate ease-standard',
-              inspectorOpen
-                ? 'animate-[slideInRight_220ms_cubic-bezier(0.2,0.6,0.3,1)]'
-                : 'pointer-events-none translate-x-full',
+              'pointer-events-none absolute bottom-0 right-0 top-0 z-30 flex min-h-0 overflow-hidden',
+              'transition-[width] duration-short ease-standard',
+              INSPECTOR_DRAWER_CLASS,
+              inspectorOpen ? INSPECTOR_WIDTH_CLASS : 'w-0',
             )}
           >
-            {inspector}
+            {/* The card floats in that box rather than filling it: the inset is
+                what lets the panel read as a thing laid on the canvas instead
+                of a wall built at its edge. */}
+            <div
+              className={cn('pointer-events-auto h-full shrink-0 p-6', INSPECTOR_WIDTH_CLASS)}
+            >
+              {inspector}
+            </div>
           </div>
           {/* The way back in, for anyone who closed the panel and has since
               scrolled the step off screen. The lit tile is the other way, and
@@ -750,6 +786,14 @@ export interface FlowCanvasProps {
    *  a breadcrumb going back, so returning to a parent shows the canvas you
    *  left rather than a re-fitted one. */
   restoreViewport?: { x: number; y: number; zoom: number } | null;
+  /** Chrome the page floats over the canvas — the refusal/gate banners, and in
+   *  focus mode the toolbar pills. It is rendered *inside* the canvas column
+   *  rather than over the whole editor because the step panel is a column of
+   *  its own now: a full-width overlay would centre its banners across the
+   *  panel as well and drop the right-hand pill cluster (Publish, the run
+   *  control, the way out of focus mode) straight on the panel's header. The
+   *  page still owns what these are; the canvas owns where they may reach. */
+  canvasOverlay?: React.ReactNode;
 }
 
 function FlowCanvasInner({
@@ -770,16 +814,26 @@ function FlowCanvasInner({
   onToggleFocusMode,
   trail,
   restoreViewport,
+  canvasOverlay,
 }: FlowCanvasProps) {
   const initial = useMemo(() => flowToGraph(definition, manifests), [definition, manifests]);
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>(initial.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initial.edges);
   const [pinnedData, setPinnedData] = useState<PinnedData>(definition.pinned_data ?? {});
   const { screenToFlowPosition, fitView, getViewport, setViewport } = useReactFlow();
+  /* The canvas's own zoom floor, read from the store rather than repeated as a
+     literal: the framing below must not zoom past what a user could reach with
+     the controls. */
+  const minZoom = useStore((state) => state.minZoom);
   const { toast } = useToast();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const wrapper = useRef<HTMLDivElement>(null);
+  /* The grid root. Measured (rather than the canvas column) whenever the canvas
+     has to reason about the width it is *about* to have: the grid's box does
+     not change when the panel opens, so it is the one stable reference while
+     the drawer is mid-slide. */
+  const editorGrid = useRef<HTMLDivElement>(null);
   const clickDrops = useRef(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   /* T3.1: the whole selection, not just the inspector's node — "Move into a
@@ -942,6 +996,89 @@ function FlowCanvasInner({
     },
     [nodes, setNodes],
   );
+
+  /* ---- the canvas moves with the drawer -------------------------------- */
+
+  /* The panel is a column, so opening it takes ~40% of the canvas's width away
+     from its right edge. Left alone, React Flow keeps its transform and the
+     workflow simply loses whatever was under the panel: the graph does not
+     move, it gets cropped — and the step you clicked in order to configure is
+     as likely as any other to be the part that went under it.
+
+     So the panel opening *focuses* the step: it lands in the middle of the
+     column that remains, at the Focus control's own capped zoom and padding,
+     with its neighbours still visible. "Put this step in the middle" already
+     exists on this canvas as a button and as a ⌘K command, and a third framing
+     that was nearly but not quite those would make the canvas feel like it had
+     moods.
+
+     The framing is `getViewportForBounds` — React Flow's own fit arithmetic —
+     rather than `fitView`, because `fitView` insists on measuring the canvas
+     itself, and the number it would read is wrong for the whole length of the
+     drawer: its ResizeObserver walks the width down as the panel slides, so a
+     call on the first frame centres the step against the width the canvas is
+     *leaving*. Waiting the drawer out and then calling `fitView` was correct
+     and slow — a drawer, then a pan, with the canvas sitting still in between.
+     Handing the fit the width the column is *about* to have (`inspectorWidthPx`
+     — a pure function of the viewport, so it is true before the motion starts)
+     removes the wait: the panel slides in while the canvas pans, over the same
+     duration and, via `EASE_STANDARD`, the same curve.
+
+     Closing puts the canvas back exactly where it was. Configuring a step is a
+     detour, not a navigation: you were looking at some part of the workflow
+     when you clicked, and that is what should be there when you are done. The
+     viewport is captured once per visit — the *first* focus after the panel
+     opens — so stepping from one step to the next reframes each of them but
+     still returns you to where you started, not to the step before. */
+  const [panelOpen, setPanelOpen] = useState(false);
+  const lastMove = useRef<{ id: string | null; open: boolean }>({ id: null, open: false });
+  /** Where the canvas was before the panel took it over, or null while no panel
+   *  visit is in progress. */
+  const beforePanel = useRef<{ x: number; y: number; zoom: number } | null>(null);
+  useEffect(() => {
+    const previous = lastMove.current;
+    if (previous.id === selectedId && previous.open === panelOpen) return;
+    const el = wrapper.current;
+    const grid = editorGrid.current;
+    if (!el || !grid) return;
+    const node = selectedId ? nodes.find((entry) => entry.id === selectedId) : null;
+    /* A selection whose node is not on the canvas yet is a graph still loading,
+       not a decision — leave the marker alone so the next render retries. */
+    if (selectedId && !node) return;
+    lastMove.current = { id: selectedId, open: panelOpen };
+
+    if (node && panelOpen) {
+      const bounds = getNodesBounds([node]);
+      if (bounds.width === 0 || bounds.height === 0) return; // not measured yet
+      /* Captured before the first framing of this visit, and only then: a
+         second capture would make "back" mean the last step you looked at
+         rather than the workflow you left. */
+      beforePanel.current ??= getViewport();
+      /* The canvas column once the drawer has settled: its left edge does not
+         move, and its right edge lands where the panel begins. */
+      const box = el.getBoundingClientRect();
+      const width = grid.getBoundingClientRect().right - inspectorWidthPx(window.innerWidth) - box.left;
+      void setViewport(
+        getViewportForBounds(
+          bounds,
+          width,
+          box.height,
+          minZoom,
+          FOCUS_VIEW_OPTIONS.maxZoom,
+          FOCUS_VIEW_OPTIONS.padding,
+        ),
+        DRAWER_PAN,
+      );
+      return;
+    }
+
+    /* The panel is gone — closed, or the step deselected. Give the canvas back,
+       on the drawer's own duration and curve so the width returning and the
+       workflow returning are one movement. */
+    const restore = beforePanel.current;
+    beforePanel.current = null;
+    if (restore) void setViewport(restore, DRAWER_PAN);
+  }, [selectedId, panelOpen, nodes, minZoom, getViewport, setViewport]);
 
   /* T3.2: arriving from a failed run's banner, land on the step that failed.
      The ref makes it a once-per-id move rather than a standing instruction —
@@ -1577,17 +1714,23 @@ function FlowCanvasInner({
     [composerBusy, nodes, edges, setNodes, setEdges],
   );
 
-  /* Pan to a step and select it. The zoom cap keeps a one-step jump from
-     filling the screen with a 72px tile; the padding leaves its neighbours
-     visible, because "where is this step" is usually really "what is around
-     it". Same options as the furniture's Focus button — one behaviour, two
-     doors. */
+  /* Pan to a step and select it — ⌘K's "go to step". The framing is the Focus
+     control's, so the button, the command and the framing the panel does on
+     open are one behaviour with three doors. */
   const jumpToNode = useCallback(
     (nodeId: string) => {
       selectNodeById(nodeId);
-      void fitView({ nodes: [{ id: nodeId }], maxZoom: 1.2, padding: 0.4, duration: 200 });
+      /* Claim the panel's own framing for this selection before it can happen —
+         two pans for one command is one too many — but capture the viewport it
+         would have captured, so closing the panel still returns to the canvas
+         this command jumped away from. `fitView` is right here where it is
+         wrong above: nothing is resizing, so the width it measures is the
+         width it gets. */
+      beforePanel.current ??= getViewport();
+      lastMove.current = { id: nodeId, open: true };
+      void fitView({ nodes: [{ id: nodeId }], ...FOCUS_VIEW_OPTIONS });
     },
-    [selectNodeById, fitView],
+    [selectNodeById, fitView, getViewport],
   );
 
   /* What ⌘K can do right now. Built here because only the canvas knows: a crew
@@ -2117,12 +2260,13 @@ function FlowCanvasInner({
 
   const showCrewChat = definition.flow_type === 'crew';
 
-  /* T1.1: with a step selected the inspector is the expanded panel, laid over
-     the canvas rather than beside it — so the grid must not also reserve its
-     old column, or closing the panel would leave a 320/380px band of nothing
-     where the canvas should be. Same helper the panel itself reads, so the two
-     can never disagree about who holds the cell. */
-  const inspectorExpanded = isExpandedInspector(
+  /* With a step selected the inspector floats over the canvas rather than
+     taking a track beside it, so the grid must not reserve one — a reserved
+     band down the right of the page is the thing that made the panel read as a
+     section of the app rather than a card on the workflow. Same helper the
+     panel itself reads, so the two can never disagree about who holds the
+     cell. */
+  const inspectorFloating = isStepInspector(
     sidePanelOccupant({
       configFacet: Boolean(configFacet),
       selectedMember: Boolean(selectedMember),
@@ -2632,6 +2776,7 @@ function FlowCanvasInner({
 
   return (
     <div
+      ref={editorGrid}
       /* `grid-rows-[minmax(0,1fr)]` pins the single row to the container's own
          height. Without it the row is `auto`, so the tallest column's content
          stretched it ~40px past the editor — pushing the bottom of the canvas,
@@ -2639,20 +2784,20 @@ function FlowCanvasInner({
          Invisible until the strip wrapped to two rows; load-bearing since 3.2b
          made those tiles the only route to persona/memory/guardrails. */
       className={cn(
-        /* `relative` + `overflow-hidden`: the expanded inspector (T1.1) is an
-           absolutely positioned child of this grid, and it parks off to the
-           right when closed — without the clip that parked panel would widen
-           the page. Overlays that must escape (Radix menus, the node picker,
-           the command palette) are portalled or `fixed`, and this box carries
-           no transform, so none of them is caught by it. */
+        /* `relative` + `overflow-hidden`: `relative` is what the floating step
+           panel and the "Configure step" pill are positioned against, and the
+           clip keeps the panel's own contents from widening the page while it
+           is sliding off the right edge. Overlays that must escape (Radix menus,
+           the node picker, the command palette) are portalled or `fixed`, and
+           this box carries no transform, so none of them is caught by it. */
         'relative grid h-full overflow-hidden grid-rows-[minmax(0,1fr)]',
-        /* T4.4: the third track is 320/380px when the dock is open, 40px when
-           it is collapsed to its strip, and gone entirely when the expanded
-           inspector has taken the cell (T1.1). The collapsed track is a track,
-           not zero, so opening the dock does not shift the canvas by a hair
-           more than the panel's own width. */
+        /* T4.4: the third track is 320/380px when the chat dock is open, 40px
+           when it is collapsed to its strip, and gone when the step panel holds
+           the cell — that one floats. The collapsed dock track is a track, not
+           zero, so opening the dock does not shift the canvas by a hair more
+           than the panel's own width. */
         showCrewChat
-          ? inspectorExpanded
+          ? inspectorFloating
             ? 'grid-cols-[240px_1fr]'
             : dockOpen
               ? 'grid-cols-[240px_1fr_380px]'
@@ -2663,7 +2808,7 @@ function FlowCanvasInner({
                keeps its three columns and its (trivial) palette: a crew's
                palette offers a lead and "Add member", which is a two-item list
                with nothing to browse. */
-            inspectorExpanded
+            inspectorFloating
             ? 'grid-cols-[1fr]'
             : dockOpen
               ? 'grid-cols-[1fr_320px]'
@@ -2696,6 +2841,37 @@ function FlowCanvasInner({
           data-pan-armed={panArmed || undefined}
         >
         <RunProgressBar run={run} />
+        {/* The page's floating chrome stops where the step panel begins. The
+            canvas is full width again now that the panel floats over it, so a
+            layer spanning it would centre the banners across the card and drop
+            the right-hand pill cluster (Publish, the run control, the way out
+            of focus mode) straight onto the panel's header — which is exactly
+            what happened before this layer existed.
+
+            A box that *ends* where the panel begins, not a padded one: the
+            containing block for an absolutely positioned child is its
+            ancestor's padding box, and a padding box includes its own padding —
+            so padding here would inset nothing and every pill would sit exactly
+            where it did before. The offset has to move the box's own edge.
+            Children then position against it (`inset-x-0`, `right-3`) without
+            any of them knowing the panel is there. `inspectorWidthPx` for the
+            same reason the framing uses it — the drawer is still moving when
+            this renders.
+
+            And it moves *with* the drawer, on the same duration and curve: the
+            toolbar pill is anchored to this box's right edge, so an untransi-
+            tioned offset teleports it the moment a step is selected while the
+            panel it is making room for is still sliding in. Everything on this
+            ground travels together or the ground is not one thing. */}
+        <div
+          className={cn(
+            'pointer-events-none absolute bottom-0 left-0 top-0',
+            'transition-[right] duration-short ease-standard',
+          )}
+          style={{ right: panelOpen ? inspectorWidthPx(window.innerWidth) : 0 }}
+        >
+          {canvasOverlay}
+        </div>
         {/* T4.7: focus mode floats the identity pill at top-left, which is
             where this cluster lives. It moves to the bottom-left rather than
             stacking below the pill — that is where canvas controls sit by
@@ -2704,7 +2880,7 @@ function FlowCanvasInner({
         <div
           className={cn(
             'absolute z-10 flex items-center gap-1 rounded-md border border-line bg-surface/95 p-1 backdrop-blur',
-            focusMode ? 'bottom-3 left-3' : 'left-3 top-3',
+            focusMode ? 'bottom-3 left-3' : `left-3 ${FLOAT_TOP_CLASS}`,
           )}
         >
           {/* T4.3: with the rail gone this is the standing "add a step"
@@ -2823,7 +2999,7 @@ function FlowCanvasInner({
             className={cn(
               'absolute left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-surface/95 py-1 pl-3.5 pr-1.5 text-sm text-ink-2 backdrop-blur',
               // Clears the floating pills, which own the top strip in focus mode.
-              focusMode ? 'top-[60px]' : 'top-3',
+              focusMode ? 'top-[76px]' : FLOAT_TOP_CLASS,
             )}
           >
             <span className="animate-pulse">Composer is editing</span>
@@ -3103,7 +3279,7 @@ function FlowCanvasInner({
         reopenSignal={inspectorReopen}
         dockOpen={dockOpen}
         onToggleDock={toggleDock}
-        focusMode={focusMode}
+        onPanelOpenChange={setPanelOpen}
       />
       </DrillInProvider>
     </div>

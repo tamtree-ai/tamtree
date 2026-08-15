@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui';
 import type { CanvasNode } from './convert';
 import { EditorSidePanel, FlowCanvas, isEditableTarget } from './FlowCanvas';
+import { INSPECTOR_DRAWER_CLASS, INSPECTOR_WIDTH_CLASS } from './inspector-layout';
 import { applyRunEvent, newRunProgress, type RunProgress } from './run';
 import type { FlowDefinition } from './types';
 import { DEFAULT_NODE_SETTINGS, type NodeInstance, type NodeManifest } from './types';
@@ -304,9 +305,12 @@ describe('EditorSidePanel', () => {
     expect(screen.getByText('Composer').closest('div.hidden')).not.toBeNull();
   });
 
-  /* T1.1 — the expanded panel. It is laid over the canvas rather than docked
-     beside it, and closing it is a look at the workflow, not a deselection. */
-  it('lays the inspector over the canvas, stopping short of the left edge', () => {
+  /* The step panel floats over the canvas at its own width — the canvas runs
+     full width underneath, and closing it is a look at the workflow rather than
+     a deselection. Nothing is hidden by it: the canvas frames the selected step
+     against the width left beside the card (covered live, not here — jsdom
+     computes no layout). */
+  it('floats the inspector over the canvas at its own width', () => {
     stubChatApi();
     renderPanel({
       showCrewChat: false,
@@ -317,10 +321,57 @@ describe('EditorSidePanel', () => {
 
     const panel = screen.getByTestId('inspector-panel');
     expect(panel).toHaveAttribute('data-open', 'true');
-    // The peek: a strip of workflow stays visible, given up entirely below the
-    // portrait-tablet break, where there is no room to spare.
-    expect(panel.className).toContain('left-[88px]');
-    expect(panel.className).toContain('max-lg:left-0');
+    expect(panel.className).toContain(INSPECTOR_WIDTH_CLASS);
+    expect(panel.className).toContain('absolute');
+    // Laid on the canvas, not over it behind a scrim: the workflow underneath
+    // stays visible and stays live.
+    expect(document.querySelector('.bg-black\\/35')).toBeNull();
+    // …and the inset around the card is canvas you can still reach.
+    expect(panel.className).toContain('pointer-events-none');
+  });
+
+  it('opens as a drawer — a keyframe on arrival, a transition thereafter', () => {
+    stubChatApi();
+    renderPanel({
+      showCrewChat: false,
+      showComposer: true,
+      selected: agentNode(),
+      selectedId: 'agent_1',
+    });
+
+    const panel = screen.getByTestId('inspector-panel');
+    // Both, and for the same reason they are both needed: the element mounts
+    // already at its width, so the arrival has nothing to transition *from*.
+    expect(panel.className).toContain(INSPECTOR_DRAWER_CLASS);
+    expect(panel.className).toContain('transition-[width] duration-short');
+  });
+
+  /* The canvas slides by the width the drawer takes, and only this component
+     knows when that happens — a close is a look at the workflow, not a
+     deselection, so it cannot be derived from the selection. */
+  it('tells the canvas whenever the panel opens or closes', () => {
+    stubChatApi();
+    const onPanelOpenChange = vi.fn();
+    renderPanel({
+      showCrewChat: false,
+      showComposer: true,
+      selected: agentNode(),
+      selectedId: 'agent_1',
+      onPanelOpenChange,
+    });
+    expect(onPanelOpenChange).toHaveBeenLastCalledWith(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close the step panel' }));
+    expect(onPanelOpenChange).toHaveBeenLastCalledWith(false);
+
+    fireEvent.click(screen.getByRole('button', { name: /configure step/i }));
+    expect(onPanelOpenChange).toHaveBeenLastCalledWith(true);
+  });
+
+  it('reports the placeholder as closed — there is no drawer to move for', () => {
+    const onPanelOpenChange = vi.fn();
+    renderPanel({ showCrewChat: false, selected: null, selectedId: null, onPanelOpenChange });
+    expect(onPanelOpenChange).toHaveBeenLastCalledWith(false);
   });
 
   it('closing the panel keeps the step selected and the panel mounted', () => {
@@ -336,9 +387,10 @@ describe('EditorSidePanel', () => {
 
     const panel = screen.getByTestId('inspector-panel');
     expect(panel).not.toHaveAttribute('data-open');
-    // Slid out and taken out of reach — but still mounted, so a half-typed
-    // field and the scroll position survive the trip to the canvas.
-    expect(panel.className).toContain('translate-x-full');
+    // Collapsed to nothing, so the canvas takes the width back — but still
+    // mounted, so a half-typed field and the scroll position survive the trip.
+    expect(panel.className).toContain('w-0');
+    expect(panel.className).not.toContain(INSPECTOR_WIDTH_CLASS);
     expect(panel).toHaveAttribute('inert');
     expect(screen.getByRole('combobox', { name: 'Agent' })).toBeInTheDocument();
   });
@@ -399,7 +451,7 @@ describe('EditorSidePanel', () => {
     expect(screen.getByTestId('inspector-panel')).toHaveAttribute('data-open', 'true');
   });
 
-  it('the "select a step" placeholder stays a docked column, not an overlay', () => {
+  it('the "select a step" placeholder is the plain inspector, not the step panel', () => {
     renderPanel({ showCrewChat: false, selected: null, selectedId: null });
     expect(screen.getByText(/select a step to configure/i)).toBeInTheDocument();
     expect(screen.queryByTestId('inspector-panel')).not.toBeInTheDocument();
@@ -1477,7 +1529,9 @@ describe('FlowCanvas focusNodeId', () => {
     // palette is an `aside` too; the inspector is the last one.)
     await waitFor(() => {
       const inspector = [...container.querySelectorAll('aside')].at(-1) as HTMLElement;
-      expect(within(inspector).getByText('Set fields')).toBeInTheDocument();
+      // The type line reads "<display name> · <what it does>", so match the
+      // name within it rather than as the whole string.
+      expect(within(inspector).getByText(/Set fields/)).toBeInTheDocument();
       expect(within(inspector).getByText('greet')).toBeInTheDocument();
     });
   });
@@ -1490,7 +1544,7 @@ describe('FlowCanvas focusNodeId', () => {
     // No inspector took the panel cell — it still holds what it holds when
     // nothing is selected, rather than the params of some other step.
     const panel = [...container.querySelectorAll('aside')].at(-1) as HTMLElement;
-    expect(within(panel).queryByText('Set fields')).toBeNull();
+    expect(within(panel).queryByText(/Set fields/)).toBeNull();
   });
 });
 

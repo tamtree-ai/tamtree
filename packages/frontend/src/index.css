@@ -229,11 +229,34 @@
   --r-pill: 999px;
 
   /* ── Elevation ─────────────────────────────────────────────────────────────
-     Meridian is hairline-first. There is no resting shadow on a panel, a card or
-     a section — structure is the 1px border. These two exist for the only things
-     that genuinely float above the page. */
+     Meridian is hairline-first. There is no resting shadow on a card or a
+     section — structure is the 1px border. These three exist for the only
+     things that genuinely float above the page.
+
+     `--shadow-panel` is `--shadow-pop` re-tuned for a large surface rather than
+     a small one. A menu is ~200px tall, so pop's 24px blur and its -6px spread
+     read as a soft edge all the way round it; on the step panel — a full-height
+     card inset over the editor — the same values pull the shadow so far inside
+     the box that the long edges have almost nothing under them, and the card
+     reads as pasted on rather than laid on. Wider blur, less negative spread.
+
+     And weaker: a large surface casts a large shadow, so pop's opacity over
+     50px of blur and 900px of edge stops being a soft edge and becomes a grey
+     border drawn twice. This one is a haze — enough to lift the card off the
+     editor, not enough to be a colour anyone could name. Measured on screen it
+     darkens the page by 3–6 of 255 across its whole falloff.
+
+     Worth knowing when tuning it: the card also carries a 1px `--line`, which
+     is a 12-of-255 step — twice this whole shadow, and hard where the shadow is
+     soft. Whatever reads as "the edge" of that card is the hairline, not this;
+     lowering these numbers further will not change it. The hairline earns its
+     place because the card floats on the *canvas*, whose dot grid runs on
+     underneath it, and a soft halo alone does not separate a white panel from a
+     patterned ground. */
   --shadow-pop: 0 8px 24px -6px rgba(16, 21, 34, 0.16),
     0 2px 6px -2px rgba(16, 21, 34, 0.1);
+  --shadow-panel: 0 20px 56px -16px rgba(16, 21, 34, 0.07),
+    0 4px 14px -8px rgba(16, 21, 34, 0.04);
   --shadow-bar: 0 -6px 20px -10px rgba(16, 21, 34, 0.24);
 
   /* Relief. A button is the one thing in Meridian you *press*, so it is the one
@@ -367,6 +390,8 @@
 
     --shadow-pop: 0 8px 24px -6px rgba(0, 0, 0, 0.55),
       0 2px 6px -2px rgba(0, 0, 0, 0.4);
+    --shadow-panel: 0 20px 56px -16px rgba(0, 0, 0, 0.3),
+      0 4px 14px -8px rgba(0, 0, 0, 0.18);
     --shadow-bar: 0 -6px 20px -10px rgba(0, 0, 0, 0.6);
 
     /* Dark inverts the weighting: the lit edge is nearly gone and the shade
@@ -474,6 +499,8 @@
 
   --shadow-pop: 0 8px 24px -6px rgba(0, 0, 0, 0.55),
     0 2px 6px -2px rgba(0, 0, 0, 0.4);
+  --shadow-panel: 0 20px 56px -16px rgba(0, 0, 0, 0.3),
+    0 4px 14px -8px rgba(0, 0, 0, 0.18);
   --shadow-bar: 0 -6px 20px -10px rgba(0, 0, 0, 0.6);
 
   /* Dark inverts the weighting: the lit edge is nearly gone and the shade
@@ -608,12 +635,15 @@
   --spacing-s8: var(--s8);
 }
 
-/* The only two resting shadows in the system. A panel has none — if something
-   here grows a third, the question to ask is whether that thing really floats.
-   Buttons are the one exception below, and only mid-press: they are flat at
-   rest like everything else. */
+/* The only three resting shadows in the system — if something here grows a
+   fourth, the question to ask is whether that thing really floats. Buttons are
+   the one exception below, and only mid-press: they are flat at rest like
+   everything else. */
 @utility shadow-pop {
   box-shadow: var(--shadow-pop);
+}
+@utility shadow-panel {
+  box-shadow: var(--shadow-panel);
 }
 @utility shadow-bar {
   box-shadow: var(--shadow-bar);

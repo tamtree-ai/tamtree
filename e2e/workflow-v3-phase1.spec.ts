@@ -1,12 +1,12 @@
 /**
- * Workflow-v3 phase 1, T1.1 + T1.2 — the expanded node panel.
+ * Workflow-v3 phase 1, T1.1 + T1.2 — the docked node panel.
  *
- * Drives a real pipeline: select a step and check the inspector covers the
- * canvas rather than docking beside it (leaving the peek), that the header
- * carries the run and the ⋯ menu with no footer left, and that closing it
- * slides it out without losing the selection — with both the pill and the lit
- * tile as ways back in. Shots at desktop and at portrait-tablet, where the
- * panel becomes a full-width sheet with a scrim.
+ * Drives a real pipeline: select a step and check the inspector docks beside
+ * the canvas as a column about two fifths of the screen wide — pushing the
+ * editor over rather than covering it — that the header carries the run and the
+ * ⋯ menu with no footer left, and that closing it collapses the column without
+ * losing the selection, with both the pill and the lit tile as ways back in.
+ * Shots at desktop and at portrait-tablet.
  */
 
 import { expect, test } from '@playwright/test';
@@ -42,7 +42,7 @@ async function newPipeline(page: import('@playwright/test').Page) {
   return trigger;
 }
 
-test('the expanded panel covers the canvas, and closing it keeps the step', async ({ page }) => {
+test('the step panel docks beside the canvas, and closing it keeps the step', async ({ page }) => {
   await signIn(page);
   const trigger = await newPipeline(page);
 
@@ -52,12 +52,21 @@ test('the expanded panel covers the canvas, and closing it keeps the step', asyn
   await expect(panel).toBeVisible();
   await expect(panel).toHaveAttribute('data-open', 'true');
 
-  // T1.1: the panel starts at the peek, not at a 320px column's edge.
-  const box = (await panel.boundingBox())!;
+  // A column at ~30vw, clamped to 408–608px, and comfortably the minority of
+  // the editor — the canvas keeps the larger share. Polled rather than read
+  // once: the panel opens as a drawer, so the first measurement is of a width
+  // still sliding.
   const viewport = page.viewportSize()!;
-  expect(box.x).toBeGreaterThan(200); // past the app shell's nav rail
-  expect(box.width).toBeGreaterThan(viewport.width / 2);
-  await page.screenshot({ path: `${SHOT_DIR}/expanded-desktop.png` });
+  const settled = Math.min(608, Math.max(408, viewport.width * 0.3));
+  await expect
+    .poll(async () => (await panel.boundingBox())!.width)
+    .toBeCloseTo(settled, 0);
+  const box = (await panel.boundingBox())!;
+  expect(box.width).toBeLessThan(viewport.width / 2);
+  // It pushes rather than overlays: the canvas ends where the panel begins.
+  const canvas = (await page.locator('.react-flow').boundingBox())!;
+  expect(canvas.x + canvas.width).toBeLessThanOrEqual(box.x + 1);
+  await page.screenshot({ path: `${SHOT_DIR}/docked-desktop.png` });
 
   // T1.2: the actions are in the header and the footer is gone.
   await expect(panel.getByRole('button', { name: /Run from here/ })).toBeVisible();
@@ -89,7 +98,7 @@ test('the expanded panel covers the canvas, and closing it keeps the step', asyn
   await expect(panel).toHaveAttribute('data-open', 'true');
 });
 
-test('portrait tablet gets a full-width sheet with a scrim', async ({ page }) => {
+test('portrait tablet keeps the panel a column, at its floor width', async ({ page }) => {
   await page.setViewportSize({ width: 820, height: 1180 });
   await signIn(page);
   const trigger = await newPipeline(page);
@@ -98,11 +107,13 @@ test('portrait tablet gets a full-width sheet with a scrim', async ({ page }) =>
   const panel = page.getByTestId('inspector-panel');
   await expect(panel).toBeVisible();
 
+  // 30vw of 820px is under the floor, so the panel sits at its minimum — the
+  // form's own 360px plus the card's 24px inset on each side — and it is still
+  // a column, not a sheet: the canvas keeps the rest of the width.
+  await expect.poll(async () => (await panel.boundingBox())!.width).toBe(408);
   const box = (await panel.boundingBox())!;
-  // Below 1024px there is no room to give away: the peek goes.
-  expect(box.x).toBeLessThan(2);
-  expect(box.width).toBeGreaterThan(800);
-  await page.screenshot({ path: `${SHOT_DIR}/tablet-sheet.png` });
+  expect(box.x).toBeGreaterThan(400);
+  await page.screenshot({ path: `${SHOT_DIR}/tablet-docked.png` });
 });
 
 /* T1.3 — the step's name is its id, so renaming it is a refactor: the tile's

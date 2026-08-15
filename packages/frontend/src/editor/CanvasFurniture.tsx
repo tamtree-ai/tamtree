@@ -37,6 +37,16 @@ export const CANVAS_TOP_PAD = 20;
  *  (`maxZoom: 1`) so the button and the initial framing agree. */
 const FIT_OPTIONS = { maxZoom: 1, padding: 0.18 } as const;
 
+/** Framing *one* step: the Focus button's behaviour, exported because it is no
+ *  longer only a button. Three callers now put a single step in the middle of
+ *  the canvas — this control, ⌘K's "go to step", and the automatic framing when
+ *  a selection opens the step panel and the workflow stops fitting beside it —
+ *  and a canvas where "focus" means three slightly different framings is a
+ *  canvas that feels arbitrary. The zoom cap keeps a one-step jump from filling
+ *  the screen with a 72px tile; the padding leaves the neighbours visible,
+ *  because "where is this step" is usually really "what is around it". */
+export const FOCUS_VIEW_OPTIONS = { maxZoom: 1.2, padding: 0.4, duration: 200 } as const;
+
 /** Minimap box. The 4:3-ish ratio is close enough to a typical canvas column
  *  that the graph doesn't sit in a letterboxed strip. */
 const MINIMAP_W = 148;
@@ -71,7 +81,7 @@ export function CanvasFurniture({ selectedId, showMiniMap = true }: CanvasFurnit
 
   const onFocus = useCallback(() => {
     if (!selectedId) return;
-    void fitView({ nodes: [{ id: selectedId }], maxZoom: 1.2, padding: 0.4, duration: 200 });
+    void fitView({ nodes: [{ id: selectedId }], ...FOCUS_VIEW_OPTIONS });
   }, [fitView, selectedId]);
 
   return (

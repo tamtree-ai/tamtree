@@ -24,8 +24,11 @@
  *                   cannot be hover-gated)
  *     top-right     run status — a small coloured dot (ready · running ·
  *                   succeeded · failed), per the mock's own corner
- *     bottom-right  lint / warning (swapped down from top-right in W2.5 to
- *                   make room for the mock's status dot)
+ *     bottom-right  lint / warning — the TriangleAlert glyph itself, inset
+ *                   from the tile edge (no filled circle, no knockout
+ *                   border). Status owns the circular-dot vocabulary;
+ *                   doubling it here for a sentence-long lint made the
+ *                   corner read as a second status chip.
  *     bottom-left   note — a small `StickyNote` badge when `instance.note` is
  *                   non-empty (W4), title/aria-label carry the note text
  *                   itself rather than a generic label (there is no separate
@@ -37,10 +40,14 @@
  *
  * ## State precedence — exactly one state is active
  *
- *     running > errored > warning > selected > succeeded > hover > idle
+ *     running > errored > selected > succeeded > hover > idle
  *
  * A step that failed while selected reads as failed. Selection is recoverable
- * information (you clicked it, you know); a failure is not.
+ * information (you clicked it, you know); a failure is not. Lint is not a
+ * tile state — the TriangleAlert glyph carries it, and the border stays the
+ * category ink (idle) or the run outcome (green / red). Painting lint as a
+ * whole-tile `--warn` border made a flagged agent look like a different
+ * kind of step.
  *
  * ## Ports
  *
@@ -79,23 +86,22 @@ const ICON_SIZE = 26;
 type TileState =
   | 'running'
   | 'errored'
-  | 'warn'
   | 'selected'
   | 'succeeded'
   | 'idle';
 
 /** The single active state, in precedence order (see the header). `hover` is
- *  left to CSS — it is the one state that doesn't need to beat anything. */
-function tileState(runStatus: RunStatus, lint: boolean, selected: boolean): TileState {
+ *  left to CSS — it is the one state that doesn't need to beat anything.
+ *  Lint is not in this list: it never owns the border. */
+function tileState(runStatus: RunStatus, selected: boolean): TileState {
   if (runStatus === 'running') return 'running';
   if (runStatus === 'failed') return 'errored';
-  if (lint) return 'warn';
   if (selected) return 'selected';
   if (runStatus === 'succeeded') return 'succeeded';
   return 'idle';
 }
 
-/** Border and shadow per state. Outcome borders (running/errored/warn/
+/** Border and shadow per state. Outcome borders (running/errored/
  *  succeeded) are **3px whole pixels** and untouched by W2.5 — the mock never
  *  covers run-outcome colouring at all (its own states are told apart only by
  *  the status dot and the running halo), so this stays the vocabulary Tamtree
@@ -135,11 +141,6 @@ const STATE_CLASS: Record<TileState, string> = {
   running: 'border-[3px] border-brand tamtree-tile-running',
   errored:
     'border-[3px] border-danger shadow-[0_0_0_4px_color-mix(in_srgb,var(--danger)_16%,transparent)]',
-  /* Missed when `succeeded`/`errored` picked up their ring "after launch"
-     (see the comment above) — `warn` kept the bare 3px border, so a lint-
-     flagged tile alone had no halo and read as flatter than every other
-     state, idle included. Same formula, `--warn` swapped in. */
-  warn: 'border-[3px] border-warn shadow-[0_0_0_4px_color-mix(in_srgb,var(--warn)_16%,transparent)]',
   selected:
     'border-2 border-brand -translate-y-0.5 shadow-[0_0_0_5px_rgba(var(--brand-rgb),.28),0_10px_22px_-8px_rgba(17,24,39,.22)]',
   succeeded:
@@ -249,19 +250,22 @@ export function PortHandle({
 }
 
 /** A corner badge. Each caller supplies its own `placement` (position, size,
- *  radius) as a literal Tailwind string — pinned and lint are different sizes
- *  now (W2.5 grew the pinned badge to the mock's 22px/radius-7; lint stays the
- *  original 19px circle), so there is no longer one shared geometry to derive
- *  from the corner alone.
+ *  radius) as a literal Tailwind string — pinned is the mock's 22px/radius-7
+ *  knockout, note is a 19px circle, lint is a 14px inset glyph with no
+ *  chrome — so there is no shared geometry to derive from the corner alone.
  *
- *  `tooltip`, when given, layers a rich hover/focus bubble on top of the bare
- *  `title` fallback — a 19px circle is a small, easy-to-miss target, and the
- *  browser's native title tooltip only appears after its own ~1s hover delay
- *  and never on keyboard focus. It reuses `components/ui/tooltip.tsx`'s own
- *  markup rather than that component itself: `Tooltip` wraps its trigger in
- *  an extra `position: relative` span, which would split this badge's
- *  position/role/testable classes across two elements; kept to one element
- *  here so every existing query against the badge itself still resolves. */
+ *  `tooltip`, when given, layers a rich hover/focus bubble. Status dots keep
+ *  the native `title` (their label is one word: Ready / Succeeded / Failed);
+ *  lint copy is a sentence, so the bubble is the only hover surface — a
+ *  native `title` on the same element would fire a second OS tooltip on
+ *  top of it. Reuses `components/ui/tooltip.tsx`'s markup rather than that
+ *  component itself: `Tooltip` wraps its trigger in an extra `position:
+ *  relative` span, which would split this badge's position/role/testable
+ *  classes across two elements; kept to one element here so every existing
+ *  query against the badge itself still resolves.
+ *
+ *  `chrome` (default true) is the knockout circle pin/note still use. Lint
+ *  passes false so only the glyph shows. */
 function Badge({
   placement,
   className,
@@ -269,6 +273,7 @@ function Badge({
   role,
   ariaLabel,
   tooltip,
+  chrome = true,
   children,
 }: {
   placement: string;
@@ -277,6 +282,7 @@ function Badge({
   role?: string;
   ariaLabel?: string;
   tooltip?: string;
+  chrome?: boolean;
   children: React.ReactNode;
 }) {
   const [tooltipOpen, setTooltipOpen] = useState(false);
@@ -290,7 +296,12 @@ function Badge({
       onMouseLeave={tooltip ? () => setTooltipOpen(false) : undefined}
       onFocus={tooltip ? () => setTooltipOpen(true) : undefined}
       onBlur={tooltip ? () => setTooltipOpen(false) : undefined}
-      className={cn('absolute z-[2] flex items-center justify-center border-2 border-page', placement, className)}
+      className={cn(
+        'absolute z-[2] flex items-center justify-center',
+        chrome && 'border-2 border-page',
+        placement,
+        className,
+      )}
     >
       {children}
       {tooltip && (
@@ -357,7 +368,7 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
     expansion,
   } = data;
   const tile = manifest ? tileFor(manifest) : tileFor({ category: '', kind: 'action' });
-  const state = tileState(runStatus, Boolean(lintMessage), Boolean(selected));
+  const state = tileState(runStatus, Boolean(selected));
   // W2: only while this step is actually running — a step that already
   // finished has no "elapsed" left to tick, whatever `startedAt` still holds.
   const elapsed = useTickingElapsed(runStatus === 'running' ? startedAt : null);
@@ -529,14 +540,14 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
         {runStatus === 'idle' && <StatusDot color="var(--line-2)" label="Ready" />}
         {lintMessage && (
           <Badge
-            placement="-right-[7px] -bottom-[7px] h-[19px] w-[19px] rounded-full"
+            placement="right-[4px] bottom-[4px] h-[14px] w-[14px]"
             role="alert"
-            title={lintMessage}
             ariaLabel={lintMessage}
             tooltip={lintMessage}
-            className="bg-warn text-white"
+            chrome={false}
+            className="text-warn"
           >
-            <TriangleAlert size={11} strokeWidth={2.4} aria-hidden />
+            <TriangleAlert size={14} strokeWidth={2.2} aria-hidden />
           </Badge>
         )}
         {/* W4: the note affordance the header long reserved this corner for. */}

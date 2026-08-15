@@ -171,19 +171,23 @@ describe('badge corners', () => {
     expect(pin.className).toContain('-top-[9px]');
     expect(status.className).toContain('-right-[4px]');
     expect(status.className).toContain('-top-[4px]');
-    expect(lint.className).toContain('-right-[7px]');
-    expect(lint.className).toContain('-bottom-[7px]');
+    expect(lint.className.split(' ')).toContain('right-[4px]');
+    expect(lint.className.split(' ')).toContain('bottom-[4px]');
+    expect(lint.className).not.toContain('border-page');
+    expect(lint.className).not.toContain('rounded-full');
+    expect(lint.className).not.toContain('bg-warn');
     // No note on this instance, so bottom-left stays empty.
     expect(within(tile(container)).queryByLabelText(/^Note:/)).toBeNull();
   });
 
-  /* The bare `title` fallback is unreliable on a 19px target — the browser's
-     own ~1s hover delay and no keyboard-focus support at all — so the lint
-     badge also carries a rich bubble, opened by hover *and* focus like every
-     other tooltip in the app. */
+  /* Status dots keep a native `title` because their label is one word
+     (Ready / Succeeded / Failed). Lint copy is a sentence, so the rich
+     bubble is the only hover surface — a native `title` on the same
+     element would fire a second OS tooltip on top of it. */
   it('opens a tooltip bubble with the lint message on hover and focus', () => {
     renderNode({ lintMessage: 'this step is unreachable' });
     const lint = screen.getByRole('alert');
+    expect(lint).not.toHaveAttribute('title');
     const bubble = screen.getByRole('tooltip');
     expect(bubble.textContent).toBe('this step is unreachable');
     expect(bubble.className).toContain('opacity-0');
@@ -229,14 +233,18 @@ describe('badge corners', () => {
 });
 
 describe('state precedence', () => {
-  /* running > errored > warning > selected > succeeded > hover > idle.
+  /* running > errored > selected > succeeded > hover > idle.
      The ordering is the point: a step that failed while selected reads as
-     failed, because selection is information you already have. */
+     failed, because selection is information you already have. Lint never
+     owns the border — green/red run outcomes still override the category
+     ink; an idle flagged tile stays idle. */
   it('resolves each conflict in favour of the more urgent state', () => {
     const cases: [Partial<TamtreeNodeData>, boolean, string][] = [
       [{ runStatus: 'running', lintMessage: 'x' }, true, 'running'],
       [{ runStatus: 'failed', lintMessage: 'x' }, true, 'errored'],
-      [{ lintMessage: 'x' }, true, 'warn'],
+      [{ runStatus: 'succeeded', lintMessage: 'x' }, false, 'succeeded'],
+      [{ lintMessage: 'x' }, true, 'selected'],
+      [{ lintMessage: 'x' }, false, 'idle'],
       [{ runStatus: 'succeeded' }, true, 'selected'],
       [{ runStatus: 'succeeded' }, false, 'succeeded'],
       [{}, false, 'idle'],
@@ -246,6 +254,21 @@ describe('state precedence', () => {
       expect(tile(container).dataset.state, expected).toBe(expected);
       unmount();
     }
+  });
+
+  it('keeps the category border when linted, and still paints run outcomes', () => {
+    const idle = renderNode({ lintMessage: 'x' });
+    expect(tile(idle.container).className).toContain('border-current');
+    expect(tile(idle.container).className).not.toContain('border-warn');
+    idle.unmount();
+
+    const failed = renderNode({ runStatus: 'failed', lintMessage: 'x' });
+    expect(tile(failed.container).className).toContain('border-danger');
+    failed.unmount();
+
+    const succeeded = renderNode({ runStatus: 'succeeded', lintMessage: 'x' });
+    expect(tile(succeeded.container).className).toContain('border-good');
+    succeeded.unmount();
   });
 });
 
@@ -326,7 +349,11 @@ describe('signals carried over from the old card', () => {
         last_sample: null,
       },
     });
-    expect(screen.getByRole('alert').title).toBe('this step is unreachable');
+    expect(screen.getByRole('alert')).toHaveAttribute(
+      'aria-label',
+      'this step is unreachable',
+    );
+    expect(screen.getByRole('alert')).not.toHaveAttribute('title');
     expect(screen.getByLabelText(/^Trigger:/)).toBeInTheDocument();
   });
 

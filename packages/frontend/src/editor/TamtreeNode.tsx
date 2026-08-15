@@ -45,7 +45,7 @@
 
 import { Handle, Position, useStore, type NodeProps } from '@xyflow/react';
 import { useQuery } from '@tanstack/react-query';
-import { memo } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 
 import { listFlows } from '../lib/flows';
@@ -55,6 +55,7 @@ import { useCanvasActions } from './canvas-actions';
 import { canvasTapProps, counterScaleStyle, useCanvasCounterScale } from './canvas-touch';
 import type { CanvasNode } from './convert';
 import { isKnowledgeBound, knowledgeSubtitle } from './knowledge-nodes';
+import { formatStepDuration } from './last-run';
 import { isChildFlowStep, subflowSubtitle, type SubflowSummary } from './subflow-nodes';
 import { Glyph, NodeIcon } from './node-icons';
 import { DATA_PORT_TYPES, PORT_COLORS } from './ports';
@@ -215,6 +216,20 @@ function Badge({
   );
 }
 
+/** W2: the same 1s-resolution clock `RunChip` ticks the header with, scoped
+ *  to one node — starts and stops with the step, not the component's own
+ *  mount/unmount. */
+function useTickingElapsed(startedAt: number | null | undefined): string | null {
+  const active = startedAt != null;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [active]);
+  return active ? formatStepDuration(Math.max(0, now - startedAt)) : null;
+}
+
 export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodeProps<CanvasNode>) {
   const {
     instance,
@@ -225,11 +240,15 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
     lintMessage,
     runError,
     runId,
+    startedAt,
     entering,
     expansion,
   } = data;
   const tile = manifest ? tileFor(manifest) : tileFor({ category: '', kind: 'action' });
   const state = tileState(runStatus, Boolean(lintMessage), Boolean(selected));
+  // W2: only while this step is actually running — a step that already
+  // finished has no "elapsed" left to tick, whatever `startedAt` still holds.
+  const elapsed = useTickingElapsed(runStatus === 'running' ? startedAt : null);
 
   // Below `LABEL_COLLAPSE_ZOOM` the pill's text is unreadable anyway, so it
   // becomes a single letter. Subscribing to the transform here (rather than
@@ -526,6 +545,43 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
                 +{overflow.length}
               </span>
             )}
+          </span>
+        )}
+
+        {/* W2: a ticking elapsed while this step actually runs — "1.2s",
+            refreshed once a second like `RunChip`. The br corner badge stays
+            the spinner (a 19px circle can't hold text); this is what tells you
+            *how long*, live, rather than after the fact. */}
+        {elapsed && !collapsed && (
+          <span
+            role="status"
+            aria-label={`Running for ${elapsed}`}
+            className="rounded-sm bg-surface-2 px-[7px] py-[2px] text-xs font-semibold tabular-nums text-ink-2"
+          >
+            {elapsed}
+          </span>
+        )}
+
+        {/* W1: this step's last finished-run telemetry — "ran 2m ago · 180ms ·
+            $0.002". History only: suppressed while this session's own run is
+            actively running this node (the badge/spinner owns the canvas
+            during a run), and returns the moment it stops. Selection-driven
+            first, same `opacity-100`/`group-hover` split as the trailing `+`
+            — a tablet's tap selects; a mouse can also just hover. */}
+        {data.lastRun && !collapsed && runStatus !== 'running' && (
+          <span
+            role="status"
+            title={data.lastRun.label}
+            className={cn(
+              'max-w-[150px] truncate rounded-sm px-[7px] py-[2px] text-xs font-medium tabular-nums',
+              'transition-opacity duration-short ease-standard',
+              data.lastRun.tone === 'danger'
+                ? 'bg-danger-soft text-danger-ink'
+                : 'bg-surface-2 text-ink-2',
+              selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
+            )}
+          >
+            {data.lastRun.label}
           </span>
         )}
 

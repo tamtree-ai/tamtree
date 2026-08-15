@@ -11,6 +11,7 @@ import { isProjectedId } from './projection-ids';
 
 import type { TriggerHealth } from '../lib/flows';
 import { CREW_LEAD_TYPES } from './flow-lint';
+import type { LastRunTelemetry } from './last-run';
 import {
   DELEGATE_EDGE_LABEL,
   projectMembers,
@@ -47,6 +48,11 @@ export interface TamtreeNodeData {
   /** The run the status came from, so the failure chip can link to its trace.
    *  Undefined outside a run. */
   runId?: string;
+  /** W2: when this session's own run started *this* step (`Date.now()` at
+   *  `step_start`), so the tile can tick an elapsed pill while it runs.
+   *  Undefined outside a run; null once the step is no longer running — see
+   *  `NodeRunState.startedAt`. */
+  startedAt?: number | null;
   /** T2.9: this step runs a child flow that can be expanded in place. The tile
    *  draws a visible Expand/Collapse pill from it — the canvas owns expansion
    *  state, so the tile is told rather than asked. Undefined on every step
@@ -63,6 +69,12 @@ export interface TamtreeNodeData {
    *  not survive an undo/redo round trip, which is the right answer: restoring
    *  a graph is not the same event as building one. */
   entering?: boolean;
+  /** W1: this step's last finished-run telemetry ("ran 2m ago · 180ms ·
+   *  $0.002"), history only. Undefined while the flow's runs are still
+   *  loading or it has none; the tile itself decides whether to *show* it
+   *  (selected/hovered, not collapsed, no live run in this session — see
+   *  `TamtreeNode`). */
+  lastRun?: LastRunTelemetry | null;
   [key: string]: unknown;
 }
 

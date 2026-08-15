@@ -936,6 +936,7 @@ describe('the tabbed body (T1.5)', () => {
           durationMs: 10,
           stepStatus: 'succeeded',
           error: null,
+          startedAt: null,
         },
       },
     });
@@ -1053,6 +1054,7 @@ describe('the header action bar', () => {
           durationMs: 4_200,
           stepStatus: 'succeeded',
           error: null,
+          startedAt: null,
         },
       },
     });
@@ -1069,6 +1071,7 @@ describe('the header action bar', () => {
           durationMs: 900,
           stepStatus: 'failed',
           error: 'credential expired',
+          startedAt: null,
         },
       },
     });

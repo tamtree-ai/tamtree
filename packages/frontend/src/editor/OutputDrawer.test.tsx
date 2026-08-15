@@ -11,6 +11,7 @@ const state = (overrides: Partial<NodeRunState> = {}): NodeRunState => ({
   durationMs: 42,
   stepStatus: 'succeeded',
   error: null,
+  startedAt: null,
   ...overrides,
 });
 

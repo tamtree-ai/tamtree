@@ -1919,6 +1919,182 @@ describe('the live run layer', () => {
   });
 });
 
+/* W1 — per-step last-run telemetry: "ran 2m ago · 180ms · $0.002" in the
+   tile's label stack. Read-only and draft-safe, so what matters here is the
+   *wiring*: one fetch for the latest run, one for its steps, none of either
+   when the flow has never run, and a refetch when this session's own run
+   finishes (the formatting laws themselves are `last-run.test.ts`'s job). */
+describe('last-run telemetry on the canvas (W1)', () => {
+  function twoStepDefinition(): FlowDefinition {
+    return {
+      api_version: 'tamtree.dev/v1',
+      flow_type: 'pipeline',
+      nodes: [
+        {
+          id: 'trigger_1',
+          type: 'tamtree.manual_trigger',
+          type_version: 1,
+          params: {},
+          position: [0, 0],
+          settings: DEFAULT_NODE_SETTINGS,
+          credentials: {},
+        },
+        {
+          id: 'greet',
+          type: 'tamtree.set',
+          type_version: 1,
+          params: {},
+          position: [200, 0],
+          settings: DEFAULT_NODE_SETTINGS,
+          credentials: {},
+        },
+      ],
+      connections: [
+        { from_node: 'trigger_1', from_port: 'main', to_node: 'greet', to_port: 'main' },
+      ],
+      nodes_in_order: ['trigger_1', 'greet'],
+    } as unknown as FlowDefinition;
+  }
+
+  function runsResponse(items: unknown[]) {
+    return { items, next_cursor: null };
+  }
+
+  function stepOut(overrides: Record<string, unknown> = {}) {
+    return {
+      step_index: 0,
+      node_id: 'greet',
+      node_type: 'tamtree.set',
+      status: 'succeeded',
+      output_ref: null,
+      duration_ms: 180,
+      error: null,
+      tokens_in: 0,
+      tokens_out: 0,
+      cost_usd: 0.002,
+      model: null,
+      provider: null,
+      started_at: null,
+      finished_at: new Date(Date.now() - 120_000).toISOString(),
+      ...overrides,
+    };
+  }
+
+  /** Records every request URL so a test can assert *which* endpoints were
+   *  hit (and how many times), not just what they returned. */
+  function stubRuns(routes: { runs?: unknown; steps?: Record<string, unknown> }) {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        calls.push(url.replace(/^https?:\/\/[^/]+/, ''));
+        if (url.includes('/api/runs/') && url.endsWith('/steps')) {
+          const runId = url.match(/\/api\/runs\/([^/]+)\/steps/)?.[1] ?? '';
+          return Promise.resolve(
+            new Response(JSON.stringify(routes.steps?.[runId] ?? { items: [] }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        }
+        if (url.includes('/api/runs?')) {
+          return Promise.resolve(
+            new Response(JSON.stringify(routes.runs ?? runsResponse([])), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ items: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }),
+    );
+    return calls;
+  }
+
+  function renderWithRuns(routes: { runs?: unknown; steps?: Record<string, unknown> }, run: RunProgress | null = null) {
+    const calls = stubRuns(routes);
+    stubResizeObserver();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const result = render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ToastProvider>
+            <FlowCanvas
+              flowId="flow-1"
+              definition={twoStepDefinition()}
+              manifests={CANVAS_MANIFESTS}
+              run={run}
+            />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    return { ...result, calls, client };
+  }
+
+  it('fetches the latest run and shows the pill on the node it matches', async () => {
+    const { calls } = renderWithRuns({
+      runs: runsResponse([{ id: 'run-9', flow_id: 'flow-1', status: 'succeeded' }]),
+      steps: { 'run-9': { items: [stepOut()] } },
+    });
+    expect(await screen.findByText('ran 2m ago · 180ms · $0.002')).toBeInTheDocument();
+    expect(calls.some((url) => url.includes('/api/runs/run-9/steps'))).toBe(true);
+  });
+
+  it('never asks for steps when the flow has no runs', async () => {
+    const { calls } = renderWithRuns({ runs: runsResponse([]) });
+    await waitFor(() => expect(screen.getByText('greet')).toBeInTheDocument());
+    expect(calls.some((url) => url.includes('/steps'))).toBe(false);
+  });
+
+  it('says nothing for a node the run never reached', async () => {
+    renderWithRuns({
+      runs: runsResponse([{ id: 'run-9', flow_id: 'flow-1', status: 'succeeded' }]),
+      steps: { 'run-9': { items: [stepOut({ node_id: 'trigger_1' })] } },
+    });
+    await waitFor(() => expect(screen.getByText('greet')).toBeInTheDocument());
+    expect(screen.queryByText(/ago/)).toBeNull();
+  });
+
+  it('refetches the latest run once this session’s own run finishes', async () => {
+    const running = newRunProgress('run-live', 2, 1_000);
+    const { calls, rerender, client } = renderWithRuns(
+      { runs: runsResponse([{ id: 'run-9', flow_id: 'flow-1', status: 'succeeded' }]) },
+      running,
+    );
+    await waitFor(() => expect(screen.getByText('greet')).toBeInTheDocument());
+    const before = calls.filter((url) => url.includes('/api/runs?')).length;
+
+    // Same query client, same fetch stub — only `run`'s status moves from
+    // running to terminal, the one edge that should trigger the refetch.
+    const finished = applyRunEvent(running, { event: 'run_complete', status: 'succeeded', seq: 1 });
+    rerender(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ToastProvider>
+            <FlowCanvas
+              flowId="flow-1"
+              definition={twoStepDefinition()}
+              manifests={CANVAS_MANIFESTS}
+              run={finished}
+            />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(calls.filter((url) => url.includes('/api/runs?')).length).toBeGreaterThan(before),
+    );
+  });
+});
+
 /* PR 8 — the empty canvas and ⌘K. Both are ordinary DOM, so unlike the edge
    affordance they are testable here; the e2e spec covers the parts that need a
    real viewport (the jump-to pan, the overlay stacking). */

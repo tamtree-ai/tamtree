@@ -34,6 +34,8 @@ describe('applyRunEvent', () => {
       // `step_complete` carries no reason on the wire, even when it failed —
       // only `run_failed` does. See the blame tests below.
       error: null,
+      // The step is no longer running, so nothing needs its start time.
+      startedAt: null,
     });
   });
 
@@ -335,6 +337,7 @@ describe('applyRunEvent — run_failed blames a node', () => {
       durationMs: null,
       stepStatus: null,
       error: 'credential expired',
+      startedAt: null,
     });
   });
 
@@ -362,7 +365,37 @@ describe('applyRunEvent — run_failed blames a node', () => {
       durationMs: 90,
       stepStatus: 'failed',
       error: 'boom',
+      startedAt: null,
     });
+  });
+});
+
+/* W2: the ticking-elapsed pill reads this while a step is running, then
+   stops asking once it isn't — same reasoning as `RunProgress.startedAt`,
+   scoped to one node instead of the whole run. */
+describe('applyRunEvent — per-node startedAt (W2)', () => {
+  afterEach(() => setRunClock(() => Date.now()));
+
+  it('stamps the client clock on step_start', () => {
+    setRunClock(() => 5_000);
+    const progress = play([{ event: 'step_start', step_id: 'greet' }]);
+    expect(progress.nodes.greet.startedAt).toBe(5_000);
+  });
+
+  it('clears it once the step reaches a terminal state', () => {
+    setRunClock(() => 5_000);
+    const progress = play([
+      { event: 'step_start', step_id: 'greet' },
+      { event: 'step_complete', step_id: 'greet', status: 'succeeded', duration_ms: 3, output_ref: null },
+    ]);
+    expect(progress.nodes.greet.startedAt).toBeNull();
+  });
+
+  it('is null for a node run_failed blames before it ever started', () => {
+    const progress = play([
+      { event: 'run_failed', error_code: 'x', message: 'boom', node_id: 'never_started' },
+    ]);
+    expect(progress.nodes.never_started.startedAt).toBeNull();
   });
 });
 

@@ -17,6 +17,14 @@ export interface NodeRunState {
    *  shows this beside the failed tile; without it the tile can only say
    *  "something here went wrong", which is not worth a colour. */
   error: string | null;
+  /** W2: when this run of the step started, by the client's clock — same
+   *  reasoning as `RunProgress.startedAt`: the wire carries no worker
+   *  timestamp the viewer can trust. Stamped on `step_start`, cleared once
+   *  the step reaches a terminal state; the ticking-elapsed pill only reads
+   *  it while `status === 'running'`, so a stale value lingering would never
+   *  be shown, but clearing it is the honest answer to "when did the step
+   *  that already finished start ticking" — nobody's asking anymore. */
+  startedAt: number | null;
 }
 
 export type ChatRunStatus =
@@ -422,6 +430,7 @@ function blameNode(
       durationMs: existing?.durationMs ?? null,
       stepStatus: existing?.stepStatus ?? null,
       error: message,
+      startedAt: null,
     },
   };
 }
@@ -451,6 +460,7 @@ function applyRunEventUnsorted(progress: RunProgress, data: unknown): RunProgres
             durationMs: null,
             stepStatus: null,
             error: null,
+            startedAt: now(),
           },
         },
       };
@@ -466,6 +476,7 @@ function applyRunEventUnsorted(progress: RunProgress, data: unknown): RunProgres
             durationMs: data.duration_ms,
             stepStatus: data.status,
             error: null,
+            startedAt: null,
           },
         },
       };

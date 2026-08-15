@@ -10,9 +10,9 @@
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReactFlow, ReactFlowProvider } from '@xyflow/react';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CanvasActionsProvider, type CanvasActions } from './canvas-actions';
 import type { CanvasNode, TamtreeNodeData } from './convert';
@@ -378,5 +378,89 @@ describe('the trailing +', () => {
     const plus = screen.getByTestId('add-after');
     expect(plus.className).toContain('canvas-counter');
     expect(plus.style.getPropertyValue('--canvas-counter')).toBe(String(1 / 0.65));
+  });
+});
+
+/* W1: the per-step last-run telemetry pill. Read-only history, so it must
+   never appear while the session's own run owns this tile, must respect the
+   same zoom threshold as every other label-stack element, and is
+   selection-driven first — a mouse hover is only ever an accelerator. */
+describe('last-run telemetry (W1)', () => {
+  const lastRun = { label: 'ran 2m ago · 180ms · $0.002', tone: 'normal' as const };
+
+  it('shows at full opacity once selected', () => {
+    renderNode({ lastRun }, true);
+    const pill = screen.getByText(lastRun.label);
+    expect(pill.className).toContain('opacity-100');
+  });
+
+  it('is present but only a hover accelerator away when not selected', () => {
+    renderNode({ lastRun }, false);
+    const pill = screen.getByText(lastRun.label);
+    expect(pill.className).toContain('opacity-0');
+    expect(pill.className).toContain('group-hover:opacity-100');
+  });
+
+  it('renders nothing for a node the run never reached', () => {
+    renderNode({ lastRun: null }, true);
+    expect(screen.queryByText(/ago/)).toBeNull();
+  });
+
+  it('collapses below the label-collapse zoom, like the others', () => {
+    renderNode({ lastRun }, true, LABEL_COLLAPSE_ZOOM - 0.05);
+    expect(screen.queryByText(lastRun.label)).toBeNull();
+  });
+
+  it('is suppressed while this session is actively running the step', () => {
+    renderNode({ lastRun, runStatus: 'running' }, true);
+    expect(screen.queryByText(lastRun.label)).toBeNull();
+  });
+
+  it('returns once the step is no longer running', () => {
+    renderNode({ lastRun, runStatus: 'succeeded' }, true);
+    expect(screen.getByText(lastRun.label)).toBeInTheDocument();
+  });
+
+  it('reads a failed last step in danger tone', () => {
+    renderNode({ lastRun: { label: 'failed 2m ago · 180ms', tone: 'danger' } }, true);
+    const pill = screen.getByText('failed 2m ago · 180ms');
+    expect(pill.className).toContain('text-danger-ink');
+  });
+});
+
+/* W2: the ticking elapsed pill — "1.2s", live, while the step actually runs.
+   Unlike the W1 history pill this one is not selection-gated: a run in
+   progress is the moment the canvas is meant to be watched. */
+describe('ticking elapsed (W2)', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('ticks once a second while the step is running', () => {
+    const t0 = Date.now();
+    renderNode({ runStatus: 'running', startedAt: t0 });
+    expect(screen.getByText('0ms')).toBeInTheDocument();
+
+    // The interval fires *at* each 1s mark, not continuously — one tick
+    // inside an 1800ms window lands the clock at the 1000ms mark it fired on.
+    act(() => vi.advanceTimersByTime(1_800));
+    expect(screen.getByText('1.0s')).toBeInTheDocument();
+
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(screen.getByText('2.0s')).toBeInTheDocument();
+  });
+
+  it('renders nothing when the step has no startedAt', () => {
+    renderNode({ runStatus: 'running', startedAt: null });
+    expect(screen.queryByLabelText(/^Running for/)).toBeNull();
+  });
+
+  it('is absent once the step is no longer running', () => {
+    renderNode({ runStatus: 'succeeded', startedAt: Date.now() - 5_000 });
+    expect(screen.queryByLabelText(/^Running for/)).toBeNull();
+  });
+
+  it('collapses below the label-collapse zoom, like the others', () => {
+    renderNode({ runStatus: 'running', startedAt: Date.now() }, false, LABEL_COLLAPSE_ZOOM - 0.05);
+    expect(screen.queryByLabelText(/^Running for/)).toBeNull();
   });
 });

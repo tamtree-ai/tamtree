@@ -42,7 +42,9 @@ import { useToast } from '../components/ui';
 import {
   createFlow,
   getFlow,
+  getRunSteps,
   listFlows,
+  listRuns,
   listTriggerHealth,
   publishFlow,
   type StudioFlow,
@@ -75,6 +77,7 @@ import {
 } from './edge-insert';
 import { edgePortLabel, edgeRunState } from './edge-run-state';
 import { useDockOpen } from './editor-prefs';
+import { lastRunTelemetry } from './last-run';
 import { runSummary } from './run-progress';
 import { NODE_SLOT_W, TILE_SIZE } from './tiles';
 import {
@@ -1116,14 +1119,19 @@ function FlowCanvasInner({
         const status = state?.status ?? 'idle';
         const runError = state?.error ?? undefined;
         const runId = run?.runId;
+        // W2: only meaningful while `status === 'running'`; carried along here
+        // rather than in its own effect because it always changes in lockstep
+        // with `status` (both come off the same `state`).
+        const startedAt = state?.startedAt;
         if (
           node.data.runStatus === status &&
           node.data.runError === runError &&
-          node.data.runId === runId
+          node.data.runId === runId &&
+          node.data.startedAt === startedAt
         ) {
           return node;
         }
-        return { ...node, data: { ...node.data, runStatus: status, runError, runId } };
+        return { ...node, data: { ...node.data, runStatus: status, runError, runId, startedAt } };
       }),
     );
   }, [run, setNodes]);
@@ -1155,6 +1163,72 @@ function FlowCanvasInner({
       }),
     );
   }, [healthByNode, setNodes]);
+
+  /* W1: per-step last-run telemetry — a quiet history pill in the tile's
+     label stack ("ran 2m ago · 180ms · $0.002"). Read-only and draft-safe: it
+     never touches border/edge state, only `data.lastRun`. One fetch per flow
+     for the latest run id, then that run's steps; a flow with no runs makes
+     the one request and stops — `getRunSteps` stays disabled with no run to
+     ask about, so an empty `items` never turns into a retry loop. */
+  const latestRun = useQuery({
+    queryKey: ['runs', flowId, 'latest'],
+    queryFn: () => listRuns({ flowId, limit: 1 }),
+    enabled: Boolean(flowId),
+    staleTime: 5 * 60_000,
+  });
+  const latestRunId = latestRun.data?.items[0]?.id ?? null;
+  const latestRunSteps = useQuery({
+    queryKey: ['run-steps', latestRunId],
+    queryFn: () => getRunSteps(latestRunId as string),
+    enabled: Boolean(latestRunId),
+    staleTime: 5 * 60_000,
+  });
+
+  /* A live run's terminal transition (this session's `run` prop, from the SSE
+     reducer) invalidates the "latest run" read, so the pill picks up the run
+     that just finished instead of waiting out `staleTime`. Only fires on a
+     running → terminal edge, so mounting on an already-finished run doesn't
+     refetch what it just fetched. */
+  const prevRunStatus = useRef<RunProgress['status'] | undefined>(undefined);
+  useEffect(() => {
+    const status = run?.status;
+    if (prevRunStatus.current === 'running' && status && status !== 'running') {
+      void queryClient.invalidateQueries({ queryKey: ['runs', flowId, 'latest'] });
+    }
+    prevRunStatus.current = status;
+  }, [run?.status, queryClient, flowId]);
+
+  /* Keyed off the run's own steps, not the canvas's node list — so this stays
+     in the same "derived from external data" shape as `lintByNode` below and
+     never needs `nodes` as a dependency (which would feed back into the
+     `setNodes` call right after it). A node absent from the run — added
+     since, or a skipped branch — simply has no entry, and `lastRunTelemetry`
+     already returns `null` for that case. */
+  const lastRunByNode = useMemo(() => {
+    const steps = latestRunSteps.data?.items;
+    if (!steps) return null;
+    const now = Date.now();
+    const byNode = new Map<string, ReturnType<typeof lastRunTelemetry>>();
+    for (const step of steps) {
+      if (!step.node_id || byNode.has(step.node_id)) continue;
+      byNode.set(step.node_id, lastRunTelemetry(steps, step.node_id, now));
+    }
+    return byNode;
+  }, [latestRunSteps.data]);
+
+  useEffect(() => {
+    if (!lastRunByNode) return;
+    setNodes((current) => {
+      let changed = false;
+      const next = current.map((node) => {
+        const lastRun = lastRunByNode.get(node.id) ?? null;
+        if (node.data.lastRun === lastRun) return node;
+        changed = true;
+        return { ...node, data: { ...node.data, lastRun } };
+      });
+      return changed ? next : current;
+    });
+  }, [lastRunByNode, setNodes]);
 
   /* Task 1.2: crew lint mirrored from the server rules (§17.10). Derived from
      the live nodes so a dead step / second lead / trigger flags the moment it

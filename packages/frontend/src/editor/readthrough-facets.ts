@@ -9,6 +9,9 @@
  * not the schema (IM6): "3 tools · 1 needs approval", never `side_effecting`.
  */
 
+import { Brain, Cpu, GraduationCap, ShieldCheck, UserRound, Wrench, BookOpen } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+
 import type { AgentFacet } from '../components/attachments/agent-anchors';
 import type { Tool } from '../lib/tools';
 
@@ -22,7 +25,7 @@ export interface ReadthroughTile {
   label: string;
   /** Plain-language specifics, e.g. "3 tools · 1 needs approval". */
   detail: string;
-  glyph: string;
+  glyph: LucideIcon;
   /** Deep link into the agent-detail section that edits this facet, or `null`
    *  when there is no agent page behind the facet — a crew member's own inline
    *  tools live in the inspector, not on any agent (Task 3.3). */
@@ -51,14 +54,14 @@ export interface FacetDetail {
   empty: boolean;
 }
 
-export const FACET_META: Record<ReadthroughKind, { label: string; glyph: string }> = {
-  model: { label: 'Model', glyph: '⚙️' },
-  tools: { label: 'Tools', glyph: '🔧' },
-  skills: { label: 'Skills', glyph: '📎' },
-  knowledge: { label: 'Knowledge', glyph: '📚' },
-  persona: { label: 'Persona', glyph: '🎭' },
-  memory: { label: 'Memory', glyph: '🧠' },
-  guardrails: { label: 'Guardrails', glyph: '🛡️' },
+export const FACET_META: Record<ReadthroughKind, { label: string; glyph: LucideIcon }> = {
+  model: { label: 'Model', glyph: Cpu },
+  tools: { label: 'Tools', glyph: Wrench },
+  skills: { label: 'Skills', glyph: GraduationCap },
+  knowledge: { label: 'Knowledge', glyph: BookOpen },
+  persona: { label: 'Persona', glyph: UserRound },
+  memory: { label: 'Memory', glyph: Brain },
+  guardrails: { label: 'Guardrails', glyph: ShieldCheck },
 };
 
 export function plural(count: number, noun: string, plate = `${noun}s`): string {

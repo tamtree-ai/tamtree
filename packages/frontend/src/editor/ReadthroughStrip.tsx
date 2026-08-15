@@ -10,6 +10,14 @@
  * renders as a button, because there is no page to fall back to and a link to
  * nowhere would be a worse affordance than none.
  *
+ * A tile whose facet has nothing attached (`empty`) collapses to a small
+ * icon-only "add" chip instead of a full label+detail card, grouped after a
+ * divider (`mock/agent-rail-footer` option 1a). This is the fix for the WRAP
+ * risk below, not just a cosmetic change: an agent with several unconfigured
+ * facets used to pay full tile width for each one, which is exactly what
+ * pushed rows below the fold. Every facet still reads via its title/aria-label,
+ * collapsed or not — nothing here goes screen-reader-only.
+ *
  * ⚠️ This strip is bottom-anchored inside the canvas column and its tiles WRAP.
  * The batch-4 escape was three facets pushed below the viewport by a grid row
  * that sized to its tallest column; `e2e/member-capabilities.spec.ts` asserts
@@ -29,18 +37,93 @@ const subTile = KIND_TILE.ai_sub;
 const TILE_CLASS =
   'flex items-center gap-2 rounded-md border border-line bg-surface px-2.5 py-1.5 text-left hover:border-brand hover:shadow-pop';
 
+const EMPTY_CHIP_CLASS =
+  'grid h-9 w-9 shrink-0 place-items-center rounded-md border border-transparent text-ink-3 hover:border-line hover:bg-neutral-soft hover:text-ink-2';
+
+/** The accessible name for a tile — the badge is part of it, not decoration:
+ *  "the crew set this, not the agent" is exactly what a screen-reader user
+ *  needs too, whether the tile is rendered full or collapsed. */
+function tileLabel(tile: ReadthroughTile): string {
+  return `${tile.label}: ${tile.detail}${tile.badge ? ` (${tile.badge})` : ''}`;
+}
+
+/** The tools tile is the one facet whose detail can itself carry a warning —
+ *  "N tools · N need approval" (`toolsDetail`, readthrough-facets.ts). Read off
+ *  the phrasing rather than growing the pure tile contract for one dot: the
+ *  copy and the dot can never disagree because there is only one source. */
+function needsApproval(tile: ReadthroughTile): boolean {
+  return tile.kind === 'tools' && !tile.empty && /needs? approval/.test(tile.detail);
+}
+
+/** Shared link-or-button activation behaviour (Task 3.2/3.3), parameterized so
+ *  both the full tile and the collapsed chip can use it without drifting. */
+function TileFrame<T extends ReadthroughTile>({
+  tile,
+  onActivate,
+  className,
+  children,
+}: {
+  tile: T;
+  onActivate?: (tile: T) => void;
+  className: string;
+  children: React.ReactNode;
+}) {
+  const label = tileLabel(tile);
+  if (tile.href === null) {
+    return (
+      <button
+        type="button"
+        title={label}
+        aria-label={label}
+        className={className}
+        onClick={() => onActivate?.(tile)}
+      >
+        {children}
+      </button>
+    );
+  }
+  return (
+    <Link
+      to={tile.href}
+      onClick={(event) => {
+        // Default click configures in place (Task 3.2); ⌘/middle/shift-click
+        // still open the agent page, so the tiles stay real links.
+        if (!onActivate || !opensInCanvas(event)) return;
+        event.preventDefault();
+        onActivate(tile);
+      }}
+      title={label}
+      aria-label={label}
+      className={className}
+    >
+      {children}
+    </Link>
+  );
+}
+
+function TileIcon({ tile, className }: { tile: ReadthroughTile; className?: string }) {
+  const Icon = tile.glyph;
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        'relative flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-sm',
+        subTile.className,
+        className,
+      )}
+    >
+      <Icon size={13} strokeWidth={2.25} />
+      {needsApproval(tile) && (
+        <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full border border-surface bg-warn-ink" />
+      )}
+    </span>
+  );
+}
+
 function TileBody({ tile }: { tile: ReadthroughTile }) {
   return (
     <>
-      <span
-        aria-hidden
-        className={cn(
-          'flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-sm text-xs',
-          subTile.className,
-        )}
-      >
-        {tile.glyph}
-      </span>
+      <TileIcon tile={tile} />
       <span className="min-w-0 leading-tight">
         <span className="flex items-center gap-1.5 text-xs font-[650] text-ink">
           {tile.label}
@@ -63,40 +146,28 @@ function TileCard<T extends ReadthroughTile>({
   tile: T;
   onActivate?: (tile: T) => void;
 }) {
-  // The badge is part of the accessible name, not decoration — "the crew set
-  // this, not the agent" is exactly what a screen-reader user needs too.
-  const label = `${tile.label}: ${tile.detail}${tile.badge ? ` (${tile.badge})` : ''}`;
-  const className = cn(TILE_CLASS, tile.empty && 'opacity-60');
-
-  if (tile.href === null) {
-    return (
-      <button
-        type="button"
-        title={label}
-        aria-label={label}
-        className={className}
-        onClick={() => onActivate?.(tile)}
-      >
-        <TileBody tile={tile} />
-      </button>
-    );
-  }
   return (
-    <Link
-      to={tile.href}
-      onClick={(event) => {
-        // Default click configures in place (Task 3.2); ⌘/middle/shift-click
-        // still open the agent page, so the tiles stay real links.
-        if (!onActivate || !opensInCanvas(event)) return;
-        event.preventDefault();
-        onActivate(tile);
-      }}
-      title={label}
-      aria-label={label}
-      className={className}
-    >
+    <TileFrame tile={tile} onActivate={onActivate} className={TILE_CLASS}>
       <TileBody tile={tile} />
-    </Link>
+    </TileFrame>
+  );
+}
+
+/** An unconfigured facet, collapsed to its icon alone — the "add X" affordance
+ *  from `mock/agent-rail-footer` option 1a. Same activation as a full tile
+ *  (`TileFrame`); only the visible content shrinks, never the accessible name. */
+function EmptyTileChip<T extends ReadthroughTile>({
+  tile,
+  onActivate,
+}: {
+  tile: T;
+  onActivate?: (tile: T) => void;
+}) {
+  const Icon = tile.glyph;
+  return (
+    <TileFrame tile={tile} onActivate={onActivate} className={EMPTY_CHIP_CLASS}>
+      <Icon size={16} strokeWidth={2} />
+    </TileFrame>
   );
 }
 
@@ -132,12 +203,25 @@ export function ReadthroughStrip<T extends ReadthroughTile>({
    *  linked tiles as plain navigation. */
   onActivate?: (tile: T) => void;
 }) {
+  // Configured facets keep their full label+detail card; empty ones collapse
+  // to an icon-only chip grouped after a divider (option 1a) — see the module
+  // note for why this isn't just cosmetic.
+  const full = tiles.filter((tile) => !tile.empty);
+  const collapsed = tiles.filter((tile) => tile.empty);
   return (
     <StripShell>
       <div className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-md border border-line bg-surface/90 p-1.5 backdrop-blur">
-        {tiles.map((tile) => (
+        {full.map((tile) => (
           <TileCard key={tile.kind} tile={tile} onActivate={onActivate} />
         ))}
+        {collapsed.length > 0 && (
+          <>
+            {full.length > 0 && <span className="mx-0.5 h-6 w-px shrink-0 bg-line" aria-hidden />}
+            {collapsed.map((tile) => (
+              <EmptyTileChip key={tile.kind} tile={tile} onActivate={onActivate} />
+            ))}
+          </>
+        )}
       </div>
     </StripShell>
   );

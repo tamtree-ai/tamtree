@@ -1,3 +1,4 @@
+import { Wrench } from 'lucide-react';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -48,7 +49,7 @@ describe('memberReadthrough — shape', () => {
 
   it('labels and glyphs come from the same table the lead strip uses', () => {
     expect(tile({}, 'tools').label).toBe('Tools');
-    expect(tile({}, 'tools').glyph).toBe('🔧');
+    expect(tile({}, 'tools').glyph).toBe(Wrench);
   });
 });
 

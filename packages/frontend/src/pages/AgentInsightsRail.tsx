@@ -175,3 +175,63 @@ export function AgentInsightsRail({
     </div>
   );
 }
+
+/**
+ * The same rail on `/agents/new`, where the agent does not exist yet.
+ *
+ * The create page is the detail page's form, so it is the detail page's
+ * **layout** too — two columns, same widgets, same order, same labels. What
+ * changes is the bodies: nothing has run, so every one of them is its own empty
+ * state and not a single fabricated zero (IA10). A blank second column reads as
+ * a page that failed to load; the widgets you are about to fill read as a page
+ * that has not been used yet, which is what is true.
+ *
+ * It lives beside `AgentInsightsRail` rather than in the page so the two cannot
+ * drift: a widget added above is a widget missing here, in the same file.
+ */
+export function AgentInsightsRailEmpty({
+  modelName,
+  provider,
+}: {
+  /** The profile the form currently has selected — the one stat that *is*
+   *  knowable before the record exists, and the same "Configured" line the
+   *  detail page shows. */
+  modelName?: string;
+  provider?: string;
+}) {
+  return (
+    <div className="flex flex-col gap-4">
+      <RailWidget icon={Activity} label="Activity">
+        <RailEmpty>Nothing has run yet</RailEmpty>
+      </RailWidget>
+
+      <RailWidget
+        icon={Cpu}
+        label="Model"
+        right={
+          <button type="button" onClick={changeModel} className="text-brand hover:underline">
+            Change
+          </button>
+        }
+      >
+        {modelName ? (
+          <RailStat label="Configured" value={<ModelChip provider={provider} model={modelName} />} />
+        ) : (
+          <RailEmpty>No model profile selected</RailEmpty>
+        )}
+      </RailWidget>
+
+      <RailWidget icon={Coins} label="Tokens per turn">
+        <RailEmpty>Nothing has run yet</RailEmpty>
+      </RailWidget>
+
+      <RailWidget icon={Workflow} label="Used by">
+        <RailEmpty>Not used by any workflow yet</RailEmpty>
+      </RailWidget>
+
+      <RailWidget label="Version history">
+        <RailEmpty>Creating this agent writes version 1</RailEmpty>
+      </RailWidget>
+    </div>
+  );
+}

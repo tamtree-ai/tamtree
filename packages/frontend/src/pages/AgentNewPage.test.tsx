@@ -82,6 +82,24 @@ describe('AgentNewPage', () => {
     expect(screen.getByRole('heading', { name: 'Voice & rules' })).toBeTruthy();
   });
 
+  /* The page is two columns because the page it becomes is two columns. It
+     rendered a 760px form against a blank half-wrapper until this landed, which
+     reads as a page that failed to load — and made the layout jump on Create. */
+  it('carries the detail page’s rail, every widget in its empty state', async () => {
+    stubApi();
+    mount();
+
+    expect(await screen.findByRole('heading', { name: 'Activity' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Model' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Tokens per turn' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Used by' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Version history' })).toBeTruthy();
+
+    // IA10: nothing measured is an empty state, never a zero that reads as one.
+    expect(screen.getAllByText('Nothing has run yet').length).toBe(2);
+    expect(screen.getByText('Not used by any workflow yet')).toBeTruthy();
+  });
+
   /* `disabled`, not absent — a primary that materialises once you type is a
      primary you cannot find before you type. */
   it('disables Create until the agent has a name', async () => {

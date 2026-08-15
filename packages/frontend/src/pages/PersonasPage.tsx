@@ -7,7 +7,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Button, PageHeader, Table, TableFrame, TableSkeleton, Td, Th, Tr } from '../components/ui';
+import { Button, LIST_PAGE_FRAME, PageHeader, Table, TableFrame, TableSkeleton, Td, Th, Tr } from '../components/ui';
 import { EMPTY_PERSONA_FORM, PersonaFields, personaFormCanSave } from '../components/create/PersonaFields';
 import { formatTimestamp } from '../lib/format';
 import {
@@ -48,7 +48,7 @@ export function PersonasPage() {
   const canSave = personaFormCanSave(form);
 
   return (
-    <div className="p-8">
+    <div className={LIST_PAGE_FRAME}>
       <PageHeader
         sticky
         title="Personas"

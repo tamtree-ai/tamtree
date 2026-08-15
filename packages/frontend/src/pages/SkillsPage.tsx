@@ -33,7 +33,7 @@ import { useNavigate } from 'react-router';
 import { SkillImportDialog } from '../components/skills/SkillImportDialog';
 import { SkillStatusBadge, UpdateAvailableChip } from '../components/skills/SkillStatusBadge';
 import { useUpstreamSweep } from '../components/skills/useUpstreamSweep';
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterRow, Identifier, IdentityTile, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, PageHeader, Pagination, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterRow, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, PageHeader, Pagination, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { ApiError } from '../lib/api';
@@ -528,7 +528,7 @@ export function SkillsPage() {
         : null;
 
   return (
-    <div className="p-8">
+    <div className={LIST_PAGE_FRAME}>
       <PageHeader
         sticky
         title="Skills"

@@ -9,7 +9,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 
-import { Button, Input, Card, Label, LogBlock, PageHeader, RailWidget, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Table, TableFrame, TableSkeleton, Td, Th, Tr } from '../components/ui';
+import { Button, Input, Card, Label, LIST_PAGE_FRAME, LogBlock, PageHeader, RailWidget, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Table, TableFrame, TableSkeleton, Td, Th, Tr } from '../components/ui';
 import { listFlows } from '../lib/flows';
 import { cn } from '../lib/utils';
 import {
@@ -117,7 +117,7 @@ export function WidgetsPage() {
     form.name.trim() !== '' && (isNew ? form.flow_id !== '' : true) && !save.isPending;
 
   return (
-    <div className="p-8">
+    <div className={LIST_PAGE_FRAME}>
       <PageHeader
         sticky
         title="Widgets"

@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { ApiError } from '../lib/api';
-import { Button, ConfirmDialog, Input, Label, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SlidePanel, Table, TableFrame, TableSkeleton, Td, Th, Tr, useToast } from '../components/ui';
+import { Button, ConfirmDialog, Input, Label, LIST_PAGE_FRAME, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SlidePanel, Table, TableFrame, TableSkeleton, Td, Th, Tr, useToast } from '../components/ui';
 import {
   createCredential,
   deleteCredential,
@@ -135,7 +135,7 @@ export function CredentialsPage() {
   });
 
   return (
-    <div className="p-8">
+    <div className={LIST_PAGE_FRAME}>
       <PageHeader
         sticky
         title="Credentials"

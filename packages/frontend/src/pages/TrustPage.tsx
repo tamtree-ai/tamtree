@@ -9,7 +9,7 @@
 import { Plus } from 'lucide-react';
 import { useCallback, useState } from 'react';
 
-import { Button, PageHeader } from '../components/ui';
+import { Button, LIST_PAGE_FRAME, PageHeader } from '../components/ui';
 import { ActivityFeed } from '../trust/ActivityFeed';
 import { AiSummary } from '../trust/AiSummary';
 import { ChangeHistory } from '../trust/ChangeHistory';
@@ -52,7 +52,7 @@ export function TrustPage() {
   };
 
   return (
-    <div className="p-8">
+    <div className={LIST_PAGE_FRAME}>
       {/* B1: the page owns its own `<h1>` and its primary. A hub, not a
           listing — the shell bar keeps its breadcrumb like everywhere else. */}
       <PageHeader

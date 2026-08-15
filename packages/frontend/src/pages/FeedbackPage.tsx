@@ -9,7 +9,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button, Input, Label, PageHeader, TableSkeleton } from '../components/ui';
+import { Button, Input, Label, LIST_PAGE_FRAME, PageHeader, TableSkeleton } from '../components/ui';
 import { getOnlineConfig, putOnlineConfig } from '../lib/evals';
 import { listFeedback, type FeedbackItem } from '../lib/feedback';
 import { listFlows } from '../lib/flows';
@@ -125,7 +125,7 @@ export function FeedbackPage() {
   const positivePct = all.length ? Math.round(((all.length - negative.length) / all.length) * 100) : 0;
 
   return (
-    <div className="p-8">
+    <div className={LIST_PAGE_FRAME}>
       <PageHeader
         sticky
         title="Feedback"

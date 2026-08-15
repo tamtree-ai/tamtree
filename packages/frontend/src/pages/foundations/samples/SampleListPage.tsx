@@ -13,6 +13,13 @@
  * views, and 237 records containing every edge case on purpose. Dev-only —
  * fixtures are not product surface. See `foundations-dev-only.test.ts`.
  *
+ * The page frame is `LIST_PAGE_FRAME`, which caps it. This page ran to the
+ * full window until 2026-08-15, on the reasoning that an `auto-fill` grid
+ * should use whatever width it is given — and what that produced was a listing
+ * handing over to a `/foundations/form` two-thirds as wide, one click away.
+ * The constant's cap carries its own gutters so both benchmarks land on the
+ * same 1280px content box; see `list-layout.ts` for the arithmetic.
+ *
  * The page owns its own header: a `PageHeader` **inside the content** with the
  * title, the lede, and the primary on the title row. It does not call
  * `usePageHeader`, so the shell bar falls back to its breadcrumb — a page's
@@ -41,6 +48,7 @@ import {
   FilterChip,
   FilterChipGroup,
   FilterRow,
+  LIST_PAGE_FRAME,
   ListToolbar,
   PageHeader,
   Pager,
@@ -197,7 +205,7 @@ export function SampleListPage() {
   };
 
   return (
-    <div className="p-8">
+    <div className={LIST_PAGE_FRAME}>
       {/* Page-local scaffolding — the explanation of what you are looking at,
           and the switch for the states that are otherwise unreachable. It is
           not part of the listing shape being demonstrated. */}

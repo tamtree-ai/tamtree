@@ -17,7 +17,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { RunFailureChip } from '../components/runs/RunFailureBanner';
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
-import { AttentionQueue, Button, Checkbox, EmptyState, FilterButton, FilterChip, FilterRow, PageHeader, SortableTh, Table, TableFrame, TableSkeleton, Td, Th, Tr, type AttentionItem } from '../components/ui';
+import { AttentionQueue, Button, Checkbox, EmptyState, FilterButton, FilterChip, FilterRow, LIST_PAGE_FRAME, PageHeader, SortableTh, Table, TableFrame, TableSkeleton, Td, Th, Tr, type AttentionItem } from '../components/ui';
 import { relativeTime } from '../editor/trigger-health';
 import {
   listFlows,
@@ -157,7 +157,7 @@ export function RunsPage() {
   }));
 
   return (
-    <div className="p-8">
+    <div className={LIST_PAGE_FRAME}>
       <PageHeader
         sticky
         title="Runs"

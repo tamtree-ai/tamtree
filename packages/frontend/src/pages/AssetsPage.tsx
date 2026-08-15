@@ -15,7 +15,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button, CARD_TABLE_VIEW_OPTIONS, EmptyState, FilterButton, FilterRow, Input, Label, ListToolbar, PageHeader, Table, TableSkeleton, Td, Th, Tr, ViewToggle, fieldClass } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, EmptyState, FilterButton, FilterRow, Input, Label, LIST_PAGE_FRAME, ListToolbar, PageHeader, Table, TableSkeleton, Td, Th, Tr, ViewToggle, fieldClass } from '../components/ui';
 import { Dropzone, type StagedFile } from '../components/upload/Dropzone';
 import { formatTimestamp } from '../lib/format';
 import { useListView } from '../lib/list-view';
@@ -118,7 +118,11 @@ export function AssetsPage() {
 
   return (
     <div className="flex h-full">
-      <div className="min-w-0 flex-1 overflow-y-auto p-8">
+      {/* The frame is the shared listing one, so the column lands on the same
+          measure as every other listing and as the detail page it opens. It
+          keeps `overflow-y-auto` because this page scrolls its list column
+          rather than the shell — the panel beside it has to stay put. */}
+      <div className={cn(LIST_PAGE_FRAME, 'min-w-0 flex-1 overflow-y-auto')}>
         <PageHeader
           sticky
           title="Assets"

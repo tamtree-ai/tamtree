@@ -17,7 +17,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 
-import { Button, Input, Label, LogBlock, PageHeader, Section, Switch, Table, TableSkeleton, Td, Th, Tr } from '../components/ui';
+import { Button, Input, Label, LIST_PAGE_FRAME, LogBlock, PageHeader, Section, Switch, Table, TableSkeleton, Td, Th, Tr } from '../components/ui';
 import { useSession } from '../lib/session';
 import { ObservabilityConnectors } from './ObservabilityConnectors';
 import {
@@ -110,7 +110,7 @@ export function ObservabilityPage() {
     (capture !== config.data.capture_prompts || Number(retention) !== config.data.retention_days);
 
   return (
-    <div className="p-8">
+    <div className={LIST_PAGE_FRAME}>
       <PageHeader
         sticky
         back={{ to: '/settings', label: 'Settings' }}

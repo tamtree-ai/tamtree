@@ -10,7 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button, Field, Input, Label, Modal, PageHeader, TableSkeleton, Textarea, fieldClass } from '../components/ui';
+import { Button, Field, Input, Label, LIST_PAGE_FRAME, Modal, PageHeader, TableSkeleton, Textarea, fieldClass } from '../components/ui';
 import {
   createEvalCase,
   createEvalSuite,
@@ -624,7 +624,7 @@ export function EvalsPage() {
   const selected = items.find((suite) => suite.id === selectedId) ?? items[0] ?? null;
 
   return (
-    <div className="p-8">
+    <div className={LIST_PAGE_FRAME}>
       <PageHeader
         sticky
         title="Evaluations"

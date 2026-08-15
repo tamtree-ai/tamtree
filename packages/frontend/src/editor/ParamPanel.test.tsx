@@ -33,6 +33,8 @@ interface PanelOptions {
   knowledgeBases?: { id: string; name: string }[] | 'error';
   /** Node-level settings on the instance (retries / on_error / timeout). */
   settings?: Partial<NodeSettings>;
+  /** W4: the instance's existing note, if any. */
+  note?: string | null;
   /** Extra props under test — the footer actions, the settings editor, and
    *  the header's last-run line all appear only when their prop is supplied. */
   props?: Partial<Parameters<typeof ParamPanel>[0]>;
@@ -63,6 +65,7 @@ function panel(
     position: [0, 0],
     settings: { ...DEFAULT_NODE_SETTINGS, ...options.settings },
     credentials: options.bound ?? {},
+    note: options.note ?? null,
   };
   const onChange = vi.fn();
   const onCredentialChange = vi.fn();
@@ -907,6 +910,49 @@ describe('error handling & retries', () => {
     openTab('Advanced');
     fireEvent.change(screen.getByLabelText('How many times'), { target: { value: '0' } });
     expect(spy).toHaveBeenCalledWith({ max_retries: 1 });
+  });
+});
+
+describe('note (W4)', () => {
+  it('offers the note field under Advanced when the caller can persist it', () => {
+    panel([], {}, [], { props: { onNoteInput: vi.fn() } });
+    openTab('Advanced');
+    expect(screen.getByLabelText('Note')).toBeInTheDocument();
+  });
+
+  it('is absent when the caller cannot persist a change', () => {
+    panel([]);
+    expect(screen.queryByLabelText('Note')).toBeNull();
+  });
+
+  it('fires input live, per keystroke, without a commit', () => {
+    const onNoteInput = vi.fn();
+    const onNoteCommit = vi.fn();
+    panel([], {}, [], { props: { onNoteInput, onNoteCommit } });
+    openTab('Advanced');
+    fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'check with finance' } });
+    expect(onNoteInput).toHaveBeenCalledWith('check with finance');
+    expect(onNoteCommit).not.toHaveBeenCalled();
+  });
+
+  it('commits on blur, the same boundary as a param text edit', () => {
+    const onNoteInput = vi.fn();
+    const onNoteCommit = vi.fn();
+    panel([], {}, [], { props: { onNoteInput, onNoteCommit } });
+    openTab('Advanced');
+    fireEvent.blur(screen.getByLabelText('Note'));
+    expect(onNoteCommit).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears to null rather than an empty string', () => {
+    const onNoteInput = vi.fn();
+    panel([], {}, [], {
+      note: 'old note',
+      props: { onNoteInput },
+    });
+    openTab('Advanced');
+    fireEvent.change(screen.getByLabelText('Note'), { target: { value: '' } });
+    expect(onNoteInput).toHaveBeenCalledWith(null);
   });
 });
 

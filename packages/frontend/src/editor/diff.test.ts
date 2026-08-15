@@ -95,6 +95,23 @@ describe('diffDefinitions', () => {
     });
   });
 
+  it('surfaces a note change as a real, saveable diff', () => {
+    const a = def([node('a', { note: null })]);
+    const b = def([node('a', { note: 'ask finance before changing the threshold' })]);
+    const diff = diffDefinitions(a, b);
+    expect(isEmptyDiff(diff)).toBe(false);
+    expect(diff.nodesChanged[0].noteChanged).toBe(true);
+    expect(diff.nodesChanged[0].typeChanged).toBeNull();
+    expect(diff.nodesChanged[0].nameChanged).toBeNull();
+    expect(diff.nodesChanged[0].changedParams).toEqual([]);
+  });
+
+  it('treats undefined and null notes as equal (no diff)', () => {
+    const a = def([node('a')]);
+    const b = def([node('a', { note: null })]);
+    expect(isEmptyDiff(diffDefinitions(a, b))).toBe(true);
+  });
+
   it('detects added and removed connections with endpoint labels', () => {
     const a = def(
       [node('a', { params: { name: 'A' } }), node('b', { params: { name: 'B' } })],

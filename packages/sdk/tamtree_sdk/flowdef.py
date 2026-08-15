@@ -44,6 +44,12 @@ class NodeInstance(BaseModel):
     position: tuple[float, float]  # canvas x, y
     settings: NodeSettings = Field(default_factory=NodeSettings)
     credentials: dict[str, str] = Field(default_factory=dict)  # type -> credential_id / secretRef
+    # Appended in-major per §20.3: absent in stored definitions ⇒ None.
+    # Presentation only — the engine must never read this (same contract as
+    # `position`); it exists so an author can leave a short note ("why this
+    # branch exists") for the next person, surfaced on the canvas tile and
+    # edited in the inspector, never as execution input.
+    note: str | None = None
 
 
 class Connection(BaseModel):

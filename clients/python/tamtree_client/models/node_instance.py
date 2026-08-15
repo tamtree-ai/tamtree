@@ -22,6 +22,7 @@ class NodeInstance:
         position (list[float]):
         type_ (str):
         credentials (Union[Unset, NodeInstanceCredentials]):
+        note (Union[None, Unset, str]):
         params (Union[Unset, NodeInstanceParams]):
         settings (Union[Unset, NodeSettings]):
         type_version (Union[Unset, int]):  Default: 1.
@@ -31,6 +32,7 @@ class NodeInstance:
     position: list[float]
     type_: str
     credentials: Union[Unset, "NodeInstanceCredentials"] = UNSET
+    note: Union[None, Unset, str] = UNSET
     params: Union[Unset, "NodeInstanceParams"] = UNSET
     settings: Union[Unset, "NodeSettings"] = UNSET
     type_version: Union[Unset, int] = 1
@@ -49,6 +51,12 @@ class NodeInstance:
         credentials: Union[Unset, dict[str, Any]] = UNSET
         if not isinstance(self.credentials, Unset):
             credentials = self.credentials.to_dict()
+
+        note: Union[None, Unset, str]
+        if isinstance(self.note, Unset):
+            note = UNSET
+        else:
+            note = self.note
 
         params: Union[Unset, dict[str, Any]] = UNSET
         if not isinstance(self.params, Unset):
@@ -71,6 +79,8 @@ class NodeInstance:
         )
         if credentials is not UNSET:
             field_dict["credentials"] = credentials
+        if note is not UNSET:
+            field_dict["note"] = note
         if params is not UNSET:
             field_dict["params"] = params
         if settings is not UNSET:
@@ -109,6 +119,15 @@ class NodeInstance:
         else:
             credentials = NodeInstanceCredentials.from_dict(_credentials)
 
+        def _parse_note(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        note = _parse_note(d.pop("note", UNSET))
+
         _params = d.pop("params", UNSET)
         params: Union[Unset, NodeInstanceParams]
         if isinstance(_params, Unset):
@@ -130,6 +149,7 @@ class NodeInstance:
             position=position,
             type_=type_,
             credentials=credentials,
+            note=note,
             params=params,
             settings=settings,
             type_version=type_version,

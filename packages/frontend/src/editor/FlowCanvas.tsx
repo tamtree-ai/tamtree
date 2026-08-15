@@ -306,6 +306,10 @@ export interface EditorSidePanelProps {
   runPending?: boolean;
   /** §17.10 per-node settings (retries / on_error / timeout). */
   onSettingsChange?: (patch: Partial<NodeSettings>) => void;
+  /** W4: live (per-keystroke) update / blur commit for the note field, same
+   *  batching boundary as `onParamInput`/`onParamCommit`. */
+  onNoteInput?: (note: string | null) => void;
+  onNoteCommit?: () => void;
   /** The selected step's state in the current run, for the inspector header. */
   selectedRunState?: NodeRunState;
   onDuplicateNode?: () => void;
@@ -454,6 +458,8 @@ export function EditorSidePanel({
   onRunFrom,
   runPending,
   onSettingsChange,
+  onNoteInput,
+  onNoteCommit,
   selectedRunState,
   onDuplicateNode,
   onDeleteNode,
@@ -545,6 +551,8 @@ export function EditorSidePanel({
       runFromDisabled={runPending}
       runFromDisabledReason={runPending ? 'A run is already in flight' : undefined}
       onSettingsChange={onSettingsChange}
+      onNoteInput={onNoteInput}
+      onNoteCommit={onNoteCommit}
       runState={selectedRunState}
       onDuplicate={onDuplicateNode}
       onDelete={onDeleteNode}
@@ -2386,6 +2394,24 @@ function FlowCanvasInner({
     dispatchHistory({ type: 'commit', definition: latestDraft.current });
   }, []);
 
+  /* W4: the note field. Free text, presentation-only (the engine never reads
+     it — same contract as `position`), so it follows the identical
+     input/commit split as a param's text control. */
+  const onNoteInput = useCallback(
+    (note: string | null) => {
+      if (!selectedId) return;
+      setNodes((current) =>
+        current.map((node) =>
+          node.id === selectedId
+            ? { ...node, data: { ...node.data, instance: { ...node.data.instance, note } } }
+            : node,
+        ),
+      );
+    },
+    [selectedId, setNodes],
+  );
+  const onNoteCommit = onParamCommit;
+
   /* §17.10 node settings (retries / on_error / timeout). Same shape as a param
      edit — one discrete undo entry per change, since each is a single
      deliberate toggle rather than a stream of keystrokes. */
@@ -3197,6 +3223,8 @@ function FlowCanvasInner({
         onRunFrom={onRunFrom}
         runPending={runPending}
         onSettingsChange={onSettingsChange}
+        onNoteInput={onNoteInput}
+        onNoteCommit={onNoteCommit}
         selectedRunState={selectedId ? run?.nodes[selectedId] : undefined}
         onDuplicateNode={selectedId ? onDuplicateNode : undefined}
         onDeleteNode={selectedId ? onDeleteNode : undefined}

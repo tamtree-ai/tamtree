@@ -173,8 +173,23 @@ describe('badge corners', () => {
     expect(status.className).toContain('-top-[4px]');
     expect(lint.className).toContain('-right-[7px]');
     expect(lint.className).toContain('-bottom-[7px]');
-    // One badge per corner, and bottom-left stays free for the future note.
-    expect(within(tile(container)).queryByTestId('note')).toBeNull();
+    // No note on this instance, so bottom-left stays empty.
+    expect(within(tile(container)).queryByLabelText(/^Note:/)).toBeNull();
+  });
+
+  /* W4: the note badge fills the bottom-left corner the header long reserved
+     for it — only when `instance.note` is non-empty. */
+  it('shows a note badge bottom-left when the step has a note', () => {
+    const withNote = renderNode({
+      instance: { ...nodeData().instance, note: 'ask finance before changing the threshold' },
+    });
+    const note = screen.getByLabelText('Note: ask finance before changing the threshold');
+    expect(note.className).toContain('-left-[9px]');
+    expect(note.className).toContain('-bottom-[7px]');
+    withNote.unmount();
+
+    renderNode({ instance: { ...nodeData().instance, note: null } });
+    expect(screen.queryByLabelText(/^Note:/)).toBeNull();
   });
 
   it('shows exactly one run-status badge at a time', () => {

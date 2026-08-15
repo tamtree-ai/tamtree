@@ -26,10 +26,10 @@
  *                   succeeded · failed), per the mock's own corner
  *     bottom-right  lint / warning (swapped down from top-right in W2.5 to
  *                   make room for the mock's status dot)
- *     bottom-left   RESERVED — the note affordance (deferred: `NodeInstance`
- *                   has no UI-metadata field, so a note is a FlowDefinition
- *                   schema change, not presentation). Left empty on purpose so
- *                   notes can land later without a redesign.
+ *     bottom-left   note — a small `StickyNote` badge when `instance.note` is
+ *                   non-empty (W4), title/aria-label carry the note text
+ *                   itself rather than a generic label (there is no separate
+ *                   surface to read the full note from except the inspector).
  *
  * Trigger health is the one signal that is *not* a corner badge — it is a
  * status dot inline after the name, because it describes the trigger's
@@ -51,7 +51,7 @@
 
 import { Handle, Position, useNodeConnections, useStore, type NodeProps } from '@xyflow/react';
 import { useQuery } from '@tanstack/react-query';
-import { Pin, TriangleAlert } from 'lucide-react';
+import { Pin, StickyNote, TriangleAlert } from 'lucide-react';
 import { memo, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 
@@ -506,7 +506,18 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
             <TriangleAlert size={11} strokeWidth={2.4} aria-hidden />
           </Badge>
         )}
-        {/* bottom-left is reserved for the note affordance — see header. */}
+        {/* W4: the note affordance the header long reserved this corner for. */}
+        {instance.note && (
+          <Badge
+            placement="-left-[9px] -bottom-[7px] h-[19px] w-[19px] rounded-full"
+            title={instance.note}
+            ariaLabel={`Note: ${instance.note}`}
+            role="img"
+            className="border-page bg-surface text-ink-3"
+          >
+            <StickyNote size={11} strokeWidth={2} aria-hidden />
+          </Badge>
+        )}
       </div>
 
       {/* The trailing `+`: add the next step from the step it follows.

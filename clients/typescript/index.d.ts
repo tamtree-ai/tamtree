@@ -4139,6 +4139,8 @@ export interface components {
             };
             /** Id */
             id: string;
+            /** Note */
+            note?: string | null;
             /** Params */
             params?: {
                 [key: string]: unknown;

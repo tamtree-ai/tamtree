@@ -198,6 +198,36 @@ def test_execution_order_ignores_connection_listing_order() -> None:
     assert compute_execution_order(FlowDefinition.model_validate(shuffled), MANIFESTS) == baseline
 
 
+def test_note_field_is_ignored_by_the_engine() -> None:
+    """W4: `NodeInstance.note` is presentation only — same contract as
+    `position` — so a noted definition must validate and execute identically
+    to the unnoted one it was copied from."""
+    fixture, definition = _load(GRAPHS_DIR / "valid_branch.json")
+    baseline_order = compute_execution_order(definition, MANIFESTS)
+    baseline_plan = ExecutionPlan(definition, MANIFESTS)
+
+    note = "ask finance before changing the threshold"
+    noted_nodes = [
+        node | {"note": note} if node["id"] == "route" else node
+        for node in fixture["definition"]["nodes"]
+    ]
+    noted = FlowDefinition.model_validate(fixture["definition"] | {"nodes": noted_nodes})
+
+    validate_flow(noted, MANIFESTS, crew_lead_types=CREW_LEAD_TYPES)
+    assert compute_execution_order(noted, MANIFESTS) == baseline_order
+
+    noted_plan = ExecutionPlan(noted, MANIFESTS)
+    assert [node.id for node in noted_plan.nodes_in_order] == [
+        node.id for node in baseline_plan.nodes_in_order
+    ]
+    results = {
+        "trigger": StepOutcome(status="succeeded", emitted_ports=frozenset({"main"})),
+        "route": StepOutcome(status="succeeded", emitted_ports=frozenset({"true"})),
+    }
+    assert noted_plan.should_run("yes", results) == baseline_plan.should_run("yes", results)
+    assert noted_plan.should_run("no", results) == baseline_plan.should_run("no", results)
+
+
 def test_validation_error_message_carries_node_id_and_reason() -> None:
     _, definition = _load(GRAPHS_DIR / "invalid_missing_credential.json")
     with pytest.raises(FlowValidationError, match=r"node 'notify'.*slack_api"):

@@ -1221,6 +1221,13 @@ export interface ParamPanelProps {
    *  section's "Error handling & retries" group. Omit and the group is hidden
    *  (non-canvas callers that can't persist a settings change). */
   onSettingsChange?: (patch: Partial<NodeSettings>) => void;
+  /** W4: live (per-keystroke) update for the note field — no history entry.
+   *  Omit and the note group is hidden (non-canvas callers that can't persist
+   *  a note). */
+  onNoteInput?: (note: string | null) => void;
+  /** W4: blur-time history commit for the note field (one entry per edit),
+   *  same batching boundary as `onCommit`/`onParamCommit`. */
+  onNoteCommit?: () => void;
   /** This step's state in the last/current run, for the header's summary line.
    *  Undefined when the step has never run. */
   runState?: NodeRunState;
@@ -1263,6 +1270,8 @@ export function ParamPanel({
   runFromDisabled,
   runFromDisabledReason,
   onSettingsChange,
+  onNoteInput,
+  onNoteCommit,
   runState,
   onDuplicate,
   onDelete,
@@ -1426,9 +1435,10 @@ export function ParamPanel({
   // has nothing to say there — but it pairs its short controls the same way.
   const advancedRows = orderSetup(advanced);
   const slots = manifest.credentials ?? [];
-  // Node-level settings render inside Advanced, so Advanced exists whenever
-  // they can be edited even if every param happened to bucket into Setup.
-  const hasAdvanced = advanced.length > 0 || Boolean(onSettingsChange);
+  // Node-level settings and the note field both render inside Advanced, so
+  // Advanced exists whenever either can be edited even if every param
+  // happened to bucket into Setup.
+  const hasAdvanced = advanced.length > 0 || Boolean(onSettingsChange) || Boolean(onNoteInput);
   // A tab with nothing behind it is not offered, and a tab that disappears
   // (the node changed, a `display_options` field went away) falls back rather
   // than leaving the body blank.
@@ -1775,7 +1785,10 @@ export function ParamPanel({
             {setupRows.length === 0 && slots.length === 0 ? (
               <p className="text-sm text-ink-3">
                 This step has nothing to configure.
-                {hasAdvanced && ' Its retries and timeout are on the Advanced tab.'}
+                {hasAdvanced &&
+                  (onSettingsChange
+                    ? ' Its retries and timeout are on the Advanced tab.'
+                    : ' Its note is on the Advanced tab.')}
               </p>
             ) : (
               /* T1.4: required first, and two short controls to a row at the
@@ -1851,7 +1864,7 @@ export function ParamPanel({
 
         {activeTab === 'advanced' && (
           <>
-            {advancedRows.length === 0 && !onSettingsChange && (
+            {advancedRows.length === 0 && !onSettingsChange && !onNoteInput && (
               <p className="text-sm text-ink-3">This step has nothing to fine-tune.</p>
             )}
             {advancedRows.map((row) => (
@@ -1865,6 +1878,24 @@ export function ParamPanel({
                   Error handling &amp; retries
                 </h4>
                 <NodeSettingsSection settings={instance.settings} onChange={onSettingsChange} />
+              </div>
+            )}
+            {onNoteInput && (
+              <div className="flex flex-col gap-1.5 border-t border-line pt-4">
+                <Label htmlFor="node-note">Note</Label>
+                <textarea
+                  id="node-note"
+                  rows={3}
+                  className={cn(CONTROL_CLASS, 'leading-relaxed')}
+                  placeholder="Why this step exists, what to check before changing it…"
+                  value={instance.note ?? ''}
+                  onChange={(event) => onNoteInput(event.target.value === '' ? null : event.target.value)}
+                  onBlur={onNoteCommit}
+                  disabled={readOnly}
+                />
+                <p className="text-sm text-ink-3">
+                  Shown on the tile as a badge, never read by a run — for the next person, not the engine.
+                </p>
               </div>
             )}
           </>

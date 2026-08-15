@@ -26,6 +26,13 @@ from temporalio.exceptions import (
     WorkflowAlreadyStartedError,
 )
 
+# Aliased, never imported under its own name. `temporalio.exceptions.TimeoutError`
+# is **not** a subclass of the builtin — it descends from `FailureError` — and the
+# two `except TimeoutError:` clauses below are catching the *builtin* one that
+# `workflow.wait_condition(timeout=...)` raises. Importing it plainly would
+# silently rebind those clauses to a class they can never see.
+from temporalio.exceptions import TimeoutError as ActivityTimeoutError
+
 with workflow.unsafe.imports_passed_through():
     from tamtree_sdk.errors import ErrorCategory, RunError
     from tamtree_sdk.items import BinaryRef
@@ -341,9 +348,14 @@ def _ingest_error_message(error: ActivityError, plan: IngestPlan) -> str:
 
     Named rather than inlined at the call site so the string is testable without
     a workflow environment.
+
+    Matched against `ActivityTimeoutError` — Temporal's, not the builtin. They
+    are unrelated classes (see the import), so testing this against the builtin
+    would pass while the real heartbeat timeout fell straight through to the
+    default branch and printed the very string this exists to replace.
     """
     cause = error.cause
-    if isinstance(cause, TimeoutError):
+    if isinstance(cause, ActivityTimeoutError):
         what = plan.title or plan.uri or "This document"
         return (
             f"{what} took too long to process and was stopped after"

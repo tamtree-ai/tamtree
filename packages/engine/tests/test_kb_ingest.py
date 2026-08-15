@@ -23,7 +23,8 @@ from tamtree_engine.workflows import KbIngestWorkflow, _ingest_error_message
 from tamtree_sdk import PluginRegistry
 from temporalio.client import Client, WorkflowFailureError
 from temporalio.contrib.pydantic import pydantic_data_converter
-from temporalio.exceptions import ActivityError, ApplicationError
+from temporalio.exceptions import ActivityError, ApplicationError, TimeoutType
+from temporalio.exceptions import TimeoutError as ActivityTimeoutError
 from temporalio.testing import WorkflowEnvironment
 
 
@@ -196,8 +197,16 @@ def test_a_timeout_is_reported_as_a_size_problem_not_a_temporal_one() -> None:
     gives no hint that size was the cause — and `_INGEST_RETRY` printed it three
     times. The replacement has to name the document and say what to do about it.
     """
+    # Temporal's TimeoutError, deliberately — it is **not** a subclass of the
+    # builtin, so a test written against the builtin passes while the real
+    # heartbeat timeout falls through and prints the string this replaces. That
+    # is exactly the bug this assertion caught during the build.
     message = _ingest_error_message(
-        _activity_error(TimeoutError("Heartbeat timeout")),
+        _activity_error(
+            ActivityTimeoutError(
+                "activity Heartbeat timeout", type=TimeoutType.HEARTBEAT, last_heartbeat_details=[]
+            )
+        ),
         _plan(title="Medical Diagnosis Manual"),
     )
 

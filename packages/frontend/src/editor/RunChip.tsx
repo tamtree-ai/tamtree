@@ -1,18 +1,20 @@
 /**
- * The header's run readout: `12s · 3 of 5 steps`.
+ * The header's run readout. The rail shows a short status (`Run failed`,
+ * `Run succeeded`) plus a version-style ▾; elapsed time, step count, the
+ * error, and "View details" live in the menu so a long message cannot shove
+ * Save / Publish off the bar.
  *
- * It used to say "Running…", which is the one thing the reader already knew.
- * What they actually want during a run is how long it has been and how far it
- * has got — and both are things we can state as facts (see `run-progress.ts`
- * for why a percentage is not).
- *
- * The seconds tick while the run is in flight, and stop the moment it ends: a
- * finished run's elapsed time is a fixed number, and a still-counting clock on
- * a finished run would be actively wrong.
+ * While a run is in flight the chip stays a live ticker (`12s · 3 of 5
+ * steps`) — that number is the one thing worth watching, and there is
+ * nothing extra to hide.
  */
 
-import { useEffect, useState } from 'react';
+import { ChevronDown, CircleCheck, CircleStop, CircleX, LoaderCircle } from 'lucide-react';
+import { useEffect, useState, type ComponentType } from 'react';
+import { useNavigate } from 'react-router';
 
+import { Button, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../components/ui';
+import { cn } from '../lib/utils';
 import { runSummary } from './run-progress';
 import type { RunProgress } from './run';
 
@@ -25,12 +27,29 @@ const CHIP: Record<RunProgress['status'], string> = {
   cancelled: 'bg-surface-2 text-ink-2',
 };
 
+const HEADLINE_INK: Record<RunProgress['status'], string> = {
+  running: 'text-running-ink',
+  succeeded: 'text-good-ink',
+  failed: 'text-danger-ink',
+  cancelled: 'text-ink-2',
+};
+
+const ICON: Record<RunProgress['status'], ComponentType<{ className?: string }>> = {
+  running: LoaderCircle,
+  succeeded: CircleCheck,
+  failed: CircleX,
+  cancelled: CircleStop,
+};
+
 export interface RunChipProps {
-  progress: RunProgress;
+  progress?: RunProgress | null;
+  /** POST …/test-run itself failed, so there is no run to summarise. */
+  triggerError?: string | null;
 }
 
-export function RunChip({ progress }: RunChipProps) {
-  const running = progress.status === 'running';
+export function RunChip({ progress, triggerError }: RunChipProps) {
+  const navigate = useNavigate();
+  const running = progress?.status === 'running';
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -41,16 +60,75 @@ export function RunChip({ progress }: RunChipProps) {
     return () => window.clearInterval(timer);
   }, [running]);
 
-  // `runSummary` freezes on `progress.endedAt`, so `now` only matters while
-  // the run is actually in flight.
-  const summary = runSummary(progress, progress.totalSteps, progress.startedAt, now);
+  if (!progress && !triggerError) return null;
+
+  const status: RunProgress['status'] = progress?.status ?? 'failed';
+  const summary = progress
+    ? runSummary(progress, progress.totalSteps, progress.startedAt, now)
+    : null;
+  const headline = summary?.headline ?? 'Run failed';
+  const error = progress?.error ?? triggerError ?? null;
+  const Icon = ICON[status];
+  const tone = CHIP[status];
+
+  if (status === 'running' && summary) {
+    return (
+      <span
+        role="status"
+        className={cn(
+          'inline-flex h-7 shrink-0 items-center gap-1 rounded-btn border border-line-2 px-2 text-sm font-semibold tabular-nums',
+          tone,
+        )}
+      >
+        <Icon className="h-3.5 w-3.5 animate-spin" aria-hidden />
+        {summary.label}
+      </span>
+    );
+  }
+
+  const detailsTo = progress ? `/runs/${progress.runId}` : null;
 
   return (
-    <span
-      role="status"
-      className={`rounded-full px-2 py-0.5 text-sm font-semibold tabular-nums ${CHIP[progress.status]}`}
-    >
-      {summary.label}
-    </span>
+    <div className="flex shrink-0 items-center">
+      <span
+        role="status"
+        className={cn(
+          'inline-flex h-7 items-center gap-1 rounded-btn rounded-r-none border border-line-2 px-2 text-sm font-semibold',
+          tone,
+        )}
+      >
+        <Icon className="h-3.5 w-3.5" aria-hidden />
+        {headline}
+      </span>
+      <Menu>
+        <MenuTrigger asChild>
+          <Button
+            variant="secondary"
+            size="sm"
+            aria-label="Run details"
+            className={cn('-ml-px rounded-l-none px-1.5', tone)}
+          >
+            <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+          </Button>
+        </MenuTrigger>
+        <MenuContent className="min-w-[240px]" align="end">
+          <div className="px-4 py-2">
+            <div className={cn('text-sm font-semibold', HEADLINE_INK[status])}>{headline}</div>
+            {summary && (
+              <p className="mt-0.5 text-xs leading-snug text-ink-3 tabular-nums">{summary.detail}</p>
+            )}
+            {error && (
+              <p className="mt-1.5 text-sm leading-snug text-danger-ink">{error}</p>
+            )}
+          </div>
+          {detailsTo && (
+            <>
+              <MenuSeparator />
+              <MenuItem onSelect={() => navigate(detailsTo)}>View details</MenuItem>
+            </>
+          )}
+        </MenuContent>
+      </Menu>
+    </div>
   );
 }

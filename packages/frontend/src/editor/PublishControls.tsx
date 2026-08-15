@@ -21,7 +21,7 @@
  * published version), so the toggle stays disabled until the first publish.
  */
 
-import { ChevronDown, History } from 'lucide-react';
+import { ChevronDown, History, Upload } from 'lucide-react';
 
 import { Button, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Switch } from '../components/ui';
 import { cn } from '../lib/utils';
@@ -106,6 +106,7 @@ export function PublishControls({
           className="rounded-r-none"
           onClick={onPublish}
           disabled={publishPending || gating || lintBlocked}
+          icon={<Upload className="h-4 w-4" aria-hidden />}
         >
           {publishPending ? 'Publishing…' : gating ? 'Gating…' : 'Publish'}
         </Button>

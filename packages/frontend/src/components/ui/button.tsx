@@ -15,6 +15,13 @@ import { cn } from '../../lib/utils';
    sits beside, and "one primary per page" only holds if there is one thing that
    looks like one.
 
+   `accent` brings the shape of `pill` and the fill of `soft` back for one
+   narrow case the retirement note didn't cover: a lone colour affordance
+   riding in a cluster of otherwise-neutral icon buttons (the canvas's
+   floating Add-step chip), never a second CTA beside a primary. Full radius
+   marks it as the one actionable thing in that cluster; the brand fill is
+   what a raised icon button can't say on its own.
+
    `size` is listed before `variant` so the self-sizing `icon` variant wins over
    the default padding through tailwind-merge.
 
@@ -42,6 +49,8 @@ const buttonVariants = cva(
         danger:
           'btn-emboss-danger border-line-2 bg-surface text-danger-ink hover:border-danger hover:bg-danger-soft',
         icon: 'btn-emboss-quiet h-[34px] w-[34px] p-0 text-ink-2 hover:bg-surface-2 hover:text-ink',
+        accent:
+          'btn-emboss-quiet rounded-full bg-brand-soft text-brand-ink hover:bg-brand-soft-2',
       },
     },
     defaultVariants: { variant: 'primary', size: 'md' },

@@ -3,10 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { runAffordance } from './run-affordance';
 
 describe('runAffordance', () => {
-  it('gives a pipeline a Test run control', () => {
+  it('gives a pipeline a Run control', () => {
     const affordance = runAffordance('pipeline');
     expect(affordance.kind).toBe('test_run');
-    expect(affordance.label).toContain('Test run');
+    expect(affordance.label).toBe('Run');
     expect(affordance.enabled).toBe(true);
   });
 
@@ -17,7 +17,7 @@ describe('runAffordance', () => {
     expect(affordance.enabled).toBe(true);
   });
 
-  it('disables a pipeline Test run while a run is pending or in flight', () => {
+  it('disables a pipeline Run while a run is pending or in flight', () => {
     expect(runAffordance('pipeline', { pending: true }).enabled).toBe(false);
     expect(runAffordance('pipeline', { running: true }).enabled).toBe(false);
   });

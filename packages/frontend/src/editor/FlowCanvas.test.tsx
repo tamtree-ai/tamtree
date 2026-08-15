@@ -218,6 +218,8 @@ describe('EditorSidePanel', () => {
       .filter((handle) => handle.closest('.hidden') === null);
     expect(handles).toHaveLength(1);
     expect(handles[0]).toHaveAttribute('aria-expanded', 'false');
+    // Below the floating run rail — `pt-2` sat in the same band as the pills.
+    expect(handles[0].parentElement?.className).toContain('pt-16');
     fireEvent.click(handles[0]);
     expect(onToggleDock).toHaveBeenCalledTimes(1);
   });
@@ -230,6 +232,8 @@ describe('EditorSidePanel', () => {
     expect(dock).toHaveAttribute('data-open', 'true');
     expect(dock.className).not.toContain('hidden');
     expect(screen.getByTestId('dock-handle')).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('dock-handle').className).toContain('top-16');
+    expect(screen.getByTestId('dock-handle').className).toContain('-translate-x-full');
   });
 
   it('grows no collapse control for a caller that has no collapse to offer', () => {
@@ -2395,13 +2399,13 @@ describe('canvas empty state and command palette', () => {
 
   /* A crew has no test run at all — the backend 409s — so the command is
      absent rather than disabled: it is not a thing a crew can do. */
-  it('offers Test run only when the page supplies one', async () => {
+  it('offers Run only when the page supplies one', async () => {
     const { unmount } = renderCanvas(triggerOnlyDefinition());
     await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
     fireEvent.keyDown(document, { key: 'k', metaKey: true });
     expect(
       within(screen.getByRole('dialog', { name: 'Command palette' })).queryByRole('button', {
-        name: /Test run/,
+        name: /^Run$/,
       }),
     ).toBeNull();
     unmount();
@@ -2411,7 +2415,7 @@ describe('canvas empty state and command palette', () => {
     fireEvent.keyDown(document, { key: 'k', metaKey: true });
     expect(
       within(screen.getByRole('dialog', { name: 'Command palette' })).getByRole('button', {
-        name: /Test run/,
+        name: /^Run$/,
       }),
     ).toBeInTheDocument();
   });
@@ -2423,7 +2427,7 @@ describe('canvas empty state and command palette', () => {
     fireEvent.keyDown(document, { key: 'k', metaKey: true });
     fireEvent.click(
       within(screen.getByRole('dialog', { name: 'Command palette' })).getByRole('button', {
-        name: /Test run/,
+        name: /^Run$/,
       }),
     );
     expect(onTestRun).toHaveBeenCalled();

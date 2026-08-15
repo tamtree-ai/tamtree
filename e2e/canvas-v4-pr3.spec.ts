@@ -67,7 +67,7 @@ test.describe('canvas v4 live run layer', () => {
     // Before the run: no bar, and the chip says nothing.
     await expect(page.getByRole('progressbar')).toHaveCount(0);
 
-    await page.getByRole('button', { name: /Test run/ }).click();
+    await page.getByRole('button', { name: /^Run$/ }).click();
 
     // The chip states elapsed and steps — and never a percentage.
     const chip = page.getByRole('status').filter({ hasText: /steps|Run failed|Ran in/ }).first();

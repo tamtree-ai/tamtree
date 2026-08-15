@@ -36,6 +36,10 @@ export interface RunSummary {
   failed: boolean;
   /** Plain-language elapsed, e.g. `4s`, `1m 12s`. */
   elapsed: string;
+  /** Short status for the toolbar trigger: `Run failed`, `Run succeeded`. */
+  headline: string;
+  /** Facts that belong in the dropdown, not the rail: elapsed, steps, cost. */
+  detail: string;
   /** The whole chip in one string, e.g. `12s · 3 of 5 steps`, or
    *  `Ran in 12s · 5 steps · $0.012` once the run has stopped and spent
    *  something (W2) — never mid-run, and never when it spent nothing. */
@@ -84,6 +88,14 @@ export function runSummary(
   const elapsed = formatElapsed(elapsedMs);
 
   const steps = total > 0 ? `${Math.min(completed, total)} of ${total} steps` : `${completed} steps`;
+  const headline =
+    progress.status === 'failed'
+      ? 'Run failed'
+      : progress.status === 'cancelled'
+        ? 'Run stopped'
+        : progress.status === 'succeeded'
+          ? 'Run succeeded'
+          : 'Running';
   const label =
     progress.status === 'failed'
       ? `Run failed · ${elapsed}`
@@ -96,6 +108,7 @@ export function runSummary(
   // something — a mid-run number would imply a precision the event stream
   // (cost arrives via `usage`, not per-step) doesn't guarantee.
   const cost = progress.status !== 'running' ? formatCostUsd(progress.usage?.costUsd ?? 0) : null;
+  const detail = [elapsed, steps, cost].filter(Boolean).join(' · ');
 
   return {
     status: progress.status,
@@ -105,6 +118,8 @@ export function runSummary(
     elapsedMs,
     failed,
     elapsed,
+    headline,
+    detail,
     label: cost ? `${label} · ${cost}` : label,
   };
 }

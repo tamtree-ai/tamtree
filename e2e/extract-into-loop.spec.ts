@@ -182,7 +182,7 @@ test('a run of steps moves into a Loop, and the rewritten flow still runs', asyn
   // body it was handed, and runs a pass.
   await page.goto(parentUrl);
   await expect(canvasNode(page, 'Loop')).toBeVisible();
-  await page.getByRole('button', { name: /Test run/ }).click();
+  await page.getByRole('button', { name: /^Run$/ }).click();
   /* Canvas v4's run chip states what actually happened rather than a verdict:
      "Ran in 4s · 2 of 2 steps" on success, "Run failed · 4s" otherwise (see
      `run-progress.ts`). So "Ran in" *is* the success assertion, and the step

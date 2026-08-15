@@ -279,7 +279,7 @@ export function RunsPage() {
           <EmptyState
             className="mt-6"
             title="No runs yet."
-            detail="Open a workflow and press Test run — every execution lands here."
+            detail="Open a workflow and press Run — every execution lands here."
             action={
               <Button className="mt-4" variant="secondary" onClick={() => void navigate('/flows')}>
                 Go to workflows

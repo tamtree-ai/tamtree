@@ -132,7 +132,7 @@ test('the dry-run toggle emits the input and calls no model', async ({ page }) =
 
   // -- run --------------------------------------------------------------------
   await page.getByRole('button', { name: 'Save' }).click();
-  await page.getByRole('button', { name: /Test run/ }).click();
+  await page.getByRole('button', { name: /^Run$/ }).click();
   await expect(page.getByText('Run succeeded')).toBeVisible({ timeout: 60_000 });
 
   // the toggle is what got saved
@@ -145,7 +145,8 @@ test('the dry-run toggle emits the input and calls no model', async ({ page }) =
   expect(tokens.join('')).toEqual('');
 
   // 2. the step's output is the input it was handed, flagged as a preview
-  await page.getByRole('link', { name: 'View details' }).click();
+  await page.getByRole('button', { name: 'Run details' }).click();
+  await page.getByRole('menuitem', { name: 'View details' }).click();
   await page.waitForURL('**/runs/*');
   await expect(page.getByText('3 · Agent step', { exact: true })).toBeVisible();
   await expect(page.getByText('"dry_run"').first()).toBeVisible();

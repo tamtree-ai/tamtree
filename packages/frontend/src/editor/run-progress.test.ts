@@ -62,12 +62,26 @@ describe('runSummary', () => {
     expect(summary.label).not.toMatch(/%/);
   });
 
-  it('reports a finished run in the past tense', () => {
+  it('names a finished run in two layers — a short headline and the facts', () => {
     const done = progress(
       { a: 'succeeded', b: 'succeeded' },
       { status: 'succeeded', endedAt: T0 + 8_000 },
     );
-    expect(runSummary(done, 2, T0, T0 + 999_999).label).toBe('Ran in 8s · 2 of 2 steps');
+    const summary = runSummary(done, 2, T0, T0 + 999_999);
+    expect(summary.headline).toBe('Run succeeded');
+    expect(summary.detail).toBe('8s · 2 of 2 steps');
+    expect(summary.label).toBe('Ran in 8s · 2 of 2 steps');
+  });
+
+  it('keeps the failure reason off the headline', () => {
+    const failed = progress(
+      { a: 'succeeded', b: 'failed' },
+      { status: 'failed', endedAt: T0 + 5_000 },
+    );
+    const summary = runSummary(failed, 5, T0);
+    expect(summary.headline).toBe('Run failed');
+    expect(summary.detail).toBe('5s · 2 of 5 steps');
+    expect(summary.label).toBe('Run failed · 5s');
   });
 
   /* A finished run's elapsed time is a fixed number. Without `endedAt` the

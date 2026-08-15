@@ -115,14 +115,31 @@ function tileState(runStatus: RunStatus, lint: boolean, selected: boolean): Tile
  *  category" — but needs a visibly stronger ring (5px at ~28%) plus the
  *  mock's constant lift to still read as distinct now that idle tiles ring
  *  too. `currentColor` (not a template string) is what lets these stay static
- *  Tailwind classes rather than per-render inline shadow strings. */
+ *  Tailwind classes rather than per-render inline shadow strings.
+ *
+ *  `succeeded` and `errored` also carry the same 4px ring idle does (added
+ *  after launch: without one, a completed tile's border sits flush at the
+ *  true edge while every idle tile floats a halo outside it, so the crisp
+ *  outcome border read as *inset* relative to its idle neighbours instead of
+ *  flush — the opposite of the emphasis a finished run should get). Ring
+ *  colour is `color-mix(… 16%, transparent)` off the outcome colour itself
+ *  (`--good`/`--danger`), matching idle's formula exactly — **not** the
+ *  `-soft` tokens: those are pre-mixed near-white pastels (`--good-soft` is
+ *  `#eefaf7`, close to `--canvas-bg`'s `#f6f7f9`) meant for opaque fills like
+ *  the failure-text badge below, so using one as a shadow colour renders an
+ *  almost-invisible near-white ring on the near-white canvas — confirmed via
+ *  computed styles in a live run: the rule applied, the ring just wasn't
+ *  there to see. `color-mix` against a saturated source is what makes idle's
+ *  ring visible at 16%; do not swap back to a `-soft` token here. */
 const STATE_CLASS: Record<TileState, string> = {
   running: 'border-[3px] border-brand tamtree-tile-running',
-  errored: 'border-[3px] border-danger shadow-[0_0_0_3px_var(--danger-soft)]',
+  errored:
+    'border-[3px] border-danger shadow-[0_0_0_4px_color-mix(in_srgb,var(--danger)_16%,transparent)]',
   warn: 'border-[3px] border-warn',
   selected:
     'border-2 border-brand -translate-y-0.5 shadow-[0_0_0_5px_rgba(var(--brand-rgb),.28),0_10px_22px_-8px_rgba(17,24,39,.22)]',
-  succeeded: 'border-[3px] border-good',
+  succeeded:
+    'border-[3px] border-good shadow-[0_0_0_4px_color-mix(in_srgb,var(--good)_16%,transparent)]',
   idle:
     'border-2 border-current shadow-[0_0_0_4px_color-mix(in_srgb,currentColor_16%,transparent),0_4px_12px_-6px_rgba(17,24,39,.18)] hover:shadow-[0_0_0_4px_color-mix(in_srgb,currentColor_16%,transparent),0_10px_22px_-8px_rgba(17,24,39,.26)] hover:-translate-y-0.5',
 };

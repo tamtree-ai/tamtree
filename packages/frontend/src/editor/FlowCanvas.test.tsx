@@ -1340,8 +1340,12 @@ describe('trigger health on the canvas (P12.2 TR10e)', () => {
      jsdom never measures — so canvas nodes are outside the accessibility tree
      here and `getByRole`/`getByLabelText` cannot see them (an accessible name
      computes to "" for a hidden element). The dot is queried off the container
-     instead; a real browser renders it normally. */
-  const dot = (container: HTMLElement) => container.querySelector('[role="status"]');
+     instead; a real browser renders it normally.
+     W2.6: every idle tile now also carries its own `role="status"` "Ready"
+     corner dot (a different signal — run status, not trigger health), so
+     the query is scoped to the `Trigger:`-prefixed `aria-label` this
+     describe block actually cares about. */
+  const dot = (container: HTMLElement) => container.querySelector('[role="status"][aria-label^="Trigger:"]');
 
   function stubHealth(items: unknown[]) {
     vi.stubGlobal(

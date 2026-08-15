@@ -63,6 +63,7 @@ function renderNode(
   zoom = 1,
   seedFlows?: SeedFlow[],
   actions?: CanvasActions,
+  edges: Array<{ id: string; source: string; sourceHandle: string; target: string; targetHandle: string }> = [],
 ) {
   const node: CanvasNode = {
     id: 'each_ticket',
@@ -90,7 +91,7 @@ function renderNode(
           <CanvasActionsProvider value={actions ?? {}}>
           <ReactFlow
             nodes={[node]}
-            edges={[]}
+            edges={edges}
             nodeTypes={{ tamtree: TamtreeNode }}
             defaultViewport={{ x: 0, y: 0, zoom }}
             minZoom={0.1}
@@ -292,11 +293,14 @@ describe('signals carried over from the old card', () => {
     expect(screen.getByLabelText(/^Trigger:/)).toBeInTheDocument();
   });
 
-  it('labels multi-output ports', () => {
+  it('does not label multi-output data ports near the tile (W2.6)', () => {
     const { container } = renderNode();
-    // Loop declares two outputs, so both are named beside the tile.
-    expect(within(container).getByText('main')).toBeInTheDocument();
-    expect(within(container).getByText('failed')).toBeInTheDocument();
+    // Loop declares two outputs (main/failed). W2.5 named both beside the
+    // tile; W2.6 removes that — the mid-edge chip (DataEdge's `portLabel`)
+    // already carries the same text once the port is wired, so the near-tile
+    // copy was a duplicate. Multi-output data ports render unlabeled now.
+    expect(within(container).queryByText('main')).not.toBeInTheDocument();
+    expect(within(container).queryByText('failed')).not.toBeInTheDocument();
   });
 });
 
@@ -384,6 +388,24 @@ describe('the trailing +', () => {
     const plus = screen.getByTestId('add-after');
     expect(plus.className).toContain('canvas-counter');
     expect(plus.style.getPropertyValue('--canvas-counter')).toBe(String(1 / 0.65));
+  });
+
+  it('is absent once the step already has somewhere to go (W2.6)', () => {
+    // `appendAfter` (what this button calls) always *adds* an edge from
+    // `main` rather than rerouting an existing one — so once a `main`
+    // connection exists, this button and the mid-edge insert `+` on that
+    // same connection would imply the same "continue the chain" action while
+    // doing two different ones (fan out vs. splice). Gated to true dead ends.
+    renderNode({}, true, 1, undefined, { onAddAfter: vi.fn() }, [
+      {
+        id: 'e1',
+        source: 'each_ticket',
+        sourceHandle: 'out-main',
+        target: 'downstream',
+        targetHandle: 'in-main',
+      },
+    ]);
+    expect(screen.queryByTestId('add-after')).toBeNull();
   });
 });
 

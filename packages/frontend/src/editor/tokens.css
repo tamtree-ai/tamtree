@@ -73,6 +73,15 @@
   --edge-w-done: 2.75px;
   --edge-w-hot: 3px;
 
+  /* W2.6: the tile's *in* port border, the mock's own literal `#b6bdca`
+     (`PORT_COLORS.main` in `ports.ts`, which the *out* data port never reads
+     — it takes the category ink instead, unchanged since W2.5). Split out
+     from `--ink-3` rather than reusing it: the mock's grey is a hair
+     lighter/cooler than `--ink-3` and this is a fixed drawing-accent
+     decision, not a text-contrast one, so it earns its own token instead of
+     bending an audited one to match a screenshot. */
+  --port-in: #b6bdca;
+
   /* The canvas dot grid. Not `--grid`: that token is shared with the chart
      gridlines on /trust and the insights bars, where near-invisible is the
      correct answer. A canvas needs its ground to actually read as ground — it's
@@ -118,6 +127,7 @@
     --edge-done: #7c8ba1;
     --canvas-dot: #2c3947;
     --canvas-bg: #0a0f1a;
+    --port-in: #7c8698;
     /* --node-ai is `var(--brand)` in both theme blocks above, so it already
        resolves to the dark brand value — no redefinition needed here. The
        other eight get a lighter/brighter step, the same shift `--identity-*`
@@ -138,6 +148,7 @@
   --edge-done: #7c8ba1;
   --canvas-dot: #2c3947;
   --canvas-bg: #0a0f1a;
+  --port-in: #7c8698;
   --node-triggers: #22c55e;
   --node-logic: #8b7ff5;
   --node-data: #60a5fa;

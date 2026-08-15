@@ -227,9 +227,13 @@ export function DataEdge({
                   'transition-[opacity,transform] duration-micro ease-enter',
                   /* Invisible *and* inert at rest: a 28px live target at every
                      edge midpoint would eat blank-canvas clicks (which is how
-                     the inspector's empty state is reached). */
+                     the inspector's empty state is reached). W2.6: gains the
+                     mock's continuous pulse ring while hot, alongside the
+                     one-shot entrance — `tamtree-insert-pop` plays once and
+                     finishes, `tamtree-insert-hot-ring` keeps going for as
+                     long as the button stays hot. */
                   hot
-                    ? 'pointer-events-auto scale-100 opacity-100 tamtree-insert-pop'
+                    ? 'pointer-events-auto scale-100 opacity-100 tamtree-insert-pop tamtree-insert-hot-ring'
                     : 'pointer-events-none scale-50 opacity-0',
                 )}
               >

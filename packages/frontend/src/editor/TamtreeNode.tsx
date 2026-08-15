@@ -22,8 +22,8 @@
  *     top-left      pinned (always visible — pinning changes what a test run
  *                   does, so unlike the mock's hover-gated notes badge it
  *                   cannot be hover-gated)
- *     top-right     run status — a small coloured dot (running · succeeded ·
- *                   failed), per the mock's own corner
+ *     top-right     run status — a small coloured dot (ready · running ·
+ *                   succeeded · failed), per the mock's own corner
  *     bottom-right  lint / warning (swapped down from top-right in W2.5 to
  *                   make room for the mock's status dot)
  *     bottom-left   RESERVED — the note affordance (deferred: `NodeInstance`
@@ -49,7 +49,7 @@
  * top, accents from `PORT_COLORS`. Only the box they are anchored to changed.
  */
 
-import { Handle, Position, useStore, type NodeProps } from '@xyflow/react';
+import { Handle, Position, useNodeConnections, useStore, type NodeProps } from '@xyflow/react';
 import { useQuery } from '@tanstack/react-query';
 import { Pin, TriangleAlert } from 'lucide-react';
 import { memo, useEffect, useState } from 'react';
@@ -166,9 +166,9 @@ export function PortHandle({
     position === Position.Left || position === Position.Right
       ? { top: offset }
       : { left: offset };
-  /* W2.5: 11×11 (was 10), and the *in* border keeps `PORT_COLORS.main`
-     (already close to the mock's own in-port grey, read as `--ink-3` —
-     nothing to change).
+  /* W2.5: 11×11 (was 10). The *in* border keeps `PORT_COLORS.main`, which
+     W2.6 moved onto the mock's own literal in-port grey (`--port-in`, was
+     `--ink-3` — see `ports.ts`).
      The *out* border on a data port takes the category ink instead — a new
      rule the mock introduces — so the port you leave from reads as "this
      step", not as a generic data-port grey. `error`/`ai_*` ports keep their
@@ -407,6 +407,17 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
   // whose every choice fails to connect.
   const hasMainOut = outputs.some((port) => port.name === 'main');
   const aiOut = outputs.filter((port) => !DATA_PORT_TYPES.has(port.type));
+  // W2.6: the trailing `+` only reads as unambiguous "and then…" on a true
+  // dead end. `appendAfter` (what it calls) always *adds* an edge from
+  // `main`, never reroutes an existing one — so once this step already has
+  // somewhere to go, the trailing `+` and the mid-edge insert `+` on that
+  // same connection would sit on top of each other implying the same
+  // "continue the chain" action while actually doing two different things
+  // (fan out a second branch vs. splice into the one that exists). Matches
+  // the mock's own model, where the terminal `+` only ever appears on its
+  // one true dead-end step.
+  const mainConnections = useNodeConnections({ id: instance.id, handleType: 'source', handleId: 'out-main' });
+  const isDeadEnd = mainConnections.length === 0;
 
   return (
     /* The wrapper is exactly the tile. Everything below it is absolutely
@@ -460,6 +471,13 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
         {runStatus === 'running' && <StatusDot color="var(--brand)" label="Running" pulse />}
         {runStatus === 'succeeded' && <StatusDot color="var(--good)" label="Succeeded" />}
         {runStatus === 'failed' && <StatusDot color="var(--danger)" label="Failed" />}
+        {/* W2.6: the mock's fourth dot state — idle nodes read as "ready",
+            not blank. W2.5 shipped without this on purpose (the plan's
+            accessibility section only committed to Running/Succeeded/Failed
+            continuing to announce); the mock comparison in this batch made
+            "no dot at all before a run" one of the differences worth
+            closing. */}
+        {runStatus === 'idle' && <StatusDot color="var(--line-2)" label="Ready" />}
         {lintMessage && (
           <Badge
             placement="-right-[7px] -bottom-[7px] h-[19px] w-[19px] rounded-full"
@@ -479,13 +497,22 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
           floating Add step, ⌘K, an edge's insert — and the anchor was
           whatever happened to be selected. On a canvas with a branch that is
           a guess. Here the anchor is the tile you pressed, so "and then…" is
-          one gesture from the step you are reading.
+          one gesture from the step you are reading. Gated to `isDeadEnd`
+          (see above) — this is the mock's actual "terminal +", not a
+          generalised one, once W2.6 gave it an always-on treatment that a
+          "works on any step" reading collided with the mid-edge insert `+`
+          the moment a step already had somewhere to go.
 
-          Visible on the selected tile always, and on hover for a mouse. Not
-          on every tile at rest: a canvas of twelve steps would carry twelve
-          plus buttons, which is the node-library rail's clutter in a new
-          place. Counter-scaled like every other canvas control (F1). */}
-      {onAddAfter && hasMainOut && !collapsed && (
+          W2.6 (D6): dashed, brand-tinted and breathing, always visible on a
+          dead end — reversing W2.5's call to keep it hover/selection-
+          revealed and static. That call was chrome-diet caution about
+          animating at rest; the user has since asked for the mock's
+          treatment back explicitly, so this is no longer a judgement call.
+          Size stays the W2.5 deviation (28px / 44px on coarse pointers, not
+          the mock's literal 22px) — under the touch floor is still under the
+          touch floor regardless of what asked for the pixel back. Counter-
+          scaled like every other canvas control (F1). */}
+      {onAddAfter && hasMainOut && isDeadEnd && !collapsed && (
         <button
           type="button"
           data-testid="add-after"
@@ -503,10 +530,11 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
           }}
           className={cn(
             'canvas-counter nodrag nopan absolute z-[4] flex size-7 items-center justify-center rounded-full',
-            'border border-line-2 bg-surface text-ink-2 shadow-pop',
-            'transition-opacity duration-short ease-standard hover:bg-hover hover:text-ink',
+            'border-[1.5px] border-dashed border-[color-mix(in_srgb,var(--brand)_45%,transparent)]',
+            'bg-surface text-brand shadow-[0_3px_8px_-4px_rgba(var(--brand-rgb),.5)]',
+            'hover:bg-hover',
             'pointer-coarse:size-11',
-            selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
+            'tamtree-breathing tamtree-terminal-ring',
           )}
         >
           <span className="text-base leading-none">+</span>
@@ -669,7 +697,13 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
           index={index}
           count={dataOut.length}
           direction="out"
-          labeled={dataOut.length > 1}
+          /* W2.6: was `dataOut.length > 1` — a gate's `approved`/`rejected`
+             rendered here *and* as the mid-edge chip (`DataEdge.tsx`,
+             `edgePortLabel`), doubled up right next to the tile. The
+             mid-edge chip already carries the same text, so this one goes;
+             the user's instruction was explicit: "remove the ones near the
+             node, keep the newly added ones." */
+          labeled={false}
           ink={tile.ink}
         />
       ))}

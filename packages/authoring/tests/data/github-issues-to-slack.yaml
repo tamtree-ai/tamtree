@@ -21,6 +21,7 @@ spec:
       on_error: stop
       timeout_s: null
     credentials: {}
+    note: null
   - id: filter
     type: tamtree.if
     type_version: 1
@@ -35,6 +36,7 @@ spec:
       on_error: stop
       timeout_s: null
     credentials: {}
+    note: null
   - id: notify
     type: tamtree.slack_post_message
     type_version: 1
@@ -51,6 +53,7 @@ spec:
       timeout_s: null
     credentials:
       slack_api: notifications
+    note: null
   connections:
   - from_node: trigger
     from_port: main

@@ -372,6 +372,7 @@ spec:
       on_error: stop
       timeout_s: null
     credentials: {}
+    note: null
   connections: []
   nodes_in_order:
   - assistant

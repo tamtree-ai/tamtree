@@ -34,11 +34,12 @@
  *    host one, and what the click then does to the graph, is in
  *    `edge-insert.ts` — this file only draws it.
  *
- * Colour note: `--edge`/`--edge-done` stay put — the mock's own idle grey
- * clears only ≈1.5:1 against the canvas backdrop, well under the 3:1
- * `tokens.css` documents and audits `--edge`/`--edge-done` against. W2.5 takes
- * the mock's *weight* (`--edge-w` moved to 2.5px) and its bezier shape, not
- * its literal colour.
+ * Colour note (superseded 2026-08-15, W2.6): W2.5 kept `--edge` at its
+ * audited value because the mock's own idle grey clears only ≈1.5:1 against
+ * the canvas backdrop, under the 3:1 `tokens.css` verified for it. The user
+ * has since chosen mock fidelity for that colour anyway, deliberately, after
+ * being shown the tradeoff — see `tokens.css`'s edge colour note for the
+ * before/after values. `--edge-done` is untouched; only the idle edge moved.
  */
 
 import { useState } from 'react';

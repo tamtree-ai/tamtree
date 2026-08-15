@@ -3008,7 +3008,16 @@ function FlowCanvasInner({
              pills collapse in (`LABEL_COLLAPSE_ZOOM`), which is dead code at a
              0.5 floor. */
           minZoom={0.25}
-          className="bg-page"
+          /* W2.6: the canvas ground splits off from `--page` into its own
+             `--canvas-bg` — the mock's backdrop is a hair cooler/darker than
+             every other surface in the app. This has to be an inline style,
+             not a `bg-*` class: React Flow injects its own `<style>` tag at
+             runtime setting `.react-flow { background-color: var(--xy-
+             background-color, ...) }`, which ties with any Tailwind utility
+             class on specificity and wins on DOM order (verified live — a
+             `bg-canvas` class here computed to the default transparent).
+             Inline `style` beats both. */
+          style={{ backgroundColor: 'var(--canvas-bg)' }}
         >
           {/* W2.5: back to 22px/1.3px — "Workflow Canvas 03"'s own grid. The
               72px tile module that motivated 24px is gone (tiles are 60px

@@ -18,12 +18,15 @@
    Every value is defined for both themes. The mock was light-only by an
    explicit scope cut; the product is not.
 
-   Colour note: `--edge`/`--edge-done` are meaningful graphics, not decoration,
-   so they clear WCAG 1.4.11's 3:1 against the canvas backdrop (`--page`) in both
-   themes — verified with the relative-luminance formula, the same way `--ink-3`
-   and the state hues were (see index.css). Light `--edge` lands at 3.31:1 and
-   `--edge-done` at 5.19:1; dark `--edge` at 3.48:1 and `--edge-done` at 5.44:1.
-   Do not lighten either without redoing that arithmetic. */
+   Colour note (superseded 2026-08-15, W2.6): `--edge` used to clear WCAG
+   1.4.11's 3:1 against the canvas backdrop, verified with the relative-
+   luminance formula the same way `--ink-3` and the state hues were (light
+   `--edge` landed at 3.31:1, dark at 3.48:1 — `--edge-done` was 5.19:1/5.44:1
+   and clears the floor either way, so it is untouched below). The user chose
+   mock fidelity for the *idle* edge colour over that floor, deliberately,
+   after being shown the tradeoff — "Workflow Canvas 03"'s own `#c6ccd6` is
+   ≈1.5:1 against `--page`. Only `--edge` moved; `--edge-done` keeps its
+   audited value, since a traversed edge is not what W2.6 was judged against. */
 
 :root {
   /* Motion — duration names the job, not the number, so a canvas full of
@@ -44,6 +47,13 @@
   --motion-duration-ring: 1600ms;
   --motion-duration-dot-pulse: 1100ms;
   --motion-duration-edge-flow: 700ms;
+  /* W2.6: the terminal `+`'s breathe/pulse-ring pair (mock's `wfbreathe`/
+     `wfpulsering`, both 2.4s on that element) and the mid-edge insert `+`'s
+     hot-state ring (same keyframe, the mock's own faster 1.8s there) — two
+     durations because the same `tamtree-pulse-ring` keyframe plays at two
+     different speeds depending on which element is breathing. */
+  --motion-duration-breathe: 2400ms;
+  --motion-duration-hot-ring: 1800ms;
   /* Identical curve to index.css's `--ease`. Two easings that are *nearly* the
      same read as a bug in whichever one you notice second. */
   --motion-easing-standard: cubic-bezier(0.2, 0.6, 0.3, 1);
@@ -57,7 +67,7 @@
      "heavier than idle, short of hot" step it was chosen to be — 2.25 sat
      *below* the new 2.5px idle weight, which would have made a traversed edge
      read thinner than a resting one. */
-  --edge: #7c8ba1;
+  --edge: #c6ccd6;
   --edge-done: #5b6b82;
   --edge-w: 2.5px;
   --edge-w-done: 2.75px;
@@ -72,6 +82,31 @@
      own `#cdd3dd` at 22px/1.3px, which reads a step more present than the prior
      `#dbe2ea`/24px/1px pairing. */
   --canvas-dot: #cdd3dd;
+  /* W2.6: the canvas ground itself, split out from `--page` (`#f8fafc`) —
+     the mock's own backdrop is a hair cooler/darker. Only the editor canvas
+     uses this; every other surface keeps `--page`. */
+  --canvas-bg: #f6f7f9;
+
+  /* W2.6: nine canvas-scoped category inks, replacing the muted
+     `--identity-*` ramp on tiles specifically. The ramp itself is untouched —
+     `lib/identity.ts` and `components/ui/model-chip.tsx` also consume it, and
+     this change must not reach them. Seven come straight from "Workflow
+     Canvas 03"'s own `cat` map; `--node-ai` maps the mock's image accent
+     (`#f97316`) onto the brand token instead of copying the hex, since
+     they're the same colour family and AI already owns the brand hue
+     deliberately (see the subproject plan §3). `--node-flow` is invented —
+     the mock has seven categories, Tamtree has nine (`CATEGORY_TILE`), and
+     this is a saturated mid-tone picked to sit clear of Data's blue and
+     Knowledge's teal. */
+  --node-triggers: #15a35b;
+  --node-ai: var(--brand);
+  --node-logic: #6d5ef0;
+  --node-data: #3b82f6;
+  --node-connectors: #8b5cf6;
+  --node-human: #d6489a;
+  --node-knowledge: #0d9488;
+  --node-files: #d97706;
+  --node-flow: #0891b2;
 }
 
 /* Dark — the two blocks below must stay identical to each other (copy-paste
@@ -82,12 +117,35 @@
     --edge: #5a6b85;
     --edge-done: #7c8ba1;
     --canvas-dot: #2c3947;
+    --canvas-bg: #0a0f1a;
+    /* --node-ai is `var(--brand)` in both theme blocks above, so it already
+       resolves to the dark brand value — no redefinition needed here. The
+       other eight get a lighter/brighter step, the same shift `--identity-*`
+       makes, so a border or icon at this size stays legible on a dark tile
+       wash instead of just inheriting the light hue's now-lower contrast. */
+    --node-triggers: #22c55e;
+    --node-logic: #8b7ff5;
+    --node-data: #60a5fa;
+    --node-connectors: #a78bfa;
+    --node-human: #ec6cb5;
+    --node-knowledge: #2dd4bf;
+    --node-files: #f59e0b;
+    --node-flow: #22d3ee;
   }
 }
 :root[data-theme='dark'] {
   --edge: #5a6b85;
   --edge-done: #7c8ba1;
   --canvas-dot: #2c3947;
+  --canvas-bg: #0a0f1a;
+  --node-triggers: #22c55e;
+  --node-logic: #8b7ff5;
+  --node-data: #60a5fa;
+  --node-connectors: #a78bfa;
+  --node-human: #ec6cb5;
+  --node-knowledge: #2dd4bf;
+  --node-files: #f59e0b;
+  --node-flow: #22d3ee;
 }
 
 /* The running tile's halo. A ring that expands and fades from the tile's own
@@ -165,6 +223,41 @@
   animation: tamtree-insert-pop var(--motion-duration-moderate) var(--motion-easing-enter);
 }
 
+/* W2.6: the terminal `+`'s always-on breathe, and the ring both it and the
+   hot mid-edge insert `+` pulse with — the mock's `wfbreathe`/`wfpulsering`,
+   taken verbatim (D6 in the subproject spec: W2.5 rejected always-on
+   breathing on chrome-diet grounds; the user has since asked for it back
+   explicitly, so that rejection is superseded). Two classes share the one
+   `tamtree-pulse-ring` keyframe at two different speeds — see the duration
+   tokens above. */
+@keyframes tamtree-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.09);
+  }
+}
+.tamtree-breathing {
+  animation: tamtree-breathe var(--motion-duration-breathe) ease-in-out infinite;
+}
+@keyframes tamtree-pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(var(--brand-rgb), 0.4);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 10px rgba(var(--brand-rgb), 0);
+  }
+}
+.tamtree-terminal-ring {
+  animation: tamtree-pulse-ring var(--motion-duration-breathe) ease-out infinite;
+}
+.tamtree-insert-hot-ring {
+  animation: tamtree-pulse-ring var(--motion-duration-hot-ring) ease-out infinite;
+}
+
 /* A step spliced into an existing connection, and the connections it was wired
    with. Both are *entrances*, not loops: they run once, on the frame the graph
    changed, and exist so an edit that rearranges three things at once reads as
@@ -228,6 +321,8 @@
     --motion-duration-ring: 0ms;
     --motion-duration-dot-pulse: 0ms;
     --motion-duration-edge-flow: 0ms;
+    --motion-duration-breathe: 0ms;
+    --motion-duration-hot-ring: 0ms;
   }
   /* The ring becomes the static halo it would otherwise animate towards, so
      "this step is running" is still visible — reduced motion means less
@@ -258,6 +353,15 @@
     stroke-dasharray: none;
   }
   .tamtree-insert-pop {
+    animation: none;
+  }
+  /* The terminal `+` stops breathing and its ring stops expanding — it's
+     still there, dashed and visible, just still. */
+  .tamtree-breathing {
+    animation: none;
+  }
+  .tamtree-terminal-ring,
+  .tamtree-insert-hot-ring {
     animation: none;
   }
 }

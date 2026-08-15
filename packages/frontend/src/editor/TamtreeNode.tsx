@@ -103,18 +103,27 @@ function tileState(runStatus: RunStatus, lint: boolean, selected: boolean): Tile
  *  was lost. Widths never move the box: `box-sizing: border-box` means the
  *  1px→3px swap happens inside the same constant 60×60.
  *
- *  Idle and selected *are* W2.5, taken literally from the mock: idle rests on
- *  shadow alone (no hover border-colour change) and lifts on hover; selected
- *  is a genuine 2px brand border plus a soft brand ring, with no `scale()`. */
+ *  Idle and selected *are* the mock's geometry, with one deliberate deviation
+ *  (W2.6, D5 in the subproject spec): the mock only rings its *selected* tile
+ *  (the "Classifier" node in its own screenshot) — the user wants that
+ *  treatment on every tile, tinted per category rather than one flat accent.
+ *  So idle now carries a genuine 2px border in the tile's own ink
+ *  (`border-current`, resolving against the `color: tile.ink` set below) plus
+ *  a 4px ring at 16% of that ink; selected keeps its own 2px *brand* border —
+ *  a different colour is still the fastest way to tell "this one" from "every
+ *  category" — but needs a visibly stronger ring (5px at ~28%) plus the
+ *  mock's constant lift to still read as distinct now that idle tiles ring
+ *  too. `currentColor` (not a template string) is what lets these stay static
+ *  Tailwind classes rather than per-render inline shadow strings. */
 const STATE_CLASS: Record<TileState, string> = {
   running: 'border-[3px] border-brand tamtree-tile-running',
   errored: 'border-[3px] border-danger shadow-[0_0_0_3px_var(--danger-soft)]',
   warn: 'border-[3px] border-warn',
   selected:
-    'border-2 border-brand shadow-[0_0_0_4px_rgba(var(--brand-rgb),.16),0_10px_22px_-8px_rgba(17,24,39,.22)]',
+    'border-2 border-brand -translate-y-0.5 shadow-[0_0_0_5px_rgba(var(--brand-rgb),.28),0_10px_22px_-8px_rgba(17,24,39,.22)]',
   succeeded: 'border-[3px] border-good',
   idle:
-    'border shadow-[0_4px_12px_-6px_rgba(17,24,39,.18)] hover:shadow-[0_10px_22px_-8px_rgba(17,24,39,.26)] hover:-translate-y-0.5',
+    'border-2 border-current shadow-[0_0_0_4px_color-mix(in_srgb,currentColor_16%,transparent),0_4px_12px_-6px_rgba(17,24,39,.18)] hover:shadow-[0_0_0_4px_color-mix(in_srgb,currentColor_16%,transparent),0_10px_22px_-8px_rgba(17,24,39,.26)] hover:-translate-y-0.5',
 };
 
 function offsetPercent(index: number, count: number): string {
@@ -428,17 +437,9 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
         style={{
           borderRadius: TILE_RADIUS,
           background: tileWash(tile.ink),
+          /* Also what idle's `border-current`/`currentColor` ring resolve
+             against — see `STATE_CLASS`'s comment. */
           color: tile.ink,
-          /* W2.5: the resting border is the category ink at 13% (was 30%) —
-             the mock's own `${ink}22` (13% alpha hex). Selected no longer
-             shares this: it now takes a genuine brand border from
-             `STATE_CLASS`, so the inline override only applies at rest.
-             Set inline (not as a class) so the outcome-state classes above,
-             which set `border-color` for running/errored/warn/succeeded,
-             always win over it. */
-          ...(state === 'idle'
-            ? { borderColor: `color-mix(in srgb, ${tile.ink} 13%, transparent)` }
-            : {}),
         }}
       >
         <NodeIcon type={instance.type} manifest={manifest} size={ICON_SIZE} />

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -1136,20 +1136,38 @@ describe('the header action bar', () => {
   /* Rare and destructive-adjacent: they get a menu, not two permanent slots.
      Radix DropdownMenu opens on pointerdown, not click (AgentsPage.test.tsx
      precedent) — a plain `fireEvent.click` never opens it in jsdom. */
-  it('keeps Duplicate and Delete behind the ⋯ menu', async () => {
+  /* Duplicate and Delete are buttons on the action row, not a ⋯ menu: two taps
+     to reach a two-item menu is worse than two buttons, and the canvas's undo
+     covers both. */
+  it('puts Duplicate and Delete on the action row, one tap each', () => {
     const onDuplicate = vi.fn();
     const onDelete = vi.fn();
     panel([], {}, [], { props: { onRunFrom: vi.fn(), onDuplicate, onDelete } });
-    const more = screen.getByRole('button', { name: 'More actions for this step' });
 
-    expect(screen.queryByRole('menuitem', { name: /Duplicate step/ })).not.toBeInTheDocument();
-    fireEvent.pointerDown(more, { button: 0, pointerType: 'mouse' });
-    fireEvent.click(await screen.findByRole('menuitem', { name: /Duplicate step/ }));
+    expect(
+      screen.queryByRole('button', { name: 'More actions for this step' }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Duplicate step' }));
     expect(onDuplicate).toHaveBeenCalled();
-
-    fireEvent.pointerDown(more, { button: 0, pointerType: 'mouse' });
-    fireEvent.click(await screen.findByRole('menuitem', { name: /Delete step/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete step' }));
     expect(onDelete).toHaveBeenCalled();
+  });
+
+  /* The whole header — identity *and* the verbs under it — carries the step's
+     category colour. The verbs belong to the step as much as its name does. */
+  it('washes the whole header in the step category colour', () => {
+    const { container } = panel([], {}, [], { props: { onRunFrom: vi.fn(), onDelete: vi.fn() } });
+    const header = container.querySelector('header') as HTMLElement;
+    expect(header.style.background).not.toBe('');
+    // One ground, not two: the action row must not paint over it.
+    const rows = [...header.querySelectorAll(':scope > div')];
+    expect(rows.length).toBeGreaterThan(1);
+    for (const row of rows) expect((row as HTMLElement).style.background).toBe('');
+    // The category badge is retired — the wash says it, and a badge in the
+    // category's colours on a ground of those colours is a label of itself.
+    expect(within(header).getByText(/Not run yet/)).toBeInTheDocument();
+    expect(within(header).getByRole('button', { name: 'Delete step' })).toBeInTheDocument();
   });
 
   /* A control that refuses without explaining is worse than no control — and a

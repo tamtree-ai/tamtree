@@ -7,7 +7,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Button, Input, Label, PageHeader, Switch, TableSkeleton } from '../components/ui';
+import { Button, Input, Label, LIST_PAGE_FRAME, PageHeader, Switch, TableSkeleton } from '../components/ui';
 import {
   deleteBudget,
   getUsageSummary,
@@ -230,7 +230,7 @@ export function BudgetsPage() {
   const showForm = editing || budget === null;
 
   return (
-    <div className="p-8">
+    <div className={LIST_PAGE_FRAME}>
       <PageHeader
         sticky
         back={{ to: '/settings', label: 'Settings' }}

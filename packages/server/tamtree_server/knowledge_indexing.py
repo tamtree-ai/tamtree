@@ -23,6 +23,7 @@ several.
 """
 
 import hashlib
+import inspect
 import json
 import logging
 from collections.abc import Awaitable, Callable, Sequence
@@ -191,6 +192,42 @@ class StoredChunks:
     graph_warning: str = ""
 
 
+async def _upsert_with_heartbeat(
+    adapter: VectorStoreAdapter,
+    workspace_id: str,
+    kb_id: str,
+    chunks: list[Chunk],
+    *,
+    heartbeat: Callable[[], None] | None,
+) -> None:
+    """`adapter.upsert(...)`, beating per batch if this adapter can (W3).
+
+    Reflective by design, for the reason `_declared_field_map` is: `heartbeat`
+    is **not** on the `VectorStoreAdapter` Protocol, and it must not go on it.
+    Under `runtime_checkable` a Protocol member is mandatory, so adding one
+    would refuse every vector store written before it — including out-of-tree
+    ones this repo cannot update, which is exactly what vendor neutrality (BC5)
+    exists to prevent.
+
+    So the built-in pgvector adapter, which is where the per-chunk loop lived
+    and where the fix landed, takes the callable and beats per batch; an adapter
+    that has never heard of it is called exactly as before and the beats around
+    this call still cover it.
+    """
+    if heartbeat is not None:
+        try:
+            accepts = "heartbeat" in inspect.signature(adapter.upsert).parameters
+        except (TypeError, ValueError):
+            # A C-implemented or otherwise unintrospectable callable. Not an
+            # error: the answer is simply "no", the same as for an adapter that
+            # never declared the parameter.
+            accepts = False
+        if accepts:
+            await adapter.upsert(workspace_id, kb_id, chunks, heartbeat=heartbeat)  # type: ignore[call-arg]
+            return
+    await adapter.upsert(workspace_id, kb_id, chunks)
+
+
 class ChunkWriter:
     """Embed a document's pieces and replace its chunks — the shared tail.
 
@@ -225,13 +262,23 @@ class ChunkWriter:
         graph_enabled: bool = False,
         graph_profile: str = "",
         report_stage: Callable[[str], Awaitable[None]] | None = None,
+        heartbeat: Callable[[], None] | None = None,
     ) -> StoredChunks:
         """Resolve → guard → embed → replace → record → graph. In that order, and
         the order is load-bearing: the guard runs before the embedding call so a
         drifted KB never pays for vectors it is about to refuse to store, the
         provenance is stamped only once the vectors have actually landed, and the
         graph is built last because it is the one step whose failure must not
-        cost the user a document that is already searchable."""
+        cost the user a document that is already searchable.
+
+        `heartbeat` is the ingest activity's, handed down the `Ingestor` seam
+        (§6.5). It is separate from `report_stage` — which beats too, via the
+        ingest context — because the stages here are the long ones: embedding a
+        few thousand chunks blows the 90 s heartbeat window inside a single
+        stage, so the beat has to reach *inside* the loops, not just their
+        boundaries. `None` on the `knowledge_upsert` node path, which runs under
+        a pipeline activity with its own heartbeat.
+        """
         from tamtree_ai.embeddings import embed_texts
 
         profile = await self._models.resolve_profile(workspace_id, embed_profile or None)
@@ -245,11 +292,20 @@ class ChunkWriter:
         # actually reachable — without it the code tier for embeddings is
         # unreachable outside `packages/ai`'s own tests.
         batch = await embed_texts(
-            profile, [piece.text for piece in pieces], registry=self._registry
+            profile,
+            [piece.text for piece in pieces],
+            registry=self._registry,
+            # W2: `embed_texts` slices a document into provider-sized requests
+            # and beats once per slice. This is the stage that most reliably
+            # exceeds the 90 s window on its own, so the boundary report above
+            # is not enough on its own.
+            heartbeat=heartbeat,
         )
 
         if report_stage is not None:
             await report_stage(STAGE_INDEXING)
+        if heartbeat is not None:
+            heartbeat()
         await adapter.ensure_collection(workspace_id, kb_id, batch.dim)
         # Replace, never append: a re-run of the same document (a reingest, a
         # workflow re-firing on the same doc_key) must leave the KB holding one
@@ -268,7 +324,9 @@ class ChunkWriter:
             )
             for ordinal, (piece, vector) in enumerate(zip(pieces, batch.vectors, strict=True))
         ]
-        await adapter.upsert(workspace_id, kb_id, chunks)
+        await _upsert_with_heartbeat(adapter, workspace_id, kb_id, chunks, heartbeat=heartbeat)
+        if heartbeat is not None:
+            heartbeat()
         await self._record_embedding(workspace_id, kb_id, batch)
         await self.ledger_embedding(
             workspace_id, batch, node_id=ledger_node_id, run_id=run_id or None
@@ -291,6 +349,7 @@ class ChunkWriter:
                 chunks=[GraphChunk(id=chunk.id, text=chunk.text) for chunk in chunks],
                 graph_profile=graph_profile,
                 run_id=run_id or None,
+                heartbeat=heartbeat,
             )
             graph_warning = result.warning
         return StoredChunks(

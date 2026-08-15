@@ -11,6 +11,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
+import { DRAWER_MS } from './FlowCanvas';
+
 // Resolved from the package root (vitest's cwd), not `import.meta.url` — under
 // the jsdom environment that is an http:// URL, not a file one.
 const read = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
@@ -155,12 +157,18 @@ describe('meridian token layer', () => {
   });
 
   /* Meridian is hairline-first: structure is the 1px border, and shadow is
-     spent only on things that genuinely float. Two shadows is the budget — a
-     third is the signal that something flat has been given elevation to make it
-     stand out, which is what the border is for. */
-  it('ships exactly two shadow tokens', () => {
+     spent only on things that genuinely float. Three shadows is the budget — a
+     fourth is the signal that something flat has been given elevation to make
+     it stand out, which is what the border is for.
+     
+     It was two until the step panel became a card inset over the editor, which
+     is the one full-height surface in the app that genuinely floats over
+     another. `--shadow-panel` is not a third *level* — it is `--shadow-pop`'s
+     job at a size pop's geometry cannot do (see index.css). Anything else
+     reaching for it should be asked whether it floats or merely wants to. */
+  it('ships exactly three shadow tokens', () => {
     const shadows = declaredTokens(lightRoot).filter((name) => name.startsWith('--shadow'));
-    expect(shadows.sort()).toEqual(['--shadow-bar', '--shadow-pop']);
+    expect(shadows.sort()).toEqual(['--shadow-bar', '--shadow-panel', '--shadow-pop']);
   });
 
   /* The retired v2.0 vocabulary. Each entry is a name the app used to draw
@@ -241,5 +249,16 @@ describe('token references resolve', () => {
       }
     }
     expect(offenders, 'reference a token that is not declared').toEqual([]);
+  });
+});
+
+/* The panel's drawer and the canvas's pan have to last the same length of time
+   or the two read as a panel landing on a canvas that then reacts to it. The
+   drawer runs on `--motion-duration-short` — the token that names this exact
+   job — while React Flow's pan takes a number, so the number lives in
+   `FlowCanvas`. This is what stops the two from drifting. */
+describe('the step panel drawer', () => {
+  it('pans the canvas for exactly as long as the drawer slides', () => {
+    expect(block(css, ':root')).toContain(`--motion-duration-short: ${DRAWER_MS}ms;`);
   });
 });

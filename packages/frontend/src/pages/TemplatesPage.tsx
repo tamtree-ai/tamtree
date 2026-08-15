@@ -11,7 +11,7 @@ import { ChevronDown } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button, Checkbox, Field, Input, Modal, PageHeader, TableSkeleton, fieldClass } from '../components/ui';
+import { Button, Checkbox, Field, Input, LIST_PAGE_FRAME, Modal, PageHeader, TableSkeleton, fieldClass } from '../components/ui';
 import { ApiError } from '../lib/api';
 import { listCredentials } from '../lib/credentials';
 import { relativeTime } from '../lib/format';
@@ -621,7 +621,7 @@ export function TemplatesPage() {
   const [highlightInstallId, setHighlightInstallId] = useState<string | null>(null);
 
   return (
-    <div className="p-8">
+    <div className={LIST_PAGE_FRAME}>
       <PageHeader
         sticky
         title="Templates"

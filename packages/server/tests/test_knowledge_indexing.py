@@ -25,6 +25,7 @@ from tamtree_server.knowledge_indexing import (
     EmbeddingDriftError,
     EngineIndexer,
     KnowledgeIndexService,
+    _upsert_with_heartbeat,
 )
 from tamtree_server.knowledge_retrieval import KnowledgeBaseNotFoundError
 from tamtree_server.pgvector_adapter import configure as configure_pgvector
@@ -412,6 +413,63 @@ async def test_an_ingest_row_and_an_upsert_row_do_not_dedupe_each_other(
 
 def _writer(engine: AsyncEngine, registry: PluginRegistry) -> ChunkWriter:
     return ChunkWriter(engine=engine, registry=registry, models=FakeModels())
+
+
+# -- W3: the heartbeat reaches an adapter that can take it, and only that one ---
+
+
+class _BeatingAdapter:
+    """Stands in for pgvector: loops internally, so it wants the callable."""
+
+    def __init__(self) -> None:
+        self.got: list[Any] = []
+
+    async def upsert(
+        self, workspace_id: str, kb_id: str, chunks: list[Any], *, heartbeat: Any = None
+    ) -> None:
+        self.got.append(heartbeat)
+
+
+class _PlainAdapter:
+    """Stands in for every vector store written before W3 — including out-of-tree
+    ones. Raises on an unexpected kwarg exactly as Python would."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def upsert(self, workspace_id: str, kb_id: str, chunks: list[Any]) -> None:
+        self.calls += 1
+
+
+async def test_the_heartbeat_reaches_an_adapter_that_accepts_it() -> None:
+    adapter = _BeatingAdapter()
+
+    def beat() -> None:
+        return None
+
+    await _upsert_with_heartbeat(adapter, "ws", "kb", [], heartbeat=beat)  # type: ignore[arg-type]
+    assert adapter.got == [beat]
+
+
+async def test_an_adapter_without_the_parameter_is_called_unchanged() -> None:
+    """The reason this is reflective rather than a Protocol member (BC5).
+
+    `VectorStoreAdapter` is `runtime_checkable`, so a Protocol member would be
+    mandatory and every vector store written before W3 would stop satisfying it
+    — including ones this repo cannot update. Passing the kwarg regardless would
+    be a `TypeError` on the first upsert.
+    """
+    adapter = _PlainAdapter()
+    await _upsert_with_heartbeat(adapter, "ws", "kb", [], heartbeat=lambda: None)  # type: ignore[arg-type]
+    assert adapter.calls == 1
+
+
+async def test_no_heartbeat_skips_the_inspection_entirely() -> None:
+    """The `knowledge_upsert` node path passes none — it runs under a pipeline
+    activity with its own heartbeat."""
+    adapter = _PlainAdapter()
+    await _upsert_with_heartbeat(adapter, "ws", "kb", [], heartbeat=None)  # type: ignore[arg-type]
+    assert adapter.calls == 1
 
 
 async def test_redaction_strips_secrets_and_writes_an_attributed_event(

@@ -30,7 +30,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { AttentionQueue, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterChipGroup, FilterRow, Identifier, IdentityTile, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, TableSkeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, ToolRiskIndicator, Tr, type AttentionItem, ViewToggle, useToast } from '../components/ui';
+import { AttentionQueue, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterChipGroup, FilterRow, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, TableSkeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, ToolRiskIndicator, Tr, type AttentionItem, ViewToggle, useToast } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { ConnectMcpServerDrawer } from '../components/create/ConnectMcpServerDrawer';
@@ -666,7 +666,7 @@ export function ToolsPage() {
   const isEmptyWorkspace = servers.data && allServers.length === 0;
 
   return (
-    <div className="p-8">
+    <div className={LIST_PAGE_FRAME}>
       <PageHeader
         sticky
         title="Tools & MCP"

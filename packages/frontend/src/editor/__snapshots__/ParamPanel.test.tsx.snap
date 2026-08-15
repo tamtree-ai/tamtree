@@ -3,65 +3,55 @@
 exports[`ParamPanel field rendering > renders the boolean field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col border-l border-line bg-surface"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
-      class="border-b border-line px-4 py-3"
+      class="border-b border-line"
+      style="background: var(--running-soft);"
     >
       <div
-        class="mx-auto flex w-full max-w-[1320px] flex-col gap-2"
+        class="flex items-center gap-3 px-4 py-3"
       >
-        <div
-          class="flex items-start gap-2.5"
+        <span
+          aria-hidden="true"
+          class="flex shrink-0 items-center justify-center border border-solid bg-surface"
+          style="width: 56px; height: 56px; border-radius: 14px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent);"
         >
           <span
             aria-hidden="true"
-            class="flex size-8 shrink-0 items-center justify-center rounded-btn bg-running-soft text-running-ink"
+            style="font-size: 19.84px; line-height: 1; width: 32px; text-align: center;"
           >
-            <span
-              aria-hidden="true"
-              style="font-size: 11.78px; line-height: 1; width: 19px; text-align: center;"
-            >
-              ◇
-            </span>
+            ◇
           </span>
-          <div
-            class="min-w-0 flex-1"
+        </span>
+        <div
+          class="min-w-0 flex-1"
+        >
+          <span
+            class="truncate text-base font-[650] text-ink"
           >
-            <div
-              class="flex min-w-0 flex-wrap items-center gap-1.5"
-            >
-              <span
-                class="truncate text-base font-[650] text-ink"
-              >
-                demo_1
-              </span>
-              <span
-                class="shrink-0 rounded-full px-1.5 py-px text-xs font-semibold bg-surface-2 text-ink-3"
-              >
-                Not run yet
-              </span>
-            </div>
-            <div
-              class="flex items-center gap-1.5 pt-0.5"
-            >
-              <span
-                class="truncate text-sm text-ink-3"
-              >
-                Demo Step
-              </span>
-              <span
-                class="shrink-0 rounded-full px-1.5 py-px text-xs font-semibold bg-running-soft text-running-ink"
-              >
-                Core
-              </span>
-            </div>
-          </div>
-          <div
-            class="flex shrink-0 items-center gap-1.5"
-          />
+            demo_1
+          </span>
+          <p
+            class="truncate text-sm text-ink-2"
+            title="Demo Step"
+          >
+            Demo Step
+          </p>
         </div>
+        <span
+          class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 text-xs font-semibold text-ink-3"
+        >
+          <span
+            aria-hidden="true"
+            class="size-1.5 shrink-0 rounded-full bg-ink-3"
+          />
+          Not run yet
+        </span>
       </div>
+      <div
+        class="flex items-center gap-1.5 px-4 py-3"
+      />
     </header>
     <div
       aria-label="Step panel sections"
@@ -149,7 +139,7 @@ exports[`ParamPanel field rendering > renders the boolean field 1`] = `
     </div>
     <div
       aria-labelledby="step-tab-configure"
-      class="@container/params mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*]:max-w-[820px]"
+      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*+*]:border-t [&>*+*]:border-line [&>*+*]:pt-4"
       id="step-panel-configure"
       role="tabpanel"
     >
@@ -190,65 +180,55 @@ exports[`ParamPanel field rendering > renders the boolean field 1`] = `
 exports[`ParamPanel field rendering > renders the code field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col border-l border-line bg-surface"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
-      class="border-b border-line px-4 py-3"
+      class="border-b border-line"
+      style="background: var(--running-soft);"
     >
       <div
-        class="mx-auto flex w-full max-w-[1320px] flex-col gap-2"
+        class="flex items-center gap-3 px-4 py-3"
       >
-        <div
-          class="flex items-start gap-2.5"
+        <span
+          aria-hidden="true"
+          class="flex shrink-0 items-center justify-center border border-solid bg-surface"
+          style="width: 56px; height: 56px; border-radius: 14px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent);"
         >
           <span
             aria-hidden="true"
-            class="flex size-8 shrink-0 items-center justify-center rounded-btn bg-running-soft text-running-ink"
+            style="font-size: 19.84px; line-height: 1; width: 32px; text-align: center;"
           >
-            <span
-              aria-hidden="true"
-              style="font-size: 11.78px; line-height: 1; width: 19px; text-align: center;"
-            >
-              ◇
-            </span>
+            ◇
           </span>
-          <div
-            class="min-w-0 flex-1"
+        </span>
+        <div
+          class="min-w-0 flex-1"
+        >
+          <span
+            class="truncate text-base font-[650] text-ink"
           >
-            <div
-              class="flex min-w-0 flex-wrap items-center gap-1.5"
-            >
-              <span
-                class="truncate text-base font-[650] text-ink"
-              >
-                demo_1
-              </span>
-              <span
-                class="shrink-0 rounded-full px-1.5 py-px text-xs font-semibold bg-surface-2 text-ink-3"
-              >
-                Not run yet
-              </span>
-            </div>
-            <div
-              class="flex items-center gap-1.5 pt-0.5"
-            >
-              <span
-                class="truncate text-sm text-ink-3"
-              >
-                Demo Step
-              </span>
-              <span
-                class="shrink-0 rounded-full px-1.5 py-px text-xs font-semibold bg-running-soft text-running-ink"
-              >
-                Core
-              </span>
-            </div>
-          </div>
-          <div
-            class="flex shrink-0 items-center gap-1.5"
-          />
+            demo_1
+          </span>
+          <p
+            class="truncate text-sm text-ink-2"
+            title="Demo Step"
+          >
+            Demo Step
+          </p>
         </div>
+        <span
+          class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 text-xs font-semibold text-ink-3"
+        >
+          <span
+            aria-hidden="true"
+            class="size-1.5 shrink-0 rounded-full bg-ink-3"
+          />
+          Not run yet
+        </span>
       </div>
+      <div
+        class="flex items-center gap-1.5 px-4 py-3"
+      />
     </header>
     <div
       aria-label="Step panel sections"
@@ -336,7 +316,7 @@ exports[`ParamPanel field rendering > renders the code field 1`] = `
     </div>
     <div
       aria-labelledby="step-tab-configure"
-      class="@container/params mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*]:max-w-[820px]"
+      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*+*]:border-t [&>*+*]:border-line [&>*+*]:pt-4"
       id="step-panel-configure"
       role="tabpanel"
     >
@@ -426,65 +406,55 @@ exports[`ParamPanel field rendering > renders the code field 1`] = `
 exports[`ParamPanel field rendering > renders the collection field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col border-l border-line bg-surface"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
-      class="border-b border-line px-4 py-3"
+      class="border-b border-line"
+      style="background: var(--running-soft);"
     >
       <div
-        class="mx-auto flex w-full max-w-[1320px] flex-col gap-2"
+        class="flex items-center gap-3 px-4 py-3"
       >
-        <div
-          class="flex items-start gap-2.5"
+        <span
+          aria-hidden="true"
+          class="flex shrink-0 items-center justify-center border border-solid bg-surface"
+          style="width: 56px; height: 56px; border-radius: 14px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent);"
         >
           <span
             aria-hidden="true"
-            class="flex size-8 shrink-0 items-center justify-center rounded-btn bg-running-soft text-running-ink"
+            style="font-size: 19.84px; line-height: 1; width: 32px; text-align: center;"
           >
-            <span
-              aria-hidden="true"
-              style="font-size: 11.78px; line-height: 1; width: 19px; text-align: center;"
-            >
-              ◇
-            </span>
+            ◇
           </span>
-          <div
-            class="min-w-0 flex-1"
+        </span>
+        <div
+          class="min-w-0 flex-1"
+        >
+          <span
+            class="truncate text-base font-[650] text-ink"
           >
-            <div
-              class="flex min-w-0 flex-wrap items-center gap-1.5"
-            >
-              <span
-                class="truncate text-base font-[650] text-ink"
-              >
-                demo_1
-              </span>
-              <span
-                class="shrink-0 rounded-full px-1.5 py-px text-xs font-semibold bg-surface-2 text-ink-3"
-              >
-                Not run yet
-              </span>
-            </div>
-            <div
-              class="flex items-center gap-1.5 pt-0.5"
-            >
-              <span
-                class="truncate text-sm text-ink-3"
-              >
-                Demo Step
-              </span>
-              <span
-                class="shrink-0 rounded-full px-1.5 py-px text-xs font-semibold bg-running-soft text-running-ink"
-              >
-                Core
-              </span>
-            </div>
-          </div>
-          <div
-            class="flex shrink-0 items-center gap-1.5"
-          />
+            demo_1
+          </span>
+          <p
+            class="truncate text-sm text-ink-2"
+            title="Demo Step"
+          >
+            Demo Step
+          </p>
         </div>
+        <span
+          class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 text-xs font-semibold text-ink-3"
+        >
+          <span
+            aria-hidden="true"
+            class="size-1.5 shrink-0 rounded-full bg-ink-3"
+          />
+          Not run yet
+        </span>
       </div>
+      <div
+        class="flex items-center gap-1.5 px-4 py-3"
+      />
     </header>
     <div
       aria-label="Step panel sections"
@@ -572,7 +542,7 @@ exports[`ParamPanel field rendering > renders the collection field 1`] = `
     </div>
     <div
       aria-labelledby="step-tab-configure"
-      class="@container/params mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*]:max-w-[820px]"
+      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*+*]:border-t [&>*+*]:border-line [&>*+*]:pt-4"
       id="step-panel-configure"
       role="tabpanel"
     >
@@ -604,65 +574,55 @@ exports[`ParamPanel field rendering > renders the collection field 1`] = `
 exports[`ParamPanel field rendering > renders the credential field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col border-l border-line bg-surface"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
-      class="border-b border-line px-4 py-3"
+      class="border-b border-line"
+      style="background: var(--running-soft);"
     >
       <div
-        class="mx-auto flex w-full max-w-[1320px] flex-col gap-2"
+        class="flex items-center gap-3 px-4 py-3"
       >
-        <div
-          class="flex items-start gap-2.5"
+        <span
+          aria-hidden="true"
+          class="flex shrink-0 items-center justify-center border border-solid bg-surface"
+          style="width: 56px; height: 56px; border-radius: 14px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent);"
         >
           <span
             aria-hidden="true"
-            class="flex size-8 shrink-0 items-center justify-center rounded-btn bg-running-soft text-running-ink"
+            style="font-size: 19.84px; line-height: 1; width: 32px; text-align: center;"
           >
-            <span
-              aria-hidden="true"
-              style="font-size: 11.78px; line-height: 1; width: 19px; text-align: center;"
-            >
-              ◇
-            </span>
+            ◇
           </span>
-          <div
-            class="min-w-0 flex-1"
+        </span>
+        <div
+          class="min-w-0 flex-1"
+        >
+          <span
+            class="truncate text-base font-[650] text-ink"
           >
-            <div
-              class="flex min-w-0 flex-wrap items-center gap-1.5"
-            >
-              <span
-                class="truncate text-base font-[650] text-ink"
-              >
-                demo_1
-              </span>
-              <span
-                class="shrink-0 rounded-full px-1.5 py-px text-xs font-semibold bg-surface-2 text-ink-3"
-              >
-                Not run yet
-              </span>
-            </div>
-            <div
-              class="flex items-center gap-1.5 pt-0.5"
-            >
-              <span
-                class="truncate text-sm text-ink-3"
-              >
-                Demo Step
-              </span>
-              <span
-                class="shrink-0 rounded-full px-1.5 py-px text-xs font-semibold bg-running-soft text-running-ink"
-              >
-                Core
-              </span>
-            </div>
-          </div>
-          <div
-            class="flex shrink-0 items-center gap-1.5"
-          />
+            demo_1
+          </span>
+          <p
+            class="truncate text-sm text-ink-2"
+            title="Demo Step"
+          >
+            Demo Step
+          </p>
         </div>
+        <span
+          class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 text-xs font-semibold text-ink-3"
+        >
+          <span
+            aria-hidden="true"
+            class="size-1.5 shrink-0 rounded-full bg-ink-3"
+          />
+          Not run yet
+        </span>
       </div>
+      <div
+        class="flex items-center gap-1.5 px-4 py-3"
+      />
     </header>
     <div
       aria-label="Step panel sections"
@@ -750,7 +710,7 @@ exports[`ParamPanel field rendering > renders the credential field 1`] = `
     </div>
     <div
       aria-labelledby="step-tab-configure"
-      class="@container/params mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*]:max-w-[820px]"
+      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*+*]:border-t [&>*+*]:border-line [&>*+*]:pt-4"
       id="step-panel-configure"
       role="tabpanel"
     >
@@ -821,65 +781,55 @@ exports[`ParamPanel field rendering > renders the credential field 1`] = `
 exports[`ParamPanel field rendering > renders the json field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col border-l border-line bg-surface"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
-      class="border-b border-line px-4 py-3"
+      class="border-b border-line"
+      style="background: var(--running-soft);"
     >
       <div
-        class="mx-auto flex w-full max-w-[1320px] flex-col gap-2"
+        class="flex items-center gap-3 px-4 py-3"
       >
-        <div
-          class="flex items-start gap-2.5"
+        <span
+          aria-hidden="true"
+          class="flex shrink-0 items-center justify-center border border-solid bg-surface"
+          style="width: 56px; height: 56px; border-radius: 14px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent);"
         >
           <span
             aria-hidden="true"
-            class="flex size-8 shrink-0 items-center justify-center rounded-btn bg-running-soft text-running-ink"
+            style="font-size: 19.84px; line-height: 1; width: 32px; text-align: center;"
           >
-            <span
-              aria-hidden="true"
-              style="font-size: 11.78px; line-height: 1; width: 19px; text-align: center;"
-            >
-              ◇
-            </span>
+            ◇
           </span>
-          <div
-            class="min-w-0 flex-1"
+        </span>
+        <div
+          class="min-w-0 flex-1"
+        >
+          <span
+            class="truncate text-base font-[650] text-ink"
           >
-            <div
-              class="flex min-w-0 flex-wrap items-center gap-1.5"
-            >
-              <span
-                class="truncate text-base font-[650] text-ink"
-              >
-                demo_1
-              </span>
-              <span
-                class="shrink-0 rounded-full px-1.5 py-px text-xs font-semibold bg-surface-2 text-ink-3"
-              >
-                Not run yet
-              </span>
-            </div>
-            <div
-              class="flex items-center gap-1.5 pt-0.5"
-            >
-              <span
-                class="truncate text-sm text-ink-3"
-              >
-                Demo Step
-              </span>
-              <span
-                class="shrink-0 rounded-full px-1.5 py-px text-xs font-semibold bg-running-soft text-running-ink"
-              >
-                Core
-              </span>
-            </div>
-          </div>
-          <div
-            class="flex shrink-0 items-center gap-1.5"
-          />
+            demo_1
+          </span>
+          <p
+            class="truncate text-sm text-ink-2"
+            title="Demo Step"
+          >
+            Demo Step
+          </p>
         </div>
+        <span
+          class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 text-xs font-semibold text-ink-3"
+        >
+          <span
+            aria-hidden="true"
+            class="size-1.5 shrink-0 rounded-full bg-ink-3"
+          />
+          Not run yet
+        </span>
       </div>
+      <div
+        class="flex items-center gap-1.5 px-4 py-3"
+      />
     </header>
     <div
       aria-label="Step panel sections"
@@ -967,7 +917,7 @@ exports[`ParamPanel field rendering > renders the json field 1`] = `
     </div>
     <div
       aria-labelledby="step-tab-configure"
-      class="@container/params mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*]:max-w-[820px]"
+      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*+*]:border-t [&>*+*]:border-line [&>*+*]:pt-4"
       id="step-panel-configure"
       role="tabpanel"
     >
@@ -999,65 +949,55 @@ exports[`ParamPanel field rendering > renders the json field 1`] = `
 exports[`ParamPanel field rendering > renders the load_options field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col border-l border-line bg-surface"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
-      class="border-b border-line px-4 py-3"
+      class="border-b border-line"
+      style="background: var(--running-soft);"
     >
       <div
-        class="mx-auto flex w-full max-w-[1320px] flex-col gap-2"
+        class="flex items-center gap-3 px-4 py-3"
       >
-        <div
-          class="flex items-start gap-2.5"
+        <span
+          aria-hidden="true"
+          class="flex shrink-0 items-center justify-center border border-solid bg-surface"
+          style="width: 56px; height: 56px; border-radius: 14px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent);"
         >
           <span
             aria-hidden="true"
-            class="flex size-8 shrink-0 items-center justify-center rounded-btn bg-running-soft text-running-ink"
+            style="font-size: 19.84px; line-height: 1; width: 32px; text-align: center;"
           >
-            <span
-              aria-hidden="true"
-              style="font-size: 11.78px; line-height: 1; width: 19px; text-align: center;"
-            >
-              ◇
-            </span>
+            ◇
           </span>
-          <div
-            class="min-w-0 flex-1"
+        </span>
+        <div
+          class="min-w-0 flex-1"
+        >
+          <span
+            class="truncate text-base font-[650] text-ink"
           >
-            <div
-              class="flex min-w-0 flex-wrap items-center gap-1.5"
-            >
-              <span
-                class="truncate text-base font-[650] text-ink"
-              >
-                demo_1
-              </span>
-              <span
-                class="shrink-0 rounded-full px-1.5 py-px text-xs font-semibold bg-surface-2 text-ink-3"
-              >
-                Not run yet
-              </span>
-            </div>
-            <div
-              class="flex items-center gap-1.5 pt-0.5"
-            >
-              <span
-                class="truncate text-sm text-ink-3"
-              >
-                Demo Step
-              </span>
-              <span
-                class="shrink-0 rounded-full px-1.5 py-px text-xs font-semibold bg-running-soft text-running-ink"
-              >
-                Core
-              </span>
-            </div>
-          </div>
-          <div
-            class="flex shrink-0 items-center gap-1.5"
-          />
+            demo_1
+          </span>
+          <p
+            class="truncate text-sm text-ink-2"
+            title="Demo Step"
+          >
+            Demo Step
+          </p>
         </div>
+        <span
+          class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 text-xs font-semibold text-ink-3"
+        >
+          <span
+            aria-hidden="true"
+            class="size-1.5 shrink-0 rounded-full bg-ink-3"
+          />
+          Not run yet
+        </span>
       </div>
+      <div
+        class="flex items-center gap-1.5 px-4 py-3"
+      />
     </header>
     <div
       aria-label="Step panel sections"
@@ -1145,7 +1085,7 @@ exports[`ParamPanel field rendering > renders the load_options field 1`] = `
     </div>
     <div
       aria-labelledby="step-tab-configure"
-      class="@container/params mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*]:max-w-[820px]"
+      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*+*]:border-t [&>*+*]:border-line [&>*+*]:pt-4"
       id="step-panel-configure"
       role="tabpanel"
     >
@@ -1200,65 +1140,55 @@ exports[`ParamPanel field rendering > renders the load_options field 1`] = `
 exports[`ParamPanel field rendering > renders the multi_options field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col border-l border-line bg-surface"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
-      class="border-b border-line px-4 py-3"
+      class="border-b border-line"
+      style="background: var(--running-soft);"
     >
       <div
-        class="mx-auto flex w-full max-w-[1320px] flex-col gap-2"
+        class="flex items-center gap-3 px-4 py-3"
       >
-        <div
-          class="flex items-start gap-2.5"
+        <span
+          aria-hidden="true"
+          class="flex shrink-0 items-center justify-center border border-solid bg-surface"
+          style="width: 56px; height: 56px; border-radius: 14px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent);"
         >
           <span
             aria-hidden="true"
-            class="flex size-8 shrink-0 items-center justify-center rounded-btn bg-running-soft text-running-ink"
+            style="font-size: 19.84px; line-height: 1; width: 32px; text-align: center;"
           >
-            <span
-              aria-hidden="true"
-              style="font-size: 11.78px; line-height: 1; width: 19px; text-align: center;"
-            >
-              ◇
-            </span>
+            ◇
           </span>
-          <div
-            class="min-w-0 flex-1"
+        </span>
+        <div
+          class="min-w-0 flex-1"
+        >
+          <span
+            class="truncate text-base font-[650] text-ink"
           >
-            <div
-              class="flex min-w-0 flex-wrap items-center gap-1.5"
-            >
-              <span
-                class="truncate text-base font-[650] text-ink"
-              >
-                demo_1
-              </span>
-              <span
-                class="shrink-0 rounded-full px-1.5 py-px text-xs font-semibold bg-surface-2 text-ink-3"
-              >
-                Not run yet
-              </span>
-            </div>
-            <div
-              class="flex items-center gap-1.5 pt-0.5"
-            >
-              <span
-                class="truncate text-sm text-ink-3"
-              >
-                Demo Step
-              </span>
-              <span
-                class="shrink-0 rounded-full px-1.5 py-px text-xs font-semibold bg-running-soft text-running-ink"
-              >
-                Core
-              </span>
-            </div>
-          </div>
-          <div
-            class="flex shrink-0 items-center gap-1.5"
-          />
+            demo_1
+          </span>
+          <p
+            class="truncate text-sm text-ink-2"
+            title="Demo Step"
+          >
+            Demo Step
+          </p>
         </div>
+        <span
+          class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 text-xs font-semibold text-ink-3"
+        >
+          <span
+            aria-hidden="true"
+            class="size-1.5 shrink-0 rounded-full bg-ink-3"
+          />
+          Not run yet
+        </span>
       </div>
+      <div
+        class="flex items-center gap-1.5 px-4 py-3"
+      />
     </header>
     <div
       aria-label="Step panel sections"
@@ -1346,7 +1276,7 @@ exports[`ParamPanel field rendering > renders the multi_options field 1`] = `
     </div>
     <div
       aria-labelledby="step-tab-configure"
-      class="@container/params mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*]:max-w-[820px]"
+      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*+*]:border-t [&>*+*]:border-line [&>*+*]:pt-4"
       id="step-panel-configure"
       role="tabpanel"
     >
@@ -1389,65 +1319,55 @@ exports[`ParamPanel field rendering > renders the multi_options field 1`] = `
 exports[`ParamPanel field rendering > renders the notice field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col border-l border-line bg-surface"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
-      class="border-b border-line px-4 py-3"
+      class="border-b border-line"
+      style="background: var(--running-soft);"
     >
       <div
-        class="mx-auto flex w-full max-w-[1320px] flex-col gap-2"
+        class="flex items-center gap-3 px-4 py-3"
       >
-        <div
-          class="flex items-start gap-2.5"
+        <span
+          aria-hidden="true"
+          class="flex shrink-0 items-center justify-center border border-solid bg-surface"
+          style="width: 56px; height: 56px; border-radius: 14px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent);"
         >
           <span
             aria-hidden="true"
-            class="flex size-8 shrink-0 items-center justify-center rounded-btn bg-running-soft text-running-ink"
+            style="font-size: 19.84px; line-height: 1; width: 32px; text-align: center;"
           >
-            <span
-              aria-hidden="true"
-              style="font-size: 11.78px; line-height: 1; width: 19px; text-align: center;"
-            >
-              ◇
-            </span>
+            ◇
           </span>
-          <div
-            class="min-w-0 flex-1"
+        </span>
+        <div
+          class="min-w-0 flex-1"
+        >
+          <span
+            class="truncate text-base font-[650] text-ink"
           >
-            <div
-              class="flex min-w-0 flex-wrap items-center gap-1.5"
-            >
-              <span
-                class="truncate text-base font-[650] text-ink"
-              >
-                demo_1
-              </span>
-              <span
-                class="shrink-0 rounded-full px-1.5 py-px text-xs font-semibold bg-surface-2 text-ink-3"
-              >
-                Not run yet
-              </span>
-            </div>
-            <div
-              class="flex items-center gap-1.5 pt-0.5"
-            >
-              <span
-                class="truncate text-sm text-ink-3"
-              >
-                Demo Step
-              </span>
-              <span
-                class="shrink-0 rounded-full px-1.5 py-px text-xs font-semibold bg-running-soft text-running-ink"
-              >
-                Core
-              </span>
-            </div>
-          </div>
-          <div
-            class="flex shrink-0 items-center gap-1.5"
-          />
+            demo_1
+          </span>
+          <p
+            class="truncate text-sm text-ink-2"
+            title="Demo Step"
+          >
+            Demo Step
+          </p>
         </div>
+        <span
+          class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 text-xs font-semibold text-ink-3"
+        >
+          <span
+            aria-hidden="true"
+            class="size-1.5 shrink-0 rounded-full bg-ink-3"
+          />
+          Not run yet
+        </span>
       </div>
+      <div
+        class="flex items-center gap-1.5 px-4 py-3"
+      />
     </header>
     <div
       aria-label="Step panel sections"
@@ -1535,7 +1455,7 @@ exports[`ParamPanel field rendering > renders the notice field 1`] = `
     </div>
     <div
       aria-labelledby="step-tab-configure"
-      class="@container/params mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*]:max-w-[820px]"
+      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*+*]:border-t [&>*+*]:border-line [&>*+*]:pt-4"
       id="step-panel-configure"
       role="tabpanel"
     >
@@ -1559,65 +1479,55 @@ exports[`ParamPanel field rendering > renders the notice field 1`] = `
 exports[`ParamPanel field rendering > renders the number field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col border-l border-line bg-surface"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
-      class="border-b border-line px-4 py-3"
+      class="border-b border-line"
+      style="background: var(--running-soft);"
     >
       <div
-        class="mx-auto flex w-full max-w-[1320px] flex-col gap-2"
+        class="flex items-center gap-3 px-4 py-3"
       >
-        <div
-          class="flex items-start gap-2.5"
+        <span
+          aria-hidden="true"
+          class="flex shrink-0 items-center justify-center border border-solid bg-surface"
+          style="width: 56px; height: 56px; border-radius: 14px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent);"
         >
           <span
             aria-hidden="true"
-            class="flex size-8 shrink-0 items-center justify-center rounded-btn bg-running-soft text-running-ink"
+            style="font-size: 19.84px; line-height: 1; width: 32px; text-align: center;"
           >
-            <span
-              aria-hidden="true"
-              style="font-size: 11.78px; line-height: 1; width: 19px; text-align: center;"
-            >
-              ◇
-            </span>
+            ◇
           </span>
-          <div
-            class="min-w-0 flex-1"
+        </span>
+        <div
+          class="min-w-0 flex-1"
+        >
+          <span
+            class="truncate text-base font-[650] text-ink"
           >
-            <div
-              class="flex min-w-0 flex-wrap items-center gap-1.5"
-            >
-              <span
-                class="truncate text-base font-[650] text-ink"
-              >
-                demo_1
-              </span>
-              <span
-                class="shrink-0 rounded-full px-1.5 py-px text-xs font-semibold bg-surface-2 text-ink-3"
-              >
-                Not run yet
-              </span>
-            </div>
-            <div
-              class="flex items-center gap-1.5 pt-0.5"
-            >
-              <span
-                class="truncate text-sm text-ink-3"
-              >
-                Demo Step
-              </span>
-              <span
-                class="shrink-0 rounded-full px-1.5 py-px text-xs font-semibold bg-running-soft text-running-ink"
-              >
-                Core
-              </span>
-            </div>
-          </div>
-          <div
-            class="flex shrink-0 items-center gap-1.5"
-          />
+            demo_1
+          </span>
+          <p
+            class="truncate text-sm text-ink-2"
+            title="Demo Step"
+          >
+            Demo Step
+          </p>
         </div>
+        <span
+          class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 text-xs font-semibold text-ink-3"
+        >
+          <span
+            aria-hidden="true"
+            class="size-1.5 shrink-0 rounded-full bg-ink-3"
+          />
+          Not run yet
+        </span>
       </div>
+      <div
+        class="flex items-center gap-1.5 px-4 py-3"
+      />
     </header>
     <div
       aria-label="Step panel sections"
@@ -1705,7 +1615,7 @@ exports[`ParamPanel field rendering > renders the number field 1`] = `
     </div>
     <div
       aria-labelledby="step-tab-configure"
-      class="@container/params mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*]:max-w-[820px]"
+      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*+*]:border-t [&>*+*]:border-line [&>*+*]:pt-4"
       id="step-panel-configure"
       role="tabpanel"
     >
@@ -1731,65 +1641,55 @@ exports[`ParamPanel field rendering > renders the number field 1`] = `
 exports[`ParamPanel field rendering > renders the options field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col border-l border-line bg-surface"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
-      class="border-b border-line px-4 py-3"
+      class="border-b border-line"
+      style="background: var(--running-soft);"
     >
       <div
-        class="mx-auto flex w-full max-w-[1320px] flex-col gap-2"
+        class="flex items-center gap-3 px-4 py-3"
       >
-        <div
-          class="flex items-start gap-2.5"
+        <span
+          aria-hidden="true"
+          class="flex shrink-0 items-center justify-center border border-solid bg-surface"
+          style="width: 56px; height: 56px; border-radius: 14px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent);"
         >
           <span
             aria-hidden="true"
-            class="flex size-8 shrink-0 items-center justify-center rounded-btn bg-running-soft text-running-ink"
+            style="font-size: 19.84px; line-height: 1; width: 32px; text-align: center;"
           >
-            <span
-              aria-hidden="true"
-              style="font-size: 11.78px; line-height: 1; width: 19px; text-align: center;"
-            >
-              ◇
-            </span>
+            ◇
           </span>
-          <div
-            class="min-w-0 flex-1"
+        </span>
+        <div
+          class="min-w-0 flex-1"
+        >
+          <span
+            class="truncate text-base font-[650] text-ink"
           >
-            <div
-              class="flex min-w-0 flex-wrap items-center gap-1.5"
-            >
-              <span
-                class="truncate text-base font-[650] text-ink"
-              >
-                demo_1
-              </span>
-              <span
-                class="shrink-0 rounded-full px-1.5 py-px text-xs font-semibold bg-surface-2 text-ink-3"
-              >
-                Not run yet
-              </span>
-            </div>
-            <div
-              class="flex items-center gap-1.5 pt-0.5"
-            >
-              <span
-                class="truncate text-sm text-ink-3"
-              >
-                Demo Step
-              </span>
-              <span
-                class="shrink-0 rounded-full px-1.5 py-px text-xs font-semibold bg-running-soft text-running-ink"
-              >
-                Core
-              </span>
-            </div>
-          </div>
-          <div
-            class="flex shrink-0 items-center gap-1.5"
-          />
+            demo_1
+          </span>
+          <p
+            class="truncate text-sm text-ink-2"
+            title="Demo Step"
+          >
+            Demo Step
+          </p>
         </div>
+        <span
+          class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 text-xs font-semibold text-ink-3"
+        >
+          <span
+            aria-hidden="true"
+            class="size-1.5 shrink-0 rounded-full bg-ink-3"
+          />
+          Not run yet
+        </span>
       </div>
+      <div
+        class="flex items-center gap-1.5 px-4 py-3"
+      />
     </header>
     <div
       aria-label="Step panel sections"
@@ -1877,7 +1777,7 @@ exports[`ParamPanel field rendering > renders the options field 1`] = `
     </div>
     <div
       aria-labelledby="step-tab-configure"
-      class="@container/params mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*]:max-w-[820px]"
+      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*+*]:border-t [&>*+*]:border-line [&>*+*]:pt-4"
       id="step-panel-configure"
       role="tabpanel"
     >
@@ -1932,65 +1832,55 @@ exports[`ParamPanel field rendering > renders the options field 1`] = `
 exports[`ParamPanel field rendering > renders the string field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col border-l border-line bg-surface"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
-      class="border-b border-line px-4 py-3"
+      class="border-b border-line"
+      style="background: var(--running-soft);"
     >
       <div
-        class="mx-auto flex w-full max-w-[1320px] flex-col gap-2"
+        class="flex items-center gap-3 px-4 py-3"
       >
-        <div
-          class="flex items-start gap-2.5"
+        <span
+          aria-hidden="true"
+          class="flex shrink-0 items-center justify-center border border-solid bg-surface"
+          style="width: 56px; height: 56px; border-radius: 14px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent);"
         >
           <span
             aria-hidden="true"
-            class="flex size-8 shrink-0 items-center justify-center rounded-btn bg-running-soft text-running-ink"
+            style="font-size: 19.84px; line-height: 1; width: 32px; text-align: center;"
           >
-            <span
-              aria-hidden="true"
-              style="font-size: 11.78px; line-height: 1; width: 19px; text-align: center;"
-            >
-              ◇
-            </span>
+            ◇
           </span>
-          <div
-            class="min-w-0 flex-1"
+        </span>
+        <div
+          class="min-w-0 flex-1"
+        >
+          <span
+            class="truncate text-base font-[650] text-ink"
           >
-            <div
-              class="flex min-w-0 flex-wrap items-center gap-1.5"
-            >
-              <span
-                class="truncate text-base font-[650] text-ink"
-              >
-                demo_1
-              </span>
-              <span
-                class="shrink-0 rounded-full px-1.5 py-px text-xs font-semibold bg-surface-2 text-ink-3"
-              >
-                Not run yet
-              </span>
-            </div>
-            <div
-              class="flex items-center gap-1.5 pt-0.5"
-            >
-              <span
-                class="truncate text-sm text-ink-3"
-              >
-                Demo Step
-              </span>
-              <span
-                class="shrink-0 rounded-full px-1.5 py-px text-xs font-semibold bg-running-soft text-running-ink"
-              >
-                Core
-              </span>
-            </div>
-          </div>
-          <div
-            class="flex shrink-0 items-center gap-1.5"
-          />
+            demo_1
+          </span>
+          <p
+            class="truncate text-sm text-ink-2"
+            title="Demo Step"
+          >
+            Demo Step
+          </p>
         </div>
+        <span
+          class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 text-xs font-semibold text-ink-3"
+        >
+          <span
+            aria-hidden="true"
+            class="size-1.5 shrink-0 rounded-full bg-ink-3"
+          />
+          Not run yet
+        </span>
       </div>
+      <div
+        class="flex items-center gap-1.5 px-4 py-3"
+      />
     </header>
     <div
       aria-label="Step panel sections"
@@ -2078,7 +1968,7 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
     </div>
     <div
       aria-labelledby="step-tab-configure"
-      class="@container/params mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*]:max-w-[820px]"
+      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*+*]:border-t [&>*+*]:border-line [&>*+*]:pt-4"
       id="step-panel-configure"
       role="tabpanel"
     >
@@ -2141,65 +2031,55 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
 exports[`manifest credential slots > matches the snapshot for a credential slot row 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col border-l border-line bg-surface"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
-      class="border-b border-line px-4 py-3"
+      class="border-b border-line"
+      style="background: var(--running-soft);"
     >
       <div
-        class="mx-auto flex w-full max-w-[1320px] flex-col gap-2"
+        class="flex items-center gap-3 px-4 py-3"
       >
-        <div
-          class="flex items-start gap-2.5"
+        <span
+          aria-hidden="true"
+          class="flex shrink-0 items-center justify-center border border-solid bg-surface"
+          style="width: 56px; height: 56px; border-radius: 14px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent);"
         >
           <span
             aria-hidden="true"
-            class="flex size-8 shrink-0 items-center justify-center rounded-btn bg-running-soft text-running-ink"
+            style="font-size: 19.84px; line-height: 1; width: 32px; text-align: center;"
           >
-            <span
-              aria-hidden="true"
-              style="font-size: 11.78px; line-height: 1; width: 19px; text-align: center;"
-            >
-              ◇
-            </span>
+            ◇
           </span>
-          <div
-            class="min-w-0 flex-1"
+        </span>
+        <div
+          class="min-w-0 flex-1"
+        >
+          <span
+            class="truncate text-base font-[650] text-ink"
           >
-            <div
-              class="flex min-w-0 flex-wrap items-center gap-1.5"
-            >
-              <span
-                class="truncate text-base font-[650] text-ink"
-              >
-                demo_1
-              </span>
-              <span
-                class="shrink-0 rounded-full px-1.5 py-px text-xs font-semibold bg-surface-2 text-ink-3"
-              >
-                Not run yet
-              </span>
-            </div>
-            <div
-              class="flex items-center gap-1.5 pt-0.5"
-            >
-              <span
-                class="truncate text-sm text-ink-3"
-              >
-                Demo Step
-              </span>
-              <span
-                class="shrink-0 rounded-full px-1.5 py-px text-xs font-semibold bg-running-soft text-running-ink"
-              >
-                Core
-              </span>
-            </div>
-          </div>
-          <div
-            class="flex shrink-0 items-center gap-1.5"
-          />
+            demo_1
+          </span>
+          <p
+            class="truncate text-sm text-ink-2"
+            title="Demo Step"
+          >
+            Demo Step
+          </p>
         </div>
+        <span
+          class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 text-xs font-semibold text-ink-3"
+        >
+          <span
+            aria-hidden="true"
+            class="size-1.5 shrink-0 rounded-full bg-ink-3"
+          />
+          Not run yet
+        </span>
       </div>
+      <div
+        class="flex items-center gap-1.5 px-4 py-3"
+      />
     </header>
     <div
       aria-label="Step panel sections"
@@ -2287,7 +2167,7 @@ exports[`manifest credential slots > matches the snapshot for a credential slot 
     </div>
     <div
       aria-labelledby="step-tab-configure"
-      class="@container/params mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*]:max-w-[820px]"
+      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*+*]:border-t [&>*+*]:border-line [&>*+*]:pt-4"
       id="step-panel-configure"
       role="tabpanel"
     >

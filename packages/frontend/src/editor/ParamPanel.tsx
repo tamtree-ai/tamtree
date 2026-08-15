@@ -12,11 +12,11 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { Copy, MoreHorizontal, Play, Settings2, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import { Copy, Play, Settings2, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button, Input, Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Switch } from '../components/ui';
+import { Button, Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Switch } from '../components/ui';
 import { FilterBuilder, type FilterMap } from '../components/knowledge/FilterBuilder';
 import { listKnowledgeBases } from '../lib/knowledge';
 import { cn } from '../lib/utils';
@@ -48,7 +48,7 @@ import {
 import { ExpressionModeField } from './ExpressionModeField';
 import { ModelPickerControl } from './ModelPickerControl';
 import type { UpstreamRef } from './InsertDataMenu';
-import { tileFor } from './tiles';
+import { PANEL_TILE_ICON_SIZE, PANEL_TILE_RADIUS, PANEL_TILE_SIZE, tileFor } from './tiles';
 import { TONE_DOT, healthBadge } from './trigger-health';
 import { NodeIcon } from './node-icons';
 import { NodeOutputPreview } from './NodeOutputPreview';
@@ -991,14 +991,15 @@ function PanelTab({
  *  short controls side by side once the panel is wide enough to hold them.
  *
  *  A **container** query, not a breakpoint: the inspector is a dock whose width
- *  the window cannot see (it is 640px of a 1440px screen, or the whole width on
- *  a tablet sheet), so the question "is there room for two?" can only be asked
- *  of the body itself. The same reasoning `DETAIL_GRID` records for the detail
- *  pages, applied to the one other place in the app with a resizable column. */
+ *  the window cannot see, so the question "is there room for two?" can only be
+ *  asked of the body itself. The same reasoning `DETAIL_GRID` records for the
+ *  detail pages. The threshold is the body's own width at the panel's usual
+ *  size, not at its floor: at 360px the answer is "no" and every field runs
+ *  full-width, which is the point of asking the body rather than the window. */
 function FieldRowGroupView({ row, children }: { row: FieldRowGroup; children: React.ReactNode }) {
   if (row.length < 2) return <>{children}</>;
   return (
-    <div className="grid grid-cols-1 gap-4 @[560px]/params:grid-cols-2">{children}</div>
+    <div className="grid grid-cols-1 gap-4 @[480px]/params:grid-cols-2">{children}</div>
   );
 }
 
@@ -1059,16 +1060,36 @@ function RunStatusChip({ state }: { state?: NodeRunState }) {
         : status === 'idle'
           ? 'Not run yet'
           : 'Succeeded';
-  const tone =
+  /* Ink and a dot on an opaque pill — not the soft/ink pair the tones are
+     usually drawn as. The chip now sits on the node's own category wash, and a
+     soft background on a soft background is two washes fighting: on a pink node
+     the running blue reads as a smudge and the idle grey disappears into it. An
+     opaque pill lifts off all nine washes, and the dot carries the colour the
+     background used to. */
+  const ink =
     status === 'failed'
-      ? 'bg-danger-soft text-danger-ink'
+      ? 'text-danger-ink'
       : status === 'running'
-        ? 'bg-running-soft text-running-ink'
+        ? 'text-running-ink'
         : status === 'idle'
-          ? 'bg-surface-2 text-ink-3'
-          : 'bg-positive-soft text-positive-ink';
+          ? 'text-ink-3'
+          : 'text-positive-ink';
+  const dot =
+    status === 'failed'
+      ? 'bg-danger'
+      : status === 'running'
+        ? 'bg-running-ink'
+        : status === 'idle'
+          ? 'bg-ink-3'
+          : 'bg-positive-ink';
   return (
-    <span className={cn('shrink-0 rounded-full px-1.5 py-px text-xs font-semibold', tone)}>
+    <span
+      className={cn(
+        'inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 text-xs font-semibold',
+        ink,
+      )}
+    >
+      <span className={cn('size-1.5 shrink-0 rounded-full', dot)} aria-hidden />
       {label}
       {state?.durationMs != null && status !== 'idle' && ` · ${formatElapsed(state.durationMs)}`}
     </span>
@@ -1389,7 +1410,7 @@ export function ParamPanel({
   );
   if (!instance || !manifest) {
     return (
-      <aside className="flex h-full w-full items-center justify-center border-l border-line bg-surface p-6 text-center text-sm text-ink-3">
+      <aside className="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel items-center justify-center p-6 text-center text-sm text-ink-3">
         Select a step to configure it.
       </aside>
     );
@@ -1573,133 +1594,162 @@ export function ParamPanel({
             );
 
   return (
-    <aside className="flex h-full w-full flex-col border-l border-line bg-surface">
+    <aside className="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel">
       {/* Header: what this step is, which one it is, how it last did — and what
-          you can do to it. T1.2 moved the actions up here from the footer: the
-          run is the panel's "test step" and belongs where the eye starts, and
-          the footer was a whole strip of vertical space spent on two rare
-          verbs. Duplicate and Delete are behind ⋯ for that reason — rare,
-          destructive-adjacent, and neither earns a permanent slot. */}
-      <header className="border-b border-line px-4 py-3">
-        {/* Same measured column as the body below, so the step's icon sits on
-            the same line as its first field however wide the panel gets. */}
-        <div className="mx-auto flex w-full max-w-[1320px] flex-col gap-2">
-          <div className="flex items-start gap-2.5">
-            <span
-              className={cn(
-                'flex size-8 shrink-0 items-center justify-center rounded-btn',
-                tile.className,
-              )}
-              aria-hidden
+          you can do to it, in two bands on one ground: the step's own category
+          colour. The verbs belong to the step as much as the name does, so the
+          colour that says *which* step runs under them too — and the white
+          buttons read as objects on that ground rather than as a second
+          surface stacked on the first. */}
+      <header className="border-b border-line" style={{ background: tile.soft }}>
+        {/* The whole header wears the step's category colour — the same
+            `tile.soft` its canvas tile is drawn in. It answers "which step am I
+            configuring?" before the name is read, which on a workflow of a
+            dozen steps is the question the panel is opened with. It also
+            retires the category *badge* that used to sit under the name: the
+            wash says the same thing, and a badge in the category's colours on a
+            ground of those colours is a label of itself. */}
+        <div className="flex items-center gap-3 px-4 py-3">
+          {/* The tile inverts here: white ground, category ink. On the canvas
+              the wash *is* the tile against a neutral page; in this band the
+              page is the wash, so a wash-on-wash tile would dissolve into it.
+
+              The edge is the category ink dialled well back — the same
+              `color-mix` at the same 30% that `TamtreeNode` gives its resting
+              tile, so the two are the same object drawn on two grounds. It is
+              doing more work here than there: white on a pale wash is a low
+              enough contrast step that without it the tile's corners go soft
+              and the shape stops being a tile at all. */}
+          <span
+            className="flex shrink-0 items-center justify-center border border-solid bg-surface"
+            style={{
+              width: PANEL_TILE_SIZE,
+              height: PANEL_TILE_SIZE,
+              borderRadius: PANEL_TILE_RADIUS,
+              color: tile.ink,
+              borderColor: `color-mix(in srgb, ${tile.ink} 30%, transparent)`,
+            }}
+            aria-hidden
+          >
+            <NodeIcon type={manifest.name} manifest={manifest} size={PANEL_TILE_ICON_SIZE} />
+          </span>
+          {/* T1.3: the step's own name leads, because that is what the canvas
+              says and what an expression references; the node *type* is the
+              second line, where it belongs — you chose it once and it never
+              changes. It carries the type's description beside it, which is the
+              one place in the editor that sentence earns the room: you are
+              looking at this step's settings and may not know what it does.
+              `text-ink-2`, not `-3`: the ground is tinted now, and the muted
+              step was measured against a neutral one. */}
+          <div className="min-w-0 flex-1">
+            <StepName id={instance.id} nodeIds={nodeIds} onRename={onRename} disabled={readOnly} />
+            <p
+              className="truncate text-sm text-ink-2"
+              /* The panel is narrow enough that a description of any length
+                 truncates; the whole sentence is worth keeping reachable. */
+              title={`${manifest.display_name}${manifest.description ? ` · ${manifest.description}` : ''}`}
             >
-              <NodeIcon type={manifest.name} manifest={manifest} size={19} />
-            </span>
-            {/* T1.3: the step's own name leads, because that is what the canvas
-                says and what an expression references; the node *type* is the
-                second line, where it belongs — you chose it once and it never
-                changes. */}
-            <div className="min-w-0 flex-1">
-              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                <StepName
-                  id={instance.id}
-                  nodeIds={nodeIds}
-                  onRename={onRename}
-                  disabled={readOnly}
-                />
-                <RunStatusChip state={runState} />
-              </div>
-              <div className="flex items-center gap-1.5 pt-0.5">
-                <span className="truncate text-sm text-ink-3">{manifest.display_name}</span>
-                <span
-                  className={cn(
-                    'shrink-0 rounded-full px-1.5 py-px text-xs font-semibold',
-                    tile.className,
-                  )}
-                >
-                  {manifest.category}
-                </span>
-              </div>
-              {runState?.error && (
-                <p className="mt-1 truncate text-xs font-medium text-danger-ink">
-                  {runState.error}
-                </p>
-              )}
-            </div>
-
-            <div className="flex shrink-0 items-center gap-1.5">
-              {onRunFrom && (
-                <Button
-                  variant="primary"
-                  icon={<Play className="size-3.5 fill-current" aria-hidden />}
-                  onClick={onRunFrom}
-                  disabled={runFromDisabled || readOnly}
-                  className="pointer-coarse:h-11"
-                >
-                  Run from here
-                </Button>
-              )}
-              {(onDuplicate || onDelete) && (
-                <Menu>
-                  <MenuTrigger asChild>
-                    <Button
-                      variant="icon"
-                      aria-label="More actions for this step"
-                      disabled={readOnly}
-                      className="pointer-coarse:size-11"
-                      icon={<MoreHorizontal className="size-[18px]" aria-hidden />}
-                    />
-                  </MenuTrigger>
-                  <MenuContent>
-                    {onDuplicate && (
-                      <MenuItem
-                        icon={<Copy className="size-4" aria-hidden />}
-                        onSelect={onDuplicate}
-                      >
-                        Duplicate step
-                      </MenuItem>
-                    )}
-                    {onDuplicate && onDelete && <MenuSeparator />}
-                    {onDelete && (
-                      <MenuItem
-                        danger
-                        icon={<Trash2 className="size-4" aria-hidden />}
-                        onSelect={onDelete}
-                      >
-                        Delete step
-                        <span className="ml-auto font-mono text-xs text-ink-3">⌫</span>
-                      </MenuItem>
-                    )}
-                  </MenuContent>
-                </Menu>
-              )}
-              {/* T1.1: the way out of the expanded panel. A visible button, not
-                  a gesture and not a hover reveal — on a tablet the panel is a
-                  full-width sheet, and a sheet you cannot see how to dismiss is
-                  a trap. The step stays selected, so the canvas still says
-                  which one this was. */}
-              {onClose && (
-                <Button
-                  variant="icon"
-                  onClick={onClose}
-                  aria-label="Close the step panel"
-                  className="pointer-coarse:size-11"
-                  icon={<X className="size-[18px]" aria-hidden />}
-                />
-              )}
-            </div>
-          </div>
-
-          {/* Why the run is refused, in the header rather than in a `title=`.
-              A tooltip does not exist on a tablet, which is where this panel
-              now has to work — and a control that refuses without explaining is
-              worse than no control. */}
-          {onRunFrom && runFromDisabled && (
-            <p className="rounded-btn bg-warn-soft px-3 py-2 text-sm text-warn-ink">
-              {runFromDisabledReason ??
-                'Earlier steps need pinned outputs before this step can run on its own'}
+              {manifest.display_name}
+              {manifest.description ? ` · ${manifest.description}` : ''}
             </p>
+            {runState?.error && (
+              <p className="mt-1 truncate text-xs font-medium text-danger-ink">{runState.error}</p>
+            )}
+          </div>
+          {/* How it last did, at the end of the band — the one fact up here that
+              changes on its own, so it gets the far side rather than a slot in
+              the title's own line. */}
+          <RunStatusChip state={runState} />
+          {/* T1.1: the way out of the panel, in the corner every panel's way out
+              is looked for, and in the same place whatever else the header is
+              showing. A visible button, not a gesture and not a hover reveal —
+              the step stays selected, so the canvas still says which one this
+              was. `self-start` rather than centred with the rest: the corner is
+              the point, and the band is two lines tall.
+
+              Borderless, unlike the verbs below it. Those three are a row of
+              peers and read as one control group, which is what the boxes are
+              for; a boxed ✕ floating alone in a corner reads as a fourth member
+              of a group it is not in. The glyph is enough — a ✕ in the corner
+              of a panel needs no affordance explaining what it is.
+
+              Pulled out of the band's padding with negative margins so the
+              glyph sits *in* the corner rather than one gutter in from it. The
+              34px hit area stays wholly inside the card; only the box's own
+              slack is spent. */}
+          {onClose && (
+            <Button
+              variant="icon"
+              onClick={onClose}
+              aria-label="Close the step panel"
+              className="-mr-2 -mt-2 shrink-0 self-start pointer-coarse:size-11 pointer-coarse:-mr-1"
+              icon={<X className="size-[18px]" aria-hidden />}
+            />
           )}
         </div>
+
+        {/* What you can do to it. T1.2 moved the run up from the footer: it is
+            the panel's "test step" and belongs where the eye starts. Duplicate
+            and Delete are buttons rather than the ⋯ menu they were — two taps
+            to reach a two-item menu is worse than two buttons, and the canvas's
+            undo covers both. Close is not here: it belongs to the panel, not to
+            the step, so it keeps the corner above rather than queueing behind
+            two verbs that act on something else. */}
+        <div className="flex items-center gap-1.5 px-4 py-3">
+          {onRunFrom && (
+            <Button
+              variant="primary"
+              icon={<Play className="size-3.5 fill-current" aria-hidden />}
+              onClick={onRunFrom}
+              disabled={runFromDisabled || readOnly}
+              /* Takes the row: at this width a primary sized to its own label
+                 leaves an odd gap beside the icons, and "test this step" is the
+                 one thing this row is for. */
+              className="flex-1 pointer-coarse:h-11"
+            >
+              Run from here
+            </Button>
+          )}
+          {onDuplicate && (
+            <Button
+              variant="secondary"
+              onClick={onDuplicate}
+              disabled={readOnly}
+              aria-label="Duplicate step"
+              title="Duplicate step"
+              className="w-[34px] shrink-0 px-0 pointer-coarse:size-11"
+              icon={<Copy className="size-[18px]" aria-hidden />}
+            />
+          )}
+          {onDelete && (
+            <Button
+              /* `danger`, not `secondary`: the same bordered white box as its
+                 neighbour, with the glyph in danger ink. A destructive verb
+                 given a permanent slot beside two safe ones has to be
+                 distinguishable before it is pressed, and colouring the glyph
+                 is the quietest way the button vocabulary offers — the button
+                 itself stays as loud as Duplicate, which is to say not. */
+              variant="danger"
+              onClick={onDelete}
+              disabled={readOnly}
+              aria-label="Delete step"
+              title="Delete step (⌫)"
+              className="w-[34px] shrink-0 px-0 pointer-coarse:size-11"
+              icon={<Trash2 className="size-[18px]" aria-hidden />}
+            />
+          )}
+        </div>
+
+        {/* Why the run is refused, in the header rather than in a `title=`. A
+            tooltip does not exist on a tablet, which is where this panel also
+            has to work — and a control that refuses without explaining is worse
+            than no control. */}
+        {onRunFrom && runFromDisabled && (
+          <p className="mx-4 mb-3 rounded-btn bg-warn-soft px-3 py-2 text-sm text-warn-ink">
+            {runFromDisabledReason ??
+              'Earlier steps need pinned outputs before this step can run on its own'}
+          </p>
+        )}
       </header>
 
       {readOnly && (
@@ -1753,11 +1803,16 @@ export function ParamPanel({
         onTouchStart={onTouchStart}
         onTouchEnd={onTouchEnd}
         className={cn(
-          '@container/params mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 overflow-y-auto p-4',
-          // …and each field capped again at its own reading width. A text input
-          // the width of a monitor is worse than the 320px one this replaced:
-          // the label ends up a screen away from the far end of its own box.
-          '[&>*]:max-w-[820px]',
+          // No measure cap: the panel is a column narrower than any reading
+          // width worth enforcing, so the fields simply take it. The caps this
+          // carried were for the expanded panel, which could be most of a
+          // monitor wide.
+          '@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4',
+          // Each row after the first opens with a rule. Without them a long
+          // form is one undifferentiated column of controls — the eye has
+          // nothing to count, and "where does this field end and the next
+          // begin" is answered only by a gap that other gaps also use.
+          '[&>*+*]:border-t [&>*+*]:border-line [&>*+*]:pt-4',
           readOnly && 'opacity-60',
         )}
       >

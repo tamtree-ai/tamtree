@@ -39,6 +39,7 @@ import {
   Identifier,
   Input,
   Label,
+  LIST_PAGE_FRAME,
   Notice,
   PageHeader,
   Section,
@@ -967,7 +968,7 @@ export function ExtensionsPage() {
   const declaredCount = pluginSet.data ? pluginSet.data.current?.requirements.length ?? 0 : undefined;
 
   return (
-    <div className="p-8">
+    <div className={LIST_PAGE_FRAME}>
       <PageHeader
         sticky
         title="Extensions"

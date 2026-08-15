@@ -42,6 +42,7 @@ import { useTheme } from '../lib/theme';
 import { AUTOSAVE_ENABLED, SaveStatus, type SaveState } from '../editor/SaveStatus';
 import { useFocusMode } from '../editor/editor-prefs';
 import { trailCrumbs, type DrillInState, type TrailStep } from '../editor/drill-in';
+import { FLOAT_TOP_CLASS } from '../editor/inspector-layout';
 import { FlowCanvas } from '../editor/FlowCanvas';
 import { FlowSettingsDialog } from '../editor/FlowSettingsDialog';
 import { cn } from '../lib/utils';
@@ -810,9 +811,59 @@ export function FlowEditorPage() {
   /* The pill the two floating clusters share. Translucent over the canvas so it
      reads as chrome laid on the workflow rather than a bar the workflow was cut
      to fit, which is the whole point of the mode. */
+  /* `top-6`, not `top-3`: the same inset the step panel's card floats at, so
+     every floating section in the editor shares one top edge (see
+     `FLOAT_TOP_CLASS`). */
   const PILL =
-    'pointer-events-auto absolute top-3 z-40 flex items-center gap-2 rounded-full ' +
+    `pointer-events-auto absolute ${FLOAT_TOP_CLASS} z-40 flex items-center gap-2 rounded-full ` +
     'border border-line-2 bg-surface/95 px-2 py-1 shadow-pop backdrop-blur';
+
+  /* Chrome that floats over the canvas. Handed to `FlowCanvas` rather than
+     rendered here, because it belongs to the canvas *column* and not to the
+     editor: the step panel is a column beside it, and a layer spanning the
+     whole editor would centre these banners across the panel too and land the
+     right-hand pill cluster on the panel's own header. */
+  const canvasOverlay = (
+    <>
+      {/* I5's second half: the refusal and gate banners float over the canvas
+          top edge instead of pushing it down. In focus mode they clear the
+          floating pills rather than landing on them — the pills own `top-3`,
+          so the banners start below the row they occupy. `z-30` puts them
+          under those pills, which is the right loser for an overlap: Publish
+          and the run state must stay reachable while a banner is up. */}
+      <div
+        className={cn(
+          'pointer-events-none absolute inset-x-3 z-30 flex flex-col items-center gap-2',
+          // In focus mode the banners clear the pill row, which now starts a
+          // gutter lower than it did; otherwise they float at the shared edge.
+          focusMode ? 'top-16' : FLOAT_TOP_CLASS,
+        )}
+      >
+        <FlowIssuesBanner
+          issues={refusalIssues}
+          fallbackMessage={refusalMessage}
+          onSelectNode={setIssueFocusNodeId}
+          onDismiss={() => setRefusal(null)}
+        />
+        <GateStatusBanner
+          flowId={id}
+          publishStatus={flow!.publish_status}
+          onSettled={onGateSettled}
+        />
+      </div>
+      {focusMode && (
+        /* `pointer-events-none` on the layer, `auto` on each pill: the canvas
+            underneath must stay pannable everywhere the pills are not. */
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-40">
+          <div className={`${PILL} left-3 max-w-[48%]`}>{identityCluster}</div>
+          <div className={`${PILL} right-3`}>
+            {runCluster}
+            {actionCluster}
+          </div>
+        </div>
+      )}
+    </>
+  );
 
   return (
     <div className="flex h-full flex-col">
@@ -825,41 +876,6 @@ export function FlowEditorPage() {
         </div>
       )}
       <div className="relative min-h-0 flex-1">
-        {/* I5's second half: the refusal and gate banners float over the canvas
-            top edge instead of pushing it down. In focus mode they clear the
-            floating pills rather than landing on them — the pills own `top-3`,
-            so the banners start below the row they occupy. `z-30` puts them
-            under those pills, which is the right loser for an overlap: Publish
-            and the run state must stay reachable while a banner is up. */}
-        <div
-          className={cn(
-            'pointer-events-none absolute inset-x-3 z-30 flex flex-col items-center gap-2',
-            focusMode ? 'top-16' : 'top-3',
-          )}
-        >
-          <FlowIssuesBanner
-            issues={refusalIssues}
-            fallbackMessage={refusalMessage}
-            onSelectNode={setIssueFocusNodeId}
-            onDismiss={() => setRefusal(null)}
-          />
-          <GateStatusBanner
-            flowId={id}
-            publishStatus={flow!.publish_status}
-            onSettled={onGateSettled}
-          />
-        </div>
-        {focusMode && (
-          /* `pointer-events-none` on the layer, `auto` on each pill: the canvas
-              underneath must stay pannable everywhere the pills are not. */
-          <div className="pointer-events-none absolute inset-x-0 top-0 z-40">
-            <div className={`${PILL} left-3 max-w-[48%]`}>{identityCluster}</div>
-            <div className={`${PILL} right-3`}>
-              {runCluster}
-              {actionCluster}
-            </div>
-          </div>
-        )}
         <FlowCanvas
           /* Keyed on the flow, not just its type. The canvas seeds its node
              state from `definition` once, at mount, and nothing syncs it
@@ -898,6 +914,7 @@ export function FlowEditorPage() {
           onToggleFocusMode={toggleFocusMode}
           trail={trail}
           restoreViewport={drillIn?.viewport ?? null}
+          canvasOverlay={canvasOverlay}
         />
       </div>
       {historyOpen && (

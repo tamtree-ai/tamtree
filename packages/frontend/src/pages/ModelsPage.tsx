@@ -9,7 +9,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Button, PageHeader, Switch, Table, TableSkeleton, TableFrame, Td, Th, Tr } from '../components/ui';
+import { Button, LIST_PAGE_FRAME, PageHeader, Switch, Table, TableSkeleton, TableFrame, Td, Th, Tr } from '../components/ui';
 import {
   EMPTY_MODEL_PROFILE_FORM,
   ModelProfileFields,
@@ -85,7 +85,7 @@ export function ModelsPage() {
   const canSave = modelProfileFormCanSave(form);
 
   return (
-    <div className="p-8">
+    <div className={LIST_PAGE_FRAME}>
       <PageHeader
         sticky
         title="Models"

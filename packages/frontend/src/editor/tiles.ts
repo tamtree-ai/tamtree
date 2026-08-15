@@ -35,6 +35,17 @@ import type { NodeManifest } from './types';
  *  `scale()` the 72px tile used: the mock doesn't scale on selection either. */
 export const TILE_SIZE = 60;
 export const TILE_RADIUS = 18;
+/** The glyph inside the tile. */
+export const TILE_ICON_SIZE = 44;
+
+/** The same tile as the inspector header draws it: the canvas tile's shape and
+ *  colour, at a size that sits with a two-line title rather than towering over
+ *  it. Its own three constants rather than a scale factor on the canvas ones —
+ *  a radius is not a linear function of a size (18px on 72 is a squircle; 18px
+ *  on 56 is a lozenge), and the two are free to be judged separately. */
+export const PANEL_TILE_SIZE = 56;
+export const PANEL_TILE_RADIUS = 14;
+export const PANEL_TILE_ICON_SIZE = 32;
 
 /** Horizontal room one step occupies. Wider than the tile because the *pill*
  *  below it is what's widest — space two tiles a tile's width apart and their

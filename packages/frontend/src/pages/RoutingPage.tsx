@@ -10,7 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, Plus, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
-import { Button, PageHeader, Select, TableSkeleton, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui';
+import { Button, LIST_PAGE_FRAME, PageHeader, Select, TableSkeleton, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui';
 import { listModelProfiles } from '../lib/models';
 import {
   MODEL_TIERS,
@@ -36,7 +36,7 @@ export function RoutingPage() {
   const profileNames = (models.data?.items ?? []).map((p) => p.name);
 
   return (
-    <div className="p-8">
+    <div className={LIST_PAGE_FRAME}>
       <PageHeader
         sticky
         title="Routing"

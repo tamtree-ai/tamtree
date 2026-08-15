@@ -619,9 +619,22 @@ class Ingestor(Protocol):
     registry's `KnowledgeSource`) → parse → chunk → embed → `ensure_collection`
     + `upsert` through the workspace's `VectorStoreAdapter`. Implemented in the
     server (it composes nodes' parse/chunk, the AI embedder, and registry
-    lookups), so the engine never imports the AI/nodes stacks (§20.2)."""
+    lookups), so the engine never imports the AI/nodes stacks (§20.2).
 
-    async def ingest(self, plan: "IngestPlan") -> "IngestResult": ...
+    `heartbeat` is the same seam `SegmentRunner` and `ComposerRunner` use, for
+    the same reason: the implementation lives outside the engine, so it cannot
+    import `temporalio` (Rule 4) and the activity hands it the call instead.
+    The ingestor beats at every stage boundary and inside the embed and upsert
+    loops — that is what keeps the activity's 90 s heartbeat window (§6.5) fed
+    on a document large enough to need the full 30-minute budget.
+
+    Optional, unlike the other two: `ServerIngestor` is also driven outside
+    Temporal — the CLI local runner, the tests — where there is nothing to beat
+    to, and a required argument would make each of those invent a no-op."""
+
+    async def ingest(
+        self, plan: "IngestPlan", *, heartbeat: Callable[[], None] | None = None
+    ) -> "IngestResult": ...
 
 
 @runtime_checkable

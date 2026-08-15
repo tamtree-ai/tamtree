@@ -10,7 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button, PageHeader, TableSkeleton, Tabs, TabsList, TabsTrigger } from '../components/ui';
+import { Button, LIST_PAGE_FRAME, PageHeader, TableSkeleton, Tabs, TabsList, TabsTrigger } from '../components/ui';
 import { ApiError } from '../lib/api';
 import {
   applyProposal,
@@ -179,7 +179,7 @@ export function ProposalsPage() {
   const items = proposals.data?.items ?? [];
 
   return (
-    <div className="p-8">
+    <div className={LIST_PAGE_FRAME}>
       <PageHeader
         sticky
         title="Suggested fixes"

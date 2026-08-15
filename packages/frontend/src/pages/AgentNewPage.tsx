@@ -16,12 +16,14 @@
  * knowledge, voice and rules — works unchanged. A second "create" form would
  * have started identical and drifted by the first field either side added.
  *
- * **No rail, so no `DETAIL_GRID`.** Insights, usage and version history are all
- * measurements of runs that have not happened. Per the detail-page skill's zone
- * 4, a page with no measurable rail content is a single `max-w-[760px]` column
- * inside `DETAIL_PAGE_WRAPPER` — the same width the grid's editor track gets —
- * rather than a two-column grid with a column of em dashes in it. That is
- * conformance, not an exception.
+ * **Two columns, like the page it becomes.** This used to render a single
+ * `max-w-[760px]` column on the grounds that insights, usage and version
+ * history are measurements of runs that have not happened. What that produced
+ * was a 760px form sitting against ~520px of blank wrapper — a page that reads
+ * as failed-to-load, and a layout that jumps the moment you press Create. So
+ * the grid is the detail page's grid and the rail is the detail page's rail,
+ * carrying `AgentInsightsRailEmpty`: same widgets, same order, same labels,
+ * every body an empty state rather than a fabricated zero (IA10).
  *
  * There is no `StickyActionBar` either: the bar's job is to notice unsaved
  * changes against a saved record, and nothing here has been saved. The primary
@@ -38,7 +40,8 @@ import { AgentConfigSections } from '../components/attachments/AgentConfigSectio
 import { emptyAgentForm, formToCreate } from '../components/attachments/agent-form';
 import { useAgentFormState } from '../components/attachments/useAgentEditor';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
-import { Button, DETAIL_PAGE_FRAME, DETAIL_PAGE_WRAPPER, PageHeader, useToast } from '../components/ui';
+import { AgentInsightsRailEmpty } from './AgentInsightsRail';
+import { Button, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, PageHeader, useToast } from '../components/ui';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { type Agent, createAgent } from '../lib/agents';
 
@@ -53,6 +56,9 @@ export function AgentNewPage() {
   // form until its agent loads. Seeded from `emptyAgentForm`, this one never is.
   const draft = form ?? initialForm;
   const name = draft.name.trim();
+  /* The rail's one knowable stat before the record exists: the profile the form
+     has selected, resolved for the same `ModelChip` the detail page shows. */
+  const modelProfile = catalogs.models.data?.items.find((p) => p.id === draft.model_profile_id);
 
   const create = useMutation({
     mutationFn: () => {
@@ -118,21 +124,27 @@ export function AgentNewPage() {
           }
         />
 
-        <div className="max-w-[760px]">
-          <AgentConfigSections
-            form={draft}
-            set={set}
-            toggle={toggle}
-            attach={attach}
-            picked={picked}
-            catalogs={catalogs}
-            variant="page"
-          />
-          {create.isError && (
-            <p className="mt-4 text-sm text-danger-ink">
-              {create.error instanceof Error ? create.error.message : 'Something went wrong.'}
-            </p>
-          )}
+        <div className={DETAIL_GRID}>
+          <div className={DETAIL_COLUMN}>
+            <AgentConfigSections
+              form={draft}
+              set={set}
+              toggle={toggle}
+              attach={attach}
+              picked={picked}
+              catalogs={catalogs}
+              variant="page"
+            />
+            {create.isError && (
+              <p className="text-sm text-danger-ink">
+                {create.error instanceof Error ? create.error.message : 'Something went wrong.'}
+              </p>
+            )}
+          </div>
+
+          <div className={DETAIL_RAIL_SCROLLING}>
+            <AgentInsightsRailEmpty modelName={modelProfile?.name} provider={modelProfile?.provider} />
+          </div>
         </div>
       </div>
     </div>

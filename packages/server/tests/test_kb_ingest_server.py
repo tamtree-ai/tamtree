@@ -3,7 +3,9 @@ fetch → parse → chunk → embed → upsert against the real pgvector adapter
 PostgresKbStore runs the document status machine. Uses the deterministic fake
 embedding profile (offline) and the NOBYPASSRLS tamtree_engine role."""
 
+import asyncio
 import json
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -151,6 +153,126 @@ async def test_ingest_upload_end_to_end(
     # source with no declared manifest, which is version 1 — the point is that
     # *something* is recorded, so a document can be traced to what produced it.
     assert docrow.source_version == 1
+
+
+async def test_ingest_beats_the_heartbeat_through_every_stage(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """The whole point of W1: the activity's heartbeat reaches the pipeline.
+
+    `KbIngestWorkflow` runs this activity with `heartbeat_timeout=90s`, and for
+    the whole of P6.1 nothing in the ingest path called it — so one document had
+    90 seconds of wall clock for fetch → parse → chunk → embed → upsert, not the
+    30 minutes the workflow declares beside it.
+
+    Asserted as a count across stages rather than a single call, because one beat
+    at the top would satisfy "it heartbeats" and still time out on anything
+    large. The stages that must each produce at least one: fetching, parsing,
+    embedding, indexing.
+    """
+    ws, _kb, doc = await _seed(admin_engine)
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", (" ".join(f"word{i}" for i in range(100))).encode())
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+
+    beats = 0
+
+    def beat() -> None:
+        nonlocal beats
+        beats += 1
+
+    ingestor = ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    )
+    result = await ingestor.ingest(plan, heartbeat=beat)
+
+    assert result.chunk_count > 1
+    assert beats >= 4, f"expected a beat per stage at least, got {beats}"
+
+
+async def test_parse_does_not_block_the_event_loop(
+    engine_role_engine: AsyncEngine,
+    admin_engine: AsyncEngine,
+    registry: PluginRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """W1's gate: a slow parse must not starve the loop the heartbeat rides on.
+
+    `_pdf_blocks` is synchronous pypdf called straight from `async def ingest`.
+    On a several-thousand-page manual that is minutes of pure CPU with no await
+    in it, so the loop runs nothing at all for the duration — which is what made
+    T1.1 and T1.2 decorative on their own: the beat cannot be *sent* while the
+    parse holds the loop.
+
+    Rather than ship a fixture whose parse really takes 90 seconds, this asserts
+    the property that matters directly: a ticker running concurrently with a
+    deliberately slow parse still gets scheduled. Before T1.3 it gets exactly
+    zero ticks.
+    """
+    import tamtree_nodes.chunking as chunking_module
+
+    real_parse = chunking_module.parse_blocks
+
+    def slow_parse(data: bytes, mime_type: str) -> Any:
+        time.sleep(0.5)  # sync and slow on purpose — that is what pypdf is
+        return real_parse(data, mime_type)
+
+    monkeypatch.setattr(chunking_module, "parse_blocks", slow_parse)
+
+    ws, _kb, doc = await _seed(admin_engine)
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", (" ".join(f"word{i}" for i in range(100))).encode())
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+
+    ticks = 0
+    stop = False
+
+    async def ticker() -> None:
+        nonlocal ticks
+        while not stop:
+            ticks += 1
+            await asyncio.sleep(0.01)
+
+    task = asyncio.create_task(ticker())
+    try:
+        ingestor = ServerIngestor(
+            engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+        )
+        result = await ingestor.ingest(plan)
+    finally:
+        stop = True
+        await task
+
+    assert result.chunk_count > 1
+    # 0.5 s of parse at a 10 ms tick is ~50 opportunities. Asserted well under
+    # that so the test is not a timing race, but far enough above zero that a
+    # parse back on the loop fails it.
+    assert ticks > 5, f"the loop was starved during the parse ({ticks} ticks)"
+
+
+async def test_ingest_survives_a_heartbeat_that_raises(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """A failed beat must not lose an ingest that has already done the work.
+
+    Same contract as `report_stage` (D-K6), and for a stronger reason: by the
+    time the later stages beat, the document has been fetched, parsed and
+    embedded. Dropping all of that because a liveness signal lost a race would
+    be the pipeline defeating itself.
+    """
+    ws, _kb, doc = await _seed(admin_engine)
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", (" ".join(f"word{i}" for i in range(100))).encode())
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+
+    def beat() -> None:
+        raise RuntimeError("activity is not registered on this worker")
+
+    ingestor = ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    )
+    result = await ingestor.ingest(plan, heartbeat=beat)
+    assert result.chunk_count > 1
 
 
 async def test_reingest_replaces_chunks(

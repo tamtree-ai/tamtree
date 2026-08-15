@@ -22,7 +22,7 @@ indexed DELETE on a table that is empty for every KB that never enabled this.
 """
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
@@ -132,12 +132,18 @@ class GraphWriter:
         chunks: Sequence[GraphChunk],
         graph_profile: str,
         run_id: str | None = None,
+        heartbeat: Callable[[], None] | None = None,
     ) -> GraphResult:
         """Extract and store the graph for one document's chunks.
 
         Assumes `clear_document` has already run for this document — the caller
         does that unconditionally, so doing it again here would be a second
         transaction for a table that is already empty.
+
+        `heartbeat` is the ingest activity's, beaten once per batch (§6.5).
+        Batching alone was never enough to stay inside the 90 s window: a
+        document of a few thousand chunks is a few hundred model calls, and the
+        `graphing` stage report fires once, before the first of them.
         """
         from tamtree_ai.graph_extract import GRAPH_BATCH_SIZE, extract_graph
 
@@ -169,6 +175,8 @@ class GraphWriter:
         first_warning = ""
 
         for batch in batches:
+            if heartbeat is not None:
+                heartbeat()
             extraction = await extract_graph(profile, [chunk.text for chunk in batch])
             prompt_tokens += extraction.prompt_tokens
             completion_tokens += extraction.completion_tokens

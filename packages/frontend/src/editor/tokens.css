@@ -82,6 +82,16 @@
      bending an audited one to match a screenshot. */
   --port-in: #b6bdca;
 
+  /* The step inspector's width — about three tenths of the screen, floored and
+     capped at the widths its form reads at, plus the card's inset either side. Lives here, as a property, because
+     three consumers need the identical number and none can read another: the
+     panel's own `w-[var(--inspector-w)]`, the `inspectorDrawerIn` keyframe
+     below (which has to name the value it opens *to*), and `inspectorWidthPx`
+     in `editor/inspector-layout.ts`, which the canvas uses to slide itself over
+     by exactly the width it is about to lose. `inspector-layout.test.ts` holds
+     this declaration and those constants together. */
+  --inspector-w: clamp(384px, 30vw, 584px);
+
   /* The canvas dot grid. Not `--grid`: that token is shared with the chart
      gridlines on /trust and the insights bars, where near-invisible is the
      correct answer. A canvas needs its ground to actually read as ground — it's
@@ -323,6 +333,20 @@
    and `animation: none` on each named canvas keyframe stops the loop outright.
    Every looping animation added by the canvas work must be listed below — a
    token at 0ms is not enough on its own. */
+/* The step panel arriving. Opening cannot be a transition — the element mounts
+   already at its width, and a transition has nothing to animate from — so the
+   arrival is this, and every later open/close is a `transition-[width]` on the
+   mounted element. Both run at `--motion-duration-moderate`, so the panel
+   sliding in and the canvas sliding over are one movement. */
+@keyframes inspectorDrawerIn {
+  from {
+    width: 0;
+  }
+  to {
+    width: var(--inspector-w);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root {
     --motion-duration-micro: 0ms;

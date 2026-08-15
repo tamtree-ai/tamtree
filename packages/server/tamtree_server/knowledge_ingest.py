@@ -4,10 +4,11 @@ boot so `KbIngestWorkflow` can run them as activities — the engine stays free 
 the nodes/AI stacks (§20.2); this module composes them here in the server.
 """
 
+import asyncio
 import hashlib
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -432,6 +433,7 @@ class _IngestContext:
         host: HostServices | None = None,
         registry: PluginRegistry | None = None,
         block_private: bool = True,
+        heartbeat: Callable[[], None] | None = None,
     ) -> None:
         self.workspace_id = workspace_id
         self.kb_id = kb_id
@@ -439,6 +441,11 @@ class _IngestContext:
         self._document_id = document_id
         self._engine = engine
         self._host = host
+        # The activity's heartbeat, handed down the `Ingestor` seam (§6.5). It
+        # rides on the context because `report_stage` is the one call every
+        # phase of the pipeline — and every source — already makes at its own
+        # boundaries, so the beat needs no second channel to reach them.
+        self._heartbeat = heartbeat
         # Only `emit_child` needs it, to check a caller-declared `source_kind`
         # against what this instance actually serves (BC5 — never a hardcoded
         # vendor list). Optional so every existing construction still works;
@@ -483,9 +490,36 @@ class _IngestContext:
         travels here, so a source gets no exception the declarative tier lacks."""
         return SafeHttpClient(block_private=self._block_private)
 
+    def beat(self) -> None:
+        """Tell Temporal this activity is still alive (§6.5).
+
+        Never raises, for the same reason `report_stage` does not: a heartbeat
+        is a liveness signal, and losing one must not lose an ingest that has
+        already pulled gigabytes. A no-op outside Temporal — the CLI local
+        runner and the tests pass no callable.
+        """
+        if self._heartbeat is None:
+            return
+        try:
+            self._heartbeat()
+        except Exception:
+            logger.warning(
+                "heartbeat failed during ingest of document %s; the ingest continues",
+                self._document_id,
+                exc_info=True,
+            )
+
     async def report_stage(self, stage: str) -> None:
         """Best-effort progress. Never raises: a source that has already pulled
-        gigabytes must not lose them because a progress write lost a race."""
+        gigabytes must not lose them because a progress write lost a race.
+
+        Beats before writing. Every phase of the pipeline already reports its
+        own boundary, so this is the one call that reaches all of them — and a
+        source that narrates its own progress (the crawl says "discovering")
+        gets the beat for free, which is the point of putting it here rather
+        than at the ingestor's call sites.
+        """
+        self.beat()
         if self._engine is None or not self._document_id:
             return
         try:
@@ -708,7 +742,9 @@ class ServerIngestor:
                 "could not record source version for document %s", plan.document_id, exc_info=True
             )
 
-    async def ingest(self, plan: IngestPlan) -> IngestResult:
+    async def ingest(
+        self, plan: IngestPlan, *, heartbeat: Callable[[], None] | None = None
+    ) -> IngestResult:
         from tamtree_nodes.chunking import (
             Block,
             ChunkPiece,
@@ -760,6 +796,7 @@ class ServerIngestor:
             host=self._registry.host,
             registry=self._registry,
             block_private=self._block_private,
+            heartbeat=heartbeat,
         )
 
         pieces: list[ChunkPiece] = []
@@ -824,6 +861,10 @@ class ServerIngestor:
                     f"source yielded {doc.uri!r} with no content_ref; `fetch` must return fetched "
                     "documents — use `ctx.emit_child` to record something discovered but unread"
                 )
+            # Per document, not just at the stage boundary: a source yielding
+            # many parts spends the whole fetch inside this one loop, and the
+            # `fetching` beat fired before it started.
+            ctx.beat()
             data = await self._object_store.get_bytes(doc.content_ref)
             if data is None:
                 raise RuntimeError(f"content {doc.content_ref!r} missing from the object store")
@@ -867,6 +908,10 @@ class ServerIngestor:
         # both answer the same way for every part of one document.
         redactor = self._redactor(prep, plan.workspace_id)
         for doc, data in fetched:
+            # Same reason as the fetch loop: parse, redact, prep and chunk all
+            # happen per document inside this body, and the `parsing` beat fired
+            # once before any of it.
+            ctx.beat()
             # P4.1: rows or prose. The record route needs a field map *and* a
             # format it recognises — a mapped document served as `text/html` is
             # not silently reinterpreted, it just takes the prose path, because
@@ -877,7 +922,8 @@ class ServerIngestor:
                 # sentences worth respecting, so there is nothing for
                 # `extract_title` to read and it falls through to the filename.
                 blocks: list[Block] = []
-                piece_batch = chunk_records(
+                piece_batch = await asyncio.to_thread(
+                    chunk_records,
                     data,
                     response_format=records_as,
                     field_map=field_map,
@@ -909,7 +955,11 @@ class ServerIngestor:
                 # warning has somewhere to go — a parser that returns blocks has
                 # no channel for "I did something other than what you asked".
                 if is_html(doc.mime_type) and (content_selector or exclude_selectors):
-                    scoped, warning = scope_html(
+                    # Same reason as the parse below: a selector walk over a
+                    # large DOM is sync CPU, and it runs before the parse rather
+                    # than instead of it.
+                    scoped, warning = await asyncio.to_thread(
+                        scope_html,
                         data.decode("utf-8", errors="replace"),
                         content_selector=content_selector,
                         exclude_selectors=exclude_selectors,
@@ -917,7 +967,16 @@ class ServerIngestor:
                     data = scoped.encode("utf-8")
                     if warning:
                         warnings.append(warning)
-                blocks = parse_blocks(data, doc.mime_type)
+                # Off the event loop (W1/T1.3). `_pdf_blocks` is synchronous
+                # pypdf, and on a several-thousand-page manual it is minutes of
+                # pure CPU during which this worker's loop runs *nothing* —
+                # including the heartbeats T1.1 and T1.2 just added, which is
+                # what made those two decorative on their own.
+                #
+                # At the call site rather than inside `parse_blocks` so
+                # `packages/nodes` stays sync-agnostic and the `knowledge_upsert`
+                # node path is unaffected.
+                blocks = await asyncio.to_thread(parse_blocks, data, doc.mime_type)
                 # P7.3 (D-K16): redact the *blocks*, before prep and before
                 # chunking. Before prep so a raw secret never reaches a remote
                 # summarizer or a user's script; before chunking so a value
@@ -930,7 +989,12 @@ class ServerIngestor:
                         plan, prep, blocks, doc, redactor=redactor
                     )
                     prepared_metadata.update(prep_metadata)
-                piece_batch = chunk_document(
+                # Also off the loop: splitting a manual into several thousand
+                # overlapping pieces is the second-heaviest sync step here, and
+                # it sits between the parse and the embed with no await of its
+                # own to yield on.
+                piece_batch = await asyncio.to_thread(
+                    chunk_document,
                     blocks,
                     strategy=plan.chunk_strategy,
                     target_tokens=plan.chunk_target_tokens,
@@ -987,6 +1051,10 @@ class ServerIngestor:
             graph_enabled=plan.graph_enabled,
             graph_profile=plan.graph_profile,
             report_stage=_ingest_stage_reporter(ctx),
+            # The raw callable as well as the reporter: the tail's stages are
+            # the long ones, so the beat has to reach inside its loops, not only
+            # the boundaries `report_stage` already covers.
+            heartbeat=ctx.beat,
         )
         # P10.1: an incomplete graph is advisory, not an error — the document is
         # indexed and searchable either way — so it joins the same note the DOM

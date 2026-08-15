@@ -84,7 +84,7 @@ const RULES: Record<string, RegExp> = {
   'tailwind-palette':
     /\b(?:text|bg|border|ring|fill|stroke|from|to|via)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3}\b/,
   'deep-ui-import': /from '(?:\.\.?\/)+components\/ui\/[a-z-]+'/,
-  'private-frame': /^const DETAIL_[A-Z_]+\s*=/m,
+  'private-frame': /^const (?:DETAIL|LIST)_[A-Z_]+\s*=/m,
   'inline-grid-cols': /gridTemplateColumns/,
   'loading-text': />\s*Loading[….]/,
 };
@@ -227,6 +227,22 @@ const STRUCTURAL: Record<string, { files: string[]; offends: (src: string) => bo
   'listing-sticky-header': {
     files: LISTING_PAGES,
     offends: (src) => !/\bsticky\b/.test(pageHeaderTag(src)),
+  },
+  /* A listing is capped, and capped on the same measure as the record it opens.
+     Every one of these pages used to start `<div className="p-8">` — padding
+     and no cap — while the detail page one click away stopped at
+     `DETAIL_PAGE_WRAPPER`'s 1280px. On a wide monitor that is a grid running to
+     2200px handing over to a form two-thirds as wide, with the toolbar you just
+     used several hundred pixels right of the hero you land on.
+
+     Matched by the constant rather than by its class string: the arithmetic
+     that keeps the two page types on one measure lives in `list-layout.ts` with
+     the comment explaining it, and a page that re-types the classes has copied
+     the number without the reason. `private-frame` catches the other half —
+     a locally re-declared `LIST_*` constant. */
+  'listing-frame': {
+    files: LISTING_PAGES,
+    offends: (src) => !/\bLIST_PAGE_FRAME\b/.test(src),
   },
   /* Save belongs in the sticky hero, where it is on screen before you have made
      a change. A `StickyActionBar` holding one too is the shape this replaced:
@@ -388,6 +404,7 @@ const ALLOW: Record<string, string[]> = {
      empty — there is nothing to ratchet down. */
   'listing-shell-header': [],
   'listing-sticky-header': [],
+  'listing-frame': [],
   /* Empty. It landed with one entry — `KnowledgeDetailPage`, whose own wave was
      four waves out — and the ratchet failed by name until that wave deleted the
      line. Which is the whole design working, on the one case it was written

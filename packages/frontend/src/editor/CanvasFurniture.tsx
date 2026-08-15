@@ -24,7 +24,9 @@
 import { MiniMap, useReactFlow, useStore } from '@xyflow/react';
 import { useCallback } from 'react';
 
+import { cn } from '../lib/utils';
 import type { CanvasNode } from './convert';
+import { FLOAT_BOTTOM_CLASS, FLOAT_INSET_PX } from './inspector-layout';
 import { tileFor } from './tiles';
 
 /** Breathing room left above the graph when fitting or focusing, so a framed
@@ -36,6 +38,16 @@ export const CANVAS_TOP_PAD = 20;
 /** How close `fitView` gets. Matches the existing mount-time `fitView`
  *  (`maxZoom: 1`) so the button and the initial framing agree. */
 const FIT_OPTIONS = { maxZoom: 1, padding: 0.18 } as const;
+
+/** Framing *one* step: the Focus button's behaviour, exported because it is no
+ *  longer only a button. Three callers now put a single step in the middle of
+ *  the canvas — this control, ⌘K's "go to step", and the automatic framing when
+ *  a selection opens the step panel and the workflow stops fitting beside it —
+ *  and a canvas where "focus" means three slightly different framings is a
+ *  canvas that feels arbitrary. The zoom cap keeps a one-step jump from filling
+ *  the screen with a 72px tile; the padding leaves the neighbours visible,
+ *  because "where is this step" is usually really "what is around it". */
+export const FOCUS_VIEW_OPTIONS = { maxZoom: 1.2, padding: 0.4, duration: 200 } as const;
 
 /** Minimap box. The 4:3-ish ratio is close enough to a typical canvas column
  *  that the graph doesn't sit in a letterboxed strip. */
@@ -50,6 +62,13 @@ const BUTTON_CLASS =
 export interface CanvasFurnitureProps {
   /** The selected node's id, or null. Drives Focus. */
   selectedId: string | null;
+  /** How far the step panel reaches in from the right, as a CSS length — the
+   *  furniture sits in the bottom-right corner of a canvas the panel now floats
+   *  over, so without this the minimap and the zoom bar spend their whole lives
+   *  underneath it. A length rather than a number so it can be
+   *  `var(--inspector-w)`, which is `vw`-based: the offset then re-resolves on
+   *  a window resize the same way the panel's own width does. */
+  rightInset?: string;
   /** Hide the minimap. Always on today: an auto-hide threshold ("appears once
    *  you pass four steps") was tried and dropped — furniture that moves in and
    *  out of existence reads as instability, and nobody discovers a rule they
@@ -58,7 +77,11 @@ export interface CanvasFurnitureProps {
   showMiniMap?: boolean;
 }
 
-export function CanvasFurniture({ selectedId, showMiniMap = true }: CanvasFurnitureProps) {
+export function CanvasFurniture({
+  selectedId,
+  showMiniMap = true,
+  rightInset = `${FLOAT_INSET_PX}px`,
+}: CanvasFurnitureProps) {
   const { zoomIn, zoomOut, zoomTo, fitView } = useReactFlow();
   // Subscribe to the transform rather than polling `getZoom()` — the readout
   // has to re-render on every wheel tick, and `getZoom()` in a render body
@@ -71,11 +94,21 @@ export function CanvasFurniture({ selectedId, showMiniMap = true }: CanvasFurnit
 
   const onFocus = useCallback(() => {
     if (!selectedId) return;
-    void fitView({ nodes: [{ id: selectedId }], maxZoom: 1.2, padding: 0.4, duration: 200 });
+    void fitView({ nodes: [{ id: selectedId }], ...FOCUS_VIEW_OPTIONS });
   }, [fitView, selectedId]);
 
   return (
-    <div className="pointer-events-none absolute bottom-3 right-3 z-10 flex flex-col items-end gap-2">
+    <div
+      /* `right` is inline because it is computed; the transition matches the
+         panel's drawer, so the corner travels with it rather than jumping to
+         its new home while the panel is still sliding in. */
+      className={cn(
+        'pointer-events-none absolute z-10 flex flex-col items-end gap-2',
+        'transition-[right] duration-short ease-standard',
+        FLOAT_BOTTOM_CLASS,
+      )}
+      style={{ right: rightInset }}
+    >
       {showMiniMap && (
         <MiniMap
           /* Size goes through `style`, not Tailwind. React Flow reads
@@ -86,7 +119,7 @@ export function CanvasFurniture({ selectedId, showMiniMap = true }: CanvasFurnit
           style={{ width: MINIMAP_W, height: MINIMAP_H }}
           /* React Flow places the minimap absolutely; this one is stacked by
              the flex column above the button bar, so that is neutralised. */
-          className="pointer-events-auto !relative !bottom-auto !right-auto !m-0 overflow-hidden rounded-md border border-line !bg-surface"
+          className="pointer-events-auto !relative !bottom-auto !right-auto !m-0 overflow-hidden rounded-md border border-line-2 !bg-surface"
           pannable
           zoomable
           ariaLabel="Workflow minimap"
@@ -97,7 +130,7 @@ export function CanvasFurniture({ selectedId, showMiniMap = true }: CanvasFurnit
           maskColor="var(--brand-soft)"
         />
       )}
-      <div className="pointer-events-auto flex items-center gap-0.5 rounded-md border border-line bg-surface/95 p-1 backdrop-blur">
+      <div className="pointer-events-auto flex items-center gap-0.5 rounded-md border border-line-2 bg-surface/95 p-1 backdrop-blur">
         <button type="button" aria-label="Zoom out" title="Zoom out" className={BUTTON_CLASS} onClick={() => zoomOut()}>
           −
         </button>

@@ -142,6 +142,20 @@ describe('SkillNewPage', () => {
     expect(screen.queryByRole('button', { name: /Blank page/ })).toBeNull();
   });
 
+  /* Two columns, like the page it becomes — the rail is `SkillDetailPage`'s
+     rail in the state it will show a second after Create, rather than a blank
+     half-wrapper the layout then jumps out of. */
+  it('carries the detail page’s rail, in its pre-creation state', async () => {
+    stubApi();
+    mount();
+
+    expect(await screen.findByRole('heading', { name: 'Where it came from' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'In use' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Version history' })).toBeTruthy();
+    // Nothing generated, so this is what the detail page will read back.
+    expect(screen.getByText('Written here')).toBeTruthy();
+  });
+
   it('disables Create until the skill has a name', async () => {
     stubApi();
     mount();

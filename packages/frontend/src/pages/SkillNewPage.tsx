@@ -26,20 +26,27 @@
  * `useSkillEditor` applies to a stored document, reused for one that has no
  * stored version yet.
  *
- * No rail, so no `DETAIL_GRID` — the safety report, provenance, "in use" and
- * version history are all facts about a record that does not exist. Per the
- * detail-page skill's zone 4 that is a single `max-w-[760px]` column. No
- * `StickyActionBar` either: nothing is saved to be dirty against.
+ * **Two columns, like the page it becomes.** This used to render a single
+ * `max-w-[760px]` column, on the grounds that provenance, "in use" and version
+ * history are facts about a record that does not exist. What that produced was
+ * a form sitting against ~520px of blank wrapper, and a layout that jumps on
+ * Create. So the grid is `SkillDetailPage`'s grid and the rail is its rail —
+ * same three widgets in the same order, each in the empty state that page will
+ * itself show a second later. Provenance is the exception that is already
+ * knowable: an untouched generation posts `origin: 'generated'`, which is the
+ * "AI-generated" line the detail page reads back.
+ *
+ * No `StickyActionBar`: nothing is saved to be dirty against.
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileText, Sparkles } from 'lucide-react';
+import { FileText, Sparkles, Users } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { InstructionsEditor } from '../components/editor/InstructionsEditor';
 import { SkillRefinePanel } from '../components/skills/SkillRefinePanel';
-import { Button, DETAIL_COLUMN, DETAIL_PAGE_FRAME, DETAIL_PAGE_WRAPPER, Field, Input, Notice, PageHeader, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea, useToast } from '../components/ui';
+import { Button, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, Field, Input, Notice, PageHeader, RailEmpty, RailStat, RailWidget, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea, useToast } from '../components/ui';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { listModelProfilesByModality } from '../lib/models';
 import {
@@ -182,124 +189,144 @@ export function SkillNewPage() {
           }
         />
 
-        <div className={`${DETAIL_COLUMN} max-w-[760px]`}>
-          {/* Above the fields because it writes to them — the reading order is
-              the order you would act in, and skipping it is how you write one
-              by hand. */}
-          <Section
-            density="page"
-            icon={Sparkles}
-            title="Start from a description"
-            description="Optional. Say what the skill should teach and a model writes the first draft into the fields below — then edit it like anything else."
-          >
-            <div className="flex flex-col gap-4 p-5">
-              <Field
-                htmlFor="skill-prompt"
-                label="What should this skill teach your agents?"
-              >
-                {(field) => (
-                  <Textarea
-                    {...field}
-                    rows={4}
-                    value={prompt}
-                    onChange={(event) => setPrompt(event.target.value)}
-                    placeholder="A line or two — e.g. “How to answer a refund request for our EU store, including the 14-day window and what to do when it has passed.”"
-                  />
-                )}
-              </Field>
-              <Field htmlFor="skill-model" label="Model">
-                {() => (
-                  <Select value={profile} onValueChange={setProfile}>
-                    <SelectTrigger id="skill-model" aria-label="Model for the draft">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={WORKSPACE_DEFAULT}>Workspace default</SelectItem>
-                      {(models.data?.items ?? []).map((model) => (
-                        <SelectItem key={model.id} value={model.name}>
-                          {model.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                )}
-              </Field>
-              {generate.isError && (
-                <Notice
-                  tone="error"
-                  title="The draft didn’t come back"
-                  actions={
-                    <Button size="sm" variant="ghost" onClick={() => generate.mutate()}>
-                      Retry
-                    </Button>
-                  }
+        <div className={DETAIL_GRID}>
+          <div className={DETAIL_COLUMN}>
+            {/* Above the fields because it writes to them — the reading order is
+                the order you would act in, and skipping it is how you write one
+                by hand. */}
+            <Section
+              density="page"
+              icon={Sparkles}
+              title="Start from a description"
+              description="Optional. Say what the skill should teach and a model writes the first draft into the fields below — then edit it like anything else."
+            >
+              <div className="flex flex-col gap-4 p-5">
+                <Field
+                  htmlFor="skill-prompt"
+                  label="What should this skill teach your agents?"
                 >
-                  {errorMessage(generate.error)}
-                </Notice>
-              )}
-              <div className="flex justify-end">
-                <Button
-                  variant="secondary"
-                  disabled={prompt.trim() === ''}
-                  loading={generate.isPending}
-                  onClick={() => generate.mutate()}
-                >
-                  {generated === '' ? 'Generate draft' : 'Regenerate'}
-                </Button>
+                  {(field) => (
+                    <Textarea
+                      {...field}
+                      rows={4}
+                      value={prompt}
+                      onChange={(event) => setPrompt(event.target.value)}
+                      placeholder="A line or two — e.g. “How to answer a refund request for our EU store, including the 14-day window and what to do when it has passed.”"
+                    />
+                  )}
+                </Field>
+                <Field htmlFor="skill-model" label="Model">
+                  {() => (
+                    <Select value={profile} onValueChange={setProfile}>
+                      <SelectTrigger id="skill-model" aria-label="Model for the draft">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={WORKSPACE_DEFAULT}>Workspace default</SelectItem>
+                        {(models.data?.items ?? []).map((model) => (
+                          <SelectItem key={model.id} value={model.name}>
+                            {model.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                </Field>
+                {generate.isError && (
+                  <Notice
+                    tone="error"
+                    title="The draft didn’t come back"
+                    actions={
+                      <Button size="sm" variant="ghost" onClick={() => generate.mutate()}>
+                        Retry
+                      </Button>
+                    }
+                  >
+                    {errorMessage(generate.error)}
+                  </Notice>
+                )}
+                <div className="flex justify-end">
+                  <Button
+                    variant="secondary"
+                    disabled={prompt.trim() === ''}
+                    loading={generate.isPending}
+                    onClick={() => generate.mutate()}
+                  >
+                    {generated === '' ? 'Generate draft' : 'Regenerate'}
+                  </Button>
+                </div>
               </div>
-            </div>
-          </Section>
+            </Section>
 
-          {generated !== '' && (
-            <Notice tone="warn" title="AI-generated draft — review it, then create">
-              Nothing has been created yet. Read it, change anything you like, then “Create
-              skill” to save it and run the safety check.
-            </Notice>
-          )}
+            {generated !== '' && (
+              <Notice tone="warn" title="AI-generated draft — review it, then create">
+                Nothing has been created yet. Read it, change anything you like, then “Create
+                skill” to save it and run the safety check.
+              </Notice>
+            )}
 
-          <Section
-            density="page"
-            icon={FileText}
-            title="The skill"
-            description="A name, a sentence telling agents when to use it, and the instructions themselves."
-            footnote="Creating publishes version 1 and runs the safety check — every version is scanned for leaked passwords, hidden instructions and prompt tricks before any agent can attach it."
-          >
-            <div className="flex flex-col gap-4 p-5">
-              <Field htmlFor="skill-name" label="Name">
-                {(field) => (
-                  <Input
-                    {...field}
-                    maxLength={NAME_MAX_LENGTH}
-                    placeholder="e.g. refund-policy"
-                    value={draft.name}
-                    onChange={(event) => set('name', event.target.value)}
-                  />
-                )}
-              </Field>
-              <Field htmlFor="skill-description" label="When should agents use this?">
-                {(field) => (
-                  <Input
-                    {...field}
-                    placeholder="e.g. When a customer asks for a refund or a return"
-                    value={draft.description}
-                    onChange={(event) => set('description', event.target.value)}
-                  />
-                )}
-              </Field>
-              <InstructionsEditor
-                key={nonce}
-                label="Instructions"
-                placeholder={BODY_PLACEHOLDER}
-                minRows={14}
-                value={draft.body}
-                onChange={(markdown) => set('body', markdown)}
-              />
-            </div>
-          </Section>
+            <Section
+              density="page"
+              icon={FileText}
+              title="The skill"
+              description="A name, a sentence telling agents when to use it, and the instructions themselves."
+              footnote="Creating publishes version 1 and runs the safety check — every version is scanned for leaked passwords, hidden instructions and prompt tricks before any agent can attach it."
+            >
+              <div className="flex flex-col gap-4 p-5">
+                <Field htmlFor="skill-name" label="Name">
+                  {(field) => (
+                    <Input
+                      {...field}
+                      maxLength={NAME_MAX_LENGTH}
+                      placeholder="e.g. refund-policy"
+                      value={draft.name}
+                      onChange={(event) => set('name', event.target.value)}
+                    />
+                  )}
+                </Field>
+                <Field htmlFor="skill-description" label="When should agents use this?">
+                  {(field) => (
+                    <Input
+                      {...field}
+                      placeholder="e.g. When a customer asks for a refund or a return"
+                      value={draft.description}
+                      onChange={(event) => set('description', event.target.value)}
+                    />
+                  )}
+                </Field>
+                <InstructionsEditor
+                  key={nonce}
+                  label="Instructions"
+                  placeholder={BODY_PLACEHOLDER}
+                  minRows={14}
+                  value={draft.body}
+                  onChange={(markdown) => set('body', markdown)}
+                />
+              </div>
+            </Section>
 
-          {create.isError && (
-            <p className="text-sm text-danger-ink">{errorMessage(create.error)}</p>
-          )}
+            {create.isError && (
+              <p className="text-sm text-danger-ink">{errorMessage(create.error)}</p>
+            )}
+          </div>
+
+          <div className={DETAIL_RAIL_SCROLLING}>
+            {/* `SkillDetailPage`'s rail, in the state it will be in a second
+                after Create: same three widgets, same order, same labels. */}
+            <RailWidget icon={FileText} label="Where it came from">
+              {generated === '' ? (
+                <RailEmpty>Written here</RailEmpty>
+              ) : (
+                <RailStat label="Source" value="AI-generated" />
+              )}
+            </RailWidget>
+            <RailWidget icon={Users} label="In use">
+              <RailEmpty>No published agent has attached this skill yet</RailEmpty>
+            </RailWidget>
+            <RailWidget label="Version history">
+              <RailEmpty>Creating this skill publishes version 1</RailEmpty>
+            </RailWidget>
+          </div>
         </div>
       </div>
 

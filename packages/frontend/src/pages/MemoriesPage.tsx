@@ -8,7 +8,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Button, Input, PageHeader, Table, TableFrame, TableSkeleton, Td, Th, Tr } from '../components/ui';
+import { Button, Input, LIST_PAGE_FRAME, PageHeader, Table, TableFrame, TableSkeleton, Td, Th, Tr } from '../components/ui';
 import { formatTimestamp } from '../lib/format';
 import {
   deleteMemory,
@@ -49,7 +49,7 @@ export function MemoriesPage() {
   const hasFilters = Boolean(filters.scope || filters.scope_key || filters.q);
 
   return (
-    <div className="p-8">
+    <div className={LIST_PAGE_FRAME}>
       <PageHeader
         sticky
         title="Memory"

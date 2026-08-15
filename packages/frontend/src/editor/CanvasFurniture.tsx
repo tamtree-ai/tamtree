@@ -60,6 +60,13 @@ const BUTTON_CLASS =
 export interface CanvasFurnitureProps {
   /** The selected node's id, or null. Drives Focus. */
   selectedId: string | null;
+  /** How far the step panel reaches in from the right, as a CSS length — the
+   *  furniture sits in the bottom-right corner of a canvas the panel now floats
+   *  over, so without this the minimap and the zoom bar spend their whole lives
+   *  underneath it. A length rather than a number so it can be
+   *  `var(--inspector-w)`, which is `vw`-based: the offset then re-resolves on
+   *  a window resize the same way the panel's own width does. */
+  rightInset?: string;
   /** Hide the minimap. Always on today: an auto-hide threshold ("appears once
    *  you pass four steps") was tried and dropped — furniture that moves in and
    *  out of existence reads as instability, and nobody discovers a rule they
@@ -68,7 +75,11 @@ export interface CanvasFurnitureProps {
   showMiniMap?: boolean;
 }
 
-export function CanvasFurniture({ selectedId, showMiniMap = true }: CanvasFurnitureProps) {
+export function CanvasFurniture({
+  selectedId,
+  showMiniMap = true,
+  rightInset = '0.75rem',
+}: CanvasFurnitureProps) {
   const { zoomIn, zoomOut, zoomTo, fitView } = useReactFlow();
   // Subscribe to the transform rather than polling `getZoom()` — the readout
   // has to re-render on every wheel tick, and `getZoom()` in a render body
@@ -85,7 +96,13 @@ export function CanvasFurniture({ selectedId, showMiniMap = true }: CanvasFurnit
   }, [fitView, selectedId]);
 
   return (
-    <div className="pointer-events-none absolute bottom-3 right-3 z-10 flex flex-col items-end gap-2">
+    <div
+      /* `right` is inline because it is computed; the transition matches the
+         panel's drawer, so the corner travels with it rather than jumping to
+         its new home while the panel is still sliding in. */
+      className="pointer-events-none absolute bottom-3 z-10 flex flex-col items-end gap-2 transition-[right] duration-short ease-standard"
+      style={{ right: rightInset }}
+    >
       {showMiniMap && (
         <MiniMap
           /* Size goes through `style`, not Tailwind. React Flow reads

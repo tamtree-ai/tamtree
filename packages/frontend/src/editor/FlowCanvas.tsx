@@ -2855,8 +2855,9 @@ function FlowCanvasInner({
             where it did before. The offset has to move the box's own edge.
             Children then position against it (`inset-x-0`, `right-3`) without
             any of them knowing the panel is there. `inspectorWidthPx` for the
-            same reason the framing uses it — the drawer is still moving when
-            this renders.
+            `var(--inspector-w)`, not the measured width: it is the value the
+            panel is drawn at, and being CSS it re-resolves on a window resize
+            without this component hearing about it.
 
             And it moves *with* the drawer, on the same duration and curve: the
             toolbar pill is anchored to this box's right edge, so an untransi-
@@ -2868,7 +2869,7 @@ function FlowCanvasInner({
             'pointer-events-none absolute bottom-0 left-0 top-0',
             'transition-[right] duration-short ease-standard',
           )}
-          style={{ right: panelOpen ? inspectorWidthPx(window.innerWidth) : 0 }}
+          style={{ right: panelOpen ? 'var(--inspector-w)' : 0 }}
         >
           {canvasOverlay}
         </div>
@@ -3113,7 +3114,15 @@ function FlowCanvasInner({
           {/* 24px grid — one step up from the old 22, so the dots line up with
               the 72px tile module (3 dots to a tile) instead of drifting. */}
           <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--canvas-dot)" />
-          <CanvasFurniture selectedId={selectedId} showMiniMap={showMiniMap} />
+          <CanvasFurniture
+            selectedId={selectedId}
+            showMiniMap={showMiniMap}
+            /* Clear of the floating step panel. `var(--inspector-w)` rather
+               than the measured width: it is the same value the panel is drawn
+               at, and being CSS it re-resolves on a resize without this
+               component hearing about it. */
+            rightInset={panelOpen ? 'calc(var(--inspector-w) + 0.75rem)' : '0.75rem'}
+          />
         </ReactFlow>
         </CanvasActionsProvider>
         </EdgeInsertContext.Provider>

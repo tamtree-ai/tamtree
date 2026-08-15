@@ -15,8 +15,8 @@ strings (`[a,b,c]::vector`), so the adapter needs no pgvector Python bindings.
 - hybrid: weighted reciprocal-rank fusion (k=60) computed in one SQL statement
 """
 
-from collections.abc import Sequence
-from typing import ClassVar
+from collections.abc import Callable, Sequence
+from typing import Any, ClassVar
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
@@ -177,6 +177,15 @@ def _vector_literal(embedding: Sequence[float]) -> str:
     return "[" + ",".join(repr(float(value)) for value in embedding) + "]"
 
 
+#: Rows per `INSERT` in `upsert` (W3). Two ceilings decide it, and neither is
+#: throughput. Postgres caps a statement at 65535 bind parameters and each row
+#: binds six, so ~10 900 rows is the hard limit. Well below it because the real
+#: constraint is memory: a 1536-dim vector is ~20 KB as a `_vector_literal`
+#: string, so a batch this size holds a few MB of parameters and a batch ten
+#: times larger would hold tens — on top of the vectors already resident.
+UPSERT_BATCH_ROWS = 200
+
+
 class PgVectorAdapter(VectorStoreAdapterBase):
     """Postgres + pgvector adapter over the shared `kb_chunks` table."""
 
@@ -223,36 +232,69 @@ class PgVectorAdapter(VectorStoreAdapterBase):
                 {"dim": dim, "kb": kb_id, "ws": workspace_id},
             )
 
-    async def upsert(self, workspace_id: str, kb_id: str, chunks: list[Chunk]) -> None:
+    async def upsert(
+        self,
+        workspace_id: str,
+        kb_id: str,
+        chunks: list[Chunk],
+        *,
+        heartbeat: Callable[[], None] | None = None,
+    ) -> None:
+        """Replace this document's chunks, `UPSERT_BATCH_ROWS` at a time (W3).
+
+        This was one `INSERT` per chunk, awaited serially. A large document is a
+        few thousand chunks, so it was a few thousand sequential round trips —
+        the network cost dwarfed the work, and nothing in the ingest could beat
+        its heartbeat while they ran.
+
+        **One transaction still, deliberately.** The plan for this wave called
+        for chunked transactions too, on the grounds that a manual should not
+        hold one transaction open for minutes. Multi-row inserts remove that
+        premise rather than mitigate it: a few thousand chunks is now a couple of
+        dozen statements, which is seconds. Splitting them would buy a shorter
+        lock and cost a document that can be left half-replaced, and the failure
+        it would introduce is worse than the one it would avoid.
+
+        Worth stating because the plan assumed otherwise: `delete` opens its own
+        transaction, so **delete-then-upsert was never atomic**. The window where
+        a document has been cleared but not yet rewritten already exists, and a
+        retry re-runs both. Keeping the upsert whole is what stops that window
+        widening from "all of the chunks" to "an arbitrary prefix of them".
+        """
         if not chunks:
             return
         async with self._engine.begin() as conn:
             await self._scoped(conn, workspace_id)
-            for chunk in chunks:
+            for start in range(0, len(chunks), UPSERT_BATCH_ROWS):
+                batch = chunks[start : start + UPSERT_BATCH_ROWS]
+                if heartbeat is not None:
+                    heartbeat()
+                rows: list[str] = []
+                params: dict[str, Any] = {"ws": workspace_id, "kb": kb_id}
+                for position, chunk in enumerate(batch):
+                    rows.append(
+                        f"(:id_{position}, :ws, :kb, :doc_{position}, :ord_{position},"
+                        f" :text_{position}, CAST(:embedding_{position} AS vector),"
+                        f" CAST(:metadata_{position} AS jsonb))"
+                    )
+                    params[f"id_{position}"] = chunk.id
+                    params[f"doc_{position}"] = chunk.document_id
+                    params[f"ord_{position}"] = chunk.ord
+                    params[f"text_{position}"] = chunk.text
+                    params[f"embedding_{position}"] = (
+                        _vector_literal(chunk.embedding) if chunk.embedding is not None else None
+                    )
+                    params[f"metadata_{position}"] = _json(chunk.metadata)
                 await conn.execute(
                     text(
                         "INSERT INTO kb_chunks"
                         " (id, workspace_id, kb_id, document_id, ord, text, embedding, metadata)"
-                        " VALUES (:id, :ws, :kb, :doc, :ord, :text,"
-                        " CAST(:embedding AS vector), CAST(:metadata AS jsonb))"
+                        f" VALUES {', '.join(rows)}"
                         " ON CONFLICT (id) DO UPDATE SET"
                         " ord = EXCLUDED.ord, text = EXCLUDED.text,"
                         " embedding = EXCLUDED.embedding, metadata = EXCLUDED.metadata"
                     ),
-                    {
-                        "id": chunk.id,
-                        "ws": workspace_id,
-                        "kb": kb_id,
-                        "doc": chunk.document_id,
-                        "ord": chunk.ord,
-                        "text": chunk.text,
-                        "embedding": (
-                            _vector_literal(chunk.embedding)
-                            if chunk.embedding is not None
-                            else None
-                        ),
-                        "metadata": _json(chunk.metadata),
-                    },
+                    params,
                 )
 
     async def delete(

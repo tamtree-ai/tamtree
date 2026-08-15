@@ -23,6 +23,7 @@ several.
 """
 
 import hashlib
+import inspect
 import json
 import logging
 from collections.abc import Awaitable, Callable, Sequence
@@ -191,6 +192,42 @@ class StoredChunks:
     graph_warning: str = ""
 
 
+async def _upsert_with_heartbeat(
+    adapter: VectorStoreAdapter,
+    workspace_id: str,
+    kb_id: str,
+    chunks: list[Chunk],
+    *,
+    heartbeat: Callable[[], None] | None,
+) -> None:
+    """`adapter.upsert(...)`, beating per batch if this adapter can (W3).
+
+    Reflective by design, for the reason `_declared_field_map` is: `heartbeat`
+    is **not** on the `VectorStoreAdapter` Protocol, and it must not go on it.
+    Under `runtime_checkable` a Protocol member is mandatory, so adding one
+    would refuse every vector store written before it — including out-of-tree
+    ones this repo cannot update, which is exactly what vendor neutrality (BC5)
+    exists to prevent.
+
+    So the built-in pgvector adapter, which is where the per-chunk loop lived
+    and where the fix landed, takes the callable and beats per batch; an adapter
+    that has never heard of it is called exactly as before and the beats around
+    this call still cover it.
+    """
+    if heartbeat is not None:
+        try:
+            accepts = "heartbeat" in inspect.signature(adapter.upsert).parameters
+        except (TypeError, ValueError):
+            # A C-implemented or otherwise unintrospectable callable. Not an
+            # error: the answer is simply "no", the same as for an adapter that
+            # never declared the parameter.
+            accepts = False
+        if accepts:
+            await adapter.upsert(workspace_id, kb_id, chunks, heartbeat=heartbeat)  # type: ignore[call-arg]
+            return
+    await adapter.upsert(workspace_id, kb_id, chunks)
+
+
 class ChunkWriter:
     """Embed a document's pieces and replace its chunks — the shared tail.
 
@@ -287,7 +324,7 @@ class ChunkWriter:
             )
             for ordinal, (piece, vector) in enumerate(zip(pieces, batch.vectors, strict=True))
         ]
-        await adapter.upsert(workspace_id, kb_id, chunks)
+        await _upsert_with_heartbeat(adapter, workspace_id, kb_id, chunks, heartbeat=heartbeat)
         if heartbeat is not None:
             heartbeat()
         await self._record_embedding(workspace_id, kb_id, batch)

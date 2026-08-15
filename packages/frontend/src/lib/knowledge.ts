@@ -514,7 +514,27 @@ export const listIndexingRuns = (kbId: string) =>
  * every place a document dropzone appears, so the two never drift apart.
  */
 export const DOCUMENT_UPLOAD_ACCEPT = '.pdf,.md,.markdown,.txt,.html,.htm,.json,.jsonl,.csv';
-export const DOCUMENT_UPLOAD_ACCEPT_HINT = 'PDF, Markdown, text, HTML, JSON or CSV. Up to 25 MB each.';
+export const DOCUMENT_UPLOAD_ACCEPT_HINT =
+  'PDF, Markdown, text, HTML, JSON or CSV. Up to 25 MB each — large PDFs can take a few minutes to process.';
+
+/**
+ * Must stay equal to `MAX_DOCUMENT_BYTES` in `packages/nodes/tamtree_nodes/knowledge.py`,
+ * which is the gate that actually refuses a document; this one exists so the
+ * dropzone can say no without a round trip.
+ *
+ * **25 MB is now a size the pipeline can finish, which it previously was not.**
+ * Ingestion declared a 30-minute budget and never heartbeated, so the true
+ * ceiling for one document was 90 seconds of wall clock — a few hundred KB of
+ * text — and a 20 MB PDF failed as a bare `Heartbeat timeout`. That gap is what
+ * `changes/2026-08-14-kb-large-documents` closed: the beat is threaded and
+ * called, the parse runs off the event loop, embedding is sliced into
+ * provider-sized requests, and the upsert writes many rows per statement.
+ *
+ * Why the hint now mentions minutes: a large PDF genuinely takes them, and the
+ * 30-minute activity budget is a real ceiling rather than an unreachable one.
+ * A 25 MB *scanned* PDF is still a poor document to upload — it is images, so
+ * it yields almost no text however long it is given.
+ */
 export const MAX_DOCUMENT_UPLOAD_BYTES = 25 * 1024 * 1024;
 
 /**

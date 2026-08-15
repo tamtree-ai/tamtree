@@ -69,6 +69,7 @@ with workflow.unsafe.imports_passed_through():
         GuardrailDriftInput,
         GuardrailDriftTickResult,
         HumanMessage,
+        IngestPlan,
         IngestResult,
         KbIngestComplete,
         KbIngestFail,
@@ -326,6 +327,31 @@ def _error_code(error: ActivityError) -> str:
 def _error_message(error: ActivityError) -> str:
     cause = error.cause
     return str(cause.message) if isinstance(cause, ApplicationError) else str(cause or error)
+
+
+def _ingest_error_message(error: ActivityError, plan: IngestPlan) -> str:
+    """The message a KB document's `error` field carries (T4.1).
+
+    Everything but a timeout reads better as whatever the pipeline raised, so
+    that is the default. A timeout does not: what reached the user was
+    `activity Heartbeat timeout`, which names a Temporal mechanism, says nothing
+    about their document, and gives no hint that size was the cause. It was the
+    single most confusing thing about the 20 MB PDF failure — three identical
+    lines naming a concept the user has never heard of.
+
+    Named rather than inlined at the call site so the string is testable without
+    a workflow environment.
+    """
+    cause = error.cause
+    if isinstance(cause, TimeoutError):
+        what = plan.title or plan.uri or "This document"
+        return (
+            f"{what} took too long to process and was stopped after"
+            f" {int(_INGEST_TIMEOUT.total_seconds() // 60)} minutes."
+            " Very large or scanned documents can exceed it — try splitting it into"
+            " smaller documents, or removing pages that are images rather than text."
+        )
+    return _error_message(error)
 
 
 def _run_error(error: BaseException) -> RunError:
@@ -1573,7 +1599,7 @@ class KbIngestWorkflow:
                 KbIngestFail(
                     workspace_id=inp.workspace_id,
                     document_id=inp.document_id,
-                    error=_error_message(error),
+                    error=_ingest_error_message(error, plan),
                 ),
                 start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
                 retry_policy=_HOUSEKEEPING_RETRY,

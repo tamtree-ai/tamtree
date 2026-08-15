@@ -36,6 +36,18 @@ __all__ = [
 
 # 25 MB per source document — well under the object-store limits, generous for
 # text/markdown/PDF while keeping a single ingest activity bounded.
+#
+# "Bounded" was aspirational until 2026-08. The ingest activity declared a
+# 30-minute budget and never called `activity.heartbeat`, so one document really
+# had 90 seconds for fetch → parse → chunk → embed → upsert, and this cap
+# advertised roughly an order of magnitude more than the pipeline could deliver.
+# `changes/2026-08-14-kb-large-documents` made the budget real: the beat is
+# threaded and called, the parse runs off the event loop, embedding is sliced
+# into provider-sized requests and the upsert writes many rows per statement.
+# The number here did not move because the pipeline came up to meet it.
+#
+# Mirrored by `MAX_DOCUMENT_UPLOAD_BYTES` in `packages/frontend/src/lib/knowledge.ts`
+# so the dropzone can refuse without a round trip. This one is the gate.
 MAX_DOCUMENT_BYTES = 25 * 1024 * 1024
 
 #: Identifies the crawler to `robots.txt`. A real token rather than a browser

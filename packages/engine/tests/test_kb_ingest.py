@@ -6,6 +6,7 @@ fail (then re-raise) when ingestion errors — with time-skipping and fakes."""
 
 import contextlib
 from collections.abc import AsyncIterator, Callable
+from typing import Any
 
 import pytest
 from tamtree_engine import EngineSettings, RuntimeContext
@@ -18,11 +19,11 @@ from tamtree_engine.models import (
 )
 from tamtree_engine.runtime import TQ_DEFAULT
 from tamtree_engine.temporal import create_worker
-from tamtree_engine.workflows import KbIngestWorkflow
+from tamtree_engine.workflows import KbIngestWorkflow, _ingest_error_message
 from tamtree_sdk import PluginRegistry
 from temporalio.client import Client, WorkflowFailureError
 from temporalio.contrib.pydantic import pydantic_data_converter
-from temporalio.exceptions import ApplicationError
+from temporalio.exceptions import ActivityError, ApplicationError
 from temporalio.testing import WorkflowEnvironment
 
 
@@ -156,6 +157,61 @@ async def test_run_ingest_hands_the_activity_heartbeat_to_the_seam(client: Clien
             task_queue=TQ_DEFAULT,
         )
     assert ingestor.heartbeats and all(beat is not None for beat in ingestor.heartbeats)
+
+
+def _activity_error(cause: BaseException) -> ActivityError:
+    """An `ActivityError` wrapping `cause`, with the event bookkeeping Temporal
+    requires and this test does not care about."""
+    error = ActivityError(
+        "activity failed",
+        scheduled_event_id=1,
+        started_event_id=2,
+        identity="test",
+        activity_type="run_ingest",
+        activity_id="1",
+        retry_state=None,
+    )
+    error.__cause__ = cause
+    return error
+
+
+def _plan(**overrides: Any) -> IngestPlan:
+    return IngestPlan(
+        workspace_id="ws-1",
+        kb_id="kb-1",
+        document_id="doc-1",
+        embed_profile="fake",
+        chunk_target_tokens=800,
+        chunk_overlap_pct=15,
+        source_kind="upload",
+        source_config={},
+        **overrides,
+    )
+
+
+def test_a_timeout_is_reported_as_a_size_problem_not_a_temporal_one() -> None:
+    """T4.1. What reached the user was `activity Heartbeat timeout`.
+
+    That names a Temporal mechanism, says nothing about their document, and
+    gives no hint that size was the cause — and `_INGEST_RETRY` printed it three
+    times. The replacement has to name the document and say what to do about it.
+    """
+    message = _ingest_error_message(
+        _activity_error(TimeoutError("Heartbeat timeout")),
+        _plan(title="Medical Diagnosis Manual"),
+    )
+
+    assert "Medical Diagnosis Manual" in message
+    assert "30 minutes" in message
+    assert "Heartbeat" not in message
+    assert "timeout" not in message.lower() or "took too long" in message
+
+
+def test_a_non_timeout_failure_keeps_the_pipelines_own_message() -> None:
+    """Everything else already reads better as whatever was raised — the drift
+    guard's "re-index this knowledge base" being the clearest example."""
+    failed = _activity_error(ApplicationError("Embedding model changed (was a, now b)."))
+    assert _ingest_error_message(failed, _plan()) == "Embedding model changed (was a, now b)."
 
 
 async def test_ingest_failure_records_error_and_raises(client: Client) -> None:

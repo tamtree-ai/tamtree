@@ -2180,13 +2180,23 @@ function FlowCanvasInner({
     [memberGraph, selectedId],
   );
 
-  /* Task 2.3: the read-through capability strip targets the crew lead. `undefined`
-     means "don't show it" (pipeline, or the selected node isn't the lead); `null`
-     means the lead is selected but has no agent yet (empty-state tile); a string
-     is the referenced agent id. */
+  /* Task 2.3 / W3: the read-through capability strip targets the crew lead
+     (crew canvases only) or an `agent_step` (any canvas — it's an ordinary
+     pipeline node, not crew-gated). `undefined` means "don't show it" (no
+     selection, or the selected node is neither); `null` means the node is
+     selected but has no agent configured yet (empty-state tile); a string is
+     the referenced agent id.
+     Deliberately NOT expressed as "widen CREW_LEAD_TYPES" — that set is also
+     used to *exclude* lead types from the pipeline Add-Step palette
+     (`palette-mode.ts`'s `pipelineSections`, this file's `excludeTypes`
+     prop below); adding `tamtree.agent_step` to it would make "Agent step"
+     disappear from every pipeline's own node picker. */
   const readthroughAgentId = useMemo<string | null | undefined>(() => {
-    if (definition.flow_type !== 'crew') return undefined;
-    if (!selected || !CREW_LEAD_TYPES.has(selected.data.instance.type)) return undefined;
+    if (!selected) return undefined;
+    const type = selected.data.instance.type;
+    const isCrewLead = definition.flow_type === 'crew' && CREW_LEAD_TYPES.has(type);
+    const isAgentStep = type === 'tamtree.agent_step';
+    if (!isCrewLead && !isAgentStep) return undefined;
     const id = selected.data.instance.params.agent_id;
     return typeof id === 'string' && id.trim() ? id : null;
   }, [definition.flow_type, selected]);
@@ -3058,7 +3068,13 @@ function FlowCanvasInner({
             </button>
           </div>
         )}
-        {run && selectedId && run.nodes[selectedId] && (
+        {/* W3: the strip and the run-output drawer both anchor bottom-of-canvas,
+            and now that agent_step can carry a strip too they collide often (a
+            step that just ran is exactly when it's selected). The plan calls
+            this explicitly: the strip wins — capabilities are config-time, the
+            drawer is run-time, and the drawer's information is a click away
+            once selection moves off the strip-bearing node. */}
+        {run && selectedId && run.nodes[selectedId] && readthroughAgentId === undefined && (
           <OutputDrawer
             runId={run.runId}
             nodeId={selectedId}

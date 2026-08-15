@@ -124,9 +124,9 @@ function tileState(runStatus: RunStatus, lint: boolean, selected: boolean): Tile
  *  flush — the opposite of the emphasis a finished run should get). Ring
  *  colour is `color-mix(… 16%, transparent)` off the outcome colour itself
  *  (`--good`/`--danger`), matching idle's formula exactly — **not** the
- *  `-soft` tokens: those are pre-mixed near-white pastels (`--good-soft` is
- *  `#eefaf7`, close to `--canvas-bg`'s `#f6f7f9`) meant for opaque fills like
- *  the failure-text badge below, so using one as a shadow colour renders an
+ *  `-soft` tokens: those are pre-mixed near-white pastels (`--good-soft`
+ *  renders barely distinguishable from `--canvas-bg`) meant for opaque fills
+ *  like the failure-text badge below, so using one as a shadow colour renders an
  *  almost-invisible near-white ring on the near-white canvas — confirmed via
  *  computed styles in a live run: the rule applied, the ring just wasn't
  *  there to see. `color-mix` against a saturated source is what makes idle's

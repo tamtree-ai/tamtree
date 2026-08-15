@@ -135,7 +135,11 @@ const STATE_CLASS: Record<TileState, string> = {
   running: 'border-[3px] border-brand tamtree-tile-running',
   errored:
     'border-[3px] border-danger shadow-[0_0_0_4px_color-mix(in_srgb,var(--danger)_16%,transparent)]',
-  warn: 'border-[3px] border-warn',
+  /* Missed when `succeeded`/`errored` picked up their ring "after launch"
+     (see the comment above) — `warn` kept the bare 3px border, so a lint-
+     flagged tile alone had no halo and read as flatter than every other
+     state, idle included. Same formula, `--warn` swapped in. */
+  warn: 'border-[3px] border-warn shadow-[0_0_0_4px_color-mix(in_srgb,var(--warn)_16%,transparent)]',
   selected:
     'border-2 border-brand -translate-y-0.5 shadow-[0_0_0_5px_rgba(var(--brand-rgb),.28),0_10px_22px_-8px_rgba(17,24,39,.22)]',
   succeeded:
@@ -248,13 +252,23 @@ export function PortHandle({
  *  radius) as a literal Tailwind string — pinned and lint are different sizes
  *  now (W2.5 grew the pinned badge to the mock's 22px/radius-7; lint stays the
  *  original 19px circle), so there is no longer one shared geometry to derive
- *  from the corner alone. */
+ *  from the corner alone.
+ *
+ *  `tooltip`, when given, layers a rich hover/focus bubble on top of the bare
+ *  `title` fallback — a 19px circle is a small, easy-to-miss target, and the
+ *  browser's native title tooltip only appears after its own ~1s hover delay
+ *  and never on keyboard focus. It reuses `components/ui/tooltip.tsx`'s own
+ *  markup rather than that component itself: `Tooltip` wraps its trigger in
+ *  an extra `position: relative` span, which would split this badge's
+ *  position/role/testable classes across two elements; kept to one element
+ *  here so every existing query against the badge itself still resolves. */
 function Badge({
   placement,
   className,
   title,
   role,
   ariaLabel,
+  tooltip,
   children,
 }: {
   placement: string;
@@ -262,16 +276,34 @@ function Badge({
   title?: string;
   role?: string;
   ariaLabel?: string;
+  tooltip?: string;
   children: React.ReactNode;
 }) {
+  const [tooltipOpen, setTooltipOpen] = useState(false);
   return (
     <span
       role={role}
       aria-label={ariaLabel}
       title={title}
+      tabIndex={tooltip ? 0 : undefined}
+      onMouseEnter={tooltip ? () => setTooltipOpen(true) : undefined}
+      onMouseLeave={tooltip ? () => setTooltipOpen(false) : undefined}
+      onFocus={tooltip ? () => setTooltipOpen(true) : undefined}
+      onBlur={tooltip ? () => setTooltipOpen(false) : undefined}
       className={cn('absolute z-[2] flex items-center justify-center border-2 border-page', placement, className)}
     >
       {children}
+      {tooltip && (
+        <span
+          role="tooltip"
+          className={cn(
+            'glass pointer-events-none absolute bottom-[calc(100%+8px)] left-1/2 z-40 w-[220px] -translate-x-1/2 rounded-md border border-line-2 px-3 py-2.5 text-left text-xs leading-[1.45] font-normal text-ink shadow-pop transition-[opacity,transform] duration-[var(--fast)] [transition-timing-function:var(--ease)]',
+            tooltipOpen ? 'translate-y-0 opacity-100' : 'translate-y-[3px] opacity-0',
+          )}
+        >
+          {tooltip}
+        </span>
+      )}
     </span>
   );
 }
@@ -501,6 +533,7 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
             role="alert"
             title={lintMessage}
             ariaLabel={lintMessage}
+            tooltip={lintMessage}
             className="bg-warn text-white"
           >
             <TriangleAlert size={11} strokeWidth={2.4} aria-hidden />

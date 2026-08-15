@@ -177,6 +177,28 @@ describe('badge corners', () => {
     expect(within(tile(container)).queryByLabelText(/^Note:/)).toBeNull();
   });
 
+  /* The bare `title` fallback is unreliable on a 19px target — the browser's
+     own ~1s hover delay and no keyboard-focus support at all — so the lint
+     badge also carries a rich bubble, opened by hover *and* focus like every
+     other tooltip in the app. */
+  it('opens a tooltip bubble with the lint message on hover and focus', () => {
+    renderNode({ lintMessage: 'this step is unreachable' });
+    const lint = screen.getByRole('alert');
+    const bubble = screen.getByRole('tooltip');
+    expect(bubble.textContent).toBe('this step is unreachable');
+    expect(bubble.className).toContain('opacity-0');
+
+    fireEvent.mouseEnter(lint);
+    expect(bubble.className).toContain('opacity-100');
+    fireEvent.mouseLeave(lint);
+    expect(bubble.className).toContain('opacity-0');
+
+    fireEvent.focus(lint);
+    expect(bubble.className).toContain('opacity-100');
+    fireEvent.blur(lint);
+    expect(bubble.className).toContain('opacity-0');
+  });
+
   /* W4: the note badge fills the bottom-left corner the header long reserved
      for it — only when `instance.note` is non-empty. */
   it('shows a note badge bottom-left when the step has a note', () => {

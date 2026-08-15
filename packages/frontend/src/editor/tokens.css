@@ -36,27 +36,42 @@
   --motion-duration-short: 200ms;
   --motion-duration-moderate: 350ms;
   --motion-duration-slow: 600ms;
+  /* W2.5: three durations lifted verbatim from "Workflow Canvas 03" that don't
+     fit the four-step vocabulary above — each is one specific looping mock
+     animation, not a reusable job, so each gets its own name rather than being
+     rounded onto `slow`. All three are zeroed under reduced motion below,
+     same as the four above. */
+  --motion-duration-ring: 1600ms;
+  --motion-duration-dot-pulse: 1100ms;
+  --motion-duration-edge-flow: 700ms;
   /* Identical curve to index.css's `--ease`. Two easings that are *nearly* the
      same read as a bug in whichever one you notice second. */
   --motion-easing-standard: cubic-bezier(0.2, 0.6, 0.3, 1);
   --motion-easing-enter: cubic-bezier(0, 0, 0.2, 1);
   --motion-easing-exit: cubic-bezier(0.4, 0, 1, 1);
 
-  /* Edges — resting, traversed-by-a-run, and the hot/insert state. The three
-     weights are the mock's; 2.25px for traversed is deliberate (it reads as
-     "heavier" beside 2px without the jump to 3px, which is reserved for hot). */
+  /* Edges — resting, traversed-by-a-run, and the hot/insert state.
+     W2.5: `--edge-w` moved to 2.5px, "Workflow Canvas 03"'s idle weight (the
+     colour stays the audited `--edge`/`--edge-done` pair — see `DataEdge.tsx`'s
+     header). `--edge-w-done` moved with it, 2.25px → 2.75px, to stay the
+     "heavier than idle, short of hot" step it was chosen to be — 2.25 sat
+     *below* the new 2.5px idle weight, which would have made a traversed edge
+     read thinner than a resting one. */
   --edge: #7c8ba1;
   --edge-done: #5b6b82;
-  --edge-w: 2px;
-  --edge-w-done: 2.25px;
+  --edge-w: 2.5px;
+  --edge-w-done: 2.75px;
   --edge-w-hot: 3px;
 
   /* The canvas dot grid. Not `--grid`: that token is shared with the chart
      gridlines on /trust and the insights bars, where near-invisible is the
      correct answer. A canvas needs its ground to actually read as ground — it's
      what tells you the surface is infinite and gives panning something to move
-     against — so it gets its own value, a step darker. */
-  --canvas-dot: #dbe2ea;
+     against — so it gets its own value, a step darker.
+     Retuned 2026-08-15 (W2.5) to match "Workflow Canvas 03"'s ground — the mock's
+     own `#cdd3dd` at 22px/1.3px, which reads a step more present than the prior
+     `#dbe2ea`/24px/1px pairing. */
+  --canvas-dot: #cdd3dd;
 }
 
 /* Dark — the two blocks below must stay identical to each other (copy-paste
@@ -66,51 +81,88 @@
   :root:not([data-theme='light']) {
     --edge: #5a6b85;
     --edge-done: #7c8ba1;
-    --canvas-dot: #263141;
+    --canvas-dot: #2c3947;
   }
 }
 :root[data-theme='dark'] {
   --edge: #5a6b85;
   --edge-done: #7c8ba1;
-  --canvas-dot: #263141;
+  --canvas-dot: #2c3947;
 }
 
-/* The running tile's pulse. A halo that expands and fades out of the tile's
-   own border, rather than a spinner or a colour cycle: it reads at any zoom,
+/* The running tile's halo. A ring that expands and fades from the tile's own
+   border, rather than a spinner or a colour cycle: it reads at any zoom,
    costs one composited property, and doesn't compete with the spinner badge in
-   the corner (which says *which* signal this is; the pulse says "live"). */
-@keyframes tamtree-run-pulse {
+   the corner (which says *which* signal this is; the ring says "live").
+   W2.5: replaces the old `tamtree-run-pulse` (a two-stop box-shadow pulse) with
+   "Workflow Canvas 03"'s `wfring` — one continuous 0→12px expansion, ease-out,
+   1.6s. The class name stays `tamtree-tile-running`; only the keyframe body and
+   timing changed, so nothing that toggles the class needed to move. */
+@keyframes tamtree-tile-ring {
   0% {
-    box-shadow:
-      0 0 0 0 rgba(var(--brand-rgb), 0.45),
-      0 0 0 2px var(--brand);
-  }
-  70% {
-    box-shadow:
-      0 0 0 12px rgba(var(--brand-rgb), 0),
-      0 0 0 2px var(--brand);
+    box-shadow: 0 0 0 0 rgba(var(--brand-rgb), 0.4);
   }
   100% {
-    box-shadow:
-      0 0 0 0 rgba(var(--brand-rgb), 0),
-      0 0 0 2px var(--brand);
+    box-shadow: 0 0 0 12px rgba(var(--brand-rgb), 0);
   }
 }
 .tamtree-tile-running {
-  animation: tamtree-run-pulse var(--motion-duration-slow) var(--motion-easing-standard) infinite;
+  animation: tamtree-tile-ring var(--motion-duration-ring) var(--motion-easing-exit) infinite;
+}
+
+/* The running status dot (top-right corner badge). Mock's `wfpulse`: a soft
+   opacity/scale breathe that says "this one, right now" without competing with
+   the ring's own expansion — the ring reads at a glance, the dot rewards a
+   closer look. */
+@keyframes tamtree-dot-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(0.7);
+  }
+}
+.tamtree-status-pulse {
+  animation: tamtree-dot-pulse var(--motion-duration-dot-pulse) ease-in-out infinite;
 }
 
 /* The edge feeding the step that is running right now. A marching dash rather
    than a pulse or a glow: it has a *direction*, which is the whole point —
-   following the moving line is how you read where a run has got to. */
+   following the moving line is how you read where a run has got to.
+   W2.5: dash pattern and speed retuned to the mock's `wfdash` (8 6 at 0.7s,
+   was 7 8 at 600ms) — its own named duration, not `slow`, because nothing else
+   shares this exact cadence. */
 @keyframes tamtree-edge-flow {
   to {
-    stroke-dashoffset: -26;
+    stroke-dashoffset: -24;
   }
 }
 .tamtree-edge-flowing {
-  stroke-dasharray: 7 8;
-  animation: tamtree-edge-flow var(--motion-duration-slow) linear infinite;
+  stroke-dasharray: 8 6;
+  animation: tamtree-edge-flow var(--motion-duration-edge-flow) linear infinite;
+}
+
+/* The insert "+" popping onto a hovered/hot edge midpoint. An entrance, not a
+   loop — it plays once when the affordance becomes hot, mirroring `wfpop`'s
+   overshoot so the button feels pressed into place rather than faded in. */
+@keyframes tamtree-insert-pop {
+  from {
+    transform: scale(0.3);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.12);
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+.tamtree-insert-pop {
+  animation: tamtree-insert-pop var(--motion-duration-moderate) var(--motion-easing-enter);
 }
 
 /* A step spliced into an existing connection, and the connections it was wired
@@ -173,13 +225,21 @@
     --motion-duration-short: 0ms;
     --motion-duration-moderate: 0ms;
     --motion-duration-slow: 0ms;
+    --motion-duration-ring: 0ms;
+    --motion-duration-dot-pulse: 0ms;
+    --motion-duration-edge-flow: 0ms;
   }
-  /* The pulse becomes the static halo it would otherwise animate towards, so
+  /* The ring becomes the static halo it would otherwise animate towards, so
      "this step is running" is still visible — reduced motion means less
      movement, not less information. */
   .tamtree-tile-running {
     animation: none;
     box-shadow: 0 0 0 3px var(--brand);
+  }
+  /* The dot keeps its resting opacity and scale — still "running" by colour
+     and position, just not breathing. */
+  .tamtree-status-pulse {
+    animation: none;
   }
   /* The dash goes too — but the edge keeps the brand colour and the hot
      weight `DataEdge` already gave it, so "this is the live edge" survives
@@ -196,5 +256,8 @@
   .tamtree-edge-entering {
     animation: none;
     stroke-dasharray: none;
+  }
+  .tamtree-insert-pop {
+    animation: none;
   }
 }

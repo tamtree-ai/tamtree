@@ -29,7 +29,9 @@ async function signIn(page: Page) {
 const edgePaths = (page: Page) => page.locator('.react-flow__edge-path');
 
 test.describe('canvas v4 live run layer', () => {
-  test('edges carry the tokens, an arrowhead and orthogonal routing', async ({ page }) => {
+  /* W2.5 reverses this test's old name: no arrowhead, bezier not orthogonal —
+     see `DataEdge.tsx`'s header for why. */
+  test('edges carry the tokens, no arrowhead, and bezier routing', async ({ page }) => {
     await signIn(page);
     await page.goto('/flows');
     await page.getByText('Set fields with expressions').click();
@@ -44,18 +46,15 @@ test.describe('canvas v4 live run layer', () => {
         marker: el.getAttribute('marker-end'),
         d: el.getAttribute('d') ?? '',
       }));
-    expect(edge.marker).toMatch(/^url\(#tamtree-arrow-/);
-    expect(edge.width).toBe('2px'); // --edge-w
+    expect(edge.marker).toBeNull();
+    expect(edge.width).toBe('2.5px'); // --edge-w
     expect(edge.stroke).not.toBe('rgba(0, 0, 0, 0)');
-    // Orthogonal, not bezier.
-    expect(edge.d).not.toContain('C');
+    // Bezier, not orthogonal.
+    expect(edge.d).toContain('C');
+    expect(edge.d).not.toContain('L');
 
-    // The arrowhead is actually painted, and light rather than a barb.
-    const marker = await page
-      .locator('marker path')
-      .first()
-      .evaluate((el) => el.getAttribute('stroke-width'));
-    expect(Number(marker)).toBeLessThanOrEqual(2);
+    // No `<marker>` is drawn at all now.
+    expect(await page.locator('marker').count()).toBe(0);
   });
 
   test('a run walks the edges and the progress bar, and stops honestly', async ({ page }) => {
@@ -94,11 +93,13 @@ test.describe('canvas v4 live run layer', () => {
         width: parseFloat(getComputedStyle(el).strokeWidth),
         stroke: (el as SVGElement).style.stroke,
       }));
-    // `--edge-w-done` is 2.25, but the viewport's zoom is rarely exactly 1
-    // after a fit, and the resolved SVG stroke width scales with it — so this
-    // asserts the band between resting (2) and hot (3), not a literal.
-    expect(done.width).toBeGreaterThan(2);
-    expect(done.width).toBeLessThan(2.5);
+    // `--edge-w-done` is 2.75 (W2.5: up from 2.25, to stay heavier than the
+    // resting 2.5 idle weight it moved with), but the viewport's zoom is
+    // rarely exactly 1 after a fit, and the resolved SVG stroke width scales
+    // with it — so this asserts the band between resting (2.5) and hot (3),
+    // not a literal.
+    expect(done.width).toBeGreaterThan(2.5);
+    expect(done.width).toBeLessThan(3);
     expect(done.stroke).toBe('var(--edge-done)');
     // `<1s` is a real answer, not a missing one — a three-step flow of local
     // nodes finishes inside a second on a warm machine, and `formatElapsed`

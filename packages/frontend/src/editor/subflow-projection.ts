@@ -168,7 +168,8 @@ export function projectSubflow({
        retain *measured* dimensions across renders for re-projected objects
        (fresh references every render). Without these the whole frame would be
        `visibility:hidden` forever — the same trap `member-dims.ts` documents.
-       The tile is a fixed 72×72 box, so these are exact, not estimates. */
+       The tile is a fixed `TILE_SIZE`×`TILE_SIZE` box, so these are exact,
+       not estimates. */
     initialWidth: TILE_SIZE,
     initialHeight: TILE_SIZE,
     /* Above the frame they sit in, which is itself lifted above the parent's

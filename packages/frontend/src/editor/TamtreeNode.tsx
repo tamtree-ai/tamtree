@@ -1,33 +1,39 @@
 /**
- * Canvas node — a 72×72 icon tile with its name on a pill below it.
+ * Canvas node — a 60×60 icon tile with its name as plain text below it.
  *
  * It used to be a 190px card carrying an icon, a title, a subtitle, an id row
  * and a lint banner. A canvas of those is a canvas of paragraphs: at eight
  * steps you are reading, not seeing, and the shape of the workflow — the thing
  * the canvas exists to show — is buried in text. The tile inverts that. Colour
- * and drawing carry identity, the pill carries the name, and everything else
- * is a badge, a chip, or nothing at all.
+ * and drawing carry identity, the name and a single meta line carry the rest,
+ * and everything else is a badge, a chip, or nothing at all.
  *
  * ## Geometry is constant
  *
- * 72×72, radius 18, in every single state. Selection is a ring, a shadow and a
- * GPU `transform: scale()`; run outcomes swap the border *colour and width*
- * within the same box. Nothing here ever changes layout size, so the label pill
+ * 60×60, radius 18, in every single state (W2.5: down from 72, and selection
+ * no longer scales — "Workflow Canvas 03" is the literal form here, see the
+ * subproject plan's "three decisions"). Run outcomes swap the border *colour
+ * and width* within the same box; selection swaps the border colour and adds a
+ * ring shadow. Nothing here ever changes layout size, so the label stack below
  * never reflows and a row of tiles never shifts as a run walks through it.
  *
  * ## Badge corners — one badge per corner, fixed
  *
- *     top-left      pinned
- *     top-right     lint / warning
- *     bottom-right  run status (running · succeeded · failed)
+ *     top-left      pinned (always visible — pinning changes what a test run
+ *                   does, so unlike the mock's hover-gated notes badge it
+ *                   cannot be hover-gated)
+ *     top-right     run status — a small coloured dot (running · succeeded ·
+ *                   failed), per the mock's own corner
+ *     bottom-right  lint / warning (swapped down from top-right in W2.5 to
+ *                   make room for the mock's status dot)
  *     bottom-left   RESERVED — the note affordance (deferred: `NodeInstance`
  *                   has no UI-metadata field, so a note is a FlowDefinition
  *                   schema change, not presentation). Left empty on purpose so
  *                   notes can land later without a redesign.
  *
  * Trigger health is the one signal that is *not* a corner badge — it is a
- * status dot on the label pill, because it describes the trigger's standing
- * over time rather than this run, and the corners are about this run.
+ * status dot inline after the name, because it describes the trigger's
+ * standing over time rather than this run, and the corners are about this run.
  *
  * ## State precedence — exactly one state is active
  *
@@ -60,13 +66,14 @@ import { isChildFlowStep, subflowSubtitle, type SubflowSummary } from './subflow
 import { Glyph, NodeIcon } from './node-icons';
 import { DATA_PORT_TYPES, PORT_COLORS } from './ports';
 import { splitTags, tileTags } from './tile-tags';
-import { LABEL_COLLAPSE_ZOOM, TILE_RADIUS, TILE_SIZE, tileFor } from './tiles';
+import { LABEL_COLLAPSE_ZOOM, TILE_RADIUS, TILE_SIZE, tileFor, tileWash } from './tiles';
 import { TONE_DOT, healthBadge } from './trigger-health';
 import type { PortSpec, RunStatus } from './types';
 
-/** The icon:tile ratio. 44 on 72 — an earlier 30px read as timid, a decorative
- *  mark on a coloured square rather than the thing the tile is *of*. */
-const ICON_SIZE = 44;
+/** The icon:tile ratio. W2.5: 26 on 60 (was 44 on 72) — the mock's own value.
+ *  The ratio drops from 61% to 43%, which is what gives the mock's tile its
+ *  airy, less-cramped feel next to the old icon-filled square. */
+const ICON_SIZE = 26;
 
 type TileState =
   | 'running'
@@ -87,20 +94,27 @@ function tileState(runStatus: RunStatus, lint: boolean, selected: boolean): Tile
   return 'idle';
 }
 
-/** Border and shadow per state. Outcome borders are **3px whole pixels**:
- *  Chrome floors fractional widths, so a 2.5px "bold" border rendered
- *  indistinguishable from the resting hairline and the whole signal was lost.
- *  The resting border is a plain 1px for the same reason — `1.5px` computes to
- *  1px anyway, and a class that lies about its own value is worse than one
- *  that doesn't. Widths never move the box: `box-sizing: border-box` means the
- *  1px→3px swap happens inside the same constant 72×72. */
+/** Border and shadow per state. Outcome borders (running/errored/warn/
+ *  succeeded) are **3px whole pixels** and untouched by W2.5 — the mock never
+ *  covers run-outcome colouring at all (its own states are told apart only by
+ *  the status dot and the running halo), so this stays the vocabulary Tamtree
+ *  already had. Chrome floors fractional widths, so a 2.5px "bold" border
+ *  rendered indistinguishable from the resting hairline and the whole signal
+ *  was lost. Widths never move the box: `box-sizing: border-box` means the
+ *  1px→3px swap happens inside the same constant 60×60.
+ *
+ *  Idle and selected *are* W2.5, taken literally from the mock: idle rests on
+ *  shadow alone (no hover border-colour change) and lifts on hover; selected
+ *  is a genuine 2px brand border plus a soft brand ring, with no `scale()`. */
 const STATE_CLASS: Record<TileState, string> = {
   running: 'border-[3px] border-brand tamtree-tile-running',
   errored: 'border-[3px] border-danger shadow-[0_0_0_3px_var(--danger-soft)]',
   warn: 'border-[3px] border-warn',
-  selected: 'border border-brand shadow-[0_0_0_2px_var(--brand),var(--shadow-pop)] scale-[1.06]',
+  selected:
+    'border-2 border-brand shadow-[0_0_0_4px_rgba(var(--brand-rgb),.16),0_10px_22px_-8px_rgba(17,24,39,.22)]',
   succeeded: 'border-[3px] border-good',
-  idle: 'border hover:border-brand hover:shadow-[0_0_0_1px_var(--brand)]',
+  idle:
+    'border shadow-[0_4px_12px_-6px_rgba(17,24,39,.18)] hover:shadow-[0_10px_22px_-8px_rgba(17,24,39,.26)] hover:-translate-y-0.5',
 };
 
 function offsetPercent(index: number, count: number): string {
@@ -117,12 +131,17 @@ export function PortHandle({
   count,
   direction,
   labeled,
+  ink,
 }: {
   port: PortSpec;
   index: number;
   count: number;
   direction: 'in' | 'out';
   labeled: boolean;
+  /** W2.5: the tile's category ink, for the "out" border rule below. Omitted
+   *  by `SubflowGroupNode` (a frame, not a tile) — its ports just keep the
+   *  neutral `PORT_COLORS.main` they always had. */
+  ink?: string;
 }) {
   const isData = DATA_PORT_TYPES.has(port.type);
   const position = isData
@@ -137,6 +156,26 @@ export function PortHandle({
     position === Position.Left || position === Position.Right
       ? { top: offset }
       : { left: offset };
+  /* W2.5: 11×11 (was 10), and the *in* border keeps `PORT_COLORS.main`
+     (already close to the mock's own in-port grey, read as `--ink-3` —
+     nothing to change).
+     The *out* border on a data port takes the category ink instead — a new
+     rule the mock introduces — so the port you leave from reads as "this
+     step", not as a generic data-port grey. `error`/`ai_*` ports keep their
+     own semantic colour (danger red, brand) in both directions; that
+     distinction predates the mock and isn't something it covers. */
+  const borderColor = direction === 'out' && port.type === 'main' && ink ? ink : PORT_COLORS[port.type];
+  /* The mock's 10.5px standoff: an 11px dot at `-16px` on the axis-normal
+     side has its centre 10.5px outside the tile edge. Only the two data
+     directions (left/right) get the explicit offset — the `ai_*` cluster
+     ports (top/bottom) aren't part of the mock's model and keep React Flow's
+     own default placement. */
+  const standoff =
+    position === Position.Left
+      ? { left: -16 }
+      : position === Position.Right
+        ? { right: -16 }
+        : {};
 
   return (
     <>
@@ -147,10 +186,11 @@ export function PortHandle({
         title={`${port.name} (${port.type})`}
         style={{
           ...placement,
-          width: 10,
-          height: 10,
+          ...standoff,
+          width: 11,
+          height: 11,
           background: 'var(--surface)',
-          border: `2px solid ${PORT_COLORS[port.type]}`,
+          border: `2px solid ${borderColor}`,
         }}
       />
       {/* Multi-port labels sit *outside* the tile now — inside a 72px box they
@@ -177,42 +217,55 @@ export function PortHandle({
   );
 }
 
-/** One corner badge. 19px circles ringed in the canvas colour so they read as
- *  applied *to* the tile rather than floating beside it. */
+/** A corner badge. Each caller supplies its own `placement` (position, size,
+ *  radius) as a literal Tailwind string — pinned and lint are different sizes
+ *  now (W2.5 grew the pinned badge to the mock's 22px/radius-7; lint stays the
+ *  original 19px circle), so there is no longer one shared geometry to derive
+ *  from the corner alone. */
 function Badge({
-  corner,
+  placement,
   className,
   title,
   role,
   ariaLabel,
   children,
 }: {
-  corner: 'tl' | 'tr' | 'br';
+  placement: string;
   className: string;
   title?: string;
   role?: string;
   ariaLabel?: string;
   children: React.ReactNode;
 }) {
-  const place =
-    corner === 'tl'
-      ? '-left-[7px] -top-[7px]'
-      : corner === 'tr'
-        ? '-right-[7px] -top-[7px]'
-        : '-right-[7px] -bottom-[7px]';
   return (
     <span
       role={role}
       aria-label={ariaLabel}
       title={title}
-      className={cn(
-        'absolute z-[2] flex h-[19px] w-[19px] items-center justify-center rounded-full border-2 border-page',
-        place,
-        className,
-      )}
+      className={cn('absolute z-[2] flex items-center justify-center border-2 border-page', placement, className)}
     >
       {children}
     </span>
+  );
+}
+
+/** W2.5: the run-status corner badge, restyled to the mock's small coloured
+ *  dot (was a 19px icon-in-circle spinner/check/cross). Colour and the
+ *  running pulse carry the state at this size; the icon didn't survive the
+ *  tile shrink well and the mock doesn't use one. The accessible role and
+ *  label are unchanged — `Running`/`Succeeded`/`Failed` still announce. */
+function StatusDot({ color, label, pulse = false }: { color: string; label: string; pulse?: boolean }) {
+  return (
+    <span
+      role="status"
+      aria-label={label}
+      title={label}
+      className={cn(
+        'absolute -right-[4px] -top-[4px] z-[2] h-[13px] w-[13px] rounded-full border-[2.5px] border-page',
+        pulse && 'tamtree-status-pulse',
+      )}
+      style={{ background: color, boxShadow: `0 0 0 2px color-mix(in srgb, ${color} 22%, transparent)` }}
+    />
   );
 }
 
@@ -316,6 +369,24 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
   const tooltip = `${typeName} · ${instance.id}`;
   const { shown, overflow } = splitTags(tileTags(instance));
 
+  /* W2.5: the meta line — the mock's single quiet line under the name. Two
+     things used to be separate pills (the KB/child-flow subtitle, the tag
+     strip); now they're one line, joined ' · ', in the same 11px meta style —
+     "the meta slot is a convergence, not a conflict" (subproject plan). The
+     danger tone belongs to the whole line when the subtitle carries it (a
+     dangling child-flow reference), never to an individual tag. */
+  const infoParts = [
+    ...(subtitle ? [subtitle.text] : []),
+    ...shown,
+    ...(overflow.length > 0 ? [`+${overflow.length}`] : []),
+  ];
+  const infoLine = infoParts.length > 0 ? infoParts.join(' · ') : null;
+  const infoTitle =
+    overflow.length > 0
+      ? [...(subtitle ? [subtitle.text] : []), ...shown, ...overflow].join(' · ')
+      : infoLine;
+  const infoDanger = subtitle?.tone === 'danger';
+
   const inputs = manifest?.inputs ?? [];
   const outputs = manifest?.outputs ?? [];
   const dataIn = inputs.filter((port) => DATA_PORT_TYPES.has(port.type));
@@ -356,14 +427,17 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
         )}
         style={{
           borderRadius: TILE_RADIUS,
-          background: tile.soft,
+          background: tileWash(tile.ink),
           color: tile.ink,
-          /* The resting border is the category ink dialled well back, so nine
-             categories side by side read as one system rather than nine
-             alerts. Set inline (not as a class) so the state classes above,
-             which set `border-color`, always win. */
-          ...(state === 'idle' || state === 'selected'
-            ? { borderColor: `color-mix(in srgb, ${tile.ink} 30%, transparent)` }
+          /* W2.5: the resting border is the category ink at 13% (was 30%) —
+             the mock's own `${ink}22` (13% alpha hex). Selected no longer
+             shares this: it now takes a genuine brand border from
+             `STATE_CLASS`, so the inline override only applies at rest.
+             Set inline (not as a class) so the outcome-state classes above,
+             which set `border-color` for running/errored/warn/succeeded,
+             always win over it. */
+          ...(state === 'idle'
+            ? { borderColor: `color-mix(in srgb, ${tile.ink} 13%, transparent)` }
             : {}),
         }}
       >
@@ -372,33 +446,27 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
         {/* -- badges: one per corner, ever (see header) -------------------- */}
         {pinned && (
           <Badge
-            corner="tl"
+            placement="-left-[9px] -top-[9px] h-[22px] w-[22px] rounded-sm"
             title="Test runs reuse this step’s pinned output"
             ariaLabel="Pinned"
             role="img"
             className="border-page bg-surface text-ink-3"
           >
-            <Glyph name="pin" size={10} strokeWidth={2} />
+            <Glyph name="pin" size={11} strokeWidth={2} />
           </Badge>
         )}
+        {runStatus === 'running' && <StatusDot color="var(--brand)" label="Running" pulse />}
+        {runStatus === 'succeeded' && <StatusDot color="var(--good)" label="Succeeded" />}
+        {runStatus === 'failed' && <StatusDot color="var(--danger)" label="Failed" />}
         {lintMessage && (
-          <Badge corner="tr" role="alert" title={lintMessage} ariaLabel={lintMessage} className="bg-warn text-white">
+          <Badge
+            placement="-right-[7px] -bottom-[7px] h-[19px] w-[19px] rounded-full"
+            role="alert"
+            title={lintMessage}
+            ariaLabel={lintMessage}
+            className="bg-warn text-white"
+          >
             <Glyph name="warn" size={11} strokeWidth={2.4} />
-          </Badge>
-        )}
-        {runStatus === 'running' && (
-          <Badge corner="br" role="status" ariaLabel="Running" className="bg-brand text-white">
-            <span className="h-[11px] w-[11px] animate-spin rounded-full border-2 border-white/40 border-t-white" />
-          </Badge>
-        )}
-        {runStatus === 'succeeded' && (
-          <Badge corner="br" role="status" ariaLabel="Succeeded" className="bg-good text-white">
-            <Glyph name="check" size={11} strokeWidth={2.6} />
-          </Badge>
-        )}
-        {runStatus === 'failed' && (
-          <Badge corner="br" role="status" ariaLabel="Failed" className="bg-danger text-white">
-            <Glyph name="cross" size={10} strokeWidth={2.6} />
           </Badge>
         )}
         {/* bottom-left is reserved for the note affordance — see header. */}
@@ -443,22 +511,27 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
         </button>
       )}
 
-      {/* -- the name, on a pill below the tile ---------------------------- */}
+      {/* -- the name, as plain text below the tile ------------------------ */}
       <div
-        className="pointer-events-none absolute left-1/2 z-[3] flex -translate-x-1/2 flex-col items-center gap-[5px]"
-        style={{ top: TILE_SIZE + 12 }}
+        className="pointer-events-none absolute left-1/2 z-[3] flex -translate-x-1/2 flex-col items-center gap-[2px]"
+        style={{ top: TILE_SIZE + 10 }}
       >
-        <span
-          className={cn(
-            'flex max-w-[150px] items-center gap-1 rounded-btn border border-line-2 bg-surface px-[9px] py-[3.5px]',
-            'text-sm font-[650] leading-none tracking-[-0.012em] text-ink',
-            collapsed ? 'justify-center' : 'whitespace-nowrap',
-          )}
-          title={tooltip}
-        >
-          {/* Zoomed out, the pill's text is unreadable — so it says one letter
-              and the tiles carry the shape of the workflow on their own. */}
-          <span className={collapsed ? '' : 'truncate'}>{collapsed ? label.charAt(0) : label}</span>
+        {/* W2.5: plain text, no pill — "Workflow Canvas 03"'s name treatment
+            taken literally (no background, no border). The trigger-health
+            dot used to live inside the pill next to the name; it still sits
+            right after it, just without the pill around either. */}
+        <span className="flex max-w-[150px] items-center gap-1">
+          <span
+            title={tooltip}
+            className={cn(
+              'text-sm font-bold leading-none tracking-[-0.01em] text-ink',
+              collapsed ? '' : 'truncate',
+            )}
+          >
+            {/* Zoomed out, the name is unreadable — so it says one letter and
+                the tiles carry the shape of the workflow on their own. */}
+            {collapsed ? label.charAt(0) : label}
+          </span>
           {badge && !collapsed && (
             <span
               role="status"
@@ -468,26 +541,6 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
             />
           )}
         </span>
-
-        {/* The KB a knowledge step is bound to, or the flow a child-flow step
-            runs — a second, quieter pill. It is the one subtitle worth the
-            vertical space: which base this step reads or writes, or which
-            child it runs, is not derivable from anything else on screen. A
-            dangling child reference is the one state that speaks up in danger
-            tone; it will not resolve itself. */}
-        {subtitle && !collapsed && (
-          <span
-            className={cn(
-              'max-w-[150px] truncate rounded-sm px-[7px] py-[2px] text-xs font-medium',
-              subtitle.tone === 'danger'
-                ? 'bg-danger-soft text-danger-ink'
-                : 'bg-surface-2 text-ink-2',
-            )}
-            title={subtitle.text}
-          >
-            {subtitle.text}
-          </span>
-        )}
 
         {/* T2.9: the visible way to expand a child flow in place. Double-tap
             and the context menu do the same thing; a canvas that only reveals
@@ -519,44 +572,18 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
           </button>
         )}
 
-        {!collapsed && shown.length > 0 && (
-          <span className="flex flex-nowrap items-center gap-1">
-            {shown.map((tag) => (
-              <span
-                key={tag}
-                title={tag}
-                style={{ background: tile.soft, color: tile.ink }}
-                className={cn(
-                  'max-w-[108px] overflow-hidden text-ellipsis whitespace-nowrap rounded-sm px-[7px] py-[2px]',
-                  'text-xs font-bold leading-[1.5]',
-                  // A hairline from the tag's own ink: without it the neutral
-                  // Data wash has no edge at all and stops reading as a pill.
-                  'border border-[color-mix(in_srgb,currentColor_22%,transparent)]',
-                )}
-              >
-                {tag}
-              </span>
-            ))}
-            {overflow.length > 0 && (
-              <span
-                title={overflow.join(' · ')}
-                className="rounded-sm border border-line-2 bg-surface px-[7px] py-[2px] text-xs font-bold leading-[1.5] tabular-nums text-ink-3"
-              >
-                +{overflow.length}
-              </span>
-            )}
-          </span>
-        )}
-
-        {/* W2: a ticking elapsed while this step actually runs — "1.2s",
-            refreshed once a second like `RunChip`. The br corner badge stays
-            the spinner (a 19px circle can't hold text); this is what tells you
-            *how long*, live, rather than after the fact. */}
+        {/* W2.5: the meta slot. One line, chosen by precedence — (1) running
+            → the W2 ticking elapsed, mono + brand-ink; (2) otherwise → the W1
+            last-run telemetry — plus at most one more line underneath it: (3)
+            the subtitle and tags, joined ' · '. A convergence, not a
+            conflict: this is exactly the line the mock already draws under
+            every node's name. */}
         {elapsed && !collapsed && (
           <span
             role="status"
             aria-label={`Running for ${elapsed}`}
-            className="rounded-sm bg-surface-2 px-[7px] py-[2px] text-xs font-semibold tabular-nums text-ink-2"
+            className="max-w-[150px] truncate text-xs font-semibold tabular-nums"
+            style={{ fontFamily: 'var(--font-mono)', color: 'var(--brand-ink)' }}
           >
             {elapsed}
           </span>
@@ -564,24 +591,40 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
 
         {/* W1: this step's last finished-run telemetry — "ran 2m ago · 180ms ·
             $0.002". History only: suppressed while this session's own run is
-            actively running this node (the badge/spinner owns the canvas
-            during a run), and returns the moment it stops. Selection-driven
+            actively running this node (the running elapsed above owns the
+            slot then), and returns the moment it stops. Selection-driven
             first, same `opacity-100`/`group-hover` split as the trailing `+`
             — a tablet's tap selects; a mouse can also just hover. */}
-        {data.lastRun && !collapsed && runStatus !== 'running' && (
+        {!elapsed && data.lastRun && !collapsed && runStatus !== 'running' && (
           <span
             role="status"
             title={data.lastRun.label}
             className={cn(
-              'max-w-[150px] truncate rounded-sm px-[7px] py-[2px] text-xs font-medium tabular-nums',
+              'max-w-[150px] truncate text-xs font-semibold tabular-nums',
               'transition-opacity duration-short ease-standard',
-              data.lastRun.tone === 'danger'
-                ? 'bg-danger-soft text-danger-ink'
-                : 'bg-surface-2 text-ink-2',
+              data.lastRun.tone === 'danger' ? 'text-danger-ink' : 'text-ink-3',
               selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
             )}
           >
             {data.lastRun.label}
+          </span>
+        )}
+
+        {/* The KB a knowledge step is bound to, the flow a child-flow step
+            runs, and the derived tags — one quieter line, folded together
+            rather than a stack of separate chips. Which base this step reads
+            or writes, or which child it runs, is not derivable from anything
+            else on screen. A dangling child reference is the one state that
+            speaks up in danger tone; it will not resolve itself. */}
+        {infoLine && !collapsed && (
+          <span
+            title={infoTitle ?? infoLine}
+            className={cn(
+              'max-w-[150px] truncate text-xs font-medium',
+              infoDanger ? 'text-danger-ink' : 'text-ink-3',
+            )}
+          >
+            {infoLine}
           </span>
         )}
 
@@ -625,6 +668,7 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
           count={dataOut.length}
           direction="out"
           labeled={dataOut.length > 1}
+          ink={tile.ink}
         />
       ))}
       {aiIn.map((port, index) => (

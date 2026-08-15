@@ -1822,7 +1822,9 @@ function FlowCanvasInner({
       const center = screenToFlowPosition(screen);
       addNode(manifest, {
         x: center.x - DROP_OFFSET.x + (slot % 4) * NODE_SLOT_W,
-        y: center.y - DROP_OFFSET.y + Math.floor(slot / 4) * (TILE_SIZE + 72),
+        // W2.5: 80 is the mock's own row pitch (its last gap is 170, others
+        // 180-230) — cosmetic, moves with the tile shrink rather than fighting it.
+        y: center.y - DROP_OFFSET.y + Math.floor(slot / 4) * (TILE_SIZE + 80),
       });
     },
     [addNode, appendAfter, composerBusy, nodes, screenToFlowPosition, selectedId],
@@ -3008,9 +3010,11 @@ function FlowCanvasInner({
           minZoom={0.25}
           className="bg-page"
         >
-          {/* 24px grid — one step up from the old 22, so the dots line up with
-              the 72px tile module (3 dots to a tile) instead of drifting. */}
-          <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--canvas-dot)" />
+          {/* W2.5: back to 22px/1.3px — "Workflow Canvas 03"'s own grid. The
+              72px tile module that motivated 24px is gone (tiles are 60px
+              now), so there's no alignment reason left to prefer 24 over the
+              mock's own value. */}
+          <Background variant={BackgroundVariant.Dots} gap={22} size={1.3} color="var(--canvas-dot)" />
           <CanvasFurniture selectedId={selectedId} showMiniMap={showMiniMap} />
         </ReactFlow>
         </CanvasActionsProvider>

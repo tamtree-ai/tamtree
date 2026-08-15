@@ -107,16 +107,17 @@ function renderNode(
 const tile = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-state]')!;
 
 describe('tile geometry', () => {
-  it('declares a constant 72×72 box', () => {
+  it('declares a constant 60×60 box', () => {
     const { container } = renderNode();
     const wrapper = tile(container).parentElement!;
-    expect(wrapper.style.width).toBe('72px');
-    expect(wrapper.style.height).toBe('72px');
+    expect(wrapper.style.width).toBe('60px');
+    expect(wrapper.style.height).toBe('60px');
   });
 
-  /* Selection is a ring, a shadow and a GPU scale — never a size change. If it
-     ever became one, every label pill below would reflow and a whole row of
-     tiles would shift the moment you clicked one. */
+  /* Selection is a ring and a shadow — never a size change (W2.5 also drops
+     the GPU `scale()` selection used to carry). If size ever moved, every
+     label line below would reflow and a whole row of tiles would shift the
+     moment you clicked one. */
   it('never changes its declared box across states', () => {
     const states: Partial<TamtreeNodeData>[] = [
       {},
@@ -128,15 +129,16 @@ describe('tile geometry', () => {
     for (const state of states) {
       const { container, unmount } = renderNode(state);
       const wrapper = tile(container).parentElement!;
-      expect(wrapper.style.width).toBe('72px');
-      expect(wrapper.style.height).toBe('72px');
+      expect(wrapper.style.width).toBe('60px');
+      expect(wrapper.style.height).toBe('60px');
       unmount();
     }
     const { container } = renderNode({}, true);
     const wrapper = tile(container).parentElement!;
-    expect(wrapper.style.width).toBe('72px');
-    expect(wrapper.style.height).toBe('72px');
-    expect(tile(container).className).toContain('scale-[1.06]');
+    expect(wrapper.style.width).toBe('60px');
+    expect(wrapper.style.height).toBe('60px');
+    expect(tile(container).className).toContain('border-2');
+    expect(tile(container).className).not.toContain('scale-[1.06]');
   });
 
   /* Chrome floors fractional border widths, so a "bold" 2.5px outcome border
@@ -152,7 +154,10 @@ describe('tile geometry', () => {
 });
 
 describe('badge corners', () => {
-  it('puts pinned top-left, lint top-right and run status bottom-right', () => {
+  /* W2.5: the corner law changed — status moved to top-right (a small dot,
+     per the mock) and lint moved down to bottom-right to make room for it.
+     Pinned stays top-left, now at the mock's 22px/radius-7 geometry. */
+  it('puts pinned top-left, run status top-right and lint bottom-right', () => {
     const { container } = renderNode({
       pinned: true,
       lintMessage: 'this step is unreachable',
@@ -161,12 +166,12 @@ describe('badge corners', () => {
     const pin = screen.getByLabelText('Pinned');
     const lint = screen.getByRole('alert');
     const status = screen.getByLabelText('Succeeded');
-    expect(pin.className).toContain('-left-[7px]');
-    expect(pin.className).toContain('-top-[7px]');
+    expect(pin.className).toContain('-left-[9px]');
+    expect(pin.className).toContain('-top-[9px]');
+    expect(status.className).toContain('-right-[4px]');
+    expect(status.className).toContain('-top-[4px]');
     expect(lint.className).toContain('-right-[7px]');
-    expect(lint.className).toContain('-top-[7px]');
-    expect(status.className).toContain('-right-[7px]');
-    expect(status.className).toContain('-bottom-[7px]');
+    expect(lint.className).toContain('-bottom-[7px]');
     // One badge per corner, and bottom-left stays free for the future note.
     expect(within(tile(container)).queryByTestId('note')).toBeNull();
   });
@@ -229,16 +234,17 @@ describe('tags', () => {
     });
   }
 
-  it('renders derived tags under the name', () => {
+  /* W2.5: tags no longer render as separate chips — they fold into the one
+     quiet meta line under the name, joined ' · '. */
+  it('renders derived tags under the name, joined into the meta line', () => {
     loopWith({ mode: 'batch', batch_size: 25 });
-    expect(screen.getByText('batch')).toBeInTheDocument();
-    expect(screen.getByText('batch 25')).toBeInTheDocument();
+    expect(screen.getByText('batch · batch 25')).toBeInTheDocument();
   });
 
-  it('collapses the remainder into a +N chip that lists them', () => {
+  it('folds the remainder into a trailing +N, listing the rest in the title', () => {
     loopWith({ mode: 'batch', batch_size: 25, max_iterations: 100 });
-    const more = screen.getByText('+1');
-    expect(more.title).toBe('max 100');
+    const meta = screen.getByText('batch · batch 25 · +1');
+    expect(meta.title).toBe('batch · batch 25 · max 100');
   });
 
   it('renders no tag strip at all when nothing is derived', () => {

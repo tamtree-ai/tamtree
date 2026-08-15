@@ -28,9 +28,12 @@ import { CATEGORY_ORDER } from './palette-mode';
 import type { NodeManifest } from './types';
 
 /** Tile geometry, constant in every state (see `TamtreeNode`). Selection is a
- *  ring, a shadow and a GPU `scale()` — never a size change, so the label pill
- *  below never reflows and a row of tiles never shifts. */
-export const TILE_SIZE = 72;
+ *  ring and a shadow — never a size change, so the label stack below never
+ *  reflows and a row of tiles never shifts.
+ *  W2.5: 60, down from 72 — "Workflow Canvas 03"'s size, taken literally (see
+ *  the subproject plan's "three decisions"). Selection also drops the GPU
+ *  `scale()` the 72px tile used: the mock doesn't scale on selection either. */
+export const TILE_SIZE = 60;
 export const TILE_RADIUS = 18;
 
 /** Horizontal room one step occupies. Wider than the tile because the *pill*
@@ -167,3 +170,17 @@ export function categoryTile(category: string): Tile {
 export const TILED_CATEGORIES: readonly string[] = CATEGORY_ORDER.filter(
   (category) => category in CATEGORY_TILE,
 );
+
+/** W2.5: the tile's fill. "Workflow Canvas 03"'s tiles are visibly pastel —
+ *  `#e6f7ee`, `#ece9fe`, `#ffece0` — and every one of them is its category ink
+ *  mixed ~12% into white. `Tile.soft` (the audited identity-ramp wash) is
+ *  near-white by design and swapping it in one-for-one would give a
+ *  colourless canvas that misses the mock badly. So this reproduces the
+ *  mock's *construction rule* — ink mixed 12% into the surface — rather than
+ *  its literal hexes: it keeps the audited hues, matches the mock's
+ *  saturation, and derives itself correctly in dark mode for free.
+ *  `Tile.soft` itself is untouched: the palette, picker and inspector header
+ *  still consume it and are out of this task's scope. */
+export function tileWash(ink: string): string {
+  return `color-mix(in srgb, ${ink} 12%, var(--surface))`;
+}

@@ -2,9 +2,10 @@
  * Canvas v4, PR 2 — the node tile, verified against the running app.
  *
  * The unit tests pin the contract; jsdom computes no layout, so these are the
- * assertions that need a real engine: the tile actually measures 72×72, its
- * geometry is byte-identical before and after selection, the resting border
- * resolves through `color-mix`, and the label pill collapses at zoom.
+ * assertions that need a real engine: the tile actually measures 60×60 (W2.5:
+ * down from 72), its geometry is byte-identical before and after selection,
+ * the resting border resolves through `color-mix`, and the name collapses at
+ * zoom.
  */
 
 import { expect, test, type Page } from '@playwright/test';
@@ -32,7 +33,7 @@ test.describe('canvas v4 tiles', () => {
     await openSeededFlow(page);
   });
 
-  test('every tile measures exactly 72×72 with an 18px radius', async ({ page }) => {
+  test('every tile measures exactly 60×60 with an 18px radius', async ({ page }) => {
     const boxes = await tiles(page).evaluateAll((els) =>
       els.map((el) => {
         const r = el.getBoundingClientRect();
@@ -41,15 +42,16 @@ test.describe('canvas v4 tiles', () => {
     );
     expect(boxes.length).toBeGreaterThan(1);
     for (const box of boxes) {
-      expect(box.w).toBe(72);
-      expect(box.h).toBe(72);
+      expect(box.w).toBe(60);
+      expect(box.h).toBe(60);
       expect(box.radius).toBe('18px');
     }
   });
 
-  /* The reason selection is a ring + shadow + GPU scale rather than a size
-     change: if the box moved, every pill below it would reflow and the whole
-     row would shift the moment you clicked one tile. */
+  /* W2.5: selection dropped the GPU `scale()` it used to carry — it's a
+     border colour and a ring shadow only now, taken literally from the mock.
+     The size-never-moves guarantee this test is named for still holds; it
+     just has one fewer mechanism to prove doesn't break it. */
   test('selecting a tile does not change its layout box', async ({ page }) => {
     const first = tiles(page).first();
     const before = (await first.boundingBox())!;
@@ -57,16 +59,18 @@ test.describe('canvas v4 tiles', () => {
 
     await first.click();
     await expect(first).toHaveAttribute('data-state', 'selected');
-    await page.waitForTimeout(300); // let the scale transition settle
+    await page.waitForTimeout(300); // let the shadow transition settle
 
-    // `scale()` is a paint-time transform, so the *offset* box is unmoved even
-    // though the rendered tile is 6% larger.
     const offsets = await first.evaluate((el) => ({
       w: (el as HTMLElement).offsetWidth,
       h: (el as HTMLElement).offsetHeight,
     }));
-    expect(offsets).toEqual({ w: 72, h: 72 });
-    expect(Math.round(before.width)).toBe(72);
+    expect(offsets).toEqual({ w: 60, h: 60 });
+    expect(Math.round(before.width)).toBe(60);
+    // The selected border is now genuinely brand-coloured (was ink-tinted,
+    // with the brand cue carried only by the ring shadow).
+    const border = await first.evaluate((el) => getComputedStyle(el).borderTopColor);
+    expect(border).not.toBe('rgba(0, 0, 0, 0)');
     // The neighbour never moved.
     expect(await tiles(page).nth(1).boundingBox()).toEqual(others);
   });
@@ -78,8 +82,9 @@ test.describe('canvas v4 tiles', () => {
         const s = getComputedStyle(el);
         return { color: s.borderTopColor, width: s.borderTopWidth };
       });
-    // color-mix at 30% resolves to a real, partially transparent colour —
-    // not `transparent`, not the raw ink, and not a browser default.
+    // W2.5: color-mix moved to 13% (was 30%) — still a real, partially
+    // transparent colour, not `transparent`, not the raw ink, and not a
+    // browser default.
     expect(border.color).not.toBe('rgba(0, 0, 0, 0)');
     expect(border.color).toMatch(/^(rgba?|color|oklab|oklch)\(/);
     // A hairline. Declared as 1px because Chrome floors fractional widths
@@ -112,7 +117,8 @@ test.describe('canvas v4 tiles', () => {
       w: el.getAttribute('width'),
       h: el.getAttribute('height'),
     }));
-    expect(size).toEqual({ w: '44', h: '44' });
+    // W2.5: 26 (was 44) — the icon:tile ratio dropped from 61% to 43%.
+    expect(size).toEqual({ w: '26', h: '26' });
   });
 
   test('the palette shows the same colours and drawings as the canvas', async ({ page }) => {
@@ -145,9 +151,9 @@ test.describe('canvas v4 tiles', () => {
       const s = getComputedStyle(el);
       return { w: s.borderTopWidth, c: s.borderTopColor, box: (el as HTMLElement).offsetWidth };
     });
-    // Whole-pixel bold border, and the box is still exactly 72.
+    // Whole-pixel bold border, and the box is still exactly 60.
     expect(border.w).toBe('3px');
-    expect(border.box).toBe(72);
+    expect(border.box).toBe(60);
     await page.screenshot({ path: `${SHOT_DIR}/tiles-after-run.png` });
   });
 

@@ -63,8 +63,9 @@ describe('projectSubflow geometry (T2.7)', () => {
     // measured ones for re-projected objects.
     const result = project(child([node('a', 0, 0)]));
     if (result.kind !== 'expanded') return;
-    expect(result.nodes[0].initialWidth).toBe(72);
-    expect(result.nodes[0].initialHeight).toBe(72);
+    // W2.5: TILE_SIZE moved 72 → 60.
+    expect(result.nodes[0].initialWidth).toBe(60);
+    expect(result.nodes[0].initialHeight).toBe(60);
   });
 
   it('makes everything inside read-only', () => {

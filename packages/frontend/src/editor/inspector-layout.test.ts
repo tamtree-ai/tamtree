@@ -3,11 +3,13 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import {
+  FLOAT_BOTTOM_CLASS,
+  FLOAT_INSET_CLASS,
+  FLOAT_INSET_PX,
   FLOAT_TOP_CLASS,
   INSPECTOR_DRAWER_CLASS,
   INSPECTOR_FORM_MAX_PX,
   INSPECTOR_FORM_MIN_PX,
-  INSPECTOR_INSET_PX,
   INSPECTOR_MAX_PX,
   INSPECTOR_MIN_PX,
   INSPECTOR_VW,
@@ -90,16 +92,19 @@ describe('the inspector width', () => {
 
   /* The column carries a card, not a form: floor it at the form's own minimum
      and the inset eats into that minimum from both sides. */
-  /* Every floating section in the editor — the card, the focus-mode pills, the
-     identity pill, the banners — starts at the same edge. Three at 12px and a
-     fourth at 24px reads as one of them having slipped. */
-  it('floats everything at the inset the card floats at', () => {
-    expect(FLOAT_TOP_CLASS).toBe(`top-${INSPECTOR_INSET_PX / 4}`); // Tailwind's 4px step
+  /* One gutter for everything that floats — the card, the focus-mode pills,
+     the identity pill, the banners, the minimap and zoom bar. One of them
+     sitting further in than the rest reads as a mistake, not as emphasis. */
+  it('draws every gutter from one number', () => {
+    const step = FLOAT_INSET_PX / 4; // Tailwind's 4px scale
+    expect(FLOAT_INSET_CLASS).toBe(`p-${step}`);
+    expect(FLOAT_TOP_CLASS).toBe(`top-${step}`);
+    expect(FLOAT_BOTTOM_CLASS).toBe(`bottom-${step}`);
   });
 
-  it('bounds the column wide enough for the form *and* its inset', () => {
-    expect(INSPECTOR_MIN_PX).toBe(INSPECTOR_FORM_MIN_PX + 2 * INSPECTOR_INSET_PX);
-    expect(INSPECTOR_MAX_PX).toBe(INSPECTOR_FORM_MAX_PX + 2 * INSPECTOR_INSET_PX);
+  it('bounds the panel box wide enough for the form *and* its gutter', () => {
+    expect(INSPECTOR_MIN_PX).toBe(INSPECTOR_FORM_MIN_PX + 2 * FLOAT_INSET_PX);
+    expect(INSPECTOR_MAX_PX).toBe(INSPECTOR_FORM_MAX_PX + 2 * FLOAT_INSET_PX);
   });
 
   /* The canvas asks for this width *before* the drawer has finished arriving,

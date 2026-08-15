@@ -836,7 +836,7 @@ export function FlowEditorPage() {
           'pointer-events-none absolute inset-x-3 z-30 flex flex-col items-center gap-2',
           // In focus mode the banners clear the pill row, which now starts a
           // gutter lower than it did; otherwise they float at the shared edge.
-          focusMode ? 'top-[76px]' : FLOAT_TOP_CLASS,
+          focusMode ? 'top-16' : FLOAT_TOP_CLASS,
         )}
       >
         <FlowIssuesBanner

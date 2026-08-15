@@ -52,12 +52,12 @@ test('the step panel docks beside the canvas, and closing it keeps the step', as
   await expect(panel).toBeVisible();
   await expect(panel).toHaveAttribute('data-open', 'true');
 
-  // A column at ~30vw, clamped to 408–608px, and comfortably the minority of
+  // A box at ~30vw, clamped to 384–584px, and comfortably the minority of
   // the editor — the canvas keeps the larger share. Polled rather than read
   // once: the panel opens as a drawer, so the first measurement is of a width
   // still sliding.
   const viewport = page.viewportSize()!;
-  const settled = Math.min(608, Math.max(408, viewport.width * 0.3));
+  const settled = Math.min(584, Math.max(384, viewport.width * 0.3));
   await expect
     .poll(async () => (await panel.boundingBox())!.width)
     .toBeCloseTo(settled, 0);
@@ -108,9 +108,9 @@ test('portrait tablet keeps the panel a column, at its floor width', async ({ pa
   await expect(panel).toBeVisible();
 
   // 30vw of 820px is under the floor, so the panel sits at its minimum — the
-  // form's own 360px plus the card's 24px inset on each side — and it is still
-  // a column, not a sheet: the canvas keeps the rest of the width.
-  await expect.poll(async () => (await panel.boundingBox())!.width).toBe(408);
+  // form's own 360px plus the 12px gutter on each side — and the canvas keeps
+  // the rest of the width beside it.
+  await expect.poll(async () => (await panel.boundingBox())!.width).toBe(384);
   const box = (await panel.boundingBox())!;
   expect(box.x).toBeGreaterThan(400);
   await page.screenshot({ path: `${SHOT_DIR}/tablet-docked.png` });

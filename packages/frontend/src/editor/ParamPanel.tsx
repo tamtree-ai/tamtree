@@ -1401,7 +1401,7 @@ export function ParamPanel({
   );
   if (!instance || !manifest) {
     return (
-      <aside className="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-panel items-center justify-center p-6 text-center text-sm text-ink-3">
+      <aside className="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel items-center justify-center p-6 text-center text-sm text-ink-3">
         Select a step to configure it.
       </aside>
     );
@@ -1584,7 +1584,7 @@ export function ParamPanel({
             );
 
   return (
-    <aside className="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-panel">
+    <aside className="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel">
       {/* Header: what this step is, which one it is, how it last did — and what
           you can do to it, in two bands on one ground: the step's own category
           colour. The verbs belong to the step as much as the name does, so the

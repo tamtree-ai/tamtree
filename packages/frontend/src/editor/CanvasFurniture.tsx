@@ -24,7 +24,9 @@
 import { MiniMap, useReactFlow, useStore } from '@xyflow/react';
 import { useCallback } from 'react';
 
+import { cn } from '../lib/utils';
 import type { CanvasNode } from './convert';
+import { FLOAT_BOTTOM_CLASS, FLOAT_INSET_PX } from './inspector-layout';
 import { tileFor } from './tiles';
 
 /** Breathing room left above the graph when fitting or focusing, so a framed
@@ -78,7 +80,7 @@ export interface CanvasFurnitureProps {
 export function CanvasFurniture({
   selectedId,
   showMiniMap = true,
-  rightInset = '0.75rem',
+  rightInset = `${FLOAT_INSET_PX}px`,
 }: CanvasFurnitureProps) {
   const { zoomIn, zoomOut, zoomTo, fitView } = useReactFlow();
   // Subscribe to the transform rather than polling `getZoom()` — the readout
@@ -100,7 +102,11 @@ export function CanvasFurniture({
       /* `right` is inline because it is computed; the transition matches the
          panel's drawer, so the corner travels with it rather than jumping to
          its new home while the panel is still sliding in. */
-      className="pointer-events-none absolute bottom-3 z-10 flex flex-col items-end gap-2 transition-[right] duration-short ease-standard"
+      className={cn(
+        'pointer-events-none absolute z-10 flex flex-col items-end gap-2',
+        'transition-[right] duration-short ease-standard',
+        FLOAT_BOTTOM_CLASS,
+      )}
       style={{ right: rightInset }}
     >
       {showMiniMap && (
@@ -113,7 +119,7 @@ export function CanvasFurniture({
           style={{ width: MINIMAP_W, height: MINIMAP_H }}
           /* React Flow places the minimap absolutely; this one is stacked by
              the flex column above the button bar, so that is neutralised. */
-          className="pointer-events-auto !relative !bottom-auto !right-auto !m-0 overflow-hidden rounded-md border border-line !bg-surface"
+          className="pointer-events-auto !relative !bottom-auto !right-auto !m-0 overflow-hidden rounded-md border border-line-2 !bg-surface"
           pannable
           zoomable
           ariaLabel="Workflow minimap"
@@ -124,7 +130,7 @@ export function CanvasFurniture({
           maskColor="var(--brand-soft)"
         />
       )}
-      <div className="pointer-events-auto flex items-center gap-0.5 rounded-md border border-line bg-surface/95 p-1 backdrop-blur">
+      <div className="pointer-events-auto flex items-center gap-0.5 rounded-md border border-line-2 bg-surface/95 p-1 backdrop-blur">
         <button type="button" aria-label="Zoom out" title="Zoom out" className={BUTTON_CLASS} onClick={() => zoomOut()}>
           −
         </button>

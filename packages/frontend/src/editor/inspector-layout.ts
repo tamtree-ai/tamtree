@@ -28,38 +28,42 @@
  *  past ~560px a text input runs so far from its label that the extra width
  *  costs more than it gives.
  *
- *  The floor is that 360px plus `INSPECTOR_INSET_PX` on both sides: the panel
- *  is a card floating inside this column, so the column is always wider than
- *  the form it carries. Floor the column at the form's own minimum instead and
- *  the inset eats into it, which is how a "minimum" quietly stops being one.
+ *  The floor is that 360px plus `FLOAT_INSET_PX` on both sides: the panel is a
+ *  card floating inside this box, so the box is always wider than the form it
+ *  carries. Floor the box at the form's own minimum instead and the gutter eats
+ *  into it, which is how a "minimum" quietly stops being one.
  *
  *  `vw`, not `%`: the panel sits in an `auto` grid track that is sized *by* the
  *  panel, so a percentage width would be resolving against the thing it is
  *  deciding. The viewport is the fixed reference — and a share of the screen is
  *  what this is meant to be. */
-/** The gap between the card and the edges of its column, per side — the inset
- *  that lets the panel read as a thing laid on the editor rather than a wall
- *  built at its edge. Applied as `p-6` where the card is rendered; named here
- *  because the width floor is derived from it.
+/** The one gutter every floating thing in the editor keeps: the step panel's
+ *  card, the focus-mode toolbar pills, the identity pill, the banners, and the
+ *  minimap and zoom bar in the far corner. They are all objects laid on the
+ *  same ground, so one of them sitting 24px in while the rest sit 12px in reads
+ *  as a mistake rather than as emphasis.
  *
- *  It is also the inset every *other* floating thing in the editor uses: the
- *  focus-mode toolbar pills, the identity pill, the banners. They and the panel
- *  are all objects laid on the same ground, and three of them starting 12px
- *  down while the fourth starts 24px down reads as one of them having slipped.
- *  `FLOAT_INSET_CLASS` is that number as the utilities, since Tailwind needs
- *  the literal. */
-export const INSPECTOR_INSET_PX = 24;
+ *  It is measured to the *card*, not to the box the card floats in — the card
+ *  is the object, and its positioning box is a device. That is why the callers
+ *  that clear the panel subtract this from `--inspector-w` (the box's width)
+ *  rather than adding it.
+ *
+ *  The width floor is derived from it too, so a wider gutter can never eat into
+ *  the form's own minimum. */
+export const FLOAT_INSET_PX = 12;
 
-/** The top edge every floating section shares. */
-export const FLOAT_TOP_CLASS = 'top-6';
+/** The gutter as the utilities that draw it — Tailwind needs the literals. */
+export const FLOAT_INSET_CLASS = 'p-3';
+export const FLOAT_TOP_CLASS = 'top-3';
+export const FLOAT_BOTTOM_CLASS = 'bottom-3';
 
-/** The narrowest and widest the *form* is designed to work at. The column's own
- *  bounds are these plus the card's inset on both sides — see above. */
+/** The narrowest and widest the *form* is designed to work at. The panel box's
+ *  own bounds are these plus the gutter on both sides — see above. */
 export const INSPECTOR_FORM_MIN_PX = 360;
 export const INSPECTOR_FORM_MAX_PX = 560;
 
-export const INSPECTOR_MIN_PX = INSPECTOR_FORM_MIN_PX + 2 * INSPECTOR_INSET_PX;
-export const INSPECTOR_MAX_PX = INSPECTOR_FORM_MAX_PX + 2 * INSPECTOR_INSET_PX;
+export const INSPECTOR_MIN_PX = INSPECTOR_FORM_MIN_PX + 2 * FLOAT_INSET_PX;
+export const INSPECTOR_MAX_PX = INSPECTOR_FORM_MAX_PX + 2 * FLOAT_INSET_PX;
 export const INSPECTOR_VW = 30;
 
 /** The width as the utility that applies it, via the `--inspector-w` custom

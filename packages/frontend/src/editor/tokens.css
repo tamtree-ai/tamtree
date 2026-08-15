@@ -59,7 +59,7 @@
      in `editor/inspector-layout.ts`, which the canvas uses to slide itself over
      by exactly the width it is about to lose. `inspector-layout.test.ts` holds
      this declaration and those constants together. */
-  --inspector-w: clamp(408px, 30vw, 608px);
+  --inspector-w: clamp(384px, 30vw, 584px);
 
   /* The canvas dot grid. Not `--grid`: that token is shared with the chart
      gridlines on /trust and the insights bars, where near-invisible is the

@@ -3,7 +3,7 @@
 exports[`ParamPanel field rendering > renders the boolean field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-panel"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
       class="border-b border-line"
@@ -180,7 +180,7 @@ exports[`ParamPanel field rendering > renders the boolean field 1`] = `
 exports[`ParamPanel field rendering > renders the code field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-panel"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
       class="border-b border-line"
@@ -406,7 +406,7 @@ exports[`ParamPanel field rendering > renders the code field 1`] = `
 exports[`ParamPanel field rendering > renders the collection field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-panel"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
       class="border-b border-line"
@@ -574,7 +574,7 @@ exports[`ParamPanel field rendering > renders the collection field 1`] = `
 exports[`ParamPanel field rendering > renders the credential field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-panel"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
       class="border-b border-line"
@@ -781,7 +781,7 @@ exports[`ParamPanel field rendering > renders the credential field 1`] = `
 exports[`ParamPanel field rendering > renders the json field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-panel"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
       class="border-b border-line"
@@ -949,7 +949,7 @@ exports[`ParamPanel field rendering > renders the json field 1`] = `
 exports[`ParamPanel field rendering > renders the load_options field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-panel"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
       class="border-b border-line"
@@ -1140,7 +1140,7 @@ exports[`ParamPanel field rendering > renders the load_options field 1`] = `
 exports[`ParamPanel field rendering > renders the multi_options field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-panel"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
       class="border-b border-line"
@@ -1319,7 +1319,7 @@ exports[`ParamPanel field rendering > renders the multi_options field 1`] = `
 exports[`ParamPanel field rendering > renders the notice field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-panel"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
       class="border-b border-line"
@@ -1479,7 +1479,7 @@ exports[`ParamPanel field rendering > renders the notice field 1`] = `
 exports[`ParamPanel field rendering > renders the number field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-panel"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
       class="border-b border-line"
@@ -1641,7 +1641,7 @@ exports[`ParamPanel field rendering > renders the number field 1`] = `
 exports[`ParamPanel field rendering > renders the options field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-panel"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
       class="border-b border-line"
@@ -1832,7 +1832,7 @@ exports[`ParamPanel field rendering > renders the options field 1`] = `
 exports[`ParamPanel field rendering > renders the string field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-panel"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
       class="border-b border-line"
@@ -2031,7 +2031,7 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
 exports[`manifest credential slots > matches the snapshot for a credential slot row 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-panel"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
       class="border-b border-line"

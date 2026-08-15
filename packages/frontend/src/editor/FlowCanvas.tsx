@@ -123,6 +123,8 @@ import { ComposerChatPanel } from './ComposerChatPanel';
 import { CrewChatPanel } from './CrewChatPanel';
 import { EASE_STANDARD } from './easing';
 import {
+  FLOAT_INSET_CLASS,
+  FLOAT_INSET_PX,
   FLOAT_TOP_CLASS,
   INSPECTOR_DRAWER_CLASS,
   INSPECTOR_WIDTH_CLASS,
@@ -675,7 +677,9 @@ export function EditorSidePanel({
           state has nothing to be roomy about. */}
       {/* Same card, same inset — the placeholder is the panel with nothing in
           it, not a different surface. */}
-      {occupant === 'node-empty' && <div className="min-h-0 p-6">{inspector}</div>}
+      {occupant === 'node-empty' && (
+        <div className={cn('min-h-0', FLOAT_INSET_CLASS)}>{inspector}</div>
+      )}
       {stepPanel && (
         <>
           {/* Floating, not docked. The canvas runs the full width of the editor
@@ -716,7 +720,7 @@ export function EditorSidePanel({
                 what lets the panel read as a thing laid on the canvas instead
                 of a wall built at its edge. */}
             <div
-              className={cn('pointer-events-auto h-full shrink-0 p-6', INSPECTOR_WIDTH_CLASS)}
+              className={cn('pointer-events-auto h-full shrink-0', FLOAT_INSET_CLASS, INSPECTOR_WIDTH_CLASS)}
             >
               {inspector}
             </div>
@@ -2869,7 +2873,7 @@ function FlowCanvasInner({
             'pointer-events-none absolute bottom-0 left-0 top-0',
             'transition-[right] duration-short ease-standard',
           )}
-          style={{ right: panelOpen ? 'var(--inspector-w)' : 0 }}
+          style={{ right: panelOpen ? `calc(var(--inspector-w) - ${FLOAT_INSET_PX}px)` : 0 }}
         >
           {canvasOverlay}
         </div>
@@ -3000,7 +3004,7 @@ function FlowCanvasInner({
             className={cn(
               'absolute left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-surface/95 py-1 pl-3.5 pr-1.5 text-sm text-ink-2 backdrop-blur',
               // Clears the floating pills, which own the top strip in focus mode.
-              focusMode ? 'top-[76px]' : FLOAT_TOP_CLASS,
+              focusMode ? 'top-[60px]' : FLOAT_TOP_CLASS,
             )}
           >
             <span className="animate-pulse">Composer is editing</span>
@@ -3121,7 +3125,7 @@ function FlowCanvasInner({
                than the measured width: it is the same value the panel is drawn
                at, and being CSS it re-resolves on a resize without this
                component hearing about it. */
-            rightInset={panelOpen ? 'calc(var(--inspector-w) + 0.75rem)' : '0.75rem'}
+            rightInset={panelOpen ? 'var(--inspector-w)' : `${FLOAT_INSET_PX}px`}
           />
         </ReactFlow>
         </CanvasActionsProvider>

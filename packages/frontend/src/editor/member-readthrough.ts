@@ -233,6 +233,7 @@ export function memberReadthrough(
       kind,
       label: FACET_META[kind].label,
       glyph: FACET_META[kind].glyph,
+      ink: FACET_META[kind].ink,
       detail,
       empty,
       ...(overridden ? { badge: 'only here' } : {}),

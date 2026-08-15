@@ -78,7 +78,7 @@ describe('MemberReadthrough', () => {
   it('renders the member’s own facets as buttons, not links', async () => {
     setup({ name: 'Researcher', tool_ids: ['orders', 'refunds'] });
 
-    const tools = await screen.findByRole('button', { name: /Tools: 2 tools · 1 needs approval/ });
+    const tools = await screen.findByRole('button', { name: /Tools: 2 · approval/ });
     expect(tools).toBeInTheDocument();
     // An inline facet has no agent page behind it — a link to nowhere would be
     // a worse affordance than a button.
@@ -115,7 +115,7 @@ describe('MemberReadthrough', () => {
     await waitFor(() =>
       expect(screen.getByRole('link', { name: /Skills: 1 skill/ })).toBeInTheDocument(),
     );
-    fireEvent.click(screen.getByRole('button', { name: /Tools: 1 tool · 1 needs approval/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Tools: 1 · approval/ }));
 
     expect(onFocusFacet).toHaveBeenCalledWith(expect.objectContaining({ kind: 'tools' }));
     expect(onOpenAgentFacet).not.toHaveBeenCalled();

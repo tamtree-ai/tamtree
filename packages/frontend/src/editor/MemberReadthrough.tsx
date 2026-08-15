@@ -32,9 +32,13 @@ import {
   type MemberReadthroughTile,
 } from './member-readthrough';
 import type { MemberRecord } from './members-projection';
-import { ReadthroughNotice, ReadthroughStrip } from './ReadthroughStrip';
+import {
+  ReadthroughNotice,
+  ReadthroughStrip,
+  type ReadthroughPositionProps,
+} from './ReadthroughStrip';
 
-export interface MemberReadthroughProps {
+export interface MemberReadthroughProps extends ReadthroughPositionProps {
   member: MemberRecord;
   /** Focus this facet's control in the member inspector (an inline tile). */
   onFocusFacet?: (tile: MemberReadthroughTile) => void;
@@ -46,6 +50,8 @@ export function MemberReadthrough({
   member,
   onFocusFacet,
   onOpenAgentFacet,
+  leftInset,
+  rightInset,
 }: MemberReadthroughProps) {
   const { personas } = useAttachmentCatalogs();
   // Only the member's own tool ids, not the workspace catalog: the tile needs
@@ -66,7 +72,11 @@ export function MemberReadthrough({
   // A member with nothing of its own and no agent behind it gets the sentence
   // instead of five muted tiles — the strip should teach, not accuse (IM6).
   if (memberIsBare(member, agent)) {
-    return <ReadthroughNotice>{MEMBER_READTHROUGH_EMPTY_MESSAGE}</ReadthroughNotice>;
+    return (
+      <ReadthroughNotice leftInset={leftInset} rightInset={rightInset}>
+        {MEMBER_READTHROUGH_EMPTY_MESSAGE}
+      </ReadthroughNotice>
+    );
   }
 
   const tiles = memberReadthrough(member, { tools, personas: personas.data?.items }, agent);
@@ -78,6 +88,8 @@ export function MemberReadthrough({
         if (tile.source === 'inherited' && agentId) onOpenAgentFacet?.(agentId, tile);
         else onFocusFacet?.(tile);
       }}
+      leftInset={leftInset}
+      rightInset={rightInset}
     />
   );
 }

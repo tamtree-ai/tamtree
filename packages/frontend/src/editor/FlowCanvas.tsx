@@ -179,6 +179,27 @@ const REFUSAL_TEXT: Record<SubflowRefusal, string> = {
  *  Was `{95, 24}` — half the old 190px card. */
 const DROP_OFFSET = { x: TILE_SIZE / 2, y: TILE_SIZE / 2 };
 
+/** The canvas toolbar cluster's rendered width (Add step/Undo/Redo/Move-into-
+ *  loop, below) — measured live (Playwright `boundingBox()`), not derived from
+ *  CSS: its buttons are icon-only and fixed per `flow_type`, so a documented
+ *  constant is the same trade `CanvasFurniture.tsx`'s own `MINIMAP_W`/
+ *  `CANVAS_TOP_PAD` already make for their neighbouring floating chrome.
+ *  Re-measure if a button is added/removed from the cluster. Keyed on
+ *  `flow_type` because a crew has neither Add step nor Move into loop (both
+ *  pipeline-only) — its cluster is just Undo/Redo, much narrower. */
+const TOOLBAR_CLUSTER_WIDTH_PX = { pipeline: 222, crew: 70 } as const;
+
+/** `CanvasFurniture`'s zoom-bar row width — the minimap sits *above* it and is
+ *  narrower (148px, `MINIMAP_W`), so the bar is the one that sets how far the
+ *  capability strip needs to stay clear of that corner. Same measured-not-
+ *  derived trade as `TOOLBAR_CLUSTER_WIDTH_PX`. */
+const FURNITURE_ROW_WIDTH_PX = 188;
+
+/** Breathing room between the capability strip and whichever neighbour
+ *  (toolbar cluster or `CanvasFurniture`) it's centred against — the same
+ *  scale the strip's own tiles use for their internal `gap-1.5`. */
+const READTHROUGH_NEIGHBOUR_GAP_PX = 8;
+
 function handleName(handle: string | null | undefined, prefix: 'in-' | 'out-'): string {
   if (!handle) return 'main';
   return handle.startsWith(prefix) ? handle.slice(prefix.length) : handle;
@@ -2356,6 +2377,17 @@ function FlowCanvasInner({
     return typeof id === 'string' && id.trim() ? id : null;
   }, [definition.flow_type, selected]);
 
+  /* The capability strip centres between the canvas toolbar cluster and
+     `CanvasFurniture`'s zoom/minimap cluster, not across the full canvas
+     width — see `ReadthroughStrip.tsx`'s `StripShell` doc. The toolbar only
+     joins the bottom row in focus mode (otherwise it docks at the top, same
+     as the ternary at its own render site below); when it's not there,
+     `leftInset` falls back to `StripShell`'s own default (no reservation). */
+  const readthroughLeftInset = focusMode
+    ? `${FLOAT_INSET_PX + TOOLBAR_CLUSTER_WIDTH_PX[definition.flow_type === 'pipeline' ? 'pipeline' : 'crew'] + READTHROUGH_NEIGHBOUR_GAP_PX}px`
+    : undefined;
+  const readthroughRightInset = `calc(${panelOpen ? 'var(--inspector-w)' : `${FLOAT_INSET_PX}px`} + ${FURNITURE_ROW_WIDTH_PX + READTHROUGH_NEIGHBOUR_GAP_PX}px)`;
+
   const showCrewChat = definition.flow_type === 'crew';
 
   /* With a step selected the inspector floats over the canvas rather than
@@ -3307,6 +3339,10 @@ function FlowCanvasInner({
                 ? (facet) => setConfigFacet({ agentId: readthroughAgentId, facet })
                 : undefined
             }
+            // Centres between the toolbar cluster and CanvasFurniture — see
+            // `readthroughLeftInset`/`readthroughRightInset` above.
+            leftInset={readthroughLeftInset}
+            rightInset={readthroughRightInset}
           />
         )}
         {/* Task 3.3: a selected member gets the same strip. The two can never
@@ -3322,6 +3358,8 @@ function FlowCanvasInner({
               }))
             }
             onOpenAgentFacet={(agentId, tile) => setConfigFacet({ agentId, facet: tile.kind })}
+            leftInset={readthroughLeftInset}
+            rightInset={readthroughRightInset}
           />
         )}
         </div>

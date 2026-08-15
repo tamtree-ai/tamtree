@@ -95,10 +95,10 @@ describe('AgentReadthrough', () => {
     const model = await screen.findByRole('link', { name: /Model: Claude Sonnet/ });
     expect(model).toHaveAttribute('href', '/agents/agent_1#agent-model');
 
-    const tools = screen.getByRole('link', { name: /Tools: 2 tools · 1 needs approval/ });
+    const tools = screen.getByRole('link', { name: /Tools: 2 · approval/ });
     expect(tools).toHaveAttribute('href', '/agents/agent_1#agent-tools');
 
-    expect(screen.getByRole('link', { name: /Memory: Full long-term memory/ })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Memory: Long-term/ })).toBeInTheDocument();
     // Empty facets still render (muted) and link to their section to add some.
     const knowledge = screen.getByRole('link', { name: /Knowledge: No knowledge yet/ });
     expect(knowledge).toHaveAttribute('href', '/agents/agent_1#agent-knowledge');
@@ -108,7 +108,7 @@ describe('AgentReadthrough', () => {
     const { fetchMock } = setup('agent_1');
     await waitFor(() =>
       expect(
-        screen.getByRole('link', { name: /Tools: 2 tools · 1 needs approval/ }),
+        screen.getByRole('link', { name: /Tools: 2 · approval/ }),
       ).toBeInTheDocument(),
     );
     // And without asking for the tool catalog at all: the agent payload already

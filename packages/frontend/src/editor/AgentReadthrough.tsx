@@ -18,7 +18,11 @@ import {
   READTHROUGH_EMPTY_MESSAGE,
   type ReadthroughTile,
 } from './agent-readthrough';
-import { ReadthroughNotice, ReadthroughStrip } from './ReadthroughStrip';
+import {
+  ReadthroughNotice,
+  ReadthroughStrip,
+  type ReadthroughPositionProps,
+} from './ReadthroughStrip';
 
 /**
  * The read-through strip for a crew lead or an `agent_step`. `agentId` is the
@@ -30,18 +34,25 @@ import { ReadthroughNotice, ReadthroughStrip } from './ReadthroughStrip';
 export function AgentReadthrough({
   agentId,
   onOpenFacet,
+  leftInset,
+  rightInset,
 }: {
   agentId: string | null;
   /** Configure this facet in place — the canvas opens `AgentConfigDrawer` at the
    *  matching section. Omitted (or a modified click) leaves the tile a link. */
   onOpenFacet?: (kind: ReadthroughTile['kind']) => void;
-}) {
+} & ReadthroughPositionProps) {
   const agentQuery = useQuery({
     queryKey: ['agent', agentId],
     queryFn: () => getAgent(agentId!),
     enabled: Boolean(agentId),
   });
-  if (!agentId) return <ReadthroughNotice>{READTHROUGH_EMPTY_MESSAGE}</ReadthroughNotice>;
+  if (!agentId)
+    return (
+      <ReadthroughNotice leftInset={leftInset} rightInset={rightInset}>
+        {READTHROUGH_EMPTY_MESSAGE}
+      </ReadthroughNotice>
+    );
 
   const agent = agentQuery.data;
   if (!agent) return null;
@@ -54,6 +65,8 @@ export function AgentReadthrough({
     <ReadthroughStrip
       tiles={tiles}
       onActivate={onOpenFacet ? (tile) => onOpenFacet(tile.kind) : undefined}
+      leftInset={leftInset}
+      rightInset={rightInset}
     />
   );
 }

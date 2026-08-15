@@ -56,7 +56,7 @@ describe('memberReadthrough — shape', () => {
 describe('memberReadthrough — a self-contained member', () => {
   it('counts picker-managed tools and their approval count, like the lead', () => {
     const found = tile({ tool_ids: ['orders', 'refunds'] }, 'tools');
-    expect(found.detail).toBe('2 tools · 1 needs approval');
+    expect(found.detail).toBe('2 · approval');
     expect(found.source).toBe('inline');
     expect(found.empty).toBe(false);
   });
@@ -111,7 +111,7 @@ describe('memberReadthrough — a self-contained member', () => {
 describe('memberReadthrough — a member based on a published agent', () => {
   it('shows the agent’s values, marked inherited and linking to that agent', () => {
     const found = tile({ agent_id: 'agent_1' }, 'tools', AGENT);
-    expect(found.detail).toBe('2 tools · 1 needs approval');
+    expect(found.detail).toBe('2 · approval');
     expect(found.source).toBe('inherited');
     expect(found.href).toBe('/agents/agent_1#agent-tools');
   });
@@ -165,7 +165,7 @@ describe('memberReadthrough — a member based on a published agent', () => {
     // and so does block it — the test below.)
     const found = tile({ agent_id: 'agent_1', tool_ids: [] }, 'tools', AGENT);
     expect(found).toMatchObject({
-      detail: '2 tools · 1 needs approval',
+      detail: '2 · approval',
       source: 'inherited',
     });
   });

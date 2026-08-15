@@ -22,6 +22,7 @@
  */
 
 import { MiniMap, useReactFlow, useStore } from '@xyflow/react';
+import { Crosshair, Maximize } from 'lucide-react';
 import { useCallback } from 'react';
 
 import { cn } from '../lib/utils';
@@ -146,17 +147,24 @@ export function CanvasFurniture({
           +
         </button>
         <span aria-hidden className="mx-0.5 h-4 w-px bg-line-2" />
-        <button type="button" title="Fit the whole workflow in view" className={BUTTON_CLASS} onClick={onFit}>
-          Fit
+        <button
+          type="button"
+          aria-label="Fit"
+          title="Fit the whole workflow in view"
+          className={BUTTON_CLASS}
+          onClick={onFit}
+        >
+          <Maximize className="h-4 w-4" aria-hidden />
         </button>
         <button
           type="button"
+          aria-label="Focus"
           title={selectedId ? 'Centre the selected step' : 'Select a step to focus it'}
           disabled={!selectedId}
           className={BUTTON_CLASS}
           onClick={onFocus}
         >
-          Focus
+          <Crosshair className="h-4 w-4" aria-hidden />
         </button>
       </div>
     </div>

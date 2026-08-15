@@ -126,6 +126,19 @@
   --node-knowledge: #0d9488;
   --node-files: #d97706;
   --node-flow: #0891b2;
+
+  /* The capability strip's per-facet icon inks (`mock/agent-rail-footer`
+     option 1a, agent-orchestrator repo), lifted from the mock's own three
+     configured tiles (Model/Tools/Memory). The mock never shows Skills,
+     Knowledge, Persona or Guardrails configured — only their shared empty-
+     chip hover accent — so those four share `--facet-accent`, the mock's own
+     hover hue, rather than four invented hues it never designed. Consumed via
+     `tileWash()` (tiles.ts) exactly like `--node-*`, so the background derives
+     itself in dark mode instead of needing its own `-soft` pair. */
+  --facet-model: #7c3aed;
+  --facet-tools: #2563eb;
+  --facet-memory: #059669;
+  --facet-accent: #f97316;
 }
 
 /* Dark — the two blocks below must stay identical to each other (copy-paste
@@ -151,6 +164,10 @@
     --node-knowledge: #2dd4bf;
     --node-files: #f59e0b;
     --node-flow: #22d3ee;
+    --facet-model: #a78bfa;
+    --facet-tools: #60a5fa;
+    --facet-memory: #34d399;
+    --facet-accent: #fb923c;
   }
 }
 :root[data-theme='dark'] {
@@ -167,6 +184,10 @@
   --node-knowledge: #2dd4bf;
   --node-files: #f59e0b;
   --node-flow: #22d3ee;
+  --facet-model: #a78bfa;
+  --facet-tools: #60a5fa;
+  --facet-memory: #34d399;
+  --facet-accent: #fb923c;
 }
 
 /* The running tile's halo. A ring that expands and fades from the tile's own
@@ -399,4 +420,16 @@
   .tamtree-insert-hot-ring {
     animation: none;
   }
+}
+
+/* The capability strip's collapsed "add" chip (`ReadthroughStrip.tsx`) — bare
+   icon, neutral at rest, tinted with the mock's own hover accent
+   (`--facet-accent`) on hover/focus. A real rule rather than a Tailwind
+   arbitrary value: `color-mix()` against `--surface` needs to be computed
+   once and shared between `:hover` and `:focus-visible`, which a utility
+   class can't do without repeating the whole expression twice. */
+.readthrough-empty-chip:hover,
+.readthrough-empty-chip:focus-visible {
+  background: color-mix(in srgb, var(--facet-accent) 14%, var(--surface));
+  color: var(--facet-accent);
 }

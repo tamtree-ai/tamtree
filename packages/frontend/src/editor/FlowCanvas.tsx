@@ -302,6 +302,11 @@ export interface EditorSidePanelProps {
   composerBusy?: boolean;
   /** Select a step from an open item the composer raised about it (§4). */
   onComposerSelectNode?: (nodeId: string) => void;
+  /** The canvas's own history stack — offered on the Composer's build card so
+   *  "one undo away" is a button, not just ⌘Z. Same guard as the toolbar's
+   *  Undo: a no-op while a turn is in flight or the stack is empty. */
+  onComposerUndo?: () => void;
+  composerCanUndo?: boolean;
   /** Persisted flow id — crew chat threads are keyed on this. */
   flowId: string;
   /** Bumped by the header's "Test chat" control to focus the chat input. */
@@ -492,6 +497,8 @@ export function EditorSidePanel({
   onComposerTurnActive,
   composerBusy,
   onComposerSelectNode,
+  onComposerUndo,
+  composerCanUndo,
   flowId,
   chatFocusSignal,
   selected,
@@ -587,6 +594,8 @@ export function EditorSidePanel({
       onApplyEdit={onComposerApply ?? (() => {})}
       onTurnActive={onComposerTurnActive}
       onSelectNode={onComposerSelectNode}
+      onUndo={onComposerUndo}
+      canUndo={composerCanUndo}
     />
   );
   const crewChat = showCrewChat && (
@@ -3283,11 +3292,9 @@ function FlowCanvasInner({
              Inline `style` beats both. */
           style={{ backgroundColor: 'var(--canvas-bg)' }}
         >
-          {/* W2.5: back to 22px/1.3px — "Workflow Canvas 03"'s own grid. The
-              72px tile module that motivated 24px is gone (tiles are 60px
-              now), so there's no alignment reason left to prefer 24 over the
-              mock's own value. */}
-          <Background variant={BackgroundVariant.Dots} gap={22} size={1.3} color="var(--canvas-dot)" />
+          {/* Dot grid: 44px gap (2× W2.5's 22px module), 1.8px dots — wider
+              spacing with a slightly heavier mark so the ground still reads. */}
+          <Background variant={BackgroundVariant.Dots} gap={44} size={1.8} color="var(--canvas-dot)" />
           <CanvasFurniture
             selectedId={selectedId}
             showMiniMap={showMiniMap}
@@ -3442,6 +3449,8 @@ function FlowCanvasInner({
         onComposerTurnActive={onComposerTurnActive}
         composerBusy={composerBusy}
         onComposerSelectNode={selectNodeById}
+        onComposerUndo={undo}
+        composerCanUndo={canUndo(history)}
         flowId={flowId}
         chatFocusSignal={chatFocusSignal}
         selected={selected}

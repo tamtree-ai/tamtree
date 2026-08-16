@@ -18,10 +18,20 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
+import {
+  Route,
+  Rss,
+  RotateCcw,
+  ShieldAlert,
+  Sparkles,
+  Users,
+  WandSparkles,
+  Wrench,
+  type LucideIcon,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button } from '../components/ui';
 import { useRunStream } from '../hooks/useRunStream';
 import {
   composerErrorMessage,
@@ -30,7 +40,10 @@ import {
   type ComposerChatTurn,
 } from '../lib/composer';
 import { listModelProfiles } from '../lib/models';
-import { ChatInputBar, ChatMessageList, UsageFooter } from './chat/ChatBubbles';
+import { cn } from '../lib/utils';
+import { UsageFooter } from './chat/ChatBubbles';
+import { ComposerInputBar } from './composer/ComposerInputBar';
+import { ComposerMessageList } from './composer/ComposerMessages';
 import {
   applyRunEvent,
   idleChatProgress,
@@ -80,16 +93,43 @@ export interface ComposerChatPanelProps {
   /** Select a step on the canvas — an open item that names one is a link to
    *  the place the user finishes the job (§4). */
   onSelectNode?: (nodeId: string) => void;
+  /** Undo the canvas's most recent history entry — the same stack ⌘Z drives.
+   *  Offered on the last build card only, and only while it is still the top
+   *  of that stack (`canUndo`). */
+  onUndo?: () => void;
+  canUndo?: boolean;
 }
 
-const PIPELINE_EXAMPLES = [
-  'Build a flow that fetches an RSS feed and posts new items to Slack',
-  'Add error handling that emails me when this flow fails',
+interface ComposerExample {
+  text: string;
+  icon: LucideIcon;
+  tint: string;
+}
+
+const PIPELINE_EXAMPLES: ComposerExample[] = [
+  {
+    text: 'Build a flow that fetches an RSS feed and posts new items to Slack',
+    icon: Rss,
+    tint: 'bg-brand-soft text-brand-ink',
+  },
+  {
+    text: 'Add error handling that emails me when this flow fails',
+    icon: ShieldAlert,
+    tint: 'bg-danger-soft text-danger-ink',
+  },
 ];
 
-const CREW_EXAMPLES = [
-  'Add a researcher agent that looks things up before the writer replies',
-  'Give the crew a tool for searching our knowledge base',
+const CREW_EXAMPLES: ComposerExample[] = [
+  {
+    text: 'Add a researcher agent that looks things up before the writer replies',
+    icon: Users,
+    tint: 'bg-running-soft text-running-ink',
+  },
+  {
+    text: 'Give the crew a tool for searching our knowledge base',
+    icon: Wrench,
+    tint: 'bg-good-soft text-good-ink',
+  },
 ];
 
 /** The assistant's closing word on a turn — synthesized here rather than sent
@@ -144,6 +184,8 @@ export function ComposerChatPanel({
   onApplyEdit,
   onTurnActive,
   onSelectNode,
+  onUndo,
+  canUndo,
 }: ComposerChatPanelProps) {
   const [progress, setProgress] = useState<RunProgress | null>(null);
   const [turnId, setTurnId] = useState<string | null>(null);
@@ -318,28 +360,69 @@ export function ComposerChatPanel({
   const messages = progress?.messages ?? [];
   const examples = flowType === 'crew' ? CREW_EXAMPLES : PIPELINE_EXAMPLES;
 
+  // Local and unpersisted by design (D-CO4, see file banner) — "new chat" is
+  // just clearing what is in memory, never a server call.
+  const resetConversation = useCallback(() => {
+    setProgress(null);
+    setError(null);
+  }, []);
+
   return (
     <aside className="flex min-h-0 flex-col border-l border-line bg-surface">
-      <div className="flex items-center gap-2 border-b border-line px-3.5 py-2.5">
-        <h2 className="text-sm font-semibold text-ink">Composer</h2>
-        {hasProfiles && (
-          <select
-            className="ml-auto max-w-[45%] truncate rounded-btn border border-line-2 bg-nested px-2 py-1 text-sm text-ink"
-            aria-label="Model"
-            value={activeProfileId ?? ''}
-            disabled={busy}
-            onChange={(event) => setProfileId(event.target.value)}
-          >
-            {items.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-        )}
+      <div className="flex items-center gap-2 border-b border-line px-3 py-2.5">
+        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-brand to-brand-press shadow-sm">
+          <Sparkles className="h-[17px] w-[17px] text-white" strokeWidth={2.25} />
+        </span>
+        <div className="flex min-w-0 flex-1 flex-col justify-center overflow-hidden leading-tight">
+          <span className="truncate text-sm font-extrabold text-ink">Composer</span>
+          {busy ? (
+            <span className="flex min-w-0 items-center gap-1.5 truncate text-xs font-bold text-brand-ink">
+              <span className="h-[5px] w-[5px] shrink-0 animate-pulse rounded-full bg-brand" />
+              Working…
+            </span>
+          ) : (
+            <span className="truncate text-xs font-semibold text-ink-3">
+              Builds &amp; edits this flow for you
+            </span>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {hasProfiles && (
+            <div className="flex h-[34px] max-w-[104px] items-center gap-1.5 overflow-hidden rounded-full border border-line-2 bg-surface pl-1.5 pr-2">
+              <span className="grid h-4 w-4 shrink-0 place-items-center rounded bg-ink">
+                <Route className="h-2.5 w-2.5 text-ink-inv" />
+              </span>
+              <select
+                className="w-full min-w-0 truncate border-0 bg-transparent text-xs font-bold text-ink-2 outline-none"
+                aria-label="Model"
+                value={activeProfileId ?? ''}
+                disabled={busy}
+                onChange={(event) => setProfileId(event.target.value)}
+              >
+                {items.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {messages.length > 0 && (
+            <button
+              type="button"
+              title="New chat"
+              aria-label="New chat"
+              disabled={busy}
+              onClick={resetConversation}
+              className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-lg text-ink-3 hover:bg-surface-2 hover:text-ink disabled:pointer-events-none disabled:opacity-45"
+            >
+              <RotateCcw className="h-[17px] w-[17px]" />
+            </button>
+          )}
+        </div>
       </div>
 
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-3.5 py-3">
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-3.5 py-4">
         {!hasProfiles && !profiles.isLoading ? (
           <div className="flex flex-col items-center justify-center rounded border border-dashed border-line-2 bg-surface px-6 py-12 text-center">
             <p className="text-sm text-ink-2">No models yet.</p>
@@ -351,49 +434,72 @@ export function ComposerChatPanel({
             </Link>
           </div>
         ) : messages.length === 0 ? (
-          <div className="space-y-3">
-            <p className="text-sm text-ink-3">
-              Describe what this flow should do and the Composer will build it on the canvas.
-              Every turn is one undo away.
-            </p>
-            <div className="flex flex-col items-start gap-1.5">
-              {examples.map((example, index) => (
-                <button
-                  key={example}
-                  type="button"
-                  className="rounded-btn border border-line-2 bg-surface-2 px-2.5 py-1.5 text-left text-sm text-ink-2 hover:bg-hover"
-                  onClick={() => setPrefill({ text: example, nonce: index + prefill.nonce + 1 })}
-                >
-                  {example}
-                </button>
-              ))}
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-2 pt-1">
+              <span className="grid h-[46px] w-[46px] place-items-center rounded-2xl border border-brand-soft-2 bg-brand-soft">
+                <WandSparkles className="h-[22px] w-[22px] text-brand-ink" />
+              </span>
+              <p className="text-lg font-extrabold tracking-tight text-ink">
+                Describe the flow you want.
+              </p>
+              <p className="text-sm leading-relaxed text-ink-3">
+                Tell the Composer what this flow should do and it builds it on the canvas —
+                nodes, wiring and settings. Every turn is{' '}
+                <b className="text-ink-2">one undo away</b>, so it&apos;s safe to iterate.
+              </p>
+            </div>
+            <div className="flex flex-col gap-2">
+              <p className="text-xs font-extrabold uppercase tracking-wide text-ink-3">
+                Try one of these
+              </p>
+              {examples.map((example, index) => {
+                const Icon = example.icon;
+                return (
+                  <button
+                    key={example.text}
+                    type="button"
+                    className="flex items-center gap-3 rounded-2xl border border-line px-3 py-2.5 text-left hover:border-line-2 hover:bg-surface-2"
+                    onClick={() =>
+                      setPrefill({ text: example.text, nonce: index + prefill.nonce + 1 })
+                    }
+                  >
+                    <span
+                      className={cn(
+                        'grid h-9 w-9 shrink-0 place-items-center rounded-md',
+                        example.tint,
+                      )}
+                    >
+                      <Icon className="h-[18px] w-[18px]" strokeWidth={2} />
+                    </span>
+                    <span className="min-w-0 flex-1 text-sm font-semibold leading-snug text-ink-2">
+                      {example.text}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         ) : (
-          <ChatMessageList items={messages} onSelectNode={onSelectNode} />
+          <ComposerMessageList
+            items={messages}
+            busy={busy}
+            onSelectNode={onSelectNode}
+            onUndo={onUndo}
+            canUndo={canUndo}
+          />
         )}
         {error && <p className="mt-2 text-sm text-danger-ink">{error}</p>}
       </div>
 
       <div className="border-t border-line px-3.5 py-3">
-        {busy && (
-          <div className="mb-2 flex items-center gap-2 text-sm text-ink-3">
-            <span className="animate-pulse">Composer is editing…</span>
-            <Button variant="ghost" size="sm" className="ml-auto" onClick={stop}>
-              ⏹ Stop
-            </Button>
-          </div>
-        )}
-        <ChatInputBar
+        <ComposerInputBar
           enabled={hasProfiles && !busy}
           pending={pending}
+          busy={busy}
+          onStop={stop}
           prefill={prefill}
           placeholder={
-            !hasProfiles
-              ? 'Add a model profile to use the Composer'
-              : busy
-                ? 'Composer is editing…'
-                : 'Describe a change…'
+            !hasProfiles ? 'Add a model profile to use the Composer' : 'Describe a change…'
           }
           onSend={(content) => void send(content)}
         />

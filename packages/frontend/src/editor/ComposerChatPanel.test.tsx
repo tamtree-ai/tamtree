@@ -95,6 +95,8 @@ interface MountOptions {
   onTurnActive?: (active: boolean, stop?: () => void) => void;
   onSelectNode?: (nodeId: string) => void;
   selectedId?: string | null;
+  onUndo?: () => void;
+  canUndo?: boolean;
 }
 
 function mount(options: MountOptions = {}) {
@@ -110,6 +112,8 @@ function mount(options: MountOptions = {}) {
           onApplyEdit={options.onApplyEdit ?? (() => {})}
           onTurnActive={options.onTurnActive}
           onSelectNode={options.onSelectNode}
+          onUndo={options.onUndo}
+          canUndo={options.canUndo}
         />
       </MemoryRouter>
     </QueryClientProvider>,

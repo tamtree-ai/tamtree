@@ -98,6 +98,11 @@ export interface NodeManifest {
    *  else branches on it (G9's rule). Absent on older fixtures ⇒ `code`. */
   tier?: 'code' | 'declarative';
   kind: 'action' | 'trigger' | 'ai_root' | 'ai_sub';
+  /** §17.2: set when the plugin bundles a brand icon, in which case
+   *  `/api/extensions/nodes/{name}/icon` serves it. The value is the author's
+   *  package-relative path and is never dereferenced here — only its presence
+   *  matters, since the server resolved and validated it at load. */
+  icon?: string | null;
   inputs: PortSpec[];
   outputs: PortSpec[];
   params: ParamField[];

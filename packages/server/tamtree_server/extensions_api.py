@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
 from tamtree_sdk import ExtensionManifest, extension_manifest_of
 from tamtree_sdk.groups import (
@@ -556,6 +556,33 @@ async def probe_extension(
         raise ApiError(500, "internal", f"{name!r} declares supports_probe but has no probe()")
     result = await probe(dict(body.config), credential=credential)
     return ProbeResult.model_validate(result if isinstance(result, dict) else {"ok": bool(result)})
+
+
+@extensions_router.get("/extensions/{family}/{name}/icon")
+async def extension_icon(family: str, name: str, request: Request, deps: DepsDep) -> Response:
+    """The brand icon an extension bundles, or a 404 when it declares none.
+
+    Served from bytes validated once at plugin load, so this route never reads
+    a file, never parses XML, and cannot serve something a boot would have
+    refused. A 404 is the ordinary case, not an error: most extensions have no
+    icon, and the palette reads one as "fall through to the next icon in the
+    chain" rather than as a failure worth showing anybody.
+    """
+    group = family_group(family)
+    icon = deps.registry.icon(group, name)
+    if icon is None:
+        raise ApiError(404, "not_found", f"{name!r} in family {family!r} declares no icon")
+
+    # Content-addressed: the ETag changes exactly when the bytes do, so a
+    # reinstalled plugin invalidates on its own without a URL to bump.
+    etag = f'"{icon.digest}"'
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers={"ETag": etag})
+    return Response(
+        content=icon.svg,
+        media_type="image/svg+xml",
+        headers={"ETag": etag, "Cache-Control": "public, max-age=3600"},
+    )
 
 
 def _manifest_for(

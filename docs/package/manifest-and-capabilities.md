@@ -213,6 +213,71 @@ There is no separate extension field vocabulary to learn, and no
 source-specific frontend code — which is the payoff of one manifest shape across
 both tiers.
 
+### Icon
+
+A real brand mark in the palette, instead of a category icon or a bare name,
+needs one field and one file:
+
+```python
+class MyVendorAdapter:
+    name = "myvendor"
+    manifest: ClassVar[ExtensionManifest] = ExtensionManifest(
+        name="myvendor",
+        display_name="MyVendor",
+        description="Managed vector search.",
+        icon="icons/myvendor.svg",           # package-relative — not a URL
+        group_label="Bring your own",
+        badges=["remote hybrid"],
+        params=[ParamField(name="endpoint", label="Endpoint", type="string", required=True)],
+        credentials=[CredentialRequirement(type="myvendor_api")],
+        supports_probe=True,
+    )
+```
+
+```
+myvendor_tamtree/
+  __init__.py
+  tamtree-plugin.toml
+  icons/
+    myvendor.svg
+```
+
+`icon` is a path to an SVG file **inside your own package** — resolved the
+same way `tamtree-plugin.toml` itself is located, with
+`importlib.resources.files(root_package) / icon`. It is never a URL: your
+package ships the bytes, Tamtree sanitizes them once at plugin load and
+serves them itself at `GET /api/extensions/{family}/{name}/icon`, so nothing
+your icon renders depends on your CDN staying up, unchanged, or reachable
+from a self-hosted, air-gapped instance. `NodeManifest.icon` (§17.2 of
+[architecture.md](../architecture.md)) works identically for a node's own
+manifest — same field, same resolution, same route shape.
+
+The same field on a template package's declarative extensions works too, via
+an `icons:` map in `template.yaml` — see
+[Declarative extensions](declarative-extensions.md).
+
+Three rules, checked once at plugin load (not per request — a bad icon fails
+your boot, exactly like a missing `tamtree-plugin.toml`, rather than showing
+up as a blank tile later):
+
+- **SVG only**, 20 KB raw, pre-sanitization. Brand marks are flat vector art;
+  if you're over this you're probably shipping more than a logomark.
+- **A declared, square `viewBox`.** Bare `width`/`height`-only SVGs don't
+  scale predictably inside the palette's fixed tile, and a non-square
+  `viewBox` is refused rather than silently letterboxed.
+- **Full color is expected and fine.** Unlike Tamtree's own `currentColor`
+  brand marks, a third-party icon isn't recolored for dark mode — ship your
+  logo as it actually looks.
+
+Anything the sanitizer would need to strip (`<script>`, event-handler
+attributes, external `href`/`xlink:href` references, embedded `<style>` with
+`url(...)`) fails the load outright rather than shipping a silently
+neutered drawing — you'll see the refusal at boot, naming your package, the
+same way a malformed `tamtree-plugin.toml` is refused today.
+
+Omitting `icon` is legal and common — you fall through to a category icon,
+exactly as before this existed.
+
 ### Badges that flatter are worse than none
 
 The shipped Qdrant adapter declares `badges=["local hybrid (RRF)", "filter-grade

@@ -158,6 +158,8 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("POST", "/api/credentials/{credential_id}/test"): _EDITOR,
     # The OAuth callback is a browser redirect riding the same session cookie
     # (the handler additionally validates the signed CSRF `state`, P5.3).
+    ("GET", "/api/oauth/callback"): _EDITOR,
+    # Legacy per-credential alias, kept for flows started before the stable URL.
     ("GET", "/api/oauth/callback/{credential_id}"): _EDITOR,
     # -- end users (P6.4) -----------------------------------------------------
     ("GET", "/api/end-users"): _VIEWER,
@@ -475,6 +477,11 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # answers are in the public docs. Viewer, like the listing above.
     ("GET", "/api/extensions/scaffolds"): _VIEWER,
     ("POST", "/api/extensions/{family}/{name}/probe"): _ADMIN,
+    # §17.2: the brand icon a plugin bundles. Viewer, like the listing it draws
+    # beside — it is a logo an installed plugin shipped, carries no workspace
+    # data and no secret, and anyone who can see the palette can already see the
+    # extension's name and description next to it.
+    ("GET", "/api/extensions/{family}/{name}/icon"): _VIEWER,
     # H5: filling a dropdown is part of *configuring* a source, and the save it
     # feeds — `POST /api/knowledge-bases/{kb_id}/documents` — is editor. Admin
     # here would leave an editor staring at a required field they could populate

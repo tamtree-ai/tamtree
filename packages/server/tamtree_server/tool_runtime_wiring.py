@@ -17,6 +17,7 @@ from tamtree_sdk import PluginRegistry
 from tamtree_sdk.tools import ToolRuntime, ToolSpec
 
 from tamtree_server.code_package_store import PgCodePackageStore
+from tamtree_server.credential_types import merged_credential_types
 from tamtree_server.credentials import credential_auth_headers
 from tamtree_server.crypto import EnvelopeCrypto
 from tamtree_server.dev_tools import DEV_ACTION_ENTRYPOINT, DevActionRuntime
@@ -59,7 +60,12 @@ def _build_mcp_auth_resolver(db_engine: AsyncEngine, registry: PluginRegistry) -
         if row is None or row.credential_id is None:
             return {}
         data = await provider.get(workspace_id, str(row.credential_id))
-        return credential_auth_headers(str(row.auth_type), data)
+        # Resolved against the merged vocabulary so a named or contributed type
+        # authenticates like its `auth_kind` says, not like its name spells.
+        spec = merged_credential_types(registry).get(str(row.auth_type))
+        return credential_auth_headers(
+            str(row.auth_type), data, auth_kind=spec.auth_kind if spec else None
+        )
 
     return resolve
 

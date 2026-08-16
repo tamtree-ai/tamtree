@@ -55,6 +55,7 @@ from tamtree_sdk.plugin_manifest import (
 )
 from tamtree_sdk.reranker import Reranker
 from tamtree_sdk.semver import satisfies
+from tamtree_sdk.svg_icon import IconAsset, IconRejected, validate_icon
 from tamtree_sdk.tiers import SUPPORTED_TIERS
 from tamtree_sdk.vectorstore import VectorStoreAdapter
 
@@ -166,6 +167,56 @@ def _distribution_of(
         return None, None
 
 
+def _icon_path_of(implementation: object) -> str | None:
+    """The `icon` a node's or an extension's manifest declares, if any.
+
+    Both `NodeManifest` and `ExtensionManifest` carry the field and mean the
+    same thing by it (§17.2), so this reads it structurally rather than
+    branching on which of the two an implementation happens to hold.
+    """
+    manifest = getattr(implementation, "manifest", None)
+    if manifest is None:
+        return None
+    icon = getattr(manifest, "icon", None)
+    return icon if isinstance(icon, str) and icon else None
+
+
+def _load_icon(root_package: str, icon_path: str, *, plugin: str, name: str) -> IconAsset:
+    """Read and validate a plugin's bundled brand icon, or refuse the boot.
+
+    Resolved against the plugin's root import package — the same
+    `importlib.resources` anchor `tamtree-plugin.toml` uses, so an author who
+    has placed one has already learned where the other goes.
+    """
+    if icon_path.startswith("/") or ".." in icon_path.split("/"):
+        raise PluginRefusedError(
+            f"plugin {plugin!r}: {name!r} declares icon {icon_path!r} — an icon path is "
+            "relative to the plugin's own package and may not escape it"
+        )
+    if not icon_path.lower().endswith(".svg"):
+        raise PluginRefusedError(
+            f"plugin {plugin!r}: {name!r} declares icon {icon_path!r} — brand icons are "
+            "SVG only, so a raster asset is refused rather than served unrenderable"
+        )
+    try:
+        resource = importlib.resources.files(root_package)
+        for part in icon_path.split("/"):
+            resource = resource / part
+        data = resource.read_bytes()
+    except (ModuleNotFoundError, FileNotFoundError, OSError) as exc:
+        raise PluginRefusedError(
+            f"plugin {plugin!r}: {name!r} declares icon {icon_path!r} but the file is not "
+            f"in package {root_package!r} — refused ({exc}). Ship it inside the package, "
+            "next to tamtree-plugin.toml"
+        ) from exc
+    try:
+        return validate_icon(data)
+    except IconRejected as exc:
+        raise PluginRefusedError(
+            f"plugin {plugin!r}: {name!r} ships an unservable icon ({icon_path!r}) — {exc}"
+        ) from exc
+
+
 def _load_manifest(root_package: str) -> PluginManifest:
     try:
         resource = importlib.resources.files(root_package) / "tamtree-plugin.toml"
@@ -199,6 +250,12 @@ class PluginRegistry:
         # node-only map above predates it and stays for its existing callers.
         self._family_plugins: dict[tuple[str, str], str] = {}
         self._plugin_by_root_package: dict[str, str] = {}
+        # The reverse of the map above: which package to resolve a plugin's
+        # bundled assets (its brand icon) against.
+        self._root_package_by_plugin: dict[str, str] = {}
+        # (group, name) -> the validated brand icon that extension declared.
+        # Read once at load; the route serves these bytes without touching disk.
+        self._icons: dict[tuple[str, str], IconAsset] = {}
         self._credential_type_plugins: dict[str, str] = {}
         # D-H2: declared settings key -> the plugin that declared it. The host's
         # `setting()` reads this to answer for keys no core allowlist knows.
@@ -255,6 +312,7 @@ class PluginRegistry:
         # later can be attributed back to the manifest that declared its
         # permissions (`plugin_for_module`).
         self._plugin_by_root_package[root_package] = manifest.name
+        self._root_package_by_plugin.setdefault(manifest.name, root_package)
 
         target = entry_point.load()
         if group == GROUP_PLUGINS:
@@ -351,10 +409,33 @@ class PluginRegistry:
                 f"{_missing_members(protocol, implementation)}"
             )
         self._validate_extension_manifest(group, name, implementation, plugin=plugin)
+        self._register_icon(group, name, implementation, plugin=plugin)
         self._families[group][name] = implementation
         self._family_plugins[(group, name)] = plugin
         if group == GROUP_NODES:
             self._node_plugins[name] = plugin
+
+    def _register_icon(self, group: str, name: str, implementation: object, *, plugin: str) -> None:
+        """Resolve and validate a declared brand icon, once, at load (§17.2).
+
+        Doing it here rather than per request is what makes a bad icon a boot
+        refusal naming the plugin instead of a blank tile someone notices weeks
+        later. Declaring none is the common case and costs nothing.
+        """
+        icon_path = _icon_path_of(implementation)
+        if icon_path is None:
+            return
+        root_package = self._root_package_by_plugin.get(plugin)
+        if root_package is None:
+            # A registry built by hand (seed, template, local run) never sighted
+            # an entry point, so there is no package to resolve against. The
+            # extension still registers; it simply has no servable icon.
+            return
+        self._icons[(group, name)] = _load_icon(root_package, icon_path, plugin=plugin, name=name)
+
+    def icon(self, group: str, name: str) -> IconAsset | None:
+        """The validated brand icon for an extension, or `None` if it declared none."""
+        return self._icons.get((group, name))
 
     def _register_credential_type(self, name: str, spec: object, *, plugin: str) -> None:
         """Register a `CredentialTypeSpec` — data, so no Protocol check applies.

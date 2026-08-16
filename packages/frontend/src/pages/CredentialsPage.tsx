@@ -78,7 +78,7 @@ export function CredentialsPage() {
       setData(EMPTY_DATA);
       setAdding(false);
       invalidate();
-      if (created.type === 'oauth2') {
+      if (created.auth_kind === 'oauth2') {
         window.location.assign(oauthAuthorizeUrl(created.id));
       }
     },
@@ -265,7 +265,7 @@ export function CredentialsPage() {
               {credentials.data.items.map((row) => {
                 const probe = testResults[row.id];
                 const needsOAuth =
-                  row.type === 'oauth2' &&
+                  row.auth_kind === 'oauth2' &&
                   (row.oauth_status === 'pending' || row.oauth_status === 'expired');
                 return (
                   <Tr
@@ -282,7 +282,7 @@ export function CredentialsPage() {
                       {row.has_secret ? 'Saved' : 'Missing'}
                     </Td>
                     <Td className="text-ink-2">
-                      {row.type === 'oauth2' ? oauthStatusLabel(row.oauth_status) : '—'}
+                      {row.auth_kind === 'oauth2' ? oauthStatusLabel(row.oauth_status) : '—'}
                     </Td>
                     <Td className="text-ink-2">
                       {probe ? (probe.ok ? 'Working' : probe.message) : '—'}

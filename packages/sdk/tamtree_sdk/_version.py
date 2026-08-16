@@ -296,4 +296,13 @@ from typing import Final
 # It is here rather than computed in the frontend because the flattening that
 # produces a row already has the schema node in hand, and a second walk to pick
 # up one string would be a second place for the path rules to drift.
-CONTRACTS_VERSION: Final = "1.27.0"
+# 1.28.0 (connector-pool, OAuth batch 3): additive — `CredentialFieldSpec.default`,
+# applied by the server on create when the submitted field is blank. Defaults to
+# `None`, so a spec written against 1.27.0 fills nothing in and every existing
+# credential type behaves exactly as before. It exists because `placeholder` is
+# only greyed-out text: a type whose authorize/token URLs are fixed by the vendor
+# (LinkedIn, Google) had no way to answer for them, so every author retyped two
+# URLs exactly or found out at connect time. Create-only and never overwriting a
+# supplied value, so it cannot silently change a stored credential. `^1.x` pins
+# load unchanged.
+CONTRACTS_VERSION: Final = "1.28.0"

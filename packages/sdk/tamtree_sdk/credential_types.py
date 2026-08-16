@@ -30,6 +30,12 @@ class CredentialFieldSpec(BaseModel):
     secret: bool = False
     required: bool = True
     placeholder: str | None = None
+    #: Filled in on create when the user left the field blank — never on update,
+    #: where an emptied field is a deliberate act. A `placeholder` only shows
+    #: greyed-out text, so a vendor whose authorize/token URLs are fixed
+    #: (LinkedIn, Google) would otherwise make every author retype them exactly
+    #: or fail at connect time. A user-supplied value is never overwritten.
+    default: str | None = None
 
 
 class CredentialTypeSpec(BaseModel):

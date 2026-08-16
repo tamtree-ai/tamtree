@@ -102,6 +102,14 @@ Things the shape of `execute` decides for you:
 
 ### The frontend half
 
+This section is for a node landing **in this repo** — `packages/nodes` or
+`packages/ai`. A plugin author shipping a node from their own package does
+**not** touch any of this: set `manifest.icon` to a bundled SVG path instead
+(`docs/package/manifest-and-capabilities.md#icon`) and the palette resolves
+it with no core-repo commit and no frontend PR. What follows is the
+first-party path only — it still needs a frontend change because a built-in
+node has no package of its own to bundle an icon into.
+
 Three files in `packages/frontend/src/editor/`, and only the first is
 mandatory:
 
@@ -134,7 +142,7 @@ mandatory:
 | `packages/nodes/tamtree_nodes/__init__.py` | Import it, add it to the `UtilityNode` union, to `UTILITY_NODES`, and to `__all__` |
 | `packages/nodes/tests/test_<module>.py` | Unit tests against `FakeContext` |
 | `packages/nodes/tests/test_discovery.py` | Its type name in `EXPECTED_NODES` (optional — the assertion is `>=` — but that's the point of the list) |
-| `packages/frontend/src/editor/node-icons.tsx` | `TYPE_ICON` entry (or `BRAND_ICON_TYPE` for a real-world brand) |
+| `packages/frontend/src/editor/node-icons.tsx` | `TYPE_ICON` entry (or `BRAND_ICON_TYPE` for a real-world brand) — **first-party only**; a plugin sets `manifest.icon` instead and touches no frontend file |
 | `packages/frontend/src/editor/node-icons.test.tsx` | `REGISTERED_TYPES` entry |
 | `docs/reference/node-types.md` | **Never by hand** — `make docs-reference` |
 | `docs/architecture.md` | The behaviour, per the rule in `CLAUDE.md` |

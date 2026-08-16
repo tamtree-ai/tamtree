@@ -1,4 +1,4 @@
-import { render } from '@testing-library/react';
+import { fireEvent, render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { NodeIcon, hasOwnIcon } from './node-icons';
@@ -130,5 +130,49 @@ describe('<NodeIcon>', () => {
       <NodeIcon type="acme.crm.sync" manifest={{ category: 'Acme CRM', kind: 'trigger' }} />,
     );
     expect(container.textContent).toBe('⚡');
+  });
+});
+
+describe('NodeIcon — a plugin’s own brand icon (§17.2)', () => {
+  const pluginManifest = { category: 'Connectors', kind: 'action' as const, icon: 'icons/mark.svg' };
+
+  it('renders the bundled icon as an <img>, never as inlined markup', () => {
+    // Load-bearing: a replaced element cannot execute script whatever the SVG
+    // contains, which is what lets a third party ship a drawing at all.
+    const { container } = render(
+      <NodeIcon type="acme.linkedin_post" manifest={pluginManifest} size={26} />,
+    );
+    const img = container.querySelector('img')!;
+    expect(img).not.toBeNull();
+    expect(img.getAttribute('src')).toBe('/api/extensions/nodes/acme.linkedin_post/icon');
+    expect(img.getAttribute('width')).toBe('26');
+    expect(container.querySelector('svg')).toBeNull();
+  });
+
+  it('percent-encodes the type so a name with a slash cannot escape the route', () => {
+    const { container } = render(
+      <NodeIcon type="acme/evil" manifest={pluginManifest} />,
+    );
+    expect(container.querySelector('img')!.getAttribute('src')).toBe(
+      '/api/extensions/nodes/acme%2Fevil/icon',
+    );
+  });
+
+  it('falls through to the built-in chain when the icon fails to load', () => {
+    const { container } = render(
+      <NodeIcon type="acme.linkedin_post" manifest={pluginManifest} />,
+    );
+    fireEvent.error(container.querySelector('img')!);
+    // The category icon takes over rather than leaving a broken-image box.
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.querySelector('svg')).not.toBeNull();
+  });
+
+  it('prefers a first-party brand mark when the plugin declares no icon', () => {
+    const { container } = render(
+      <NodeIcon type="tamtree.slack_post_message" manifest={{ category: 'Connectors', kind: 'action' }} />,
+    );
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.querySelector('svg')).not.toBeNull();
   });
 });

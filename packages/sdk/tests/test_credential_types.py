@@ -140,3 +140,22 @@ def test_an_unknown_field_in_a_contributed_spec_is_refused() -> None:
                 "feilds": [],
             }
         )
+
+
+# -- field defaults (CONTRACTS_VERSION 1.28.0) ---------------------------------
+
+
+def test_a_field_default_round_trips_and_is_optional() -> None:
+    """A spec written before 1.28.0 keeps validating; `default` is just absent."""
+    field = CredentialFieldSpec(name="token_url", label="Token URL", default="https://idp/token")
+    assert field.default == "https://idp/token"
+    assert CredentialFieldSpec(name="token", label="Token").default is None
+
+    spec = CredentialTypeSpec(
+        type="acme_oauth",
+        display_name="Acme",
+        description="OAuth2 access to Acme.",
+        auth_kind="oauth2",
+        fields=[field],
+    )
+    assert CredentialTypeSpec.model_validate(spec.model_dump()).fields[0].default == field.default

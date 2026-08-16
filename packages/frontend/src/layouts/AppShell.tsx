@@ -974,7 +974,14 @@ export function AppShell() {
         <main
           id="main-content"
           tabIndex={-1}
-          className="relative min-h-0 flex-1 overflow-y-auto outline-none"
+          /* `overflow-x-hidden`: a page's sticky hero paints a full-bleed strip
+             behind itself, and the only width it can name from inside a
+             centred wrapper is `100vw` — wider than this column by whatever
+             the shell rail takes. The excess is clipped here. Nothing in the
+             app scrolls this box sideways (wide tables and the canvas carry
+             their own `overflow-x` scrollers), so hiding it takes nothing away;
+             before this it was `auto` by computation, never by intent. */
+          className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto outline-none"
         >
           <PageHeaderContext.Provider value={setPageHeader}>
             <AskDrawerContext.Provider value={openAsk}>

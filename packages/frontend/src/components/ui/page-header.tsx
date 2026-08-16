@@ -33,11 +33,12 @@
  * viewport, and a button you have to go looking for is a button people stop
  * pressing — so the title, the lede and the action cluster travel with the page.
  * On an editor that button is Save; on a listing it is `New {thing}`, and the
- * title is what still says which collection the rows under it belong to. It
- * bleeds `-mx-8 px-8` over the 8pt frame's padding so nothing shows through
- * beside the bar as content passes under it, and pairs with
- * `DETAIL_RAIL_SCROLLING`: two sticky columns fight over the same strip of
- * viewport, and the hero wins because it is the one holding the primary.
+ * title is what still says which collection the rows under it belong to. The
+ * band it paints runs the full width of the scroll column while the title and
+ * the cluster stay in the page's own measure (see the bleed layer below), and
+ * it pairs with `DETAIL_RAIL_SCROLLING`: two sticky columns fight over the same
+ * strip of viewport, and the hero wins because it is the one holding the
+ * primary.
  *
  * A listing pins its title row and **nothing below it**. The stat strip, the
  * toolbar and the tabs scroll away underneath: pinning those too means a second
@@ -225,19 +226,56 @@ export function PageHeader({
     <header
       ref={ref}
       className={cn(
-        'flex flex-wrap items-start justify-between gap-x-6 gap-y-4',
-        // The hairline is there at rest too, rather than appearing on scroll:
-        // a border that arrives needs a sentinel and an observer to know when,
-        // and under a hero it is a reasonable thing to draw either way. It is
-        // also all the separation the stuck bar gets — the system ships two
-        // shadows, both of them pointing the wrong way for a top edge, and the
-        // narrowing is itself the signal that the page is moving underneath.
+        'flex flex-wrap justify-between gap-x-6 gap-y-4',
+        // At rest the hero is tall and the cluster belongs on the title line,
+        // level with it — `items-center` there would float the buttons down
+        // beside the lede. Condensed it is one row, and a title shorter than
+        // the cluster (a listing has no back control, so its row is the bare
+        // 27.5px `<h1>` against a 34px button) would otherwise sit visibly high
+        // in a bar whose padding is symmetric.
+        condensed ? 'items-center' : 'items-start',
+        // The strip itself is painted by the bleed layer below, not by this
+        // box: a hero is laid out inside a centred, capped wrapper, and the
+        // band has to run the full width of the scroll column.
         sticky &&
-          'sticky top-0 z-30 -mx-8 border-b border-line bg-page px-8 transition-[padding] duration-[var(--base)] [transition-timing-function:var(--ease)]',
+          'sticky top-0 z-30 transition-[padding] duration-[var(--base)] [transition-timing-function:var(--ease)]',
         sticky && (condensed ? 'py-2.5' : 'py-4'),
         className,
       )}
     >
+      {/* The full-bleed strip.
+       *
+       * The band runs edge to edge of the scroll column while its contents stay
+       * in the page's own measure — the hero is a child of a `mx-auto
+       * max-w-[1280px]` wrapper, so at a 1920px viewport the box it lays out in
+       * stops 172px short of each edge. It used to paint its own background and
+       * bleed `-mx-8 px-8`, which covered the page frame's padding and nothing
+       * beyond it: a strip that ended in mid-air with page colour either side.
+       *
+       * So the paint moves to a layer that is not bound by that wrapper.
+       * `w-screen` centred on the hero is the one width nameable from in here —
+       * the wrapper is always centred in the column, so the overhang is
+       * symmetric and always covers — and `AppShell`'s `<main>` clips the
+       * excess (see there). It sits at `-z-10` inside the hero's own stacking
+       * context (`z-30` on a positioned box makes one), so it paints under the
+       * title and the cluster but over the page scrolling beneath.
+       *
+       * `--surface` rather than `--page`: the band is chrome, and it now reads
+       * as the same material as the shell's rail and top bar rather than as a
+       * piece of the page that happens to be stuck to the top.
+       *
+       * The hairline is there at rest too, rather than appearing on scroll: a
+       * border that arrives needs a sentinel and an observer to know when, and
+       * under a hero it is a reasonable thing to draw either way. It is also
+       * all the separation the stuck bar gets — the system ships two shadows,
+       * both of them pointing the wrong way for a top edge, and the narrowing
+       * is itself the signal that the page is moving underneath. */}
+      {sticky && (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-y-0 left-1/2 -z-10 w-screen -translate-x-1/2 border-b border-line bg-surface"
+        />
+      )}
       <div className="min-w-0 flex-1">
         {/* The folds keep their spacing as padding *inside* the clip — a margin
             out here would survive the collapse and leave a gap under nothing.
@@ -245,12 +283,23 @@ export function PageHeader({
             the space straight back: the lede is click-to-edit on two pages, and
             `overflow-hidden` would otherwise shave its outline.
 
+            The *vertical* padding goes one level deeper still, and that nesting
+            is load-bearing. `grid-rows-[0fr]` is `minmax(auto, 0fr)`, and the
+            auto minimum only drops to zero for the clip's **content**: its own
+            padding and borders keep floating the track off the floor. Padding
+            the clip directly left the shut fold 12px tall (`pt-3 pb-1.5
+            -mb-1.5`), which on a condensed hero is 12px of nothing under the
+            title and 10px of `py-2.5` above it — a bar that reads as sitting
+            too high in itself. A padded child inside a bare clip collapses to 0.
+
             Folded content stays in the DOM and in the a11y tree. Tabbing to the
             lede's edit control while it is folded scrolls it into view, which
             scrolls the hero off its stuck edge, which opens the fold. */}
         {eyebrow && (
           <div className={cn(HERO_FOLD, condensed ? HERO_FOLD_SHUT : HERO_FOLD_OPEN)}>
-            <div className="-mx-1.5 overflow-hidden px-1.5 pb-3">{eyebrow}</div>
+            <div className="-mx-1.5 overflow-hidden px-1.5">
+              <div className="pb-3">{eyebrow}</div>
+            </div>
           </div>
         )}
         {/* The control is the `<h1>`'s sibling, not its child. Inside it, the
@@ -282,8 +331,10 @@ export function PageHeader({
         </div>
         {lede && (
           <div className={cn(HERO_FOLD, condensed ? HERO_FOLD_SHUT : HERO_FOLD_OPEN)}>
-            <div className="-mx-1.5 -mb-1.5 overflow-hidden px-1.5 pt-3 pb-1.5">
-              <p className="max-w-[640px] text-lg text-ink-2">{lede}</p>
+            <div className="-mx-1.5 overflow-hidden px-1.5">
+              <div className="-mb-1.5 pt-3 pb-1.5">
+                <p className="max-w-[640px] text-lg text-ink-2">{lede}</p>
+              </div>
             </div>
           </div>
         )}

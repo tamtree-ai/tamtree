@@ -1,0 +1,320 @@
+/**
+ * Composer-only transcript rendering (workflow-composer-redesign). Every other
+ * chat surface (`CrewChatPanel`, `SkillRefinePanel`) keeps using
+ * `chat/ChatBubbles.tsx` unchanged — these pieces exist so that redesigning
+ * the Composer's look never touches a bubble another panel renders.
+ *
+ * The one piece of real transformation here is `groupComposerMessages`: the
+ * wire still streams `flow_edit` as individual chips (one per node/connection
+ * touched), but the redesign reads them as a single reviewable **build
+ * card** per burst — the visual unit the "one undo away" promise is made
+ * about. Everything else in a turn (user text, the synthesized closing
+ * summary, open items, guardrails) renders as before.
+ */
+
+import {
+  Check,
+  GitBranch,
+  Link2,
+  Minus,
+  Pencil,
+  Plus,
+  Settings,
+  Sparkles,
+  Undo2,
+  Unlink,
+} from 'lucide-react';
+import { type ReactNode } from 'react';
+
+import { cn } from '../../lib/utils';
+import { GuardrailBadge, OpenItemsList, RetractedBubble, RunBanner } from '../chat/ChatBubbles';
+import type { ChatItem } from '../run';
+
+type FlowEditItem = Extract<ChatItem, { type: 'flow_edit' }>;
+
+type ComposerRenderItem = ChatItem | { type: 'build_card'; id: string; items: FlowEditItem[] };
+
+/** Collapse consecutive `flow_edit` items into one `build_card` — the streamed
+ *  chips that belong to a single turn's burst of edits. Anything else in the
+ *  transcript passes through untouched. */
+export function groupComposerMessages(items: ChatItem[]): ComposerRenderItem[] {
+  const grouped: ComposerRenderItem[] = [];
+  let run: FlowEditItem[] = [];
+  const flushRun = () => {
+    if (run.length === 0) return;
+    grouped.push({ type: 'build_card', id: `build-${run[0]!.id}`, items: run });
+    run = [];
+  };
+  for (const item of items) {
+    if (item.type === 'flow_edit') {
+      run.push(item);
+      continue;
+    }
+    flushRun();
+    grouped.push(item);
+  }
+  flushRun();
+  return grouped;
+}
+
+const OP_ICON: Record<string, typeof Plus> = {
+  add_node: Plus,
+  update_node: Pencil,
+  remove_node: Minus,
+  add_connection: Link2,
+  remove_connection: Unlink,
+  set_flow_settings: Settings,
+};
+
+const OP_TINT: Record<string, string> = {
+  add_node: 'bg-brand-soft text-brand-ink',
+  update_node: 'bg-running-soft text-running-ink',
+  remove_node: 'bg-danger-soft text-danger-ink',
+  add_connection: 'bg-good-soft text-good-ink',
+  remove_connection: 'bg-danger-soft text-danger-ink',
+  set_flow_settings: 'bg-neutral-soft text-neutral-ink',
+};
+
+function EditRowIcon({ op }: { op: string }) {
+  const Icon = OP_ICON[op] ?? GitBranch;
+  const tint = OP_TINT[op] ?? 'bg-neutral-soft text-neutral-ink';
+  return (
+    <span className={cn('grid h-7 w-7 shrink-0 place-items-center rounded-md', tint)}>
+      <Icon className="h-[15px] w-[15px]" strokeWidth={2.25} />
+    </span>
+  );
+}
+
+export function ComposerUserBubble({ content }: { content: string }) {
+  return (
+    <div className="flex justify-end">
+      <div className="max-w-[85%] rounded-2xl rounded-br-[4px] border border-brand-soft-2 bg-brand-soft px-3.5 py-2.5 text-sm font-medium leading-relaxed text-brand-ink">
+        {content}
+      </div>
+    </div>
+  );
+}
+
+/** Every turn's prose — the model's streamed commentary and the synthesized
+ *  closing summary alike — reads as a labelled line, not a boxed bubble. That
+ *  is what lets it sit directly above the build card it is narrating. */
+export function ComposerLine({
+  content,
+  streaming,
+  muted,
+}: {
+  content: string;
+  streaming?: boolean;
+  muted?: boolean;
+}) {
+  return (
+    <div className="flex items-start gap-2">
+      <span className="mt-0.5 grid h-[22px] w-[22px] shrink-0 place-items-center rounded-sm bg-gradient-to-br from-brand to-brand-press">
+        <Sparkles className="h-[13px] w-[13px] text-white" strokeWidth={2.5} />
+      </span>
+      <p
+        className={cn(
+          'min-w-0 flex-1 whitespace-pre-line pt-0.5 text-sm leading-snug',
+          muted ? 'font-semibold text-ink-2' : 'font-semibold text-ink',
+        )}
+      >
+        {content}
+        {streaming && (
+          <span
+            aria-hidden
+            className="ml-0.5 inline-block h-3.5 w-[2px] translate-y-[2px] animate-pulse bg-brand-ink"
+          />
+        )}
+      </p>
+    </div>
+  );
+}
+
+export function ComposerBuildCard({
+  items,
+  streaming,
+  applied,
+  onUndo,
+  canUndo,
+}: {
+  items: FlowEditItem[];
+  /** The last row in this card is still being written — a spinner replaces
+   *  its checkmark while the turn is in flight. */
+  streaming: boolean;
+  /** `composer_done` landed and the definition was applied to the canvas. */
+  applied: boolean;
+  onUndo?: () => void;
+  canUndo?: boolean;
+}) {
+  const addedNodes = items.filter((item) => item.op === 'add_node').length;
+  const changeLabel =
+    addedNodes > 0
+      ? `Applied to canvas · +${addedNodes} node${addedNodes === 1 ? '' : 's'}`
+      : `Applied to canvas · ${items.length} change${items.length === 1 ? '' : 's'}`;
+
+  return (
+    <div
+      className={cn(
+        'ml-[30px] overflow-hidden rounded-2xl border bg-surface shadow-sm',
+        streaming ? 'border-brand-soft-2' : 'border-line',
+      )}
+    >
+      {items.map((item, index) => {
+        const isLastRow = index === items.length - 1;
+        const rowStreaming = streaming && isLastRow;
+        return (
+          <div key={item.id}>
+            {index > 0 && <div className="mx-3.5 h-px bg-line" />}
+            <div
+              className={cn(
+                'flex items-center gap-2.5 px-3.5 py-2.5',
+                rowStreaming && 'animate-pulse',
+              )}
+            >
+              <EditRowIcon op={item.op} />
+              <span className="min-w-0 flex-1 text-sm font-medium leading-snug text-ink-2">
+                {item.summary}
+              </span>
+              {rowStreaming ? (
+                <span
+                  aria-hidden
+                  className="h-[15px] w-[15px] shrink-0 animate-spin rounded-full border-2 border-brand-soft-2 border-t-brand"
+                />
+              ) : (
+                <Check className="h-[15px] w-[15px] shrink-0 text-good-ink" strokeWidth={2.5} />
+              )}
+            </div>
+          </div>
+        );
+      })}
+      {applied && (
+        <div className="flex items-center justify-between gap-2.5 border-t border-line bg-surface-2 px-3 py-2">
+          <span className="flex items-center gap-1.5 text-xs font-semibold text-good-ink">
+            <span className="grid h-4 w-4 place-items-center rounded-full bg-good-soft">
+              <Check className="h-2.5 w-2.5" strokeWidth={3} />
+            </span>
+            {changeLabel}
+          </span>
+          {onUndo && canUndo && (
+            <button
+              type="button"
+              onClick={onUndo}
+              className="flex h-7 items-center gap-1.5 rounded-btn border border-line-2 bg-surface px-2.5 text-xs font-semibold text-ink-2 hover:bg-surface-2"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+              Undo
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const TRACE_ITEM_TYPES: ReadonlySet<ChatItem['type']> = new Set(['think', 'act', 'observe']);
+
+/** Whether the turn that produced the build card at `buildCardIndex` has
+ *  landed its closing summary yet. Scans past whatever sits between them
+ *  rather than checking the very next item: `run_complete`'s banner and the
+ *  synthesized assistant summary come from two different `setProgress`
+ *  calls (one from the SSE handler, one from the apply effect a tick later),
+ *  so after `sortChatItems` the banner can land between the build card and
+ *  the summary that actually signals "applied". A `user` item means a new
+ *  turn started without ever closing this one (mid-stream reconnect edge
+ *  case) — stop there rather than crediting the wrong turn's summary. */
+function turnWasApplied(grouped: ComposerRenderItem[], buildCardIndex: number): boolean {
+  for (let i = buildCardIndex + 1; i < grouped.length; i += 1) {
+    const type = grouped[i]!.type;
+    if (type === 'assistant' || type === 'open_items') return true;
+    if (type === 'user' || type === 'build_card') return false;
+  }
+  return false;
+}
+
+export function ComposerMessageList({
+  items,
+  busy,
+  onSelectNode,
+  onUndo,
+  canUndo,
+}: {
+  items: ChatItem[];
+  /** A turn is currently streaming — drives the spinner on the last row of
+   *  the last build card, and which card (if any) is still "in progress". */
+  busy: boolean;
+  onSelectNode?: (nodeId: string) => void;
+  /** Wired to the canvas's own history stack; offered only on the most
+   *  recently applied build card, and only while it is still the top of that
+   *  stack — an older card's Undo would silently do the wrong thing. */
+  onUndo?: () => void;
+  canUndo?: boolean;
+}) {
+  const grouped = groupComposerMessages(items);
+  const lastBuildCardIndex = grouped.map((item) => item.type).lastIndexOf('build_card');
+
+  const rendered: ReactNode[] = [];
+  grouped.forEach((item, index) => {
+    if (item.type === 'user') {
+      rendered.push(<ComposerUserBubble key={item.id} content={item.content} />);
+      return;
+    }
+    if (item.type === 'assistant') {
+      rendered.push(
+        <ComposerLine key={item.id} content={item.content} streaming={item.streaming} />,
+      );
+      return;
+    }
+    if (item.type === 'build_card') {
+      const isLast = index === lastBuildCardIndex;
+      // A card is "applied" once its turn's closing summary landed — the
+      // panel appends that synthesized assistant line the moment
+      // `composer_done` is recorded (see `ComposerChatPanel`'s apply effect).
+      // A stopped turn never gets that line, so it stays un-applied forever —
+      // exactly right, since Stop discards whatever had streamed in.
+      const applied = turnWasApplied(grouped, index);
+      rendered.push(
+        <ComposerBuildCard
+          key={item.id}
+          items={item.items}
+          streaming={busy && isLast && !applied}
+          applied={applied}
+          onUndo={isLast ? onUndo : undefined}
+          canUndo={canUndo}
+        />,
+      );
+      return;
+    }
+    if (item.type === 'open_items') {
+      rendered.push(
+        <OpenItemsList key={item.id} items={item.items} onSelectNode={onSelectNode} />,
+      );
+      return;
+    }
+    if (item.type === 'guardrail') {
+      rendered.push(
+        <GuardrailBadge
+          key={item.id}
+          rule={item.rule}
+          action={item.action}
+          detail={item.detail}
+        />,
+      );
+      return;
+    }
+    if (item.type === 'retracted') {
+      rendered.push(<RetractedBubble key={item.id} />);
+      return;
+    }
+    if (item.type === 'banner') {
+      // A successful turn already reads through its build card + closing
+      // line; the generic run banner would only repeat that. Failure and
+      // cancellation still need their own word — those carry the reason.
+      if (item.status === 'succeeded') return;
+      rendered.push(<RunBanner key={item.id} status={item.status} message={item.message} />);
+      return;
+    }
+    if (TRACE_ITEM_TYPES.has(item.type)) return;
+  });
+
+  return <div className="flex flex-col gap-3">{rendered}</div>;
+}

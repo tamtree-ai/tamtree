@@ -97,10 +97,10 @@
      correct answer. A canvas needs its ground to actually read as ground — it's
      what tells you the surface is infinite and gives panning something to move
      against — so it gets its own value, a step darker.
-     Retuned 2026-08-15 (W2.5) to match "Workflow Canvas 03"'s ground — the mock's
-     own `#cdd3dd` at 22px/1.3px, which reads a step more present than the prior
-     `#dbe2ea`/24px/1px pairing. */
-  --canvas-dot: #cdd3dd;
+     Retuned 2026-08-16: 32px/2.2px grid with a step-darker ink so the ground
+     still reads at a moderate spacing. Light value is a hair below W2.5's
+     `#cdd3dd`; dark unchanged. */
+  --canvas-dot: #b0b9c4;
   /* W2.6: the canvas ground itself, split out from `--page` (`#f8fafc`) —
      the mock's own backdrop is a hair cooler/darker. Only the editor canvas
      uses this; every other surface keeps `--page`. */

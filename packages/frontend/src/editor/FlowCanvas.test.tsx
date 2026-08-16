@@ -218,10 +218,21 @@ describe('EditorSidePanel', () => {
       .filter((handle) => handle.closest('.hidden') === null);
     expect(handles).toHaveLength(1);
     expect(handles[0]).toHaveAttribute('aria-expanded', 'false');
-    // Below the floating run rail — `pt-2` sat in the same band as the pills.
-    expect(handles[0].parentElement?.className).toContain('pt-16');
+    // Same top edge as the floating run pill (`FLOAT_TOP_CLASS`).
+    expect(handles[0].parentElement?.className).toContain('pt-3');
     fireEvent.click(handles[0]);
     expect(onToggleDock).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the Composer badge on the collapsed strip for a pipeline', () => {
+    stubChatApi();
+    renderPanel({ showComposer: true, dockOpen: false, onToggleDock: vi.fn() });
+
+    const handle = screen
+      .getAllByTestId('dock-handle')
+      .find((el) => el.closest('.hidden') === null);
+    expect(handle).toHaveAttribute('data-brand', 'composer');
+    expect(screen.getByText('Show the Composer')).toBeInTheDocument();
   });
 
   it('shows the panel and its collapse handle when the dock is open', () => {

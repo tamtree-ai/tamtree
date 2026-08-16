@@ -95,6 +95,8 @@ interface MountOptions {
   onTurnActive?: (active: boolean, stop?: () => void) => void;
   onSelectNode?: (nodeId: string) => void;
   selectedId?: string | null;
+  onUndo?: () => void;
+  canUndo?: boolean;
 }
 
 function mount(options: MountOptions = {}) {
@@ -110,6 +112,8 @@ function mount(options: MountOptions = {}) {
           onApplyEdit={options.onApplyEdit ?? (() => {})}
           onTurnActive={options.onTurnActive}
           onSelectNode={options.onSelectNode}
+          onUndo={options.onUndo}
+          canUndo={options.canUndo}
         />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -190,6 +194,60 @@ describe('ComposerChatPanel', () => {
       expect(screen.getByText(/pick a channel on slack_1/)).toBeInTheDocument(),
     );
     expect(onApplyEdit).toHaveBeenCalledTimes(1);
+  });
+
+  it('groups the streamed chips into one build card with an Undo wired to the canvas history', async () => {
+    stubApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    const onUndo = vi.fn();
+
+    mount({ onUndo, canUndo: true });
+    const stream = await send();
+
+    const secondChip = { ...CHIP, node_id: 'slack_2', summary: 'Wired slack_1 to slack_2' };
+    stream.emit('flow_edit', CHIP);
+    stream.emit('flow_edit', secondChip);
+    expect(await screen.findByText('Added "Slack" as slack_1')).toBeInTheDocument();
+    expect(screen.getByText('Wired slack_1 to slack_2')).toBeInTheDocument();
+    // Not applied yet, so no footer and no Undo.
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+
+    stream.emit('composer_done', doneEvent(composed(), []));
+    stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+
+    const undoButton = await screen.findByRole('button', { name: 'Undo' });
+    fireEvent.click(undoButton);
+    expect(onUndo).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers no Undo on the build card once the canvas history has moved past it', async () => {
+    stubApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+
+    mount({ onUndo: vi.fn(), canUndo: false });
+    const stream = await send();
+    stream.emit('flow_edit', CHIP);
+    stream.emit('composer_done', doneEvent(composed(), []));
+    stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+
+    await screen.findByText('Added "Slack" as slack_1');
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
+
+  it('starting a new chat clears the transcript', async () => {
+    stubApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+
+    mount();
+    const stream = await send();
+    stream.emit('composer_done', doneEvent());
+    stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+    await screen.findByText('Made 1 change to your flow.');
+
+    fireEvent.click(await screen.findByRole('button', { name: 'New chat' }));
+
+    expect(screen.queryByText('Made 1 change to your flow.')).toBeNull();
+    expect(await screen.findByText('Describe the flow you want.')).toBeInTheDocument();
   });
 
   it('raises and clears the soft-freeze signal around a turn', async () => {

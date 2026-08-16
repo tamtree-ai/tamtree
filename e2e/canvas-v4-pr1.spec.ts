@@ -72,7 +72,7 @@ test.describe('canvas v4 foundations', () => {
     }
   });
 
-  test('the dot grid is on a 22px module', async ({ page }) => {
+  test('the dot grid is on a 32px module', async ({ page }) => {
     const pattern = page.locator('.react-flow__background pattern').first();
     // React Flow renders the gap as the pattern tile size, scaled by zoom.
     const { width, height } = await pattern.evaluate((el) => ({
@@ -83,10 +83,9 @@ test.describe('canvas v4 foundations', () => {
       const vp = document.querySelector('.react-flow__viewport') as HTMLElement;
       return Number(/scale\(([\d.]+)\)/.exec(vp.style.transform)?.[1] ?? 1);
     });
-    // W2.5: 22px (was 24) — back to "Workflow Canvas 03"'s own grid, now that
-    // the 72px tile module that motivated 24 is gone (tiles are 60px).
-    expect(width / zoom).toBeCloseTo(22, 1);
-    expect(height / zoom).toBeCloseTo(22, 1);
+    // 32px gap — between W2.5's 22px and the too-sparse 44px trial.
+    expect(width / zoom).toBeCloseTo(32, 1);
+    expect(height / zoom).toBeCloseTo(32, 1);
   });
 
   test('furniture sits bottom-right, and the zoom readout tracks the viewport', async ({ page }) => {

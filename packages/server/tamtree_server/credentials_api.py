@@ -15,11 +15,13 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
+from tamtree_sdk import PluginRegistry
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.credential_types import (
     CredentialTypeSpec,
     merged_credential_types,
+    oauth_type_spec,
 )
 from tamtree_server.credentials import EnvelopeEncryptionProvider, test_connection
 from tamtree_server.crypto import EnvelopeCrypto
@@ -78,6 +80,10 @@ class CredentialOut(BaseModel):
     id: str
     name: str
     type: str
+    #: From the merged spec (D-G6). The UI keys OAuth affordances — Reconnect,
+    #: status, the post-create redirect — on this, never on `type == "oauth2"`,
+    #: which silently skips `google_api` and every contributed OAuth type.
+    auth_kind: str | None = None
     has_secret: bool
     oauth_status: str | None = None
     created_at: datetime
@@ -106,9 +112,13 @@ _CREDENTIAL_SELECT = (
 
 
 async def _oauth_status_for_row(
-    provider: EnvelopeEncryptionProvider, workspace_id: str, row: Any
+    provider: EnvelopeEncryptionProvider,
+    workspace_id: str,
+    row: Any,
+    registry: PluginRegistry | None = None,
 ) -> str | None:
-    if row.type != "oauth2":
+    spec = oauth_type_spec(str(row.type), registry)
+    if spec is None:
         return None
     if row.oauth_state:
         return "pending"
@@ -118,14 +128,23 @@ async def _oauth_status_for_row(
         data = await provider.get(workspace_id, str(row.id))
     except KeyError:
         return "pending"
-    return oauth_status(row.type, data)
+    return oauth_status(spec.auth_kind, data)
 
 
-def _credential_out(row: Any, *, oauth_status_value: str | None = None) -> CredentialOut:
+def _credential_out(
+    row: Any,
+    *,
+    oauth_status_value: str | None = None,
+    registry: PluginRegistry | None = None,
+) -> CredentialOut:
+    # `auth_kind` rides along so the UI never has to infer OAuth-ness from the
+    # type name — the table, Reconnect and the param picker all have the row.
+    spec = merged_credential_types(registry).get(str(row.type))
     return CredentialOut(
         id=str(row.id),
         name=row.name,
         type=row.type,
+        auth_kind=spec.auth_kind if spec else None,
         has_secret=bool(row.has_secret),
         oauth_status=oauth_status_value,
         created_at=row.created_at,
@@ -142,12 +161,30 @@ def _validate_payload(deps: V1Deps, type_: str, data: dict[str, str]) -> None:
     spec = merged_credential_types(deps.registry).get(type_)
     if spec is None:
         raise ApiError(422, "validation_error", f"unknown credential type {type_!r}")
-    skip = {"access_token", "refresh_token", "expires_at"} if type_ == "oauth2" else set()
+    skip = {"access_token", "refresh_token", "expires_at"} if spec.auth_kind == "oauth2" else set()
     for field in spec.fields:
         if field.name in skip:
             continue
         if field.required and not str(data.get(field.name, "")).strip():
             raise ApiError(422, "validation_error", f"credential field {field.name!r} is required")
+
+
+def _with_field_defaults(deps: V1Deps, type_: str, data: dict[str, str]) -> dict[str, str]:
+    """Fill blank fields from the spec's `default` — create only.
+
+    Runs *before* validation, so a required field the type can answer for itself
+    (LinkedIn's fixed authorize/token URLs) no longer has to be retyped exactly
+    by every author. An unknown type is left alone for `_validate_payload` to
+    reject with the right message.
+    """
+    spec = merged_credential_types(deps.registry).get(type_)
+    if spec is None:
+        return data
+    filled = dict(data)
+    for field in spec.fields:
+        if field.default is not None and not str(filled.get(field.name, "")).strip():
+            filled[field.name] = field.default
+    return filled
 
 
 async def _fetch(conn: AsyncConnection, workspace_id: str, credential_id: str) -> Any:
@@ -184,8 +221,8 @@ async def list_credentials(ctx: WorkspaceDep, deps: DepsDep) -> CredentialPage:
         ).all()
     items: list[CredentialOut] = []
     for row in rows:
-        status = await _oauth_status_for_row(provider, ctx.workspace_id, row)
-        items.append(_credential_out(row, oauth_status_value=status))
+        status = await _oauth_status_for_row(provider, ctx.workspace_id, row, deps.registry)
+        items.append(_credential_out(row, oauth_status_value=status, registry=deps.registry))
     return CredentialPage(items=items)
 
 
@@ -193,7 +230,8 @@ async def list_credentials(ctx: WorkspaceDep, deps: DepsDep) -> CredentialPage:
 async def create_credential(
     body: CredentialCreate, ctx: WorkspaceDep, deps: DepsDep
 ) -> CredentialOut:
-    _validate_payload(deps, body.type, body.data)
+    data = _with_field_defaults(deps, body.type, body.data)
+    _validate_payload(deps, body.type, data)
     provider = _provider(deps)
     async with _tx(deps, ctx.workspace_id) as conn:
         existing = (
@@ -205,11 +243,11 @@ async def create_credential(
         if existing is not None:
             raise ApiError(409, "conflict", f"a credential named {body.name!r} already exists")
         credential_id = await provider.create(
-            conn, ctx.workspace_id, name=body.name, type_=body.type, data=body.data
+            conn, ctx.workspace_id, name=body.name, type_=body.type, data=data
         )
         row = await _fetch(conn, ctx.workspace_id, credential_id)
-    status = await _oauth_status_for_row(provider, ctx.workspace_id, row)
-    return _credential_out(row, oauth_status_value=status)
+    status = await _oauth_status_for_row(provider, ctx.workspace_id, row, deps.registry)
+    return _credential_out(row, oauth_status_value=status, registry=deps.registry)
 
 
 @credentials_router.put("/{credential_id}")
@@ -242,8 +280,8 @@ async def update_credential(
             _validate_payload(deps, row.type, body.data)
             await provider.put(ctx.workspace_id, credential_id, body.data)
         row = await _fetch(conn, ctx.workspace_id, credential_id)
-    status = await _oauth_status_for_row(provider, ctx.workspace_id, row)
-    return _credential_out(row, oauth_status_value=status)
+    status = await _oauth_status_for_row(provider, ctx.workspace_id, row, deps.registry)
+    return _credential_out(row, oauth_status_value=status, registry=deps.registry)
 
 
 #: How many dependent names a 409 spells out before it summarizes. One skills

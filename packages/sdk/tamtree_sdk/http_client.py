@@ -26,22 +26,52 @@ __all__ = [
 ]
 
 
-def credential_auth_headers(type_: str, data: dict[str, str]) -> dict[str, str]:
+#: Built-in type names whose spelling differs from their `auth_kind`, for the
+#: legacy callers that pass a literal type name and no `auth_kind`.
+_AUTH_KIND_BY_BUILTIN_TYPE = {"basic_auth": "basic"}
+
+
+def credential_auth_headers(
+    type_: str, data: dict[str, str], *, auth_kind: str | None = None
+) -> dict[str, str]:
     """The outbound HTTP auth header(s) a credential contributes to a request.
     Empty for a public/unknown credential or an OAuth credential that has not
     completed its flow yet (no access token). Single source of truth for auth
     headers across `test_connection`, the MCP client, connectors, and the
-    polling-trigger fetch."""
-    if type_ == "bearer":
+    polling-trigger fetch.
+
+    `auth_kind` comes from the credential's merged spec and is what decides the
+    shape of the header; `type_` is only the fallback for callers that pass a
+    literal built-in name. A contributed type (`linkedin_api`, `google_api`, a
+    future HubSpot) has `auth_kind="oauth2"` with a name of its own, so keying
+    on the name alone silently returns `{}` — the credential connects, shows
+    Connected, and every call it authenticates goes out bare.
+    """
+    # The two vocabularies are not identical: `auth_kind` is
+    # `api_key | basic | bearer | oauth2` (CredentialFieldSpec, §7) while the
+    # built-in *type name* for basic is `basic_auth`. Normalise onto auth_kind.
+    kind = auth_kind or _AUTH_KIND_BY_BUILTIN_TYPE.get(type_, type_)
+    if kind == "bearer":
         token = data.get("token", "").strip()
         return {"Authorization": f"Bearer {token}"} if token else {}
-    if type_ == "basic_auth":
-        raw = f"{data.get('username', '')}:{data.get('password', '')}".encode()
+    if kind == "basic":
+        username = data.get("username", "")
+        password = data.get("password", "")
+        if not (username or password):
+            return {}
+        raw = f"{username}:{password}".encode()
         return {"Authorization": f"Basic {base64.b64encode(raw).decode()}"}
-    if type_ == "api_key":
+    if kind == "api_key":
+        # Guarded because `auth_kind="api_key"` is broader than the `api_key`
+        # type itself — `aws_s3` and `aws_sigv4` share the kind but carry no
+        # `api_key` field (they sign elsewhere). Emitting `Authorization: ""`
+        # for them would be worse than emitting nothing.
+        key = data.get("api_key", "").strip()
+        if not key:
+            return {}
         header = data.get("header_name") or "Authorization"
-        return {header: data.get("api_key", "")}
-    if type_ == "oauth2":
+        return {header: key}
+    if kind == "oauth2":
         token = data.get("access_token", "").strip()
         return {"Authorization": f"Bearer {token}"} if token else {}
     return {}

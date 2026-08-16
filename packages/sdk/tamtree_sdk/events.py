@@ -37,12 +37,27 @@ class TokenEvent(_Base):
     member: str | None = None
 
 
+# S1 `step_path` — the qualified step id both step events carry. A nested child
+# (a sub-workflow, a crew-as-node, one loop pass) shares its parent's `run_id`
+# and namespaces its `run_steps` rows with a dot-terminated prefix
+# (`RunInput.step_prefix`, P4.10), so `"enrich.format"` is the `format` step
+# *inside* the `enrich` sub-flow and `"batch:3.send"` is the `send` step of the
+# fourth pass of the `batch` loop. `step_id` stays the bare canvas node id,
+# which is what a canvas highlight keys on; `step_path` is what identifies the
+# row uniquely across a whole run tree.
+
+
 class StepStartEvent(_Base):
     event: Literal["step_start"] = "step_start"
     step_id: str
     node_id: str | None
     node_type: str
     iteration: int | None
+    # Additive (S1): the qualified id, equal to `run_steps.node_id` for the row
+    # this event opens. `None` from a pre-S1 worker — a consumer that needs to
+    # match a live event to a persisted row falls back to `step_id`, which is
+    # correct for a top-level step and ambiguous only inside nesting.
+    step_path: str | None = None
 
 
 class StepCompleteEvent(_Base):
@@ -54,6 +69,23 @@ class StepCompleteEvent(_Base):
     tokens_in: int
     tokens_out: int
     cost_usd: float
+    # Additive (S1): the identity `step_start` already carried. Without these a
+    # live consumer cannot close the row it opened without re-deriving the
+    # mapping itself, and inside a loop it cannot tell two passes apart at all.
+    node_id: str | None = None
+    iteration: int | None = None
+    step_path: str | None = None
+    # Additive (S2): how many items came in and went out, and the per-port
+    # breakdown of the latter. The engine knows all three at persist time
+    # (`emitted_ports` is derived from the same dict), and reading
+    # `items_in → items_out` down a run is how you find where items stopped
+    # flowing without opening a single step. `ports` is what lets a branch say
+    # "2 items went true, 3 went false" instead of inferring taken/untaken from
+    # whether the target started. `None` — not `0` — from a pre-S2 worker: a
+    # count that was never measured must not read as "nothing came out".
+    items_in: int | None = None
+    items_out: int | None = None
+    ports: dict[str, int] | None = None
 
 
 class ThinkEvent(_Base):

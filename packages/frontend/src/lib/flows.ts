@@ -122,7 +122,45 @@ export interface StepOut {
    */
   started_at: string | null;
   finished_at: string | null;
+  /**
+   * S1: which pass of an enclosing loop this row belongs to. Also recoverable
+   * from `node_id` (see below), but grouping iterations should not need a
+   * parser.
+   */
+  iteration: number | null;
+  /**
+   * S2: what the step received and emitted, and the per-port split of the
+   * latter (`{ true: 2, false: 3 }`). Reading `items_in → items_out` down a run
+   * finds where items stopped flowing without opening a single step.
+   *
+   * `null` means *never measured* — a run recorded before S2 shipped, or a step
+   * nothing was in a position to count the input of. It is not `0`, and the two
+   * must render differently: `—` versus a real, measured nothing.
+   */
+  items_in: number | null;
+  items_out: number | null;
+  ports: Record<string, number> | null;
 }
+
+/**
+ * The nesting a run tree is built from is already in `StepOut.node_id`.
+ *
+ * A sub-flow, a crew-as-node and every loop pass share their parent's run and
+ * namespace their step rows with a dot-terminated prefix (`step_prefix`,
+ * P4.10), so a row's `node_id` is the qualified path through the run:
+ *
+ * - `format` — a step of this flow.
+ * - `enrich.format` — the `format` step inside the `enrich` sub-flow.
+ * - `batch:3.send` — the `send` step of the fourth pass of the `batch` loop.
+ *
+ * So `GET /api/runs/{id}/steps` returns the whole tree, nesting and all, in one
+ * response: there is no child-run id to follow and no second fetch to make. The
+ * bare canvas node id — what a canvas selection keys on — is the last segment;
+ * the segments before it name the ancestors that invoked it.
+ */
+export const RUN_STEP_PATH_SEP = '.';
+/** Separates a loop node from its pass index inside one path segment. */
+export const RUN_STEP_PASS_SEP = ':';
 
 /** A run as the executions list sees it (server `StudioRunOut`). */
 export interface StudioRun extends RunOut {

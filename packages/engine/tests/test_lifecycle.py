@@ -381,3 +381,71 @@ async def test_run_failed_event_leaks_no_internals_for_a_platform_fault() -> Non
     assert "UndefinedColumn" not in wire
     assert "Traceback" not in wire
     assert "not caused by your workflow configuration" in events.events[-1].message.lower()
+
+
+class TestStepShapeOnTheWire:
+    """S1/S2: what a step record and its `step_complete` say about the run's
+    shape — the identity a live tree closes rows by, and the item counts that
+    make `items in → out` readable down a run without opening a step."""
+
+    async def test_a_succeeded_step_records_what_it_received_and_emitted(self) -> None:
+        activities, runs, events = _wired_activities(FANOUT_FLOW)
+        env = ActivityEnvironment()
+        await env.run(activities.load_execution_plan, RUN)
+        await env.run(activities.run_node, NodeStepInput(run=RUN, node_id="fanout"))
+
+        running, done = runs.steps
+        # The trigger receives nothing: a measured zero, because the inputs were
+        # loaded and found empty — not the `None` of a count nobody took.
+        assert (running.status, running.items_in) == ("running", 0)
+        assert (done.items_in, done.items_out) == (0, 3)
+        assert done.ports == {"main": 3}
+
+        complete = events.events[-1]
+        assert complete.event == "step_complete"
+        assert (complete.items_in, complete.items_out) == (0, 3)
+        assert complete.ports == {"main": 3}
+
+    async def test_a_failed_step_reports_the_items_that_went_down_with_it(self) -> None:
+        """`3 → 0` on the failing row is the reading that locates the break, so
+        a failure's output count is a measured zero rather than an unknown."""
+        activities, runs, events = _wired_activities(FANOUT_FLOW)
+        env = ActivityEnvironment()
+        await env.run(activities.load_execution_plan, RUN)
+        await env.run(activities.run_node, NodeStepInput(run=RUN, node_id="fanout"))
+        with pytest.raises(ApplicationError):
+            await env.run(activities.run_node, NodeStepInput(run=RUN, node_id="boom"))
+
+        failed = runs.steps[-1]
+        assert (failed.status, failed.items_in, failed.items_out) == ("failed", 3, 0)
+        assert failed.ports == {}
+
+        complete = events.events[-1]
+        assert (complete.status, complete.items_in, complete.items_out) == ("failed", 3, 0)
+
+    async def test_both_step_events_carry_the_qualified_path(self) -> None:
+        """A nested child shares its parent's run and prefixes its rows, so
+        `step_id` alone cannot say *which* `boom` this is. `step_path` matches
+        the `run_steps.node_id` written beside it, and that is what a live tree
+        opens and closes rows by."""
+        activities, runs, events = _wired_activities()
+        env = ActivityEnvironment()
+        nested = RUN.model_copy(update={"step_prefix": "enrich."})
+        await env.run(activities.load_execution_plan, nested)
+        await env.run(activities.run_node, NodeStepInput(run=nested, node_id="emit"))
+
+        start, complete = events.events
+        assert (start.step_id, start.step_path) == ("emit", "enrich.emit")
+        assert (complete.step_id, complete.step_path) == ("emit", "enrich.emit")
+        assert complete.node_id == "emit"
+        assert [record.node_id for record in runs.steps] == ["enrich.emit", "enrich.emit"]
+
+    async def test_a_top_level_step_path_is_just_its_node_id(self) -> None:
+        """Nesting is the only thing that makes the two differ, so the common
+        case stays readable and a consumer falling back to `step_id` is right."""
+        activities, _runs, events = _wired_activities()
+        env = ActivityEnvironment()
+        await env.run(activities.load_execution_plan, RUN)
+        await env.run(activities.run_node, NodeStepInput(run=RUN, node_id="emit"))
+
+        assert all(event.step_path == "emit" for event in events.events)

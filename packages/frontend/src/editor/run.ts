@@ -133,16 +133,40 @@ interface WirePayloadBase {
   seq: number;
 }
 /** §17.4 wire shapes, narrowed to the fields the editor consumes. */
-interface StepStartPayload extends WirePayloadBase {
+/**
+ * S1: the qualified step id, equal to the `node_id` of the `run_steps` row this
+ * event opens or closes (`enrich.format`, `batch:3.send` — see
+ * `RUN_STEP_PATH_SEP` in `lib/flows.ts`). `step_id` stays the bare canvas node
+ * id, which means a nested step's `step_id` can collide with an unrelated node
+ * of *this* flow; `step_path` is the identity that cannot. Optional: a pre-S1
+ * worker sends none, and a reader falls back to `step_id` — right for a
+ * top-level step, ambiguous only inside nesting, which is the behaviour today.
+ */
+interface StepPathFields {
+  step_path?: string | null;
+}
+interface StepStartPayload extends WirePayloadBase, StepPathFields {
   event: 'step_start';
   step_id: string;
 }
-interface StepCompletePayload extends WirePayloadBase {
+interface StepCompletePayload extends WirePayloadBase, StepPathFields {
   event: 'step_complete';
   step_id: string;
   status: string;
   duration_ms: number;
   output_ref: string | null;
+  /**
+   * S1/S2. `node_id` repeats `step_id` so both step events read the same pair;
+   * `iteration` names the loop pass. The counts are `null` when unmeasured and
+   * `0` for a measured nothing — the tree draws `—` for the first and `0` for
+   * the second, and a failed step reports `0` out because that is a fact about
+   * the step rather than a gap in the record.
+   */
+  node_id?: string | null;
+  iteration?: number | null;
+  items_in?: number | null;
+  items_out?: number | null;
+  ports?: Record<string, number> | null;
 }
 interface RunCompletePayload extends WirePayloadBase {
   event: 'run_complete';

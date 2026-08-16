@@ -237,8 +237,16 @@ export function PageHeader({
         // The strip itself is painted by the bleed layer below, not by this
         // box: a hero is laid out inside a centred, capped wrapper, and the
         // band has to run the full width of the scroll column.
+        // `-mt-8` cancels the page frame's top padding. Every frame in the app
+        // is an 8pt one (`DETAIL_PAGE_FRAME`, `LIST_PAGE_FRAME`), and at rest
+        // that padding put a 32px ribbon of `--page` between the shell's top
+        // bar and the band — a gap that closed the moment you scrolled, since
+        // the hero then pins to the top of the scroll box. Two bars with a
+        // stripe of page colour between them, for the first screen only. The
+        // band now meets the shell bar, and its own `py-4` is the space above
+        // the title.
         sticky &&
-          'sticky top-0 z-30 transition-[padding] duration-[var(--base)] [transition-timing-function:var(--ease)]',
+          '-mt-8 sticky top-0 z-30 transition-[padding] duration-[var(--base)] [transition-timing-function:var(--ease)]',
         sticky && (condensed ? 'py-2.5' : 'py-4'),
         className,
       )}
@@ -260,9 +268,11 @@ export function PageHeader({
        * context (`z-30` on a positioned box makes one), so it paints under the
        * title and the cluster but over the page scrolling beneath.
        *
-       * `--surface` rather than `--page`: the band is chrome, and it now reads
-       * as the same material as the shell's rail and top bar rather than as a
-       * piece of the page that happens to be stuck to the top.
+       * `--band` is its own token rather than one of the surfaces, because it
+       * has to be legible against both of its neighbours at once: the shell's
+       * top bar sits directly on it (the hero is flush with it, see `-mt-8`)
+       * and the page runs underneath it. `index.css` carries the reasoning and
+       * the contrast arithmetic that fixes which side of `--page` it falls on.
        *
        * The hairline is there at rest too, rather than appearing on scroll: a
        * border that arrives needs a sentinel and an observer to know when, and
@@ -273,7 +283,7 @@ export function PageHeader({
       {sticky && (
         <span
           aria-hidden
-          className="pointer-events-none absolute inset-y-0 left-1/2 -z-10 w-screen -translate-x-1/2 border-b border-line bg-surface"
+          className="pointer-events-none absolute inset-y-0 left-1/2 -z-10 w-screen -translate-x-1/2 border-b border-line bg-band"
         />
       )}
       <div className="min-w-0 flex-1">

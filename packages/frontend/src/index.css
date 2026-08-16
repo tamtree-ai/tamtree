@@ -38,6 +38,23 @@
   --popover: #ffffff;
   --overlay: rgba(15, 23, 42, 0.44);
 
+  /* The band behind a sticky page hero (`PageHeader sticky`), and the only
+     thing that uses it. It has to be legible against both of its neighbours:
+     the shell's top bar sits directly on top of it and is glass over
+     --surface, and --page runs underneath it for the rest of the scroll. So
+     it is neither — a step off --page toward white, about 60% of the way,
+     which is as far as it can go before it is simply the top bar again.
+
+     Lighter than --page, which is what keeps it free: --ink-3 clears AA on
+     --page by 0.05 (see the ramp above), so a band that went the other way —
+     down to --surface-2, the only other neutral — would have taken the
+     eyebrow it carries below 4.5:1. Anything darker than --page does.
+
+     Dark mode takes the same 60% step from --page toward --surface, which
+     there means upward: #0d1526. Both dark blocks carry it bare, because
+     `tokens.test.ts` holds them byte-identical — the reasoning lives here. */
+  --band: #fcfdfe;
+
   --ink: #0f172a;
   --ink-2: #334155;
   --ink-3: #64748b;
@@ -301,6 +318,7 @@
     --nested: #0b1120;
     --popover: #1e293b;
     --overlay: rgba(2, 6, 16, 0.62);
+    --band: #0d1526;
 
     --ink: #f1f5f9;
     --ink-2: #cbd5e1;
@@ -410,6 +428,7 @@
   --nested: #0b1120;
   --popover: #1e293b;
   --overlay: rgba(2, 6, 16, 0.62);
+  --band: #0d1526;
 
   --ink: #f1f5f9;
   --ink-2: #cbd5e1;
@@ -514,6 +533,7 @@
   --color-page: var(--page);
   --color-surface: var(--surface);
   --color-surface-2: var(--surface-2);
+  --color-band: var(--band);
   --color-nested: var(--nested);
   --color-popover: var(--popover);
   --color-overlay: var(--overlay);

@@ -34,18 +34,28 @@
 import type { ReactNode } from 'react';
 
 import { cn } from '../../lib/utils';
+import { ButtonSizeProvider, type ButtonSize } from './button';
 
 export interface PageActionsProps {
   /** Buttons in cluster order: secondaries, then any overflow menu, then the
    *  single primary. */
   children: ReactNode;
+  /** The size the buttons in this cluster take unless they name one of their
+   *  own. `PageHeader` drives it: `lg` on the hero at rest, `md` once the hero
+   *  condenses. Left unset the buttons keep their own default. */
+  size?: ButtonSize;
   className?: string;
 }
 
-export function PageActions({ children, className }: PageActionsProps) {
+export function PageActions({ children, size, className }: PageActionsProps) {
   return (
-    <div className={cn('flex shrink-0 flex-wrap items-center justify-end gap-2', className)}>
-      {children}
+    <div
+      className={cn(
+        'flex shrink-0 flex-wrap items-center justify-end gap-2',
+        className,
+      )}
+    >
+      <ButtonSizeProvider size={size}>{children}</ButtonSizeProvider>
     </div>
   );
 }

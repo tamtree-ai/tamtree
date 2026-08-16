@@ -1,5 +1,11 @@
 import { cva, type VariantProps } from 'class-variance-authority';
-import { type ButtonHTMLAttributes, forwardRef, type ReactNode } from 'react';
+import {
+  type ButtonHTMLAttributes,
+  createContext,
+  forwardRef,
+  type ReactNode,
+  useContext,
+} from 'react';
 
 import { cn } from '../../lib/utils';
 
@@ -25,6 +31,15 @@ import { cn } from '../../lib/utils';
    `size` is listed before `variant` so the self-sizing `icon` variant wins over
    the default padding through tailwind-merge.
 
+   The transition list carries the box as well as the paint — height, width,
+   padding, font-size — because a button's size is not always fixed for its
+   lifetime: `PageHeader` runs its action cluster at `lg` and drops it to `md`
+   when the hero condenses, and 6px of height arriving in one frame under a
+   collapse that is itself animated is the jolt the collapse was smoothed to
+   avoid. It costs nothing anywhere else: these properties only move when
+   `size` does, and an auto width does not interpolate, so a label changing
+   from "Duplicate" to "Duplicating…" still resizes instantly.
+
    Relief — the raise, glow and inset emboss on hover, the pressed-in inset on
    active, and the focus ring — is `btn-emboss` plus one `btn-emboss-*` palette
    per variant, both defined in index.css. It has to be real CSS rather than
@@ -32,7 +47,7 @@ import { cn } from '../../lib/utils';
    comment there. `focus-visible` is no longer set here for the same reason:
    the ring composes with the glow in that block instead of fighting it. */
 const buttonVariants = cva(
-  'btn-emboss inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-btn border border-transparent text-sm font-[560] transition-[background-color,border-color,color,box-shadow,transform] duration-[110ms] ease-[cubic-bezier(0.2,0.6,0.3,1)] disabled:pointer-events-none disabled:opacity-45',
+  'btn-emboss inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-btn border border-transparent text-sm font-[560] transition-[background-color,border-color,color,box-shadow,transform,height,width,padding,font-size] duration-[110ms] ease-[cubic-bezier(0.2,0.6,0.3,1)] disabled:pointer-events-none disabled:opacity-45',
   {
     variants: {
       size: {
@@ -56,9 +71,48 @@ const buttonVariants = cva(
           'btn-emboss-quiet rounded-full bg-brand-soft text-brand-ink hover:bg-brand-soft-2',
       },
     },
+    /* `icon` hard-codes its own 34px square, which is what makes it self-sizing
+       and what lets it win over `size` through tailwind-merge. That is right
+       for `sm`/`md`, where it is the odd one out on purpose, and wrong for
+       `lg`: a hero cluster that grows its labelled buttons to 40px and leaves
+       the icon beside them at 34 reads as a misalignment, not a size. Compound
+       variants are emitted after the base ones, so this wins over both. */
+    compoundVariants: [{ size: 'lg', variant: 'icon', class: 'h-10 w-10' }],
     defaultVariants: { variant: 'primary', size: 'md' },
   },
 );
+
+export type ButtonSize = NonNullable<VariantProps<typeof buttonVariants>['size']>;
+
+/**
+ * A size a container hands down to the buttons inside it, for the case where
+ * the container knows the size and the caller does not.
+ *
+ * `PageHeader` is the case: its action cluster is `lg` while the hero is at
+ * rest and `md` once it condenses, and the buttons in it are written by 35
+ * different pages that have no idea the hero is even sticky. Passing `size`
+ * through `actions` is not open to it — the prop is an opaque `ReactNode`, and
+ * by the time it holds it the elements are already made.
+ *
+ * An explicit `size` on the button always wins; this is a default, not an
+ * override. `RunDetailPage` puts a deliberate `size="sm"` Stop-run in its
+ * cluster, and it stays small.
+ *
+ * Only *components* can read it — a raw `<a className={buttonClass(...)}>`
+ * created in a page's own render is not inside this provider's subtree and
+ * never sees it. Those call sites pass `size` themselves.
+ */
+const ButtonSizeContext = createContext<ButtonSize | undefined>(undefined);
+
+export function ButtonSizeProvider({
+  size,
+  children,
+}: {
+  size?: ButtonSize;
+  children: ReactNode;
+}) {
+  return <ButtonSizeContext.Provider value={size}>{children}</ButtonSizeContext.Provider>;
+}
 
 /**
  * The button recipe as a class string, for anchors that should *look* like a
@@ -99,28 +153,35 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
   (
     { className, variant, size, loading, fullWidth, icon, disabled, children, ...props },
     ref,
-  ) => (
-    <button
-      ref={ref}
-      className={cn(buttonVariants({ variant, size }), fullWidth && 'w-full', className)}
-      disabled={disabled || loading}
-      {...props}
-    >
-      {loading ? (
-        <span
-          className={cn(
-            'size-4 animate-spin rounded-full border-2',
-            variant == null || variant === 'primary'
-              ? 'border-white/30 border-t-white'
-              : 'border-line-2 border-t-ink-2',
-          )}
-          aria-hidden
-        />
-      ) : (
-        icon
-      )}
-      {children}
-    </button>
-  ),
+  ) => {
+    const inherited = useContext(ButtonSizeContext);
+    return (
+      <button
+        ref={ref}
+        className={cn(
+          buttonVariants({ variant, size: size ?? inherited }),
+          fullWidth && 'w-full',
+          className,
+        )}
+        disabled={disabled || loading}
+        {...props}
+      >
+        {loading ? (
+          <span
+            className={cn(
+              'size-4 animate-spin rounded-full border-2',
+              variant == null || variant === 'primary'
+                ? 'border-white/30 border-t-white'
+                : 'border-line-2 border-t-ink-2',
+            )}
+            aria-hidden
+          />
+        ) : (
+          icon
+        )}
+        {children}
+      </button>
+    );
+  },
 );
 Button.displayName = 'Button';

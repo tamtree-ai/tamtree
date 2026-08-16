@@ -3080,11 +3080,19 @@ one line to state it twice; it costs an afternoon to find.</p>
 <p>Three files in <code>packages/frontend/src/editor/</code>, and only the first is
 mandatory:</p>
 <ul>
-<li><strong><code>node-icons.tsx</code></strong> — a drawing in <code>GLYPHS</code> and an entry in <code>TYPE_ICON</code>.
-  These are hand-drawn on one 24-unit grid at one stroke weight because ~50
-  node types at 44px are told apart by nothing but the drawing; a lucide glyph
-  dropped in individually reads as soup collectively. A missing entry degrades
-  to the category glyph rather than breaking.</li>
+<li><strong><code>node-icons.tsx</code></strong> — a lucide component in <code>TYPE_ICON</code> (W2.6: this used to
+  be a hand-drawn glyph in a <code>GLYPHS</code> record; the tile shrink to 60px gave
+  every category its own ink border and wash, so colour now carries the
+  differentiation the drawings used to carry alone, and lucide is what the
+  rest of the app's chrome already uses — see the module's own header for the
+  full reasoning). If the node type is a real-world brand with an official
+  mark (a new connector, say), add its slug to <code>BRAND_ICON_TYPE</code> instead —
+  vendor it first via <code>npx @thesvg/cli add &lt;slug&gt;</code> into
+  <code>packages/frontend/src/editor/brand-marks/</code>, hand-fix the generated file per
+  that folder's <code>index.ts</code> header (it never spreads <code>{...props}</code>, and often
+  needs <code>style="…"</code> strings converted to objects), then wire it into
+  <code>BRAND_ICON</code> there. A missing <code>TYPE_ICON</code>/<code>BRAND_ICON_TYPE</code> entry degrades
+  to the category icon rather than breaking.</li>
 <li><strong><code>node-icons.test.tsx</code></strong> — add the type to <code>REGISTERED_TYPES</code>. The list is
   the frontend's record of what it has drawings for, and adding it there is
   what turns "no icon" from invisible into a failing test.</li>
@@ -3120,7 +3128,7 @@ mandatory:</p>
 </tr>
 <tr>
 <td><code>packages/frontend/src/editor/node-icons.tsx</code></td>
-<td>Glyph + <code>TYPE_ICON</code> entry</td>
+<td><code>TYPE_ICON</code> entry (or <code>BRAND_ICON_TYPE</code> for a real-world brand)</td>
 </tr>
 <tr>
 <td><code>packages/frontend/src/editor/node-icons.test.tsx</code></td>
@@ -3153,7 +3161,8 @@ entries, all in <code>packages/frontend/src/editor/</code>:</p>
   alphabetical. Categories not named there append alphabetically, which is
   deliberately how a <em>plugin</em> category behaves: never hard-code one in.</li>
 <li><code>tiles.ts</code> → <code>CATEGORY_TILE</code>, or the section renders in the neutral wash.</li>
-<li><code>node-icons.tsx</code> → <code>CATEGORY_ICON</code>, the fallback for a type with no drawing.</li>
+<li><code>node-icons.tsx</code> → <code>CATEGORY_ICON</code>, the fallback for a type with no icon of
+  its own.</li>
 </ul>
 <p><code>TILED_CATEGORIES</code> exists so a test can pin the first two lists together.
 Prefer an existing category: nine sections is already at the limit of what a

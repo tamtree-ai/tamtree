@@ -5210,6 +5210,13 @@
 <td>One host per row, like api.example.com. Subdomains are included. Only used with “Only these websites”.</td>
 </tr>
 <tr>
+<td><code>output_schema</code></td>
+<td><code>json</code></td>
+<td>no</td>
+<td>—</td>
+<td>The fields later steps can offer from this one, before it has run. Run your code and use “Use this shape” to fill it in.</td>
+</tr>
+<tr>
 <td><code>materialize_binaries</code></td>
 <td><code>boolean</code></td>
 <td>no</td>
@@ -5445,7 +5452,7 @@
 <tbody>
 <tr>
 <td><code>flow_id</code></td>
-<td><code>string</code></td>
+<td><code>loop_body_reference</code></td>
 <td>yes</td>
 <td>—</td>
 <td>The published flow to run at this step; it must start with a Sub-workflow Trigger.</td>

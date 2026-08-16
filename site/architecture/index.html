@@ -2726,6 +2726,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#1712-step-output-contracts-tamtree_sdkcontract" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        17.12 Step output contracts (tamtree_sdk.contract)
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -4749,6 +4760,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#1712-step-output-contracts-tamtree_sdkcontract" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        17.12 Step output contracts (tamtree_sdk.contract)
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -5900,6 +5922,7 @@ visual editor → <code>{{ }}</code> expressions → code nodes (sandboxed Pytho
 <li><strong>Error handling per node</strong> (settings on the node instance): <code>retry_on_fail</code> (bool, <code>max_retries</code> ≤ 5, exponential backoff base 2 s) → maps to the activity's RetryPolicy; then <code>on_error: stop | continue | error_output</code>. <code>continue</code> emits <code>{json: {"error": {...}}}</code> on <code>"main"</code>; <code>error_output</code> routes the same item to the node's <code>"error"</code> port. Default: <code>stop</code>.</li>
 <li><strong>Wait node</strong> = <code>workflow.sleep()</code> durable timer. Two modes: <code>seconds</code> (duration) and <code>until</code> (an absolute timestamp — an already-past <code>until</code> elapses immediately rather than erroring). Never an in-process sleep.</li>
 <li><strong>Loop node</strong> (<code>main</code>, <code>failed</code>) runs a <strong>body sub-flow</strong> by <code>flow_id</code>, in one of two modes. <code>for_each</code> batches the input items by <code>batch_size</code> and runs the body once per batch; <code>while</code> re-runs the body until <code>condition</code> (a §6.7 boolean) goes false. Both are bounded by <code>max_iterations</code> with an explicit <code>on_max_iterations</code> outcome, because an unbounded do-while inside a durable workflow is an unbounded history. Per-item failures route by <code>on_item_error</code>. <strong>A loop body gets its own <code>$vars</code> scope</strong> and neither inherits nor writes back (§6.7), which is why a stop signal must travel on the loop-carried item rather than in a variable.</li>
+<li><strong>A sub-workflow is a flow that says it is one.</strong> <code>Run Sub-workflow</code>'s target and a <code>Loop</code>'s body are both a <strong>pipeline flow rooted in a Sub-workflow Trigger</strong>; the staging activity refuses any other child (<code>flow … has no Sub-workflow Trigger</code>) before it starts, so the reference is only ever valid against that set. The studio's picker offers <strong>exactly</strong> that set — <code>StudioFlowOut.has_subworkflow_trigger</code>, computed from the flow's <em>published</em> definition (what a parent actually loads) or its draft while it is unpublished, so a body still being built is listed as "publish first" rather than hidden. An ordinary pipeline is not an unpublished sub-workflow: it is a different kind of flow, and no state it can reach makes it selectable. A stored reference that stops qualifying is kept and shown disabled — never silently cleared.</li>
 <li><strong>Approval node</strong> (<code>approved</code>, <code>rejected</code>) parks the run on the §6.8 HiL inbox with a <code>title</code>/<code>message</code>, resuming on the reviewer's decision. <code>timeout_s</code> with an explicit <code>on_timeout</code> outcome keeps an unanswered gate from parking a run forever.</li>
 <li><strong>Check node</strong> (<code>main</code>, <code>failed</code>) runs one WS4 detector over a field in a chosen <code>direction</code>, routing items that fail to the <strong><code>failed</code> port — a normal port, not <code>error</code></strong>. The distinction is deliberate: an item carrying PII is a business outcome someone wants to <em>handle</em> (redact it, send it to review), not a node failure, and putting it on <code>error</code> would entangle it with <code>on_error</code> and <code>retry_on_fail</code>.</li>
 <li><strong>Data-shaping nodes.</strong> <code>Split Out</code> explodes a list-valued field into one item per element; <code>Aggregate</code> collapses items into one (optionally grouped by a field); <code>Sort</code> orders items by a key list under a total order that ranks missing/null, bool, numeric, string, then everything else — so a mixed-type column sorts deterministically instead of raising.</li>
@@ -7114,6 +7137,7 @@ GET  /api/flows/{id}/export           flow + dependency closure → template pac
                   <span class="s2">&quot;ai_persona&quot;</span><span class="p">,</span> <span class="s2">&quot;ai_skill&quot;</span><span class="p">,</span> <span class="s2">&quot;ai_guardrail&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;main&quot;</span>
     <span class="n">required</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span>
     <span class="n">max_connections</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">output_schema</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>   <span class="c1"># what this port carries (§17.12)</span>
 
 <span class="k">class</span><span class="w"> </span><span class="nc">ParamOption</span><span class="p">(</span><span class="n">BaseModel</span><span class="p">):</span>
     <span class="n">value</span><span class="p">:</span> <span class="nb">str</span><span class="p">;</span> <span class="n">label</span><span class="p">:</span> <span class="nb">str</span>
@@ -7144,7 +7168,7 @@ GET  /api/flows/{id}/export           flow + dependency closure → template pac
     <span class="n">credentials</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="n">CredentialRequirement</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
     <span class="n">http</span><span class="p">:</span> <span class="n">HttpOperationSpec</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>              <span class="c1"># declarative connectors (WS2)</span>
 </code></pre></div>
-<p><strong><code>CONTRACTS_VERSION</code> (<code>tamtree_sdk._version</code>) is the semver a plugin compiles against</strong> — the <code>[contracts] sdk</code> value in its <code>tamtree-plugin.toml</code>, and a mismatch is refused at boot with a clear error (§17.8, P0.6). It moves when this section's shapes move: <strong>currently <code>1.25.0</code></strong>, raised from 1.13.0 by the workflow-nodes set (WS2) plus subsequent additive workstreams (see git history on <code>packages/sdk/tamtree_sdk/_version.py</code> for the full chain — this note tracks the current value, not every intervening bump), most recently the private-repo skills set, which added the <code>tamtree_sdk.git_auth</code> module (new importable surface; no Protocol gained a member, and <code>SkillSource.fetch</code> still takes a plain dict). Additive changes take the minor; anything a compiled plugin could observe as a break takes the major.</p>
+<p><strong><code>CONTRACTS_VERSION</code> (<code>tamtree_sdk._version</code>) is the semver a plugin compiles against</strong> — the <code>[contracts] sdk</code> value in its <code>tamtree-plugin.toml</code>, and a mismatch is refused at boot with a clear error (§17.8, P0.6). It moves when this section's shapes move: <strong>currently <code>1.27.0</code></strong>, raised from 1.13.0 by the workflow-nodes set (WS2) plus subsequent additive workstreams (see git history on <code>packages/sdk/tamtree_sdk/_version.py</code> for the full chain — this note tracks the current value, not every intervening bump), most recently the private-repo skills set, which added the <code>tamtree_sdk.git_auth</code> module (new importable surface; no Protocol gained a member, and <code>SkillSource.fetch</code> still takes a plain dict), and then the schema pipeline, which added <code>tamtree_sdk.contract</code> and <code>PortSpec.output_schema</code> (§17.12), and <code>ContractField.description</code> — a field's own sentence, carried from JSON Schema <code>description</code> to the surfaces that offer it. Additive changes take the minor; anything a compiled plugin could observe as a break takes the major.</p>
 <h3 id="173-execution-context-what-a-programmatic-node-sees">17.3 Execution context (what a programmatic node sees)<a class="headerlink" href="#173-execution-context-what-a-programmatic-node-sees" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><span class="k">class</span><span class="w"> </span><span class="nc">ExecutionContext</span><span class="p">(</span><span class="n">Protocol</span><span class="p">):</span>
     <span class="n">run_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">;</span> <span class="n">node_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">;</span> <span class="n">workspace_id</span><span class="p">:</span> <span class="nb">str</span>
@@ -7742,6 +7766,95 @@ tamtree.plugins                ee/ hook implementations (§17.7)
 <span class="w">  </span><span class="nt">memory_mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">conversation</span>
 </code></pre></div>
 <p><strong>Governance:</strong> <code>apiVersion</code> bumps follow §20.3 (append-only within a major; deprecation window across minors). The §13 round-trip suite asserts: editor-saved JSON → YAML → model → JSON is identity; every <code>examples/</code> file validates; an unknown <code>apiVersion</code> or <code>kind</code> fails import with a clear error, never a partial install.</p>
+<h3 id="1712-step-output-contracts-tamtree_sdkcontract">17.12 Step output contracts (<code>tamtree_sdk.contract</code>)<a class="headerlink" href="#1712-step-output-contracts-tamtree_sdkcontract" title="Permanent link">&para;</a></h3>
+<p>Every step has one <strong>resolved output contract</strong>: the shape it emits, computed
+from the best source available and tagged with where that came from. It is what
+the editor reads to offer typed fields — the pill menu, form seeding, mapping
+validation — instead of waiting for a run and reading one item's top-level keys.</p>
+<p>Four provenances, strongest first (<code>PROVENANCE_ORDER</code>):</p>
+<table>
+<thead>
+<tr>
+<th>provenance</th>
+<th>source</th>
+<th>who says so</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>authored</code></td>
+<td>a node param the user filled in — a trigger's <code>input_schema</code>, and a Code node's adopted shape</td>
+<td>the person editing this flow</td>
+</tr>
+<tr>
+<td><code>declared</code></td>
+<td><code>PortSpec.output_schema</code> on the manifest</td>
+<td>the node's author, for every instance everywhere</td>
+</tr>
+<tr>
+<td><code>inferred</code></td>
+<td>worked out from the step's own configuration — the Code node's <code>output_schema</code>, filled by "Use this shape" after a run</td>
+<td>the product, reviewed by the author</td>
+</tr>
+<tr>
+<td><code>observed</code></td>
+<td>the last run's actual output, inferred from the data</td>
+<td>the run</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Structure follows that order; samples always come from observed data</strong>, because
+it is the only source that has values. <code>authored</code> leads <code>declared</code> because
+someone typing a schema over a manifest's is correcting it on purpose.</p>
+<p>Three rules, held in one module so there is one answer to each:</p>
+<ol>
+<li><strong>Inference never invents a requirement.</strong> <code>required</code> is not emitted from
+   observed data — one payload carrying a field is not a promise about the next.</li>
+<li><strong>A null is unknown, not absent.</strong> <code>{"tag": null}</code> yields an untyped field,
+   never no field.</li>
+<li><strong>Observed never silently overrides a declaration.</strong> Where both exist they
+   are cross-checked and the differences are reported as <strong>drift</strong>
+   (<code>missing</code> / <code>extra</code> / <code>type_changed</code>) on the step, not resolved in silence.
+   <code>missing</code> fires only for a field the schema marks <strong>required</strong> — <code>required</code>
+   is how a schema says "always", and a declared-but-optional field absent from
+   one run is that field being optional. Without that rule every node with a
+   conditional field badges itself on a good run, and a badge that cries wolf
+   is a badge nobody reads.</li>
+</ol>
+<p>Nothing here is enforced at run time: a contract is descriptive (P12.2 TR10e's
+rule for <code>input_schema</code>, generalized), so drift is a badge in the editor rather
+than a run that fails. The dialect is JSON Schema's object vocabulary —
+<code>type</code>, <code>properties</code>, <code>items</code>, <code>required</code> — and nothing more (no <code>$ref</code>, no
+<code>oneOf</code>), because everything here has to round-trip through a typed-row editor
+that a non-developer uses.</p>
+<p><code>GET /api/flows/{flow_id}/steps/{node_id}/contract?port=&amp;run_id=</code> serves the
+resolved contract against the <strong>draft</strong>: the winning <code>json_schema</code>, flattened
+<code>fields</code> (each with a §6.7 subscript <code>expression</code> such as
+<code>["customer"]["name"]</code>), <code>drift</code>, and the <code>sources</code> that had anything to say.
+Viewer-visible — the samples are step output, so it sits exactly where the
+output-drawer read does. It degrades rather than fails: a step nobody has
+described and nothing has run returns an empty contract.</p>
+<p><strong>The stock nodes declare.</strong> <code>HTTP Request</code>, the six response-shaped
+connectors (one shared <code>RESPONSE_SCHEMA</code> beside the <code>response_item</code> that emits
+it), the three S3 nodes, <code>Postgres — Run query</code> and the three asset nodes
+carry <code>output_schema</code> on their main port, so a fresh flow offers <code>status</code> /
+<code>headers</code> / <code>body</code>, an asset's library row, or a query's <code>rows</code> with nothing
+run. Each is held to it by a test that runs the node and refuses drift
+(<code>packages/nodes/tests/_contract.py</code>) — the badge authors see, pointed at us.
+A node that cannot state its shape unconditionally (Code, Set, the pass-through
+logic nodes, mode-switched search) declares nothing, which is the honest
+answer, and falls back to observed.</p>
+<p><code>sample_source</code> names where the values came from: <code>pinned</code> (the author's
+pinned data), <code>run</code> (the last run inside a 30-day window), or <code>trigger</code> — a
+trigger's last <em>real</em> delivery (<code>trigger_state.last_sample</code>, P12.2 TR10e).
+The third exists because a test run hands a trigger an empty item, so the one
+step that starts every flow is the one a run tells you nothing about.</p>
+<p>The editor consumes only this: the <code>{{ }}</code> pill menu offers the contract's
+fields (nested paths included, which is why a reference pill's vocabulary
+covers chained subscripts), a pill shows its field's type and warns when the
+contract does not mention it, and a string path feeding a number param gets a
+hint. All hints, never blocks — a descriptive contract must not be able to
+refuse an author's expression.</p>
 <hr />
 <h2 id="18-configuration-reference">18. Configuration Reference<a class="headerlink" href="#18-configuration-reference" title="Permanent link">&para;</a></h2>
 <h3 id="181-environment-variables-all-prefixed-tamtree_-standard-aliases-accepted-where-noted">18.1 Environment variables (all prefixed <code>TAMTREE_</code>; standard aliases accepted where noted)<a class="headerlink" href="#181-environment-variables-all-prefixed-tamtree_-standard-aliases-accepted-where-noted" title="Permanent link">&para;</a></h3>

@@ -45,18 +45,18 @@
      it is neither — a step off --page away from the top bar, far enough that
      the hero reads as its own layer rather than as more page.
 
-     It lands on #ecf0f5, the same value --line carries, and that is a
-     deliberate darkening: the earlier band stepped toward white and was too
-     close to the glass bar above it to separate from it. The cost is on the
-     eyebrow it carries — --ink-3 on this band is 4.16:1, just under AA, where
-     on --page it clears by 0.05. Pages that set an eyebrow under a sticky hero
-     want --ink-2 (9.0:1) for it. The hairline the band draws is --line, which
-     is now the band's own colour; it separates only against --page below.
+     It lands on #f1f5f9, a step down from --page rather than up, which is what
+     holds it apart from the glass bar sitting on it — a band that stepped
+     toward white was too close to that bar to read as its own layer. The cost
+     lands on the eyebrow it carries: --ink-3 measures 4.38:1 here against
+     4.55:1 on --page, so under a sticky hero it no longer clears AA and the
+     eyebrow wants --ink-2 (9.5:1). The hairline the band draws underneath
+     itself is --line (#ecf0f5), one step darker again, so it stays visible.
 
      Dark mode is unchanged at #0d1526 — a step from --page toward --surface,
      which there means upward. Both dark blocks carry it bare, because
      `tokens.test.ts` holds them byte-identical — the reasoning lives here. */
-  --band: #ecf0f5;
+  --band: #f1f5f9;
 
   --ink: #0f172a;
   --ink-2: #334155;

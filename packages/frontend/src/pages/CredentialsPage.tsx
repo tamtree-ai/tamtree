@@ -139,7 +139,8 @@ export function CredentialsPage() {
       <PageHeader
         sticky
         title="Credentials"
-        lede="Connected accounts and API keys — the logins your agents use to reach the services you already pay for. Stored encrypted, and never shown again after saving."
+        lede="The accounts and API keys your agents use, stored encrypted."
+        docs="agents"
         actions={<Button onClick={() => setAdding(true)}>Add credential</Button>}
       />
 

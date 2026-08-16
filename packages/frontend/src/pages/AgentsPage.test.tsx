@@ -457,8 +457,12 @@ describe('AgentsPage', () => {
     mount();
     await screen.findByText('Zeta');
 
-    const namesInOrder = () =>
-      screen.getAllByRole('link').map((el) => el.textContent).filter(Boolean);
+    /* Records only. The hero's "Learn more" is a link too, and an outbound one —
+       scoping by href keeps this asserting card order rather than counting
+       every anchor the page happens to draw. */
+    const recordLinks = () =>
+      screen.getAllByRole('link').filter((el) => el.getAttribute('href')?.startsWith('/'));
+    const namesInOrder = () => recordLinks().map((el) => el.textContent).filter(Boolean);
     expect(namesInOrder()).toEqual(['Alpha', 'Zeta']); // default sort: Name
 
     openMenu(screen.getByRole('button', { name: /^Sort/ }));
@@ -599,8 +603,12 @@ describe('AgentsPage', () => {
       mount();
       await screen.findByText('Zeta');
 
-      const namesInOrder = () =>
-        screen.getAllByRole('link').map((el) => el.textContent).filter(Boolean);
+      /* Records only. The hero's "Learn more" is a link too, and an outbound one —
+         scoping by href keeps this asserting card order rather than counting
+         every anchor the page happens to draw. */
+      const recordLinks = () =>
+        screen.getAllByRole('link').filter((el) => el.getAttribute('href')?.startsWith('/'));
+      const namesInOrder = () => recordLinks().map((el) => el.textContent).filter(Boolean);
       expect(namesInOrder()).toEqual(['Alpha', 'Zeta']); // default sort: Name
 
       fireEvent.click(screen.getByRole('button', { name: 'Pin Zeta' }));

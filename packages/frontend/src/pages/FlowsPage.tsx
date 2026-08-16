@@ -1199,7 +1199,8 @@ export function FlowsPage() {
       <PageHeader
         sticky
         title="Workflows"
-        lede="Build a pipeline or crew on the canvas, test it, then publish it. A workflow wires your agents together into one repeatable run."
+        lede="Wire your agents together into one repeatable run."
+        docs="composition"
         actions={
           <Button
             onClick={openDialog}

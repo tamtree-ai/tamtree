@@ -53,7 +53,8 @@ export function MemoriesPage() {
       <PageHeader
         sticky
         title="Memory"
-        lede="The durable facts your agents remember about the people they talk to. Inspect, correct, or remove what&rsquo;s stored — nothing here is written by hand."
+        lede="The durable facts your agents remember about the people they talk to."
+        docs="extend/end-users-and-privacy"
       />
 
       <div className="mt-6 flex flex-wrap items-center gap-2">

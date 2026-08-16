@@ -670,7 +670,8 @@ export function ToolsPage() {
       <PageHeader
         sticky
         title="Tools & MCP"
-        lede="MCP servers give your agents new abilities — search a CRM, send a message, look something up. Connect one and its tools become available to attach on any agent."
+        lede="Connect an MCP server and its tools become available to every agent."
+        docs="extend/mcp"
         actions={
           <Button onClick={() => setConnecting(true)} icon={<Plus className="h-4 w-4" aria-hidden />}>
             Connect MCP server

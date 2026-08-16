@@ -40,7 +40,8 @@ export function RoutingPage() {
       <PageHeader
         sticky
         title="Routing"
-        lede="Group your models into three tiers. Agents and workflow steps pick a tier instead of a single model — a tier tries its models in order, moving to the next if one fails."
+        lede="Group models into three tiers so agents pick a tier, not a single model."
+        docs="self-hosting"
       />
 
       {(rules.isLoading || models.isLoading) && <TableSkeleton className="mt-6" rows={3} columns={2} />}

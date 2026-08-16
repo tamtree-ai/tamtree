@@ -129,7 +129,8 @@ export function FeedbackPage() {
       <PageHeader
         sticky
         title="Feedback"
-        lede="What real users think of your agents’ answers. Bad answers become test cases automatically — so the same mistake can’t ship again."
+        lede="What real users think of your agents’ answers."
+        docs="extend/insights-feedback-proposals"
       />
 
       <div className="mt-6 grid gap-4 sm:grid-cols-4">

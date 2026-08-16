@@ -625,7 +625,8 @@ export function TemplatesPage() {
       <PageHeader
         sticky
         title="Templates"
-        lede="Ready-made setups — install one, connect your own credentials and models, then make it yours. Everything arrives as drafts."
+        lede="Ready-made setups you install as drafts, then make your own."
+        docs="package/templates"
         actions={<Button onClick={() => setPicking(true)}>Import from file or URL</Button>}
       />
 

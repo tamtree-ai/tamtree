@@ -75,6 +75,7 @@ import { usePageHeader } from '../layouts/AppShell';
 import { useRunStream } from '../hooks/useRunStream';
 import { createAgent, deleteAgent } from '../lib/agents';
 import { api, ApiError, runTriggerErrorMessage } from '../lib/api';
+import { DOCS_BASE } from '../lib/docs';
 import { parseFlowIssues } from '../lib/flow-issues';
 import {
   activateFlow,
@@ -782,7 +783,7 @@ export function FlowEditorPage() {
             </MenuItem>
             <MenuItem
               icon={<CircleHelp className="h-4 w-4" />}
-              onSelect={() => window.open('https://tamtree.dev/docs', '_blank', 'noreferrer')}
+              onSelect={() => window.open(DOCS_BASE, '_blank', 'noreferrer')}
             >
               Help &amp; docs
             </MenuItem>

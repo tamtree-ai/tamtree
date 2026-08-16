@@ -725,7 +725,7 @@ describe('FlowsPage page frame', () => {
     await mountFlowsPage();
 
     expect(await screen.findByRole('heading', { name: 'Workflows' })).toBeTruthy();
-    expect(screen.getByText(/Build a pipeline or crew on the canvas/)).toBeTruthy();
+    expect(screen.getByText(/Wire your agents together into one repeatable run/)).toBeTruthy();
   });
 
   it('shows real stat strip figures from the 7-day rollup, not zeroes', async () => {

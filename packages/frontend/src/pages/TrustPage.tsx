@@ -58,7 +58,8 @@ export function TrustPage() {
       <PageHeader
         sticky
         title="Trust"
-        lede="The rules that check what your agents do before anyone sees it — what they blocked, what they let through, and what changed this week."
+        lede="The rules that check what your agents do before anyone sees it."
+        docs="two-loops"
         actions={
           <Button onClick={() => openWizard()} icon={<Plus className="h-4 w-4" aria-hidden />}>
             Add a rule

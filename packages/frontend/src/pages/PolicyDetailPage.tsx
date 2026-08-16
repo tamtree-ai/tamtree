@@ -171,6 +171,7 @@ export function PolicyDetailPage() {
             </span>
           }
           lede="Every agent reads this before every reply."
+          docs="two-loops"
           actions={
             /* Cluster order: secondaries, the overflow menu, then the one
                primary. Save is `disabled` while the form is clean rather than

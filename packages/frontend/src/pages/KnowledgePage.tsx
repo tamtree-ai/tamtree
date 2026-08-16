@@ -200,7 +200,8 @@ export function KnowledgePage() {
       <PageHeader
         sticky
         title="Knowledge"
-        lede="Collections your agents can search. Add documents once and every agent you attach the base to can answer from them — nothing else can see the content."
+        lede="Collections your agents can search to answer from your own documents."
+        docs="extend/filling-a-knowledge-base"
         actions={
           <Button
             onClick={() => setAdding((open) => !open)}

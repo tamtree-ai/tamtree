@@ -167,7 +167,8 @@ export function SkillNewPage() {
           back={{ to: '/skills', label: 'Skills', onClick: guardLeave ?? undefined }}
           sticky
           title="New skill"
-          lede="A reusable procedure your agents can attach — what to do, and when to do it. Write it yourself, or describe it and edit the draft that comes back."
+          lede="A reusable procedure your agents can attach — what, and when."
+          docs="skills"
           actions={
             <>
               {generated !== '' && (

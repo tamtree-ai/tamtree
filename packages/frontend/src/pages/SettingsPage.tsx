@@ -70,6 +70,8 @@ const SETTINGS_ROOT = '/settings';
 interface SettingsSectionDef {
   title: string;
   lede: string;
+  /** The docs slug `PageHeader` turns into this section's "Learn more" link. */
+  docs: string;
   render: (isOwner: boolean) => ReactNode;
 }
 
@@ -79,26 +81,31 @@ const SECTIONS: Record<SectionSlug, SettingsSectionDef> = {
   workspace: {
     title: 'Workspace',
     lede: 'What this workspace is called, and the one control that removes it.',
+    docs: 'extend/workspaces-and-access',
     render: () => <WorkspacePanel />,
   },
   members: {
     title: 'Members',
-    lede: 'Who is in this workspace, what they may do, and the invites still outstanding.',
+    lede: 'Who is in this workspace, what they may do, and who is invited.',
+    docs: 'extend/workspaces-and-access',
     render: (isOwner) => <MembersPanel isOwner={isOwner} />,
   },
   keys: {
     title: 'API keys',
-    lede: 'The Bearer keys that call /v1 on this workspace’s behalf. A key is shown once, when you mint it.',
+    lede: 'The Bearer keys that call /v1 for this workspace, each shown once.',
+    docs: 'extend/api',
     render: () => <KeysPanel />,
   },
   code: {
     title: 'Code security',
-    lede: 'Which websites code steps may reach when they run. Unbounded by default — set a bound and everything else is refused.',
+    lede: 'Which websites code steps may reach — unbounded by default.',
+    docs: 'extend/authoring-nodes',
     render: () => <CodeSecurityPanel />,
   },
   audit: {
     title: 'Audit log',
-    lede: 'Every privileged change in this workspace: what changed, who changed it, and when.',
+    lede: 'Every privileged change here: what changed, who changed it, and when.',
+    docs: 'extend/observability',
     render: () => <AuditPanel />,
   },
 };
@@ -1176,7 +1183,8 @@ function SettingsHub({ cards, isAdmin }: { cards: HubCard[]; isAdmin: boolean })
       <PageHeader
         sticky
         title="Settings"
-        lede="Workspace, people, keys, spend and traces — the controls that keep everything safe and affordable."
+        lede="Workspace, people, keys, spend and traces."
+        docs="extend/workspaces-and-access"
       />
 
       <CardGrid className="mt-7 max-w-6xl" minWidth="20rem">
@@ -1231,6 +1239,7 @@ function SettingsSection({
         back={{ to: SETTINGS_ROOT, label: 'Settings' }}
         title={section.title}
         lede={section.lede}
+        docs={section.docs}
       />
       <div className="mt-6 max-w-4xl">{section.render(isOwner)}</div>
     </div>

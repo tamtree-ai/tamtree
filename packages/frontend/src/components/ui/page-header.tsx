@@ -63,10 +63,11 @@
  * also the reason for the threshold in `useCondensed`; see there.
  */
 
-import { ChevronLeft } from 'lucide-react';
+import { ChevronLeft, ExternalLink } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link } from 'react-router';
 
+import { docsUrl } from '../../lib/docs';
 import { cn } from '../../lib/utils';
 import { buttonClass } from './button';
 import { PageActions } from './page-actions';
@@ -83,9 +84,27 @@ export interface PageHeaderProps {
    *  hero has been scrolled past. */
   eyebrow?: ReactNode;
   title: ReactNode;
-  /** One or two sentences in plain language. Constrained to a readable measure.
-   *  Folds away once the hero has been scrolled past. */
+  /** **One** sentence in plain language, constrained to a readable measure.
+   *  Folds away once the hero has been scrolled past.
+   *
+   *  One, not two: the lede is orientation, not documentation. It used to carry
+   *  the whole explanation because nothing linked out, and the pages that took
+   *  that furthest ran past 30 words — three wrapped lines pinned above the
+   *  longest scroll in the product. `docs` is where the rest of it goes. */
   lede?: ReactNode;
+  /** A documentation slug. Renders `Learn more ↗` inline at the end of the
+   *  lede, opening `docsUrl(slug)` in a new tab.
+   *
+   *  Inline, inside the lede's own `<p>`, for two reasons: it costs no vertical
+   *  space in a hero that is pinned over every page, and it folds and unfolds
+   *  with the prose it belongs to rather than leaving a stray row behind when
+   *  the hero condenses.
+   *
+   *  Needs a `lede` — with no paragraph to sit in there is nothing to render
+   *  it in, and a bare "Learn more" under a title is a link with no subject.
+   *  For **static** ledes only: the detail pages whose lede is the record's own
+   *  click-to-edit description must not put a link inside an editable region. */
+  docs?: string;
   /** Buttons, right-aligned on wide viewports and wrapped underneath on narrow.
    *  Rendered through `PageActions`, whose cluster order they must follow:
    *  secondaries, then any overflow menu, then the one primary, last. */
@@ -215,6 +234,7 @@ export function PageHeader({
   eyebrow,
   title,
   lede,
+  docs,
   actions,
   sticky = false,
   className,
@@ -343,7 +363,33 @@ export function PageHeader({
           <div className={cn(HERO_FOLD, condensed ? HERO_FOLD_SHUT : HERO_FOLD_OPEN)}>
             <div className="-mx-1.5 overflow-hidden px-1.5">
               <div className="-mb-1.5 pt-3 pb-1.5">
-                <p className="max-w-[640px] text-lg text-ink-2">{lede}</p>
+                <p className="max-w-[640px] text-lg text-ink-2">
+                  {lede}
+                  {/* `whitespace-nowrap` keeps the label and its glyph on one
+                      line: the link lands wherever the prose happens to end, and
+                      a wrap between "Learn" and "more" reads as two links. The
+                      `aria-label` gives it a purpose away from this paragraph
+                      (WCAG 2.4.4) — every page that passes `docs` passes a plain
+                      string title, so the fallback is for a caller that has not
+                      arrived yet. */}
+                  {docs && (
+                    <>
+                      {' '}
+                      <a
+                        href={docsUrl(docs)}
+                        target="_blank"
+                        rel="noreferrer"
+                        aria-label={
+                          typeof title === 'string' ? `Learn more about ${title}` : undefined
+                        }
+                        className="font-semibold whitespace-nowrap text-brand hover:underline"
+                      >
+                        Learn more
+                        <ExternalLink className="ml-1 inline h-4 w-4 align-[-2px]" aria-hidden />
+                      </a>
+                    </>
+                  )}
+                </p>
               </div>
             </div>
           </div>

@@ -115,7 +115,8 @@ export function ObservabilityPage() {
         sticky
         back={{ to: '/settings', label: 'Settings' }}
         title="Observability"
-        lede="What this workspace records about its runs, and where that goes. Point it at your own tracing backend and every run shows up there too."
+        lede="What this workspace records about its runs, and where that goes."
+        docs="extend/observability"
       />
 
       <div className="mt-6 grid max-w-4xl gap-4">

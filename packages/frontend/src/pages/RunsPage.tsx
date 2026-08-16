@@ -161,7 +161,8 @@ export function RunsPage() {
       <PageHeader
         sticky
         title="Runs"
-        lede="Every time a workflow does its job, it shows up here — click any run to see what happened, step by step."
+        lede="Every workflow run, step by step."
+        docs="extend/observability"
         actions={
           filtered && (
             <Link to="/runs" className="text-sm font-medium text-brand-ink hover:underline">

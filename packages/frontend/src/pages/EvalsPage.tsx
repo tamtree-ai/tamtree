@@ -628,7 +628,8 @@ export function EvalsPage() {
       <PageHeader
         sticky
         title="Evaluations"
-        lede="Test conversations that keep your agents honest. Before a new version can go live it must pass its checks — like tests for software, but written in plain language."
+        lede="Test conversations a new version must pass before it can go live."
+        docs="extend/testing"
         actions={<Button onClick={() => setCreating(true)}>New suite</Button>}
       />
 

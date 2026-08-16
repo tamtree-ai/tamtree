@@ -89,7 +89,8 @@ export function ModelsPage() {
       <PageHeader
         sticky
         title="Models"
-        lede="The AI models your workflows and agents can use. Add a provider key once and every agent can pick from it — keys are stored encrypted and never shown again."
+        lede="The AI models your workflows and agents can use."
+        docs="self-hosting"
         actions={
           <Button onClick={() => (adding || isEditing ? closeForm() : setAdding(true))}>
             {adding || isEditing ? 'Cancel' : 'Add model'}

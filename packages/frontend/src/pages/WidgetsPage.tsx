@@ -121,7 +121,8 @@ export function WidgetsPage() {
       <PageHeader
         sticky
         title="Widgets"
-        lede="Embed a crew as a chat widget on your website. Paste the snippet once — edits here go live without re-pasting."
+        lede="Embed a crew as a chat widget on your website."
+        docs="extend/widgets"
         actions={
           !editing && (
             <Button onClick={() => open('new')} disabled={crewFlows.length === 0}>

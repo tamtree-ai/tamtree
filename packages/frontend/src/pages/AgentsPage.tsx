@@ -587,7 +587,8 @@ export function AgentsPage() {
       <PageHeader
         sticky
         title="Agents"
-        lede="Your reusable AI teammates — a job description, a model, and the tools and knowledge each may use. Build one once and reference it from any crew."
+        lede="Reusable AI teammates you build once and reference from any crew."
+        docs="agents"
         actions={
           <Button
             onClick={() => navigate('/agents/new')}

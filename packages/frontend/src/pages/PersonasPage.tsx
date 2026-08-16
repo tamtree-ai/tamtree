@@ -52,7 +52,8 @@ export function PersonasPage() {
       <PageHeader
         sticky
         title="Personas"
-        lede="Voice and brand profiles your agents can use — tone, style, language, and examples. Write one here and attach it to any agent that should sound like it."
+        lede="Voice and brand profiles your agents can speak in."
+        docs="agents"
         actions={
           <Button onClick={() => setAdding((open) => !open)}>
             {adding ? 'Cancel' : 'Add persona'}

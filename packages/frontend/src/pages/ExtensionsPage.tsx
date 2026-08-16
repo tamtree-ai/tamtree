@@ -972,7 +972,8 @@ export function ExtensionsPage() {
       <PageHeader
         sticky
         title="Extensions"
-        lede="Everything that extends this instance — nodes, tools, guardrails, and every other family Tamtree can load. This page shows what&rsquo;s installed; it never installs anything itself."
+        lede="Everything installed here — nodes, tools, guardrails, and more."
+        docs="package"
       />
 
       <Tabs className="mt-5" value={tab} onValueChange={setTab}>

@@ -244,6 +244,28 @@ const STRUCTURAL: Record<string, { files: string[]; offends: (src: string) => bo
     files: LISTING_PAGES,
     offends: (src) => !/\bLIST_PAGE_FRAME\b/.test(src),
   },
+  /* A lede that explains, and a link for everything it does not.
+
+     The lede is one sentence. It used to be as many as it took, because there
+     was nowhere to send anyone — `grep -i "learn more"` returned nothing at all
+     across this tree — so the prose grew to carry the whole explanation, and
+     the pages that took it furthest ran past 30 words. Three wrapped lines,
+     pinned above the longest scroll in the product, saying what one line and a
+     link say better. `docs` is the other half of that trade, and a listing that
+     shortens its lede without adding one has only deleted the explanation.
+
+     Scoped to the `<PageHeader>` tag: `docs` is a hero slot, and a docs link
+     somewhere further down the page is a different thing.
+
+     The sentence count is deliberately not enforced. "One sentence" is a
+     judgement about copy — periods appear in `/v1`, in `SKILL.md`, in an
+     ellipsis — and a rule that counted them would fail on prose it should not
+     while still passing a 40-word sentence with no full stop in the middle. The
+     link is the part a machine can check. */
+  'listing-docs-link': {
+    files: LISTING_PAGES,
+    offends: (src) => !/\bdocs=/.test(pageHeaderTag(src)),
+  },
   /* Save belongs in the sticky hero, where it is on screen before you have made
      a change. A `StickyActionBar` holding one too is the shape this replaced:
      the primary action of the page arriving only once you have dirtied the

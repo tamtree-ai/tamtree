@@ -532,7 +532,8 @@ export function SkillsPage() {
       <PageHeader
         sticky
         title="Skills"
-        lede="Reusable instructions your agents can attach — a SKILL.md document saying what to do and when to do it. Write one here, generate one, or import one from a repository."
+        lede="Reusable instructions your agents can attach — what to do, and when."
+        docs="skills"
         actions={
           <>
             <Button

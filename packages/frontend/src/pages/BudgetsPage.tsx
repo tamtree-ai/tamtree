@@ -235,7 +235,8 @@ export function BudgetsPage() {
         sticky
         back={{ to: '/settings', label: 'Settings' }}
         title="Budgets"
-        lede="See what this workspace has spent on AI this month, and set a monthly cap so new runs pause when you reach it."
+        lede="What this workspace spends on AI, and the monthly cap that pauses it."
+        docs="ops/costs"
       />
 
       {summary.isLoading && <TableSkeleton className="mt-6" rows={4} columns={3} />}

@@ -110,7 +110,8 @@ export function AgentNewPage() {
           back={{ to: '/agents', label: 'Agents', onClick: guardLeave ?? undefined }}
           sticky
           title="New agent"
-          lede="A job description, a model, and the tools and knowledge it may use. Only a name is required — everything else can change later."
+          lede="A job description, a model, and the tools it may use."
+          docs="agents"
           actions={
             /* `disabled` while nameless rather than absent, same as the detail
                page's Save: a primary that materialises once you type is a

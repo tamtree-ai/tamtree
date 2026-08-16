@@ -302,7 +302,11 @@ describe('KnowledgePage', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Most documents' }));
 
     await waitFor(() => {
-      const names = screen.getAllByRole('link').map((node) => node.textContent);
+      /* Records only — the hero's outbound "Learn more" is a link as well. */
+      const names = screen
+        .getAllByRole('link')
+        .filter((node) => node.getAttribute('href')?.startsWith('/'))
+        .map((node) => node.textContent);
       expect(names[0]).toBe('Large');
     });
   });
@@ -359,7 +363,11 @@ describe('KnowledgePage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Pin Zebra' }));
 
     await waitFor(() => {
-      const names = screen.getAllByRole('link').map((node) => node.textContent);
+      /* Records only — the hero's outbound "Learn more" is a link as well. */
+      const names = screen
+        .getAllByRole('link')
+        .filter((node) => node.getAttribute('href')?.startsWith('/'))
+        .map((node) => node.textContent);
       expect(names).toEqual(['Zebra', 'Alpha']);
     });
   });

@@ -126,7 +126,8 @@ export function AssetsPage() {
         <PageHeader
           sticky
           title="Assets"
-          lede="Your workspace’s library of images, audio, video, and brand files — uploaded here or saved by your workflows."
+          lede="Your workspace’s library of images, audio, video, and brand files."
+          docs="agents"
           actions={
             canWrite && (
               <Button onClick={() => setUploadOpen((open) => !open)}>

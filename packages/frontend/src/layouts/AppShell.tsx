@@ -55,6 +55,7 @@ import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 
 import { AskDrawer } from '../ask/AskDrawer';
 import { ApiError } from '../lib/api';
+import { DOCS_BASE } from '../lib/docs';
 import { cn } from '../lib/utils';
 import {
   useSession,
@@ -961,7 +962,7 @@ export function AppShell() {
             <span className="sr-only">Switch theme</span>
           </button>
           <a
-            href="https://tamtree.dev/docs"
+            href={DOCS_BASE}
             target="_blank"
             rel="noreferrer"
             className="flex items-center gap-[7px] rounded-btn border border-line-2 bg-surface px-2.5 py-[5px] text-sm font-semibold text-ink hover:bg-surface-2"

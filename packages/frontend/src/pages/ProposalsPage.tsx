@@ -183,7 +183,8 @@ export function ProposalsPage() {
       <PageHeader
         sticky
         title="Suggested fixes"
-        lede="Instruction changes suggested from real runs. Applying one edits the workflow’s draft — nothing goes live until the workflow is published, and publishing runs its eval gate."
+        lede="Instruction changes suggested from real runs, applied to a draft."
+        docs="extend/insights-feedback-proposals"
       />
 
       {/* Radix `Tabs`, not hand-rolled pills: these switch between three views

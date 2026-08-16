@@ -23,6 +23,7 @@ import {
   type Connection as RFConnection,
   type Edge,
   type IsValidConnection,
+  type OnMoveStart,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import {
@@ -2023,6 +2024,56 @@ function FlowCanvasInner({
     [selectNodeById, fitView, getViewport],
   );
 
+  /* E3 — Follow run.
+
+     The state is here rather than in `CanvasFurniture` for one reason: turning
+     it *off* is the important half, and only the canvas hears the gesture that
+     does it. React Flow reports a user pan or zoom through `onMoveStart` with
+     the source event attached, and its own programmatic transitions — every
+     `fitView` in this file, including the one following does — report `null`.
+     That is the whole test: a canvas that yanks itself back under the cursor is
+     worse than one that never moved, and the moment someone drags the graph
+     they have said where they want to be looking. */
+  const [followRun, setFollowRun] = useState(true);
+
+  /* The step to keep framed: the graph's verdict, not the stream's, so it is
+     the same "running" the tile is drawing. At most one step runs at a time
+     today; if that ever stops being true, following the first is still a
+     defensible answer and following none is not. */
+  const runningId = useMemo(
+    () => canvasNodeIds.find((id) => runGraphState.nodes[id] === 'running') ?? null,
+    [canvasNodeIds, runGraphState],
+  );
+
+  /* …but only while a run is in flight. Panning around a canvas is what
+     building one *is*, and a rule that switched follow off on any pan would
+     leave it off for the run you press Run for ten minutes later, silently,
+     having never once moved the viewport on you.
+
+     In flight, not "a step is running this instant": a run spends real time
+     between steps — waiting on a timer, on a queue, on an approval — and a pan
+     in one of those gaps means exactly what a pan mid-step means. Tying it to
+     the frontier would make the rule fire or not depending on where the run
+     happened to be when the hand moved. */
+  const runInFlight = run?.status === 'running';
+  const inFlightRef = useRef(runInFlight);
+  inFlightRef.current = runInFlight;
+  const onMoveStart = useCallback<OnMoveStart>((event) => {
+    if (event && inFlightRef.current) setFollowRun(false);
+  }, []);
+
+  /* E3 — ⚑. The drawer answers "what failed" and the canvas answers "where",
+     so this fires both: the tree focuses the row that actually threw (which may
+     be inside a sub-flow, where the canvas has nothing to select) and the canvas
+     pans to the outermost tile standing in for it. A collapsed drawer opens on
+     the way — jumping to a failure and hiding the one surface that can describe
+     it would answer half the question. */
+  const jumpToFailure = useCallback(() => {
+    const stepId = runTree.revealFailure();
+    if (runDrawer.mode === 'collapsed') runDrawer.setMode('docked');
+    if (stepId) jumpToNode(stepId);
+  }, [runTree, runDrawer, jumpToNode]);
+
   /* What ⌘K can do right now. Built here because only the canvas knows: a crew
      has no test run, a run already in flight can't start another, and the list
      of steps is the graph. `disabledReason` rather than omission wherever the
@@ -3540,6 +3591,10 @@ function FlowCanvasInner({
              canvas used double-click. */
           zoomOnDoubleClick={false}
           onNodeDoubleClick={onNodeDoubleClick}
+          /* E3: a user pan or zoom switches Follow run off. React Flow hands
+             the source event here and `null` for its own transitions, which is
+             what keeps `fitView` from switching off the thing that called it. */
+          onMoveStart={onMoveStart}
           /* React Flow's default floor of 0.5 is too close for a workflow of
              any size: you can never get far enough out to see its shape, which
              is the one thing the tile redesign is for. 0.25 is roughly where a
@@ -3564,6 +3619,14 @@ function FlowCanvasInner({
           <CanvasFurniture
             selectedId={selectedId}
             showMiniMap={showMiniMap}
+            /* E3/E4: the run cluster, the legend and the minimap's run colours
+               all appear on the same condition the drawer does — there is a run
+               to talk about, this session's or the flow's last. */
+            hasRun={Boolean(drawerRunId)}
+            runningId={runningId}
+            followRun={followRun}
+            onFollowRunChange={setFollowRun}
+            onJumpToFailure={runTree.failure ? jumpToFailure : null}
             /* Clear of the floating step panel. `var(--inspector-w)` rather
                than the measured width: it is the same value the panel is drawn
                at, and being CSS it re-resolves on a resize without this

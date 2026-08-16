@@ -19,15 +19,22 @@
  * It lives in its own file rather than inside `FlowCanvas` because it is
  * self-contained, has real behaviour worth testing on its own, and `FlowCanvas`
  * is already ~1400 lines.
+ *
+ * **E3/E4 add a second cluster, and it only exists while a run does.** Follow
+ * run, Jump to failure and the legend are answers to questions you can only
+ * ask about a run, so on a canvas that has never been run they would be three
+ * controls that do nothing. A legend in particular is chrome when it is
+ * permanent and help when it arrives with the colours it explains.
  */
 
 import { MiniMap, useReactFlow, useStore } from '@xyflow/react';
-import { Crosshair, Maximize } from 'lucide-react';
-import { useCallback } from 'react';
+import { Crosshair, Flag, LocateFixed, Maximize } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import { cn } from '../lib/utils';
 import type { CanvasNode } from './convert';
 import { FLOAT_BOTTOM_CLASS, FLOAT_INSET_PX } from './inspector-layout';
+import type { TileRunState } from './run-graph';
 import { tileFor } from './tiles';
 
 /** Breathing room left above the graph when fitting or focusing, so a framed
@@ -76,12 +83,31 @@ export interface CanvasFurnitureProps {
    *  never see fire. The prop exists for PR 8's explicit ⌘K toggle, which is a
    *  choice the user makes and therefore one they can remember. */
   showMiniMap?: boolean;
+  /** E3/E4: a run is on screen — the live one, or the flow's last. What puts
+   *  the run cluster and the legend there, and what switches the minimap from
+   *  category colours to run colours. */
+  hasRun?: boolean;
+  /** E3: the step executing right now, or null. What Follow run follows. */
+  runningId?: string | null;
+  /** E3: whether Follow run is on. Owned by `FlowCanvas` rather than here
+   *  because switching it *off* is the important half and only the canvas
+   *  hears a user pan (React Flow's `onMoveStart`) — see `onFollowRunChange`. */
+  followRun?: boolean;
+  onFollowRunChange?: (follow: boolean) => void;
+  /** E3: select the step this run failed at. Absent when the run did not fail,
+   *  which is also when the button is not drawn. */
+  onJumpToFailure?: (() => void) | null;
 }
 
 export function CanvasFurniture({
   selectedId,
   showMiniMap = true,
   rightInset = `${FLOAT_INSET_PX}px`,
+  hasRun = false,
+  runningId = null,
+  followRun = false,
+  onFollowRunChange,
+  onJumpToFailure,
 }: CanvasFurnitureProps) {
   const { zoomIn, zoomOut, zoomTo, fitView } = useReactFlow();
   // Subscribe to the transform rather than polling `getZoom()` — the readout
@@ -98,6 +124,37 @@ export function CanvasFurniture({
     void fitView({ nodes: [{ id: selectedId }], ...FOCUS_VIEW_OPTIONS });
   }, [fitView, selectedId]);
 
+  /* E3 — Follow run. The frame moves once per step, when the step *changes*,
+     which is what `framed` is for: without it every unrelated re-render during
+     a long step would re-issue the same `fitView` and the canvas would twitch
+     under a cursor that is trying to read it.
+
+     It is deliberately the same `FOCUS_VIEW_OPTIONS` the Focus button and ⌘K
+     use. "Follow the run" and "show me this step" are the same request made
+     twice, and a canvas that frames a step three slightly different ways
+     depending on who asked feels arbitrary.
+
+     Switching follow off clears `framed` so switching it back on re-frames the
+     step running now — the click means "catch me up", and doing nothing until
+     the *next* step would look like the toggle had not worked. */
+  const framed = useRef<string | null>(null);
+  useEffect(() => {
+    if (!followRun || !runningId) {
+      framed.current = null;
+      return;
+    }
+    if (framed.current === runningId) return;
+    framed.current = runningId;
+    void fitView({ nodes: [{ id: runningId }], ...FOCUS_VIEW_OPTIONS });
+  }, [followRun, runningId, fitView]);
+
+  /* E4: the minimap's colours depend on whether a run is on screen, so the two
+     painters are built per `hasRun` rather than being module constants. Memoised
+     because React Flow re-renders the minimap when they change identity, and a
+     new pair of functions on every parent render would repaint every node. */
+  const nodeColor = useMemo(() => (hasRun ? runMiniMapColor : miniMapNodeColor), [hasRun]);
+  const nodeStroke = useMemo(() => (hasRun ? runMiniMapStroke : miniMapNodeStroke), [hasRun]);
+
   return (
     <div
       /* `right` is inline because it is computed; the transition matches the
@@ -110,6 +167,7 @@ export function CanvasFurniture({
       )}
       style={{ right: rightInset }}
     >
+      {hasRun && <RunLegend />}
       {showMiniMap && (
         <MiniMap
           /* Size goes through `style`, not Tailwind. React Flow reads
@@ -125,8 +183,8 @@ export function CanvasFurniture({
           zoomable
           ariaLabel="Workflow minimap"
           nodeBorderRadius={3}
-          nodeColor={miniMapNodeColor}
-          nodeStrokeColor={miniMapNodeStroke}
+          nodeColor={nodeColor}
+          nodeStrokeColor={nodeStroke}
           nodeStrokeWidth={2}
           maskColor="var(--brand-soft)"
         />
@@ -166,6 +224,40 @@ export function CanvasFurniture({
         >
           <Crosshair className="h-4 w-4" aria-hidden />
         </button>
+        {/* E3: the run controls join the same bar rather than opening a second
+            one — they are viewport controls too, and a canvas that grows a new
+            floating cluster the first time you press Run has moved its
+            furniture on you at the worst moment. */}
+        {hasRun && (
+          <>
+            <span aria-hidden className="mx-0.5 h-4 w-px bg-line-2" />
+            <button
+              type="button"
+              aria-label="Follow run"
+              aria-pressed={followRun}
+              title={
+                followRun
+                  ? 'Following the run — panning the canvas turns this off'
+                  : 'Keep the running step in view'
+              }
+              className={cn(BUTTON_CLASS, followRun && 'bg-running-soft text-running-ink')}
+              onClick={() => onFollowRunChange?.(!followRun)}
+            >
+              <LocateFixed className="h-4 w-4" aria-hidden />
+            </button>
+            {onJumpToFailure && (
+              <button
+                type="button"
+                aria-label="Jump to failure"
+                title="Select the step this run failed at"
+                className={cn(BUTTON_CLASS, 'text-danger-ink hover:bg-danger-soft')}
+                onClick={onJumpToFailure}
+              >
+                <Flag className="h-4 w-4" aria-hidden />
+              </button>
+            )}
+          </>
+        )}
       </div>
     </div>
   );
@@ -184,4 +276,99 @@ function miniMapNodeColor(node: { data?: unknown }): string {
 function miniMapNodeStroke(node: { data?: unknown }): string {
   const manifest = (node.data as CanvasNode['data'] | undefined)?.manifest;
   return manifest ? tileFor(manifest).ink : 'var(--ink-3)';
+}
+
+/**
+ * E4 — the same tiles, painted by what the run did to them.
+ *
+ * The category colours answer "what kind of step is that", which is a question
+ * you ask while building. During and after a run the question changes to "where
+ * did it get to, and where did it stop", and on a graph too large to fit the
+ * minimap is the only place either is answerable at a glance — the canvas
+ * itself is showing you six of forty nodes.
+ *
+ * `queued` and `idle` stay neutral rather than taking a colour: at 148px a
+ * fifth hue is noise, and "nothing has happened here" is exactly what an
+ * uncoloured mark says. `skipped` fades instead of colouring, the same move the
+ * tile makes (`STATE_CLASS`), because a branch not taken must recede rather
+ * than compete with the one that was.
+ */
+const RUN_MINIMAP: Record<TileRunState, { fill: string; stroke: string }> = {
+  running: { fill: 'var(--running-soft)', stroke: 'var(--running)' },
+  succeeded: { fill: 'var(--good-soft)', stroke: 'var(--good)' },
+  failed: { fill: 'var(--danger-soft)', stroke: 'var(--danger)' },
+  skipped: {
+    fill: 'color-mix(in srgb, var(--ink-3) 12%, transparent)',
+    stroke: 'color-mix(in srgb, var(--ink-3) 40%, transparent)',
+  },
+  queued: { fill: 'var(--neutral-soft)', stroke: 'var(--line-2)' },
+  idle: { fill: 'var(--neutral-soft)', stroke: 'var(--line-2)' },
+};
+
+/** The run state a minimap node draws in. Nodes with no `runState` at all —
+ *  crew members, a node added since the run — read as `idle`, which is the
+ *  honest answer: this run has nothing to say about them. */
+function runStateOf(node: { data?: unknown }): TileRunState {
+  return (node.data as CanvasNode['data'] | undefined)?.runState ?? 'idle';
+}
+
+function runMiniMapColor(node: { data?: unknown }): string {
+  return RUN_MINIMAP[runStateOf(node)].fill;
+}
+
+function runMiniMapStroke(node: { data?: unknown }): string {
+  return RUN_MINIMAP[runStateOf(node)].stroke;
+}
+
+/** What the legend explains, in the order a run produces them. `Proposed` (the
+ *  prototype's fifth entry) is missing on purpose: B1's proposed nodes do not
+ *  exist yet, and a legend entry for a colour the canvas cannot draw is a
+ *  promise it cannot keep — the same reason E2 did not build `ghost`. */
+const LEGEND: ReadonlyArray<{ state: TileRunState; label: string }> = [
+  { state: 'queued', label: 'Queued' },
+  { state: 'running', label: 'Running' },
+  { state: 'succeeded', label: 'Done' },
+  { state: 'failed', label: 'Failed' },
+  { state: 'skipped', label: 'Skipped' },
+];
+
+/**
+ * E3 — the key to the colours, on screen only while there are colours to
+ * explain.
+ *
+ * Six tile states and six edge states are more vocabulary than a canvas can
+ * teach by example, and the two that matter most (`queued` and `skipped`) are
+ * the two the wire cannot report and nobody has seen before. A permanent
+ * legend would be chrome taxed on every session for a lesson learned once; one
+ * that arrives with the first run is help.
+ */
+function RunLegend() {
+  return (
+    <div
+      aria-label="Run state legend"
+      /* Minimap width, so the corner stays one column rather than a stack of
+         three widths. */
+      style={{ width: MINIMAP_W }}
+      className="pointer-events-auto grid grid-cols-2 gap-x-2 gap-y-1 rounded-md border border-line-2 bg-surface/95 px-2 py-1.5 text-xs leading-tight text-ink-2 backdrop-blur"
+    >
+      {LEGEND.map(({ state, label }) => (
+        <span key={state} className="flex items-center gap-1.5">
+          <span
+            aria-hidden
+            className={cn(
+              'h-2.5 w-2.5 shrink-0 rounded-sm border-2',
+              // Dashed for the two absences, solid for the three outcomes —
+              // the same distinction the tiles draw, at 10px.
+              (state === 'queued' || state === 'skipped') && 'border-dashed',
+            )}
+            style={{
+              backgroundColor: RUN_MINIMAP[state].fill,
+              borderColor: RUN_MINIMAP[state].stroke,
+            }}
+          />
+          {label}
+        </span>
+      ))}
+    </div>
+  );
 }

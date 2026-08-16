@@ -1,9 +1,10 @@
 import { ReactFlow, ReactFlowProvider } from '@xyflow/react';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { CanvasFurniture } from './CanvasFurniture';
 import type { CanvasNode } from './convert';
+import type { TileRunState } from './run-graph';
 import { CATEGORY_TILE } from './tiles';
 import { DEFAULT_NODE_SETTINGS, type NodeManifest } from './types';
 
@@ -18,7 +19,7 @@ const SLACK_MANIFEST: NodeManifest = {
   params: [],
 };
 
-function node(id: string, x: number): CanvasNode {
+function node(id: string, x: number, runState?: TileRunState): CanvasNode {
   return {
     id,
     type: 'tamtree',
@@ -39,6 +40,7 @@ function node(id: string, x: number): CanvasNode {
       },
       manifest: SLACK_MANIFEST,
       runStatus: 'idle',
+      runState,
     },
   };
 }
@@ -46,11 +48,14 @@ function node(id: string, x: number): CanvasNode {
 /* The furniture reads the viewport through React Flow's store, so it has to be
    mounted inside a real flow — a bare provider gives it a zero-size canvas and
    the zoom readout never settles. */
-function renderFurniture(props: Partial<Parameters<typeof CanvasFurniture>[0]> = {}) {
+function renderFurniture(
+  props: Partial<Parameters<typeof CanvasFurniture>[0]> = {},
+  nodes: CanvasNode[] = [node('a', 0), node('b', 200), node('c', 400), node('d', 600)],
+) {
   return render(
     <ReactFlowProvider>
       <div style={{ width: 800, height: 600 }}>
-        <ReactFlow nodes={[node('a', 0), node('b', 200), node('c', 400), node('d', 600)]} edges={[]}>
+        <ReactFlow nodes={nodes} edges={[]}>
           <CanvasFurniture selectedId={null} {...props} />
         </ReactFlow>
       </div>
@@ -119,5 +124,71 @@ describe('CanvasFurniture', () => {
       expect(rect.style.fill).toBe(CATEGORY_TILE.Connectors.soft);
       expect(rect.style.stroke).toBe(CATEGORY_TILE.Connectors.ink);
     }
+  });
+
+  /* E3: three controls that can only answer questions about a run, on a canvas
+     that may never have had one. A legend in particular is chrome when it is
+     permanent and help when it arrives with the colours it explains. */
+  it('keeps the run cluster and the legend off a canvas with no run', () => {
+    renderFurniture();
+    expect(screen.queryByRole('button', { name: 'Follow run' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Jump to failure' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Run state legend')).not.toBeInTheDocument();
+  });
+
+  it('shows the legend and Follow run once a run is on screen', () => {
+    renderFurniture({ hasRun: true });
+    const legend = screen.getByLabelText('Run state legend');
+    expect(legend).toHaveTextContent('Running');
+    expect(legend).toHaveTextContent('Skipped');
+    // `Proposed` is the prototype's fifth entry and B1 has not built it — a
+    // legend entry for a colour the canvas cannot draw is a promise it cannot
+    // keep.
+    expect(legend).not.toHaveTextContent('Proposed');
+    expect(screen.getByRole('button', { name: 'Follow run' })).toBeInTheDocument();
+  });
+
+  it('reports and toggles whether it is following the run', () => {
+    const onFollowRunChange = vi.fn();
+    renderFurniture({ hasRun: true, followRun: true, onFollowRunChange });
+    const follow = screen.getByRole('button', { name: 'Follow run' });
+    expect(follow).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(follow);
+    expect(onFollowRunChange).toHaveBeenCalledWith(false);
+  });
+
+  /* ⚑ only exists when there is a failure to jump to. A permanently visible
+     one would be a button that does nothing on every run that worked. */
+  it('offers Jump to failure only when the run failed', () => {
+    renderFurniture({ hasRun: true });
+    expect(screen.queryByRole('button', { name: 'Jump to failure' })).not.toBeInTheDocument();
+
+    const onJumpToFailure = vi.fn();
+    renderFurniture({ hasRun: true, onJumpToFailure });
+    fireEvent.click(screen.getByRole('button', { name: 'Jump to failure' }));
+    expect(onJumpToFailure).toHaveBeenCalledOnce();
+  });
+
+  /* E4: on a graph too big to fit, the minimap is the only place "where did it
+     fail" is answerable at a glance — and category colours cannot answer it. */
+  it('repaints the minimap by run state while a run is on screen', () => {
+    const { container } = renderFurniture({ hasRun: true }, [
+      node('a', 0, 'succeeded'),
+      node('b', 200, 'running'),
+      node('c', 400, 'failed'),
+    ]);
+    const fills = [...container.querySelectorAll<SVGRectElement>('.react-flow__minimap-node')].map(
+      (rect) => rect.style.fill,
+    );
+    expect(fills).toEqual(['var(--good-soft)', 'var(--running-soft)', 'var(--danger-soft)']);
+  });
+
+  /* And goes back to category colours when there is nothing to report: with no
+     run, "what kind of step is that" is the only question the thumbnail can
+     answer. */
+  it('falls back to category colours with no run', () => {
+    const { container } = renderFurniture({ hasRun: false }, [node('a', 0, 'succeeded')]);
+    const rect = container.querySelector<SVGRectElement>('.react-flow__minimap-node');
+    expect(rect?.style.fill).toBe(CATEGORY_TILE.Connectors.soft);
   });
 });

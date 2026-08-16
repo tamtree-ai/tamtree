@@ -65,8 +65,9 @@
 
 import { ChevronLeft, ExternalLink } from 'lucide-react';
 import { Children, cloneElement, isValidElement, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
 
+import { navIconFor } from '../../layouts/nav-map';
 import { docsUrl } from '../../lib/docs';
 import { cn } from '../../lib/utils';
 import { buttonClass } from './button';
@@ -302,6 +303,8 @@ export function PageHeader({
   sticky = false,
   className,
 }: PageHeaderProps) {
+  const { pathname } = useLocation();
+  const NavIcon = navIconFor(pathname);
   const ref = useRef<HTMLElement>(null);
   const condensed = useCondensed(ref, sticky);
 
@@ -430,6 +433,25 @@ export function PageHeader({
             >
               <ChevronLeft className="h-[18px] w-[18px]" aria-hidden />
             </Link>
+          )}
+          {NavIcon && (
+            /* The destination's own icon, the one the rail is showing lit up
+               two hundred pixels to the left, at the size of the back control
+               beside it. A listing's title is the page kind and nothing else
+               ("Agents"), so it is the one hero with room for it — and the one
+               that gains from it, because the rail's icon is what people have
+               learned the section by. It comes from `nav-map`, so it cannot
+               drift from the rail, and it is `aria-hidden`: the `<h1>` under it
+               already says which section this is, and a second announcement of
+               "Agents" is noise. Only where the route *is* the destination —
+               `navIconFor` matches exactly, so a record inside the section
+               keeps its own IdentityTile instead. */
+            <span
+              aria-hidden
+              className="grid size-[34px] shrink-0 place-items-center rounded-md border border-brand-soft-2 bg-brand-soft text-brand"
+            >
+              <NavIcon className="size-[18px]" strokeWidth={1.6} />
+            </span>
           )}
           <h1
             className={cn(

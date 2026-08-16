@@ -105,6 +105,31 @@ describe('PageHeader', () => {
     expect(heading.textContent).toBe('EXexpense-desk');
   });
 
+  /* The rail's own icon for this destination, drawn beside the title of the
+     page that *is* that destination. A record one level down keeps its
+     IdentityTile — two identical section icons a click apart would say a
+     detail page is a second copy of the listing. */
+  it('wears the nav destination icon on a listing, and not on a record inside it', () => {
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/agents']}>
+        <PageHeader title="Agents" />
+      </MemoryRouter>,
+    );
+    const heading = screen.getByRole('heading', { level: 1, name: 'Agents' });
+    const tile = heading.previousElementSibling;
+    expect(tile?.className).toContain('bg-brand-soft');
+    expect(tile).toHaveAttribute('aria-hidden');
+    expect(tile?.querySelector('svg')).not.toBeNull();
+    unmount();
+
+    render(
+      <MemoryRouter initialEntries={['/agents/019f96f2']}>
+        <PageHeader title="Refund assessor" />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('heading', { level: 1 }).previousElementSibling).toBeNull();
+  });
+
   /* One implementation of the cluster, not two: the in-page hero and the shell
      header's action slot both go through `PageActions`, so they cannot drift
      apart in gap or alignment. */

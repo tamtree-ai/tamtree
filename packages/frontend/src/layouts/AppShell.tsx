@@ -7,38 +7,18 @@
  */
 
 import {
-  BookOpen,
-  Bot,
-  Boxes,
-  Brain,
   Check,
   ChevronDown,
   ChevronRight,
   ChevronsUpDown,
   CircleHelp,
-  Cpu,
-  Gauge,
-  GitBranch,
-  Home,
-  Images,
-  KeyRound,
-  LayoutTemplate,
-  Lightbulb,
-  ListChecks,
   Loader2,
   LogOut,
-  MessageCircle,
-  MessageSquareHeart,
   Moon,
   Plus,
   Search,
   Settings,
-  ShieldCheck,
-  Sparkles,
   Sun,
-  Theater,
-  Waypoints,
-  Wrench,
   type LucideIcon,
 } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -64,6 +44,7 @@ import {
   useWorkspaces,
 } from '../lib/session';
 import { useCollapsedGroups } from '../lib/nav-groups';
+import { NAV_GROUPS, isItemActive, type NavGroup, type NavItem } from './nav-map';
 import { useTheme } from '../lib/theme';
 import { Button, Field, Input, Modal, Popover, PopoverContent, PopoverTrigger } from '../components/ui';
 
@@ -77,95 +58,6 @@ const ROLE_LABEL: Record<string, string> = {
 function roleLabel(role: string | undefined): string {
   return (role && ROLE_LABEL[role]) || role || '';
 }
-
-interface NavItem {
-  to: string;
-  label: string;
-  icon: typeof Home;
-  /**
-   * Paths that live under `to` but belong to another nav entry — NavLink
-   * matches by prefix, so `/settings` would otherwise light up alongside
-   * `/settings/observability`. Same precedence `crumbFor` applies.
-   */
-  excludes?: string[];
-}
-
-interface NavGroup {
-  label: string;
-  /**
-   * Foldable, and folded on a first visit. Quality and Connect are
-   * set-up-once surfaces — the rail's twenty destinations are easier to read
-   * when the two you are not working in are one line each — and `lib/nav-groups`
-   * remembers what you fold from then on.
-   *
-   * Overview and Build are deliberately **not** foldable: they are where the
-   * work is, they are open every session, and a control whose only use is to
-   * hide what you need is a control that gets pressed once by accident. No
-   * toggle, no chevron, no remembered state.
-   */
-  collapsible?: boolean;
-  items: NavItem[];
-}
-
-const NAV_GROUPS: NavGroup[] = [
-  {
-    label: 'Overview',
-    items: [
-      { to: '/dashboard', label: 'Home', icon: Home },
-      { to: '/runs', label: 'Runs', icon: Gauge },
-    ],
-  },
-  {
-    label: 'Build',
-    items: [
-      { to: '/flows', label: 'Workflows', icon: GitBranch },
-      { to: '/templates', label: 'Templates', icon: LayoutTemplate },
-      { to: '/agents', label: 'Agents', icon: Bot },
-      { to: '/skills', label: 'Skills', icon: Sparkles },
-      { to: '/knowledge', label: 'Knowledge', icon: BookOpen },
-      { to: '/assets', label: 'Assets', icon: Images },
-      // Trust belongs with the things you build: the policies and guardrails a
-      // workflow runs under are authored alongside it, not reviewed after it.
-      { to: '/trust', label: 'Trust', icon: ShieldCheck },
-    ],
-  },
-  {
-    /* What the workspace reaches out to. Credentials and widgets moved to
-       Advanced: one is a store you fill when a tool asks for it, the other is a
-       surface you publish once. */
-    label: 'Connect',
-    collapsible: true,
-    items: [
-      { to: '/tools', label: 'Tools & MCP', icon: Wrench },
-      { to: '/extensions', label: 'Extensions', icon: Boxes },
-      { to: '/models', label: 'Models', icon: Cpu },
-      { to: '/routing', label: 'Routing', icon: Waypoints },
-    ],
-  },
-  {
-    /* The parts most workspaces never touch: a persona and a memory store are
-       for the second or third thing you build, an eval suite is for the one you
-       have decided to keep, and credentials and widgets are set once and left
-       alone. Folded by default for that reason. */
-    label: 'Advanced',
-    collapsible: true,
-    items: [
-      { to: '/personas', label: 'Personas', icon: Theater },
-      { to: '/memories', label: 'Memory', icon: Brain },
-      { to: '/evals', label: 'Evaluations', icon: ListChecks },
-      { to: '/credentials', label: 'Credentials', icon: KeyRound },
-      { to: '/widgets', label: 'Widgets', icon: MessageCircle },
-    ],
-  },
-  {
-    label: 'Quality',
-    collapsible: true,
-    items: [
-      { to: '/feedback', label: 'Feedback', icon: MessageSquareHeart },
-      { to: '/proposals', label: 'Suggested fixes', icon: Lightbulb },
-    ],
-  },
-];
 
 /* Every foldable group starts folded. */
 const DEFAULT_COLLAPSED = NAV_GROUPS.filter((g) => g.collapsible).map((g) => g.label);
@@ -435,22 +327,6 @@ export function useLeaveGuard(guard: ((e: React.MouseEvent) => void) | null) {
   }, [setLeaveGuard, guard]);
 }
 
-function matchesPath(pathname: string, path: string): boolean {
-  return pathname === path || pathname.startsWith(`${path}/`);
-}
-
-function isItemActive(pathname: string, item: NavItem): boolean {
-  return (
-    matchesPath(pathname, item.to) &&
-    !(item.excludes ?? []).some((path) => matchesPath(pathname, path))
-  );
-}
-
-/**
- * Active state is computed here rather than left to NavLink so `excludes` can
- * veto it — NavLink's own `isActive` (and the `aria-current` it sets) is
- * prefix-only, with no way to carve a nested route back out.
- */
 function SidebarLink({ item, collapsed }: { item: NavItem; collapsed?: boolean }) {
   const Icon = item.icon;
   const { pathname } = useLocation();

@@ -1477,6 +1477,14 @@ function FlowCanvasInner({
     selectedId,
     onSelectStep: selectNodeById,
     runLabel: drawerRunId ? `Run ${shortRunId(drawerRunId)}` : 'Run',
+    /* A7: whether the run has ended, from the run *record* rather than rolled
+       up from its rows. A run killed mid-step leaves that step's row open
+       forever, so asking the rows would be asking the stuck row whether it is
+       stuck — see `settleRunningRows`. The live stream answers when there is
+       one; otherwise the run listing's own status does. */
+    finished: run
+      ? run.status !== 'running'
+      : latestRun.data?.items[0]?.status !== 'running',
   });
 
   /* E1/E2: one derivation, one pass, feeding both the tiles and the edges

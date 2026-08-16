@@ -6,6 +6,7 @@ import {
   buildRunTree,
   deepestFailure,
   parseSegment,
+  settleRunningRows,
   worstStatus,
   type RunNode,
 } from './run-tree';
@@ -277,5 +278,52 @@ describe('the step window', () => {
     expect(tree.children?.[0].startedAt).toBe('2026-08-16T10:24:31.402Z');
     // Never measured stays absent rather than becoming a zero timestamp.
     expect(tree.children?.[0].finishedAt).toBeUndefined();
+  });
+});
+
+/* A7, found in the browser: a run that died inside a step left that step's row
+   reading "running…" underneath a chip reading "Run failed", indefinitely. Only
+   two engine paths publish `step_complete`, so a run killed mid-step never
+   closes the row it opened — and a tree asserting a step is in flight beneath a
+   run that ended two minutes ago is worse than one that says nothing. */
+describe('settleRunningRows', () => {
+  const tree = (): RunNode => ({
+    id: '',
+    kind: 'run',
+    label: 'Run',
+    path: '',
+    status: 'running',
+    children: [
+      { id: 'a', kind: 'step', label: 'a', path: 'a', status: 'succeeded' },
+      { id: 'b', kind: 'step', label: 'b', path: 'b', status: 'running' },
+      {
+        id: 'sub',
+        kind: 'subrun',
+        label: 'sub',
+        path: 'sub',
+        status: 'running',
+        children: [{ id: 'sub.x', kind: 'step', label: 'x', path: 'sub.x', status: 'running' }],
+      },
+    ],
+  });
+
+  it('leaves a live run entirely alone', () => {
+    expect(settleRunningRows(tree(), false)).toEqual(tree());
+  });
+
+  /* `stale` — the last state we were told, which the run has since moved past.
+     Deliberately not `failed`: the step is not *known* to have failed, and a
+     cancelled run would be blamed on whichever step it happened to interrupt. */
+  it('settles every running row, at every depth, once the run is over', () => {
+    const settled = settleRunningRows(tree(), true);
+    expect(settled.status).toBe('stale');
+    expect(settled.children![1].status).toBe('stale');
+    expect(settled.children![2].status).toBe('stale');
+    expect(settled.children![2].children![0].status).toBe('stale');
+  });
+
+  it('touches nothing that already reached a terminal state', () => {
+    const settled = settleRunningRows(tree(), true);
+    expect(settled.children![0].status).toBe('succeeded');
   });
 });

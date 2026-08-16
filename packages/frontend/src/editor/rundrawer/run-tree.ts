@@ -228,6 +228,37 @@ export function buildRunTree(
 }
 
 /**
+ * A7: a finished run cannot contain a running step.
+ *
+ * Found in the browser, on a run that died inside a step. The chip said **Run
+ * failed**; the row for the step it died in said **running…**; and it went on
+ * saying that indefinitely. The row is not lying about what it was told — only
+ * `_execute_step` and `_precomplete_pinned` publish `step_complete`, so a run
+ * killed mid-step leaves its `run_steps` row open and nothing ever closes it.
+ * But a tree reporting a step as in-flight underneath a run that ended two
+ * minutes ago is a run surface asserting something it can see is false, which is
+ * worse than saying nothing.
+ *
+ * `stale` is the existing word for exactly this: the last state we were told,
+ * which the run has since moved past. Deliberately not `failed` — this step is
+ * not *known* to have failed, and blaming it for the run's death when the run
+ * may have been cancelled out from under it is a different wrong answer.
+ *
+ * Pure, and applied after the build rather than folded into it, so the two
+ * questions stay separate: the builder answers "what do the rows say", this one
+ * answers "and what can still be true".
+ */
+export function settleRunningRows(root: RunNode, runFinished: boolean): RunNode {
+  if (!runFinished) return root;
+  const settle = (node: RunNode): RunNode => {
+    const children = node.children?.map(settle);
+    const status: RunStatus = node.status === 'running' ? 'stale' : node.status;
+    return { ...node, status, ...(children ? { children } : {}) };
+  };
+  return settle(root);
+}
+
+/**
  * Walk a step's path from the root, creating the ancestors it implies, and fill
  * the leaf in from the row itself.
  *

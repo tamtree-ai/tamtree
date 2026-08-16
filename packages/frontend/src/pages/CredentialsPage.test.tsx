@@ -126,6 +126,7 @@ describe('CredentialsPage', () => {
     stubApi([
       credential({
         type: 'oauth2',
+        auth_kind: 'oauth2',
         oauth_status: 'pending',
       }),
     ]);
@@ -138,12 +139,37 @@ describe('CredentialsPage', () => {
     stubApi([
       credential({
         type: 'oauth2',
+        auth_kind: 'oauth2',
         oauth_status: 'expired',
       }),
     ]);
     mount();
     expect(await screen.findByText('Reconnect required')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Reconnect' })).toBeInTheDocument();
+  });
+
+  it('shows connect for a named OAuth type, not just type "oauth2"', async () => {
+    // `google_api` (and a contributed `linkedin_api`) are auth_kind="oauth2"
+    // with names of their own. Keying the UI on the type name left them with a
+    // permanent em-dash and no way to connect.
+    stubApi([
+      credential({
+        type: 'google_api',
+        auth_kind: 'oauth2',
+        oauth_status: 'pending',
+      }),
+    ]);
+    mount();
+    expect(await screen.findByText('Not connected')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Connect' })).toBeInTheDocument();
+  });
+
+  it('shows no OAuth affordances for a non-OAuth credential', async () => {
+    stubApi([credential({ type: 'api_key', auth_kind: 'api_key' })]);
+    mount();
+    expect(await screen.findByText('Stripe')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Connect' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reconnect' })).not.toBeInTheDocument();
   });
 
   it('shows an empty-state call to action that opens the add form', async () => {

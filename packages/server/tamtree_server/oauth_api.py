@@ -7,7 +7,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import text
 
 from tamtree_server.auth import WorkspaceDep
-from tamtree_server.credential_types import CREDENTIAL_TYPES
+from tamtree_server.credential_types import oauth_type_spec
 from tamtree_server.credentials_api import _fetch, _provider, _tx
 from tamtree_server.oauth import (
     OAuthState,
@@ -32,11 +32,9 @@ async def start_oauth_authorize(
     """Start the OAuth2 authorization-code flow for a stored credential."""
     async with _tx(deps, ctx.workspace_id) as conn:
         row = await _fetch(conn, ctx.workspace_id, credential_id)
-    if row.type != "oauth2":
-        raise ApiError(422, "validation_error", "credential type does not support OAuth")
-    spec = CREDENTIAL_TYPES.get(row.type)
+    spec = oauth_type_spec(str(row.type), deps.registry)
     if spec is None:
-        raise ApiError(422, "validation_error", f"unknown credential type {row.type!r}")
+        raise ApiError(422, "validation_error", "credential type does not support OAuth")
     provider = _provider(deps)
     try:
         data = await provider.get(ctx.workspace_id, credential_id)
@@ -88,7 +86,7 @@ async def oauth_callback(
     provider = _provider(deps)
     async with _tx(deps, ctx.workspace_id) as conn:
         row = await _fetch(conn, ctx.workspace_id, credential_id)
-        if row.type != "oauth2":
+        if oauth_type_spec(str(row.type), deps.registry) is None:
             raise ApiError(422, "validation_error", "credential type does not support OAuth")
         stored = load_oauth_state(row.oauth_state)
         if stored is None or stored.state != state:

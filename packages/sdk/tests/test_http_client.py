@@ -12,6 +12,7 @@ from tamtree_sdk.http_client import (
     ResponseTooLargeError,
     SafeHttpClient,
     check_egress_host,
+    credential_auth_headers,
 )
 
 
@@ -260,3 +261,66 @@ def test_ip_blocked_covers_cgnat_and_ula() -> None:
     assert _ip_blocked(ipaddress.ip_address("100.64.0.1"), block_private=True)
     assert _ip_blocked(ipaddress.ip_address("fd00::1"), block_private=True)
     assert not _ip_blocked(ipaddress.ip_address("8.8.8.8"), block_private=True)
+
+
+# --- credential_auth_headers: auth_kind vs type name -------------------------
+# A credential type's *name* and its `auth_kind` are different vocabularies.
+# Dispatching on the name leaves every named type (`github_api`, `google_api`,
+# a contributed `linkedin_api`) matching no branch and calling out with no
+# Authorization header at all — while the UI happily shows it as connected.
+
+
+def test_named_oauth_type_authenticates_on_auth_kind() -> None:
+    assert credential_auth_headers("linkedin_api", {"access_token": "tok"}, auth_kind="oauth2") == {
+        "Authorization": "Bearer tok"
+    }
+
+
+def test_named_oauth_type_without_auth_kind_sends_nothing() -> None:
+    # Pins the regression this parameter exists to close: absent `auth_kind`,
+    # a named OAuth type falls through every branch.
+    assert credential_auth_headers("linkedin_api", {"access_token": "tok"}) == {}
+
+
+def test_named_bearer_types_authenticate_on_auth_kind() -> None:
+    # `github_api`/`slack_api`/`notion_api`/`telegram_bot` all ship built-in
+    # with auth_kind="bearer" and a `token` field.
+    for type_ in ("github_api", "slack_api", "notion_api", "telegram_bot"):
+        assert credential_auth_headers(type_, {"token": "t"}, auth_kind="bearer") == {
+            "Authorization": "Bearer t"
+        }, type_
+
+
+def test_literal_callers_are_unchanged() -> None:
+    # Every existing call site passes a literal built-in name and no auth_kind.
+    assert credential_auth_headers("bearer", {"token": "b"}) == {"Authorization": "Bearer b"}
+    assert credential_auth_headers("api_key", {"api_key": "k"}) == {"Authorization": "k"}
+    assert credential_auth_headers("oauth2", {"access_token": "a"}) == {"Authorization": "Bearer a"}
+    assert credential_auth_headers("basic_auth", {"username": "u", "password": "p"}) == {
+        "Authorization": "Basic dTpw"
+    }
+
+
+def test_basic_auth_kind_matches_the_basic_auth_type_name() -> None:
+    # The one place the two vocabularies disagree: type `basic_auth`, kind `basic`.
+    by_name = credential_auth_headers("basic_auth", {"username": "u", "password": "p"})
+    by_kind = credential_auth_headers(
+        "postgres", {"username": "u", "password": "p"}, auth_kind="basic"
+    )
+    assert by_name == by_kind == {"Authorization": "Basic dTpw"}
+
+
+def test_api_key_kind_without_an_api_key_field_sends_nothing() -> None:
+    # `aws_s3`/`aws_sigv4` are auth_kind="api_key" but carry no `api_key` field
+    # (they sign elsewhere). Emitting `Authorization: ""` would be worse than
+    # emitting nothing, so the branch is guarded.
+    assert credential_auth_headers("aws_s3", {"access_key_id": "a"}, auth_kind="api_key") == {}
+
+
+def test_unconnected_oauth_credential_sends_nothing() -> None:
+    assert credential_auth_headers("google_api", {}, auth_kind="oauth2") == {}
+    assert credential_auth_headers("google_api", {"access_token": "  "}, auth_kind="oauth2") == {}
+
+
+def test_unknown_kind_sends_nothing() -> None:
+    assert credential_auth_headers("mystery", {"token": "t"}) == {}

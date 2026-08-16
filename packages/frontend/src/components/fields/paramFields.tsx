@@ -362,7 +362,7 @@ export function CredentialControl({
   const selectedId = value == null ? '' : String(value);
   const selected = items.find((entry) => entry.id === selectedId);
   const needsOAuth =
-    selected?.type === 'oauth2' &&
+    selected?.auth_kind === 'oauth2' &&
     (selected.oauth_status === 'pending' || selected.oauth_status === 'expired');
 
   return (

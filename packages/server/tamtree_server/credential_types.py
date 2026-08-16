@@ -20,6 +20,7 @@ __all__ = [
     "CredentialTypeSpec",
     "aws_credential_params",
     "merged_credential_types",
+    "oauth_type_spec",
     "refuse_credential_type_clashes",
 ]
 
@@ -286,6 +287,27 @@ def merged_credential_types(
     for spec in declarative:
         merged[spec.type] = spec
     return merged
+
+
+def oauth_type_spec(
+    type_name: str,
+    registry: PluginRegistry | None = None,
+    *,
+    declarative: Iterable[CredentialTypeSpec] = (),
+) -> CredentialTypeSpec | None:
+    """The spec for `type_name` when it is an OAuth2 type, else `None`.
+
+    The single gate for every OAuth surface (authorize, callback, refresh,
+    status, probe, outbound headers). OAuth is a property of the spec's
+    `auth_kind`, **not** of the type being named `oauth2` — `google_api` ships
+    built-in and a plugin may contribute `linkedin_api`, both `auth_kind`
+    `oauth2` with names of their own. Keying on the name left those half-wired:
+    connectable in the picker, 422 on authorize.
+    """
+    spec = merged_credential_types(registry, declarative=declarative).get(type_name)
+    if spec is None or spec.auth_kind != "oauth2":
+        return None
+    return spec
 
 
 def refuse_credential_type_clashes(registry: PluginRegistry) -> None:

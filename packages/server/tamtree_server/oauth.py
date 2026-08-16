@@ -143,8 +143,14 @@ def parse_token_response(payload: Any) -> dict[str, str]:
     return result
 
 
-def oauth_status(type_: str, data: dict[str, str]) -> str | None:
-    if type_ != "oauth2":
+def oauth_status(auth_kind: str | None, data: dict[str, str]) -> str | None:
+    """Connect state for a credential, or `None` when it is not an OAuth one.
+
+    Takes the spec's `auth_kind` rather than the type name so `google_api` and
+    contributed types (`linkedin_api`) report status like any other OAuth
+    credential instead of showing a permanent em-dash.
+    """
+    if auth_kind != "oauth2":
         return None
     access = data.get("access_token", "").strip()
     if not access:

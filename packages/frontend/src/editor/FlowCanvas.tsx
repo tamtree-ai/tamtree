@@ -152,6 +152,9 @@ import { OutputDrawer } from './OutputDrawer';
 import { ParamPanel } from './ParamPanel';
 import { arePortsCompatible } from './ports';
 import type { NodeRunState, RunProgress } from './run';
+import { RunDrawer } from './rundrawer/RunDrawer';
+import { drawerRowHeight, isOverlayMode } from './rundrawer/drawer-layout';
+import { useRunDrawer } from './rundrawer/useRunDrawer';
 import { TamtreeNode } from './TamtreeNode';
 import { upstreamIds } from './upstream-steps';
 import type {
@@ -797,11 +800,20 @@ export function EditorSidePanel({
             data-testid="inspector-panel"
             data-open={inspectorOpen || undefined}
             className={cn(
-              'pointer-events-none absolute bottom-0 right-0 top-0 z-30 flex min-h-0 overflow-hidden',
+              'pointer-events-none absolute right-0 top-0 z-30 flex min-h-0 overflow-hidden',
               'transition-[width] duration-short ease-standard',
               INSPECTOR_DRAWER_CLASS,
               inspectorOpen ? INSPECTOR_WIDTH_CLASS : 'w-0',
             )}
+            /* A1: the panel stops where the run drawer starts. It is positioned
+               against the *editor grid*, not the canvas column, so a plain
+               `bottom-0` runs it down past the drawer and lays the card over
+               the drawer's header — its controls become unclickable the moment
+               a step is selected, which is most of the time. `0px` when there
+               is no drawer, so nothing moves on a flow that has never run.
+               Found in the browser; a unit test would never have caught it,
+               because both elements are correct on their own. */
+            style={{ bottom: 'var(--run-drawer-h, 0px)' }}
           >
             {/* The card floats in that box rather than filling it: the inset is
                 what lets the panel read as a thing laid on the canvas instead
@@ -1208,6 +1220,13 @@ function FlowCanvasInner({
     void setViewport(restoreViewport);
   }, [restoreViewport, nodes.length, setViewport]);
 
+  /* A1: the run drawer's mode and height. Owned here, not by the drawer, because
+     the drawer has two mount points — a row of the canvas column when docked,
+     an overlay of the whole editor grid when expanded — and a component that
+     moves between them unmounts on the way. See `useRunDrawer`. Declared above
+     the key handlers because the escape chain below reads it. */
+  const runDrawer = useRunDrawer();
+
   /* Undo/redo keys are bound at the document while the canvas is mounted, not on
      the wrapper div: a wrapper listener only fires once focus already sits on a
      focusable descendant, so a palette-click-only session (focus stays on the
@@ -1216,9 +1235,20 @@ function FlowCanvasInner({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       /* Escape closes the right-click menu wherever focus is — a menu that
-         only a click can dismiss is a trap for keyboard users. */
+         only a click can dismiss is a trap for keyboard users.
+
+         A1: then it restores the run drawer from expanded. Order matters and it
+         is the shallowest-thing-first rule every escape chain follows: the menu
+         is a transient popup over the drawer, so it goes first, and one press
+         may only undo one layer. Neither clears the selection — leaving
+         expanded with your step still selected is the whole point of `Esc`
+         rather than a second `F`. */
       if (event.key === 'Escape') {
-        setMenuAt(null);
+        if (menuAt) {
+          setMenuAt(null);
+          return;
+        }
+        runDrawer.collapseOverlay();
         return;
       }
       if (!(event.metaKey || event.ctrlKey)) return;
@@ -1245,7 +1275,7 @@ function FlowCanvasInner({
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [undo, redo, toggleDock, onToggleFocusMode]);
+  }, [undo, redo, toggleDock, onToggleFocusMode, menuAt, runDrawer]);
 
   /* Space arms panning — mirrored onto the wrapper as `data-pan-armed` purely
      so CSS can show the `grab` cursor (index.css). React Flow does the panning
@@ -2013,6 +2043,23 @@ function FlowCanvasInner({
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [pickerOpen, insertTarget, paletteOpen, composerBusy]);
+
+  /* A1: `F` gives the run view the whole window. Unmodified, so — like `/` above
+     and unlike ⌘K — it must stand aside for text input: an `f` typed into a
+     param field is an `f`. It stands aside for the dialogs too, whose own
+     Escape handling would otherwise compete with the drawer's. */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'f' && event.key !== 'F') return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (pickerOpen || insertTarget || paletteOpen) return;
+      if (isEditableTarget(event.target)) return;
+      event.preventDefault();
+      runDrawer.toggleExpand();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [pickerOpen, insertTarget, paletteOpen, runDrawer]);
 
   /* The prompt has done its job the moment the step is wired to anything, and
      it must not outlive the step itself (undo of the splice). Watching the
@@ -2977,6 +3024,52 @@ function FlowCanvasInner({
     [definition.flow_type, selectedIds, selectNodeById],
   );
 
+  /* A1: the run drawer, built once and mounted in one of two places — a row at
+     the foot of the canvas column, or an overlay of the whole editor grid when
+     expanded (which is how it covers the side panel too). One element, two
+     mount points; its state lives in `useRunDrawer` precisely because moving
+     between them unmounts it.
+
+     Only while there is a run. A flow that has never run has nothing for this
+     to show, and a permanent empty drawer would take a slice of every canvas to
+     say so. */
+  const runDrawerElement = run ? (
+    <RunDrawer
+      mode={runDrawer.mode}
+      height={runDrawer.height}
+      resizing={runDrawer.resizing}
+      onModeChange={runDrawer.setMode}
+      onToggleExpand={runDrawer.toggleExpand}
+      onStartResize={runDrawer.startResize}
+      title="Run"
+      headerAccessory={
+        <span className="text-xs tabular-nums text-ink-3">
+          {Object.keys(run.nodes).length} of {run.totalSteps} steps
+        </span>
+      }
+    >
+      {/* A3/A4 replace this with the tree and its detail pane. Until then the
+          drawer carries what the old floating strip carried — the selected
+          step's output — so this batch *moves* the run surface rather than
+          adding a second one beside it. */}
+      {selectedId && run.nodes[selectedId] ? (
+        <OutputDrawer
+          embedded
+          runId={run.runId}
+          nodeId={selectedId}
+          state={run.nodes[selectedId]}
+          pinned={Boolean(pinnedData[selectedId]?.length)}
+          onPin={(items) => pinNode(selectedId, items)}
+          onUnpin={() => unpinNode(selectedId)}
+        />
+      ) : (
+        <p className="px-3 py-2 text-sm text-ink-3">
+          Select a step to see what it produced. The execution tree lands here.
+        </p>
+      )}
+    </RunDrawer>
+  ) : null;
+
   return (
     <div
       ref={editorGrid}
@@ -3017,6 +3110,21 @@ function FlowCanvasInner({
               ? 'grid-cols-[1fr_320px]'
               : 'grid-cols-[1fr_40px]',
       )}
+      /* A1: how much of the grid's foot the run drawer has taken, published for
+         the one thing that floats over the whole editor and has to stop short
+         of it — the step inspector. A custom property rather than a prop
+         because the inspector is three components away and this is a *layout*
+         fact about the page, the same argument `--inspector-w` already makes in
+         the other axis. Zero when the drawer is an overlay: it is covering the
+         inspector at that point, so there is nothing to make room for. */
+      style={
+        {
+          '--run-drawer-h':
+            runDrawerElement && !isOverlayMode(runDrawer.mode)
+              ? `${drawerRowHeight(runDrawer.mode, runDrawer.height)}px`
+              : '0px',
+        } as React.CSSProperties
+      }
     >
       {showCrewChat && (
         <NodePalette
@@ -3372,22 +3480,11 @@ function FlowCanvasInner({
             </button>
           </div>
         )}
-        {/* W3: the strip and the run-output drawer both anchor bottom-of-canvas,
-            and now that agent_step can carry a strip too they collide often (a
-            step that just ran is exactly when it's selected). The plan calls
-            this explicitly: the strip wins — capabilities are config-time, the
-            drawer is run-time, and the drawer's information is a click away
-            once selection moves off the strip-bearing node. */}
-        {run && selectedId && run.nodes[selectedId] && readthroughAgentId === undefined && (
-          <OutputDrawer
-            runId={run.runId}
-            nodeId={selectedId}
-            state={run.nodes[selectedId]}
-            pinned={Boolean(pinnedData[selectedId]?.length)}
-            onPin={(items) => pinNode(selectedId, items)}
-            onUnpin={() => unpinNode(selectedId)}
-          />
-        )}
+        {/* A1: the per-node output used to float here, over the canvas foot,
+            and it now renders inside the run drawer instead. That also settles
+            W3's collision with the read-through strip by removing one of the
+            two things that were competing for this corner — the strip keeps it
+            outright, and the output has a home of its own. */}
         {readthroughAgentId !== undefined && (
           <AgentReadthrough
             agentId={readthroughAgentId}
@@ -3420,7 +3517,13 @@ function FlowCanvasInner({
           />
         )}
         </div>
+        {/* Docked or collapsed: a real row of the canvas column, so the graph
+            shrinks to make room rather than hiding under a sheet. */}
+        {!isOverlayMode(runDrawer.mode) && runDrawerElement}
       </div>
+      {/* Expanded: mounted against the editor grid instead, which is what lets
+          it cover the side panel as well as the canvas. */}
+      {isOverlayMode(runDrawer.mode) && runDrawerElement}
       {/* T4.3: one dialog, every question. "What can I add?" (the floating Add
           step, the empty-canvas CTA, ⌘K) and "what goes *here*?" (an edge's +)
           are the same catalogue, the same search and the same keyboard, plus

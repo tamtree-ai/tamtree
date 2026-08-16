@@ -1,8 +1,14 @@
 /**
- * Per-node output drawer (P2.6): after a test run, selecting a node that
- * produced output slides this over the canvas foot — status, duration, and
- * the persisted §17.1 items grouped by output port, fetched lazily from
+ * Per-node output (P2.6): status, duration, and the persisted §17.1 items
+ * grouped by output port, fetched lazily from
  * `GET /api/runs/{id}/nodes/{id}/output`.
+ *
+ * It used to float over the canvas foot on its own. Since A1 it renders
+ * **inside the run drawer** (`embedded`), because the run drawer is now the
+ * editor's run surface and two of those — one floating over the other — is one
+ * too many. The floating form is kept for nothing; the prop exists so the
+ * change is a placement, not a rewrite, and so A4 can replace the body with the
+ * tree and its detail pane without unpicking this component first.
  */
 
 import { useQuery } from '@tanstack/react-query';
@@ -27,19 +33,44 @@ export interface OutputDrawerProps {
   /** Pin the step's `main` items so later test runs reuse them (P3.4). */
   onPin?: (items: PinnedItem[]) => void;
   onUnpin?: () => void;
+  /** Rendered inside the run drawer rather than floating over the canvas: no
+   *  card of its own, and it scrolls within the room the drawer gives it. */
+  embedded?: boolean;
 }
 
-export function OutputDrawer({ runId, nodeId, state, pinned, onPin, onUnpin }: OutputDrawerProps) {
+export function OutputDrawer({
+  runId,
+  nodeId,
+  state,
+  pinned,
+  onPin,
+  onUnpin,
+  embedded,
+}: OutputDrawerProps) {
   const output = useQuery({
     queryKey: ['node-output', runId, nodeId],
     queryFn: () => getNodeOutput(runId, nodeId),
     enabled: state.status === 'succeeded' || state.status === 'failed',
   });
 
-  const ports = output.data ? Object.entries(output.data.ports) : [];
-  const mainItems = (output.data?.ports.main ?? []) as PinnedItem[];
+  /* `?? {}`, not `data.ports`: a response without a `ports` object — an older
+     run's doc, a shape that drifted, a proxy returning something else with a
+     200 — used to throw out of `Object.entries` and unmount this component.
+     That was survivable while it floated over the canvas; now that it renders
+     inside the run drawer it would take the whole run surface with it, which is
+     a hard failure for a soft problem. An empty port list falls through to the
+     "produced no output items" line below, which is the honest thing to say
+     when there is nothing to show. */
+  const ports = Object.entries(output.data?.ports ?? {});
+  const mainItems = (output.data?.ports?.main ?? []) as PinnedItem[];
   return (
-    <div className="absolute inset-x-3 bottom-3 z-10 max-h-[45%] overflow-y-auto rounded border border-line bg-surface p-3 shadow-pop">
+    <div
+      className={cn(
+        embedded
+          ? 'h-full overflow-y-auto px-3 pb-3 pt-1'
+          : 'absolute inset-x-3 bottom-3 z-10 max-h-[45%] overflow-y-auto rounded border border-line bg-surface p-3 shadow-pop',
+      )}
+    >
       <div className="flex items-center gap-2">
         <span className="font-mono text-sm text-ink-2">{nodeId}</span>
         <span

@@ -23,6 +23,7 @@ import { useCallback, useState } from 'react';
 const DOCK_KEY = 'tamtree.editor.dock';
 const FOCUS_PREFIX = 'tamtree.editor.focus.';
 const RECENT_KEY = 'tamtree.editor.recent-steps';
+const DRAWER_HEIGHT_KEY = 'tamtree.editor.drawer-h';
 
 /** How many steps the "Recently used" row carries. Six is one row of cards at
  *  the dialog's width, and a "recent" list long enough to scroll is a second
@@ -65,6 +66,40 @@ export function readDockOpen(): boolean {
 
 export function writeDockOpen(open: boolean): void {
   write(DOCK_KEY, open);
+}
+
+/**
+ * How tall you last dragged the run drawer — per user, like the dock, and for
+ * the same reason: how much room you want a run to take is a fact about how you
+ * work, not about a particular workflow.
+ *
+ * Only the **docked** height is remembered. Expanded is a mode you enter to
+ * read something and leave when you have read it, so a drawer that opened
+ * full-screen tomorrow because it was full-screen today would be exactly the
+ * memory that is worse than none. Callers clamp what comes back
+ * (`clampDrawerHeight`): a height saved on a taller monitor must still open
+ * something here.
+ *
+ * `null` for "never set", so the caller's default stays the caller's — a
+ * sentinel number here would be a second place the default lives.
+ */
+export function readDrawerHeight(): number | null {
+  try {
+    const raw = localStorage.getItem(DRAWER_HEIGHT_KEY);
+    if (raw === null) return null;
+    const value = Number(raw);
+    return Number.isFinite(value) && value > 0 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeDrawerHeight(height: number): void {
+  try {
+    localStorage.setItem(DRAWER_HEIGHT_KEY, String(Math.round(height)));
+  } catch {
+    // storage unavailable: the drag still applies for this editor session
+  }
 }
 
 /**

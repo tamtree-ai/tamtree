@@ -171,7 +171,25 @@ export interface FlowDefinition {
   variables?: VariableSpec[];
 }
 
-export type RunStatus = 'idle' | 'running' | 'succeeded' | 'failed';
+/**
+ * What a step's last run says about it.
+ *
+ * The first four are the canvas tile's vocabulary. The last two are the run
+ * tree's, **added rather than forked** into a parallel enum (A2): `skipped` and
+ * `failed` are the same idea to a reader whichever surface prints them, and two
+ * vocabularies for one idea is how the tile and the tree end up disagreeing
+ * about the run they are both describing.
+ *
+ * - `skipped` — the step never ran, because nothing came down its branch. It
+ *   has been in `run_steps.status`'s enum all along; only the tree renders it,
+ *   and `tileState` folds it into `idle`, which is what an untaken branch
+ *   should look like on canvas.
+ * - `stale` — the step was edited after the run that produced its result, so
+ *   what is displayed is no longer what the flow would do. Derived in the
+ *   client from the draft revision. It is never on the wire, and nothing may
+ *   parse it out of a `status` field.
+ */
+export type RunStatus = 'idle' | 'running' | 'succeeded' | 'failed' | 'skipped' | 'stale';
 
 export const DEFAULT_NODE_SETTINGS: NodeSettings = {
   retry_on_fail: false,

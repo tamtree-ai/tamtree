@@ -2255,16 +2255,28 @@ describe('the capability strip on a pipeline agent_step (W3)', () => {
     { focusNodeId = 'agent_step_1', run = null }: { focusNodeId?: string; run?: RunProgress | null } = {},
   ) {
     stubResizeObserver();
-    stubChatApi((url) =>
-      url.endsWith(`/api/agents/${agentId}`)
-        ? Promise.resolve(
-            new Response(JSON.stringify(agentFixture({ id: agentId })), {
-              status: 200,
-              headers: { 'Content-Type': 'application/json' },
-            }),
-          )
-        : null,
-    );
+    stubChatApi((url) => {
+      if (url.endsWith(`/api/agents/${agentId}`)) {
+        return Promise.resolve(
+          new Response(JSON.stringify(agentFixture({ id: agentId })), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      // A1: the run drawer renders the selected step's output, so a run in
+      // these fixtures now reaches this endpoint. The generic `{ items: [] }`
+      // fallback is the wrong shape for it.
+      if (url.includes('/output')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ ports: { main: [{ json: { ok: true } }] } }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      return null;
+    });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     return render(
       <QueryClientProvider client={client}>
@@ -2305,7 +2317,17 @@ describe('the capability strip on a pipeline agent_step (W3)', () => {
     expect(screen.queryByRole('link', { name: /Model:/ })).toBeNull();
   });
 
-  it('wins the bottom slot over the run-output drawer for the same node', async () => {
+  it('keeps the canvas foot outright, now that the run output has moved out', async () => {
+    /* W3 used to be a contest. The strip and the floating run-output drawer
+       both anchored to the bottom of the canvas, and for an `agent_step` that
+       had just run — which is exactly when it is selected — they collided. The
+       rule was "the strip wins, the output is a click away".
+
+       A1 settles it by removing the other contender rather than ranking it: the
+       run output now renders inside the run drawer, a row of its own below the
+       canvas. The strip has the canvas foot unconditionally, *and* the output
+       is readable at the same time — which the precedence rule could never
+       give you. */
     const run = applyRunEvent(newRunProgress('run-1', 2, 1_000), {
       event: 'step_complete',
       step_id: 'agent_step_1',
@@ -2314,12 +2336,10 @@ describe('the capability strip on a pipeline agent_step (W3)', () => {
       output_ref: null,
     });
     renderStep('agent_1', { run });
-    // The strip renders (proving `readthroughAgentId` resolved for this node)…
     await screen.findByRole('link', { name: /Model:/ });
-    // …and the drawer that would otherwise own the same node's bottom slot
-    // does not — its status chip text is the drawer's own, nothing else
-    // renders "succeeded" as free text on the canvas.
-    expect(screen.queryByText('succeeded')).toBeNull();
+    // The status is in the drawer, not laid over the canvas beside the strip.
+    const drawer = screen.getByRole('region', { name: 'Run' });
+    expect(within(drawer).getByText('succeeded')).toBeInTheDocument();
   });
 });
 

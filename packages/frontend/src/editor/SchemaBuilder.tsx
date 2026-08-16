@@ -40,7 +40,7 @@ import {
   type RowType,
   type SchemaRow,
 } from './schema-rows';
-import { GHOST_INPUT_CLASS, TYPE_META, TypeGlyph } from './schema-types';
+import { SCHEMA_GHOST_INPUT_CLASS, TYPE_META, TypeGlyph } from './schema-types';
 import {
   Button,
   CountChip,
@@ -269,7 +269,13 @@ function RowList({
   ));
 
   if (depth === 0) {
-    return <div className="flex flex-col gap-2">{items}</div>;
+    // One bordered list — same shape as CompactSettingsList and the agent
+    // attachment rows — not a stack of identical cards with a gap between each.
+    return (
+      <div className="divide-y divide-line overflow-hidden rounded-btn border border-line bg-surface">
+        {items}
+      </div>
+    );
   }
   // Depth 3+: indentation stops growing (§4.4) — each level costs ~12px of a
   // 320px panel — and the group header above this list already carries the
@@ -277,9 +283,10 @@ function RowList({
   return <div className="divide-y divide-line rounded-btn border border-line bg-surface-2">{items}</div>;
 }
 
-/** A single field card: name/type on line 1, example or a group's summary on
- *  line 2. `depth === 0` renders as its own card; nested, it's one row inside
- *  its parent's shared box (`RowList` decides the wrapper). */
+/** One schema field row. Leaf fields pack name, example, type and actions onto
+ *  one line; groups keep a second line for the collapsed summary. Top-level rows
+ *  sit in the shared list box (`RowList`); nested rows divide inside their
+ *  parent group. */
 function FieldRow({
   row,
   clash,
@@ -312,19 +319,32 @@ function FieldRow({
   // says what indentation used to.
   const showBreadcrumb = depth > 2 && path !== '';
 
+  const rowPad = depth === 0 ? 'px-3 py-2' : 'px-2 py-1.5';
+  const summaryPad = 'pl-[30px]';
+
   return (
-    <div className={cn('flex flex-col gap-1', depth === 0 ? 'rounded-btn border border-line bg-surface p-2' : 'p-2')}>
+    <div className={cn('flex flex-col gap-0.5', rowPad)}>
       {showBreadcrumb && <p className="truncate text-xs text-ink-3">{path} ›</p>}
-      <div className="flex items-center gap-1.5">
-        <TypeGlyph type={row.type} />
+      <div className="flex min-w-0 items-center gap-1.5">
+        <TypeGlyph type={row.type} compact />
         <Input
           aria-label={`Field name ${label}`}
-          placeholder="field name"
-          className={cn(GHOST_INPUT_CLASS, 'min-w-0 flex-1')}
+          placeholder="name"
+          className={cn(SCHEMA_GHOST_INPUT_CLASS, 'min-w-0 flex-1')}
           value={row.name}
           spellCheck={false}
           onChange={(event) => onPatch({ name: event.target.value })}
         />
+        {!nests && (
+          <Input
+            aria-label={`Example for ${label}`}
+            placeholder="example"
+            className={cn(SCHEMA_GHOST_INPUT_CLASS, 'min-w-0 flex-1 text-ink-3')}
+            value={row.example}
+            spellCheck={false}
+            onChange={(event) => onPatch({ example: event.target.value })}
+          />
+        )}
         <TypePicker
           type={row.type}
           label={label}
@@ -369,23 +389,14 @@ function FieldRow({
           onMove={onMove}
         />
       </div>
-      {!nests ? (
-        <Input
-          aria-label={`Example for ${label}`}
-          placeholder="example"
-          className={cn(GHOST_INPUT_CLASS, 'ml-[34px]')}
-          value={row.example}
-          spellCheck={false}
-          onChange={(event) => onPatch({ example: event.target.value })}
-        />
-      ) : row.collapsed ? (
-        <p className="ml-[34px] truncate text-sm text-ink-3">{summaryOf(row.children)}</p>
-      ) : null}
+      {nests && row.collapsed && (
+        <p className={cn(summaryPad, 'truncate text-xs text-ink-3')}>{summaryOf(row.children)}</p>
+      )}
       {(row.description.trim() !== '' || row.descriptionOpen) && (
         <Input
           aria-label={`Description for ${label}`}
           placeholder="description"
-          className={cn(GHOST_INPUT_CLASS, 'ml-[34px] font-sans')}
+          className={cn(SCHEMA_GHOST_INPUT_CLASS, summaryPad, 'font-sans')}
           value={row.description}
           onChange={(event) => onPatch({ description: event.target.value })}
         />
@@ -396,7 +407,7 @@ function FieldRow({
         // land at depth 3 renders them flush, and those children's own
         // breadcrumb (above, in this same component) carries the nesting
         // instead of one more 34px of indent a 320px panel doesn't have.
-        <div className={cn('flex flex-col gap-2', depth < 2 && 'ml-[34px]')}>
+        <div className={cn('flex flex-col gap-1', depth < 2 && 'ml-[30px]')}>
           <RowList
             rows={row.children}
             onChange={(children) => onPatch({ children })}
@@ -438,7 +449,7 @@ function TypePicker({
         <button
           type="button"
           aria-label={`Type of ${label}`}
-          className="touch-target inline-flex shrink-0 items-center gap-1 rounded-full border border-line-2 bg-surface px-2 py-1 text-xs font-semibold text-ink-2 hover:border-line-strong hover:bg-surface-2"
+          className="touch-target inline-flex shrink-0 items-center gap-1 rounded-full border border-line-2 bg-surface px-1.5 py-0.5 text-xs font-semibold text-ink-2 hover:border-line-strong hover:bg-surface-2"
         >
           {TYPE_META[type].label}
         </button>

@@ -128,6 +128,26 @@ export function referencedParams(spec: { operation: unknown }): string[] {
   return [...found].sort();
 }
 
+/** Radix Select rejects `value=""` on items — map empty option values through
+ *  a sentinel so "Default" still selects and shows correctly. */
+const EMPTY_OPTION_VALUE = '__tamtree_empty__';
+
+function toSelectValue(value: unknown, options: { value: string }[]): string | undefined {
+  const str = value == null ? '' : String(value);
+  if (str === '') {
+    return options.some((option) => option.value === '') ? EMPTY_OPTION_VALUE : undefined;
+  }
+  return str;
+}
+
+function fromSelectValue(value: string): string {
+  return value === EMPTY_OPTION_VALUE ? '' : value;
+}
+
+function optionSelectValue(value: string): string {
+  return value === '' ? EMPTY_OPTION_VALUE : value;
+}
+
 /** Options / load-options selects share Radix Select.
  *
  *  Precedence (D-H4): static `options` → `load_options` (a spec, resolved by the
@@ -206,13 +226,16 @@ export function SelectControl({
         : `Choose ${field.label.toLowerCase()}`;
 
   const select = (
-    <Select value={value == null ? undefined : String(value)} onValueChange={onChange}>
+    <Select
+      value={toSelectValue(value, options)}
+      onValueChange={(next) => onChange(fromSelectValue(next))}
+    >
       <SelectTrigger aria-label={field.label}>
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent>
         {options.map((option) => (
-          <SelectItem key={option.value} value={option.value}>
+          <SelectItem key={optionSelectValue(option.value)} value={optionSelectValue(option.value)}>
             {option.label}
           </SelectItem>
         ))}

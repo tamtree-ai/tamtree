@@ -277,10 +277,10 @@ describe('unified model picker (P10.18)', () => {
     { name: 'model_profile', label: 'Model', type: 'string' },
     {
       name: 'model_tier',
-      label: 'Routing tier',
+      label: 'Model tier',
       type: 'options',
       options: [
-        { value: '', label: 'Default (use model above)' },
+        { value: '', label: 'Default' },
         { value: 'fast', label: 'Fast' },
       ],
       default: '',
@@ -291,7 +291,7 @@ describe('unified model picker (P10.18)', () => {
   it('renders ONE picker for the model_profile+model_tier pair and no tier row', async () => {
     panel(aiParams);
     expect(await screen.findByRole('combobox', { name: 'Model' })).toBeInTheDocument();
-    expect(screen.queryByText('Routing tier')).not.toBeInTheDocument();
+    expect(screen.queryByText('Model tier')).not.toBeInTheDocument();
     // The other params render normally around it.
     expect(screen.getByText('Prompt')).toBeInTheDocument();
   });
@@ -305,9 +305,11 @@ describe('unified model picker (P10.18)', () => {
     expect(screen.queryByText('Smart routing')).not.toBeInTheDocument();
   });
 
-  it('leaves a lone model_tier param (no model_profile) untouched', () => {
+  it('leaves a lone model_tier param in the compact settings card', () => {
     panel([aiParams[1]]);
-    expect(screen.getByText('Routing tier')).toBeInTheDocument();
+    expect(screen.queryByText('MODEL TIER')).not.toBeInTheDocument();
+    expect(screen.getByText('Model tier')).toBeInTheDocument();
+    expect(screen.getByText("Override the agent's tier for this step only.")).toBeInTheDocument();
   });
 });
 
@@ -1160,14 +1162,9 @@ describe('the header action bar', () => {
     const { container } = panel([], {}, [], { props: { onRunFrom: vi.fn(), onDelete: vi.fn() } });
     const header = container.querySelector('header') as HTMLElement;
     expect(header.style.background).not.toBe('');
-    // One ground, not two: the action row must not paint over it.
-    const rows = [...header.querySelectorAll(':scope > div')];
-    expect(rows.length).toBeGreaterThan(1);
-    for (const row of rows) expect((row as HTMLElement).style.background).toBe('');
-    // The category badge is retired — the wash says it, and a badge in the
-    // category's colours on a ground of those colours is a label of itself.
     expect(within(header).getByText(/Not run yet/)).toBeInTheDocument();
     expect(within(header).getByRole('button', { name: 'Delete step' })).toBeInTheDocument();
+    expect(within(header).getByRole('button', { name: /Run from here/ })).toHaveClass('text-brand-ink');
   });
 
   /* A control that refuses without explaining is worse than no control — and a

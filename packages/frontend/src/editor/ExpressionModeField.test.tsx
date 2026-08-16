@@ -50,6 +50,7 @@ function renderField(props: Partial<Parameters<typeof ExpressionModeField>[0]> =
         value={MIXED}
         onChange={onChange}
         fxMode={false}
+        onToggleFx={vi.fn()}
         upstreamNames={[]}
         {...props}
       />

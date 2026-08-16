@@ -17,6 +17,7 @@ import { useEffect, useMemo, useRef } from 'react';
 
 import { Textarea } from '../components/ui';
 import type { StepContract } from '../lib/flows';
+import { cn } from '../lib/utils';
 import { toText } from './controls';
 import { makePathRef, parseSegments } from './expression-pills';
 import { InsertDataMenu, type UpstreamRef } from './InsertDataMenu';
@@ -27,8 +28,12 @@ interface ExpressionModeFieldProps {
   ariaLabel: string;
   value: unknown;
   onChange: (value: string) => void;
-  /** ƒx (raw expression) vs pill view — owned by the parent's label-row toggle. */
+  /** ƒx (raw expression) vs pill view — owned by the parent (per-node state,
+   *  invariant I1); this field renders the toggle itself, docked in the same
+   *  box as the value, rather than leaving the caller to place it beside a
+   *  label. */
   fxMode: boolean;
+  onToggleFx: () => void;
   /** The param's declared type, for the T3.9 mismatch hint. */
   paramType?: string;
   nodeNames?: Record<string, string>;
@@ -46,6 +51,7 @@ export function ExpressionModeField({
   value,
   onChange,
   fxMode,
+  onToggleFx,
   paramType,
   nodeNames = {},
   upstreamSteps = [],
@@ -107,34 +113,58 @@ export function ExpressionModeField({
 
   return (
     <div className="flex flex-col gap-1.5">
-      {fxMode ? (
-        <Textarea
-          ref={textareaRef}
-          rows={2}
-          className="font-mono text-sm leading-relaxed"
-          aria-label={ariaLabel}
-          spellCheck={false}
-          value={text}
-          onChange={(event) => onChange(event.target.value)}
-        />
-      ) : (
-        <PillInput
-          ref={pillRef}
-          value={text}
-          onChange={onChange}
-          ariaLabel={ariaLabel}
-          nodeNames={nodeNames}
-          lookup={lookup}
-        />
-      )}
-      <div>
-        <InsertDataMenu
-          steps={upstreamSteps}
-          contracts={contracts}
-          loading={contractsLoading}
-          onOpen={onWantContracts}
-          onPick={insertRef}
-        />
+      {/* One box: the value on top, a toolbar of the two ways to fill it
+       *  (ƒx / Insert data) docked under it rather than floating beside the
+       *  label or below the field as their own rows — the same shell for
+       *  every string param, whatever node it belongs to. */}
+      <div className="overflow-hidden rounded-btn border border-line-2 bg-surface transition-[border-color,box-shadow] focus-within:border-focus focus-within:shadow-[0_0_0_3px_var(--focus-ring)]">
+        <div className="max-h-[112px] min-h-[72px] overflow-y-auto">
+          {fxMode ? (
+            <Textarea
+              ref={textareaRef}
+              rows={3}
+              className="min-h-[72px] resize-none border-0 bg-transparent font-mono text-sm leading-relaxed shadow-none focus:border-transparent focus:shadow-none focus:outline-none"
+              aria-label={ariaLabel}
+              spellCheck={false}
+              value={text}
+              onChange={(event) => onChange(event.target.value)}
+            />
+          ) : (
+            <PillInput
+              ref={pillRef}
+              value={text}
+              onChange={onChange}
+              ariaLabel={ariaLabel}
+              nodeNames={nodeNames}
+              lookup={lookup}
+              bare
+              multiline
+            />
+          )}
+        </div>
+        <div className="flex items-center gap-1 border-t border-line px-1.5 py-1">
+          <button
+            type="button"
+            aria-pressed={fxMode}
+            aria-label="Edit as expression"
+            title="Edit as expression"
+            onClick={onToggleFx}
+            className={cn(
+              'touch-target rounded-sm px-2 py-1 font-mono text-xs font-semibold italic',
+              fxMode ? 'bg-brand-soft text-brand-ink' : 'text-ink-2 hover:bg-surface-2',
+            )}
+          >
+            ƒx
+          </button>
+          <InsertDataMenu
+            steps={upstreamSteps}
+            contracts={contracts}
+            loading={contractsLoading}
+            onOpen={onWantContracts}
+            onPick={insertRef}
+            bare
+          />
+        </div>
       </div>
       {hint && <p className="text-sm text-warn-ink">{hint}</p>}
       {fxMode && upstreamNames.length > 0 && (

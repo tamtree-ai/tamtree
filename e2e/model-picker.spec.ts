@@ -31,11 +31,11 @@ test('model picker selection persists across save and reload', async ({ page }) 
   await expect(llmNode).toBeVisible();
   await llmNode.click();
 
-  // ONE unified picker: no separate "Routing tier" row in the panel
+  // ONE unified picker: no separate "Model tier" row in the panel
   const picker = page.getByRole('combobox', { name: 'Model' });
   await expect(picker).toBeVisible();
   await expect(picker).toContainText('Workspace default');
-  await expect(page.getByText('Routing tier')).toHaveCount(0);
+  await expect(page.getByText('Model tier')).toHaveCount(0);
 
   // pick the Fast tier from the Smart-routing group
   await picker.click();

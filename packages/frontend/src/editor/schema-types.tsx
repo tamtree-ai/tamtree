@@ -59,15 +59,28 @@ export const GHOST_INPUT_CLASS = cn(
   'focus:bg-surface',
 );
 
+/** Schema field rows are a dense list — shorter than a full param control. */
+export const SCHEMA_GHOST_INPUT_CLASS = cn(GHOST_INPUT_CLASS, 'py-1 text-sm');
+
 /** The leading badge on a field card. Always the same neutral tone — see the
  *  file header for why colour is off the table here. */
-export function TypeGlyph({ type, className }: { type: RowType; className?: string }) {
+export function TypeGlyph({
+  type,
+  className,
+  compact = false,
+}: {
+  type: RowType;
+  className?: string;
+  /** Slightly smaller glyph for the tight field list. */
+  compact?: boolean;
+}) {
   const meta = TYPE_META[type];
   return (
     <span
       aria-hidden
       className={cn(
-        'grid size-7 shrink-0 place-items-center rounded-md bg-neutral-soft font-mono text-xs font-semibold text-ink-2',
+        'grid shrink-0 place-items-center rounded-md bg-neutral-soft font-mono font-semibold text-ink-2',
+        compact ? 'size-6 text-[10px]' : 'size-7 text-xs',
         className,
       )}
     >

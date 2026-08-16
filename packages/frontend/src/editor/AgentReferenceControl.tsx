@@ -8,49 +8,77 @@
  * whether the target is the lead or a member.
  */
 
+import { useId } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { SquarePen } from 'lucide-react';
 
 import { listAgents } from '../lib/agents';
-import { cn } from '../lib/utils';
-import { CONTROL_CLASS } from './controls';
+import { buttonClass } from '../components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui';
+import { cn } from '../lib/utils';
 
 export function AgentReferenceControl({
   value,
   onChange,
   label = 'Agent',
+  description,
 }: {
   value: unknown;
   onChange: (value: unknown) => void;
   /** Accessible name — the member inspector labels its own copy. */
   label?: string;
+  /** One-line helper — shown to screen readers, not as a second row. */
+  description?: string | null;
 }) {
+  const descriptionId = useId();
   const agents = useQuery({ queryKey: ['agents'], queryFn: listAgents });
   const items = agents.data?.items ?? [];
   const selectedId = value == null ? '' : String(value);
 
   return (
-    <div className="flex flex-col gap-2">
-      <Select value={selectedId || undefined} onValueChange={onChange}>
-        <SelectTrigger aria-label={label}>
-          <SelectValue placeholder="Choose an agent" />
-        </SelectTrigger>
-        <SelectContent>
-          {items.map((agent) => (
-            <SelectItem key={agent.id} value={agent.id}>
-              {agent.name}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+    <div className="flex items-center gap-2">
+      {description && (
+        <span id={descriptionId} className="sr-only">
+          {description}
+        </span>
+      )}
+      <div className="min-w-0 flex-1">
+        <Select value={selectedId || undefined} onValueChange={onChange}>
+          <SelectTrigger
+            aria-label={label}
+            aria-describedby={description ? descriptionId : undefined}
+            className="h-[34px] py-0 text-sm"
+          >
+            <SelectValue placeholder="Choose an agent" />
+          </SelectTrigger>
+          <SelectContent>
+            {items.map((agent) => (
+              <SelectItem key={agent.id} value={agent.id}>
+                {agent.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      {/* Its instructions, skills & model define the call — worth an edit
+          shortcut beside the picker rather than a second full-width row: the
+          verb belongs next to what it acts on. Opens in a new tab because it
+          navigates away from an unsaved flow draft. */}
       {selectedId && (
         <a
           href={`/agents/${selectedId}`}
           target="_blank"
           rel="noreferrer"
-          className={cn(CONTROL_CLASS, 'text-left text-brand hover:bg-surface-2')}
+          aria-label="Edit this agent"
+          title="Edit this agent"
+          className={buttonClass(
+            { variant: 'secondary' },
+            cn(
+              'size-[34px] shrink-0 rounded-[9px] border-brand-soft-2 bg-brand-soft px-0 text-brand-ink hover:bg-brand-soft-2',
+            ),
+          )}
         >
-          Edit this agent →
+          <SquarePen className="size-[18px]" aria-hidden />
         </a>
       )}
     </div>

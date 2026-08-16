@@ -337,37 +337,20 @@ function PairRow({
           onChange={(event) => onPatch({ value: event.target.value })}
         />
       ) : (
-        <div className="flex items-start gap-1.5">
-          <div className="min-w-0 flex-1">
-            <ExpressionModeField
-              ariaLabel={`${label} value ${index + 1}`}
-              paramType="string"
-              value={row.value}
-              onChange={(next) => onPatch({ value: next })}
-              fxMode={fxMode}
-              nodeNames={nodeNames}
-              upstreamSteps={upstreamSteps}
-              upstreamNames={upstreamNames}
-              contracts={contracts}
-              contractsLoading={contractsLoading}
-              onWantContracts={onWantContracts}
-            />
-          </div>
-          <button
-            type="button"
-            aria-pressed={fxMode}
-            aria-label={`Edit ${noun} ${index + 1} as an expression`}
-            onClick={() => setFxMode((m) => !m)}
-            className={cn(
-              'touch-target rounded-sm border px-[7px] py-[1px] font-mono text-xs font-semibold',
-              fxMode
-                ? 'border-brand-soft-2 bg-brand-soft text-brand-ink'
-                : 'border-line-2 text-ink-3 hover:bg-surface-2',
-            )}
-          >
-            ƒx
-          </button>
-        </div>
+        <ExpressionModeField
+          ariaLabel={`${label} value ${index + 1}`}
+          paramType="string"
+          value={row.value}
+          onChange={(next) => onPatch({ value: next })}
+          fxMode={fxMode}
+          onToggleFx={() => setFxMode((m) => !m)}
+          nodeNames={nodeNames}
+          upstreamSteps={upstreamSteps}
+          upstreamNames={upstreamNames}
+          contracts={contracts}
+          contractsLoading={contractsLoading}
+          onWantContracts={onWantContracts}
+        />
       )}
 
       {clash && <p className="text-sm text-danger-ink">Two {noun}s can’t share a name.</p>}

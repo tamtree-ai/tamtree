@@ -21,7 +21,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Table, TableFrame, Td, Th, Tr } from '../components/ui';
+import { Badge, Table, TableFrame, Td, Th, Tr } from '../components/ui';
 import { getNodeOutput } from '../lib/flows';
 import { cn } from '../lib/utils';
 import type { NodeRunState } from './run';
@@ -98,7 +98,15 @@ export function NodeOutputPreview({ nodeId, runId, state, pinnedItems }: NodeOut
 
       {items.length > 0 &&
         (view === 'table' ? (
-          <OutputTable items={items} />
+          // A single record reads as a list of its fields — the "how many,
+          // what fields" question a table answers has only one answer to
+          // give. A table earns its keep once there is more than one row to
+          // compare.
+          items.length === 1 ? (
+            <OutputFieldList item={items[0]} />
+          ) : (
+            <OutputTable items={items} />
+          )
         ) : (
           <pre className="max-h-[420px] overflow-auto rounded-btn bg-surface-2 p-2 font-mono text-xs leading-relaxed text-ink">
             {JSON.stringify(
@@ -158,6 +166,91 @@ function OutputTable({ items }: { items: PinnedItem[] }) {
         </tbody>
       </Table>
     </TableFrame>
+  );
+}
+
+/** A single record as a readable field list — name, type, value — rather than
+ *  a one-row table whose columns run off the panel's width. The same
+ *  `divide-y` list `ParamTable` uses for a tool's schema, applied to values
+ *  instead of descriptions. */
+function OutputFieldList({ item }: { item: PinnedItem }) {
+  const fields = Object.entries(item.json ?? {});
+  if (fields.length === 0) {
+    return <p className="text-sm text-ink-3">This item has no fields on it.</p>;
+  }
+  return (
+    <ul className="divide-y divide-line rounded-btn border border-line">
+      {fields.map(([key, value]) => (
+        <li key={key} className="flex flex-col gap-1 px-3 py-2.5">
+          <div className="flex items-center gap-2">
+            <code className="font-mono text-sm text-ink">{key}</code>
+            <Badge tone="neutral">{fieldType(value)}</Badge>
+          </div>
+          <FieldValue value={value} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The JSON-schema-flavoured type word for a value — the same vocabulary the
+ *  contract fields and pill mismatch hints already use. */
+function fieldType(value: unknown): string {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'array';
+  return typeof value;
+}
+
+/** Long text past this length collapses behind "Expand" — a system prompt or
+ *  a document body is a paragraph, not a value to scan inline. */
+const LONG_TEXT_THRESHOLD = 240;
+
+function FieldValue({ value }: { value: unknown }) {
+  const [expanded, setExpanded] = useState(false);
+
+  if (value === undefined) return <span className="text-sm text-ink-3 italic">empty</span>;
+  if (value === null) return <span className="font-mono text-sm text-brand">null</span>;
+  if (typeof value === 'boolean') {
+    return (
+      <span className={cn('font-mono text-sm font-semibold', value ? 'text-good-ink' : 'text-ink-3')}>
+        {String(value)}
+      </span>
+    );
+  }
+  if (typeof value === 'number') {
+    return <span className="font-mono text-sm text-brand-ink">{value}</span>;
+  }
+  if (typeof value === 'string') {
+    const long = value.length > LONG_TEXT_THRESHOLD;
+    return (
+      <div className="flex flex-col items-start gap-1">
+        <span
+          className={cn(
+            'font-mono text-sm break-all text-ink',
+            long && !expanded && 'line-clamp-2',
+          )}
+        >
+          {value}
+        </span>
+        {long && (
+          <button
+            type="button"
+            className="text-xs font-semibold text-brand-ink hover:underline"
+            onClick={() => setExpanded((e) => !e)}
+          >
+            {expanded ? 'Collapse' : 'Expand'}
+          </button>
+        )}
+      </div>
+    );
+  }
+  // Object or array: nested JSON, not a nested list — a second field-list
+  // recursion for the rare deeply-nested output isn't worth the depth it adds
+  // to a preview whose job is "what shape came out", not "browse it here".
+  return (
+    <pre className="max-h-[160px] w-full overflow-auto rounded-sm bg-surface-2 px-2 py-1.5 font-mono text-xs leading-relaxed text-ink">
+      {JSON.stringify(value, null, 2)}
+    </pre>
   );
 }
 

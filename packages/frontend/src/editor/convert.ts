@@ -65,6 +65,12 @@ export interface TamtreeNodeData {
    *  Undefined outside a run; null once the step is no longer running — see
    *  `NodeRunState.startedAt`. */
   startedAt?: number | null;
+  /** A7: the SSE stream carrying this run has been down long enough to say so
+   *  (`RunProgress.connection`). The tile keeps its last known state — that is
+   *  the honest thing to do with no news — but stops *animating* it: a pulsing
+   *  border and a ticking elapsed pill are both claims about right now, and
+   *  neither is true once the stream is gone. */
+  runStale?: boolean;
   /** T2.9: this step runs a child flow that can be expanded in place. The tile
    *  draws a visible Expand/Collapse pill from it — the canvas owns expansion
    *  state, so the tile is told rather than asked. Undefined on every step

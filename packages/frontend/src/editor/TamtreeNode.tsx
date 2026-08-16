@@ -165,7 +165,9 @@ function tileState(runState: TileRunState, selected: boolean): TileState {
  *  keeps brand. Brand is the app's action colour and selection is the closest
  *  thing on a canvas to an action; a status has no business borrowing it. */
 const STATE_CLASS: Record<TileState, string> = {
-  running: 'border-[3px] border-running tamtree-tile-running',
+  /* The halo (`tamtree-tile-running`) is applied at the call site, not here —
+     it is conditional on the stream still being live (A7). */
+  running: 'border-[3px] border-running',
   errored:
     'border-[3px] border-danger shadow-[0_0_0_4px_color-mix(in_srgb,var(--danger)_16%,transparent)]',
   selected:
@@ -481,9 +483,15 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
      wire, which is exactly the old behaviour. */
   const runState: TileRunState = data.runState ?? tileFromStatus(runStatus);
   const state = tileState(runState, Boolean(selected));
-  // W2: only while this step is actually running — a step that already
-  // finished has no "elapsed" left to tick, whatever `startedAt` still holds.
-  const elapsed = useTickingElapsed(runStatus === 'running' ? startedAt : null);
+  /* W2: only while this step is actually running — a step that already finished
+     has no "elapsed" left to tick, whatever `startedAt` still holds. A7 adds
+     the second condition: nor does one whose stream is gone. A clock counting
+     up off a connection that stopped delivering is the most literal form of
+     stale state shown as current — it is *generating* new numbers from old
+     news. It freezes; the run chip says why. */
+  const elapsed = useTickingElapsed(
+    runStatus === 'running' && !data.runStale ? startedAt : null,
+  );
 
   // Below `LABEL_COLLAPSE_ZOOM` the pill's text is unreadable anyway, so it
   // becomes a single letter. Subscribing to the transform here (rather than
@@ -604,6 +612,12 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
           'relative flex h-full w-full items-center justify-center border-solid',
           'transition-[transform,box-shadow,border-color,border-width] duration-short ease-standard',
           STATE_CLASS[state],
+          /* A7: the halo is an assertion that something is happening *right
+             now*, so it is kept out of `STATE_CLASS` and applied only while the
+             stream is actually delivering. With the connection down the border
+             colour stays — that is still the last thing we were told — and the
+             animation stops making a claim nobody can back. */
+          state === 'running' && !data.runStale && 'tamtree-tile-running',
           /* The entrance scales *this* box, never the wrapper. React Flow
              measures each handle's offset inside the node element, so a
              transform on anything the handles sit inside is measured along

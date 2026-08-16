@@ -325,6 +325,29 @@ describe('state precedence', () => {
     expect(tile(container).dataset.state).toBe('errored');
   });
 
+  /* A7: a tile whose stream is gone keeps what it knows and stops animating
+     it. The border still says "this was running" — that is the last honest
+     thing we were told — but the halo and the elapsed clock are both claims
+     about *right now*, and a clock counting up off a dead connection is stale
+     state literally generating new numbers. */
+  it('freezes a running tile when the stream is gone, without forgetting it', () => {
+    const live = renderNode({ runState: 'running', runStatus: 'running', startedAt: Date.now() });
+    expect(tile(live.container).className).toContain('tamtree-tile-running');
+    live.unmount();
+
+    const stale = renderNode({
+      runState: 'running',
+      runStatus: 'running',
+      startedAt: Date.now(),
+      runStale: true,
+    });
+    expect(tile(stale.container).dataset.state).toBe('running');
+    expect(tile(stale.container).className).toContain('border-running');
+    expect(tile(stale.container).className).not.toContain('tamtree-tile-running');
+    expect(screen.queryByLabelText(/^Running for/)).toBeNull();
+    stale.unmount();
+  });
+
   it('keeps the category border when linted, and still paints run outcomes', () => {
     const idle = renderNode({ lintMessage: 'x' });
     expect(tile(idle.container).className).toContain('border-current');

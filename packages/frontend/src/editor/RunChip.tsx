@@ -71,17 +71,32 @@ export function RunChip({ progress, triggerError }: RunChipProps) {
   const Icon = ICON[status];
   const tone = CHIP[status];
 
+  /* A7: the stream has been gone long enough to say so (10s — `useRunStream`
+     debounces it). Everything on screen is now the last thing we were told
+     rather than the current state of the run, and this is the only place that
+     difference can be stated. The run itself is unaffected — it is our view
+     that stopped, which is why this is not a run status and the copy says
+     "Reconnecting" rather than anything about the run having stopped. */
+  const lost = status === 'running' && progress?.connection === 'lost';
+
   if (status === 'running' && summary) {
     return (
       <span
         role="status"
+        title={
+          lost
+            ? 'The live connection dropped. This is the last progress we received — the run itself is still going.'
+            : undefined
+        }
         className={cn(
           'inline-flex h-7 shrink-0 items-center gap-1 rounded-btn border border-line-2 px-2 text-sm font-semibold tabular-nums',
-          tone,
+          lost ? 'bg-warn-soft text-warn-ink' : tone,
         )}
       >
-        <Icon className="h-3.5 w-3.5 animate-spin" aria-hidden />
-        {summary.label}
+        {/* The spinner stops. A spinning icon over a frozen number is the
+            precise shape of "stale state shown as current". */}
+        <Icon className={cn('h-3.5 w-3.5', !lost && 'animate-spin')} aria-hidden />
+        {lost ? `Reconnecting · ${summary.label}` : summary.label}
       </span>
     );
   }

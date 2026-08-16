@@ -95,4 +95,34 @@ describe('RunChip', () => {
     expect(screen.getByText('Monthly budget reached')).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: 'View details' })).not.toBeInTheDocument();
   });
+
+  /* A7. The bug: a run whose stream died at step 3 of 5 kept spinning its icon
+     over a number that would never change again, indistinguishable from a step
+     legitimately taking a while. The freeze is correct — with no news, the last
+     news is all there is — but it has to say so, and the spinner has to stop,
+     because a spinner over a frozen number is exactly "stale state shown as
+     current". */
+  it('says the connection dropped rather than spinning over a frozen count', () => {
+    mount(<RunChip progress={progress({ connection: 'lost' })} />);
+    const chip = screen.getByRole('status');
+    expect(chip).toHaveTextContent(/^Reconnecting · /);
+    // The last progress we had is still shown — it is still the best answer.
+    expect(chip).toHaveTextContent(/of 2 steps/);
+    expect(chip.querySelector('.animate-spin')).toBeNull();
+  });
+
+  /* It is a statement about this view's evidence, not about the run: the run
+     on the server is unaffected by our socket, so a dropped connection must
+     never colour or word itself as a failure. */
+  it('does not dress a dropped connection as a failed run', () => {
+    mount(<RunChip progress={progress({ connection: 'lost' })} />);
+    const chip = screen.getByRole('status');
+    expect(chip.className).not.toContain('danger');
+    expect(chip).not.toHaveTextContent(/failed/i);
+  });
+
+  it('spins again once the stream is back', () => {
+    mount(<RunChip progress={progress({ connection: 'live' })} />);
+    expect(screen.getByRole('status').querySelector('.animate-spin')).not.toBeNull();
+  });
 });

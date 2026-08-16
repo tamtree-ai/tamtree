@@ -1390,15 +1390,22 @@ function FlowCanvasInner({
         // rather than in its own effect because it always changes in lockstep
         // with `status` (both come off the same `state`).
         const startedAt = state?.startedAt;
+        // A7: the stream carrying this run has stopped delivering. The tile
+        // keeps what it knows and stops animating it — see `TamtreeNodeData`.
+        const runStale = run?.connection === 'lost' || undefined;
         if (
           node.data.runStatus === status &&
           node.data.runError === runError &&
           node.data.runId === runId &&
-          node.data.startedAt === startedAt
+          node.data.startedAt === startedAt &&
+          node.data.runStale === runStale
         ) {
           return node;
         }
-        return { ...node, data: { ...node.data, runStatus: status, runError, runId, startedAt } };
+        return {
+          ...node,
+          data: { ...node.data, runStatus: status, runError, runId, startedAt, runStale },
+        };
       }),
     );
   }, [run, setNodes]);
@@ -2127,16 +2134,28 @@ function FlowCanvasInner({
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [pickerOpen, insertTarget, paletteOpen, composerBusy]);
 
-  /* A1: `F` gives the run view the whole window. Unmodified, so — like `/` above
-     and unlike ⌘K — it must stand aside for text input: an `f` typed into a
-     param field is an `f`. It stands aside for the dialogs too, whose own
-     Escape handling would otherwise compete with the drawer's. */
+  /* A1 gives the run view the whole window; **D4** (answered 2026-08-17) decides
+     which key does it.
+
+     It shipped as a bare `F`, which — like `/` above and unlike ⌘K — stood
+     aside for text input, correctly: an `f` typed into a param field is an `f`.
+     What the browser pass found is that selecting a step *autofocuses* the
+     inspector's first textarea, so the keyboard route to expand was dead in
+     exactly the state you most want it: you have clicked the step you are
+     debugging, and now the only way to see its run in full is the mouse.
+
+     ⌘⇧F / Ctrl+⇧F survives text input, so the shortcut works where it is needed.
+     Autofocus stays — it is what makes the panel typeable straight after a
+     click, and losing that to win a keystroke is the wrong trade. `⇧` is in
+     there because ⌘F is Find in every browser.
+
+     E6 owns the vocabulary this now joins (⌘E code workspace, ⌘\ Composer
+     rail); until it lands, this is the first member of it. */
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'f' && event.key !== 'F') return;
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey) return;
       if (pickerOpen || insertTarget || paletteOpen) return;
-      if (isEditableTarget(event.target)) return;
       event.preventDefault();
       runDrawer.toggleExpand();
     };

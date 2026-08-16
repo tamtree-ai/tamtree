@@ -1,7 +1,7 @@
 import { renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { RUN_STREAM_EVENTS, useRunStream } from './useRunStream';
+import { DISCONNECT_GRACE_MS, RUN_STREAM_EVENTS, useRunStream } from './useRunStream';
 
 class FakeEventSource {
   static instances: FakeEventSource[] = [];
@@ -19,6 +19,20 @@ class FakeEventSource {
 
   close() {
     /* noop */
+  }
+
+  onopen: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+
+  /** The transport dropping. `EventSource` reconnects on its own, so this is
+   *  what a *transient* blip looks like too — telling the two apart is the
+   *  whole point of the debounce under test. */
+  drop() {
+    this.onerror?.();
+  }
+
+  reopen() {
+    this.onopen?.();
   }
 
   emit(type: string, data: unknown) {
@@ -85,5 +99,64 @@ describe('useRunStream', () => {
     expect(source.url).toBe(streamUrl);
     expect(source.listeners.has('flow_edit')).toBe(true);
     expect(source.listeners.has('composer_done')).toBe(true);
+  });
+
+  /* A7. `onError` fires on every reconnect attempt, which is far too eager to
+     render off: a socket that drops and resumes in 300ms would flash
+     "disconnected" at someone watching a perfectly healthy run. What a
+     consumer actually needs is "the stream has stopped carrying this run",
+     which only time can establish. */
+  describe('reporting a real disconnection', () => {
+    it('says nothing about a blip that resolves inside the grace period', () => {
+      vi.useFakeTimers();
+      vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+      const onConnectionChange = vi.fn();
+      renderHook(() => useRunStream('run-42', { onEvent: vi.fn(), onConnectionChange }));
+
+      const source = FakeEventSource.instances[0];
+      source.drop();
+      vi.advanceTimersByTime(DISCONNECT_GRACE_MS - 1);
+      source.reopen();
+      vi.advanceTimersByTime(DISCONNECT_GRACE_MS * 2);
+
+      expect(onConnectionChange).not.toHaveBeenCalled();
+      vi.useRealTimers();
+    });
+
+    it('reports a drop that outlasts the grace period, once', () => {
+      vi.useFakeTimers();
+      vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+      const onConnectionChange = vi.fn();
+      renderHook(() => useRunStream('run-42', { onEvent: vi.fn(), onConnectionChange }));
+
+      const source = FakeEventSource.instances[0];
+      source.drop();
+      source.drop(); // a retry failing is not a second disconnection
+      vi.advanceTimersByTime(DISCONNECT_GRACE_MS);
+
+      expect(onConnectionChange).toHaveBeenCalledTimes(1);
+      expect(onConnectionChange).toHaveBeenCalledWith(false);
+      vi.useRealTimers();
+    });
+
+    /* An event arriving is proof the connection works, whatever `onopen` did
+       or did not fire — some proxies deliver frames on a socket the browser
+       never reported as reopened. */
+    it('treats a delivered event as the connection coming back', () => {
+      vi.useFakeTimers();
+      vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+      const onConnectionChange = vi.fn();
+      renderHook(() => useRunStream('run-42', { onEvent: vi.fn(), onConnectionChange }));
+
+      const source = FakeEventSource.instances[0];
+      source.drop();
+      vi.advanceTimersByTime(DISCONNECT_GRACE_MS);
+      expect(onConnectionChange).toHaveBeenLastCalledWith(false);
+
+      source.emit('step_start', { event: 'step_start', step_id: 'a', seq: 1 });
+      expect(onConnectionChange).toHaveBeenLastCalledWith(true);
+      expect(onConnectionChange).toHaveBeenCalledTimes(2);
+      vi.useRealTimers();
+    });
   });
 });

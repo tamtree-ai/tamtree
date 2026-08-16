@@ -153,4 +153,46 @@ describe('RunTree', () => {
     mount({ rows: [], errorsOnly: true });
     expect(screen.getByText('Nothing failed in this run.')).toBeInTheDocument();
   });
+
+  /* A6: expanded mode buys width, and spends it on the four things a docked
+     tree has to leave out. Docked shows only what fits, which is why none of
+     these column headers exist there. */
+  describe('expanded columns', () => {
+    it('prints all four headers, and only when there is room for them', () => {
+      const narrow = mount();
+      expect(screen.queryByText('Items in → out')).toBeNull();
+      narrow.unmount();
+
+      mount({ wide: true });
+      for (const header of ['Step', 'Status', 'Items in → out', 'Duration', 'Started']) {
+        expect(screen.getByText(header)).toBeInTheDocument();
+      }
+    });
+
+    /* Seconds, not milliseconds: the detail pane's transcript is where
+       sub-second ordering is read. And a group with no row of its own has no
+       start time, so it prints an em dash rather than borrowing a child's. */
+    it('prints a start time to the second, and nothing where there is none', () => {
+      mount(
+        {
+          wide: true,
+          rows: visibleRows(
+            node('', {
+              kind: 'run',
+              label: 'Run',
+              children: [
+                node('fetch', { startedAt: '2026-08-17T04:15:09.402Z' }),
+                node('later', {}),
+              ],
+            }),
+            { overrides: {} },
+          ),
+        },
+      );
+      const started = screen.getByText(/^\d{2}:\d{2}:\d{2}$/);
+      expect(started).toBeInTheDocument();
+      expect(started.textContent).not.toContain('.');
+      expect(screen.getAllByText('—').length).toBeGreaterThan(0);
+    });
+  });
 });

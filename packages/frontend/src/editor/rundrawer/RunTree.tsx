@@ -34,7 +34,7 @@ import { useCallback, useEffect, useRef } from 'react';
 
 import { cn } from '../../lib/utils';
 import type { RunStatus } from '../types';
-import { durationLabel, itemFlow, rowItemLabel, statusWord } from './run-detail';
+import { clockTime, durationLabel, itemFlow, rowItemLabel, statusWord } from './run-detail';
 import type { RunNode } from './run-tree';
 import type { VisibleRow } from './tree-state';
 
@@ -174,6 +174,11 @@ export function RunTree({
           <span className="w-[88px]">Status</span>
           <span className="w-[104px]">Items in → out</span>
           <span className="w-[74px]">Duration</span>
+          {/* A6's fourth column, and the one the other three cannot answer:
+              *when*. Duration says a step took 4s; only a start time says
+              which 4s — which is how a run gets lined up against a log, an
+              incident, or the step that was supposedly running beside it. */}
+          <span className="w-[92px]">Started</span>
         </div>
       )}
 
@@ -346,6 +351,17 @@ function TreeRow({
       >
         {durationLabel(node, runFinished)}
       </span>
+
+      {wide && (
+        <span className="w-[92px] shrink-0 text-xs text-ink-3 tabular-nums">
+          {/* Seconds, no milliseconds — the detail pane's transcript is where
+              sub-second ordering is read, and three fractional digits down a
+              column of forty rows is noise you have to look past to find the
+              minute you came for. A group with no row of its own has no start
+              time to print, and prints nothing rather than borrowing one. */}
+          {node.startedAt ? clockTime(node.startedAt).slice(0, 8) : '—'}
+        </span>
+      )}
     </div>
   );
 }

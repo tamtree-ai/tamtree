@@ -125,6 +125,21 @@ export interface RunProgress {
   awaitingHuman: AwaitingHumanState | null;
   usage: UsageState | null;
   composerResult?: ComposerResult;
+  /**
+   * A7: whether the SSE stream is still carrying this run.
+   *
+   * Not a run status — the run on the server is unaffected by our socket, and
+   * conflating the two would report a network blip as a failed run. It is a
+   * statement about *this view's* evidence, which is why everything derived
+   * from `nodes` keeps its last value while it is `lost`: freezing is the
+   * honest response to losing the stream. What was missing is saying so. A run
+   * frozen at step 3 of 5 used to go on spinning its tile and ticking its clock
+   * indefinitely, indistinguishable from a step taking a long time.
+   *
+   * Set by `useRunStream`'s debounced `onConnectionChange`, never by a wire
+   * event. Absent on a progress built outside a stream.
+   */
+  connection?: 'live' | 'lost';
 }
 
 /** §17.4's per-run monotonic ordering — every wire event carries it except

@@ -28,6 +28,17 @@ import {
   type RunDrawerMode,
 } from './drawer-layout';
 
+/** D4: the shortcut that expands this drawer, as the tooltip prints it. A bare
+ *  `F` stood aside for text input — correctly — which killed it in the one
+ *  state it was for: selecting a step autofocuses the inspector's textarea, so
+ *  the keyboard route to expand was dead the moment you clicked the step you
+ *  wanted to look at. The listener is in `FlowCanvas`; the reasoning is there
+ *  too, and this constant is what stops the tooltip drifting from it.
+ *
+ *  Printed with `⌘` on every platform, as `CommandPalette` already does — the
+ *  app has no platform sniffing and one invented here would be the only one. */
+const EXPAND_HINT = '⌘⇧F';
+
 export interface RunDrawerProps {
   mode: RunDrawerMode;
   height: number;
@@ -136,7 +147,7 @@ export function RunDrawer({
             // The keyboard shortcut is named in the tooltip rather than shown
             // as a chip: it is a power move, and a visible chip on every
             // control is how a toolbar turns into a cheat sheet.
-            title={overlay ? 'Restore (Esc)' : 'Expand to the whole window (F)'}
+            title={overlay ? 'Restore (Esc)' : `Expand to the whole window (${EXPAND_HINT})`}
             aria-label={overlay ? 'Restore run drawer' : 'Expand run drawer'}
             className="rounded p-1 text-ink-3 hover:bg-surface-2 hover:text-ink-2"
           >

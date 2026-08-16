@@ -320,6 +320,19 @@ export function FlowEditorPage() {
       });
     },
     onTerminal: () => setActiveRunId(null),
+    /* A7. The editor followed the stream without ever asking whether it was
+       still there, so a run whose connection died at step 3 of 5 kept a tile
+       spinning and a clock ticking for as long as the tab stayed open — a
+       frozen run rendered as a live one, which is the one thing a run surface
+       must not do. Debounced in the hook (10s), so a routine reconnect never
+       reaches here. */
+    onConnectionChange: (live) => {
+      setProgress((current) =>
+        !current || current.runId !== activeRunIdRef.current
+          ? current
+          : { ...current, connection: live ? 'live' : 'lost' },
+      );
+    },
   });
 
   const onFlowChanged = useCallback(
@@ -440,13 +453,24 @@ export function FlowEditorPage() {
     },
   });
 
-  // P0: the canvas's own Stop, for the test run it just started — same
-  // endpoint the run detail page uses. The stream (`onRunEvent` below)
-  // carries the eventual `cancelled` status back through `applyRunEvent`;
-  // this call only requests it.
+  /* P0: the canvas's own Stop, for the test run it just started — same endpoint
+     the run detail page uses. The stream carries the eventual `cancelled`
+     status back through `applyRunEvent`; this call only requests it.
+
+     A7 fixes two ways that reads as broken. The button labelled itself from
+     `isPending` alone, so the moment the POST returned — long before the
+     worker actually wound the run down — it flipped from "Stopping…" back to
+     "Stop", as though the click had been dropped. It now stays acknowledged
+     until the run reaches a terminal state, which is the thing the person
+     asked for and the only honest end of the interaction. And a *failed*
+     cancel used to be silent; it now says so, through the same refusal banner
+     save and publish use. */
   const cancelTestRun = useMutation({
     mutationFn: () => cancelRun(progress!.runId),
+    onSuccess: () => setRefusal(null),
+    onError: setRefusal,
   });
+  const stopping = cancelTestRun.isPending || (cancelTestRun.isSuccess && progress?.status === 'running');
 
   const flow = flowQuery.data;
 
@@ -653,10 +677,10 @@ export function FlowEditorPage() {
         <Button
           variant="ghost"
           size="sm"
-          disabled={cancelTestRun.isPending}
+          disabled={stopping}
           onClick={() => cancelTestRun.mutate()}
         >
-          {cancelTestRun.isPending ? 'Stopping…' : 'Stop'}
+          {stopping ? 'Stopping…' : 'Stop'}
         </Button>
       )}
     </>

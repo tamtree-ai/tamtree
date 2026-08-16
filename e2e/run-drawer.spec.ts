@@ -57,8 +57,8 @@ test('the run drawer docks under the canvas, expands on F, and restores on Esc',
   const sidePanel = page.locator('[data-testid="editor-side-panel"]');
   const hasSidePanel = (await sidePanel.count()) > 0;
 
-  // -- 2. F takes the whole editor ------------------------------------------
-  await page.keyboard.press('f');
+  // -- 2. ⌘⇧F takes the whole editor ----------------------------------------
+  await page.keyboard.press('ControlOrMeta+Shift+f');
   const expandedBox = await drawer.boundingBox();
   if (!expandedBox) throw new Error('drawer vanished on expand');
   expect(expandedBox.height).toBeGreaterThan(dockedBox.height * 1.5);
@@ -76,14 +76,14 @@ test('the run drawer docks under the canvas, expands on F, and restores on Esc',
   expect(Math.round((await drawer.boundingBox())!.height)).toBe(Math.round(dockedBox.height));
 
   // -- 3. Esc restores with the selection intact -----------------------------
-  // Expanded from the *button* here, not from `F`: selecting a step autofocuses
-  // a field in the inspector, and an unmodified `f` typed into a field is an
-  // `f`. That guard is correct and deliberate (`isEditableTarget`, the same one
-  // `/` uses) — it just means the keyboard route needs focus outside the form,
-  // which is what the press above covers.
+  /* And the shortcut works *from a selected step*, which is D4's whole point.
+     It used to be a bare `f`, which stood aside for text input — correctly, an
+     `f` typed into a param field is an `f` — but selecting a step autofocuses
+     the inspector's first textarea, so the keyboard route to expand was dead
+     in exactly the state you most want it. A modifier survives the guard. */
   await trigger.click();
   await expect(trigger).toHaveClass(/selected/);
-  await page.getByRole('button', { name: 'Expand run drawer' }).click();
+  await page.keyboard.press('ControlOrMeta+Shift+f');
   await expect(page.getByRole('button', { name: 'Restore run drawer' })).toBeVisible();
   await page.keyboard.press('Escape');
   // Polled, not read once: the drawer transitions its height like the inspector

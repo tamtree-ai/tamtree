@@ -312,6 +312,10 @@ export function PageHeader({
     <header
       ref={ref}
       className={cn(
+        // `isolate` so the hero's negative layers — the band, and the icon
+        // watermark behind the title — resolve against this box and not
+        // against whatever stacking context happens to be above it.
+        'relative isolate',
         // `items-start` in **both** states, and it has to be: the cluster is
         // the one part of the hero that must not move while the rest of it
         // collapses. Alignment is not an animatable property, but the box it
@@ -374,6 +378,49 @@ export function PageHeader({
           className="pointer-events-none absolute inset-y-0 left-1/2 -z-10 w-screen -translate-x-1/2 border-b border-line bg-band"
         />
       )}
+      {NavIcon && (
+        /* The destination's own icon — the one the rail is showing lit up two
+           hundred pixels to the left — blown up and dropped behind the title as
+           a watermark. Not a tile and not an ornament beside the words: at 10%
+           brand it is under the reading threshold, so it reads as a tint in the
+           band rather than a second thing to look at, and the title sits
+           straight on top of it.
+
+           It sits **to the left of the words and stays whole**. Anchored to the
+           hero's own box it starts 24px out, inside the page frame's own 32px
+           of padding, so it clears the title's measure without reaching the
+           band's edge — and the title's first letters land on its right side.
+
+           It rides the title row's centre line rather than the hero's, so it
+           sits behind the words and not behind the lede under them: that line
+           is `py-4` plus half of `min-h-10` (36px), and `top-10` is four past
+           it — enough that a 72px mark clears the band's top edge as well as
+           its bottom, which centring exactly does not. `top-[27px]` is the
+           condensed sum (`py-2.5` plus half of 34px), where a 44px mark clears
+           the 54px bar on both sides without the nudge.
+           Nothing is cut off, because a mark clipped by an edge reads as a
+           mistake at this opacity rather than as a bleed.
+
+           `-z-10` is the band's own layer, entered after it, so the mark paints
+           on the band and under every word in the hero. The header carries
+           `isolate` for that: without a stacking context of its own, a
+           non-sticky hero's negative layer would go looking for one further up
+           and end up behind the page.
+
+           `aria-hidden`, and it comes from `nav-map` rather than a prop, so it
+           cannot drift from the rail. Only where the route *is* the
+           destination: `navIconFor` matches exactly, so a record inside the
+           section keeps its own IdentityTile and gets no watermark. */
+        <NavIcon
+          aria-hidden
+          strokeWidth={1.25}
+          className={cn(
+            'pointer-events-none absolute -left-6 -z-10 -translate-y-1/2 text-brand/[0.10]',
+            'transition-[height,width,top] duration-[var(--base)] [transition-timing-function:var(--ease)]',
+            condensed ? 'top-[27px] size-11' : 'top-10 size-[72px]',
+          )}
+        />
+      )}
       <div className="min-w-0 flex-1">
         {/* The folds keep their spacing as padding *inside* the clip — a margin
             out here would survive the collapse and leave a gap under nothing.
@@ -433,25 +480,6 @@ export function PageHeader({
             >
               <ChevronLeft className="h-[18px] w-[18px]" aria-hidden />
             </Link>
-          )}
-          {NavIcon && (
-            /* The destination's own icon, the one the rail is showing lit up
-               two hundred pixels to the left, at the size of the back control
-               beside it. A listing's title is the page kind and nothing else
-               ("Agents"), so it is the one hero with room for it — and the one
-               that gains from it, because the rail's icon is what people have
-               learned the section by. It comes from `nav-map`, so it cannot
-               drift from the rail, and it is `aria-hidden`: the `<h1>` under it
-               already says which section this is, and a second announcement of
-               "Agents" is noise. Only where the route *is* the destination —
-               `navIconFor` matches exactly, so a record inside the section
-               keeps its own IdentityTile instead. */
-            <span
-              aria-hidden
-              className="grid size-[34px] shrink-0 place-items-center rounded-md border border-brand-soft-2 bg-brand-soft text-brand"
-            >
-              <NavIcon className="size-[18px]" strokeWidth={1.6} />
-            </span>
           )}
           <h1
             className={cn(

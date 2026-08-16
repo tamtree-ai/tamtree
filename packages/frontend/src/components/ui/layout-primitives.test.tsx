@@ -105,21 +105,23 @@ describe('PageHeader', () => {
     expect(heading.textContent).toBe('EXexpense-desk');
   });
 
-  /* The rail's own icon for this destination, drawn beside the title of the
-     page that *is* that destination. A record one level down keeps its
-     IdentityTile — two identical section icons a click apart would say a
-     detail page is a second copy of the listing. */
-  it('wears the nav destination icon on a listing, and not on a record inside it', () => {
-    const { unmount } = render(
+  /* The rail's own icon for this destination, dropped behind the title as a
+     watermark. A record one level down keeps its IdentityTile — the same mark
+     a click apart would say a detail page is a second copy of the listing. */
+  it('watermarks a listing with the nav destination icon, and not a record inside it', () => {
+    const { container, unmount } = render(
       <MemoryRouter initialEntries={['/agents']}>
         <PageHeader title="Agents" />
       </MemoryRouter>,
     );
-    const heading = screen.getByRole('heading', { level: 1, name: 'Agents' });
-    const tile = heading.previousElementSibling;
-    expect(tile?.className).toContain('bg-brand-soft');
-    expect(tile).toHaveAttribute('aria-hidden');
-    expect(tile?.querySelector('svg')).not.toBeNull();
+    const mark = container.querySelector('header > svg');
+    expect(mark).not.toBeNull();
+    expect(mark).toHaveAttribute('aria-hidden');
+    // behind the words, and out of the way of the pointer
+    expect(mark?.getAttribute('class')).toContain('-z-10');
+    expect(mark?.getAttribute('class')).toContain('pointer-events-none');
+    // decoration only: the hero's name is still the title alone
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Agents');
     unmount();
 
     render(
@@ -127,7 +129,7 @@ describe('PageHeader', () => {
         <PageHeader title="Refund assessor" />
       </MemoryRouter>,
     );
-    expect(screen.getByRole('heading', { level: 1 }).previousElementSibling).toBeNull();
+    expect(document.querySelector('header > svg')).toBeNull();
   });
 
   /* One implementation of the cluster, not two: the in-page hero and the shell

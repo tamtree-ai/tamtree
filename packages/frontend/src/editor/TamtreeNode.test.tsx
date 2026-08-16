@@ -169,8 +169,9 @@ describe('badge corners', () => {
     const status = screen.getByLabelText('Succeeded');
     expect(pin.className).toContain('-left-[9px]');
     expect(pin.className).toContain('-top-[9px]');
-    expect(status.className).toContain('-right-[4px]');
-    expect(status.className).toContain('-top-[4px]');
+    // E1: 19px with a glyph, so it sits 6px out rather than 4 — same corner.
+    expect(status.className).toContain('-right-[6px]');
+    expect(status.className).toContain('-top-[6px]');
     expect(lint.className.split(' ')).toContain('right-[4px]');
     expect(lint.className.split(' ')).toContain('bottom-[4px]');
     expect(lint.className).not.toContain('border-page');
@@ -254,6 +255,74 @@ describe('state precedence', () => {
       expect(tile(container).dataset.state, expected).toBe(expected);
       unmount();
     }
+  });
+
+  /* D2, answered 2026-08-17. The bug this closes: brand meant *running* and
+     *selected* at once, so clicking the step that was running — the one moment
+     you most need the two apart — was the one moment the tile could not tell
+     you. Running took the blue `RunChip` already uses for it; brand stayed with
+     selection, which is the closest thing on a canvas to an action. */
+  it('tells running and selected apart', () => {
+    const running = renderNode({ runState: 'running' }, true);
+    expect(tile(running.container).dataset.state).toBe('running');
+    expect(tile(running.container).className).toContain('border-running');
+    expect(tile(running.container).className).not.toContain('border-brand');
+    running.unmount();
+
+    const selected = renderNode({}, true);
+    expect(tile(selected.container).className).toContain('border-brand');
+    selected.unmount();
+  });
+
+  /* E1: the two states no single step can report about itself. `queued` and
+     `skipped` come from `run-graph.ts`'s whole-graph verdict, which is why
+     they arrive as `runState` rather than `runStatus`. Both sit *below*
+     selection — they are exactly the states you click a tile to ask about, so
+     the selection ring has to survive them, whereas an outcome is a fact worth
+     interrupting a selection to show. */
+  it('draws queued and skipped, and lets selection outrank both', () => {
+    const queued = renderNode({ runState: 'queued' });
+    expect(tile(queued.container).dataset.state).toBe('queued');
+    expect(tile(queued.container).className).toContain('border-dashed');
+    queued.unmount();
+
+    const skipped = renderNode({ runState: 'skipped' });
+    expect(tile(skipped.container).dataset.state).toBe('skipped');
+    expect(tile(skipped.container).className).toContain('border-dashed');
+    expect(screen.getByLabelText(/^Skipped/)).toBeInTheDocument();
+    skipped.unmount();
+
+    const both = renderNode({ runState: 'skipped' }, true);
+    expect(tile(both.container).dataset.state).toBe('selected');
+    both.unmount();
+  });
+
+  /* The badge's job after E1 is to carry the outcome as a *glyph*, so the
+     three run outcomes are not separated by hue alone. W2.5 dropped the glyph
+     because a stroked lucide icon stopped reading at 11px; text does not. */
+  it('spells each outcome out rather than relying on colour', () => {
+    const succeeded = renderNode({ runState: 'succeeded' });
+    expect(screen.getByLabelText('Succeeded').textContent).toBe('✓');
+    succeeded.unmount();
+
+    const failed = renderNode({ runState: 'failed' });
+    expect(screen.getByLabelText('Failed').textContent).toBe('!');
+    failed.unmount();
+
+    // Queued is the one run state with no badge: the dashed tile already says
+    // "not yet", and a marker on every step ahead of the frontier would turn a
+    // running canvas into a wall of them.
+    const queued = renderNode({ runState: 'queued' });
+    expect(within(tile(queued.container)).queryByRole('status')).toBeNull();
+    queued.unmount();
+  });
+
+  /* The fallback that keeps every other caller working: no graph verdict (a
+     synthetic node, a test, a canvas with no run) means the tile reads the
+     wire's own status, which is exactly what it did before E1. */
+  it('falls back to the wire when the graph has said nothing', () => {
+    const { container } = renderNode({ runStatus: 'failed' });
+    expect(tile(container).dataset.state).toBe('errored');
   });
 
   it('keeps the category border when linted, and still paints run outcomes', () => {

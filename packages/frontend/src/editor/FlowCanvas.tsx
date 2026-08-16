@@ -87,7 +87,8 @@ import {
   spliceEdges,
   type EdgeInsertTarget,
 } from './edge-insert';
-import { edgePortLabel, edgeRunState } from './edge-run-state';
+import { edgePortLabel } from './edge-run-state';
+import { runGraph } from './run-graph';
 import { useDockOpen } from './editor-prefs';
 import { lastRunTelemetry } from './last-run';
 import { runSummary } from './run-progress';
@@ -1402,6 +1403,7 @@ function FlowCanvasInner({
     );
   }, [run, setNodes]);
 
+
   /* P12.2 TR10e: registered-trigger health → the dot on trigger nodes. Polled
      on a 30 s interval and on window focus — fires are minutes apart at best
      (the poll-interval floor), so this needs no SSE. Empty until the flow is
@@ -1469,6 +1471,56 @@ function FlowCanvasInner({
     onSelectStep: selectNodeById,
     runLabel: drawerRunId ? `Run ${shortRunId(drawerRunId)}` : 'Run',
   });
+
+  /* E1/E2: one derivation, one pass, feeding both the tiles and the edges
+     (`run-graph.ts` owns the rules). Two things changed here.
+
+     The rules moved out of `edge-run-state.ts` because deciding an edge is
+     `skipped` rather than `blocked` needs the whole graph, not two endpoints —
+     and because the tiles were inferring the same thing separately, which is
+     how the edges and the tiles came to disagree about one run.
+
+     The *input* moved too: from the live SSE stream to `runTree.canvasFacts`,
+     which is built from the run's own rows. That is what makes a reloaded
+     editor still colour its canvas — the stream only exists for a run this
+     session started, so before this, refreshing on a finished run left every
+     tile idle beneath a drawer that was showing the same run in full. */
+  const runGraphState = useMemo(
+    () =>
+      runGraph({
+        // The canvas's own ids and edges, not the definition's: these are the
+        // ids `displayEdges` and the tiles are keyed by, and a graph keyed
+        // differently from what reads it is a lookup that silently returns
+        // nothing.
+        nodeIds: canvasNodeIds,
+        edges: edges.map((edge) => ({
+          id: edge.id,
+          source: edge.source,
+          target: edge.target,
+          sourceHandle: edge.sourceHandle,
+        })),
+        facts: runTree.canvasFacts,
+        inFlight: run?.status === 'running',
+      }),
+    [canvasNodeIds, edges, runTree.canvasFacts, run?.status],
+  );
+
+  /* The graph's verdict → the tile's border and badge. Its own effect rather
+     than folded into the live-status one above, because the two have different
+     lifetimes: that one is the SSE stream (present only during a run this
+     session started), this one is derived from the run's rows and is what a
+     reloaded editor has. Merging them would make the tile's drawn state depend
+     on a stream that may never arrive. */
+  useEffect(() => {
+    setNodes((current) =>
+      current.map((node) => {
+        const runState = runGraphState.nodes[node.id] ?? 'idle';
+        return node.data.runState === runState
+          ? node
+          : { ...node, data: { ...node.data, runState } };
+      }),
+    );
+  }, [runGraphState, setNodes]);
 
   /* A live run's terminal transition (this session's `run` prop, from the SSE
      reducer) invalidates the "latest run" read, so the pill picks up the run
@@ -2443,9 +2495,6 @@ function FlowCanvasInner({
       }),
     ];
   }, [nodes, memberGraph, selectedId, memberDims, subflowGraph, expandedSteps, toggleExpanded]);
-  /* Edge run state is decided once, here, from the same `RunProgress` the tiles
-     read (`edge-run-state.ts` owns the rules). Deriving it inside `DataEdge`
-     would let the edges and the tiles tell different stories about one run. */
   const displayEdges = useMemo(() => {
     /* One pass over the nodes rather than a `find` per edge end: this memo
        re-runs on every frame of a node drag (it depends on `nodes` for the
@@ -2457,7 +2506,7 @@ function FlowCanvasInner({
         ?.[side].find((port) => port.name === handleName(handle, side === 'inputs' ? 'in-' : 'out-'))
         ?.type;
     const decorated = edges.map((edge) => {
-      const runState = edgeRunState(edge, run?.nodes);
+      const { state: runState, count } = runGraphState.edges[edge.id] ?? { state: 'idle' as const };
       const portLabel = edgePortLabel(edge.sourceHandle);
       /* Whether a step can be spliced in here. Decided from the *port types*
          at both ends, so an Agent's `ai_model` attachment never offers one —
@@ -2471,19 +2520,20 @@ function FlowCanvasInner({
           typeOf(edge.target, edge.targetHandle, 'inputs'),
         );
       const data = edge.data as
-        | { runState?: string; portLabel?: string; insertable?: boolean }
+        | { runState?: string; portLabel?: string; insertable?: boolean; count?: number }
         | undefined;
       if (
         data?.runState === runState &&
         data?.portLabel === portLabel &&
-        data?.insertable === insertable
+        data?.insertable === insertable &&
+        data?.count === count
       ) {
         return edge;
       }
-      return { ...edge, data: { ...edge.data, runState, portLabel, insertable } };
+      return { ...edge, data: { ...edge.data, runState, portLabel, insertable, count } };
     });
     return [...decorated, ...memberGraph.edges, ...subflowGraph.edges];
-  }, [edges, nodes, memberGraph, subflowGraph, run, composerBusy]);
+  }, [edges, nodes, memberGraph, subflowGraph, runGraphState, composerBusy]);
   const selectedMember = useMemo(
     () => memberGraph.nodes.find((node) => node.id === selectedId) ?? null,
     [memberGraph, selectedId],

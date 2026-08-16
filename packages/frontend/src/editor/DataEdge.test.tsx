@@ -91,17 +91,63 @@ describe('DataEdge', () => {
      in tokens.css can switch it off — an inline `animation` would win over the
      media query and there would be no way to stop it. */
   it('marks the live edge with a class the reduced-motion rule can reach', () => {
-    const { container } = renderEdge({ runState: 'flowing' });
+    const { container } = renderEdge({ runState: 'hot' });
     expect(path(container).classList.contains('tamtree-edge-flowing')).toBe(true);
-    expect(path(container).style.stroke).toBe('var(--brand)');
+    // E1/D2: the live edge moved off brand with the running tile.
+    expect(path(container).style.stroke).toBe('var(--running)');
     expect(path(container).style.strokeWidth).toBe('var(--edge-w-hot)');
     expect(path(container).style.animation).toBe('');
   });
 
+  /* E2: `untaken` split in two. Both recede, but not by the same amount and
+     not for the same reason — a decision the flow made stays readable, a part
+     of the graph nothing ever reached does not need to be. */
   it('dims the branch not taken without hiding it', () => {
-    const { container } = renderEdge({ runState: 'untaken' });
+    const { container } = renderEdge({ runState: 'skipped' });
     expect(Number(path(container).style.opacity)).toBeLessThan(1);
     expect(Number(path(container).style.opacity)).toBeGreaterThan(0);
+    expect(path(container).style.strokeDasharray).not.toBe('');
+  });
+
+  it('fades a blocked edge further than a skipped one', () => {
+    const skipped = Number(path(renderEdge({ runState: 'skipped' }).container).style.opacity);
+    const blocked = Number(path(renderEdge({ runState: 'blocked' }).container).style.opacity);
+    expect(blocked).toBeLessThan(skipped);
+    expect(blocked).toBeGreaterThan(0);
+  });
+
+  /* The state S2 exists to make possible: a measured count, not an inference
+     from whether the target happened to start. */
+  it('marks a measured branch as taken and prints its count', () => {
+    const { container } = renderEdge({ runState: 'taken', count: 5 });
+    expect(path(container).style.stroke).toBe('var(--good)');
+    expect(screen.getByText('5 items')).toBeInTheDocument();
+  });
+
+  /* `null` is not `0` (S2's rule, carried all the way to the pixel): an
+     unmeasured pre-S2 run draws no pill at all, while a measured nothing draws
+     "0 items" — which is the most useful count on a canvas, because it is the
+     one that explains a branch. */
+  it('prints a measured zero', () => {
+    renderEdge({ runState: 'skipped', count: 0 });
+    expect(screen.getByText('0 items')).toBeInTheDocument();
+  });
+
+  it('stays silent when nothing was measured', () => {
+    renderEdge({ runState: 'done' });
+    expect(screen.queryByText(/item/)).toBeNull();
+  });
+
+  /* A blocked edge's source never finished, so whatever count is attached to
+     it is not a measurement of this run. */
+  it('suppresses the pill on a blocked edge', () => {
+    renderEdge({ runState: 'blocked', count: 3 });
+    expect(screen.queryByText(/item/)).toBeNull();
+  });
+
+  it('says "1 item", not "1 items"', () => {
+    renderEdge({ runState: 'taken', count: 1 });
+    expect(screen.getByText('1 item')).toBeInTheDocument();
   });
 
   it('takes the brand colour when selected, whatever the run said', () => {
@@ -201,7 +247,7 @@ describe('DataEdge', () => {
   });
 
   it('never reveals and runs at the same time', () => {
-    const { container } = renderEdge({ entering: true, runState: 'flowing' });
+    const { container } = renderEdge({ entering: true, runState: 'hot' });
     expect(path(container).classList.contains('tamtree-edge-entering')).toBe(false);
     expect(path(container).classList.contains('tamtree-edge-flowing')).toBe(true);
   });

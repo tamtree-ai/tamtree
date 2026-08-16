@@ -19,13 +19,15 @@
  * 2. **A name.** The source port's name renders on the edge when it isn't the
  *    default `main`, so an If's two branches say `true` and `false` on the
  *    canvas rather than only in the inspector.
- * 3. **Run state.** A traversed edge darkens to `--edge-done`; the edge feeding
- *    the step that is running right now carries a dash-flow animation. That is
- *    the whole "watch it run" story — you follow the moving line.
+ * 3. **Run state.** A traversed edge darkens; the edge feeding the step that is
+ *    running right now carries a dash-flow animation. That is the whole "watch
+ *    it run" story — you follow the moving line. E2 grows the vocabulary from
+ *    four states to six and hangs a measured item count off each — see `STROKE`
+ *    for what split and why.
  *
- * State comes in through `data` (set in `FlowCanvas` from `RunProgress`), never
- * derived here: one place decides what a run means, and both the edges and the
- * tiles read it.
+ * State comes in through `data` (set in `FlowCanvas`, decided by
+ * `run-graph.ts`), never derived here: one place decides what a run means, and
+ * both the edges and the tiles read it.
  *
  * 4. **A place to put the next step.** Hovering a data connection thickens it
  *    and offers a "+" at its midpoint; clicking it opens the step picker in
@@ -47,19 +49,15 @@ import { BaseEdge, EdgeLabelRenderer, getBezierPath, type EdgeProps } from '@xyf
 
 import { cn } from '../lib/utils';
 import { useEdgeInsert } from './edge-insert';
-
-/** How a run has touched this edge. */
-export type EdgeRunState =
-  | 'idle'
-  /** Data has passed along it — the source finished and the target started. */
-  | 'done'
-  /** It feeds the step running right now. */
-  | 'flowing'
-  /** The run went elsewhere; dimmed so the path taken stands out. */
-  | 'untaken';
+import type { EdgeRunState } from './run-graph';
 
 export interface DataEdgeData {
   runState?: EdgeRunState;
+  /** E2: how many items came down this port, from S2's `ports`. `undefined` is
+   *  unmeasured (a pre-S2 run) and draws no pill; `0` is a measured nothing and
+   *  does — "0 items" beside a dashed line is the clearest statement a canvas
+   *  can make about a branch that was not taken. */
+  count?: number;
   /** The source port's name, when it isn't `main`. Rendered as a chip. */
   portLabel?: string;
   /** A step may be spliced into this connection (`isInsertableEdge`, plus the
@@ -71,14 +69,45 @@ export interface DataEdgeData {
   [key: string]: unknown;
 }
 
-/** Stroke and weight per state, from `--edge-w*`. W2.5 drops the third
+/** Stroke, weight and opacity per state, from `--edge-w*`. W2.5 drops the third
  *  (`marker`) column that used to size the arrowhead — there is no arrowhead
- *  any more (see the header). */
-const STROKE: Record<EdgeRunState, { color: string; width: string }> = {
-  idle: { color: 'var(--edge)', width: 'var(--edge-w)' },
-  done: { color: 'var(--edge-done)', width: 'var(--edge-w-done)' },
-  flowing: { color: 'var(--brand)', width: 'var(--edge-w-hot)' },
-  untaken: { color: 'var(--edge)', width: 'var(--edge-w)' },
+ *  any more (see the header).
+ *
+ *  E2 grows this from four states to six, and the two that split are the point:
+ *  `untaken` used to mean both "the source chose the other branch" and "nothing
+ *  ever got here", drawn identically. They are now `skipped` and `blocked`, and
+ *  they fade by different amounts because they are different sentences — a
+ *  skipped edge is a decision the flow made and stays legible enough to read
+ *  the `0 items` on it, a blocked one is collateral and recedes furthest.
+ *
+ *  `taken` takes green rather than the neutral `--edge-done`: it is the only
+ *  state backed by a measurement, and following the green is how you read where
+ *  the data actually went on a canvas with three branches. `done` — the same
+ *  claim without a count behind it — keeps the old neutral. */
+const STROKE: Record<EdgeRunState, { color: string; width: string; opacity: number }> = {
+  idle: { color: 'var(--edge)', width: 'var(--edge-w)', opacity: 1 },
+  hot: { color: 'var(--running)', width: 'var(--edge-w-hot)', opacity: 1 },
+  taken: { color: 'var(--good)', width: 'var(--edge-w-done)', opacity: 1 },
+  done: { color: 'var(--edge-done)', width: 'var(--edge-w-done)', opacity: 1 },
+  skipped: { color: 'var(--edge)', width: 'var(--edge-w)', opacity: 0.4 },
+  blocked: { color: 'var(--edge)', width: 'var(--edge-w)', opacity: 0.22 },
+};
+
+/** The two states that draw a dashed line rather than a solid one. Dashing is
+ *  the part that survives being colour-blind, printed, or zoomed to where every
+ *  edge is a hairline — the opacity above is the refinement, not the signal. */
+const DASHED: ReadonlySet<EdgeRunState> = new Set<EdgeRunState>(['skipped', 'blocked']);
+
+/** The port and count chips, adopting the edge's state. Literal class names,
+ *  not assembled strings — Tailwind's scanner only sees classes written as
+ *  text (same constraint as `tiles.ts`). */
+const CHIP: Record<EdgeRunState, string> = {
+  idle: 'border-line-2 bg-surface text-ink-2',
+  hot: 'border-running bg-running-soft text-running-ink',
+  taken: 'border-good bg-good-soft text-good-ink',
+  done: 'border-line-2 bg-surface text-ink-2',
+  skipped: 'border-line-2 bg-surface text-ink-3',
+  blocked: 'border-line-2 bg-surface text-ink-3',
 };
 
 /** The hit area for hovering a connection. React Flow's default is 20; a
@@ -126,8 +155,9 @@ export function DataEdge({
   const edgeData = data as DataEdgeData | undefined;
   const state = edgeData?.runState ?? 'idle';
   const portLabel = edgeData?.portLabel;
+  const count = edgeData?.count;
   const insertable = Boolean(edgeData?.insertable) && requestInsert !== null;
-  const entering = Boolean(edgeData?.entering) && state !== 'flowing';
+  const entering = Boolean(edgeData?.entering) && state !== 'hot';
   /* "Hot" = the pointer is on this connection and something can be done with
      it. It is the same weight the live-run edge uses, on purpose: both mean
      "this line is the one that matters right now". */
@@ -135,6 +165,11 @@ export function DataEdge({
   const tone = STROKE[state];
   const color = selected || hot ? 'var(--brand)' : tone.color;
   const width = hot ? 'var(--edge-w-hot)' : tone.width;
+  /* E2: a pill only where there is a measurement. `undefined` is a pre-S2 run
+     and says nothing; `0` is a measured nothing and is the most useful count on
+     the canvas. `blocked` is the one state that suppresses it — its count comes
+     from a source that never finished, so there is no number to trust. */
+  const showCount = count !== undefined && state !== 'blocked';
 
   return (
     <g
@@ -153,7 +188,7 @@ export function DataEdge({
            revealing — it would also rescale the run's dash-flow pattern. */
         {...(entering ? { pathLength: 1 } : {})}
         className={cn(
-          state === 'flowing' && 'tamtree-edge-flowing',
+          state === 'hot' && 'tamtree-edge-flowing',
           entering && 'tamtree-edge-entering',
         )}
         style={{
@@ -161,40 +196,67 @@ export function DataEdge({
           stroke: color,
           strokeWidth: width,
           strokeLinecap: 'round',
-          opacity: state === 'untaken' ? 0.4 : 1,
+          /* Not applied while `entering`: that animation owns the dash array to
+             reveal the path, and a second `strokeDasharray` here would fight
+             it. A spliced edge is never `skipped` or `blocked` anyway — it was
+             drawn a frame ago. */
+          ...(DASHED.has(state) && !entering ? { strokeDasharray: '6 5' } : {}),
+          opacity: tone.opacity,
           transition:
             'stroke var(--motion-duration-micro) var(--motion-easing-standard),' +
             'stroke-width var(--motion-duration-micro) var(--motion-easing-standard),' +
             'opacity var(--motion-duration-short) var(--motion-easing-standard)',
         }}
       />
-      {(portLabel || insertable) && (
+      {(portLabel || showCount || insertable) && (
         <EdgeLabelRenderer>
-          {/* One anchor at the path midpoint holding both; the chip names the
-              port at rest, the "+" replaces it on hover. Stacking them beats
-              offsetting one, which would put the affordance somewhere
-              different depending on whether the edge happened to be labelled. */}
+          {/* One anchor at the path midpoint holding all three; the chips name
+              the port and its count at rest, the "+" replaces them on hover.
+              Stacking them beats offsetting one, which would put the
+              affordance somewhere different depending on whether the edge
+              happened to be labelled. */}
           <div
-            className="nodrag nopan pointer-events-none absolute"
+            className="nodrag nopan pointer-events-none absolute flex items-center gap-1"
             style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}
           >
             {portLabel && (
               <span
                 className={cn(
                   /* W2.5: the mock's chip geometry — radius 8 (not a pill),
-                     9px/2px padding, 11px/600 text, a soft drop shadow. The
-                     colour stays `--line-2`/`--ink-2`: the mock's own chip
-                     colours are a near-duplicate grey this app already has an
-                     audited token for, and its active/warm variant is the
-                     *edge*'s job (brand-coloured when `flowing`), not the
-                     chip's — see the W5 sweep note in the subproject plan. */
-                  'block rounded-btn border border-line-2 bg-surface px-[9px] py-[2px] text-xs font-semibold tracking-[0.01em] text-ink-2',
+                     9px/2px padding, 11px/600 text, a soft drop shadow.
+                     E2: the colour is no longer always `--line-2`/`--ink-2`.
+                     A chip that stays neutral on a skipped branch reads as the
+                     one confident thing on a dimmed line, and an If's `true`
+                     and `false` were being told apart by position alone. The
+                     chip now adopts the edge's own state, which is what makes
+                     "this branch, not that one" legible without tracing the
+                     line back to its source. */
+                  'block rounded-btn border px-[9px] py-[2px] text-xs font-semibold tracking-[0.01em]',
+                  CHIP[state],
                   'shadow-[0_2px_6px_-3px_rgba(17,24,39,.2)]',
                   'transition-opacity duration-micro ease-standard',
                   hot && 'opacity-0',
                 )}
               >
                 {portLabel}
+              </span>
+            )}
+            {showCount && (
+              <span
+                /* Not `role="status"`: a canvas of these announcing themselves
+                   as each step completes would talk over the run chip, which
+                   is the surface that actually narrates a run. The count is
+                   still reachable — it is text, in reading order, beside the
+                   port it belongs to. */
+                className={cn(
+                  'block rounded-btn border px-[7px] py-[2px] text-xs font-semibold tabular-nums',
+                  CHIP[state],
+                  'shadow-[0_2px_6px_-3px_rgba(17,24,39,.2)]',
+                  'transition-opacity duration-micro ease-standard',
+                  hot && 'opacity-0',
+                )}
+              >
+                {count === 1 ? '1 item' : `${count} items`}
               </span>
             )}
             {insertable && (

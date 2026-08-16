@@ -26,11 +26,23 @@ import type {
   RunStatus,
 } from './types';
 import { DEFAULT_NODE_SETTINGS } from './types';
+import type { TileRunState } from './run-graph';
 
 export interface TamtreeNodeData {
   instance: NodeInstance;
   manifest: NodeManifest | undefined;
+  /** What the *wire* said about this step — the live SSE stream's own word.
+   *  Owns everything strictly about a step in flight: the elapsed ticker, the
+   *  failure text, the link to the trace. */
   runStatus: RunStatus;
+  /** E1: what the *graph* concluded, which is a superset — it adds `queued`
+   *  and `skipped`, neither of which any single step can report about itself
+   *  (`run-graph.ts`). This is what the tile draws. Two fields rather than one
+   *  because they answer different questions and only one of them survives a
+   *  reload: `runStatus` needs a live stream, `runState` is derived from the
+   *  run's own rows. Undefined on a synthetic node, where the tile falls back
+   *  to `runStatus`. */
+  runState?: TileRunState;
   /** This step's output is pinned (P3.4): test runs reuse the pinned items. */
   pinned?: boolean;
   /** P12.2 TR10e: this trigger's registration health, once the flow is active.

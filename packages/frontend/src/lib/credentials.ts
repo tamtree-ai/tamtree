@@ -27,6 +27,12 @@ export interface Credential {
   id: string;
   name: string;
   type: string;
+  /**
+   * From the credential's merged spec. Key OAuth affordances on this, never on
+   * `type === 'oauth2'` — `google_api` and contributed types like
+   * `linkedin_api` are OAuth with names of their own.
+   */
+  auth_kind?: string | null;
   has_secret: boolean;
   oauth_status?: string | null;
   created_at: string;

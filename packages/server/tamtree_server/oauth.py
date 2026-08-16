@@ -42,8 +42,21 @@ class OAuthState:
         return payload
 
 
-def oauth_redirect_uri(public_url: str, credential_id: str) -> str:
+def oauth_redirect_uri(public_url: str, credential_id: str | None = None) -> str:
+    """The redirect URI sent to the IdP — stable for the life of the instance.
+
+    Vendors like LinkedIn and Google require the exact redirect URL to be
+    pre-registered on the app, so a per-credential UUID in the path would mean
+    re-registering a URL for every credential anyone creates. New authorizes
+    therefore always use the id-less form.
+
+    `credential_id` is only for the legacy `/api/oauth/callback/{id}` alias: a
+    flow started before this change must be exchanged against the *same* URI it
+    sent to authorize, or the vendor rejects the code.
+    """
     base = public_url.rstrip("/")
+    if credential_id is None:
+        return f"{base}/api/oauth/callback"
     return f"{base}/api/oauth/callback/{credential_id}"
 
 
@@ -143,8 +156,14 @@ def parse_token_response(payload: Any) -> dict[str, str]:
     return result
 
 
-def oauth_status(type_: str, data: dict[str, str]) -> str | None:
-    if type_ != "oauth2":
+def oauth_status(auth_kind: str | None, data: dict[str, str]) -> str | None:
+    """Connect state for a credential, or `None` when it is not an OAuth one.
+
+    Takes the spec's `auth_kind` rather than the type name so `google_api` and
+    contributed types (`linkedin_api`) report status like any other OAuth
+    credential instead of showing a permanent em-dash.
+    """
+    if auth_kind != "oauth2":
         return None
     access = data.get("access_token", "").strip()
     if not access:

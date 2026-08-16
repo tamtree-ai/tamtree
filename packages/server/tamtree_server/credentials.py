@@ -16,7 +16,11 @@ from tamtree_sdk.groups import GROUP_CREDENTIAL_PROVIDERS
 from tamtree_sdk.http_client import SafeHttpClient, credential_auth_headers
 from tamtree_sdk.ids import uuid7
 
-from tamtree_server.credential_types import CREDENTIAL_TYPES, CredentialTypeSpec
+from tamtree_server.credential_types import (
+    CREDENTIAL_TYPES,
+    CredentialTypeSpec,
+    oauth_type_spec,
+)
 from tamtree_server.crypto import EnvelopeCrypto, credential_aad
 
 if TYPE_CHECKING:
@@ -46,7 +50,7 @@ def register(registry: PluginRegistry) -> None:
     registry.register(
         GROUP_CREDENTIAL_PROVIDERS,
         "envelope",
-        EnvelopeEncryptionProvider(_engine, _crypto),
+        EnvelopeEncryptionProvider(_engine, _crypto, registry=registry),
         plugin="tamtree-server",
     )
 
@@ -56,9 +60,21 @@ class EnvelopeEncryptionProvider:
 
     name = "envelope"
 
-    def __init__(self, engine: AsyncEngine, crypto: EnvelopeCrypto) -> None:
+    def __init__(
+        self,
+        engine: AsyncEngine,
+        crypto: EnvelopeCrypto,
+        *,
+        registry: PluginRegistry | None = None,
+    ) -> None:
         self._engine = engine
         self._crypto = crypto
+        # Held as a *reference*, never snapshotted: `register()` runs during
+        # discovery, so the contributed credential types are not all present
+        # yet. Resolving lazily in `get()` is what lets a plugin's OAuth type
+        # auto-refresh. `None` (tests, direct construction) falls back to the
+        # built-ins, which is the pre-D-G6 behaviour.
+        self._registry = registry
 
     async def get(
         self, workspace_id: str, credential_id: str, *, run_id: str | None = None
@@ -104,7 +120,7 @@ class EnvelopeEncryptionProvider:
         if not isinstance(parsed, dict):
             raise ValueError("credential payload must be a JSON object")
         data = {str(key): str(value) for key, value in parsed.items()}
-        if row.type == "oauth2":
+        if oauth_type_spec(str(row.type), self._registry) is not None:
             from tamtree_server.oauth import maybe_refresh_oauth_tokens
             from tamtree_server.settings import Settings
 
@@ -211,9 +227,9 @@ async def test_connection(
         if all(data.get(name) for name in required):
             return True, "stored — add a test URL to probe live connectivity", 0
         return False, "required secret fields are missing", 0
-    if type_ == "oauth2" and not data.get("access_token", "").strip():
+    if spec.auth_kind == "oauth2" and not data.get("access_token", "").strip():
         return False, "not connected — complete the OAuth flow first", 0
-    headers = credential_auth_headers(type_, data)
+    headers = credential_auth_headers(type_, data, auth_kind=spec.auth_kind)
     started = time.monotonic()
     client = SafeHttpClient(block_private=block_private)
     try:

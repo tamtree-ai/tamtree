@@ -21,6 +21,7 @@ from tamtree_sdk.ids import uuid7
 from tamtree_sdk.tools import ToolLimits, ToolRuntime, ToolSpec
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.credential_types import merged_credential_types
 from tamtree_server.credentials import credential_auth_headers
 from tamtree_server.credentials_api import _provider, _validate_payload
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
@@ -92,7 +93,11 @@ async def _server_auth_headers(
     if row is None:
         return {}
     data = await _provider(deps).get(workspace_id, credential_id)
-    return credential_auth_headers(str(row.type), data)
+    # auth_kind, not the type name: a named type (`github_api`, `google_api`, a
+    # contributed `linkedin_api`) otherwise matches no branch and the server
+    # calls out with no Authorization header at all.
+    spec = merged_credential_types(deps.registry).get(str(row.type))
+    return credential_auth_headers(str(row.type), data, auth_kind=spec.auth_kind if spec else None)
 
 
 class McpServerCreate(BaseModel):

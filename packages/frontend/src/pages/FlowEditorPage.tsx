@@ -13,6 +13,7 @@ import {
   CircleHelp,
   FileCode2,
   History,
+  LayoutDashboard,
   Maximize2,
   Minimize2,
   Moon,
@@ -42,7 +43,7 @@ import {
 import { useShellMode } from '../layouts/AppShell';
 import { useTheme } from '../lib/theme';
 import { AUTOSAVE_ENABLED, SaveStatus, type SaveState } from '../editor/SaveStatus';
-import { useFocusMode } from '../editor/editor-prefs';
+import { resetEditorLayout, useFocusMode } from '../editor/editor-prefs';
 import { trailCrumbs, type DrillInState, type TrailStep } from '../editor/drill-in';
 import { FLOAT_TOP_CLASS } from '../editor/inspector-layout';
 import { FlowCanvas } from '../editor/FlowCanvas';
@@ -143,6 +144,13 @@ function EditableFlowName({
           event.preventDefault();
           commit();
         } else if (event.key === 'Escape') {
+          /* E6: claim the press, the same way Enter does. This field commits on
+             blur, and the editor's Escape chain (`editor/keyboard.ts`) blurs a
+             focused field as its first layer — so without this, an Escape
+             pressed to *revert* the name blurred the input, `onBlur` ran
+             `commit` on the closure's still-unreverted draft, and the revert
+             saved the very edit it was cancelling. */
+          event.preventDefault();
           setDraft(name);
           setEditing(false);
         }
@@ -830,6 +838,21 @@ export function FlowEditorPage() {
               <kbd className="rounded-sm border border-line-2 px-1 font-mono text-xs text-ink-3">
                 ⌘.
               </kbd>
+            </MenuItem>
+            {/* E6: beneath focus mode, because both are "put the editor back
+                the way I can work in it" — and in the overflow rather than the
+                bar, because you press it on the day a dock ends up somewhere
+                you cannot drag it back from, and not otherwise.
+
+                Focus mode is pointedly *not* one of the things it resets: that
+                default is on, so a reset would hide the toolbar this item
+                lives on, and a control that removes itself when pressed is not
+                a way back from anything (`editor-prefs.ts`). */}
+            <MenuItem
+              icon={<LayoutDashboard className="h-4 w-4" />}
+              onSelect={() => resetEditorLayout()}
+            >
+              Reset layout
             </MenuItem>
           </MenuContent>
         </Menu>

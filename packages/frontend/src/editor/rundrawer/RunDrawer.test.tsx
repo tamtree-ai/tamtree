@@ -12,6 +12,7 @@ function mount(overrides: Partial<RunDrawerProps> = {}) {
     onModeChange: vi.fn(),
     onToggleExpand: vi.fn(),
     onStartResize: vi.fn(),
+    onResetLayout: vi.fn(),
     title: 'Run',
     ...overrides,
   };
@@ -73,5 +74,15 @@ describe('RunDrawer', () => {
     const { props } = mount();
     fireEvent.pointerDown(screen.getByRole('separator', { name: 'Resize run drawer' }));
     expect(props.onStartResize).toHaveBeenCalled();
+  });
+
+  it('resets this dock on a double-click of the grip, and says so where it can', () => {
+    const { props } = mount();
+    const grip = screen.getByRole('separator', { name: 'Resize run drawer' });
+    // A 5px strip has nowhere to write, so the tooltip is the only place the
+    // gesture is discoverable at all.
+    expect(grip).toHaveAttribute('title', expect.stringContaining('double-click'));
+    fireEvent.doubleClick(grip);
+    expect(props.onResetLayout).toHaveBeenCalled();
   });
 });

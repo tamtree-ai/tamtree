@@ -91,6 +91,7 @@ import {
 import { edgePortLabel } from './edge-run-state';
 import { runGraph } from './run-graph';
 import { useDockOpen } from './editor-prefs';
+import { isEditableTarget, useEscapeChain } from './keyboard';
 import { lastRunTelemetry } from './last-run';
 import { runSummary } from './run-progress';
 import { NODE_SLOT_W, TILE_SIZE } from './tiles';
@@ -221,22 +222,6 @@ function handleName(handle: string | null | undefined, prefix: 'in-' | 'out-'): 
   return handle.startsWith(prefix) ? handle.slice(prefix.length) : handle;
 }
 
-/** Input types that hold no text, so they have no undo stack of their own to
- *  protect. A checkbox is the one that matters: the member inspector's tools and
- *  skills pickers leave one focused after a toggle, and treating that as "the
- *  browser will handle undo" made ⌘Z silently do nothing right after the edit
- *  the user would most want to take back (found in a real browser, CW-MC 1.3). */
-const TEXTLESS_INPUT_TYPES = new Set([
-  'checkbox',
-  'radio',
-  'button',
-  'submit',
-  'reset',
-  'range',
-  'color',
-  'file',
-]);
-
 /**
  * A hairline across the top of the canvas while a run is in flight.
  *
@@ -287,17 +272,12 @@ function RunProgressBar({ run }: { run: RunProgress | null | undefined }) {
   );
 }
 
-/** True when a keystroke landed inside something that owns its own text undo —
- * a text field, a contentEditable (PillInput), or a CodeMirror surface (the ƒx
- * expression editors). Canvas undo/redo must never intercept those keys. */
-export function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  if (tag === 'INPUT') return !TEXTLESS_INPUT_TYPES.has((target as HTMLInputElement).type);
-  if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
-  if (target.isContentEditable) return true;
-  return target.closest('[contenteditable="true"], .cm-editor') !== null;
-}
+/* E6 moved `isEditableTarget` to `keyboard.ts`, beside the Escape chain that
+   needs it: "did this keystroke land in a text field" is a rule about the
+   editor's keyboard, not about the canvas, and the canvas is simply its
+   loudest caller. Re-exported so the four call sites below and everything that
+   already imported it from here keep one name for it. */
+export { isEditableTarget };
 
 export interface EditorSidePanelProps {
   /** Crew editor: chat panel is the default third column (deselected). */
@@ -1113,6 +1093,24 @@ function FlowCanvasInner({
     [nodes, setNodes],
   );
 
+  /* E6's `selection` escape layer: deselect, which closes the inspector with
+     it. Both halves are cleared here rather than left to `onSelectionChange`,
+     because a member node's selection never reaches React Flow at all
+     (`handleNodesChange` owns it) — clearing only the flags would leave the
+     inspector open on a member nothing on the canvas still calls selected.
+
+     Returns whether there was a selection to clear, so a press with nothing
+     selected falls through to the next layer rather than being swallowed. */
+  const clearSelection = useCallback(() => {
+    if (!selectedId && selectedIds.length === 0) return false;
+    setNodes((current) =>
+      current.map((node) => (node.selected ? { ...node, selected: false } : node)),
+    );
+    setSelectedId(null);
+    setSelectedIds([]);
+    return true;
+  }, [selectedId, selectedIds.length, setNodes]);
+
   /* ---- the canvas moves with the drawer -------------------------------- */
 
   /* The panel is a column, so opening it takes ~40% of the canvas's width away
@@ -1247,23 +1245,6 @@ function FlowCanvasInner({
      still excludes text-input contexts (PillInput / CodeMirror own their undo). */
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      /* Escape closes the right-click menu wherever focus is — a menu that
-         only a click can dismiss is a trap for keyboard users.
-
-         A1: then it restores the run drawer from expanded. Order matters and it
-         is the shallowest-thing-first rule every escape chain follows: the menu
-         is a transient popup over the drawer, so it goes first, and one press
-         may only undo one layer. Neither clears the selection — leaving
-         expanded with your step still selected is the whole point of `Esc`
-         rather than a second `F`. */
-      if (event.key === 'Escape') {
-        if (menuAt) {
-          setMenuAt(null);
-          return;
-        }
-        runDrawer.collapseOverlay();
-        return;
-      }
       if (!(event.metaKey || event.ctrlKey)) return;
       if (isEditableTarget(event.target)) return;
       const key = event.key.toLowerCase();
@@ -1288,7 +1269,26 @@ function FlowCanvasInner({
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [undo, redo, toggleDock, onToggleFocusMode, menuAt, runDrawer]);
+  }, [undo, redo, toggleDock, onToggleFocusMode]);
+
+  /* E6: the one Esc rule, and the canvas's three layers of it. The order itself
+     lives in `keyboard.ts` — this is only the list of what the canvas can
+     dismiss, which is the half a component is entitled to know.
+
+     Each handler is its own liveness test, so a press falls through a layer
+     that has nothing to show. That fall-through is the fix: `collapseOverlay`
+     has always reported whether it did anything, and the handler this replaces
+     threw the answer away and returned regardless — so `Esc` on a docked drawer
+     dismissed nothing at all, and the selection had no keyboard route out. */
+  useEscapeChain({
+    menu: () => {
+      if (!menuAt) return false;
+      setMenuAt(null);
+      return true;
+    },
+    'expanded-drawer': runDrawer.collapseOverlay,
+    selection: clearSelection,
+  });
 
   /* Space arms panning — mirrored onto the wrapper as `data-pan-armed` purely
      so CSS can show the `grab` cursor (index.css). React Flow does the panning
@@ -3204,6 +3204,7 @@ function FlowCanvasInner({
       onModeChange={runDrawer.setMode}
       onToggleExpand={runDrawer.toggleExpand}
       onStartResize={runDrawer.startResize}
+      onResetLayout={runDrawer.resetLayout}
       title="Run"
       subtitle={
         <RunHeadline

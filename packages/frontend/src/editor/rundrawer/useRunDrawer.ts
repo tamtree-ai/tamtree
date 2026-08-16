@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { readDrawerHeight, writeDrawerHeight } from '../editor-prefs';
+import { clearDrawerHeight, readDrawerHeight, useLayoutReset, writeDrawerHeight } from '../editor-prefs';
 import {
   DRAWER_DEFAULT_PX,
   clampDrawerHeight,
@@ -31,6 +31,9 @@ export interface RunDrawerState {
    *  whether it had anything to do, so the editor's escape chain can fall
    *  through to the next handler when it did not. */
   collapseOverlay: () => boolean;
+  /** Docked, at the opening height, with the remembered one forgotten (E6) —
+   *  what a double-click on the grip does, and **Reset layout** with it. */
+  resetLayout: () => void;
   /** Begin a drag on the drawer's top edge. Owns the pointer until release. */
   startResize: (event: React.PointerEvent) => void;
   resizing: boolean;
@@ -112,12 +115,32 @@ export function useRunDrawer(initialMode: RunDrawerMode = 'docked'): RunDrawerSt
     return true;
   }, [mode]);
 
+  /**
+   * Back to the opening height, docked (E6) — what a double-click on the grip
+   * does, and what **Reset layout** does to this dock.
+   *
+   * It forgets the remembered height rather than writing the default over it:
+   * "I have never dragged this" and "I dragged it to exactly 270" are different
+   * states, and only the first one is what a reset leaves behind.
+   */
+  const resetLayout = useCallback(() => {
+    clearDrawerHeight();
+    setHeight(clampDrawerHeight(DRAWER_DEFAULT_PX, viewportHeight()));
+    // Collapsed is a choice about this run, not a layout; expanded is a mode
+    // you are in. Both give way, because a reset that left the drawer over the
+    // whole editor would not look like one.
+    setMode('docked');
+  }, []);
+
+  useLayoutReset(resetLayout);
+
   return {
     mode,
     height,
     setMode,
     toggleExpand: useCallback(() => setMode(toggleExpanded), []),
     collapseOverlay,
+    resetLayout,
     startResize,
     resizing,
   };

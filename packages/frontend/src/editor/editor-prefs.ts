@@ -18,12 +18,71 @@
  * rule, same reasoning).
  */
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 const DOCK_KEY = 'tamtree.editor.dock';
 const FOCUS_PREFIX = 'tamtree.editor.focus.';
 const RECENT_KEY = 'tamtree.editor.recent-steps';
 const DRAWER_HEIGHT_KEY = 'tamtree.editor.drawer-h';
+
+/**
+ * The keys **Reset layout** clears (E6) — the docks' sizes and open states, and
+ * nothing else.
+ *
+ * Four independently draggable, independently persisted docks is four ways to
+ * end up with a layout you cannot undo, and a dock dragged to nothing is
+ * hardest to drag back precisely because it is now the thinnest target on the
+ * screen. One button, every default.
+ *
+ * Two neighbours are deliberately **not** on this list:
+ *
+ * - **Focus mode.** Its default is *on*, so resetting it would hide the toolbar
+ *   the Reset layout button lives on — a control that removes itself when
+ *   pressed. It is also already reversible two ways (⌘. and a menu item), which
+ *   is the thing a drag-resized dock is not.
+ * - **Recently used steps.** A shortcut built from what you actually do, not a
+ *   layout; wiping it is a different button nobody asked for.
+ *
+ * Anything that persists a dock size adds its key here *and* re-reads it on
+ * `useLayoutReset` — a key cleared while a component holds the old value in
+ * state resets the next reload rather than this press, which is not a reset.
+ */
+const LAYOUT_KEYS = [DOCK_KEY, DRAWER_HEIGHT_KEY];
+
+/** Subscribers that hold a layout value in React state and must snap back when
+ *  it is cleared underneath them. A module-level set rather than props: the
+ *  docks live in three different subtrees (canvas, side panel, run drawer) and
+ *  the button that resets them lives in a fourth, above all of them. */
+const layoutResetListeners = new Set<() => void>();
+
+/**
+ * Restore every dock to its default: clears the persisted sizes, then tells the
+ * live ones to let go of what they are holding.
+ *
+ * Storage first, listeners second — a listener that re-reads its key must find
+ * it already gone, or the reset lasts until the next render.
+ */
+export function resetEditorLayout(): void {
+  try {
+    for (const key of LAYOUT_KEYS) localStorage.removeItem(key);
+  } catch {
+    // storage unavailable: the live docks below still snap back
+  }
+  for (const listener of layoutResetListeners) listener();
+}
+
+/** Snap this dock back to its default whenever **Reset layout** is pressed. */
+export function useLayoutReset(onReset: () => void): void {
+  // The callback is re-created every render by most callers; subscribing to the
+  // latest one each time keeps that from being a resubscribe storm's problem
+  // while still never calling a stale closure.
+  useEffect(() => {
+    layoutResetListeners.add(onReset);
+    return () => {
+      layoutResetListeners.delete(onReset);
+    };
+  }, [onReset]);
+}
 
 /** How many steps the "Recently used" row carries. Six is one row of cards at
  *  the dialog's width, and a "recent" list long enough to scroll is a second
@@ -102,6 +161,17 @@ export function writeDrawerHeight(height: number): void {
   }
 }
 
+/** Forget the dragged height, so the drawer opens at the caller's default again
+ *  (E6). Back to `null` — "never dragged" — rather than to the default written
+ *  down, which would put the default in a second place. */
+export function clearDrawerHeight(): void {
+  try {
+    localStorage.removeItem(DRAWER_HEIGHT_KEY);
+  } catch {
+    // storage unavailable: nothing was remembered to forget
+  }
+}
+
 /**
  * The step types this author reached for last, most recent first (T4.3).
  *
@@ -148,13 +218,16 @@ export function writeFocusMode(flowId: string, focus: boolean): void {
   write(`${FOCUS_PREFIX}${flowId}`, focus);
 }
 
-/** The dock's open state, remembered. */
+/** The dock's open state, remembered — and given up on **Reset layout**. */
 export function useDockOpen(): [boolean, (open: boolean) => void] {
   const [open, setOpenState] = useState<boolean>(() => readDockOpen());
   const setOpen = useCallback((next: boolean) => {
     setOpenState(next);
     writeDockOpen(next);
   }, []);
+  // Re-read rather than hard-coding `true`: the default lives in `readDockOpen`
+  // and a second copy of it here is a second thing to change.
+  useLayoutReset(useCallback(() => setOpenState(readDockOpen()), []));
   return [open, setOpen];
 }
 

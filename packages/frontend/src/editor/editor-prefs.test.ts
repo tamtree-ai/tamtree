@@ -1,13 +1,19 @@
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   FOCUS_MODE_DEFAULT,
   pushRecentStep,
   readDockOpen,
+  readDrawerHeight,
   readFocusMode,
   readRecentSteps,
   RECENT_STEPS_MAX,
+  resetEditorLayout,
+  useDockOpen,
+  useLayoutReset,
   writeDockOpen,
+  writeDrawerHeight,
   writeFocusMode,
 } from './editor-prefs';
 
@@ -123,5 +129,77 @@ describe('when localStorage is unavailable', () => {
     breakStorage();
     expect(() => writeDockOpen(false)).not.toThrow();
     expect(() => writeFocusMode('flow-1', false)).not.toThrow();
+  });
+
+  it('still snaps the live docks back when Reset layout cannot clear storage', () => {
+    breakStorage();
+    const listener = vi.fn();
+    const stop = subscribeForTest(listener);
+    expect(() => resetEditorLayout()).not.toThrow();
+    expect(listener).toHaveBeenCalledTimes(1);
+    stop();
+  });
+});
+
+/** `useLayoutReset` is a hook around a module-level set; mounting it bare keeps
+ *  these tests about the reset rather than about React. Returns the unmount, so
+ *  a test can prove an unmounted dock stops hearing about it. */
+function subscribeForTest(listener: () => void): () => void {
+  return renderHook(() => useLayoutReset(listener)).unmount;
+}
+
+describe('Reset layout (E6)', () => {
+  it('forgets the dragged sizes and the docks that were closed', () => {
+    writeDockOpen(false);
+    writeDrawerHeight(420);
+
+    resetEditorLayout();
+
+    expect(readDockOpen()).toBe(true);
+    expect(readDrawerHeight()).toBeNull();
+  });
+
+  it('leaves focus mode and the recent steps alone', () => {
+    // Focus mode's default is *on*, so resetting it would hide the toolbar the
+    // button lives on; recents are a shortcut built from what you do, not a
+    // layout.
+    writeFocusMode('flow-1', false);
+    pushRecentStep('http_request');
+
+    resetEditorLayout();
+
+    expect(readFocusMode('flow-1')).toBe(false);
+    expect(readRecentSteps()).toEqual(['http_request']);
+  });
+
+  it('tells the live docks to let go only once the keys are already gone', () => {
+    // Order is the whole subtlety: a listener that re-reads its key must not
+    // find the old value still sitting there, or the reset lands next reload.
+    writeDockOpen(false);
+    let seen: boolean | null = null;
+    const stop = subscribeForTest(() => {
+      seen = readDockOpen();
+    });
+
+    resetEditorLayout();
+
+    expect(seen).toBe(true);
+    stop();
+  });
+
+  it('stops calling a dock that has unmounted', () => {
+    const listener = vi.fn();
+    subscribeForTest(listener)();
+    resetEditorLayout();
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it('snaps a mounted dock back to open without waiting for a reload', () => {
+    const { result } = renderHook(() => useDockOpen());
+    act(() => result.current[1](false));
+    expect(result.current[0]).toBe(false);
+
+    act(() => resetEditorLayout());
+    expect(result.current[0]).toBe(true);
   });
 });

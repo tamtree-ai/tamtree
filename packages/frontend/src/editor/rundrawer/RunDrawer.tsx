@@ -46,6 +46,8 @@ export interface RunDrawerProps {
   onModeChange: (mode: RunDrawerMode) => void;
   onToggleExpand: () => void;
   onStartResize: (event: React.PointerEvent) => void;
+  /** E6: double-clicking the grip puts this dock back to its default height. */
+  onResetLayout: () => void;
   /** What the header says this drawer is showing — a run's name or status. */
   title: string;
   /** A3: the run's one-line summary, beside the title rather than inside it.
@@ -68,6 +70,7 @@ export function RunDrawer({
   onModeChange,
   onToggleExpand,
   onStartResize,
+  onResetLayout,
   title,
   subtitle,
   headerAccessory,
@@ -105,7 +108,16 @@ export function RunDrawer({
           role="separator"
           aria-orientation="horizontal"
           aria-label="Resize run drawer"
+          /* E6: double-click resets *this* dock, not every dock — the near
+             universal splitter gesture, and the one place a dragged-to-nothing
+             drawer is easiest to fix is the edge you dragged. "Every dock" is
+             the toolbar's Reset layout, which is a deliberate, named action
+             rather than something you can trip over with a stray double-click.
+             The `title` is the only place the gesture is discoverable; a 5px
+             strip has nowhere to write on. */
+          title="Drag to resize · double-click to reset"
           onPointerDown={onStartResize}
+          onDoubleClick={onResetLayout}
           className={cn(
             '-mt-[3px] h-[5px] shrink-0 cursor-row-resize',
             'hover:bg-brand-soft-2',

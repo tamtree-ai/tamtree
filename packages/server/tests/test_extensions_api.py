@@ -38,6 +38,7 @@ from tamtree_sdk.groups import (
     GROUP_VECTOR_STORES,
 )
 from tamtree_sdk.ids import uuid7
+from tamtree_sdk.svg_icon import validate_icon
 from tamtree_sdk.tiers import SUPPORTED_TIERS
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
@@ -1229,3 +1230,58 @@ async def test_scaffolds_keeps_a_supported_tier_that_has_no_template_yet(
 
     code = next(tier for tier in nodes["tiers"] if tier["tier"] == "code")
     assert code["command"] == "tamtree new plugin <name> --family nodes"
+
+
+# --- §17.2 brand icons -------------------------------------------------------
+
+
+ICON_SVG = (
+    b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+    b'<path d="M4 4h16v16H4z" fill="#0A66C2"/></svg>'
+)
+
+
+@pytest.fixture
+def iconed(registry: PluginRegistry) -> str:
+    """A registered extension carrying a validated icon.
+
+    Seeded the way a plugin load leaves the registry — `_load_icon` has already
+    read and validated the bytes by the time any request arrives, which is
+    exactly what lets the route serve without touching disk. The resolution half
+    is pinned in the SDK's own `test_registry_icons.py`; what is under test here
+    is the HTTP behaviour on top of it.
+    """
+    registry._icons[(GROUP_VECTOR_STORES, "acmevector")] = validate_icon(ICON_SVG)
+    return "acmevector"
+
+
+async def test_a_bundled_icon_is_served_as_svg(api: httpx.AsyncClient, iconed: str) -> None:
+    response = await api.get(f"/api/extensions/vector_stores/{iconed}/icon")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("image/svg+xml")
+    assert response.content == ICON_SVG
+    assert response.headers["etag"]
+
+
+async def test_an_unchanged_icon_answers_304(api: httpx.AsyncClient, iconed: str) -> None:
+    """Content-addressed: a reinstall changes the ETag, nothing else has to."""
+    first = await api.get(f"/api/extensions/vector_stores/{iconed}/icon")
+    again = await api.get(
+        f"/api/extensions/vector_stores/{iconed}/icon",
+        headers={"If-None-Match": first.headers["etag"]},
+    )
+
+    assert again.status_code == 304
+    assert again.content == b""
+
+
+async def test_an_extension_without_an_icon_is_a_404(api: httpx.AsyncClient) -> None:
+    """The ordinary case, not an error — the palette reads it as 'fall through'."""
+    response = await api.get("/api/extensions/vector_stores/legacyvector/icon")
+    assert response.status_code == 404
+
+
+async def test_an_icon_for_an_unknown_family_is_a_404(api: httpx.AsyncClient) -> None:
+    response = await api.get("/api/extensions/nonsense/acmevector/icon")
+    assert response.status_code == 404

@@ -71,6 +71,7 @@ dev = [
     "debugpy>=1.8",  # DP-C/C7: `tamtree worker --debug` attach listener (dev-only)
     "types-jsonschema>=4.26.0.20260518",
     "types-PyYAML>=6.0",
+    "types-defusedxml>=0.7",
     # The `tamtree-server[qdrant]` extra, installed here so the shared
     # conformance suite and mypy see it. Deliberately a *dev* dependency and
     # not a runtime one: a default install ships pgvector only (D10/BC-B).

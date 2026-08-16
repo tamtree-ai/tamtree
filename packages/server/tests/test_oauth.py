@@ -35,6 +35,10 @@ class MockIdpTransport(httpx.MockTransport):
 
     def __init__(self) -> None:
         super().__init__(self._handler)
+        #: Every `redirect_uri` a token exchange quoted, in order. LinkedIn and
+        #: Google reject a code whose exchange quotes a different URI than the
+        #: authorize did, so the tests assert on this rather than trusting it.
+        self.exchange_redirect_uris: list[str] = []
 
     def _handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -50,6 +54,7 @@ class MockIdpTransport(httpx.MockTransport):
             grant_type = body.get("grant_type", [""])[0]
             if grant_type == "authorization_code":
                 assert body.get("code", [""])[0] == "mock-code"
+                self.exchange_redirect_uris.append(body.get("redirect_uri", [""])[0])
                 return httpx.Response(
                     200,
                     json={
@@ -78,6 +83,11 @@ def crypto() -> EnvelopeCrypto:
 
 
 @pytest.fixture
+def idp() -> MockIdpTransport:
+    return MockIdpTransport()
+
+
+@pytest.fixture
 def oauth_app(
     app_engine: AsyncEngine, crypto: EnvelopeCrypto, monkeypatch: pytest.MonkeyPatch
 ) -> FastAPI:
@@ -99,12 +109,11 @@ def oauth_app(
 
 @pytest.fixture
 async def api(
-    oauth_app: FastAPI, monkeypatch: pytest.MonkeyPatch
+    oauth_app: FastAPI, idp: MockIdpTransport, monkeypatch: pytest.MonkeyPatch
 ) -> AsyncIterator[tuple[httpx.AsyncClient, str]]:
-    idp_transport = MockIdpTransport()
     monkeypatch.setattr(
         "tamtree_server.oauth.SafeHttpClient",
-        lambda **kwargs: httpx.AsyncClient(transport=idp_transport, base_url="http://idp"),
+        lambda **kwargs: httpx.AsyncClient(transport=idp, base_url="http://idp"),
     )
     transport = httpx.ASGITransport(app=oauth_app)
     async with httpx.AsyncClient(
@@ -145,6 +154,22 @@ async def _create_oauth(client: httpx.AsyncClient, *, name: str = "Slack OAuth")
     return body
 
 
+async def _bounce_to_callback(
+    client: httpx.AsyncClient, authorize: httpx.Response
+) -> httpx.Response:
+    """Follow the vendor's redirect back the way a browser would.
+
+    The callback path is taken from the `redirect_uri` the authorize actually
+    sent, so these tests keep exercising whatever URL shape ships rather than a
+    hardcoded one.
+    """
+    query = parse_qs(urlparse(authorize.headers["location"]).query)
+    return await client.get(
+        urlparse(query["redirect_uri"][0]).path,
+        params={"code": "mock-code", "state": query["state"][0]},
+    )
+
+
 async def test_oauth_type_listed(api: tuple[httpx.AsyncClient, str]) -> None:
     client, _ = api
     items = (await client.get("/api/credentials/types")).json()["items"]
@@ -170,12 +195,8 @@ async def test_callback_exchanges_code_and_connects(api: tuple[httpx.AsyncClient
     client, _ = api
     created = await _create_oauth(client)
     authorize = await client.get(f"/api/credentials/{created['id']}/authorize")
-    state = parse_qs(urlparse(authorize.headers["location"]).query)["state"][0]
-    callback = await client.get(
-        f"/api/oauth/callback/{created['id']}",
-        params={"code": "mock-code", "state": state},
-    )
-    assert callback.status_code == 302
+    callback = await _bounce_to_callback(client, authorize)
+    assert callback.status_code == 302, callback.text
     assert callback.headers["location"].endswith("/credentials?oauth=connected")
     listed = (await client.get("/api/credentials")).json()["items"][0]
     assert listed["oauth_status"] == "connected"
@@ -200,11 +221,7 @@ async def test_auto_refresh_on_get(
     client, workspace_id = api
     created = await _create_oauth(client)
     authorize = await client.get(f"/api/credentials/{created['id']}/authorize")
-    state = parse_qs(urlparse(authorize.headers["location"]).query)["state"][0]
-    await client.get(
-        f"/api/oauth/callback/{created['id']}",
-        params={"code": "mock-code", "state": state},
-    )
+    await _bounce_to_callback(client, authorize)
     expired_at = str(int(time.time()) - 10)
     async with app_engine.begin() as conn:
         await conn.execute(
@@ -332,12 +349,11 @@ def plugin_oauth_app(
 
 @pytest.fixture
 async def plugin_api(
-    plugin_oauth_app: FastAPI, monkeypatch: pytest.MonkeyPatch
+    plugin_oauth_app: FastAPI, idp: MockIdpTransport, monkeypatch: pytest.MonkeyPatch
 ) -> AsyncIterator[tuple[httpx.AsyncClient, str]]:
-    idp_transport = MockIdpTransport()
     monkeypatch.setattr(
         "tamtree_server.oauth.SafeHttpClient",
-        lambda **kwargs: httpx.AsyncClient(transport=idp_transport, base_url="http://idp"),
+        lambda **kwargs: httpx.AsyncClient(transport=idp, base_url="http://idp"),
     )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=plugin_oauth_app),
@@ -389,12 +405,8 @@ async def test_plugin_oauth_type_completes_the_flow(
 
     authorize = await client.get(f"/api/credentials/{created['id']}/authorize")
     assert authorize.status_code == 302, authorize.text  # was 422 before D-G6 wiring
-    state = parse_qs(urlparse(authorize.headers["location"]).query)["state"][0]
 
-    callback = await client.get(
-        f"/api/oauth/callback/{created['id']}",
-        params={"code": "mock-code", "state": state},
-    )
+    callback = await _bounce_to_callback(client, authorize)
     assert callback.status_code == 302, callback.text
     listed = (await client.get("/api/credentials")).json()["items"][0]
     assert listed["oauth_status"] == "connected"
@@ -413,12 +425,8 @@ async def test_builtin_google_api_completes_the_flow(
 
     authorize = await client.get(f"/api/credentials/{created['id']}/authorize")
     assert authorize.status_code == 302, authorize.text
-    state = parse_qs(urlparse(authorize.headers["location"]).query)["state"][0]
 
-    callback = await client.get(
-        f"/api/oauth/callback/{created['id']}",
-        params={"code": "mock-code", "state": state},
-    )
+    callback = await _bounce_to_callback(client, authorize)
     assert callback.status_code == 302, callback.text
     listed = (await client.get("/api/credentials")).json()["items"][0]
     assert listed["oauth_status"] == "connected"
@@ -466,3 +474,93 @@ def test_oauth_status_takes_auth_kind_not_type_name() -> None:
     assert oauth_status("oauth2", connected) == "connected"
     assert oauth_status("bearer", connected) is None
     assert oauth_status(None, connected) is None
+
+
+async def test_stable_callback_url_carries_no_credential_id(
+    plugin_api: tuple[httpx.AsyncClient, str], idp: MockIdpTransport
+) -> None:
+    """Test 3 — one redirect URL per instance, and the exchange quotes it.
+
+    LinkedIn and Google require the redirect URL to be pre-registered on the
+    app, so a per-credential UUID in the path made "paste this URL, then
+    connect" unusable.
+    """
+    client, _ = plugin_api
+    created = await _create_named(client, "linkedin_api", name="LinkedIn")
+
+    authorize = await client.get(f"/api/credentials/{created['id']}/authorize")
+    redirect_uri = parse_qs(urlparse(authorize.headers["location"]).query)["redirect_uri"][0]
+    assert redirect_uri == f"{PUBLIC_URL}/api/oauth/callback"
+    assert created["id"] not in redirect_uri
+
+    callback = await _bounce_to_callback(client, authorize)
+    assert callback.status_code == 302, callback.text
+    assert idp.exchange_redirect_uris == [redirect_uri]
+    listed = (await client.get("/api/credentials")).json()["items"][0]
+    assert listed["oauth_status"] == "connected"
+
+
+async def test_stable_callback_routes_tokens_by_state(
+    plugin_api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """Test 3b — with the id gone from the path, `state` alone picks the row."""
+    client, _ = plugin_api
+    first = await _create_named(client, "linkedin_api", name="LinkedIn one")
+    second = await _create_named(client, "linkedin_api", name="LinkedIn two")
+
+    # Both in flight at once: the callback must land on the second, not the
+    # first row the lookup happens to touch.
+    await client.get(f"/api/credentials/{first['id']}/authorize")
+    authorize = await client.get(f"/api/credentials/{second['id']}/authorize")
+    assert parse_qs(urlparse(authorize.headers["location"]).query)["redirect_uri"] == [
+        f"{PUBLIC_URL}/api/oauth/callback"
+    ]
+    callback = await _bounce_to_callback(client, authorize)
+    assert callback.status_code == 302, callback.text
+
+    listed = (await client.get("/api/credentials")).json()["items"]
+    by_id = {item["id"]: item for item in listed}
+    assert by_id[second["id"]]["oauth_status"] == "connected"
+    assert by_id[first["id"]]["oauth_status"] == "pending"
+
+
+async def test_legacy_callback_alias_still_completes(
+    plugin_api: tuple[httpx.AsyncClient, str], idp: MockIdpTransport
+) -> None:
+    """Test 4 — a flow authorized before the deploy comes back to the old path.
+
+    The vendor bounces to whatever URI that authorize sent, so the alias has to
+    survive *and* quote the per-credential URI at exchange time — quoting the
+    new stable one would make the IdP reject the code.
+    """
+    client, _ = plugin_api
+    created = await _create_named(client, "linkedin_api", name="LinkedIn legacy")
+    authorize = await client.get(f"/api/credentials/{created['id']}/authorize")
+    state = parse_qs(urlparse(authorize.headers["location"]).query)["state"][0]
+
+    callback = await client.get(
+        f"/api/oauth/callback/{created['id']}",
+        params={"code": "mock-code", "state": state},
+    )
+    assert callback.status_code == 302, callback.text
+    assert idp.exchange_redirect_uris == [f"{PUBLIC_URL}/api/oauth/callback/{created['id']}"]
+    listed = (await client.get("/api/credentials")).json()["items"][0]
+    assert listed["oauth_status"] == "connected"
+
+
+async def test_stable_callback_rejects_unknown_state(
+    plugin_api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """Test 5 (stable path) — a state that matches no in-flight row is 403.
+
+    Looking the row up *by* state would naturally 404; pinning 403 keeps the
+    CSRF failure indistinguishable from the old explicit compare.
+    """
+    client, _ = plugin_api
+    created = await _create_named(client, "linkedin_api")
+    await client.get(f"/api/credentials/{created['id']}/authorize")
+    callback = await client.get(
+        "/api/oauth/callback",
+        params={"code": "mock-code", "state": "wrong-state"},
+    )
+    assert callback.status_code == 403, callback.text

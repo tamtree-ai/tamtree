@@ -42,8 +42,21 @@ class OAuthState:
         return payload
 
 
-def oauth_redirect_uri(public_url: str, credential_id: str) -> str:
+def oauth_redirect_uri(public_url: str, credential_id: str | None = None) -> str:
+    """The redirect URI sent to the IdP — stable for the life of the instance.
+
+    Vendors like LinkedIn and Google require the exact redirect URL to be
+    pre-registered on the app, so a per-credential UUID in the path would mean
+    re-registering a URL for every credential anyone creates. New authorizes
+    therefore always use the id-less form.
+
+    `credential_id` is only for the legacy `/api/oauth/callback/{id}` alias: a
+    flow started before this change must be exchanged against the *same* URI it
+    sent to authorize, or the vendor rejects the code.
+    """
     base = public_url.rstrip("/")
+    if credential_id is None:
+        return f"{base}/api/oauth/callback"
     return f"{base}/api/oauth/callback/{credential_id}"
 
 

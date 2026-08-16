@@ -42,18 +42,21 @@
      thing that uses it. It has to be legible against both of its neighbours:
      the shell's top bar sits directly on top of it and is glass over
      --surface, and --page runs underneath it for the rest of the scroll. So
-     it is neither — a step off --page toward white, about 60% of the way,
-     which is as far as it can go before it is simply the top bar again.
+     it is neither — a step off --page away from the top bar, far enough that
+     the hero reads as its own layer rather than as more page.
 
-     Lighter than --page, which is what keeps it free: --ink-3 clears AA on
-     --page by 0.05 (see the ramp above), so a band that went the other way —
-     down to --surface-2, the only other neutral — would have taken the
-     eyebrow it carries below 4.5:1. Anything darker than --page does.
+     It lands on #ecf0f5, the same value --line carries, and that is a
+     deliberate darkening: the earlier band stepped toward white and was too
+     close to the glass bar above it to separate from it. The cost is on the
+     eyebrow it carries — --ink-3 on this band is 4.16:1, just under AA, where
+     on --page it clears by 0.05. Pages that set an eyebrow under a sticky hero
+     want --ink-2 (9.0:1) for it. The hairline the band draws is --line, which
+     is now the band's own colour; it separates only against --page below.
 
-     Dark mode takes the same 60% step from --page toward --surface, which
-     there means upward: #0d1526. Both dark blocks carry it bare, because
+     Dark mode is unchanged at #0d1526 — a step from --page toward --surface,
+     which there means upward. Both dark blocks carry it bare, because
      `tokens.test.ts` holds them byte-identical — the reasoning lives here. */
-  --band: #fcfdfe;
+  --band: #ecf0f5;
 
   --ink: #0f172a;
   --ink-2: #334155;

@@ -1295,6 +1295,22 @@ class NodeManifest(BaseModel):
     http: HttpOperationSpec | None = None              # declarative connectors (WS2)
 ```
 
+**`icon` is a package-relative path to a bundled SVG, not a URL and not inline
+markup** — e.g. `icon="icons/myvendor.svg"` for a file shipped inside the
+plugin's own package, resolved with `importlib.resources.files(root_package) /
+icon` the same way `tamtree-plugin.toml` itself is already located
+(`registry.py`'s `_load_manifest`). The backend sanitizes the file once, at
+plugin load (declarative tier: at template import — that tier's boot
+equivalent), and serves it at `GET /api/extensions/{family}/{name}/icon`
+(§17.8's "one route per family" pattern); the studio's palette resolves this
+before any built-in brand mark, lucide icon, or category fallback
+(`docs/internals/adding-a-node.md`, `docs/package/manifest-and-capabilities.md#icon`).
+Constraints, enforced at load/import time — a violation refuses the plugin at
+boot (or the template at import) with a named error, never a silent
+render-time fallback: SVG only, 20 KB raw ceiling, a declared square
+`viewBox`. There is no runtime dependency on an external host: nothing but a
+file the plugin's own package or template carries.
+
 **`CONTRACTS_VERSION` (`tamtree_sdk._version`) is the semver a plugin compiles against** — the `[contracts] sdk` value in its `tamtree-plugin.toml`, and a mismatch is refused at boot with a clear error (§17.8, P0.6). It moves when this section's shapes move: **currently `1.28.0`**, raised from 1.13.0 by the workflow-nodes set (WS2) plus subsequent additive workstreams (see git history on `packages/sdk/tamtree_sdk/_version.py` for the full chain — this note tracks the current value, not every intervening bump), most recently the private-repo skills set, which added the `tamtree_sdk.git_auth` module (new importable surface; no Protocol gained a member, and `SkillSource.fetch` still takes a plain dict), and then the schema pipeline, which added `tamtree_sdk.contract` and `PortSpec.output_schema` (§17.12), and `ContractField.description` — a field's own sentence, carried from JSON Schema `description` to the surfaces that offer it. The latest bump adds `CredentialFieldSpec.default`, applied on create when the submitted field is blank, so a credential type whose URLs the vendor fixes can answer for them instead of every author retyping them. Additive changes take the minor; anything a compiled plugin could observe as a break takes the major.
 
 ### 17.3 Execution context (what a programmatic node sees)
@@ -1504,7 +1520,7 @@ class ExtensionManifest(BaseModel):
     name: str                                 # must match the name it registers/resolves under
     display_name: str
     description: str = ""
-    icon: str | None = None
+    icon: str | None = None                   # package-relative SVG path; see §17.2
     version: int = 1                          # author-declared; unbumped change is refused (D-H1)
     tier: ExtensionTier = "code"
     group_label: str | None = None            # "Built-in" | "Bring your own" — UI sectioning

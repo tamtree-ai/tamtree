@@ -36,6 +36,8 @@
  * types that are covered, so the gap is at least visible.
  */
 
+import { type ReactElement, useState } from 'react';
+
 import {
   ArrowDownUp,
   Binary,
@@ -204,7 +206,44 @@ export interface NodeIconProps extends IconProps {
   /** The instance's `type` — the manifest may be missing, the type never is. */
   type: string;
   /** The manifest, when it resolved. Supplies the category/kind fallbacks. */
-  manifest?: Pick<NodeManifest, 'category' | 'kind'>;
+  manifest?: Pick<NodeManifest, 'category' | 'kind'> & Partial<Pick<NodeManifest, 'icon'>>;
+}
+
+/** Where the server serves a plugin's bundled brand icon (§17.2). Always the
+ *  `nodes` family here — this component draws nodes, and nothing else. */
+export function nodeIconUrl(type: string): string {
+  return `/api/extensions/nodes/${encodeURIComponent(type)}/icon`;
+}
+
+/** A plugin's own brand icon, falling back to the built-in chain if it does
+ *  not load. Rendered as `<img>` rather than inlined markup on purpose: a
+ *  replaced element cannot execute script whatever the SVG contains, which is
+ *  what lets a third party ship a drawing at all. */
+function PluginIcon({
+  type,
+  size,
+  className,
+  fallback,
+}: {
+  type: string;
+  size: number;
+  className?: string;
+  fallback: ReactElement;
+}) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return fallback;
+  return (
+    <img
+      src={nodeIconUrl(type)}
+      width={size}
+      height={size}
+      className={className}
+      alt=""
+      aria-hidden
+      loading="lazy"
+      onError={() => setFailed(true)}
+    />
+  );
 }
 
 /** The icon for a node: its own brand mark, else its own lucide icon, else
@@ -213,6 +252,27 @@ export interface NodeIconProps extends IconProps {
  *  CC BY-ND and must render exactly as vendored — see `./brand-marks`'s
  *  header. */
 export function NodeIcon({ type, manifest, size = 24, className, strokeWidth }: NodeIconProps) {
+  // A plugin that bundled its own mark wins: it is the only party that knows
+  // what its product looks like, and a first-party guess would be wrong.
+  if (manifest?.icon) {
+    return (
+      <PluginIcon
+        type={type}
+        size={size}
+        className={className}
+        fallback={
+          <NodeIcon
+            type={type}
+            manifest={{ category: manifest.category, kind: manifest.kind }}
+            size={size}
+            className={className}
+            strokeWidth={strokeWidth}
+          />
+        }
+      />
+    );
+  }
+
   const brandSlug = BRAND_ICON_TYPE[type];
   if (brandSlug) {
     const Brand = BRAND_ICON[brandSlug];

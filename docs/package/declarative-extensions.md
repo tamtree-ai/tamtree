@@ -242,6 +242,18 @@ credential the resource declared, and gates promotion. Then the source is
 selectable when creating a KB, and the studio renders its `params` through the
 generic config form. See [Template packages](templates.md).
 
+A brand icon travels the same way. Put an `icons:` map in `template.yaml`
+alongside the existing `resources:` list — `{"<resource name>": "<package-relative
+SVG path>"}` — and the import pipeline resolves, sanitizes and stores each
+file the same run it secret-scans everything else, exactly the same size
+(20 KB raw) and shape (square `viewBox`) rules as the code tier
+(`docs/package/manifest-and-capabilities.md#icon`). It **does** go through
+the import's secret scan — a malicious SVG is exactly the covert-channel
+class that scan exists for — but it does **not** gate promotion the way a
+credential-touching resource does: sanitization already strips anything
+dangerous, and an icon carries no behavior, so it's live as soon as the
+package installs rather than waiting on the promotion step.
+
 ## Changing it later
 
 Every edit to a published spec carries a **version bump**. Change anything —

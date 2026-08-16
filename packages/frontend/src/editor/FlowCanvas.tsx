@@ -32,6 +32,7 @@ import {
   Redo2,
   Repeat2,
   SlidersHorizontal,
+  Sparkles,
   Undo2,
 } from 'lucide-react';
 import {
@@ -408,14 +409,44 @@ const DRAWER_PAN = { duration: DRAWER_MS, ease: EASE_STANDARD } as const;
  * collapse — an in-flight composer turn or a crew-chat stream must not be
  * killed by someone asking for room.
  *
- * One control in two positions rather than two controls: both sit below the
- * floating run rail (`top-16` / `pt-16`, the same clearance the banners use).
- * Collapsed it is in the 40px strip; open it hangs off the panel's left edge.
+ * One control in two positions rather than two controls. Collapsed, the strip
+ * badge shares the run pill's top edge (`pt-3`). Open, the handle hangs off the
+ * panel's left edge below the floating run rail (`top-16`).
  * Both are ≥44px on a coarse pointer (phase-1's touch baseline) and neither
  * is a hover-only reveal, because a control you cannot find on a tablet is a
  * column you can never get back.
  */
-function DockHandle({ open, onClick }: { open: boolean; onClick: () => void }) {
+function DockHandle({
+  open,
+  onClick,
+  collapsedBrand,
+}: {
+  open: boolean;
+  onClick: () => void;
+  /** When the dock is collapsed, swap the generic panel icon for the occupant's
+   *  own badge so the strip reads as "Composer" rather than anonymous chrome. */
+  collapsedBrand?: 'composer';
+}) {
+  if (!open && collapsedBrand === 'composer') {
+    return (
+      <button
+        type="button"
+        data-testid="dock-handle"
+        data-brand="composer"
+        aria-expanded={false}
+        title="Show the Composer (⌘\\)"
+        onClick={onClick}
+        className={cn(
+          'z-30 grid h-8 w-8 place-items-center rounded-lg bg-gradient-to-br from-brand to-brand-press text-white shadow-sm',
+          'hover:brightness-105 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]',
+        )}
+      >
+        <Sparkles className="h-[17px] w-[17px]" strokeWidth={2.25} aria-hidden />
+        <span className="sr-only">Show the Composer</span>
+      </button>
+    );
+  }
+
   const Icon = open ? PanelRightClose : PanelRightOpen;
   return (
     <button
@@ -537,6 +568,10 @@ export function EditorSidePanel({
 }: EditorSidePanelProps) {
   const tabbed = showCrewChat && showComposer;
   const [panelTab, setPanelTab] = useState<'build' | 'test'>('build');
+  /** The badge on T4.4's collapsed strip — Composer when that is what hides
+   *  behind the dock, generic panel chrome otherwise (crew Test chat). */
+  const collapsedBrand =
+    showComposer && (!tabbed || panelTab === 'build') ? ('composer' as const) : undefined;
   const occupant = sidePanelOccupant({
     configFacet: Boolean(configFacet),
     selectedMember: Boolean(selectedMember),
@@ -699,8 +734,8 @@ export function EditorSidePanel({
           canvas does not jump by a hair when it opens. A `display:none` panel is
           not a grid item, so exactly one of these two ever holds the column. */}
       {chatCell && !dockOpen && !configFacet && !selected && !selectedMember && onToggleDock && (
-        <div className="relative flex min-h-0 flex-col items-center border-l border-line bg-surface pt-16">
-          <DockHandle open={false} onClick={onToggleDock} />
+        <div className="relative flex min-h-0 flex-col items-center border-l border-line bg-surface pt-3">
+          <DockHandle open={false} onClick={onToggleDock} collapsedBrand={collapsedBrand} />
         </div>
       )}
       {configFacet && (
@@ -3292,9 +3327,9 @@ function FlowCanvasInner({
              Inline `style` beats both. */
           style={{ backgroundColor: 'var(--canvas-bg)' }}
         >
-          {/* Dot grid: 44px gap (2× W2.5's 22px module), 1.8px dots — wider
-              spacing with a slightly heavier mark so the ground still reads. */}
-          <Background variant={BackgroundVariant.Dots} gap={44} size={1.8} color="var(--canvas-dot)" />
+          {/* Dot grid: 32px gap, 2.2px dots — looser than W2.5's 22px module but
+              not as sparse as 44; heavier marks keep the ground readable. */}
+          <Background variant={BackgroundVariant.Dots} gap={32} size={2.2} color="var(--canvas-dot)" />
           <CanvasFurniture
             selectedId={selectedId}
             showMiniMap={showMiniMap}

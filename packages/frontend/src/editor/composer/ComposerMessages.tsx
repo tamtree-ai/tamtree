@@ -213,6 +213,24 @@ export function ComposerBuildCard({
 
 const TRACE_ITEM_TYPES: ReadonlySet<ChatItem['type']> = new Set(['think', 'act', 'observe']);
 
+/** Whether the turn that produced the build card at `buildCardIndex` has
+ *  landed its closing summary yet. Scans past whatever sits between them
+ *  rather than checking the very next item: `run_complete`'s banner and the
+ *  synthesized assistant summary come from two different `setProgress`
+ *  calls (one from the SSE handler, one from the apply effect a tick later),
+ *  so after `sortChatItems` the banner can land between the build card and
+ *  the summary that actually signals "applied". A `user` item means a new
+ *  turn started without ever closing this one (mid-stream reconnect edge
+ *  case) — stop there rather than crediting the wrong turn's summary. */
+function turnWasApplied(grouped: ComposerRenderItem[], buildCardIndex: number): boolean {
+  for (let i = buildCardIndex + 1; i < grouped.length; i += 1) {
+    const type = grouped[i]!.type;
+    if (type === 'assistant' || type === 'open_items') return true;
+    if (type === 'user' || type === 'build_card') return false;
+  }
+  return false;
+}
+
 export function ComposerMessageList({
   items,
   busy,
@@ -248,13 +266,12 @@ export function ComposerMessageList({
     }
     if (item.type === 'build_card') {
       const isLast = index === lastBuildCardIndex;
-      const nextItem = grouped[index + 1];
-      // A card is "applied" once its turn's closing summary landed after it —
-      // the panel appends that synthesized assistant line the moment
+      // A card is "applied" once its turn's closing summary landed — the
+      // panel appends that synthesized assistant line the moment
       // `composer_done` is recorded (see `ComposerChatPanel`'s apply effect).
       // A stopped turn never gets that line, so it stays un-applied forever —
       // exactly right, since Stop discards whatever had streamed in.
-      const applied = nextItem?.type === 'assistant' || nextItem?.type === 'open_items';
+      const applied = turnWasApplied(grouped, index);
       rendered.push(
         <ComposerBuildCard
           key={item.id}

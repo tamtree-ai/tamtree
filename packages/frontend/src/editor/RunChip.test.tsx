@@ -125,4 +125,60 @@ describe('RunChip', () => {
     mount(<RunChip progress={progress({ connection: 'live' })} />);
     expect(screen.getByRole('status').querySelector('.animate-spin')).not.toBeNull();
   });
+
+  /* E5. `1 of 2` has to be read and divided before it means anything; a bar
+     half way along has already been read. It advances by completed steps, so
+     it stops where the run stopped rather than racing to full. */
+  it('draws the step count as a proportion, not only as a fraction', () => {
+    const { container } = mount(
+      <RunChip
+        progress={progress({
+          nodes: {
+            a: {
+              status: 'succeeded',
+              outputRef: null,
+              durationMs: 100,
+              stepStatus: 'succeeded',
+              error: null,
+              startedAt: null,
+            },
+          },
+        })}
+      />,
+    );
+    const fill = container.querySelector<HTMLElement>('[aria-hidden] > span');
+    expect(fill?.style.width).toBe('50%');
+  });
+
+  /* One `progressbar` role on screen, and it is the canvas hairline. Two would
+     have a screen reader announce the same run twice, and the count is already
+     in the chip's own text. */
+  it('leaves the progressbar role to the canvas hairline', () => {
+    mount(<RunChip progress={progress()} />);
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+  });
+
+  /* E5: "it failed" is never the whole question — "where" follows it every
+     time, and the run already knows. */
+  it('names the step a run failed at', () => {
+    mount(
+      <RunChip
+        progress={progress({
+          status: 'failed',
+          endedAt: T0 + 5_000,
+          nodes: {
+            even: {
+              status: 'failed',
+              outputRef: null,
+              durationMs: 100,
+              stepStatus: 'failed',
+              error: 'boom',
+              startedAt: null,
+            },
+          },
+        })}
+      />,
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('Failed at "even"');
+  });
 });

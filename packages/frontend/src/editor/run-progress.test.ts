@@ -73,15 +73,55 @@ describe('runSummary', () => {
     expect(summary.label).toBe('Ran in 8s · 2 of 2 steps');
   });
 
-  it('keeps the failure reason off the headline', () => {
+  /* E5: the headline names the step it failed at — "where" is the question
+     that always follows "it failed" — but the failure *message* still stays in
+     the dropdown, which is what this test has always been about. */
+  it('names the failing step in the headline and keeps the reason off it', () => {
     const failed = progress(
       { a: 'succeeded', b: 'failed' },
+      { status: 'failed', endedAt: T0 + 5_000, error: 'division by zero' },
+    );
+    const summary = runSummary(failed, 5, T0);
+    expect(summary.headline).toBe('Failed at "b"');
+    expect(summary.headline).not.toContain('division by zero');
+    expect(summary.failedStep).toBe('b');
+    expect(summary.detail).toBe('5s · 2 of 5 steps');
+    // The hairline's `aria-valuetext` is about the run, not about one step.
+    expect(summary.label).toBe('Run failed · 5s');
+  });
+
+  /* A run can fail with no step having failed — a trigger error, a worker that
+     died before the first step. Naming a step then would be inventing one. */
+  it('falls back to "Run failed" when no step reported a failure', () => {
+    const failed = progress({ a: 'succeeded' }, { status: 'failed', endedAt: T0 + 5_000 });
+    const summary = runSummary(failed, 5, T0);
+    expect(summary.headline).toBe('Run failed');
+    expect(summary.failedStep).toBeNull();
+  });
+
+  /* The first failure, not the last: `nodes` is in the order the stream
+     reported them, and anything that failed after the step which stopped the
+     run failed because of it. */
+  it('blames the first step to fail, not the last', () => {
+    const failed = progress(
+      { a: 'failed', b: 'failed' },
+      { status: 'failed', endedAt: T0 + 5_000 },
+    );
+    expect(runSummary(failed, 5, T0).failedStep).toBe('a');
+  });
+
+  /* The headline sits on the toolbar rail beside Save and Publish. A step id
+     long enough to push them off it is clipped here rather than in CSS, so
+     every consumer of the headline is clipped the same way. */
+  it('clips a step name too long for the rail', () => {
+    const failed = progress(
+      { fetch_customer_invoices_for_reconciliation: 'failed' },
       { status: 'failed', endedAt: T0 + 5_000 },
     );
     const summary = runSummary(failed, 5, T0);
-    expect(summary.headline).toBe('Run failed');
-    expect(summary.detail).toBe('5s · 2 of 5 steps');
-    expect(summary.label).toBe('Run failed · 5s');
+    expect(summary.headline).toBe('Failed at "fetch_customer_invoices…"');
+    // The full id is still there for anything that needs to match on it.
+    expect(summary.failedStep).toBe('fetch_customer_invoices_for_reconciliation');
   });
 
   /* A finished run's elapsed time is a fixed number. Without `endedAt` the

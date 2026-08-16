@@ -5,11 +5,11 @@ import {
   ancestorIds,
   buildRunTree,
   deepestFailure,
-  flattenTree,
   parseSegment,
   worstStatus,
   type RunNode,
 } from './run-tree';
+import { visibleRows } from './tree-state';
 
 function step(node_id: string, overrides: Partial<StepOut> = {}): StepOut {
   return {
@@ -41,9 +41,19 @@ const FLOW = { nodes: [{ id: 'fetch' }, { id: 'enrich' }, { id: 'batch' }] } as 
   typeof buildRunTree
 >[1];
 
-/** The rows of a fully expanded tree, as `id` strings — what the drawer draws. */
+/** The rows of a fully expanded tree, as `id` strings — what the drawer draws.
+ *  Loops are collapsed by default (`tree-state`), so this forces every group
+ *  open: these tests are about the tree's shape, not the reader's view of it. */
 function rows(root: RunNode): string[] {
-  return flattenTree(root, () => true).map(({ node, level }) => `${'  '.repeat(level)}${node.id}`);
+  const overrides: Record<string, boolean> = {};
+  const openAll = (node: RunNode): void => {
+    overrides[node.id] = true;
+    (node.children ?? []).forEach(openAll);
+  };
+  openAll(root);
+  return visibleRows(root, { overrides }).map((row) =>
+    row.kind === 'node' ? `${'  '.repeat(row.level)}${row.node.id}` : `${'  '.repeat(row.level)}…`,
+  );
 }
 
 describe('parseSegment', () => {
@@ -182,16 +192,51 @@ describe('buildRunTree', () => {
     expect(tree.children?.[0].itemsOut).toBe(2);
   });
 
-  it('orders a group by where it started, not by where its own row landed', () => {
+  it('orders siblings by their own index, never by an index from another scope', () => {
+    /* The rule this replaces ordered a group by the smallest `step_index`
+       beneath it, and a real loop run disproved it in the browser:
+       `step_index` **restarts at 0 inside every sub-run and every loop pass**,
+       so a loop whose first pass ran a step at index 0 sorted ahead of the
+       flow's own first step. The run read as though it had begun in the
+       middle. Only rows of one scope are comparable. */
     const tree = buildRunTree(
       [
-        step('enrich.first', { step_index: 0 }),
-        step('fetch', { step_index: 1 }),
-        step('enrich', { step_index: 9 }),
+        step('revisions:0.start', { step_index: 0 }),
+        step('start', { step_index: 0 }),
+        step('revisions:0.revise', { step_index: 1 }),
+        step('revisions', { step_index: 1 }),
+        step('publish', { step_index: 2 }),
+      ],
+      { nodes: [{ id: 'start' }, { id: 'revisions' }, { id: 'publish' }] },
+    );
+    expect(tree.children?.map((node) => node.id)).toEqual(['start', 'revisions', 'publish']);
+  });
+
+  it('keeps a group with no row of its own where it was met', () => {
+    // Mid-run: the sub-flow is still going, so its collecting row has not
+    // landed and it has no index to be placed by. Last among its siblings is
+    // the honest answer — the steps after it have not run either.
+    const tree = buildRunTree(
+      [step('fetch', { step_index: 0 }), step('enrich.first', { step_index: 0 })],
+      FLOW,
+    );
+    expect(tree.children?.map((node) => node.id)).toEqual(['fetch', 'enrich']);
+  });
+
+  it('orders loop passes by pass number, whatever order their rows arrive in', () => {
+    const tree = buildRunTree(
+      [
+        step('batch:2.send', { step_index: 0 }),
+        step('batch:0.send', { step_index: 0 }),
+        step('batch:1.send', { step_index: 0 }),
       ],
       FLOW,
     );
-    expect(tree.children?.map((node) => node.id)).toEqual(['enrich', 'fetch']);
+    expect(tree.children?.[0].children?.map((pass) => pass.label)).toEqual([
+      'Pass 1',
+      'Pass 2',
+      'Pass 3',
+    ]);
   });
 
   it('renders a run recorded before the counts shipped, degraded not broken', () => {
@@ -223,10 +268,14 @@ describe('ancestorIds', () => {
   });
 });
 
-describe('flattenTree', () => {
-  it('hides the children of a collapsed row', () => {
-    const tree = buildRunTree([step('fetch'), step('enrich.format')], FLOW);
-    const visible = flattenTree(tree, (node) => node.kind === 'run');
-    expect(visible.map(({ node }) => node.id)).toEqual(['', 'fetch', 'enrich']);
+describe('the step window', () => {
+  it('carries the row’s own clock, for the Logs transcript', () => {
+    const tree = buildRunTree(
+      [step('fetch', { started_at: '2026-08-16T10:24:31.402Z', finished_at: null })],
+      FLOW,
+    );
+    expect(tree.children?.[0].startedAt).toBe('2026-08-16T10:24:31.402Z');
+    // Never measured stays absent rather than becoming a zero timestamp.
+    expect(tree.children?.[0].finishedAt).toBeUndefined();
   });
 });

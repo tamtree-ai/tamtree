@@ -1,0 +1,299 @@
+/**
+ * The words the run drawer says about one row, and the transcript behind them.
+ *
+ * A4's rule is that the detail pane opens with **one plain sentence** and then
+ * shows the data — `format produced 2 items in 7 ms`, not a status chip beside a
+ * duration chip beside a count chip that the reader assembles into that sentence
+ * themselves. Which means the sentence is a piece of logic with cases (a skipped
+ * step produced nothing and took no time; a running one has a count that is
+ * still moving; the run root is not a step at all), and cases are what get
+ * quietly wrong. So they live here, pure, with a test each, and the components
+ * are left with only layout to get wrong.
+ *
+ * The vocabulary is fixed and small: **Output, Input, Logs**. Never *Rows*, and
+ * never *Table* as a name for the data — a table is a way of drawing items, and
+ * naming the data after one of its renderings is how a product ends up with
+ * "the table" and "the JSON" as though they were two different answers.
+ */
+
+import { formatDuration } from '../../lib/format';
+import { formatStepDuration } from '../last-run';
+import type { RunStatus } from '../types';
+import type { RunNode } from './run-tree';
+
+/** Which of the detail pane's three views is showing. `output` is always the
+ *  default: the first question about a step that ran is what came out of it. */
+export type DetailView = 'output' | 'input' | 'logs';
+
+/** A run's own status. `cancelled` is a run-level outcome with no per-step
+ *  equivalent — no step is "cancelled", the run stopped and its steps were left
+ *  where they were — so it widens the union here rather than being forced into
+ *  `RunStatus` and mis-describing every row. */
+export type RunOverallStatus = RunStatus | 'cancelled';
+
+export const DETAIL_VIEW_LABEL: Record<DetailView, string> = {
+  output: 'Output',
+  input: 'Input',
+  logs: 'Logs',
+};
+
+/**
+ * The status as a **word**, for the places that must not rely on colour alone
+ * (WCAG 1.4.1 — and, colour aside, "amber" is not a status anyone can name).
+ *
+ * `idle` is the one that needs context: a step with no row yet is *queued* while
+ * the run is in flight, and *didn't run* once the run is over — the same
+ * absence, but the first is a promise and the second is a fact.
+ */
+export function statusWord(status: RunOverallStatus, runFinished: boolean): string {
+  switch (status) {
+    case 'cancelled':
+      // "Cancelled" is the wire's word for it; "Stopped" is what the button
+      // that did it says, and the reader should recognise their own action.
+      return 'Stopped';
+    case 'succeeded':
+      return 'Succeeded';
+    case 'failed':
+      return 'Failed';
+    case 'running':
+      return 'Running';
+    case 'skipped':
+      return 'Skipped';
+    case 'stale':
+      return 'Stale';
+    default:
+      return runFinished ? 'Didn’t run' : 'Queued';
+  }
+}
+
+/**
+ * A **run's** duration, as opposed to a step's.
+ *
+ * `formatDuration` is the run scale every other surface prints — `0.9 s`,
+ * `2 m 04 s` — and it is right until the run is faster than a tenth of a
+ * second, where one decimal place has no digits left and a 22 ms run reads
+ * `0.0 s`. Which is what the browser showed: a run that took no time at all,
+ * according to the drawer. Below that threshold the step scale is the honest
+ * one, and it is the only place the two overlap.
+ */
+export function runDurationLabel(ms: number): string {
+  return ms < 100 ? formatStepDuration(ms) : formatDuration(ms);
+}
+
+/** `2 items` / `1 item`, pluralised where it matters and nowhere else. */
+export function itemCount(count: number): string {
+  return `${count.toLocaleString()} item${count === 1 ? '' : 's'}`;
+}
+
+/**
+ * The tree row's count pill — **only on success**.
+ *
+ * A running row's count is half a number that is about to change, and a failed
+ * row's is a number nobody asked for; both rows have something more useful to
+ * say in that space (their state). An unmeasured count (a run recorded before
+ * S2) prints nothing rather than `0 items`, which would be a claim.
+ */
+export function rowItemLabel(node: RunNode): string | null {
+  // The run root counts steps, not items: "5 items out" is already in the
+  // header a line above it, and how big the run is happens to be the one fact
+  // the tree can give that nothing else does.
+  if (node.kind === 'run') {
+    const steps = countSteps(node);
+    return steps === 0 ? null : `${steps} step${steps === 1 ? '' : 's'}`;
+  }
+  if (node.status !== 'succeeded' || node.itemsOut === undefined) return null;
+  return itemCount(node.itemsOut);
+}
+
+/** Every row under the root that is a step someone ran — groups and passes are
+ *  scaffolding, and counting them would inflate "6 steps" into "11". */
+function countSteps(node: RunNode): number {
+  const children = node.children ?? [];
+  const self = node.kind === 'step' || node.kind === 'subrun' ? 1 : 0;
+  return self + children.reduce((total, child) => total + countSteps(child), 0);
+}
+
+/** `2 → 5`, with `—` for either half that was never measured. The arrow is the
+ *  point: reading it down a run finds where items stopped flowing without
+ *  opening a single step. */
+export function itemFlow(node: RunNode): string {
+  const side = (value: number | undefined) => (value === undefined ? '—' : value.toLocaleString());
+  if (node.itemsIn === undefined && node.itemsOut === undefined) return '—';
+  return `${side(node.itemsIn)} → ${side(node.itemsOut)}`;
+}
+
+/** What the row prints where its duration goes. A row with no duration says
+ *  what it is doing instead, because a bare `—` in that column reads as a
+ *  measurement that failed rather than a step that has not run. */
+export function durationLabel(node: RunNode, runFinished: boolean): string {
+  if (node.durationMs !== undefined) return formatStepDuration(node.durationMs);
+  if (node.status === 'running') return 'running…';
+  if (node.status === 'skipped') return 'skipped';
+  return runFinished ? '—' : 'queued';
+}
+
+export interface DetailContext {
+  /** The run itself has reached a terminal state. */
+  runFinished: boolean;
+  /** How the run ended, for the root row's sentence. */
+  runStatus: RunOverallStatus;
+  /** The run's wall-clock duration, when it has one. */
+  runDurationMs?: number;
+}
+
+/**
+ * The sentence above the body — the whole point of the pane.
+ *
+ * The run root gets a sentence about the run; every other row gets one about
+ * itself, in the past tense once it is over and the present while it is not.
+ */
+export function detailSentence(node: RunNode, context: DetailContext): string {
+  const took = node.durationMs !== undefined ? ` in ${formatStepDuration(node.durationMs)}` : '';
+
+  if (node.kind === 'run') {
+    if (!context.runFinished) {
+      return context.runStatus === 'running' ? 'This run is still going' : 'This run has not started';
+    }
+    const millis = context.runDurationMs ?? node.durationMs;
+    const total = millis !== undefined ? ` in ${runDurationLabel(millis)}` : '';
+    if (context.runStatus === 'cancelled') return `This run was stopped${total}`;
+    if (context.runStatus === 'idle') return 'This run has not started';
+    return `This run finished ${statusWord(context.runStatus, true).toLowerCase()}${total}`;
+  }
+
+  const name = node.label;
+  switch (node.status) {
+    case 'succeeded':
+      return node.itemsOut === undefined
+        ? `${name} finished${took}`
+        : `${name} produced ${itemCount(node.itemsOut)}${took}`;
+    case 'failed':
+      return node.durationMs === undefined
+        ? `${name} failed`
+        : `${name} failed after ${formatStepDuration(node.durationMs)}`;
+    case 'running':
+      return node.itemsOut === undefined
+        ? `${name} is running`
+        : `${name} is running — ${itemCount(node.itemsOut)} so far`;
+    case 'skipped':
+      // The reason belongs in the sentence, not in a body: "skipped" on its own
+      // is the exact moment a person asks "skipped by what?", and the answer is
+      // always the same one.
+      return `${name} was skipped — nothing came down this branch`;
+    case 'stale':
+      return `${name} ran before this step was edited`;
+    default:
+      return context.runFinished ? `${name} never ran` : `${name} hasn’t run yet`;
+  }
+}
+
+export interface InputSource {
+  /** The upstream step's canvas id — also its path, since only a top-level row
+   *  can have upstreams we can name. */
+  stepId: string;
+  /** The port the items left by, when it is not the default one. `parity ·
+   *  true` is the difference between "where did these come from" and "which
+   *  branch am I on". */
+  port?: string;
+}
+
+/**
+ * Where a step's items came from, read off the flow's own connections.
+ *
+ * Only for a row that is a step of **this** flow: a step inside a sub-flow has
+ * upstreams in a definition this editor does not have open, and guessing from
+ * the parent's graph would name the wrong step confidently. Those rows say what
+ * they received and stop there, which is the honest half.
+ */
+export function inputSources(
+  node: RunNode,
+  connections: readonly { from_node: string; from_port: string; to_node: string }[],
+): InputSource[] {
+  if (!node.stepId) return [];
+  return connections
+    .filter((connection) => connection.to_node === node.stepId)
+    .map((connection) => ({
+      stepId: connection.from_node,
+      port: connection.from_port === 'main' ? undefined : connection.from_port,
+    }));
+}
+
+/** `parity · true`, or `even + odd` where a step joins two branches. */
+export function inputSourceLabel(sources: readonly InputSource[]): string {
+  return sources
+    .map((source) => (source.port ? `${source.stepId} · ${source.port}` : source.stepId))
+    .join(' + ');
+}
+
+export interface LogLine {
+  /** `10:24:31.402`, or `--:--:--` for a line about something that never
+   *  happened — which is a time, and is not the same as no line at all. */
+  time: string;
+  text: string;
+}
+
+/**
+ * The **Logs** view: a transcript of this step's own lifecycle.
+ *
+ * Not raw stdout — the engine does not send any, and pretending a step's log is
+ * its print output would make an empty pane look like a broken one. And never
+ * empty: a step that never ran gets a line saying so at `--:--:--`, because the
+ * question "what happened here" has an answer even when the answer is nothing.
+ */
+export function logLines(node: RunNode, context: DetailContext): LogLine[] {
+  const lines: LogLine[] = [];
+  const started = node.startedAt ? clockTime(node.startedAt) : null;
+
+  if (started) {
+    lines.push({ time: started, text: 'started' });
+    if (node.itemsIn !== undefined) {
+      lines.push({ time: started, text: `received ${itemCount(node.itemsIn)}` });
+    }
+  } else {
+    lines.push({
+      time: NO_TIME,
+      text:
+        node.status === 'skipped'
+          ? 'skipped — nothing came down this branch'
+          : context.runFinished
+            ? 'never ran'
+            : 'queued, waiting on the steps before it',
+    });
+  }
+
+  const finished = node.finishedAt ? clockTime(node.finishedAt) : null;
+  if (finished || node.durationMs !== undefined) {
+    const took = node.durationMs !== undefined ? formatStepDuration(node.durationMs) : null;
+    const verb =
+      node.status === 'failed'
+        ? took
+          ? `failed after ${took}`
+          : 'failed'
+        : took
+          ? `finished in ${took}`
+          : 'finished';
+    lines.push({
+      time: finished ?? NO_TIME,
+      text: node.itemsOut === undefined ? verb : `${verb}, ${itemCount(node.itemsOut)} out`,
+    });
+  } else if (node.status === 'running') {
+    lines.push({ time: NO_TIME, text: 'still running…' });
+  }
+
+  return lines;
+}
+
+const NO_TIME = '--:--:--';
+
+/** `10:24:31.402` in the reader's own timezone. Milliseconds included on
+ *  purpose: steps in this product routinely finish inside the same second, and
+ *  a transcript where three lines share a timestamp has stopped being one. */
+export function clockTime(iso: string): string {
+  const when = new Date(iso);
+  if (Number.isNaN(when.getTime())) return NO_TIME;
+  const pad = (value: number, width = 2) => String(value).padStart(width, '0');
+  return (
+    `${pad(when.getHours())}:${pad(when.getMinutes())}:${pad(when.getSeconds())}` +
+    `.${pad(when.getMilliseconds(), 3)}`
+  );
+}

@@ -21,9 +21,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Table, TableFrame, Td, Th, Tr } from '../components/ui';
 import { getNodeOutput } from '../lib/flows';
 import { cn } from '../lib/utils';
+import { ItemTable, unionColumns } from './rundrawer/ItemTable';
 import type { RowType } from './schema-rows';
 import { TYPE_META, TypeGlyph } from './schema-types';
 import type { NodeRunState } from './run';
@@ -119,55 +119,33 @@ export function NodeOutputPreview({ nodeId, runId, state, pinnedItems }: NodeOut
           </pre>
         ))}
 
-      {items.length > MAX_ROWS && view === 'table' && (
-        <p className="text-sm text-ink-3">
-          Showing the first {MAX_ROWS} of {items.length} items — the JSON view has them all.
-        </p>
-      )}
+      {/* The "showing 25 of N" line moved into `ItemTable` with the table
+          itself — one renderer owns both the rows it drew and the count it
+          stopped at. */}
     </section>
   );
 }
 
-/** The items as a grid: one column per field anyone emitted, one row per item.
- *  Columns come from the union rather than the first item's keys — a run where
- *  item 2 carries a field item 1 does not is exactly the case worth seeing. */
+/**
+ * The items as a grid — **`ItemTable`, the run drawer's renderer** (A4).
+ *
+ * It used to be its own table here. The drawer's detail pane answers the same
+ * question about the same items, and two renderers of one answer drift a column
+ * apart per release: the panel gained the index column and the "showing N of M"
+ * footer by the extraction, and neither surface can now change the format
+ * without the other following.
+ */
 function OutputTable({ items }: { items: PinnedItem[] }) {
-  const shown = items.slice(0, MAX_ROWS);
-  const columns: string[] = [];
-  for (const item of shown) {
-    for (const key of Object.keys(item.json ?? {})) {
-      if (!columns.includes(key)) columns.push(key);
-    }
-  }
-  if (columns.length === 0) {
+  if (unionColumns(items.slice(0, MAX_ROWS)).length === 0) {
     return <p className="text-sm text-ink-3">The items have no fields on them.</p>;
   }
-  // The shared table primitives, not hand-rolled markup: this is the same
-  // "rows of records" the run pages render, and a second table style inside
-  // the editor is how two of them end up 4px apart.
   return (
-    <TableFrame label="This step’s output items">
-      <Table>
-        <thead>
-          <Tr>
-            {columns.map((column) => (
-              <Th key={column}>{column}</Th>
-            ))}
-          </Tr>
-        </thead>
-        <tbody>
-          {shown.map((item, index) => (
-            <Tr key={index}>
-              {columns.map((column) => (
-                <Td key={column} className="max-w-[240px] truncate font-mono text-xs">
-                  {cellText((item.json ?? {})[column])}
-                </Td>
-              ))}
-            </Tr>
-          ))}
-        </tbody>
-      </Table>
-    </TableFrame>
+    <ItemTable
+      items={items}
+      max={MAX_ROWS}
+      label="This step’s output items"
+      footerHint="the JSON view has them all"
+    />
   );
 }
 
@@ -301,16 +279,6 @@ function FieldValue({ value, inline = false }: { value: unknown; inline?: boolea
       {JSON.stringify(value, null, 2)}
     </pre>
   );
-}
-
-/** One cell. A missing field renders as an em dash rather than as empty space:
- *  "this item does not have it" and "it is the empty string" are different
- *  answers, and the difference is usually the bug. */
-function cellText(value: unknown): string {
-  if (value === undefined) return '—';
-  if (value === null) return 'null';
-  if (typeof value === 'string') return value;
-  return JSON.stringify(value);
 }
 
 function ViewTab({

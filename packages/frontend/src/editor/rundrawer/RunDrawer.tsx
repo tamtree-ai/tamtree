@@ -37,6 +37,11 @@ export interface RunDrawerProps {
   onStartResize: (event: React.PointerEvent) => void;
   /** What the header says this drawer is showing — a run's name or status. */
   title: string;
+  /** A3: the run's one-line summary, beside the title rather than inside it.
+   *  Inside would put five facts into the collapse control's accessible name,
+   *  and "Collapse run drawer #<short id> · just now · Succeeded · 0.9 s" is not a
+   *  button anyone can pick out of a list. */
+  subtitle?: React.ReactNode;
   /** Right-hand header slot: the run's own chips and controls. */
   headerAccessory?: React.ReactNode;
   /** The tree and detail pane (A3/A4). Not rendered while collapsed — a
@@ -53,6 +58,7 @@ export function RunDrawer({
   onToggleExpand,
   onStartResize,
   title,
+  subtitle,
   headerAccessory,
   children,
 }: RunDrawerProps) {
@@ -121,6 +127,7 @@ export function RunDrawer({
           />
           {title}
         </button>
+        {subtitle && <div className="flex min-w-0 items-center">{subtitle}</div>}
         <div className="ml-auto flex items-center gap-1">
           {headerAccessory}
           <button

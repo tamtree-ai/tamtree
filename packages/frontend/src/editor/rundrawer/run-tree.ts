@@ -32,7 +32,7 @@
  */
 
 import { RUN_STEP_PASS_SEP, RUN_STEP_PATH_SEP, type StepOut } from '../../lib/flows';
-import type { FlowDefinition, RunStatus } from '../types';
+import type { RunStatus } from '../types';
 
 /**
  * What a row *is*, which decides its badge and how its children read.
@@ -81,6 +81,12 @@ export interface RunNode {
   error?: Record<string, unknown>;
   /** The step's output document ref, for the detail pane's lazy fetch. */
   outputRef?: string;
+  /** The row's window, as ISO strings, straight off the wire. The detail
+   *  pane's **Logs** view is a transcript of when things happened, and a
+   *  transcript derived from `durationMs` alone can only say how long — which
+   *  is the one thing the row already prints. */
+  startedAt?: string;
+  finishedAt?: string;
   children?: RunNode[];
 }
 
@@ -156,17 +162,35 @@ function sumDefined(values: readonly (number | undefined)[]): number | undefined
   return known.length === 0 ? undefined : known.reduce((total, value) => total + value, 0);
 }
 
-/** A mutable node under construction, before children are ordered and rolled
- *  up. `order` is the smallest `step_index` seen beneath it, which is what puts
- *  a group where its first step ran. */
+/**
+ * A mutable node under construction, before children are ordered and rolled up.
+ *
+ * `order` is **the node's own `step_index`**, and it is `undefined` until the
+ * node's own row arrives. That is the correction a real loop run forced:
+ * `step_index` restarts at 0 inside every sub-run and every loop pass, so it is
+ * only comparable *between siblings of one scope*. Ordering a group by the
+ * smallest index beneath it — the first rule here — compared a child scope's
+ * numbering against this one's and put a loop whose first pass ran `start` at
+ * index 0 *before* the flow's own `start` at index 0. The run read as though it
+ * had begun in the middle.
+ *
+ * `seq` is first-appearance order in the response, the tiebreak for the one
+ * case that has no index to compare: a group mid-run, whose collecting row has
+ * not landed yet. Rows arrive in `step_index` order, so it is execution order
+ * for everything at the same depth, and it keeps a not-yet-collected sub-flow
+ * where it was met rather than promoting it to the front of the run.
+ */
 interface Building {
   node: RunNode;
-  order: number;
+  order?: number;
+  seq: number;
   children: Map<string, Building>;
 }
 
-function makeBuilding(node: RunNode, order: number): Building {
-  return { node, order, children: new Map() };
+let sequence = 0;
+
+function makeBuilding(node: RunNode, order?: number): Building {
+  return { node, order, seq: sequence++, children: new Map() };
 }
 
 /**
@@ -180,20 +204,20 @@ function makeBuilding(node: RunNode, order: number): Building {
  */
 export function buildRunTree(
   steps: readonly StepOut[],
-  flow: Pick<FlowDefinition, 'nodes'>,
+  /** Only the ids are read, so this takes the narrowest shape that carries
+   *  them — a `FlowDefinition` satisfies it, and so does the id list the editor
+   *  already keeps for the tree's sake. */
+  flow: { nodes: readonly { id: string }[] },
   options: { runLabel?: string } = {},
 ): RunNode {
   const canvasNodes = new Set(flow.nodes.map((node) => node.id));
-  const root = makeBuilding(
-    {
-      id: '',
-      kind: 'run',
-      label: options.runLabel ?? 'Run',
-      path: '',
-      status: 'idle',
-    },
-    Number.MAX_SAFE_INTEGER,
-  );
+  const root = makeBuilding({
+    id: '',
+    kind: 'run',
+    label: options.runLabel ?? 'Run',
+    path: '',
+    status: 'idle',
+  });
 
   for (const step of steps) {
     if (step.node_id === null) continue; // a row with no coordinates cannot be placed
@@ -232,7 +256,10 @@ function placeStep(root: Building, step: StepOut, canvasNodes: ReadonlySet<strin
       // the pass itself. Splitting them is what lets 400 passes collapse behind
       // one row instead of flooding the parent with 400 siblings.
       const loopKey = prefix + segment.nodeId;
-      parent = ensureChild(parent, loopKey, step.step_index, 'loop', () => ({
+      // No order from this visit: this is the loop *seen through a pass*, and
+      // the pass's `step_index` belongs to the pass's own scope. The loop takes
+      // its position from its own collecting row when that lands.
+      parent = ensureChild(parent, loopKey, undefined, 'loop', () => ({
         id: loopKey,
         kind: 'loop',
         label: segment.nodeId,
@@ -241,7 +268,10 @@ function placeStep(root: Building, step: StepOut, canvasNodes: ReadonlySet<strin
         status: 'idle',
       }));
       const passKey = `${loopKey}${RUN_STEP_PASS_SEP}${segment.iteration}`;
-      parent = ensureChild(parent, passKey, step.step_index, 'iteration', () => ({
+      // Passes order by their pass number, which is the one index that means
+      // the same thing to every row inside them — rows for pass 1 and pass 0
+      // can and do arrive in either order.
+      parent = ensureChild(parent, passKey, segment.iteration, 'iteration', () => ({
         id: passKey,
         kind: 'iteration',
         // One-based, because "Pass 1" is what a person counts. The zero-based
@@ -254,7 +284,11 @@ function placeStep(root: Building, step: StepOut, canvasNodes: ReadonlySet<strin
       prefix = `${passKey}${RUN_STEP_PATH_SEP}`;
     } else {
       const selfKey = prefix + segment.nodeId;
-      parent = ensureChild(parent, selfKey, step.step_index, last ? 'step' : 'subrun', () => ({
+      // Only the node's *own* row carries an index it may be ordered by. An
+      // ancestor visit passes none — its `step_index` counts steps in a scope
+      // one level down.
+      const order = last ? step.step_index : undefined;
+      parent = ensureChild(parent, selfKey, order, last ? 'step' : 'subrun', () => ({
         id: selfKey,
         kind: last ? 'step' : 'subrun',
         label: segment.nodeId,
@@ -283,15 +317,16 @@ const KIND_RANK: Record<RunNodeKind, number> = {
 function ensureChild(
   parent: Building,
   key: string,
-  order: number,
+  order: number | undefined,
   kind: RunNodeKind,
   create: () => RunNode,
 ): Building {
   const existing = parent.children.get(key);
   if (existing) {
-    // A group's position is its *earliest* child's, so a sub-flow sits where it
-    // started rather than where its invoking step's row happened to land.
-    existing.order = Math.min(existing.order, order);
+    // The first real index wins and is never lowered by a later visit: the only
+    // visit that carries one is the node's own row, and there is exactly one of
+    // those.
+    if (existing.order === undefined) existing.order = order;
     if (KIND_RANK[kind] > KIND_RANK[existing.node.kind]) existing.node.kind = kind;
     return existing;
   }
@@ -311,18 +346,22 @@ function fillFromStep(node: RunNode, step: StepOut): void {
   if (step.ports !== null) node.ports = step.ports;
   if (step.error !== null) node.error = step.error;
   if (step.output_ref !== null) node.outputRef = step.output_ref;
+  if (step.started_at !== null) node.startedAt = step.started_at;
+  if (step.finished_at !== null) node.finishedAt = step.finished_at;
 }
 
 /**
  * Order the children by when they ran and roll the subtree up into its parent.
  *
- * Order is `step_index`, never wall-clock and never a sort the user picked: the
- * tree's order *is* execution order, and re-sorting it destroys the nesting
- * that is the point of drawing it.
+ * Order is the row's own `step_index` within its own scope, never wall-clock
+ * and never a sort the user picked: the tree's order *is* execution order, and
+ * re-sorting it destroys the nesting that is the point of drawing it. A node
+ * with no row yet sorts last among its siblings and keeps first-appearance
+ * order against other such nodes — see `Building`.
  */
 function finalize(building: Building): Building {
   const children = [...building.children.values()]
-    .sort((a, b) => a.order - b.order)
+    .sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || a.seq - b.seq)
     .map(finalize);
   if (children.length === 0) return building;
 
@@ -346,23 +385,6 @@ function finalize(building: Building): Building {
     building.node.itemsOut = sumDefined(children.map((child) => child.node.itemsOut));
   }
   return building;
-}
-
-/** Depth-first, parents before children — the order the rows are drawn in, and
- *  the order keyboard traversal moves through. */
-export function flattenTree(
-  root: RunNode,
-  isExpanded: (node: RunNode) => boolean,
-): { node: RunNode; level: number }[] {
-  const rows: { node: RunNode; level: number }[] = [];
-  const walk = (node: RunNode, level: number): void => {
-    rows.push({ node, level });
-    if (node.children && isExpanded(node)) {
-      for (const child of node.children) walk(child, level + 1);
-    }
-  };
-  walk(root, 0);
-  return rows;
 }
 
 /**

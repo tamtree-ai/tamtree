@@ -148,13 +148,15 @@ import { MemberInspector } from './MemberInspector';
 import { MemberNode } from './MemberNode';
 import { MemberReadthrough } from './MemberReadthrough';
 import type { MemberFacet } from './member-readthrough';
-import { OutputDrawer } from './OutputDrawer';
 import { ParamPanel } from './ParamPanel';
 import { arePortsCompatible } from './ports';
 import type { NodeRunState, RunProgress } from './run';
+import { RunBody } from './rundrawer/RunBody';
 import { RunDrawer } from './rundrawer/RunDrawer';
+import { RunHeadline } from './rundrawer/RunHeadline';
 import { drawerRowHeight, isOverlayMode } from './rundrawer/drawer-layout';
 import { useRunDrawer } from './rundrawer/useRunDrawer';
+import { useRunTree } from './rundrawer/useRunTree';
 import { TamtreeNode } from './TamtreeNode';
 import { upstreamIds } from './upstream-steps';
 import type {
@@ -246,6 +248,15 @@ const TEXTLESS_INPUT_TYPES = new Set([
  * time live in the header chip, which is where a number belongs; a second
  * numeric readout on the canvas would compete with the tiles.
  */
+/** A run's id, shortened to something a person can read back over a desk. Runs
+ *  have no sequence number — the id is all there is — and the first six
+ *  characters of a uuid are enough to tell two of today's runs apart, which is
+ *  the only comparison anyone makes here. The full id is a copy away on the run
+ *  detail page. */
+function shortRunId(runId: string): string {
+  return runId.replace(/-/g, '').slice(0, 6);
+}
+
 function RunProgressBar({ run }: { run: RunProgress | null | undefined }) {
   // Elapsed is not shown here, so this only needs to re-render when the run
   // does — no timer.
@@ -1437,6 +1448,26 @@ function FlowCanvasInner({
     queryFn: () => getRunSteps(latestRunId as string),
     enabled: Boolean(latestRunId),
     staleTime: 5 * 60_000,
+  });
+
+  /* A3–A5: the run the drawer is showing, and everything the tree knows about
+     it. The live run when this session started one; otherwise the flow's last
+     one, so re-opening an editor still answers "what did this do last time"
+     instead of hiding the run that produced the telemetry on every tile.
+
+     `selectedId` / `selectNodeById` are handed in rather than mirrored: there
+     is exactly one selection in this editor, and the tree reads and writes the
+     canvas's own (A5). Owned here for the same reason `useRunDrawer` is — the
+     drawer unmounts when it moves between its two mount points. */
+  const drawerRunId = run?.runId ?? latestRunId;
+  const canvasNodeIds = useMemo(() => definition.nodes.map((node) => node.id), [definition.nodes]);
+  const runTree = useRunTree({
+    runId: drawerRunId,
+    live: run,
+    canvasNodeIds,
+    selectedId,
+    onSelectStep: selectNodeById,
+    runLabel: drawerRunId ? `Run ${shortRunId(drawerRunId)}` : 'Run',
   });
 
   /* A live run's terminal transition (this session's `run` prop, from the SSE
@@ -3030,10 +3061,14 @@ function FlowCanvasInner({
      mount points; its state lives in `useRunDrawer` precisely because moving
      between them unmounts it.
 
-     Only while there is a run. A flow that has never run has nothing for this
-     to show, and a permanent empty drawer would take a slice of every canvas to
-     say so. */
-  const runDrawerElement = run ? (
+     Only while there is a run to show — this session's, or the flow's last one
+     (A3). A flow that has never run has nothing for this to show, and a
+     permanent empty drawer would take a slice of every canvas to say so; the
+     plan's one-line idle drawer is that slice, and the toolbar's Run is already
+     the affordance it would advertise. A *previous* run is different: the tiles
+     already carry its telemetry, and hiding the run behind a reload was the gap
+     worth closing. */
+  const runDrawerElement = drawerRunId ? (
     <RunDrawer
       mode={runDrawer.mode}
       height={runDrawer.height}
@@ -3042,31 +3077,42 @@ function FlowCanvasInner({
       onToggleExpand={runDrawer.toggleExpand}
       onStartResize={runDrawer.startResize}
       title="Run"
+      subtitle={
+        <RunHeadline
+          label={`#${shortRunId(drawerRunId)}`}
+          startedIso={
+            run ? new Date(run.startedAt).toISOString() : (latestRun.data?.items[0]?.created_at ?? undefined)
+          }
+          status={runTree.context.runStatus}
+          runFinished={runTree.context.runFinished}
+          durationMs={runTree.context.runDurationMs}
+          itemsOut={runTree.root?.itemsOut}
+        />
+      }
       headerAccessory={
-        <span className="text-xs tabular-nums text-ink-3">
-          {Object.keys(run.nodes).length} of {run.totalSteps} steps
-        </span>
+        onTestRun && !runPending ? (
+          <button
+            type="button"
+            onClick={onTestRun}
+            className="rounded-btn px-2 py-0.5 text-xs font-semibold text-ink-2 hover:bg-surface-2"
+          >
+            Re-run
+          </button>
+        ) : undefined
       }
     >
-      {/* A3/A4 replace this with the tree and its detail pane. Until then the
-          drawer carries what the old floating strip carried — the selected
-          step's output — so this batch *moves* the run surface rather than
-          adding a second one beside it. */}
-      {selectedId && run.nodes[selectedId] ? (
-        <OutputDrawer
-          embedded
-          runId={run.runId}
-          nodeId={selectedId}
-          state={run.nodes[selectedId]}
-          pinned={Boolean(pinnedData[selectedId]?.length)}
-          onPin={(items) => pinNode(selectedId, items)}
-          onUnpin={() => unpinNode(selectedId)}
-        />
-      ) : (
-        <p className="px-3 py-2 text-sm text-ink-3">
-          Select a step to see what it produced. The execution tree lands here.
-        </p>
-      )}
+      <RunBody
+        runId={drawerRunId}
+        tree={runTree}
+        connections={definition.connections}
+        expanded={isOverlayMode(runDrawer.mode)}
+        /* A nested row's "Open sub-flow" is the same navigation an expanded
+           frame's step already offers — one drill-in, not two that differ. */
+        onOpenSubflow={onProjectedNodeClick}
+        isPinned={(stepId) => Boolean(pinnedData[stepId]?.length)}
+        onPin={pinNode}
+        onUnpin={unpinNode}
+      />
     </RunDrawer>
   ) : null;
 

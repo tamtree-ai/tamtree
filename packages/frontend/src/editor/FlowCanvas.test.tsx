@@ -2337,9 +2337,11 @@ describe('the capability strip on a pipeline agent_step (W3)', () => {
     });
     renderStep('agent_1', { run });
     await screen.findByRole('link', { name: /Model:/ });
-    // The status is in the drawer, not laid over the canvas beside the strip.
+    // The run's state is in the drawer, not laid over the canvas beside the
+    // strip. A3 made that state the *run's* — its headline — rather than the
+    // selected step's chip: the drawer stopped being about the selection.
     const drawer = screen.getByRole('region', { name: 'Run' });
-    expect(within(drawer).getByText('succeeded')).toBeInTheDocument();
+    expect(within(drawer).getByText('Running')).toBeInTheDocument();
   });
 });
 

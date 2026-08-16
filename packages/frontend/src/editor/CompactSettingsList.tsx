@@ -13,7 +13,7 @@ export function CompactSettingsList({
   return (
     <div
       className={cn(
-        'divide-y divide-line overflow-hidden rounded-[14px] border border-line bg-surface',
+        'divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface',
         className,
       )}
     >
@@ -34,8 +34,8 @@ export function CompactSettingRow({
   return (
     <div className="flex items-center justify-between gap-3.5 px-3.5 py-[11px]">
       <div className="min-w-0 flex flex-col gap-0.5">
-        <span className="text-[13.5px] font-bold text-ink">{label}</span>
-        {hint && <span className="text-[11.5px] leading-snug text-ink-3">{hint}</span>}
+        <span className="text-sm font-bold text-ink">{label}</span>
+        {hint && <span className="text-xs leading-snug text-ink-3">{hint}</span>}
       </div>
       <div className="shrink-0">{children}</div>
     </div>

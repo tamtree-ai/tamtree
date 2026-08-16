@@ -13,8 +13,7 @@ import { useQuery } from '@tanstack/react-query';
 import { SquarePen } from 'lucide-react';
 
 import { listAgents } from '../lib/agents';
-import { buttonClass } from '../components/ui/button';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui';
+import { buttonClass, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui';
 import { cn } from '../lib/utils';
 
 export function AgentReferenceControl({
@@ -74,7 +73,7 @@ export function AgentReferenceControl({
           className={buttonClass(
             { variant: 'secondary' },
             cn(
-              'size-[34px] shrink-0 rounded-[9px] border-brand-soft-2 bg-brand-soft px-0 text-brand-ink hover:bg-brand-soft-2',
+              'size-[34px] shrink-0 rounded-btn border-brand-soft-2 bg-brand-soft px-0 text-brand-ink hover:bg-brand-soft-2',
             ),
           )}
         >

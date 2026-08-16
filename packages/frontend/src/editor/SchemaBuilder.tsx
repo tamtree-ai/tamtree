@@ -326,7 +326,11 @@ function FieldRow({
     <div className={cn('flex flex-col gap-0.5', rowPad)}>
       {showBreadcrumb && <p className="truncate text-xs text-ink-3">{path} ›</p>}
       <div className="flex min-w-0 items-center gap-1.5">
-        <TypeGlyph type={row.type} compact />
+        <TypePicker
+          type={row.type}
+          label={label}
+          onChange={(type) => onPatch({ type, collapsed: false })}
+        />
         <Input
           aria-label={`Field name ${label}`}
           placeholder="name"
@@ -345,11 +349,6 @@ function FieldRow({
             onChange={(event) => onPatch({ example: event.target.value })}
           />
         )}
-        <TypePicker
-          type={row.type}
-          label={label}
-          onChange={(type) => onPatch({ type, collapsed: false })}
-        />
         {row.required && (
           <span className="shrink-0 whitespace-nowrap rounded-full bg-brand-soft px-1.5 py-0.5 text-xs font-semibold text-brand-ink">
             always
@@ -431,9 +430,8 @@ function FieldRow({
   );
 }
 
-/** The type chip: shows the human label, opens a menu of every `RowType`
- *  labelled the same way with the stored JSON Schema name as secondary text
- *  (plan3.4 §4.3 — "reject the colour, adopt the label"). */
+/** Opens the type menu from the leading glyph — one affordance, not glyph plus
+ *  a second text chip repeating the same type (plan3.4 §4.3). */
 function TypePicker({
   type,
   label,
@@ -449,9 +447,10 @@ function TypePicker({
         <button
           type="button"
           aria-label={`Type of ${label}`}
-          className="touch-target inline-flex shrink-0 items-center gap-1 rounded-full border border-line-2 bg-surface px-1.5 py-0.5 text-xs font-semibold text-ink-2 hover:border-line-strong hover:bg-surface-2"
+          title={TYPE_META[type].label}
+          className="touch-target shrink-0 rounded-md hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
         >
-          {TYPE_META[type].label}
+          <TypeGlyph type={type} compact picker />
         </button>
       </MenuTrigger>
       <MenuContent align="end">

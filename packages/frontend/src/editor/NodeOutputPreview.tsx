@@ -21,9 +21,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Badge, Table, TableFrame, Td, Th, Tr } from '../components/ui';
+import { Table, TableFrame, Td, Th, Tr } from '../components/ui';
 import { getNodeOutput } from '../lib/flows';
 import { cn } from '../lib/utils';
+import type { RowType } from './schema-rows';
+import { TYPE_META, TypeGlyph } from './schema-types';
 import type { NodeRunState } from './run';
 import type { PinnedItem } from './types';
 
@@ -169,47 +171,91 @@ function OutputTable({ items }: { items: PinnedItem[] }) {
   );
 }
 
-/** A single record as a readable field list — name, type, value — rather than
- *  a one-row table whose columns run off the panel's width. The same
- *  `divide-y` list `ParamTable` uses for a tool's schema, applied to values
- *  instead of descriptions. */
+/** A single record as a readable field list — glyph, name, value — in the
+ *  same compact shape as the schema builder's field rows. */
 function OutputFieldList({ item }: { item: PinnedItem }) {
   const fields = Object.entries(item.json ?? {});
   if (fields.length === 0) {
     return <p className="text-sm text-ink-3">This item has no fields on it.</p>;
   }
   return (
-    <ul className="divide-y divide-line rounded-btn border border-line">
+    <ul className="divide-y divide-line overflow-hidden rounded-btn border border-line">
       {fields.map(([key, value]) => (
-        <li key={key} className="flex flex-col gap-1 px-3 py-2.5">
-          <div className="flex items-center gap-2">
-            <code className="font-mono text-sm text-ink">{key}</code>
-            <Badge tone="neutral">{fieldType(value)}</Badge>
-          </div>
-          <FieldValue value={value} />
-        </li>
+        <OutputFieldRow key={key} name={key} value={value} />
       ))}
     </ul>
   );
 }
 
-/** The JSON-schema-flavoured type word for a value — the same vocabulary the
- *  contract fields and pill mismatch hints already use. */
-function fieldType(value: unknown): string {
-  if (value === null) return 'null';
+function OutputFieldRow({ name, value }: { name: string; value: unknown }) {
+  const type = valueRowType(value);
+  const typeLabel = valueTypeLabel(value, type);
+  const inline = isInlineValue(value);
+
+  return (
+    <li
+      className={cn(
+        'flex min-w-0 gap-1.5 px-3 py-1.5',
+        inline ? 'items-center' : 'items-start',
+      )}
+    >
+      <span title={typeLabel} className={cn('shrink-0', !inline && 'mt-0.5')}>
+        <TypeGlyph type={type} compact accent />
+      </span>
+      {inline ? (
+        <>
+          <code className="shrink-0 font-mono text-sm text-ink">{name}</code>
+          <div className="min-w-0 flex-1">
+            <FieldValue value={value} inline />
+          </div>
+        </>
+      ) : (
+        <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+          <code className="font-mono text-sm text-ink">{name}</code>
+          <FieldValue value={value} />
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** Map a runtime JSON value to the schema builder's type vocabulary. */
+function valueRowType(value: unknown): RowType {
+  if (value === null) return 'any';
   if (Array.isArray(value)) return 'array';
-  return typeof value;
+  if (typeof value === 'object') return 'object';
+  if (typeof value === 'boolean') return 'boolean';
+  if (typeof value === 'number') return Number.isInteger(value) ? 'integer' : 'number';
+  if (typeof value === 'string') return 'string';
+  return 'any';
+}
+
+function valueTypeLabel(value: unknown, type: RowType): string {
+  if (value === null) return 'null';
+  if (value === undefined) return 'empty';
+  return TYPE_META[type].label;
+}
+
+function isInlineValue(value: unknown): boolean {
+  if (value === null || value === undefined) return true;
+  if (typeof value === 'boolean' || typeof value === 'number') return true;
+  if (typeof value === 'string') return value.length <= LONG_TEXT_THRESHOLD;
+  return false;
 }
 
 /** Long text past this length collapses behind "Expand" — a system prompt or
  *  a document body is a paragraph, not a value to scan inline. */
 const LONG_TEXT_THRESHOLD = 240;
 
-function FieldValue({ value }: { value: unknown }) {
+function FieldValue({ value, inline = false }: { value: unknown; inline?: boolean }) {
   const [expanded, setExpanded] = useState(false);
 
-  if (value === undefined) return <span className="text-sm text-ink-3 italic">empty</span>;
-  if (value === null) return <span className="font-mono text-sm text-brand">null</span>;
+  if (value === undefined) {
+    return <span className="text-sm text-ink-3 italic">empty</span>;
+  }
+  if (value === null) {
+    return <span className="font-mono text-sm text-brand">null</span>;
+  }
   if (typeof value === 'boolean') {
     return (
       <span className={cn('font-mono text-sm font-semibold', value ? 'text-good-ink' : 'text-ink-3')}>
@@ -222,6 +268,9 @@ function FieldValue({ value }: { value: unknown }) {
   }
   if (typeof value === 'string') {
     const long = value.length > LONG_TEXT_THRESHOLD;
+    if (inline && !long) {
+      return <span className="truncate font-mono text-sm text-ink">{value || 'empty'}</span>;
+    }
     return (
       <div className="flex flex-col items-start gap-1">
         <span

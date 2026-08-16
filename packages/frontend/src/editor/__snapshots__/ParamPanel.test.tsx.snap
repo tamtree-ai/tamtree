@@ -3,7 +3,7 @@
 exports[`ParamPanel field rendering > renders the boolean field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col overflow-hidden rounded-[22px] border border-line-2 bg-surface shadow-panel"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
       class="flex flex-col gap-2.5 px-3.5 pt-3.5 pb-3"
@@ -62,7 +62,7 @@ exports[`ParamPanel field rendering > renders the boolean field 1`] = `
       <button
         aria-controls="step-panel-configure"
         aria-selected="true"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-[13.5px] transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
         id="step-tab-configure"
         role="tab"
         type="button"
@@ -113,7 +113,7 @@ exports[`ParamPanel field rendering > renders the boolean field 1`] = `
       <button
         aria-controls="step-panel-test"
         aria-selected="false"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-[13.5px] transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
         id="step-tab-test"
         role="tab"
         type="button"
@@ -145,7 +145,7 @@ exports[`ParamPanel field rendering > renders the boolean field 1`] = `
       role="tabpanel"
     >
       <div
-        class="divide-y divide-line overflow-hidden rounded-[14px] border border-line bg-surface"
+        class="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface"
       >
         <div
           class="flex items-center justify-between gap-3.5 px-3.5 py-[11px]"
@@ -154,7 +154,7 @@ exports[`ParamPanel field rendering > renders the boolean field 1`] = `
             class="min-w-0 flex flex-col gap-0.5"
           >
             <span
-              class="text-[13.5px] font-bold text-ink"
+              class="text-sm font-bold text-ink"
             >
               Enabled
             </span>
@@ -189,7 +189,7 @@ exports[`ParamPanel field rendering > renders the boolean field 1`] = `
 exports[`ParamPanel field rendering > renders the code field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col overflow-hidden rounded-[22px] border border-line-2 bg-surface shadow-panel"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
       class="flex flex-col gap-2.5 px-3.5 pt-3.5 pb-3"
@@ -248,7 +248,7 @@ exports[`ParamPanel field rendering > renders the code field 1`] = `
       <button
         aria-controls="step-panel-configure"
         aria-selected="true"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-[13.5px] transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
         id="step-tab-configure"
         role="tab"
         type="button"
@@ -299,7 +299,7 @@ exports[`ParamPanel field rendering > renders the code field 1`] = `
       <button
         aria-controls="step-panel-test"
         aria-selected="false"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-[13.5px] transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
         id="step-tab-test"
         role="tab"
         type="button"
@@ -418,7 +418,7 @@ exports[`ParamPanel field rendering > renders the code field 1`] = `
 exports[`ParamPanel field rendering > renders the collection field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col overflow-hidden rounded-[22px] border border-line-2 bg-surface shadow-panel"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
       class="flex flex-col gap-2.5 px-3.5 pt-3.5 pb-3"
@@ -477,7 +477,7 @@ exports[`ParamPanel field rendering > renders the collection field 1`] = `
       <button
         aria-controls="step-panel-configure"
         aria-selected="true"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-[13.5px] transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
         id="step-tab-configure"
         role="tab"
         type="button"
@@ -528,7 +528,7 @@ exports[`ParamPanel field rendering > renders the collection field 1`] = `
       <button
         aria-controls="step-panel-test"
         aria-selected="false"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-[13.5px] transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
         id="step-tab-test"
         role="tab"
         type="button"
@@ -589,7 +589,7 @@ exports[`ParamPanel field rendering > renders the collection field 1`] = `
 exports[`ParamPanel field rendering > renders the credential field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col overflow-hidden rounded-[22px] border border-line-2 bg-surface shadow-panel"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
       class="flex flex-col gap-2.5 px-3.5 pt-3.5 pb-3"
@@ -648,7 +648,7 @@ exports[`ParamPanel field rendering > renders the credential field 1`] = `
       <button
         aria-controls="step-panel-configure"
         aria-selected="true"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-[13.5px] transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
         id="step-tab-configure"
         role="tab"
         type="button"
@@ -699,7 +699,7 @@ exports[`ParamPanel field rendering > renders the credential field 1`] = `
       <button
         aria-controls="step-panel-test"
         aria-selected="false"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-[13.5px] transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
         id="step-tab-test"
         role="tab"
         type="button"
@@ -799,7 +799,7 @@ exports[`ParamPanel field rendering > renders the credential field 1`] = `
 exports[`ParamPanel field rendering > renders the json field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col overflow-hidden rounded-[22px] border border-line-2 bg-surface shadow-panel"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
       class="flex flex-col gap-2.5 px-3.5 pt-3.5 pb-3"
@@ -858,7 +858,7 @@ exports[`ParamPanel field rendering > renders the json field 1`] = `
       <button
         aria-controls="step-panel-configure"
         aria-selected="true"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-[13.5px] transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
         id="step-tab-configure"
         role="tab"
         type="button"
@@ -909,7 +909,7 @@ exports[`ParamPanel field rendering > renders the json field 1`] = `
       <button
         aria-controls="step-panel-test"
         aria-selected="false"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-[13.5px] transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
         id="step-tab-test"
         role="tab"
         type="button"
@@ -970,7 +970,7 @@ exports[`ParamPanel field rendering > renders the json field 1`] = `
 exports[`ParamPanel field rendering > renders the load_options field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col overflow-hidden rounded-[22px] border border-line-2 bg-surface shadow-panel"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
       class="flex flex-col gap-2.5 px-3.5 pt-3.5 pb-3"
@@ -1029,7 +1029,7 @@ exports[`ParamPanel field rendering > renders the load_options field 1`] = `
       <button
         aria-controls="step-panel-configure"
         aria-selected="true"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-[13.5px] transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
         id="step-tab-configure"
         role="tab"
         type="button"
@@ -1080,7 +1080,7 @@ exports[`ParamPanel field rendering > renders the load_options field 1`] = `
       <button
         aria-controls="step-panel-test"
         aria-selected="false"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-[13.5px] transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
         id="step-tab-test"
         role="tab"
         type="button"
@@ -1164,7 +1164,7 @@ exports[`ParamPanel field rendering > renders the load_options field 1`] = `
 exports[`ParamPanel field rendering > renders the multi_options field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col overflow-hidden rounded-[22px] border border-line-2 bg-surface shadow-panel"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
       class="flex flex-col gap-2.5 px-3.5 pt-3.5 pb-3"
@@ -1223,7 +1223,7 @@ exports[`ParamPanel field rendering > renders the multi_options field 1`] = `
       <button
         aria-controls="step-panel-configure"
         aria-selected="true"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-[13.5px] transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
         id="step-tab-configure"
         role="tab"
         type="button"
@@ -1274,7 +1274,7 @@ exports[`ParamPanel field rendering > renders the multi_options field 1`] = `
       <button
         aria-controls="step-panel-test"
         aria-selected="false"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-[13.5px] transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
         id="step-tab-test"
         role="tab"
         type="button"
@@ -1346,7 +1346,7 @@ exports[`ParamPanel field rendering > renders the multi_options field 1`] = `
 exports[`ParamPanel field rendering > renders the notice field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col overflow-hidden rounded-[22px] border border-line-2 bg-surface shadow-panel"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
       class="flex flex-col gap-2.5 px-3.5 pt-3.5 pb-3"
@@ -1405,7 +1405,7 @@ exports[`ParamPanel field rendering > renders the notice field 1`] = `
       <button
         aria-controls="step-panel-configure"
         aria-selected="true"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-[13.5px] transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
         id="step-tab-configure"
         role="tab"
         type="button"
@@ -1456,7 +1456,7 @@ exports[`ParamPanel field rendering > renders the notice field 1`] = `
       <button
         aria-controls="step-panel-test"
         aria-selected="false"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-[13.5px] transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
         id="step-tab-test"
         role="tab"
         type="button"
@@ -1507,7 +1507,7 @@ exports[`ParamPanel field rendering > renders the notice field 1`] = `
 exports[`ParamPanel field rendering > renders the number field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col overflow-hidden rounded-[22px] border border-line-2 bg-surface shadow-panel"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
       class="flex flex-col gap-2.5 px-3.5 pt-3.5 pb-3"
@@ -1566,7 +1566,7 @@ exports[`ParamPanel field rendering > renders the number field 1`] = `
       <button
         aria-controls="step-panel-configure"
         aria-selected="true"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-[13.5px] transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
         id="step-tab-configure"
         role="tab"
         type="button"
@@ -1617,7 +1617,7 @@ exports[`ParamPanel field rendering > renders the number field 1`] = `
       <button
         aria-controls="step-panel-test"
         aria-selected="false"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-[13.5px] transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
         id="step-tab-test"
         role="tab"
         type="button"
@@ -1649,7 +1649,7 @@ exports[`ParamPanel field rendering > renders the number field 1`] = `
       role="tabpanel"
     >
       <div
-        class="divide-y divide-line overflow-hidden rounded-[14px] border border-line bg-surface"
+        class="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface"
       >
         <div
           class="flex items-center justify-between gap-3.5 px-3.5 py-[11px]"
@@ -1658,7 +1658,7 @@ exports[`ParamPanel field rendering > renders the number field 1`] = `
             class="min-w-0 flex flex-col gap-0.5"
           >
             <span
-              class="text-[13.5px] font-bold text-ink"
+              class="text-sm font-bold text-ink"
             >
               Count
             </span>
@@ -1684,7 +1684,7 @@ exports[`ParamPanel field rendering > renders the number field 1`] = `
 exports[`ParamPanel field rendering > renders the options field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col overflow-hidden rounded-[22px] border border-line-2 bg-surface shadow-panel"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
       class="flex flex-col gap-2.5 px-3.5 pt-3.5 pb-3"
@@ -1743,7 +1743,7 @@ exports[`ParamPanel field rendering > renders the options field 1`] = `
       <button
         aria-controls="step-panel-configure"
         aria-selected="true"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-[13.5px] transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
         id="step-tab-configure"
         role="tab"
         type="button"
@@ -1794,7 +1794,7 @@ exports[`ParamPanel field rendering > renders the options field 1`] = `
       <button
         aria-controls="step-panel-test"
         aria-selected="false"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-[13.5px] transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
         id="step-tab-test"
         role="tab"
         type="button"
@@ -1878,7 +1878,7 @@ exports[`ParamPanel field rendering > renders the options field 1`] = `
 exports[`ParamPanel field rendering > renders the string field 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col overflow-hidden rounded-[22px] border border-line-2 bg-surface shadow-panel"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
       class="flex flex-col gap-2.5 px-3.5 pt-3.5 pb-3"
@@ -1937,7 +1937,7 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
       <button
         aria-controls="step-panel-configure"
         aria-selected="true"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-[13.5px] transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
         id="step-tab-configure"
         role="tab"
         type="button"
@@ -1988,7 +1988,7 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
       <button
         aria-controls="step-panel-test"
         aria-selected="false"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-[13.5px] transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
         id="step-tab-test"
         role="tab"
         type="button"
@@ -2035,24 +2035,24 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
               class="overflow-hidden rounded-btn border border-line-2 bg-surface transition-[border-color,box-shadow] focus-within:border-focus focus-within:shadow-[0_0_0_3px_var(--focus-ring)]"
             >
               <div
-                class="max-h-[112px] min-h-[72px] overflow-y-auto"
+                class="min-w-0 overflow-y-auto w-full max-h-[112px] min-h-[72px]"
               >
                 <div
                   aria-label="Name"
                   aria-multiline="true"
-                  class="w-full bg-transparent px-3 py-2.5 text-sm text-ink placeholder:text-ink-3 focus-visible:outline-none whitespace-pre-wrap break-words caret-brand min-h-[72px] leading-relaxed"
+                  class="w-full bg-transparent text-sm text-ink placeholder:text-ink-3 focus-visible:outline-none px-3 py-2.5 whitespace-pre-wrap break-words caret-brand min-h-[72px] leading-relaxed"
                   contenteditable="true"
                   role="textbox"
                   spellcheck="false"
                 />
               </div>
               <div
-                class="flex items-center gap-1 border-t border-line px-1.5 py-1"
+                class="flex items-center gap-1 border-t border-line bg-surface-2/60 px-1.5 py-1"
               >
                 <button
                   aria-label="Edit as expression"
                   aria-pressed="false"
-                  class="touch-target rounded-sm px-2 py-1 font-mono text-xs font-semibold italic text-ink-2 hover:bg-surface-2"
+                  class="touch-target rounded-sm font-mono text-xs font-semibold italic px-2 py-1 text-ink-2 hover:bg-surface-2"
                   title="Edit as expression"
                   type="button"
                 >
@@ -2061,7 +2061,7 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
                 <button
                   aria-expanded="false"
                   aria-haspopup="dialog"
-                  class="touch-target inline-flex items-center gap-1 rounded-sm text-sm text-ink-2 hover:bg-surface-2 px-2 py-1 font-semibold"
+                  class="touch-target inline-flex items-center justify-center rounded-sm text-ink-2 hover:bg-surface-2 gap-1 text-sm px-2 py-1 font-semibold"
                   data-state="closed"
                   type="button"
                 >
@@ -2086,7 +2086,7 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
 exports[`manifest credential slots > matches the snapshot for a credential slot row 1`] = `
 <div>
   <aside
-    class="flex h-full w-full flex-col overflow-hidden rounded-[22px] border border-line-2 bg-surface shadow-panel"
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
       class="flex flex-col gap-2.5 px-3.5 pt-3.5 pb-3"
@@ -2145,7 +2145,7 @@ exports[`manifest credential slots > matches the snapshot for a credential slot 
       <button
         aria-controls="step-panel-configure"
         aria-selected="true"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-[13.5px] transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
         id="step-tab-configure"
         role="tab"
         type="button"
@@ -2196,7 +2196,7 @@ exports[`manifest credential slots > matches the snapshot for a credential slot 
       <button
         aria-controls="step-panel-test"
         aria-selected="false"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-[13.5px] transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
         id="step-tab-test"
         role="tab"
         type="button"

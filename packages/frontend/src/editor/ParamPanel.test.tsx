@@ -217,8 +217,9 @@ describe('ParamPanel field rendering', () => {
   });
 
   it('offers Insert data on an Input Data row (T3.14)', () => {
-    panel([inputDataField], { input_data: [{ key: 'who', value: '' }] }, [], {
+    panel([inputDataField], { input_data: [{ key: 'who', value: '' }] }, ['Fetch orders'], {
       name: 'tamtree.code',
+      props: { upstreamSteps: [{ id: 'fetch', name: 'Fetch orders' }] },
     });
     expect(screen.getByRole('button', { name: /insert data/i })).toBeInTheDocument();
   });
@@ -1198,6 +1199,39 @@ describe('the header action bar', () => {
   });
 });
 
+describe('approval gate timeout policy (tamtree.approval)', () => {
+  const APPROVAL_PARAMS: ParamField[] = [
+    { name: 'title', label: 'Headline', type: 'string', default: 'Approval needed' },
+    { name: 'message', label: 'Context for the reviewer', type: 'string', default: '' },
+    {
+      name: 'timeout_s',
+      label: 'Wait for',
+      type: 'number',
+      default: 86400,
+    },
+    {
+      name: 'on_timeout',
+      label: 'If nobody answers',
+      type: 'options',
+      default: 'reject',
+      options: [
+        { value: 'reject', label: 'Reject' },
+        { value: 'approve', label: 'Approve' },
+      ],
+    },
+  ];
+
+  it('keeps Wait for and If nobody answers in one compact settings card', () => {
+    panel(APPROVAL_PARAMS, { timeout_s: 86400, on_timeout: 'reject' }, [], {
+      name: 'tamtree.approval',
+    });
+    expect(screen.getByText('Wait for').className).not.toContain('uppercase');
+    expect(screen.getByText('If nobody answers').className).not.toContain('uppercase');
+    expect(screen.getByLabelText('Wait for')).toHaveValue(86400);
+    expect(screen.getByText('sec')).toBeInTheDocument();
+  });
+});
+
 describe('the trigger payload schema (T3.4)', () => {
   const INPUT_SCHEMA: ParamField = {
     name: 'input_schema',
@@ -1211,7 +1245,7 @@ describe('the trigger payload schema (T3.4)', () => {
       input_schema: { type: 'object', properties: { topic: { type: 'string' } } },
     });
     expect(screen.getByLabelText('Field name topic')).toHaveValue('topic');
-    expect(screen.getByRole('button', { name: 'Type of topic' })).toHaveTextContent('Text');
+    expect(screen.getByRole('button', { name: 'Type of topic' })).toHaveAttribute('title', 'Text');
     // The raw schema is still reachable — as the second view, not the only one.
     expect(screen.getByRole('button', { name: 'JSON' })).toBeInTheDocument();
   });

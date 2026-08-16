@@ -926,15 +926,34 @@ function FieldRow(props: FieldControlProps) {
 
 /** One row inside a compact settings card. */
 function SettingFieldRow(props: FieldControlProps) {
-  const { field } = props;
+  const { field, value, onChange } = props;
   const compactSelect = field.type === 'options';
+  const isApprovalWait = field.name === 'timeout_s' && field.label === 'Wait for';
   return (
     <CompactSettingRow label={field.label} hint={shortFieldHint(field)}>
       <div
         onBlur={props.onCommit}
         className={compactSelect ? 'w-[148px]' : undefined}
       >
-        <FieldControlBody {...props} />
+        {isApprovalWait ? (
+          <div className="flex items-center gap-1.5">
+            <input
+              type="number"
+              min={0}
+              aria-label={field.label}
+              className={cn(CONTROL_CLASS, 'h-[34px] w-[72px] text-center text-sm font-bold')}
+              value={value == null ? '' : String(value)}
+              onChange={(event) =>
+                onChange(
+                  event.target.value === '' ? null : Number(event.target.value),
+                )
+              }
+            />
+            <span className="text-xs text-ink-3">sec</span>
+          </div>
+        ) : (
+          <FieldControlBody {...props} />
+        )}
       </div>
     </CompactSettingRow>
   );

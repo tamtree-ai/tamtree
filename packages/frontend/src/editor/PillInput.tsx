@@ -39,6 +39,8 @@ interface PillInputProps {
    *  this inside a wrapper that already draws the box and the ƒx/Insert-data
    *  toolbar under it, so a second border here would nest two boxes. */
   bare?: boolean;
+  /** Shorter padding for Key/Value rows and other inline slots. */
+  compact?: boolean;
   ref?: Ref<PillInputHandle>;
 }
 
@@ -196,6 +198,7 @@ export function PillInput({
   nodeNames,
   lookup,
   bare,
+  compact = false,
   ref,
 }: PillInputProps) {
   const editorRef = useRef<HTMLDivElement>(null);
@@ -398,10 +401,14 @@ export function PillInput({
       spellCheck={false}
       className={cn(
         bare
-          ? 'w-full bg-transparent px-3 py-2.5 text-sm text-ink placeholder:text-ink-3 focus-visible:outline-none'
+          ? cn(
+              'w-full bg-transparent text-sm text-ink placeholder:text-ink-3 focus-visible:outline-none',
+              compact ? 'px-2 py-1.5' : 'px-3 py-2.5',
+            )
           : CONTROL_CLASS,
         'whitespace-pre-wrap break-words caret-brand',
-        multiline && 'min-h-[72px] leading-relaxed',
+        multiline && !compact && 'min-h-[72px] leading-relaxed',
+        compact && 'min-h-[34px]',
       )}
     />
   );

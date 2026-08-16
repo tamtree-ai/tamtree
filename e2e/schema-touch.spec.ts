@@ -122,7 +122,7 @@ for (const viewport of VIEWPORTS) {
       // T3.16 turns the type control into a labelled chip, not a <select>.
       const name = page.getByLabel('Field name topic');
       await expect(name).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Type of topic' })).toHaveText('Text');
+      await expect(page.getByRole('button', { name: 'Type of topic' })).toHaveAttribute('title', 'Text');
 
       await assertTapTargets(page, '[aria-label^="Field name"]', 'field name inputs');
       await assertTapTargets(page, '[aria-label^="Type of"]', 'type chips');

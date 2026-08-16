@@ -7,6 +7,8 @@ const SHORT_HINTS: Record<string, string> = {
   dry_run: 'Emit the input as output — no model call.',
   max_tool_calls: 'Read-only calls before it must answer.',
   model_tier: "Override the agent's tier for this step only.",
+  timeout_s: 'Seconds to wait; 0 waits forever.',
+  on_timeout: 'Silence rejects by default.',
 };
 
 export function shortFieldHint(field: ParamField): string | null {
@@ -20,6 +22,9 @@ export function isSettingsListField(
   siblings: readonly ParamField[] = [],
 ): boolean {
   if (nodeType === 'tamtree.knowledge_search' && field.name === 'alpha') return false;
+  // Approval gate: timeout policy reads as one compact card (Wait for + If
+  // nobody answers), not a full-width dropdown under an uppercase micro-label.
+  if (nodeType === 'tamtree.approval' && field.name === 'on_timeout') return true;
   if (
     field.name === 'model_tier' &&
     !siblings.some((sibling) => sibling.name === 'model_profile')

@@ -27,7 +27,7 @@ export function PanelField({
         {required && <span className="ml-0.5 text-danger-ink">*</span>}
       </Label>
       {children}
-      {hint && <p className="text-[11.5px] leading-snug text-ink-3">{hint}</p>}
+      {hint && <p className="text-xs leading-snug text-ink-3">{hint}</p>}
     </div>
   );
 }

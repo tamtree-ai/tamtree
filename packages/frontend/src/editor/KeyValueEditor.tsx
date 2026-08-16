@@ -36,7 +36,7 @@ import type { StepContract } from '../lib/flows';
 import { cn } from '../lib/utils';
 import { ExpressionModeField } from './ExpressionModeField';
 import type { UpstreamRef } from './InsertDataMenu';
-import { GHOST_INPUT_CLASS } from './schema-types';
+import { SCHEMA_GHOST_INPUT_CLASS } from './schema-types';
 import {
   duplicateKvNames,
   emptyKvRow,
@@ -153,7 +153,11 @@ export function KeyValueEditor({
           </Label>
           {rows.length > 0 && <CountChip count={rows.length} label={plural(rows.length)} />}
         </div>
-        <div className="flex items-center gap-1" role="group" aria-label={`${label} view`}>
+        <div
+          className="flex gap-0.5 rounded-btn bg-surface-2 p-0.5"
+          role="group"
+          aria-label={`${label} view`}
+        >
           <ModeTab active={mode === 'rows'} onClick={() => setMode('rows')}>
             {noun === 'field' ? 'Fields' : 'Rows'}
           </ModeTab>
@@ -165,45 +169,50 @@ export function KeyValueEditor({
 
       {mode === 'rows' ? (
         <div className="flex flex-col gap-2">
-          {rows.length === 0 && (
-            <p className="text-sm text-ink-3">
-              {emptyHint ?? `No ${plural(2)} yet — add one to set a value here.`}
-            </p>
-          )}
-          {rows.map((row, index) => (
-            <PairRow
-              key={row.id}
-              row={row}
-              index={index}
-              noun={noun}
-              label={Noun}
-              clash={row.name.trim() !== '' && duplicates.has(row.name.trim())}
-              onPatch={(next) => patch(index, next)}
-              onRemove={() => commit(rows.filter((_, i) => i !== index))}
-              onDuplicate={() =>
-                commit([
-                  ...rows.slice(0, index + 1),
-                  { ...row, id: newKvId() },
-                  ...rows.slice(index + 1),
-                ])
-              }
-              onMove={(direction) => {
-                const target = direction === 'up' ? index - 1 : index + 1;
-                if (target < 0 || target >= rows.length) return;
-                const next = [...rows];
-                [next[index], next[target]] = [next[target], next[index]];
-                commit(next);
-              }}
-              isFirst={index === 0}
-              isLast={index === rows.length - 1}
-              nodeNames={nodeNames}
-              upstreamSteps={upstreamSteps}
-              upstreamNames={upstreamNames}
-              contracts={contracts}
-              contractsLoading={contractsLoading}
-              onWantContracts={onWantContracts}
-            />
-          ))}
+          <div className="overflow-hidden rounded-lg border border-line bg-surface">
+            {rows.length === 0 ? (
+              <p className="px-3.5 py-3 text-sm text-ink-3">
+                {emptyHint ?? `No ${plural(2)} yet — add one to set a value here.`}
+              </p>
+            ) : (
+              <div className="divide-y divide-line">
+                {rows.map((row, index) => (
+                  <PairRow
+                    key={row.id}
+                    row={row}
+                    index={index}
+                    noun={noun}
+                    label={Noun}
+                    clash={row.name.trim() !== '' && duplicates.has(row.name.trim())}
+                    onPatch={(next) => patch(index, next)}
+                    onRemove={() => commit(rows.filter((_, i) => i !== index))}
+                    onDuplicate={() =>
+                      commit([
+                        ...rows.slice(0, index + 1),
+                        { ...row, id: newKvId() },
+                        ...rows.slice(index + 1),
+                      ])
+                    }
+                    onMove={(direction) => {
+                      const target = direction === 'up' ? index - 1 : index + 1;
+                      if (target < 0 || target >= rows.length) return;
+                      const next = [...rows];
+                      [next[index], next[target]] = [next[target], next[index]];
+                      commit(next);
+                    }}
+                    isFirst={index === 0}
+                    isLast={index === rows.length - 1}
+                    nodeNames={nodeNames}
+                    upstreamSteps={upstreamSteps}
+                    upstreamNames={upstreamNames}
+                    contracts={contracts}
+                    contractsLoading={contractsLoading}
+                    onWantContracts={onWantContracts}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
           <button
             type="button"
             className="touch-target self-start rounded-btn border border-line-2 px-2.5 py-1.5 text-sm font-semibold text-ink-2 hover:bg-surface-2"
@@ -234,10 +243,9 @@ export function KeyValueEditor({
   );
 }
 
-/** One name→value pair. The value control is `ExpressionModeField` — the same
- *  component a `string` param gets — which is the whole point of the task: an
- *  author filling in Set's Fields reaches the upstream contract exactly the way
- *  they reach it from a URL field. */
+/** One name→value pair in a divided list. The value uses the same rich
+ *  `ExpressionModeField` as the Approval gate's Headline / Context — multiline
+ *  pill view with ƒx and Insert data docked below, not squeezed into one line. */
 function PairRow({
   row,
   index,
@@ -281,12 +289,12 @@ function PairRow({
   const [fxMode, setFxMode] = useState(false);
 
   return (
-    <div className="flex flex-col gap-1.5 rounded-btn border border-line bg-surface p-2.5">
+    <div className="flex flex-col gap-2 px-3 py-2.5">
       <div className="touch-row flex items-center gap-2">
         <Input
           aria-label={`${label} name ${index + 1}`}
           placeholder={`${noun} name`}
-          className={cn(GHOST_INPUT_CLASS, 'min-w-0 flex-1')}
+          className={cn(SCHEMA_GHOST_INPUT_CLASS, 'min-w-0 flex-1')}
           value={row.name}
           spellCheck={false}
           onChange={(event) => onPatch({ name: event.target.value })}
@@ -440,10 +448,10 @@ function ModeTab({
       aria-pressed={active}
       onClick={onClick}
       className={cn(
-        'touch-target rounded-sm border px-2 py-1 text-sm font-semibold transition-colors',
+        'touch-target rounded-btn px-2.5 py-1 text-sm font-semibold transition-colors',
         active
-          ? 'border-brand-soft-2 bg-brand-soft text-brand-ink'
-          : 'border-transparent text-ink-3 hover:bg-surface-2',
+          ? 'bg-surface text-brand-ink shadow-sm'
+          : 'text-ink-3 hover:text-ink-2',
       )}
     >
       {children}

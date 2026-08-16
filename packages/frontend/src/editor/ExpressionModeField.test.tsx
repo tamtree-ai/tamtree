@@ -95,6 +95,16 @@ describe('ExpressionModeField', () => {
     expect(onChange).toHaveBeenCalledWith('A{{ $node("n1").json["greeting"] }}B');
   });
 
+  it('inline-end toolbar stays visible when the value already maps upstream data', () => {
+    renderField({
+      toolbarPlacement: 'inline-end',
+      toolbarReveal: 'focus',
+      value: '{{ $node("n1").json["x"] }}',
+      nodeNames: { n1: 'Trigger' },
+    });
+    expect(screen.getByRole('button', { name: /edit as expression/i })).toBeVisible();
+  });
+
   it('5. whitespace-only and empty values are untouched by rendering in either mode', () => {
     // fxMode shows the raw whitespace verbatim; pill mode serializes it back unchanged
     const ws = renderField({ fxMode: true, value: '   ' });

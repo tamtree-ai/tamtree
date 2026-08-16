@@ -37,7 +37,7 @@ function StepPanelTab({
       aria-controls={`step-panel-${id}`}
       onClick={onSelect}
       className={cn(
-        'touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-[13.5px] transition-colors duration-fast ease-standard',
+        'touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard',
         active
           ? 'border-brand font-extrabold text-brand-ink'
           : 'border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink',

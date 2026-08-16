@@ -7,7 +7,7 @@ export function StepPanelShell({ className, children, ...props }: ComponentProps
   return (
     <aside
       className={cn(
-        'flex h-full w-full flex-col overflow-hidden rounded-[22px] border border-line-2 bg-surface shadow-panel',
+        'flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel',
         className,
       )}
       {...props}

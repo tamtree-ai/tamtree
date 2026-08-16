@@ -59,6 +59,8 @@ interface InsertDataMenuProps {
   /** Undecorated trigger (no border/fill of its own) for a docked toolbar
    *  that already draws its own box, e.g. `ExpressionModeField`. */
   bare?: boolean;
+  /** Icon-only ＋ trigger for inline table rows — label stays in aria/title. */
+  iconOnly?: boolean;
 }
 
 /** Below this the menu is a bottom sheet rather than an anchored popover.
@@ -119,6 +121,7 @@ export function InsertDataMenu({
   onPick,
   onOpen,
   bare = false,
+  iconOnly = false,
 }: InsertDataMenuProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -149,14 +152,21 @@ export function InsertDataMenu({
       type="button"
       onClick={narrow ? () => change(!open) : undefined}
       className={cn(
-        'touch-target inline-flex items-center gap-1 rounded-sm text-sm text-ink-2 hover:bg-surface-2',
-        bare ? 'px-2 py-1 font-semibold' : 'border border-line-2 bg-surface px-[8px] py-[3px]',
+        'touch-target inline-flex items-center justify-center rounded-sm text-ink-2 hover:bg-surface-2',
+        iconOnly
+          ? 'size-7 text-sm leading-none'
+          : cn(
+              'gap-1 text-sm',
+              bare ? 'px-2 py-1 font-semibold' : 'border border-line-2 bg-surface px-[8px] py-[3px]',
+            ),
       )}
+      title={iconOnly ? 'Insert data from an earlier step' : undefined}
+      aria-label={iconOnly ? 'Insert data' : undefined}
     >
       <span aria-hidden className="text-sm leading-none">
         ＋
       </span>
-      Insert data
+      {!iconOnly && 'Insert data'}
     </button>
   );
 

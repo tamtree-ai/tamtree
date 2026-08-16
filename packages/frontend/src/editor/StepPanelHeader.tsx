@@ -232,7 +232,7 @@ export function StepPanelHeader({
               variant="icon"
               onClick={onClose}
               aria-label="Close the step panel"
-              className="size-[30px] shrink-0 rounded-[9px] pointer-coarse:size-11"
+              className="size-[30px] shrink-0 rounded-btn pointer-coarse:size-11"
               icon={<X className="size-[19px]" aria-hidden />}
             />
           )}
@@ -247,7 +247,7 @@ export function StepPanelHeader({
               icon={<Play className="size-3.5 fill-current" aria-hidden />}
               onClick={onRunFrom}
               disabled={runFromDisabled || readOnly}
-              className="h-[38px] flex-1 rounded-[11px] pointer-coarse:h-11"
+              className="h-[38px] flex-1 rounded-md pointer-coarse:h-11"
             >
               Run from here
             </Button>
@@ -259,7 +259,7 @@ export function StepPanelHeader({
               disabled={readOnly}
               aria-label="Duplicate step"
               title="Duplicate step"
-              className="size-[38px] shrink-0 rounded-[11px] px-0 pointer-coarse:size-11"
+              className="size-[38px] shrink-0 rounded-md px-0 pointer-coarse:size-11"
               icon={<Copy className="size-[18px]" aria-hidden />}
             />
           )}
@@ -270,7 +270,7 @@ export function StepPanelHeader({
               disabled={readOnly}
               aria-label="Delete step"
               title="Delete step (⌫)"
-              className="size-[38px] shrink-0 rounded-[11px] px-0 pointer-coarse:size-11"
+              className="size-[38px] shrink-0 rounded-md px-0 pointer-coarse:size-11"
               icon={<Trash2 className="size-[18px]" aria-hidden />}
             />
           )}
